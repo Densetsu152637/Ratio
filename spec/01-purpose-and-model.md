@@ -195,7 +195,14 @@ number from a single turn-global sequence, in the order the events happen:
 - **cache events** (chapter 06, `control`): each miss that starts a producer, each wait, each hit,
   each producer's success, failure or cancellation, and each promotion;
 - **ordering events**: which `race` branch won, which `par` branch failed first, whether and where
-  a timeout fired, and `par_fold`'s deliveries in completion order.
+  a timeout fired, and `par_fold`'s deliveries in completion order;
+- **readings**: each wall-clock reading (`time.now`, `time.since`, `time.today`), which replay
+  answers from the tape, and, at the start of the turn, the digest of each package's stored state
+  (keyed when labelled in a headless tape), which replay checks against the replaying session's
+  store: state is read from that store and never from a tape.
+
+A hit on a `session`-scoped cache entry also records the entry's value, as an entry whose request
+digest is `cache` (chapter 06, `control`).
 
 Replay checks the tape **against the tape only**. It replays the events in sequence order into a
 model built from recorded data alone (the ledgers, the table of cache producers, the wait-for
@@ -211,6 +218,9 @@ lift a limit on what the replay really consumes (chapter 07, T13).
 host compresses and decompresses the file, and the library reads and writes the uncompressed
 lines.
 
+- The format is `TAPE_VERSION` 2 since stage 11b, which added the cache, `par_fold` delivery,
+  clock, reading and stored-state events and the `cache` entries; a reader refuses a tape of
+  another version by its version.
 - A response body above 1 KiB is stored once per tape, in a blob line named by its BLAKE3 digest,
   and entries refer to it; in the journal, a `ratio_effect` whose body is already journalled (a
   `tool_finished` payload, a conversation message) refers to that event instead of copying it.

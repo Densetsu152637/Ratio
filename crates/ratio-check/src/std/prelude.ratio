@@ -159,9 +159,9 @@ type Stop = {
 }
 enum StopReason { until, max_rounds, no_progress, converged, budget }
 
-// control. Chapter 06 writes `Backoff.exponential(1s, 2.0, 30s)`, a constructor call Ratio does
-// not have; the variants carry records (provisional field names).
-enum Backoff { fixed { delay: Duration }, exponential { start: Duration, factor: Float, max: Duration } }
+// control. The variants carry records, written as variant literals
+// (`Backoff.Exponential { start: 1s, factor: 2.0, max: 30s }`, retry's default; draft 0.20).
+enum Backoff { Fixed { delay: Duration }, Exponential { start: Duration, factor: Float, max: Duration } }
 enum CacheScope { turn, frame, session }
 
 // model

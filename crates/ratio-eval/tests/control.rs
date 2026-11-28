@@ -799,10 +799,9 @@ fn memoised() -> (Int, Int) {
   (list.sum(ys), f(1))
 }
 
-// `Backoff`'s variants are lower case, so a program cannot write one as a literal (a proposed
-// erratum): the default backoff waits about a second before the second attempt.
 fn retried() -> Str {
-  retry(|| { tools.list_dir("d"); "done" }, attempts: 3, on: [ErrorKind.ToolFailed])
+  let b = Backoff.Fixed { delay: 1ms }
+  retry(|| { tools.list_dir("d"); "done" }, attempts: 3, backoff: b, on: [ErrorKind.ToolFailed])
 }
 
 fn fell_back() -> Int {

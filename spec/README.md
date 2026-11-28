@@ -1,12 +1,36 @@
 # The Ratio specification
 
-Version: draft 0.19 (2026-11-29). Status: design; stages 1 to 10 and 11a of the
+Version: draft 0.20 (2026-11-29). Status: design; stages 1 to 10, 11a and 11b of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
-`json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, and the host, the tape and the scheduler) and stage C (the checker's signatures for every built-in
+`json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, and `control`, `rand`, `time` and `state`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.19.** Errata from stage 9, the `math`, `hash`, `diff`, `template`, `vec`,
+**Changes in draft 0.20.** Errata from stage 11b, `control` (with `par_fold` and single-flight
+caches), `rand`, `time` and `state`. No grammar change.
+
+- `C0040` refuses a state write inside a concurrent branch or `par_fold`'s `step`, directly or
+  through a function or harness called there (chapter 03, branch restrictions; chapter 10); a
+  write outside an entry's own frame or its `fork` frames is `Denied { by: attenuation }`
+  (chapter 06, `state`).
+- `Backoff`'s variants are `Fixed` and `Exponential`, so a program can write them as variant
+  literals (`retry`'s default is `Backoff.Exponential { start: 1s, factor: 2.0, max: 30s }`), and
+  a retry's wait is uniform between half the delay and all of it (chapter 06, README, `control`).
+- `time`'s pure functions know `UTC` and fixed offsets only, `local` is `time.today`'s alone,
+  the format set is stated, and `Date.weekday` is ISO, Monday 1 (chapter 06, `time`).
+- Caches: `once` and `session`-scoped `cached` keep separate entries; a `memo` function's entries
+  belong to the `memo` call that made it (its frame, branch, site and occurrence); results carry
+  the labels of what decided them; replay takes hits, misses and `ttl` from the tape, takes a
+  `session` hit's value from the tape only when its type holds no trusted text, and unions its
+  labels with the replaying session's own entry (chapter 06, `control`).
+- `par_fold`'s `step` holds a width slot while it runs (chapter 06, `control`).
+- The turn sequence records wall-clock readings and the digest of each package's stored state at
+  the start of the turn; state is never read from a tape, and a replay writes none (chapters 01
+  and 03). `TAPE_VERSION` is 2 and `HOST_API_VERSION` 2 (`Host::wall_clock`, `Suspend::Control`,
+  `Finished::notices`, the session store), and `rate_limit` and `trace.span` are still host
+  operations (chapters 01 and 10).
+
+**Changes in draft 0.19** (kept for reference). Errata from stage 9, the `math`, `hash`, `diff`, `template`, `vec`,
 `path`, `url` and `codec` built-ins. No grammar change.
 
 - `diff` is a shortest edit script, not Myers' algorithm, whose time exceeds the `product`

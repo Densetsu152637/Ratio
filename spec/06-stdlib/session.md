@@ -59,7 +59,10 @@ while tool gating already lets an entry withhold them from every callee.
 ## `state`: package state
 
 The package's declared `state` (chapter 03). Reads need `sees.state`; writes also need an entry's
-own frame or a `fork` frame of it, and are refused inside concurrent branches.
+own frame or a `fork` frame of it (past `with` blocks), and are refused inside concurrent branches.
+A write from any other frame is `Denied { by: attenuation }`; one without `sees.state` is
+`Denied { by: sees }`; one inside a branch or `par_fold`'s `step` is a fatal `Invalid` (chapter 03,
+branch restrictions; `C0040` from the checker).
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |

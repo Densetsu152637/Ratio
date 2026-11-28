@@ -9,7 +9,7 @@ its submodules. The block forms `par { … }`, `race { … }` and `with timeout`
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
-| `retry` | `<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.exponential { start: 1s, factor: 2.0, max: 30s }, on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T` | Calls `f` until it returns, or raises an error whose kind is not in `on`, or `attempts` calls have failed (then the last error propagates). Waits between attempts follow `backoff` (`fixed { delay }`, `exponential { start, factor, max }`, among the shared types), with jitter drawn from the branch's seeded generator (`data`, `rand`). `Denied`, `Budget` and `Cancelled` are never retried, whatever `on` says | Errors of `f` | as `f`, plus `effect` |
+| `retry` | `<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.Exponential { start: 1s, factor: 2.0, max: 30s }, on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T` | Calls `f` until it returns, or raises an error whose kind is not in `on`, or `attempts` calls have failed (then the last error propagates). Waits between attempts follow `backoff` (`Fixed { delay }`, `Exponential { start, factor, max }`, among the shared types), with jitter drawn from the branch's seeded generator (`data`, `rand`): each wait is uniform between half the delay and all of it. `Denied`, `Budget` and `Cancelled` are never retried, whatever `on` says | Errors of `f` | as `f`, plus `effect` |
 | `timeout` | `<T>(d: Duration, f: fn() -> T) -> T` | Runs `f`, cancelling it after `d`; `d` is a deadline for every host effect inside (chapter 03) | `Timeout` | as `f` |
 | `race` | `<T>(fs: [fn() -> T]) -> T` | Runs all, returns the first success, cancels the rest; the winner and each loser's cancellation point are recorded for replay. Returns without waiting for losers' `drain`-class tool calls, which the drain fence holds (chapter 03) | the error of the first function in list order, if all fail | as `fs` |
 | `fallback` | `<T>(fs: [fn() -> T], on: [ErrorKind] = [ModelFailed, RateLimited, Timeout, SchemaMismatch, Unsupported]) -> T` | Tries each in order; moves to the next only on the listed kinds | the last error | as `fs` |
@@ -44,7 +44,9 @@ and settled handling; `Cancelled`, `Replay` and the frame's own `Budget` propaga
 `par_map_settled`. With `order: index`, outcome i is delivered only after outcomes 0 to i−1; with
 `order: completion`, outcomes are delivered as they complete, and each delivery is an event on the
 turn sequence (chapter 01), replayed in recorded order. `step` runs in the caller, never
-concurrently with itself, while branches are live, so it is under the branch restrictions
+concurrently with itself, while branches are live (holding a width slot while it runs, taken
+ahead of the branches waiting to start, and giving it back between outcomes), so it is under the
+branch restrictions
 (chapter 03): no state writes, no model call on or append to a conversation it did not create,
 and no assignment to captured `var`s. It may make other effects (a `session.stream`, a judging
 model call); their keys carry the branch-path element `c<site>#<occurrence>.fold`. `Stop` cancels
@@ -112,7 +114,19 @@ All three are **single-flight**:
   the recorded producer, whatever the replaying run's progress: it stays parked until that producer
   finishes in the replaying run, or takes the stored value at once if it already has.
 - A hit, single-flight or not, that would deliver a labelled value to a frame whose `sees` lacks
-  `secrets` raises `Denied { by: sees }` (chapter 04). A `ratio_cache` entry stores the labels of
+  `secrets` raises `Denied { by: sees }` (chapter 04). Every result of a lookup also carries the
+  labels of what decided it: the key's, `scope`'s and `ttl`'s, and a `memo` argument's deeply.
+- **Keys.** `once` and `cached(scope: session)` keep separate entries: `once("k", f)` never finds
+  what `cached("k", f, scope: session)` stored, nor the reverse. A `memo` function's entries belong
+  to the `memo` call that made it, identified by its frame path, branch path, site and
+  occurrence, so two `memo` calls of one function remember separately.
+- **Replay.** A hit or miss is a recorded decision: replay takes it from the tape, so whether an
+  entry had expired (`ttl`) is never decided again. A hit on a `session` entry records the entry's
+  value on the tape (an entry whose request digest is `cache`), and replay takes it from there only
+  when `T` holds no trusted text (every text position untrusted): otherwise the value must come
+  from the replaying session's own store, or the replay diverges, so a crafted tape cannot forge
+  trusted text through a cache. A value taken from the tape keeps its recorded labels and gains
+  those of the replaying session's own entry for the key, when its store holds one. A `ratio_cache` entry stores the labels of
   every leaf with the value and a hit restores them; the entry is redacted like `ratio_effect`
   wherever it leaves the daemon.
 

@@ -522,7 +522,9 @@ any function or harness these call, the checker forbids, and the interpreter ref
   `step`, inside that `step` call).
 
 The checker does not yet refuse the first rule (`var`s assigned inside a branch); the interpreter
-does, at run time. A violation is a defect of the program, not a recoverable failure: its
+does, at run time. The checker refuses the second as `C0040`: a state write written in a branch or
+in `step`, or a function or harness called there that writes state, directly or through what it
+calls (a function value made outside the branch is refused at run time only). A violation is a defect of the program, not a recoverable failure: its
 `Invalid` is fatal to the evaluation, and no `catch`, `result` or sibling `race` branch can
 swallow it.
 
@@ -660,6 +662,9 @@ state: { rejections: Map<Str, Int>, plan: Untrusted<Plan>? } = { rejections: {},
 - State belongs to **one agent**: the session root's for a `@turn` entry; each subagent's own for
   a `@task` entry. A frame reads it only if its `sees` includes `state` (chapter 04).
 - At most 64 KiB of JSON. A larger value raises `Invalid` at `state.set`.
+- A replay writes no state, and reads state from the replaying session's store only, never from
+  a tape: the tape records the digest of the stored state the turn started from, and a replay from
+  a store holding anything else diverges (chapter 01).
 - On resume after a restart, the newest `ratio_state` event is read back. A branch or a rewind of
   the conversation keeps the state as of its cut point.
 - **Type changes.** When the stored type digest equals the declared type's, the value is used.

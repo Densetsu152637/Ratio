@@ -498,10 +498,10 @@ impl Machine {
                         })
                 };
                 match variant(self, &b) {
-                    Some((_, v, p)) if v == "fixed" => {
+                    Some((_, v, p)) if v == "Fixed" => {
                         Backoff::Fixed(dur(&p, "delay").unwrap_or(0))
                     }
-                    Some((_, v, p)) if v == "exponential" => Backoff::Exponential {
+                    Some((_, v, p)) if v == "Exponential" => Backoff::Exponential {
                         start: dur(&p, "start").unwrap_or(0),
                         factor: p
                             .as_ref()

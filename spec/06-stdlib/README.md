@@ -158,7 +158,7 @@ type Folded<A> = { value: A, delivered: Int, stopped: Bool }
 enum StreamStop { done, until, max_tokens }                        // model.stream
 type Streamed = { text: Str, stopped: StreamStop }
 // Stop and Round: chapter 05
-enum Backoff { fixed { delay: Duration }, exponential { start: Duration, factor: Float, max: Duration } }
+enum Backoff { Fixed { delay: Duration }, Exponential { start: Duration, factor: Float, max: Duration } }
                                                                    // retry (control)
 enum CacheScope { turn, frame, session }                           // cached (control)
 // Countable (model.count_tokens): a bound, not a type: Str or Untrusted<Str>, Prompt, Conversation

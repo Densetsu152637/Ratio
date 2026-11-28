@@ -148,7 +148,13 @@ admission by reservation (chapter 04), and are recorded with each admission; a r
 recorded count and never asks again. `conversation_digest` returns the head of a conversation's chained
 digest (chapter 01). Stage 11a ships `HOST_API_VERSION` 1, validated by the `RatioHost` spike;
 the operations still carried by `operate` are typed by the stages that implement them, each a
-version bump.
+version bump. Stage 11b ships `HOST_API_VERSION` 2: the trait gains `wall_clock` (returning a
+`WallClock`: UTC microseconds and the local zone's offset, with a default that reads the system
+clock in UTC), and what an evaluation gives its host gains `Suspend::Control` (requests the
+scheduler answers, opaque to hosts), `Finished::notices` and the session store
+(`SessionStore`, given to each turn with `Evaluation::with_store`; the host must take its journal
+after every turn). It also ships `TAPE_VERSION` 2 (chapter 01, "Tape storage"). `rate_limit` and
+`trace.span` are still carried by `operate` in 11b.
 
 ## What it touches in Imperium
 
@@ -575,6 +581,7 @@ the limits; `C0031`, `C0032` and `C0039` are warnings):
 | `C0037` | A statically secret value (`Secret<T>`) where an unlabelled value is required, at a secrecy sink, or reaching a generic function that may reach a secrecy sink |
 | `C0038` | A type that must be schema-able and is not, or a schema attribute that does not fit its field (including a `@pattern` outside the common regular-expression syntax) |
 | `C0039` | Warning: a condition derived from model or tool output is the only guard on an effect that writes, runs a command, delegates, reaches the network or runs a model-chosen tool (lint `model_guard`) |
+| `C0040` | `state.set`, `state.update` or `state.reset` inside a branch of `par`, `race`, `par_map`, `par_map_settled` or `par_fold`, or inside `par_fold`'s `step`, directly or through a function or harness called there |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,
