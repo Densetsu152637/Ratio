@@ -795,13 +795,13 @@ impl Machine {
         let loc = l.at_loc();
         match a {
             CacheAnswer::Value(v) => self.deliver_hit(v.with_labels(l.labels), loc),
-            CacheAnswer::Stored(text) => {
+            CacheAnswer::Stored(text, extra) => {
                 // A persistent entry's JSON, decoded at `T`: charged on its length first.
                 if let Err(e) = self.charge(steps_for(text.len() as u64), loc) {
                     return self.fail(e);
                 }
                 match self.decode_stored(&text, l.ty.unwrap_or(0), loc) {
-                    Ok(v) => self.deliver_hit(v.with_labels(l.labels), loc),
+                    Ok(v) => self.deliver_hit(v.with_labels(l.labels | extra), loc),
                     Err(e) => self.fail(e),
                 }
             }

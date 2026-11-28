@@ -361,7 +361,10 @@ impl Scheduler {
                 cache: name,
                 from: "store".to_owned(),
             });
-            return self.answer(id, CacheAnswer::Stored(r.value));
+            return self.answer(
+                id,
+                CacheAnswer::Stored(r.value, crate::labels::Labels::NONE),
+            );
         }
         // Being computed: wait, unless waiting would close a cycle.
         if let Some(f) = self.caches.flights.get(&l.key) {
@@ -544,23 +547,32 @@ impl Scheduler {
             let p = self.machine_of(id).prepared();
             digest::holds_trusted_text(p, ty)
         };
-        let from_tape = if trusted {
-            None
-        } else {
-            match t.cached_value(at) {
-                Some(Ok((text, _))) => Some(text),
-                Some(Err(_)) | None => None,
-            }
-        };
-        let text = from_tape.or_else(|| {
-            // Trusted text (or a redacted body) only from this session's sealed store.
-            let store = self.store.clone()?;
+        // This session's own (sealed) entry for the key, if it holds one.
+        let own = self.store.clone().and_then(|store| {
             let now = self.host.wall_clock().utc_micros;
             let r = store.cache_get(&self.store_key(l), now)?;
             (r.ty == l.type_hex).then_some(r.value)
         });
-        if let Some(text) = text {
-            self.answer(id, CacheAnswer::Stored(text));
+        let from_tape = if trusted {
+            None
+        } else {
+            match t.cached_value(at) {
+                Some(Ok((text, labels))) => {
+                    // The tape's value keeps its labels and gains those of this session's own
+                    // entry: a tape can add labels, never remove them.
+                    let gained = own.as_deref().map_or(
+                        crate::labels::Labels::NONE,
+                        crate::control::store::text_labels,
+                    );
+                    Some((text, labels | gained))
+                }
+                Some(Err(_)) | None => None,
+            }
+        };
+        // Trusted text (or a redacted body) only from this session's sealed store.
+        let text = from_tape.or_else(|| own.map(|t| (t, crate::labels::Labels::NONE)));
+        if let Some((text, labels)) = text {
+            self.answer(id, CacheAnswer::Stored(text, labels));
         } else {
             let msg = format!(
                 "the session-cache hit `{at}` cannot be replayed: its value holds trusted text \

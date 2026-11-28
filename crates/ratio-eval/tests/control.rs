@@ -1410,3 +1410,46 @@ fn a_tape_of_another_version_is_refused_by_its_version() {
         .expect("refused");
     assert!(e.contains("tape version"), "{e}");
 }
+
+const STORE_LABELS: &str = r#"
+fn fill() -> Untrusted<Str> { once("k", || tools.read_file("a.env").text) }
+harness plain() -> Untrusted<Str> { once("k", || "none") }
+fn main() -> Untrusted<Str> { plain() }
+"#;
+
+/// A replayed session-store hit keeps the tape's labels and gains those of this session's own
+/// entry: a crafted tape whose value is unlabelled cannot carry the secret into a frame
+/// without `secrets`.
+#[test]
+fn a_replayed_store_hit_gains_the_labels_of_the_sessions_own_entry() {
+    let p = support::prepared(STORE_LABELS);
+    let store = Arc::new(SessionStore::new([4; 32]).unwrap());
+    let h = host(secrets, 0);
+    assert_eq!(shown(&p, &run_stored(&p, "fill", &h, &store)), r#""ok""#);
+    let (f, text) = record_opts(
+        &p,
+        "main",
+        secrets,
+        RecordOptions::new([7; 32]).unwrap(),
+        Some(&store),
+    );
+    assert_eq!(kind(&p, &f), "Denied");
+    let entry = text
+        .lines()
+        .find(|l| l.contains("\"q\":\"cache\""))
+        .expect("the hit's value on the tape")
+        .to_owned();
+    assert!(entry.contains("\\\"s\\\",1,"), "{entry}");
+    let at = str_field(&entry, "e");
+    let forged =
+        format!("{{\"e\":\"{at}\",\"q\":\"cache\",\"v\":[\"s\",\"[[\\\"s\\\",0,\\\"ok\\\"]]\"]}}");
+    let crafted = text.replacen(&entry, &forged, 1);
+    let r = replay_with_store(&p, "main", secrets, &crafted, &store);
+    match &r.outcome {
+        Outcome::Raised(e) => {
+            assert_eq!(e.kind(&p), "Denied", "{}", shown(&p, &r));
+            assert_eq!(e.denied_by(&p).as_deref(), Some("sees"));
+        }
+        Outcome::Returned(_) => panic!("the unlabelled value reached the frame"),
+    }
+}

@@ -144,7 +144,9 @@ pub(crate) enum CacheAnswer {
     /// A hit: the stored value (the machine adds the lookup's labels).
     Value(Value),
     /// A hit on a persistent entry: its labelled JSON, decoded at `T`.
-    Stored(String),
+    /// The labels are added to the decoded value's: in replay, those of the tape's entry and
+    /// of this session's own entry for the key (replay may add labels, never remove them).
+    Stored(String, Labels),
     /// A miss: compute, as the key's producer (`registered`), or, to avoid a wait-for cycle,
     /// without becoming one.
     Compute {
