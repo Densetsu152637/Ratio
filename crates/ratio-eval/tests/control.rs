@@ -1347,3 +1347,52 @@ fn a_forged_promoted_waiter_raises_replay_instead_of_hanging() {
     });
     assert_eq!(r, Some(true));
 }
+
+const CHURN: &str = r#"
+fn churn(n: Int) -> Int {
+  let xs = list.map(list.range(0, n), |i: Int| cached("k", || i, scope: CacheScope.session, ttl: 0ms))
+  list.len(xs)
+}
+"#;
+
+/// A session entry rewritten over and over (`ttl: 0ms`): one pending record per key, so the
+/// turn's work is linear in its lookups and one record is written.
+#[test]
+fn a_rewritten_session_entry_queues_one_record_in_linear_time() {
+    let p = support::prepared(CHURN);
+    let mut took = Vec::new();
+    for n in [20_000i64, 160_000] {
+        let p = Arc::clone(&p);
+        let (elapsed, journal) = within(300, move || {
+            let store = Arc::new(SessionStore::new([2; 32]).unwrap());
+            let h = host(reads, 0);
+            h.load(&p);
+            let session = h.session();
+            let entry = p.find("main.ratio", "churn").expect("an entry");
+            let t0 = std::time::Instant::now();
+            let limits = Limits {
+                steps: 100_000_000,
+                ..Limits::default()
+            };
+            let eval = ratio_eval::evaluate_with(
+                Arc::clone(&p),
+                entry,
+                vec![Value::int(n)],
+                limits,
+                CancelToken::new(),
+                &session,
+                Arc::clone(&h) as Arc<dyn Host>,
+            )
+            .expect("starts")
+            .with_store(Arc::clone(&store));
+            let f = ratio_eval::block_on(eval);
+            assert_eq!(shown(&p, &f), n.to_string());
+            (t0.elapsed(), store.take_journal())
+        })
+        .expect("finishes");
+        assert_eq!(journal.len(), 1, "one record for the one key");
+        took.push(elapsed);
+    }
+    // Eight times the lookups: well under the 64 times a quadratic queue would take.
+    assert!(took[1] < took[0] * 24 + Duration::from_secs(2), "{took:?}");
+}

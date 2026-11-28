@@ -98,7 +98,12 @@ pub(super) struct Caches {
     waiting: HashMap<TaskId, (KeyDigest, String)>,
     /// Persistent entries to write at the end of the turn: package, key (hex), type digest,
     /// expiry and labelled JSON.
-    to_store: Vec<Persist>,
+    /// One pending record per store key (a later one replaces it), with its sequence number.
+    to_store: HashMap<String, (u64, Persist)>,
+    /// The pending records' keys in the order they were written, oldest first (an entry whose
+    /// sequence number no longer matches was replaced; the queue is compacted as it grows).
+    to_store_order: std::collections::VecDeque<(u64, String)>,
+    to_store_seq: u64,
     // ---- replay ----
     /// How each producer ended in this run (its `at`): the value, or none for a failure.
     replayed: HashMap<String, Option<Value>>,
@@ -690,22 +695,50 @@ impl Scheduler {
             let k = self.store_key(&f.lookup);
             // The store keeps at most 1 MiB of entries (the oldest go first): so does what
             // waits to be written.
-            self.caches.to_store_bytes += text.len();
-            self.caches.to_store.push(Persist {
+            self.queue_store(Persist {
                 package: Arc::clone(&f.lookup.package),
                 key: k,
                 ty: f.lookup.type_hex.clone(),
                 expires,
                 value: text,
             });
-            while self.caches.to_store_bytes > crate::control::store::MAX_CACHE_BYTES
-                && !self.caches.to_store.is_empty()
-            {
-                let old = self.caches.to_store.remove(0);
-                self.caches.to_store_bytes -= old.value.len();
-            }
         }
         self.store_entry(&f.lookup, at, value);
+    }
+
+    /// Queues a persistent entry for the end of the turn: one per store key (a later write
+    /// replaces an earlier one), and at most what the store keeps (1 MiB, the oldest going
+    /// first), in amortised constant time per write.
+    fn queue_store(&mut self, e: Persist) {
+        if self.store.is_none() {
+            return;
+        }
+        let c = &mut self.caches;
+        c.to_store_seq += 1;
+        let seq = c.to_store_seq;
+        c.to_store_bytes += e.value.len();
+        let key = e.key.clone();
+        if let Some((_, old)) = c.to_store.insert(key.clone(), (seq, e)) {
+            c.to_store_bytes -= old.value.len();
+        }
+        c.to_store_order.push_back((seq, key));
+        while c.to_store_bytes > crate::control::store::MAX_CACHE_BYTES {
+            let Some((s, k)) = c.to_store_order.pop_front() else {
+                break;
+            };
+            if c.to_store.get(&k).is_some_and(|(x, _)| *x == s)
+                && let Some((_, old)) = c.to_store.remove(&k)
+            {
+                c.to_store_bytes -= old.value.len();
+            }
+        }
+        // Replaced records leave stale keys in the queue: compacted once they outnumber the
+        // live ones, so the queue stays within twice the records pending.
+        if c.to_store_order.len() > 2 * c.to_store.len() + 16 {
+            let live = &c.to_store;
+            c.to_store_order
+                .retain(|(s, k)| live.get(k).is_some_and(|(x, _)| x == s));
+        }
     }
 
     /// Keeps a produced value for the rest of the turn (or its frame), a heap slot each.
@@ -896,9 +929,15 @@ impl Scheduler {
         let Some(store) = self.store.clone() else {
             return;
         };
-        for e in std::mem::take(&mut self.caches.to_store) {
-            store.cache_put(&e.package, &e.key, &e.ty, e.expires, e.value);
+        let mut pending = std::mem::take(&mut self.caches.to_store);
+        for (seq, key) in std::mem::take(&mut self.caches.to_store_order) {
+            if pending.get(&key).is_some_and(|(s, _)| *s == seq)
+                && let Some((_, e)) = pending.remove(&key)
+            {
+                store.cache_put(&e.package, &e.key, &e.ty, e.expires, e.value);
+            }
         }
+        self.caches.to_store_bytes = 0;
         let m = self.machine_of(0);
         let p = Arc::clone(m.prepared());
         let heap = m.heap().clone();
