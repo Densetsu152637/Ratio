@@ -62,7 +62,8 @@ fn start(
 fn run(p: &Arc<Prepared>, name: &str, h: &Arc<ScriptedHost>) -> Finished {
     h.load(p);
     let session = h.session();
-    ratio_eval::block_on(start(p, name, Arc::clone(h) as Arc<dyn Host>, &session))
+    let eval = start(p, name, Arc::clone(h) as Arc<dyn Host>, &session);
+    support::with_timeout(move || ratio_eval::block_on(eval))
 }
 
 fn run_stored(
@@ -75,7 +76,7 @@ fn run_stored(
     let session = h.session();
     let eval =
         start(p, name, Arc::clone(h) as Arc<dyn Host>, &session).with_store(Arc::clone(store));
-    ratio_eval::block_on(eval)
+    support::with_timeout(move || ratio_eval::block_on(eval))
 }
 
 fn record(
@@ -93,7 +94,7 @@ fn record(
     ));
     let eval = start(p, name, Arc::clone(&tape) as Arc<dyn Host>, &session)
         .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
-    let f = ratio_eval::block_on(eval);
+    let f = support::with_timeout(move || ratio_eval::block_on(eval));
     let text = tape.tape();
     (f, text, tape)
 }
@@ -121,7 +122,8 @@ fn replay(
     );
     let eval = start(p, name, Arc::clone(&tape) as Arc<dyn Host>, &session)
         .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
-    Ok((ratio_eval::block_on(eval), tape, inner))
+    let f = support::with_timeout(move || ratio_eval::block_on(eval));
+    Ok((f, tape, inner))
 }
 
 fn shown(p: &Prepared, f: &Finished) -> String {
@@ -1451,4 +1453,131 @@ fn a_replayed_store_hit_gains_the_labels_of_the_sessions_own_entry() {
         }
         Outcome::Returned(_) => panic!("the unlabelled value reached the frame"),
     }
+}
+
+/// The event lines of the kinds stage 11b added, by their index in the tape's lines.
+fn stage_11b_lines(text: &str) -> Vec<usize> {
+    let kinds = [
+        "\"ev\":\"cache_",
+        "\"ev\":\"fold\"",
+        "\"ev\":\"clock\"",
+        "\"ev\":\"reading\"",
+        "\"ev\":\"state\"",
+    ];
+    text.lines()
+        .enumerate()
+        .filter(|(_, l)| kinds.iter().any(|k| l.contains(k)))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The string and number fields of an event line (`"name":value`), past `seq` and `ev`.
+fn fields(line: &str) -> Vec<(String, String)> {
+    let body = line.trim_start_matches('{').trim_end_matches('}');
+    let mut out = Vec::new();
+    for part in body.split(",\"") {
+        let part = part.trim_start_matches('"');
+        if let Some((k, v)) = part.split_once("\":")
+            && k != "seq"
+            && k != "ev"
+            && !v.starts_with('{')
+        {
+            out.push((k.to_owned(), v.to_owned()));
+        }
+    }
+    out
+}
+
+/// A program, its entry and its host's setup.
+type Case = (&'static str, &'static str, fn(&ScriptedHost));
+
+/// Every cache, fold, clock, reading and state line of two tapes, mutated four ways with a
+/// fixed seed (a field swapped for the same field of another line, the line dropped, the line
+/// duplicated, its sequence number changed): each replay ends in `Replay` (or a refused load)
+/// or the honest result, within the time limit.
+#[test]
+fn mutated_stage_11b_events_end_in_replay_or_the_honest_result() {
+    let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move |n: usize| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        usize::try_from(rng % (n.max(1) as u64)).unwrap_or(0)
+    };
+    let cases: [Case; 2] = [
+        (TWO_KEYS, "main", slow_writes),
+        (FOLD, "by_completion", reads),
+    ];
+    let mut tried = 0;
+    for (source, name, setup) in cases {
+        let p = support::prepared(source);
+        let (f, text, _) = record(&p, name, setup, 3);
+        let honest = shown(&p, &f);
+        let lines: Vec<&str> = text.lines().collect();
+        let targets = stage_11b_lines(&text);
+        assert!(!targets.is_empty(), "{name}");
+        for &i in &targets {
+            let line = lines[i];
+            let mut variants: Vec<String> = Vec::new();
+            // A field swapped for the same field of another line that has it.
+            let fs = fields(line);
+            if !fs.is_empty() {
+                let (k, v) = &fs[next(fs.len())];
+                let others: Vec<String> = targets
+                    .iter()
+                    .filter(|&&j| j != i)
+                    .filter_map(|&j| {
+                        fields(lines[j])
+                            .into_iter()
+                            .find(|(k2, v2)| k2 == k && v2 != v)
+                            .map(|(_, v2)| v2)
+                    })
+                    .collect();
+                if !others.is_empty() {
+                    let w = &others[next(others.len())];
+                    let mut m = lines.clone();
+                    let swapped =
+                        line.replacen(&format!("\"{k}\":{v}"), &format!("\"{k}\":{w}"), 1);
+                    m[i] = &swapped;
+                    variants.push(renumber(&m.join("\n")));
+                }
+            }
+            // Dropped.
+            let mut m = lines.clone();
+            m.remove(i);
+            variants.push(renumber(&m.join("\n")));
+            // Duplicated.
+            let mut m = lines.clone();
+            m.insert(i, line);
+            variants.push(renumber(&m.join("\n")));
+            // Its sequence number changed (a gap or a repeat).
+            let seq: u64 = line[7..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .unwrap();
+            let bumped = line.replacen(
+                &format!("{{\"seq\":{seq},"),
+                &format!("{{\"seq\":{},", seq + 1 + next(3) as u64),
+                1,
+            );
+            let mut m = lines.clone();
+            m[i] = &bumped;
+            variants.push(m.join("\n") + "\n");
+            for v in variants {
+                tried += 1;
+                let got = match replay(&p, name, setup, &v, Some(next(100) as u64)) {
+                    Err(_) => "Replay".to_owned(),
+                    Ok((r, _, _)) if kind(&p, &r) == "Replay" => "Replay".to_owned(),
+                    Ok((r, _, _)) => shown(&p, &r),
+                };
+                assert!(
+                    got == "Replay" || got == honest,
+                    "{name}, line {i}: {got}\n{v}"
+                );
+            }
+        }
+    }
+    assert!(tried > 20, "{tried} mutations");
 }

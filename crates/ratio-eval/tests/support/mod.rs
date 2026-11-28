@@ -231,3 +231,17 @@ pub fn normal(text: &str) -> J {
     }
     .value()
 }
+
+/// How long a test evaluation may take before it counts as a hang.
+pub const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Runs `f` on a thread of its own and panics if it takes longer than [`TIMEOUT`]: a hang
+/// fails the test instead of stalling the suite.
+pub fn with_timeout<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(TIMEOUT)
+        .unwrap_or_else(|_| panic!("timed out after {TIMEOUT:?}: the evaluation hung"))
+}
