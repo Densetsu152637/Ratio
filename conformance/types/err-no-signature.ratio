@@ -2,11 +2,11 @@
 // expect: check-error C0034 at 10:11
 
 fn f(xs: [Int], ys: [Int]) -> Int {
-  let pairs = rand.shuffle(xs)
+  let pairs = hash.md5("x")
   1
 }
 
 fn g() -> Int {
-  let r = retry(|| 1)
+  let r = math.sin(1.0)
   1
 }

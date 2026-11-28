@@ -23,13 +23,21 @@ harness answer(question: Str) -> Str {
 
 ## Status
 
-Specification draft 0.14. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
+Specification draft 0.18. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
 are built: the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR with the core interpreter (the pure language, with run-time secrecy labels;
 effects arrive with stage 11's host), and the first data built-ins (`text`, and `re` on a
 linear-time engine) with their cost classes and the bounded pool large built-ins run on.
 Stage 10, frames, is built too: harness calls, entries and `with` blocks open frames
-attenuated in every dimension, with budget ledgers that admit effects by reservation. Ratio is a language in its own right: this repository holds its specification,
+attenuated in every dimension, with budget ledgers that admit effects by reservation.
+Stage 11a is built: the `Host` trait every effect crosses (`HOST_API_VERSION` 1) with the sink
+guard the interpreter wraps around every host, the scheduler that runs `par`, `race`,
+`par_map` and timeouts with real concurrency within the width (cancellation by class, the
+drain fence, deadlines), the scripted test host and the host contract suite, and the effect
+tape (`TAPE_VERSION` 1) that records a turn and replays it verified against the tape alone.
+Stage 8 adds `json`, `list` and `map`. Stage C makes the checker complete for harness
+authors: every built-in outside the stage 9 data modules has a checked signature, and the
+`ratio check` command checks packages on disk. Ratio is a language in its own right: this repository holds its specification,
 its implementation, its conformance suite and its releases. Imperium is a host: it depends on a
 release of the `ratio` library and implements its `Host` trait against the agent engine
 ([chapter 10](spec/10-implementation.md#the-repository-split-and-the-boundary) says which stages
@@ -45,7 +53,8 @@ belong to which repository).
 | [`crates/ratio-names/`](crates/ratio-names/README.md) | Package and library `ratio-names`: modules and names (stage 3): sources, imports, source-qualified names, the `Registry` trait and name resolution |
 | [`crates/ratio-check/`](crates/ratio-check/README.md) | Package and library `ratio-check`: the type checker (stage 4) with schemas and taint (stage 5): types, subtyping, inference, exhaustiveness, constants, sinks, trust sites, secrets, schemas, type digests and `harnesses.check`, and the side tables later stages read |
 | [`crates/ratio-ir/`](crates/ratio-ir/README.md) | Package and library `ratio-ir`: the Core IR (stage 6): lowering, site ids, the canonical form and the IR hash |
-| [`crates/ratio-eval/`](crates/ratio-eval/README.md) | Package and library `ratio-eval`: the core interpreter (stage 6): the prepared form, labelled values, the evaluator and its limits; the `text` and `re` built-ins (stage 7), the `json`, `list` and `map` built-ins (stage 8), the regex engine and the offload pool (stage 7); `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` (stage 9) |
+| [`crates/ratio-cli/`](crates/ratio-cli/README.md) | Package `ratio-cli`, binary `ratio`: `ratio check` parses, resolves, type-checks and taint-checks packages on disk (stage C) |
+| [`crates/ratio-eval/`](crates/ratio-eval/README.md) | Package and library `ratio-eval`: the core interpreter (stage 6): the prepared form, labelled values, the evaluator and its limits; the `text` and `re` built-ins (stage 7), the `json`, `list` and `map` built-ins (stage 8), the regex engine and the offload pool (stage 7); frames (stage 10); the `Host` trait, the sink guard, the scheduler, `ScriptedHost`, the host contract suite and the tape (stage 11a); `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` (stage 9) |
 | `std/` | The built-in packages' sources (`std:default` and the rest), embedded by the `ratio` library; it arrives with stage 23 |
 | `conformance/` | The conformance corpus, by chapter (`syntax/`, `names/`, `types/`, `taint/`, `eval/`, `data/` and `frames/` so far); `spec-map.txt` names the chapters each directory tests; `builtins.txt` lists every built-in of chapter 06 with its signature, Needs and cost class, generated from the chapter (regenerate with `RATIO_BLESS=1 cargo test -p ratio-lang --test spec builtins`) |
 | `scripts/` | The checks CI runs: `check-rust.sh`, and `ci/check-links.py` and `ci/check-license.py` |
@@ -71,15 +80,34 @@ The conformance runner alone is `cargo test -p ratio-syntax --test conformance`.
 the minimum Rust version, the Markdown (markdownlint and relative links), the licence, and the
 workflow files; [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks and the conventions.
 
+## Checking harnesses with `ratio check`
+
+Install the command from a checkout (it lands in Cargo's `bin` folder, normally on `PATH`):
+
+```sh
+cargo install --path crates/ratio-cli --locked
+ratio check path/to/harness.ratio            # one file; its folder is the source root
+ratio check path/to/package/ other.ratio     # a folder: its main.ratio, else its one `meta` file
+ratio check --json harness.ratio             # one JSON object per diagnostic
+```
+
+Or run it without installing: `cargo run -p ratio-cli -- check harness.ratio`. Each diagnostic
+is `file:line:col: severity CODE: message` with the source line and a caret; the exit status is
+0 when clean (warnings allowed), 1 with errors and 2 for a usage or I/O error. Packages named
+together may import one another as `user:<name>`; the `std:` packages arrive with stage 23, so
+until then a `std:` import is reported as not found. Built-ins of the stage 9 data
+modules (`math` to `codec`) are reported `C0034` until that stage lands.
+[crates/ratio-cli/README.md](crates/ratio-cli/README.md) has the details.
+
 ## Using Ratio from a host
 
-Depend on a release tag. None exists yet: the first, `v0.1.0`, is tagged after the workspace
-lands on `main`. The crates are not on crates.io (`publish = false`); publishing, and reserving
+Depend on a release tag (the [releases](https://github.com/Densetsu152637/Ratio/releases) list
+them; `v0.2.0` is the first with the `Host` trait). The crates are not on crates.io (`publish = false`); publishing, and reserving
 the names, is deferred until the user's account is set up for it.
 
 ```toml
 [dependencies]
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.1.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.2.0" }
 ```
 
 ```rust

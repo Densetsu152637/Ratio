@@ -288,6 +288,7 @@ pub fn check(loaded: &Loaded) -> Checked {
 /// for function values too.
 #[doc(hidden)]
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent attributes")]
 pub struct BuiltinRules {
     /// The name as a program writes it (`trust`, `meta.harness`).
     pub name: String,
@@ -295,17 +296,38 @@ pub struct BuiltinRules {
     pub attrs: Vec<String>,
     /// Whether it has type parameters.
     pub generic: bool,
+    /// Its parameters in order, by name as a program writes it (a keyword's trailing `_`
+    /// dropped), and whether each has a default.
+    pub param_specs: Vec<(String, bool)>,
+    /// Each parameter's type as the table writes it.
+    pub param_types: Vec<String>,
+    /// The kinds of effect it makes ([`Effects::names`]) as its attributes give them, the
+    /// derived `other` and `secrecy_sink` included.
+    pub effect_kinds: Vec<&'static str>,
     /// Why it may not be used as a function value, if it may not.
     pub refused_as_value: Option<&'static str>,
+    /// Its parameters' names, in order (a host receives the arguments by these names).
+    pub params: Vec<String>,
+    /// The words of its `@effect(…)` attributes (`model`, `write`, `network`, …).
+    pub effects: Vec<String>,
+    /// The words of its `@tool(…)` attributes.
+    pub tools: Vec<String>,
+    /// `@pure`, `@local`, `@secrecy_sink` and `@user`.
+    pub pure: bool,
+    pub local: bool,
+    pub secrecy_sink: bool,
+    pub user: bool,
 }
 
-/// Every built-in function of the table, with its attributes. For tests.
+/// Every built-in function of the table, with its attributes and parameter names (for tests,
+/// and for the interpreter, which names the arguments it hands a host).
 #[doc(hidden)]
 #[must_use]
 pub fn builtin_rules() -> Vec<BuiltinRules> {
     let mut internal = Vec::new();
     let mut out = Vec::new();
     for m in check::std_modules(&mut internal).iter().skip(1) {
+        let source = m.source.as_str();
         for item in &m.module.items {
             let ratio_syntax::ast::ItemKind::Fn(decl) = &item.kind else {
                 continue;
@@ -322,7 +344,35 @@ pub fn builtin_rules() -> Vec<BuiltinRules> {
                 name,
                 attrs: item.attrs.iter().map(|a| a.name.name.clone()).collect(),
                 generic,
+                param_specs: decl
+                    .params
+                    .iter()
+                    .map(|p| {
+                        (
+                            builtins::builtin_name(&p.name.name).to_owned(),
+                            p.default.is_some(),
+                        )
+                    })
+                    .collect(),
+                param_types: decl
+                    .params
+                    .iter()
+                    .map(|p| {
+                        source
+                            .get(p.ty.span.start..p.ty.span.end)
+                            .unwrap_or("")
+                            .to_owned()
+                    })
+                    .collect(),
                 refused_as_value: traits.value_refusal(generic),
+                effect_kinds: traits.effects.names(),
+                params: decl.params.iter().map(|p| p.name.name.clone()).collect(),
+                effects: builtins::attr_words(&item.attrs, "effect"),
+                tools: builtins::attr_words(&item.attrs, "tool"),
+                pure: item.attrs.iter().any(|a| a.name.name == "pure"),
+                local: traits.local,
+                secrecy_sink: traits.secrecy_sink,
+                user: traits.user,
             });
         }
     }

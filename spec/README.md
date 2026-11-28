@@ -1,11 +1,120 @@
 # The Ratio specification
 
-Version: draft 0.16 (2026-11-26). Status: design; stages 1 to 8 and 10 of the implementation
-(the token reader, the parser, modules and names, the type checker, schemas and taint, the IR
-and core interpreter, the `text` and `re` built-ins with the offload pool, the `json`, `list`
-and `map` built-ins, and frames) are built in this repository.
+Version: draft 0.19 (2026-11-29). Status: design; stages 1 to 10 and 11a of the
+implementation (the token reader, the parser, modules and names, the type checker, schemas and
+taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
+`json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, and the host, the tape and the scheduler) and stage C (the checker's signatures for every built-in
+and `ratio check`) are built in this repository.
 
-**Changes in draft 0.16.** Errata from stage 8, Data II. No grammar change.
+**Changes in draft 0.19.** Errata from stage 9, the `math`, `hash`, `diff`, `template`, `vec`,
+`path`, `url` and `codec` built-ins. No grammar change.
+
+- `diff` is a shortest edit script, not Myers' algorithm, whose time exceeds the `product`
+  class's bound on very unequal inputs; `Diff`, `DiffLine`, `Url` and `DiffOp` are declared
+  among the shared types, generic in the text type so that what comes out of untrusted text is
+  untrusted; `diff.unified` and `diff.apply` state their line model and refusals (chapter 06,
+  `diff`, README).
+- `template` states its dialect: `{{.}}`, scope lookup, what is falsy, what is refused and why
+  `render` is `Untrusted<Str>` (chapter 06, `template`).
+- `hash.stable` writes `-0.0` as `0.0` and leaves out `none` fields, is charged for the
+  canonical text it writes, and `hash.short`'s `n` is limited to 0..64 (chapter 06, `hash`).
+- `math`: `pow` is for `Int` and `Float`; statistics of `Duration` and `Money` are in seconds and
+  units; `round` rounds on the exact binary value; the transcendental functions are computed
+  from exactly specified operations so their bits do not depend on the machine (chapter 06,
+  `math`).
+- `url.parse` is the strict subset of the WHATWG parser and says what it refuses; `file:` hosts,
+  IPv4 spellings, ports and the case of hosts are stated; `csv_parse` and `csv_write` state
+  their strictness (chapter 06, `url`, `codec`).
+- The conformance directory for the library is `conformance/data/`, one file per built-in
+  (chapter 10, the conformance suite).
+
+**Changes in draft 0.18** (kept for reference). Errata from stage C, checker-complete, from stage 11a's final review,
+and from the roadmap (Consul). No grammar change.
+
+- An optional callback is written `f: fn(A) -> B = none` (`model.stream`'s and `model.loop`'s
+  `until`, `think.until`'s `score`): `(fn(A) -> B)?` is an option of a one-element tuple
+  (chapter 02). `think.until`'s `score` is therefore an optional callback that returns a
+  `Float`, not a callback returning an optional score as `fn(T) -> Float? = none` read
+  (chapter 06, README).
+- No field or variant of a shared type has a keyword's name, since a record literal cannot
+  write one: memory's `type` is `kind` (`MemoryHit`, `MemoryEntry`, `NewMemory`, `IndexLine`, and
+  `memory.search`'s parameter), `ScriptedReply.match` and `ScriptedToolReply.match` are `when`,
+  `EvalTask.prompt` is `text`, `SessionInfo.harness` and `AgentFileInfo.harness` are `package`,
+  `AgentInfo`'s role `harness` is `harness_agent`, `Hypothesis.test` is `check`, and the `type`
+  of `meta.signature`'s parameters and result is `kind` (chapter 06).
+- A type parameter named `S` is the text bound only: `think.tree_search`, `beam_search` and
+  `mcts` take `<N>`, and the `state` built-ins are written over `State`, the package's declared
+  state type, fixed at each call (chapter 06).
+- `model.classify` returns `Classified<Untrusted<E>>`: the label is the trusted scalar for a
+  unit-only enum and stays untrusted text at any other type, so `classify::<Str>` launders
+  nothing (chapter 06, `model`).
+- `Backoff` and `CacheScope` are shared types, `retry`'s default is the variant literal
+  `Backoff.exponential { start: 1s, factor: 2.0, max: 30s }`, `Countable` is a bound (text, a
+  `Prompt` or a `Conversation`), and `Round` is defined in chapter 05 (chapters 05 and 06).
+- `tools.browser_switch` and `browser_close` take the tab as `Untrusted<Str>`, since a tab id
+  arrives in an untrusted `PageView`; `context.safe_point`'s `steered` texts are untrusted
+  (chapter 06).
+- The built-ins that may only be called are listed whole: the `state` built-ins and the generic
+  secrecy sinks `model.rank` and `think.consensus` join the trust sites, `session.ask` and
+  `meta.harness`; the built-in prompts are changed by writing the built-in in Ratio, not by an
+  `instructions` parameter the rows do not have (chapter 06, README).
+- Chapter 09's examples check clean: `std:self_consistency` no longer shadows its `n`,
+  `tree_of_thought`'s label and `std:tdd_fix`'s metric tag are trusted text, and the loops of
+  `std:plan_execute_verify`'s `@turn` and `std:consul_escalation`'s `@task`, which act on a
+  model's decisions, carry `@allow(model_guard)`.
+- The scheduler's constructs (`par`, `race`, `par_map`, `par_map_settled`, `timeout`) are
+  effects the host's scheduler runs, so constant expressions, parameter defaults and declared
+  configuration may not use them (chapters 02, 04 and 06, `control`).
+- Stage 11a: in replay, user answers and approvals are asked live, never taken from the tape,
+  and every digest over labelled data in a headless tape is keyed (chapter 07, T13); a
+  `budget_left()` or `spent()` reading is a recorded decision (chapter 10, stage 11a).
+- Consul is not a model: Emperor and Consul are two Ratio harnesses over one model, Princeps.
+  `std:consul_escalation` calls a read-only `consul(artifact, goals, kind, prior)` critic
+  harness on `princeps` (no tools, plan mode) to review results and plans. After
+  `TAKEOVER_AFTER = 2` rejections Consul takes over the remaining work (item 64) in the task's
+  own frame, with the subagent's tools and permissions: every later `model.chat` of the turn
+  runs on Princeps under Consul's worker framing, and a critic on a frontier route, separate
+  from the model doing the work, reviews the results; the debate example's `pro` side runs on `princeps`
+  (chapters 08 and 09), and the model table id in chapter 04's example is `princeps`. Consul's
+  wording there is illustrative: it is the Harnesses session's.
+
+**Changes in draft 0.17** (kept for reference). Errata from stage 11a, the host, the tape and the scheduler. No
+grammar change.
+
+- The `Host` trait replaces the sketch: asynchronous methods take `self: Arc<Self>` and return a
+  boxed `'static` future (object-safe, no runtime); `open_frame` verifies and records the child
+  the interpreter built; `cancelled(frame)` gives way to the evaluation's cancellation token;
+  `timer`, `is_secret_path`, `source_labels` and `conversation_labels` are new; `emit` can refuse;
+  agents, memory and session go through `operate` until their stages type them (chapter 10).
+- Every frame carries its origin (a harness entry or a harness by package, IR hash and key; a
+  block by its `with` site), filled from the IR and consistent with its kind; a host verifies
+  every kind against its own knowledge (a loaded harness, a loaded `with` site, the entry it
+  started), so a harness forged as a block at any site that is not a `with` site, or as an
+  entry, is refused, and an entry never replaces or closes the host's record of the session;
+  one live frame per path, a child's path its parent's and one element; which open frame an
+  effect belongs to stays Ratio's word, a residual in stage 24's scope; the contract suite
+  checks each case (chapter 10).
+- Tape verification checks the branches' step totals against every frame's own steps cap,
+  counting a nested branch once, in time linear in the paths' length; every path-like field of
+  a tape is bounded, every line but a blob's is at most 64 KiB, a turn starts at most 131,072
+  branches, and the interpreter refuses paths and branches past those bounds (chapters 01, 07).
+- `count_tokens` is asynchronous; admission awaits it and replay takes the recorded count
+  (chapter 10).
+- The contract suite holds the host-level cases; the cancellation cases that need a program run
+  against `ScriptedHost` in the interpreter's tests (chapter 10).
+- A tape alteration raises `Replay` when it changes a recorded decision or breaks the tape's
+  consistency (chapter 10, stage 11a).
+- `.jsonl.zst` compression is applied by the host to the file (chapters 01 and 10).
+- `with timeout` and `timeout(d, f)` add no branch-path element (chapter 01).
+- The `wall` deadline is measured from the start of the evaluation (chapter 03).
+- The recording mode with digest-only entries for output-only effects is `full` (the design
+  review's `strict`).
+- Approvals, `declassify` and every answer of the user are never taken from a tape; every digest
+  over labelled data in a headless tape is keyed; a truncated tape is refused (chapters 01, 07).
+- The interpreter bounds `drain` calls itself and gives an unacknowledged `abort` call
+  `ABORT_GRACE` (30 s) (chapters 03 and 10).
+
+**Changes in draft 0.16** (kept for reference). Errata from stage 8, Data II. No grammar change.
 
 - `json.validate` and `json.patch` are `product`, not `linear`: validation visits pairs of
   instance and schema nodes, and each patch operation may copy a path through the document

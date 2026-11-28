@@ -433,7 +433,10 @@ A `const` initialiser is evaluated once, when the package is loaded. It may use 
 constants, operators, and calls of **pure** functions and pure built-ins (`model.route`,
 `text.*`, `list.*`, …); the checker refuses calls that make effects (model calls, tools, the
 clock, randomness). `const CRITIC: ModelRef = model.route(tier: frontier)` is therefore valid: it
-builds a reference and resolves nothing until a call uses it.
+builds a reference and resolves nothing until a call uses it. The scheduler's constructs (`par`,
+`race`, `par_map`, `par_map_settled`, `timeout`) are effects the host's scheduler runs, so a
+constant may not use them, even over pure functions; neither may a parameter default or a
+declared configuration (chapter 04).
 
 ### Canonical form
 

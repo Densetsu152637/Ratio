@@ -50,7 +50,7 @@ are given below.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `model` | `ModelRef` | A model table id (`"consul"`), a spec (`"llamacpp:qwen3-4b"`), `model.route(tier:, location:, tags:)` for the router to pick (`docs/04-models-and-routing.md#routing`), `inherit`, or `session` (the session's current model) |
+| `model` | `ModelRef` | A model table id (`"princeps"`), a spec (`"llamacpp:qwen3-4b"`), `model.route(tier:, location:, tags:)` for the router to pick (`docs/04-models-and-routing.md#routing`), `inherit`, or `session` (the session's current model) |
 | `effort` | `Effort` | `low`, `medium`, `high`, `max`, sent only to models that can reason (`docs/04-models-and-routing.md#reasoning-effort`) |
 | `thinking` | `Thinking` | Effort plus an optional token budget for backends that take one (chapter 05) |
 | `sampling` | `Sampling` | Defaults for model calls in the frame (chapter 05) |
@@ -80,8 +80,10 @@ both apply.
 **Defaults and configuration run before the frame opens.** A harness's parameter defaults are
 evaluated after the given arguments are bound, then its declared configuration, both in the
 harness's lexical scope and both before its frame opens, so both must be effect-free: the checker
-refuses effectful built-ins, harness calls and calls of function values (a parameter's value may
-be the caller's closure) in either, and the interpreter refuses any effect reached there. Once
+refuses effectful built-ins (the scheduler's constructs `par`, `race`, `par_map`,
+`par_map_settled` and `timeout` included, chapter 02), harness calls and calls of function values
+(a parameter's value may be the caller's closure) in either, and the interpreter refuses any
+effect reached there. Once
 the frame opens, every bound parameter (given or defaulted), every configuration value (of the
 override and of the declaration) and every setting the frame holds, inherited ones included
 (`model`, `effort`, `thinking`, `sampling`, `system`, `title`), is checked against the frame's

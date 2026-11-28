@@ -315,6 +315,21 @@ impl Checker<'_> {
                     };
                     self.types.bind_var(v, text);
                 }
+                Bound::Countable => {
+                    if !self.countable(resolved) {
+                        let shown = self.types.display(resolved);
+                        self.report(
+                            b.origin(),
+                            Code::Mismatch,
+                            span,
+                            format!(
+                                "`{callee}` counts text, a `Prompt` or a `Conversation`, not \
+                                 `{shown}`"
+                            ),
+                        );
+                        self.types.bind_var(v, TypeId::ERROR);
+                    }
+                }
                 Bound::Num => {
                     if !matches!(
                         self.types.get(resolved),
@@ -1061,6 +1076,68 @@ impl Checker<'_> {
         ret
     }
 
+    /// The type a `state.*` call works at: the declared `state` type of the calling module's
+    /// package. Without a declaration, or with a turbofish (the type is never the caller's to
+    /// choose: `state.get::<Str>()` would read untrusted state as trusted text), the call is
+    /// refused and typed as an error.
+    fn state_type_at(&mut self, b: &Body, span: Span, name: &str, turbofish: bool) -> TypeId {
+        let origin = b.origin();
+        if turbofish {
+            self.report(
+                origin,
+                Code::TypeArguments,
+                span,
+                format!(
+                    "`state.{name}` takes no type arguments: its type is the package's declared \
+                     `state` type"
+                ),
+            );
+            return TypeId::ERROR;
+        }
+        if let Some(t) = self.package_state(b.module) {
+            return t;
+        }
+        self.report(
+            origin,
+            Code::UnknownName,
+            span,
+            format!("`state.{name}` needs a `state` declaration in the package, and it has none"),
+        );
+        TypeId::ERROR
+    }
+
+    /// Closes to `()` each still-open type parameter of a built-in that only parameters left to
+    /// their defaults mention, and not its result (`log.info("done")`'s `data: T?`): no value of
+    /// it comes from the call and none goes back, so nothing is guessed (`()` rather than
+    /// `Never`, so a `@schema(T)` parameter stays satisfied).
+    fn close_unused_params(
+        &mut self,
+        sig: &FnSig,
+        pairs: &[(ParamId, TypeId)],
+        slots: &[Option<ArgSource>],
+    ) {
+        for (p, t) in pairs {
+            let resolved = self.types.resolve(*t);
+            let Ty::Var(v) = *self.types.get(resolved) else {
+                continue;
+            };
+            let probe = [(*p, TypeId::ERROR)];
+            let mentions =
+                |types: &mut crate::types::Types, ty: TypeId| types.substitute(ty, &probe) != ty;
+            if mentions(&mut self.types, sig.ret) {
+                continue;
+            }
+            let given = sig
+                .params
+                .iter()
+                .zip(slots)
+                .any(|(param, slot)| slot.is_some() && mentions(&mut self.types, param.ty));
+            if !given {
+                self.types.bind_var(v, TypeId::UNIT);
+            }
+        }
+    }
+
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -1082,9 +1159,15 @@ impl Checker<'_> {
             || "this function".to_owned(),
             |i| builtins::builtin_name(&i.name).to_owned(),
         );
-        // Type arguments: the turbofish's, or inference variables.
+        // Type arguments: the package's state type for `state.*`, the turbofish's, or inference
+        // variables.
         let mut pairs: Vec<(ParamId, TypeId)> = Vec::with_capacity(sig.type_params.len());
-        if type_args.is_empty() {
+        if sig.traits.state {
+            let state = self.state_type_at(b, span, &name, !type_args.is_empty());
+            for p in &sig.type_params {
+                pairs.push((*p, state));
+            }
+        } else if type_args.is_empty() {
             for p in &sig.type_params {
                 pairs.push((*p, self.types.new_var(*p)));
             }
@@ -1237,6 +1320,9 @@ impl Checker<'_> {
                 ),
             );
         }
+        if r.is_some_and(|r| matches!(r.origin, Origin::Std(_))) {
+            self.close_unused_params(sig, &pairs, &slots);
+        }
         self.close_vars(b, &pairs, &name, span, saw_error);
         // A later argument may have widened a type argument past what an earlier one allowed
         // (`apply(id, web)` binds `T` to `Str` from `id`, then widens it to `Untrusted<Str>`
@@ -1387,6 +1473,16 @@ impl Checker<'_> {
     }
 
     /// Checks an explicit type argument against its parameter's bound.
+    /// Whether `t` is chapter 06's `Countable`: text (trusted or not), a prompt, or a
+    /// conversation. A secret is none of them.
+    fn countable(&mut self, t: TypeId) -> bool {
+        matches!(
+            self.types.get(t),
+            Ty::Error | Ty::Never | Ty::Handle(crate::types::Handle::Conversation)
+        ) || self.types.subtype(&mut self.memo, t, TypeId::UNTRUSTED_STR)
+            || self.types.subtype(&mut self.memo, t, TypeId::PROMPT)
+    }
+
     fn explicit_bound(
         &mut self,
         b: &Body,
@@ -1402,6 +1498,7 @@ impl Checker<'_> {
                 self.types.get(t),
                 Ty::Int | Ty::Float | Ty::Duration | Ty::Money | Ty::Error
             ),
+            Bound::Countable => self.countable(t),
         };
         if ok {
             return t;
