@@ -1126,3 +1126,224 @@ fn cancelled_producers_and_waiters_replay_under_any_order() {
         "some order promotes a waiter or cancels one"
     );
 }
+
+// ---- review round 1 ----
+
+/// Runs `f` on a thread of its own: `None` when it takes longer than `secs` (a hang).
+fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(Duration::from_secs(secs)).ok()
+}
+
+/// Renumbers the turn sequence of an edited tape from 1.
+fn renumber(text: &str) -> String {
+    let mut n = 0u64;
+    text.lines()
+        .map(|l| {
+            if let Some(i) = l.find("\"seq\":") {
+                n += 1;
+                let rest = &l[i + 6..];
+                let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap();
+                format!("{}\"seq\":{}{}", &l[..i], n, &rest[end..])
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+fn slow_reads(h: &ScriptedHost) {
+    h.tool(
+        "read_file",
+        ToolClass::abort(false),
+        Behaviour::After(Duration::from_millis(200), Value::text("ok")),
+    );
+    local_model(h);
+}
+
+const FOLD_CANCEL: &str = r#"
+fn go(order: FoldOrder) -> Folded<Int> {
+  par_fold([3, 1, 2, 0], |x: Int| { tools.read_file("f{x}"); x },
+    init: 0,
+    step: |acc: Int, i: Int, r: Result<Int>| Fold.Next { acc: acc + 1 },
+    order: order)
+}
+fn by_completion() -> Folded<Int> { go(FoldOrder.completion) }
+fn by_index() -> Folded<Int> { go(FoldOrder.index) }
+fn boom() -> Int { time.sleep(30ms); raise fail("a", "b") }
+fn sibling() -> (Folded<Int>, Int) { par { by_completion(); boom() } }
+"#;
+
+#[test]
+fn a_cancelled_fold_settles_in_either_order() {
+    let p = support::prepared(FOLD_CANCEL);
+    for name in ["by_completion", "by_index"] {
+        let p = Arc::clone(&p);
+        let r = within(20, move || {
+            let h = host(slow_reads, 0);
+            h.load(&p);
+            let session = h.session();
+            let entry = p.find("main.ratio", name).expect("an entry");
+            let tok = CancelToken::new();
+            let t2 = tok.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                t2.cancel();
+            });
+            let eval = ratio_eval::evaluate_with(
+                Arc::clone(&p),
+                entry,
+                Vec::new(),
+                Limits::default(),
+                tok,
+                &session,
+                Arc::clone(&h) as Arc<dyn Host>,
+            )
+            .expect("starts");
+            kind(&p, &ratio_eval::block_on(eval))
+        });
+        assert_eq!(r.as_deref(), Some("Cancelled"), "{name}");
+    }
+    // A failing sibling cancels the fold: its error, live and in replay.
+    let r = within(20, move || {
+        let (f, text, _) = record(&p, "sibling", slow_reads, 0);
+        let (r, _, _) = replay(&p, "sibling", slow_reads, &text, Some(3)).expect("loads");
+        if kind(&p, &r) != "User" {
+            eprintln!(
+                "{}
+{text}",
+                shown(&p, &r)
+            );
+        }
+        (kind(&p, &f), kind(&p, &r))
+    });
+    assert_eq!(r, Some(("User".to_owned(), "User".to_owned())));
+}
+
+const FOLD_CRAFT: &str = r#"
+fn collect() -> Folded<[Int]> {
+  let start: [Int] = []
+  par_fold([3, 1, 2, 0], |x: Int| { tools.read_file("f{x}"); x * 10 },
+    init: start,
+    step: |acc: [Int], i: Int, r: Result<Int>| match r {
+      Ok { value } => Fold.Next { acc: list.push(acc, value) },
+      Err { error } => Fold.Next { acc: acc },
+    },
+    order: FoldOrder.completion)
+}
+fn seq() -> Int { cached("a", || 1) + cached("a", || 2) }
+"#;
+
+fn replays_to_replay(p: &Arc<Prepared>, name: &'static str, text: String) -> bool {
+    let p = Arc::clone(p);
+    within(20, move || {
+        match replay(&p, name, reads, &renumber(&text), None) {
+            Err(_) => true,
+            Ok((f, _, _)) => kind(&p, &f) == "Replay",
+        }
+    })
+    .expect("the replay hung")
+}
+
+#[test]
+fn crafted_fold_and_cache_tapes_raise_replay_instead_of_hanging() {
+    let p = support::prepared(FOLD_CRAFT);
+    let (_, text, _) = record(&p, "collect", reads, 6);
+    let folds: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("\"ev\":\"fold\""))
+        .collect();
+    let last = folds.last().expect("deliveries").to_owned();
+    let index = last
+        .split("\"index\":")
+        .nth(1)
+        .unwrap()
+        .trim_end_matches('}');
+    assert!(
+        !replays_to_replay(&p, "collect", text.clone()),
+        "the faithful tape replays"
+    );
+    let out_of_range = text.replacen(
+        last,
+        &last.replace(&format!("\"index\":{index}"), "\"index\":9"),
+        1,
+    );
+    assert!(
+        replays_to_replay(&p, "collect", out_of_range),
+        "an index past the branches"
+    );
+    let dropped = text.replacen(&format!("{last}\n"), "", 1);
+    assert!(
+        replays_to_replay(&p, "collect", dropped),
+        "a delivery left out"
+    );
+
+    // A hit naming a producer the tape made up (with its own miss and end).
+    let (_, text, _) = record(&p, "seq", reads, 0);
+    let line = |ev: &str| {
+        text.lines()
+            .find(|l| l.contains(&format!("\"ev\":\"{ev}\"")))
+            .unwrap()
+            .to_owned()
+    };
+    let (miss, done, hit) = (line("cache_miss"), line("cache_done"), line("cache_hit"));
+    let fake = "turn/zz#0";
+    let crafted = text
+        .replacen(
+            &done,
+            &format!(
+                "{done}\n{}\n{}",
+                miss.replace(&str_field(&miss, "at"), fake),
+                done.replace(&str_field(&done, "at"), fake)
+            ),
+            1,
+        )
+        .replacen(
+            &hit,
+            &hit.replace(
+                &format!("\"from\":\"{}\"", str_field(&hit, "from")),
+                &format!("\"from\":\"{fake}\""),
+            ),
+            1,
+        );
+    assert!(replays_to_replay(&p, "seq", crafted), "a made-up producer");
+}
+
+#[test]
+fn a_forged_promoted_waiter_raises_replay_instead_of_hanging() {
+    let p = support::prepared(PROMOTE);
+    let (_, text, _) = record(&p, "main", flaky, 0);
+    let promote = text
+        .lines()
+        .find(|l| l.contains("\"ev\":\"cache_promote\""))
+        .expect("a promotion")
+        .to_owned();
+    let real = str_field(&promote, "at");
+    let fake = real.replace("/e", "/zz/e");
+    // The promoted waiter's lookup renamed throughout the cache events: the waiters that follow
+    // the promotion wait for a lookup this run never makes.
+    let crafted: String = text
+        .lines()
+        .map(|l| {
+            if l.contains("\"ev\":\"cache_") {
+                l.replace(&format!("\"{real}\""), &format!("\"{fake}\""))
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let p2 = Arc::clone(&p);
+    let r = within(20, move || {
+        match replay(&p2, "main", flaky, &renumber(&crafted), None) {
+            Err(_) => true,
+            Ok((f, _, _)) => kind(&p2, &f) == "Replay",
+        }
+    });
+    assert_eq!(r, Some(true));
+}

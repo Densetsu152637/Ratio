@@ -465,9 +465,39 @@ impl Scheduler {
                 return Poll::Pending;
             }
             if !progressed {
+                if self.replay_stalled() {
+                    self.abort =
+                        Some(self.fault(0, "the replay stalled: a task waits for something the                                             tape promised and this run will never do"));
+                    continue;
+                }
                 return Poll::Pending;
             }
         }
+    }
+
+    /// In replay, whether nothing can make progress any more: the turn has not ended, and no
+    /// task runs or awaits anything that will wake it (a host answer, a timer, a pool job, an
+    /// admission, the fence, a drain), so a task parked on a producer or a fold waiting for a
+    /// delivery that a crafted tape promised waits for ever. Live, waits always end (they
+    /// depend on running tasks), so this is replay's alone.
+    fn replay_stalled(&self) -> bool {
+        if !self.replaying() || self.finished.is_some() || !self.drains.is_empty() {
+            return false;
+        }
+        if matches!(self.tasks[0].state, State::Done(_)) {
+            return false;
+        }
+        !self.tasks.iter().any(|t| {
+            matches!(
+                t.state,
+                State::Ready
+                    | State::Effect(_)
+                    | State::Waiting(_)
+                    | State::Pool(_)
+                    | State::Sleep(_)
+                    | State::Fenced(_)
+            )
+        })
     }
 
     fn replaying(&self) -> bool {
@@ -1292,10 +1322,16 @@ impl Scheduler {
         let count = info.count as usize;
         self.release_slot(id);
         self.tasks[id].state = State::Parked;
-        // A timeout recorded at the point it parked fires once the construct ends.
-        if let Some(scope) = self.replay_due(id).filter(|s| *s != 0) {
-            self.tasks[id].scopes.retain(|(s, _, _)| s.id != scope);
-            self.tasks[id].scope_cancel = Some(scope);
+        // A timeout recorded at the point it parked fires once the construct ends; so does
+        // the task's own cancellation recorded while it was parked (its branches are cancelled
+        // at their own recorded points, and it is cancelled when it resumes, as recorded).
+        match self.replay_due(id) {
+            Some(0) => self.tasks[id].cancelled = true,
+            Some(scope) => {
+                self.tasks[id].scopes.retain(|(s, _, _)| s.id != scope);
+                self.tasks[id].scope_cancel = Some(scope);
+            }
+            None => {}
         }
         self.tasks[id].fork = Some(ForkRun {
             info,

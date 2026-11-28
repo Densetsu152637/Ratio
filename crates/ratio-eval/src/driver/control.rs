@@ -966,7 +966,7 @@ impl Scheduler {
             return;
         };
         let Some(fold) = &mut f.fold else { return };
-        if fold.busy || fold.over {
+        if fold.busy || fold.over || f.closed {
             return;
         }
         let ForkKind::Fold { completion } = f.info.kind else {
@@ -1130,12 +1130,53 @@ impl Scheduler {
 
     /// Whether task `p`'s fold is done: no `step` running, and every outcome delivered or the
     /// fold over.
-    pub(super) fn fold_settled(&self, p: TaskId) -> bool {
-        let Some(f) = &self.tasks[p].fork else {
+    ///
+    /// Called once every started branch has ended. What can still be delivered is; a fold
+    /// whose construct was cancelled (closed) settles at once, whatever it had not delivered;
+    /// and in replay a fold that cannot deliver what the tape recorded (an index past its
+    /// branches, a delivery left out) is a divergence, never a wait.
+    pub(super) fn fold_settled(&mut self, p: TaskId) -> bool {
+        let state = |s: &Self| {
+            s.tasks[p].fork.as_ref().and_then(|f| {
+                f.fold.as_ref().map(|fold| {
+                    (
+                        fold.busy,
+                        fold.over || f.failed.is_some() || fold.delivered >= f.info.count,
+                        f.closed,
+                    )
+                })
+            })
+        };
+        let Some((busy, done, _)) = state(self) else {
             return true;
         };
-        let Some(fold) = &f.fold else { return true };
-        !fold.busy && (fold.over || f.failed.is_some() || fold.delivered >= f.info.count)
+        if busy {
+            return false;
+        }
+        if done {
+            return true;
+        }
+        self.fold_next(p);
+        let Some((busy, done, closed)) = state(self) else {
+            return true;
+        };
+        if busy {
+            return false;
+        }
+        // A replay cancels branches at their recorded points only, so a fold whose construct
+        // is being cancelled ends with branches cancelled and outcomes undelivered.
+        let cancelled = self.tasks[p].cancelled
+            || self.tasks[p].fork.as_ref().is_some_and(|f| {
+                f.children
+                    .iter()
+                    .flatten()
+                    .any(|&c| self.tasks[c].cancelled)
+            });
+        if !done && !closed && !cancelled && self.replaying() {
+            let msg = "a `par_fold`'s recorded deliveries cannot all be made: every branch has                        ended and the tape names no outcome left to deliver";
+            self.abort = Some(self.fault(p, msg));
+        }
+        true
     }
 
     /// The fold's answer, and the step machine's steps, once it is settled.
