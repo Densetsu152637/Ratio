@@ -2450,8 +2450,11 @@ fn verify(l: &Loaded) -> Result<(), String> {
                 producer,
             } => cached(caches.wait(a, branch, cache, producer, true))?,
             Event::CacheHit {
-                at: a, cache, from, ..
-            } => cached(caches.hit(a, cache, from, l.entries.contains_key(a)))?,
+                at: a,
+                branch,
+                cache,
+                from,
+            } => cached(caches.hit(a, branch, cache, from, l.entries.contains_key(a)))?,
             Event::CacheDone {
                 at: a,
                 cache,

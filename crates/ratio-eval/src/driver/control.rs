@@ -46,7 +46,7 @@ pub(super) enum Resumption {
     /// Its cache lookup is answered.
     Cache(CacheAnswer),
     /// Its `par_fold` is done.
-    Fold(Result<(Value, u32, bool), RtError>),
+    Fold(Result<(Value, u32, bool, crate::labels::Labels), RtError>),
 }
 
 /// A stored value.
@@ -100,6 +100,16 @@ pub(super) struct Caches {
     replayed: HashMap<String, Option<Value>>,
     /// Tasks parked on a producer (by its `at`) in this run.
     parked_on: HashMap<String, Vec<(TaskId, Box<Lookup>)>>,
+    /// Which producer each parked replay waiter waits for.
+    parked_task: HashMap<TaskId, String>,
+    /// The keys each task is the registered producer of (a task produces a handful at most:
+    /// one per nested lookup on its stack).
+    producing: HashMap<TaskId, Vec<KeyDigest>>,
+    /// Failed producers of this replay and the head of their promotion chains, compressed as
+    /// they are followed.
+    chain: HashMap<String, String>,
+    /// The payload bytes of `to_store`.
+    to_store_bytes: usize,
     /// The producers of this run and their keys.
     replay_producers: HashMap<String, TaskId>,
 }
@@ -153,13 +163,13 @@ impl Scheduler {
                     }
                     return;
                 }
-                let d = Duration::from_micros(u64::try_from(micros).unwrap_or(0));
-                let mut at = self.host.now() + d;
-                // A wait ends at the deadline at the latest (its scope fires there).
+                let mut d = Duration::from_micros(u64::try_from(micros).unwrap_or(0));
+                // A wait ends at the deadline at the latest (its scope fires there), and at the
+                // earlier of the host's timer and Ratio's own clock.
                 if let Some(dl) = self.deadline(id) {
-                    at = at.min(dl);
+                    d = d.min(dl.saturating_duration_since(self.host.now()));
                 }
-                let mut timer = self.host.timer(at);
+                let mut timer = self.bound_timer(d);
                 if timer.as_mut().poll(cx).is_ready() {
                     if let Some(m) = &mut self.tasks[id].machine {
                         m.sleep_done();
@@ -358,7 +368,7 @@ impl Scheduler {
             cache: name,
         });
         self.caches.graph.set_producer(l.key, &norm);
-        self.caches.flights.insert(
+        self.insert_flight(
             l.key,
             Flight {
                 producer: id,
@@ -393,7 +403,7 @@ impl Scheduler {
         match t.cache_decision(at) {
             Some(CacheDecision::Miss) => {
                 self.caches.replay_producers.insert(at.to_owned(), id);
-                self.caches.flights.insert(
+                self.insert_flight(
                     l.key,
                     Flight {
                         producer: id,
@@ -420,22 +430,39 @@ impl Scheduler {
         }
     }
 
+    /// Points every producer `passed` on a promotion chain at its head `target`.
+    fn compress(&mut self, passed: &[String], target: &str) {
+        for p in passed {
+            self.caches.chain.insert(p.clone(), target.to_owned());
+        }
+    }
+
     /// A recorded wait (or hit) for the producer `from`: its value if it has succeeded in this
     /// run; computing if it failed and this lookup was the one promoted; else parked on it.
     fn replay_wait(&mut self, id: TaskId, l: Box<Lookup>, at: &str, from: &str) {
         let Some(t) = self.tape.clone() else { return };
         let mut target = from.to_owned();
-        // Follow the recorded promotions past producers that failed in this run.
-        for _ in 0..crate::tape::MAX_TURN_BRANCHES {
+        let mut passed: Vec<String> = Vec::new();
+        // Follow the recorded promotions past producers that failed in this run (compressing
+        // the chain as it goes, so every lookup follows each link at most once in all).
+        loop {
+            if let Some(head) = self.caches.chain.get(&target) {
+                if *head != target {
+                    passed.push(std::mem::replace(&mut target, head.clone()));
+                    continue;
+                }
+            }
             match self.caches.replayed.get(&target) {
                 Some(Some(v)) => {
                     let v = v.clone();
+                    self.compress(&passed, &target);
                     return self.answer(id, CacheAnswer::Value(v));
                 }
                 Some(None) => match t.cache_promotion(&target) {
                     Some(next) if next == at => {
+                        self.compress(&passed, &target);
                         self.caches.replay_producers.insert(at.to_owned(), id);
-                        self.caches.flights.insert(
+                        self.insert_flight(
                             l.key,
                             Flight {
                                 producer: id,
@@ -446,7 +473,7 @@ impl Scheduler {
                         );
                         return self.answer(id, CacheAnswer::Compute { registered: true });
                     }
-                    Some(next) => target = next,
+                    Some(next) => passed.push(std::mem::replace(&mut target, next)),
                     None => {
                         let msg = format!(
                             "the producer `{target}` failed and the tape promotes no waiter"
@@ -458,11 +485,13 @@ impl Scheduler {
                 None => break,
             }
         }
+        self.compress(&passed, &target);
         self.caches
             .parked_on
-            .entry(target)
+            .entry(target.clone())
             .or_default()
             .push((id, l));
+        self.caches.parked_task.insert(id, target);
         self.park_waiter(id);
     }
 
@@ -522,6 +551,7 @@ impl Scheduler {
         self.caches.replay_producers.remove(at);
         let parked = self.caches.parked_on.remove(at).unwrap_or_default();
         for (w, l) in parked {
+            self.caches.parked_task.remove(&w);
             let wat = l.at.to_string();
             let from = at.to_owned();
             // Re-resolve: a value, a promotion of this waiter, or a wait on the next producer.
@@ -531,7 +561,7 @@ impl Scheduler {
                 None => match t.cache_promotion(&from) {
                     Some(next) if next == wat => {
                         self.caches.replay_producers.insert(wat.clone(), w);
-                        self.caches.flights.insert(
+                        self.insert_flight(
                             l.key,
                             Flight {
                                 producer: w,
@@ -544,6 +574,7 @@ impl Scheduler {
                     }
                     Some(next) => {
                         self.tasks[w].state = State::CacheWait;
+                        self.caches.parked_task.insert(w, next.clone());
                         self.caches.parked_on.entry(next).or_default().push((w, l));
                     }
                     None => {
@@ -594,7 +625,7 @@ impl Scheduler {
         value: Value,
         json: Option<Value>,
     ) {
-        let Some(f) = self.caches.flights.remove(&key) else {
+        let Some(f) = self.remove_flight(&key) else {
             return;
         };
         if self.replaying() {
@@ -625,6 +656,9 @@ impl Scheduler {
             let now = self.host.wall_clock().utc_micros;
             let expires = f.lookup.ttl.and_then(|t| now.checked_add(t));
             let k = self.store_key(&f.lookup);
+            // The store keeps at most 1 MiB of entries (the oldest go first): so does what
+            // waits to be written.
+            self.caches.to_store_bytes += text.len();
             self.caches.to_store.push(Persist {
                 package: Arc::clone(&f.lookup.package),
                 key: k,
@@ -632,6 +666,12 @@ impl Scheduler {
                 expires,
                 value: text,
             });
+            while self.caches.to_store_bytes > crate::control::store::MAX_CACHE_BYTES
+                && !self.caches.to_store.is_empty()
+            {
+                let old = self.caches.to_store.remove(0);
+                self.caches.to_store_bytes -= old.value.len();
+            }
         }
         self.store_entry(&f.lookup, at, value);
     }
@@ -668,7 +708,7 @@ impl Scheduler {
     }
 
     fn producer_failed(&mut self, id: TaskId, key: KeyDigest, at: &str, cancelled: bool) {
-        let Some(mut f) = self.caches.flights.remove(&key) else {
+        let Some(mut f) = self.remove_flight(&key) else {
             return;
         };
         if self.replaying() {
@@ -695,7 +735,7 @@ impl Scheduler {
         let norm = normalise(&self.tasks[w].label);
         self.caches.graph.remove_wait(&norm);
         self.caches.graph.set_producer(key, &norm);
-        self.caches.flights.insert(
+        self.insert_flight(
             key,
             Flight {
                 producer: w,
@@ -711,7 +751,9 @@ impl Scheduler {
     pub(super) fn leave_wait(&mut self, id: TaskId) {
         let Some((key, at)) = self.caches.waiting.remove(&id) else {
             // A replay waiter parked on a producer.
-            for v in self.caches.parked_on.values_mut() {
+            if let Some(target) = self.caches.parked_task.remove(&id)
+                && let Some(v) = self.caches.parked_on.get_mut(&target)
+            {
                 v.retain(|(t, _)| *t != id);
             }
             return;
@@ -732,15 +774,38 @@ impl Scheduler {
     /// A task ended while still the registered producer of a key (it cannot, since a producer
     /// unwinds through its frame; for safety): its flights fail.
     pub(super) fn orphaned(&mut self, id: TaskId) {
-        let keys: Vec<(KeyDigest, String)> = self
-            .caches
-            .flights
-            .iter()
-            .filter(|(_, f)| f.producer == id)
-            .map(|(k, f)| (*k, f.at.clone()))
-            .collect();
-        for (k, at) in keys {
-            self.producer_failed(id, k, &at, true);
+        let keys = self.caches.producing.remove(&id).unwrap_or_default();
+        for k in keys {
+            if let Some(at) = self.caches.flights.get(&k).map(|f| f.at.clone()) {
+                self.producer_failed(id, k, &at, true);
+            }
+        }
+    }
+
+    /// Registers a flight (and its producer).
+    fn insert_flight(&mut self, key: KeyDigest, f: Flight) {
+        self.caches
+            .producing
+            .entry(f.producer)
+            .or_default()
+            .push(key);
+        if let Some(old) = self.caches.flights.insert(key, f) {
+            self.unindex(old.producer, &key);
+        }
+    }
+
+    fn remove_flight(&mut self, key: &KeyDigest) -> Option<Flight> {
+        let f = self.caches.flights.remove(key)?;
+        self.unindex(f.producer, key);
+        Some(f)
+    }
+
+    fn unindex(&mut self, task: TaskId, key: &KeyDigest) {
+        if let Some(v) = self.caches.producing.get_mut(&task) {
+            v.retain(|k| k != key);
+            if v.is_empty() {
+                self.caches.producing.remove(&task);
+            }
         }
     }
 
@@ -1001,8 +1066,9 @@ impl Scheduler {
         {
             fold.busy = false;
             match read {
-                Ok((stop, acc)) => {
+                Ok((stop, acc, labels)) => {
                     fold.acc = acc;
+                    fold.labels |= labels;
                     if stop {
                         fold.stopped = true;
                         fold.over = true;
@@ -1041,7 +1107,13 @@ impl Scheduler {
     }
 
     /// The fold's answer, and the step machine's steps, once it is settled.
-    pub(super) fn fold_result(&mut self, p: TaskId) -> (Result<(Value, u32, bool), RtError>, u64) {
+    pub(super) fn fold_result(
+        &mut self,
+        p: TaskId,
+    ) -> (
+        Result<(Value, u32, bool, crate::labels::Labels), RtError>,
+        u64,
+    ) {
         let Some(f) = &mut self.tasks[p].fork else {
             return (Err(self.fault(p, "no fold")), 0);
         };
@@ -1051,7 +1123,7 @@ impl Scheduler {
         };
         let r = match failed {
             Some((_, e)) => Err(e),
-            None => Ok((fold.acc.clone(), fold.delivered, fold.stopped)),
+            None => Ok((fold.acc.clone(), fold.delivered, fold.stopped, fold.labels)),
         };
         let mut steps = 0;
         if let Some(s) = fold.step.take() {
@@ -1125,4 +1197,7 @@ pub(super) struct FoldRun {
     /// The recorded delivery order (replay, `order: completion`).
     pub order: Option<Vec<u32>>,
     pub step: Option<TaskId>,
+    /// The labels of the `Fold` values `step` returned: they decided `delivered` and
+    /// `stopped`.
+    pub labels: crate::labels::Labels,
 }

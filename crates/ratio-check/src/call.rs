@@ -1177,8 +1177,10 @@ impl Checker<'_> {
             Origin::Std(s) => Some((self.std[s].name, name.clone())),
             Origin::Module(_) => None,
         });
-        if let Some(("state", n)) = std_name.as_ref().map(|(m, n)| (*m, n.as_str()))
-            && matches!(n, "set" | "update" | "reset")
+        // A write: a `@state` built-in that is not `@local` (only `state.get` reads).
+        if sig.traits.state
+            && !sig.traits.local
+            && let Some(n) = std_name.as_ref().map(|(_, n)| n.as_str())
         {
             b.log.state_writes.push(span);
             if b.branch > 0 {

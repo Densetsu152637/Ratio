@@ -915,3 +915,140 @@ fn the_conformance_files_replay_under_permuted_orders() {
         }
     }
 }
+
+// ---- security review regressions ----
+
+fn record_opts(
+    p: &Arc<Prepared>,
+    name: &str,
+    setup: fn(&ScriptedHost),
+    opts: RecordOptions,
+    store: Option<&Arc<SessionStore>>,
+) -> (Finished, String) {
+    let inner = host(setup, 0);
+    inner.load(p);
+    let session = inner.session();
+    let tape = Arc::new(TapeHost::record(Arc::clone(&inner) as Arc<dyn Host>, opts));
+    let mut eval = start(p, name, Arc::clone(&tape) as Arc<dyn Host>, &session)
+        .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    if let Some(s) = store {
+        eval = eval.with_store(Arc::clone(s));
+    }
+    let f = ratio_eval::block_on(eval);
+    (f, tape.tape())
+}
+
+fn replay_with_store(
+    p: &Arc<Prepared>,
+    name: &str,
+    setup: fn(&ScriptedHost),
+    text: &str,
+    store: &Arc<SessionStore>,
+) -> Finished {
+    let inner = host(setup, 0);
+    inner.load(p);
+    let session = inner.session();
+    let tape = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&inner) as Arc<dyn Host>,
+            text,
+            ReplayOptions::default(),
+        )
+        .expect("loads"),
+    );
+    let eval = start(p, name, Arc::clone(&tape) as Arc<dyn Host>, &session)
+        .with_tape(Arc::clone(&tape) as Arc<dyn Tape>)
+        .with_store(Arc::clone(store));
+    ratio_eval::block_on(eval)
+}
+
+#[test]
+fn state_is_read_from_the_sessions_store_never_from_a_tape() {
+    let p = support::prepared(STATE);
+    let store = Arc::new(SessionStore::new([3; 32]).expect("a key"));
+    let h = host(secrets, 0);
+    assert_eq!(shown(&p, &run_stored(&p, "bump", &h, &store)), "1");
+    let snapshot = store.snapshot();
+    let (f, text) = record_opts(
+        &p,
+        "bump",
+        reads,
+        RecordOptions::new([7; 32]).unwrap(),
+        Some(&store),
+    );
+    assert_eq!(shown(&p, &f), "2");
+    assert!(text.contains("\"ev\":\"state\""), "{text}");
+    // Replayed against the store the turn started from: the same.
+    let same = Arc::new(SessionStore::new([3; 32]).unwrap());
+    for l in &snapshot {
+        same.restore(l).unwrap();
+    }
+    assert_eq!(
+        shown(&p, &replay_with_store(&p, "bump", reads, &text, &same)),
+        "2"
+    );
+    // Against a store that moved on (or another session's): a divergence, never a state taken
+    // from the tape.
+    assert_eq!(
+        kind(&p, &replay_with_store(&p, "bump", reads, &text, &store)),
+        "Replay"
+    );
+}
+
+const LABELLED_KEY: &str = r#"
+fn main() -> Int {
+  let f = tools.read_file("a.env")
+  cached("k{f.total_lines}", || 1) + cached("k{f.total_lines}", || 2)
+}
+"#;
+
+#[test]
+fn a_labelled_cache_key_is_named_by_the_keyed_digest_in_a_headless_tape() {
+    let p = support::prepared(LABELLED_KEY);
+    let (f, text) = record_opts(
+        &p,
+        "main",
+        secrets,
+        RecordOptions::new([7; 32]).unwrap().headless(true),
+        None,
+    );
+    assert_eq!(shown(&p, &f), "2");
+    let ev = cache_events(&text);
+    assert_eq!(ev.len(), 3, "{}", ev.join("\n"));
+    for l in &ev {
+        assert!(str_field(l, "cache").starts_with("k:"), "{l}");
+    }
+    // And the hit carries the key's labels.
+    let Outcome::Returned(v) = &f.outcome else {
+        panic!()
+    };
+    assert!(
+        !v.scan().is_empty(),
+        "the result was decided by a secret key"
+    );
+}
+
+const FOLD_LABELS: &str = r#"
+fn main() -> Folded<Int> {
+  let secret = tools.read_file("a.env").total_lines
+  par_fold([1, 2, 3], |x: Int| x, init: 0,
+    step: |acc: Int, i: Int, r: Result<Int>| [Fold.Next { acc: acc }, Fold.Stop { acc: acc }][secret])
+}
+"#;
+
+#[test]
+fn delivered_and_stopped_carry_the_labels_of_what_step_returned() {
+    let p = support::prepared(FOLD_LABELS);
+    let h = host(secrets, 0);
+    let f = run(&p, "main", &h);
+    assert_eq!(shown(&p, &f), r#"{"delivered":1,"stopped":true,"value":0}"#);
+    let Outcome::Returned(v) = &f.outcome else {
+        panic!()
+    };
+    for field in ["delivered", "stopped"] {
+        assert!(
+            !v.field(field).unwrap().scan().is_empty(),
+            "`{field}` is labelled"
+        );
+    }
+}

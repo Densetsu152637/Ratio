@@ -176,6 +176,21 @@ enum Producer {
     Failed { at: String },
 }
 
+/// A lookup's key is made in the branch the event names: below its frame and branch path (in
+/// the branch's own frame or a harness frame it opened), so a crafted tape cannot claim an
+/// unrelated branch for it.
+fn made_in(at: &str, branch: &str) -> Result<(), String> {
+    let b = normalise(branch);
+    let ok = at.len() > b.len() + 1 && at.starts_with(&b) && at.as_bytes()[b.len()] == b'/';
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "the lookup `{at}` is not made in its branch `{branch}`"
+        ))
+    }
+}
+
 fn key_of(cache: &str) -> KeyDigest {
     crate::builtins::blake3::hash(cache.as_bytes())
 }
@@ -208,6 +223,7 @@ impl Verifier {
 
     pub(crate) fn miss(&mut self, at: &str, branch: &str, cache: &str) -> Result<(), String> {
         self.decide(at)?;
+        made_in(at, branch)?;
         if self.producers.contains_key(cache) {
             return Err(format!(
                 "the lookup `{at}` missed while its key had a producer"
@@ -228,6 +244,7 @@ impl Verifier {
         cycle: bool,
     ) -> Result<(), String> {
         self.decide(at)?;
+        made_in(at, branch)?;
         self.open_producer(cache, producer)?;
         let w = normalise(branch);
         let reach = self.graph.reaches(&key_of(cache), &w);
@@ -262,11 +279,13 @@ impl Verifier {
     pub(crate) fn hit(
         &mut self,
         at: &str,
+        branch: &str,
         cache: &str,
         from: &str,
         stored: bool,
     ) -> Result<(), String> {
         self.decide(at)?;
+        made_in(at, branch)?;
         self.not_failed(cache)?;
         let ok = if from == "store" {
             stored

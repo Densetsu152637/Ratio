@@ -45,6 +45,13 @@ pub(super) struct Retry {
     loc: Loc,
 }
 
+impl Retry {
+    /// The labels of the arguments that decide whether an attempt is retried.
+    pub(super) fn labels(&self) -> Labels {
+        self.labels
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Backoff {
     Fixed(i64),
@@ -813,6 +820,11 @@ impl Machine {
 
     /// Labelled JSON from the store (or a tape), as a value of type `ty`.
     pub(crate) fn decode_stored(&self, text: &str, ty: u32, loc: Loc) -> Result<Value, RtError> {
+        // The parse's working memory (the tokens) is charged for as long as it lives.
+        let _scratch = self
+            .heap
+            .alloc((text.len() as u64).saturating_mul(8))
+            .map_err(|_| fault(&self.p, Fault::Heap, Labels::NONE, loc))?;
         let j = crate::control::store::decode_json(&self.heap, text)
             .map_err(|f| fault(&self.p, f, Labels::NONE, loc))?;
         match crate::json::decode(&self.p, &self.heap, &j, ty) {
@@ -1113,6 +1125,8 @@ impl Machine {
             .map_err(|f| fault(&self.p, f, v.quick(), loc))?;
         let mut text = String::new();
         crate::json::write(&self.p, &j, &mut text);
+        // A number weighs 1 and may write 24 bytes: what was written is paid for too.
+        self.charge(steps_for(text.len() as u64), loc)?;
         if text.len() > crate::control::store::MAX_STATE_BYTES {
             return Err(raise(
                 &self.p,
@@ -1258,25 +1272,26 @@ impl Machine {
         }
     }
 
-    /// The `Fold` a call of `step` returned: whether it is `Stop`, and its accumulator.
-    pub(crate) fn read_fold(&self, v: &Value) -> Option<(bool, Value)> {
+    /// The `Fold` a call of `step` returned: whether it is `Stop`, its accumulator, and the
+    /// labels of the variant (which decided whether the fold stopped).
+    pub(crate) fn read_fold(&self, v: &Value) -> Option<(bool, Value, Labels)> {
         let (e, name, payload) = variant(self, v)?;
         if e != "Fold" {
             return None;
         }
         let acc = payload?.field("acc")?.with_labels(v.labels);
-        Some((name == "Stop", acc))
+        Some((name == "Stop", acc, v.labels))
     }
 
     /// Answers a `par_fold` this machine waits for.
-    pub(crate) fn join_fold(&mut self, r: Result<(Value, u32, bool), RtError>, steps: u64) {
+    pub(crate) fn join_fold(&mut self, r: Result<(Value, u32, bool, Labels), RtError>, steps: u64) {
         let own = match self.ctl.last() {
             Some(K::Join(fs)) => fs.own,
             _ => Labels::NONE,
         };
-        let joined = match r
-            .and_then(|(acc, delivered, stopped)| self.folded(acc, delivered, stopped, own))
-        {
+        let joined = match r.and_then(|(acc, delivered, stopped, labels)| {
+            self.folded(acc, delivered, stopped, own | labels)
+        }) {
             Ok(v) => Joined::Won(v),
             Err(e) => Joined::Failed(e),
         };

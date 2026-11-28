@@ -798,7 +798,8 @@ impl Task for FallbackTask {
     fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
         match input {
             Resume::Start => self.call_next(cx),
-            Resume::Value(v) => Ok(TaskStep::Done(v)),
+            // Which function's value this is depended on the list and the kinds.
+            Resume::Value(v) => Ok(TaskStep::Done(v.with_labels(self.labels))),
             Resume::Raised(e) => {
                 let kind = e.kind(cx.p);
                 if self.next < self.fs.len() && self.on.contains(&kind) {

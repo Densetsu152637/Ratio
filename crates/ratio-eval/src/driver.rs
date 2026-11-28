@@ -1326,6 +1326,7 @@ impl Scheduler {
                     completed: std::collections::VecDeque::new(),
                     order: None,
                     step: None,
+                    labels: crate::labels::Labels::NONE,
                 });
             }
         }
