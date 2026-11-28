@@ -149,7 +149,10 @@ fn child_element<'a>(parent: &str, child: &'a str) -> Option<(&'a str, u32)> {
     let rest = child.strip_prefix(parent)?.strip_prefix('/')?;
     let mut parts: Vec<&str> = rest.split('/').collect();
     let last = parts.pop()?;
-    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    // Canonical digits: no leading zero unless the number is 0.
+    let number = |s: &str| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s == "0" || !s.starts_with('0'))
+    };
     for b in parts {
         let (c, idx) = b.split_once(".b")?;
         let (site, occ) = c.strip_prefix('c')?.split_once('#')?;

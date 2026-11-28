@@ -473,6 +473,8 @@ fn paths(f: &dyn Fixture) {
         "turn/h@sx#0",
         "turn/other@s1#0",
         "turn/c4#0/h@s1#0",
+        "turn/h@s01#0",
+        "turn/c04#0.b1/h@s1#0",
     ] {
         assert!(
             refused_by_attenuation(&host.open_frame(&parent, &child(path, child_of(&scope)))),

@@ -1940,22 +1940,43 @@ fn verify(l: &Loaded) -> Result<(), String> {
         }
     }
     // The branches' step totals stay within every steps cap: the turn's, and each frame's
-    // own. A branch's total includes the branches nested in it, so each cap sums only the
-    // outermost branches below its frame.
-    let branch_path = |label: &str| {
-        let (frame, branch) = label.split_once('|').unwrap_or((label, ""));
-        if branch.is_empty() {
-            frame.to_owned()
-        } else {
-            format!("{frame}/{branch}")
-        }
+    // own. A branch's total includes the branches nested in it, so a cap counts a branch only
+    // when no branch between it and the cap's frame encloses it. In near-linear time: each
+    // branch adds its steps to every `/`-prefix of its path (itself included) longer than its
+    // nearest enclosing branch, and each cap is compared with its frame's sum.
+    let mut branches: HashMap<String, u64> = HashMap::new();
+    for (label, n) in &l.steps {
+        let path = match label.split_once('|') {
+            Some((frame, branch)) if !branch.is_empty() => format!("{frame}/{branch}"),
+            Some((frame, _)) => frame.to_owned(),
+            None => label.clone(),
+        };
+        let e = branches.entry(path).or_insert(0);
+        *e = e.saturating_add(*n);
+    }
+    // The `/`-prefixes of `p`, longest first, ending with `p` itself first.
+    let prefixes = |p: &str| -> Vec<usize> {
+        let mut ends: Vec<usize> = p.match_indices('/').map(|(i, _)| i).collect();
+        ends.push(p.len());
+        ends.reverse();
+        ends
     };
-    let branches: Vec<(String, u64)> = l
-        .steps
-        .iter()
-        .map(|(label, s)| (branch_path(label), *s))
-        .collect();
-    let under = |p: &str, prefix: &str| p == prefix || p.starts_with(&format!("{prefix}/"));
+    let mut sums: HashMap<&str, u64> = HashMap::new();
+    for (path, n) in &branches {
+        let ends = prefixes(path);
+        // The nearest enclosing branch: the longest proper prefix that is a branch.
+        let floor = ends[1..]
+            .iter()
+            .find(|&&e| branches.contains_key(&path[..e]))
+            .copied();
+        for &e in &ends {
+            if floor.is_some_and(|f| e <= f) {
+                break;
+            }
+            let x = sums.entry(&path[..e]).or_insert(0);
+            *x = x.saturating_add(*n);
+        }
+    }
     let caps =
         std::iter::once((l.root.as_str(), limit)).chain(l.events.iter().filter_map(|e| match e {
             Event::Frame { path, caps, .. } => Some((path.as_str(), caps.steps)),
@@ -1963,12 +1984,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
         }));
     for (frame, cap) in caps {
         let Some(cap) = cap else { continue };
-        let inside: Vec<&(String, u64)> =
-            branches.iter().filter(|(p, _)| under(p, frame)).collect();
-        let total = inside
-            .iter()
-            .filter(|(p, _)| !inside.iter().any(|(q, _)| q != p && under(p, q)))
-            .fold(0u64, |acc, (_, s)| acc.saturating_add(*s));
+        let total = sums.get(frame).copied().unwrap_or(0);
         if total > cap {
             return Err(format!(
                 "the branches' step totals in `{frame}` exceed its steps cap ({total} > {cap})"

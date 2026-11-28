@@ -859,3 +859,30 @@ fn step_totals_are_checked_against_every_frames_cap() {
     );
     assert_eq!(nested, None);
 }
+
+/// The step-cap check is near-linear: 10^5 branch totals (nested and flat, under frames with
+/// caps) verify within a few seconds, with the same verdicts as before.
+#[test]
+fn step_cap_verification_scales() {
+    let steps = |b: &str, n: u64| format!(r#""ev":"steps","branch":"{b}","steps":{n}"#);
+    let frame = |p: &str, cap: u64| {
+        format!(r#""ev":"frame","path":"{p}","parent":"turn","caps":{{"steps":{cap}}},"width":16"#)
+    };
+    let mut events = vec![frame("turn/with@s3#0", 2_000_000)];
+    for i in 0..50_000u64 {
+        events.push(steps(&format!("turn/with@s3#0|c5#0.b{i}"), 10));
+        // A nested branch inside each: counted once, in its parent's total.
+        events.push(steps(&format!("turn/with@s3#0|c5#0.b{i}/c6#0.b0"), 10));
+    }
+    let start = Instant::now();
+    assert_eq!(crafted(r#"{"steps":600000}"#, &events), None);
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+    // The 50,000 outer branches of 10 steps each (500,000) exceed a frame cap of 400,000.
+    events[0] = frame("turn/with@s3#0", 400_000);
+    let d = crafted("{}", &events);
+    assert!(d.is_some_and(|d| d.contains("turn/with@s3#0")));
+}
