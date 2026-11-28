@@ -9,11 +9,11 @@ use ratio_ir::Loc;
 
 use super::{K, Machine, Mode, fault};
 use crate::control::{
-    CacheAnswer, ClockKind, ControlReq, Internal, Lookup, LookupKind, Note, ReadingKind, Scope,
-    StateSlot, digest,
+    CacheAnswer, Changed, ClockKind, ControlReq, Internal, Lookup, LookupKind, Note, ReadingKind,
+    Scope, StateSlot, digest,
 };
 use crate::error::{Class as ErrClass, Kind, RtError, raise};
-use crate::fork::{ForkKind, Joined};
+use crate::fork::Joined;
 use crate::frame::{Amounts, FrameKind, SeesItem};
 use crate::heap::Heap;
 use crate::host::EffectKey;
@@ -114,11 +114,11 @@ impl Machine {
         type_args: &[u32],
         loc: Loc,
     ) {
+        use Internal as I;
         let arg = |i: usize| args.get(i).cloned().flatten();
         if let Err(e) = self.charge(1, loc) {
             return self.fail(e);
         }
-        use Internal as I;
         match which {
             I::RandInt
             | I::RandFloat
@@ -548,7 +548,7 @@ impl Machine {
         let kind = e.kind(&self.p);
         let retried = e.class == ErrClass::Catchable
             && kind != "Denied"
-            && r.on.iter().any(|k| *k == kind)
+            && r.on.contains(&kind)
             && r.failed + 1 < r.attempts;
         if !retried {
             // Whether it was retried depended on the arguments: the error carries their labels.
@@ -844,7 +844,7 @@ impl Machine {
     }
 
     /// A producer's `f` returned `v` (from `ret`).
-    pub(super) fn produced(&mut self, l: Box<Lookup>, registered: bool, v: Value) {
+    pub(super) fn produced(&mut self, l: &Lookup, registered: bool, v: Value) {
         let loc = l.at_loc();
         if registered {
             let json = if l.kind.persistent() {
@@ -997,7 +997,7 @@ impl Machine {
                     Arc::clone(&package),
                     StateSlot {
                         value: v.clone(),
-                        changed: None,
+                        changed: Changed::No,
                     },
                 );
             return self.state_op(&package, op, v, loc);
@@ -1024,15 +1024,14 @@ impl Machine {
         if self.charge(steps_for(text.len() as u64), loc).is_err() {
             return None;
         }
-        match self.decode_stored(&text, ty, loc) {
-            Ok(v) => Some(v),
-            Err(_) => {
-                self.shared.notice(format!(
-                    "the stored state of `{package}` does not decode at its type: it is reset \
-                     to its initialiser"
-                ));
-                None
-            }
+        if let Ok(v) = self.decode_stored(&text, ty, loc) {
+            Some(v)
+        } else {
+            self.shared.notice(format!(
+                "the stored state of `{package}` does not decode at its type: it is reset to \
+                 its initialiser"
+            ));
+            None
         }
     }
 
@@ -1055,7 +1054,13 @@ impl Machine {
     }
 
     /// The initialiser's value (from `ret`).
-    pub(super) fn state_initialised(&mut self, package: Arc<str>, op: StateOp, v: Value, loc: Loc) {
+    pub(super) fn state_initialised(
+        &mut self,
+        package: &Arc<str>,
+        op: StateOp,
+        v: Value,
+        loc: Loc,
+    ) {
         self.envs.pop();
         let reset = matches!(op, StateOp::Reset);
         self.shared
@@ -1063,13 +1068,13 @@ impl Machine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(
-                Arc::clone(&package),
+                Arc::clone(package),
                 StateSlot {
                     value: v.clone(),
-                    changed: reset.then_some(None),
+                    changed: if reset { Changed::Reset } else { Changed::No },
                 },
             );
-        self.state_op(&package, op, v, loc);
+        self.state_op(package, op, v, loc);
     }
 
     fn state_op(&mut self, package: &Arc<str>, op: StateOp, current: Value, loc: Loc) {
@@ -1125,7 +1130,7 @@ impl Machine {
                 Arc::clone(package),
                 StateSlot {
                     value: v,
-                    changed: Some(Some(ty)),
+                    changed: Changed::Set(ty),
                 },
             );
         Ok(())
@@ -1345,9 +1350,4 @@ impl Lookup {
 pub(crate) struct FoldState {
     pub step: Value,
     pub init: Value,
-}
-
-/// Whether `kind` is a fold's.
-pub(crate) fn is_fold(kind: ForkKind) -> bool {
-    matches!(kind, ForkKind::Fold { .. })
 }

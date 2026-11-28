@@ -25,9 +25,10 @@ use std::time::Duration;
 use ratio_ir::Loc;
 
 use super::{Scheduler, State, TaskId};
-use crate::control::graph::{KeyDigest, Reach, WaitGraph, normalise, order_key};
+use crate::control::graph::{KeyDigest, OrderKey, Reach, WaitGraph, normalise, order_key};
 use crate::control::{
-    CacheAnswer, ClockKind, ControlReq, Lookup, LookupKind, Note, ReadingKind, Scope, digest,
+    CacheAnswer, Changed, ClockKind, ControlReq, Lookup, LookupKind, Note, ReadingKind, Scope,
+    digest,
 };
 use crate::error::{Class as ErrClass, Kind, RtError, raise};
 use crate::fork::ForkKind;
@@ -55,7 +56,6 @@ struct Entry {
     /// The producer's lookup, as the tape names it.
     producer: String,
     expires: Option<i64>,
-    frame: Option<Arc<str>>,
     _charge: Charge,
 }
 
@@ -66,7 +66,20 @@ struct Flight {
     at: String,
     lookup: Box<Lookup>,
     /// The waiters, in branch-path order: their task and lookup.
-    waiters: BTreeMap<(Vec<(u32, u32, u32)>, String), (TaskId, Box<Lookup>)>,
+    waiters: BTreeMap<OrderKey, (TaskId, Box<Lookup>)>,
+}
+
+/// A persistent entry to write at the end of the turn.
+#[derive(Debug)]
+struct Persist {
+    package: Arc<str>,
+    /// Its name in the store (keyed).
+    key: String,
+    /// Its type digest, hex.
+    ty: String,
+    expires: Option<i64>,
+    /// Its labelled JSON.
+    value: String,
 }
 
 /// The turn's caches.
@@ -81,7 +94,7 @@ pub(super) struct Caches {
     waiting: HashMap<TaskId, (KeyDigest, String)>,
     /// Persistent entries to write at the end of the turn: package, key (hex), type digest,
     /// expiry and labelled JSON.
-    to_store: Vec<(Arc<str>, String, String, Option<i64>, String)>,
+    to_store: Vec<Persist>,
     // ---- replay ----
     /// How each producer ended in this run (its `at`): the value, or none for a failure.
     replayed: HashMap<String, Option<Value>>,
@@ -109,14 +122,12 @@ impl Scheduler {
             ControlReq::Clock { at, kind } => {
                 let key = at.to_string();
                 let reading = if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
-                    match t.clock(&key) {
-                        Some(r) => r,
-                        None => {
-                            let msg = format!("the tape has no clock reading for `{key}`");
-                            self.abort = Some(self.fault(id, &msg));
-                            return;
-                        }
-                    }
+                    let Some(r) = t.clock(&key) else {
+                        let msg = format!("the tape has no clock reading for `{key}`");
+                        self.abort = Some(self.fault(id, &msg));
+                        return;
+                    };
+                    r
                 } else {
                     let c = self.host.wall_clock();
                     self.record(Event::Clock {
@@ -160,20 +171,18 @@ impl Scheduler {
             ControlReq::Reading { at, kind } => {
                 let key = at.to_string();
                 let r = if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
-                    match t.reading(&key) {
-                        Some(c) => Reading {
-                            tokens: c.tokens,
-                            cost: c.cost,
-                            wall: c.wall,
-                            steps: c.steps,
-                            model_calls: c.model_calls,
-                            tool_calls: c.tool_calls,
-                        },
-                        None => {
-                            let msg = format!("the tape has no budget reading for `{key}`");
-                            self.abort = Some(self.fault(id, &msg));
-                            return;
-                        }
+                    let Some(c) = t.reading(&key) else {
+                        let msg = format!("the tape has no budget reading for `{key}`");
+                        self.abort = Some(self.fault(id, &msg));
+                        return;
+                    };
+                    Reading {
+                        tokens: c.tokens,
+                        cost: c.cost,
+                        wall: c.wall,
+                        steps: c.steps,
+                        model_calls: c.model_calls,
+                        tool_calls: c.tool_calls,
                     }
                 } else {
                     let Some(m) = &self.tasks[id].machine else {
@@ -227,7 +236,6 @@ impl Scheduler {
                     m.reading_answer(r);
                 }
             }
-            ControlReq::FoldStep => {}
         }
     }
 
@@ -397,7 +405,7 @@ impl Scheduler {
                 self.answer(id, CacheAnswer::Compute { registered: true });
             }
             Some(CacheDecision::Cycle) => {
-                self.answer(id, CacheAnswer::Compute { registered: false })
+                self.answer(id, CacheAnswer::Compute { registered: false });
             }
             Some(CacheDecision::Hit { from }) if from == "store" => {
                 self.replay_store_hit(id, &l, at, &t);
@@ -485,21 +493,20 @@ impl Scheduler {
             let r = store.cache_get(&self.store_key(l), now)?;
             (r.ty == l.type_hex).then_some(r.value)
         });
-        match text {
-            Some(text) => self.answer(id, CacheAnswer::Stored(text)),
-            None => {
-                let msg = format!(
-                    "the session-cache hit `{at}` cannot be replayed: its value holds trusted \
-                     text (or was redacted) and this session's store does not hold it"
-                );
-                self.abort = Some(self.fault(id, &msg));
-            }
+        if let Some(text) = text {
+            self.answer(id, CacheAnswer::Stored(text));
+        } else {
+            let msg = format!(
+                "the session-cache hit `{at}` cannot be replayed: its value holds trusted text \
+                 (or was redacted) and this session's store does not hold it"
+            );
+            self.abort = Some(self.fault(id, &msg));
         }
     }
 
     /// A producer ended in a replay: checked against the tape; its waiters in this run are
     /// answered or follow the recorded promotion.
-    fn replay_end(&mut self, id: TaskId, at: &str, value: Option<Value>, cancelled: bool) {
+    fn replay_end(&mut self, id: TaskId, at: &str, value: Option<&Value>, cancelled: bool) {
         let Some(t) = self.tape.clone() else { return };
         let outcome = match (&value, cancelled) {
             (Some(_), _) => "ok",
@@ -511,7 +518,7 @@ impl Scheduler {
             self.abort = Some(self.fault(id, &msg));
             return;
         }
-        self.caches.replayed.insert(at.to_owned(), value.clone());
+        self.caches.replayed.insert(at.to_owned(), value.cloned());
         self.caches.replay_producers.remove(at);
         let parked = self.caches.parked_on.remove(at).unwrap_or_default();
         for (w, l) in parked {
@@ -519,7 +526,7 @@ impl Scheduler {
             let from = at.to_owned();
             // Re-resolve: a value, a promotion of this waiter, or a wait on the next producer.
             self.tasks[w].state = State::Ready;
-            match &value {
+            match value {
                 Some(v) => self.wake(w, CacheAnswer::Value(v.clone())),
                 None => match t.cache_promotion(&from) {
                     Some(next) if next == wat => {
@@ -591,7 +598,7 @@ impl Scheduler {
             return;
         };
         if self.replaying() {
-            self.replay_end(id, at, Some(value.clone()), false);
+            self.replay_end(id, at, Some(&value), false);
             self.store_entry(&f.lookup, at, value);
             return;
         }
@@ -618,13 +625,13 @@ impl Scheduler {
             let now = self.host.wall_clock().utc_micros;
             let expires = f.lookup.ttl.and_then(|t| now.checked_add(t));
             let k = self.store_key(&f.lookup);
-            self.caches.to_store.push((
-                Arc::clone(&f.lookup.package),
-                k,
-                f.lookup.type_hex.clone(),
+            self.caches.to_store.push(Persist {
+                package: Arc::clone(&f.lookup.package),
+                key: k,
+                ty: f.lookup.type_hex.clone(),
                 expires,
-                text,
-            ));
+                value: text,
+            });
         }
         self.store_entry(&f.lookup, at, value);
     }
@@ -637,12 +644,10 @@ impl Scheduler {
             return;
         };
         let now = self.host.wall_clock().utc_micros;
-        let frame =
-            matches!(l.kind, LookupKind::Cached(Scope::Frame)).then(|| Arc::clone(&l.frame));
-        if let Some(fr) = &frame {
+        if matches!(l.kind, LookupKind::Cached(Scope::Frame)) {
             self.caches
                 .by_frame
-                .entry(Arc::clone(fr))
+                .entry(Arc::clone(&l.frame))
                 .or_default()
                 .push(l.key);
         }
@@ -657,7 +662,6 @@ impl Scheduler {
                 } else {
                     l.ttl.and_then(|t| now.checked_add(t))
                 },
-                frame,
                 _charge: charge,
             },
         );
@@ -740,6 +744,50 @@ impl Scheduler {
         }
     }
 
+    /// Records the stored state of every package of the program as the turn starts (by a
+    /// digest, keyed when labelled in a headless tape), or, in replay, checks the replaying
+    /// session's store against the record: state is always read from the session's sealed
+    /// store, never from a tape, so a replay from another store diverges instead.
+    pub(super) fn check_states(&mut self) {
+        let Some(t) = self.tape.clone() else { return };
+        let mut packages: Vec<Arc<str>> = self
+            .machine_of(0)
+            .prepared()
+            .states
+            .keys()
+            .cloned()
+            .collect();
+        packages.sort();
+        for package in packages {
+            let record = self.store.as_ref().and_then(|s| s.state_get(&package));
+            let (text, labelled) = match &record {
+                None => ("none".to_owned(), false),
+                Some(r) => {
+                    let v = r.value.as_deref().unwrap_or("reset");
+                    let labelled = r
+                        .value
+                        .as_deref()
+                        .is_some_and(|v| !crate::control::store::text_labels(v).is_empty());
+                    (format!("{}\n{v}", r.ty), labelled)
+                }
+            };
+            let digest = t.name(&text, labelled);
+            if t.replaying() {
+                if t.state_read(&package).as_deref() != Some(digest.as_str()) {
+                    let msg =
+                        format!("the stored state of `{package}` differs from the recorded turn's");
+                    self.abort = Some(self.fault(0, &msg));
+                    return;
+                }
+            } else {
+                self.record(Event::StateRead {
+                    package: package.to_string(),
+                    digest,
+                });
+            }
+        }
+    }
+
     // ---- the end of the turn ----
 
     /// Writes the turn's persistent changes to the session's store: its `session` and `once`
@@ -751,8 +799,8 @@ impl Scheduler {
         let Some(store) = self.store.clone() else {
             return;
         };
-        for (package, key, ty, expires, text) in std::mem::take(&mut self.caches.to_store) {
-            store.cache_put(&package, &key, &ty, expires, text);
+        for e in std::mem::take(&mut self.caches.to_store) {
+            store.cache_put(&e.package, &e.key, &e.ty, e.expires, e.value);
         }
         let m = self.machine_of(0);
         let p = Arc::clone(m.prepared());
@@ -763,12 +811,12 @@ impl Scheduler {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .filter(|(_, s)| s.changed.is_some())
+            .filter(|(_, s)| s.changed != Changed::No)
             .map(|(k, s)| (Arc::clone(k), s.clone()))
             .collect();
         for (package, slot) in states {
             match slot.changed {
-                Some(Some(ty)) => {
+                Changed::Set(ty) => {
                     let Some(d) = digest::digest(&p, ty) else {
                         continue;
                     };
@@ -789,14 +837,14 @@ impl Scheduler {
                         );
                     }
                 }
-                Some(None) => store.state_put(
+                Changed::Reset => store.state_put(
                     &package,
                     crate::control::store::StateRecord {
                         ty: String::new(),
                         value: None,
                     },
                 ),
-                None => {}
+                Changed::No => {}
             }
         }
     }
@@ -927,13 +975,13 @@ impl Scheduler {
     }
 
     /// A call of `step` ended (its machine reported `Done`).
-    pub(super) fn fold_step_done(&mut self, s: TaskId, outcome: Outcome) {
+    pub(super) fn fold_step_done(&mut self, s: TaskId, outcome: &Outcome) {
         self.release_slot(s);
         self.tasks[s].state = State::Idle;
         let Some(p) = self.tasks[s].parent else {
             return;
         };
-        let read = match &outcome {
+        let read = match outcome {
             Outcome::Returned(v) => self.tasks[s]
                 .machine
                 .as_ref()

@@ -240,6 +240,9 @@ struct Scheduler {
     store: Option<Arc<crate::control::SessionStore>>,
     /// The turn's seed (for the `rand` generators).
     seed: [u8; 32],
+    /// Whether the stored package states the turn starts from have been recorded (or, in
+    /// replay, checked).
+    states_checked: bool,
 }
 
 /// An evaluation, as a future.
@@ -301,6 +304,7 @@ impl Evaluation {
                 caches: Caches::default(),
                 store: None,
                 seed,
+                states_checked: false,
             },
         }
     }
@@ -308,11 +312,9 @@ impl Evaluation {
     /// The machines' shared state, rebuilt for what the evaluation was given (before it
     /// starts).
     fn reshare(&mut self) {
-        let replaying = self.s.replaying();
         let shared = Arc::new(crate::control::Shared {
             store: self.s.store.clone(),
             seed: self.s.seed,
-            replaying,
             ..crate::control::Shared::default()
         });
         self.machine().set_shared(shared);
@@ -435,6 +437,10 @@ impl Scheduler {
         loop {
             if let Some(f) = &self.finished {
                 return Poll::Ready(f.clone());
+            }
+            if !self.states_checked {
+                self.states_checked = true;
+                self.check_states();
             }
             if self.cancel.is_cancelled() && !self.cancel_seen {
                 self.cancel_seen = true;
@@ -743,7 +749,7 @@ impl Scheduler {
                 Suspend::Fence(node) => self.tasks[id].state = State::Fenced(node),
                 Suspend::Control(req) => self.control(id, req.0, cx),
                 Suspend::Done(outcome) if self.tasks[id].fold_step => {
-                    self.fold_step_done(id, outcome);
+                    self.fold_step_done(id, &outcome);
                 }
                 Suspend::Done(outcome) => self.task_done(id, outcome),
             }

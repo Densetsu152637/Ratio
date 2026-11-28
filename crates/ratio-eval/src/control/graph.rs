@@ -44,7 +44,7 @@ pub(crate) fn within(node: &str, ancestor: &str) -> bool {
 /// A branch's position in branch-path order: its branch elements (`c<site>#<occ>.b<index>`,
 /// and a `par_fold` step's `c<site>#<occ>.fold`, after every branch of its construct), in
 /// order, ignoring frame elements; the label breaks ties.
-pub(crate) fn order_key(normalised: &str) -> (Vec<(u32, u32, u32)>, String) {
+pub(crate) fn order_key(normalised: &str) -> OrderKey {
     let mut key = Vec::new();
     for seg in normalised.split('/') {
         let Some(rest) = seg.strip_prefix('c') else {
@@ -71,6 +71,9 @@ pub(crate) fn order_key(normalised: &str) -> (Vec<(u32, u32, u32)>, String) {
     (key, normalised.to_owned())
 }
 
+/// A branch's place in branch-path order ([`order_key`]).
+pub(crate) type OrderKey = (Vec<(u32, u32, u32)>, String);
+
 /// What a search found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
@@ -96,10 +99,6 @@ impl WaitGraph {
 
     pub(crate) fn clear_producer(&mut self, key: &KeyDigest) {
         self.producers.remove(key);
-    }
-
-    pub(crate) fn producer(&self, key: &KeyDigest) -> Option<&str> {
-        self.producers.get(key).map(|p| &**p)
     }
 
     /// Whether `waiter` has an open wait.
@@ -152,11 +151,6 @@ impl WaitGraph {
         }
         Reach::No
     }
-
-    /// The number of open waits (for bounds checks).
-    pub(crate) fn open_waits(&self) -> usize {
-        self.waits.len()
-    }
 }
 
 /// Checks the cache events of a tape against each other, in sequence order (chapter 06,
@@ -171,7 +165,7 @@ pub(crate) struct Verifier {
     producers: HashMap<String, Producer>,
     succeeded: std::collections::HashSet<(String, String)>,
     decided: std::collections::HashSet<String>,
-    waits: HashMap<String, BTreeMap<(Vec<(u32, u32, u32)>, String), String>>,
+    waits: HashMap<String, BTreeMap<OrderKey, String>>,
     wait_of: HashMap<String, (String, String)>,
     graph: WaitGraph,
 }

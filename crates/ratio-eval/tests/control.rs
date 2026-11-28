@@ -229,12 +229,689 @@ fn cache_events_record_and_replay_under_permuted_orders() {
     }
 }
 
+/// The cache events of a tape, as `(event, at, branch)`.
+fn cache_events(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| l.contains("\"ev\":\"cache_"))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn flaky(h: &ScriptedHost) {
+    reads(h);
+    h.tool(
+        "write_file",
+        ToolClass::abort(false),
+        Behaviour::After(Duration::from_millis(30), Value::text("slow")),
+    )
+    .tool(
+        "list_dir",
+        ToolClass::abort(false),
+        Behaviour::Sequence(vec![Err("boom".into()), Ok(Value::text("listed"))]),
+    );
+}
+
+const PROMOTE: &str = r#"
+fn produce() -> Str {
+  cached("k", || { tools.write_file("/w/slow", "x"); tools.list_dir("d"); "value" })
+}
+
+fn main() -> [Result<Str>] {
+  par_map_settled([0, 1, 2, 3], |i: Int| { tools.read_file("f{i}"); produce() }, limit: 4)
+}
+"#;
+
 #[test]
-#[ignore = "debug"]
-fn show_cache_tape() {
-    let p = support::prepared(CACHE);
-    let (_, text, _) = record(&p, "main", reads, 7);
-    for l in text.lines().filter(|l| l.contains("cache")) {
-        println!("{l}");
+fn a_failing_producer_promotes_the_first_waiter_in_branch_path_order() {
+    let p = support::prepared(PROMOTE);
+    for jitter in [0u64, 3, 17] {
+        let (f, text, rec) = record(&p, "main", flaky, jitter);
+        let got = shown(&p, &f);
+        assert_eq!(
+            got.matches("\"value\":\"value\"").count(),
+            3,
+            "three hits after the promotion: {got}"
+        );
+        assert_eq!(got.matches("tool_failed").count(), 1, "one failure: {got}");
+        let ev = cache_events(&text);
+        let promote = ev
+            .iter()
+            .find(|l| l.contains("cache_promote"))
+            .unwrap_or_else(|| panic!("a promotion:\n{}", ev.join("\n")));
+        // The promoted waiter is the first open wait in branch-path order.
+        let waits: Vec<u32> = ev
+            .iter()
+            .filter(|l| l.contains("cache_wait"))
+            .filter_map(|l| {
+                let i = l.find(".b")? + 2;
+                l[i..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        let first = waits.iter().min().expect("waiters");
+        assert!(
+            promote.contains(&format!(".b{first}/")),
+            "{promote} (waits {waits:?})"
+        );
+        for permute in [1, 4] {
+            let (r, tape, _) =
+                replay(&p, "main", flaky, &text, Some(permute)).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(shown(&p, &r), got, "replay {permute}");
+            assert_eq!(tape.events(), rec.events());
+        }
+    }
+}
+
+const CROSSED: &str = r#"
+fn a() -> Int { cached("a", || { tools.read_file("x"); cached("b", || 1) + 1 }) }
+fn b() -> Int { cached("b", || { tools.read_file("y"); cached("a", || 2) + 2 }) }
+fn self_lookup() -> Int { cached("k", || cached("k", || 1)) }
+
+fn main() -> (Int, Int) { par { a(); b() } }
+
+fn ancestor() -> [[Int]] { cached("k3", || par_map([1, 2], |i: Int| cached("k3", || [[i]])[0])) }
+"#;
+
+#[test]
+fn crossed_keys_complete_and_a_cycle_computes_instead_of_waiting() {
+    let p = support::prepared(CROSSED);
+    let mut cycles = 0;
+    for jitter in [0u64, 2, 9, 31] {
+        let (f, text, _) = record(&p, "main", reads, jitter);
+        assert_eq!(
+            kind(&p, &f),
+            "returned",
+            "{} (jitter {jitter})",
+            shown(&p, &f)
+        );
+        cycles += usize::from(text.contains("cache_cycle"));
+        for permute in [1, 3] {
+            let (r, _, _) = replay(&p, "main", reads, &text, Some(permute)).expect("loads");
+            assert_eq!(shown(&p, &r), shown(&p, &f));
+        }
+    }
+    assert!(cycles > 0, "some order crosses the keys");
+    // A lookup below the producer of its own key computes instead of waiting for it.
+    let h = host(reads, 0);
+    let f = run(&p, "ancestor", &h);
+    assert_eq!(shown(&p, &f), "[[1],[2]]");
+}
+
+#[test]
+fn a_branch_looking_up_the_key_it_computes_raises_invalid() {
+    let p = support::prepared(CROSSED);
+    let h = host(reads, 0);
+    let f = run(&p, "self_lookup", &h);
+    assert_eq!(kind(&p, &f), "Invalid", "{}", shown(&p, &f));
+}
+
+fn file_text(text: &str) -> Value {
+    Value::record(vec![
+        ("path", Value::text("p")),
+        ("text", Value::text(text)),
+        ("first_line", Value::int(1)),
+        ("last_line", Value::int(1)),
+        ("total_lines", Value::int(1)),
+        ("more", Value::bool(false)),
+    ])
+    .expect("a record")
+}
+
+fn secrets(h: &ScriptedHost) {
+    local_model(h);
+    h.tool(
+        "read_file",
+        ToolClass::abort(false),
+        Behaviour::Reply(file_text("ok")),
+    )
+    .secret_path("*.env");
+}
+
+const SECRET_HIT: &str = r#"
+fn secret() -> Untrusted<Str> { cached("s", || tools.read_file("a.env").text) }
+harness plain() -> Untrusted<Str> { secret() }
+fn main() -> Untrusted<Str> {
+  let a = secret()
+  plain()
+}
+"#;
+
+#[test]
+fn a_labelled_cached_value_reaching_a_frame_without_secrets_is_denied() {
+    let p = support::prepared(SECRET_HIT);
+    let h = host(secrets, 0);
+    let f = run(&p, "main", &h);
+    match &f.outcome {
+        Outcome::Raised(e) => {
+            assert_eq!(e.kind(&p), "Denied");
+            assert_eq!(e.denied_by(&p).as_deref(), Some("sees"));
+        }
+        Outcome::Returned(v) => panic!("returned {}", ratio_eval::to_json_text(&p, v)),
+    }
+}
+
+const SESSION: &str = r#"
+fn once_secret() -> Untrusted<Str> { once("k", || tools.read_file("a.env").text) }
+fn cached_secret() -> Untrusted<Str> {
+  cached("c", || tools.read_file("b.env").text, scope: CacheScope.session)
+}
+fn main() -> (Untrusted<Str>, Untrusted<Str>) { (once_secret(), cached_secret()) }
+"#;
+
+#[test]
+fn session_and_once_entries_keep_their_labels_in_a_later_turn() {
+    let p = support::prepared(SESSION);
+    let store = Arc::new(SessionStore::new([5; 32]).expect("a key"));
+    let h = host(secrets, 0);
+    let f = run_stored(&p, "main", &h, &store);
+    assert_eq!(shown(&p, &f), r#"["ok","ok"]"#);
+    let journal = store.take_journal();
+    assert_eq!(journal.len(), 2, "two records: {journal:?}");
+    // A later turn of a resumed session: a fresh store restored from the journal, and a
+    // host whose reads would now answer something else, unlabelled.
+    let resumed = Arc::new(SessionStore::new([5; 32]).expect("a key"));
+    for line in &journal {
+        resumed.restore(line).expect("restores");
+    }
+    let h2 = host(
+        |h| {
+            h.tool(
+                "read_file",
+                ToolClass::abort(false),
+                Behaviour::Reply(file_text("new")),
+            );
+        },
+        0,
+    );
+    let f2 = run_stored(&p, "main", &h2, &resumed);
+    assert_eq!(shown(&p, &f2), r#"["ok","ok"]"#, "both hits");
+    assert!(h2.seen().is_empty(), "no read: both entries hit");
+    let Outcome::Returned(v) = &f2.outcome else {
+        panic!()
+    };
+    for part in v.parts().expect("a tuple") {
+        assert!(
+            !part.scan().is_empty(),
+            "the stored value is still labelled"
+        );
+    }
+    // A record whose labels were stripped no longer restores.
+    let stripped = journal[0].replace("\\\"s\\\",1,", "\\\"s\\\",0,");
+    assert_ne!(stripped, journal[0], "{}", journal[0]);
+    assert!(
+        SessionStore::new([5; 32])
+            .unwrap()
+            .restore(&stripped)
+            .is_err()
+    );
+}
+
+// ---- par_fold ----
+
+const FOLD: &str = r#"
+fn collect(order: FoldOrder) -> Folded<[Int]> {
+  let start: [Int] = []
+  par_fold([3, 1, 2, 0], |x: Int| { tools.read_file("f{x}"); x * 10 },
+    init: start,
+    step: |acc: [Int], i: Int, r: Result<Int>| match r {
+      Ok { value } => Fold.Next { acc: list.push(acc, value) },
+      Err { error } => Fold.Next { acc: acc },
+    },
+    order: order)
+}
+
+fn by_index() -> Folded<[Int]> { collect(FoldOrder.index) }
+fn by_completion() -> Folded<[Int]> { collect(FoldOrder.completion) }
+
+fn first_answer() -> Folded<Int> {
+  par_fold(list.range(0, 8), |x: Int| model.generate(prompt { task "q{x}" }, opts: { model: "m" }),
+    init: 0,
+    step: |acc: Int, i: Int, r: Result<Untrusted<Str>>| Fold.Stop { acc: i },
+    limit: 2)
+}
+
+fn raising() -> Folded<Int> {
+  par_fold([1, 2, 3], |x: Int| { tools.read_file("f{x}"); x },
+    init: 0,
+    step: |acc: Int, i: Int, r: Result<Int>| { raise fail("step", "no") })
+}
+
+fn outside() -> Folded<Int> {
+  let c = context.new()
+  par_fold([1, 2], |x: Int| x,
+    init: 0,
+    step: |acc: Int, i: Int, r: Result<Int>| { model.chat(c); Fold.Next { acc: acc + 1 } })
+}
+"#;
+
+#[test]
+fn par_fold_delivers_in_index_order() {
+    let p = support::prepared(FOLD);
+    for jitter in [0u64, 5, 23] {
+        let h = host(reads, jitter);
+        let f = run(&p, "by_index", &h);
+        assert_eq!(
+            shown(&p, &f),
+            r#"{"delivered":4,"stopped":false,"value":[30,10,20,0]}"#
+        );
+    }
+}
+
+#[test]
+fn par_fold_in_completion_order_replays_in_the_recorded_order() {
+    let p = support::prepared(FOLD);
+    for jitter in [1u64, 6, 19, 43] {
+        let (f, text, rec) = record(&p, "by_completion", reads, jitter);
+        let got = shown(&p, &f);
+        assert!(got.contains("\"delivered\":4"), "{got}");
+        assert_eq!(
+            text.matches("\"ev\":\"fold\"").count(),
+            4,
+            "four deliveries"
+        );
+        for permute in [2, 7, 11] {
+            let (r, tape, _) = replay(&p, "by_completion", reads, &text, Some(permute))
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(shown(&p, &r), got, "replay {permute}");
+            assert_eq!(tape.events(), rec.events());
+        }
+    }
+}
+
+#[test]
+fn after_stop_branches_not_started_make_no_model_call() {
+    let p = support::prepared(FOLD);
+    let h = host(reads, 0);
+    let f = run(&p, "first_answer", &h);
+    assert!(
+        shown(&p, &f).contains("\"stopped\":true"),
+        "{}",
+        shown(&p, &f)
+    );
+    assert!(shown(&p, &f).contains("\"delivered\":1"));
+    let calls = h.model_calls().len();
+    assert!(calls <= 3, "{calls} model calls of 8");
+    let (f, text, _) = record(&p, "first_answer", reads, 0);
+    assert!(text.contains("\"ev\":\"skipped\""), "{text}");
+    let (r, _, inner) = replay(&p, "first_answer", reads, &text, Some(3)).expect("loads");
+    assert_eq!(shown(&p, &r), shown(&p, &f));
+    assert!(inner.model_calls().is_empty());
+}
+
+#[test]
+fn a_raise_in_step_cancels_the_branches_and_propagates() {
+    let p = support::prepared(FOLD);
+    let h = host(reads, 0);
+    let f = run(&p, "raising", &h);
+    assert_eq!(kind(&p, &f), "User", "{}", shown(&p, &f));
+}
+
+#[test]
+fn a_model_call_in_step_on_an_outside_conversation_is_invalid() {
+    let p = support::prepared(FOLD);
+    let h = host(
+        |h| {
+            reads(h);
+            h.op("context.new", Ok(Value::int(7)));
+        },
+        0,
+    );
+    let f = run(&p, "outside", &h);
+    assert_eq!(kind(&p, &f), "Invalid", "{}", shown(&p, &f));
+    assert!(shown(&p, &f).contains("made outside"), "{}", shown(&p, &f));
+    assert!(h.model_calls().is_empty());
+}
+
+// ---- crafted tapes ----
+
+fn is_replay(
+    p: &Prepared,
+    r: &Result<(Finished, Arc<TapeHost>, Arc<ScriptedHost>), String>,
+) -> bool {
+    match r {
+        Err(_) => true,
+        Ok((f, _, _)) => kind(p, f) == "Replay",
+    }
+}
+
+/// The value of `"key":"…"` in `line`.
+fn str_field(line: &str, key: &str) -> String {
+    let pat = format!("\"{key}\":\"");
+    let i = line
+        .find(&pat)
+        .unwrap_or_else(|| panic!("no `{key}` in {line}"))
+        + pat.len();
+    line[i..].chars().take_while(|c| *c != '"').collect()
+}
+
+const TWO_KEYS: &str = r#"
+fn k(name: Str) -> Int { cached(name, || { tools.write_file("/w/slow", name); 1 }) }
+
+fn main() -> [Int] {
+  par_map([0, 1, 2, 3], |i: Int| { tools.read_file("f{i}"); k(if i < 2 { "a" } else { "b" }) }, limit: 4)
+}
+
+fn ancestor() -> [[Int]] {
+  cached("k3", || par_map([1, 2], |i: Int| { tools.read_file("f{i}"); cached("k3", || [[i]])[0] }))
+}
+"#;
+
+fn slow_writes(h: &ScriptedHost) {
+    reads(h);
+    h.tool(
+        "write_file",
+        ToolClass::abort(false),
+        Behaviour::After(Duration::from_millis(20), Value::text("w")),
+    );
+}
+
+#[test]
+fn a_crafted_tape_of_inconsistent_cache_waits_raises_replay() {
+    let p = support::prepared(TWO_KEYS);
+    let (f, text, _) = record(&p, "main", slow_writes, 0);
+    assert_eq!(shown(&p, &f), "[1,1,1,1]");
+    let ev = cache_events(&text);
+    let misses: Vec<&String> = ev.iter().filter(|l| l.contains("cache_miss")).collect();
+    let waits: Vec<&String> = ev.iter().filter(|l| l.contains("cache_wait")).collect();
+    assert_eq!(misses.len(), 2, "{}", ev.join("\n"));
+    assert!(!waits.is_empty(), "{}", ev.join("\n"));
+    // A faithful replay passes.
+    let ok = replay(&p, "main", slow_writes, &text, Some(4)).expect("loads");
+    assert_eq!(shown(&p, &ok.0), "[1,1,1,1]");
+    let wait = waits[0];
+    let producer = str_field(wait, "producer");
+    let cache = str_field(wait, "cache");
+    let other = misses
+        .iter()
+        .find(|m| str_field(m, "cache") != cache)
+        .map(|m| str_field(m, "at"))
+        .expect("the other key's producer");
+    // The wait names another key's producer.
+    let crafted = text.replacen(
+        &format!("\"producer\":\"{producer}\""),
+        &format!("\"producer\":\"{other}\""),
+        1,
+    );
+    assert!(
+        is_replay(&p, &replay(&p, "main", slow_writes, &crafted, None)),
+        "another key's producer"
+    );
+    // The wait names a producer with no earlier miss.
+    let crafted = text.replacen(
+        &format!("\"producer\":\"{producer}\""),
+        "\"producer\":\"turn/c9#0.b9/e9#0\"",
+        1,
+    );
+    assert!(
+        is_replay(&p, &replay(&p, "main", slow_writes, &crafted, None)),
+        "no earlier miss"
+    );
+    // The producer's miss comes after the wait (moved past it: renamed to a later lookup).
+    let miss_at = str_field(
+        misses
+            .iter()
+            .find(|m| str_field(m, "cache") == cache)
+            .unwrap(),
+        "at",
+    );
+    let crafted = text.replacen(
+        &format!("\"ev\":\"cache_miss\",\"at\":\"{miss_at}\""),
+        &format!("\"ev\":\"cache_miss\",\"at\":\"{miss_at}x\""),
+        1,
+    );
+    assert!(
+        is_replay(&p, &replay(&p, "main", slow_writes, &crafted, None)),
+        "a producer without its miss"
+    );
+}
+
+#[test]
+fn a_crafted_wait_for_the_waiters_own_ancestor_or_closing_a_cycle_raises_replay() {
+    let p = support::prepared(TWO_KEYS);
+    let (f, text, _) = record(&p, "ancestor", slow_writes, 0);
+    assert_eq!(shown(&p, &f), "[[1],[2]]");
+    let ev = cache_events(&text);
+    let cycle = ev
+        .iter()
+        .find(|l| l.contains("cache_cycle"))
+        .unwrap_or_else(|| panic!("the branch below its producer computed: {}", ev.join("\n")));
+    let ok = replay(&p, "ancestor", slow_writes, &text, Some(2)).expect("loads");
+    assert_eq!(shown(&p, &ok.0), "[[1],[2]]");
+    // The same lookup recorded as a wait for its own ancestor.
+    let crafted = text.replacen(
+        cycle.as_str(),
+        &cycle.replace("cache_cycle", "cache_wait"),
+        1,
+    );
+    assert!(
+        is_replay(&p, &replay(&p, "ancestor", slow_writes, &crafted, None)),
+        "a wait for its ancestor"
+    );
+
+    // Crossed keys: whichever lookup computed to avoid the cycle, recorded as a wait instead.
+    let p = support::prepared(CROSSED);
+    let mut found = false;
+    for jitter in 0..40u64 {
+        let (_, text, _) = record(&p, "main", reads, jitter);
+        let Some(cycle) = text.lines().find(|l| l.contains("\"ev\":\"cache_cycle\"")) else {
+            continue;
+        };
+        found = true;
+        let crafted = text.replacen(cycle, &cycle.replace("cache_cycle", "cache_wait"), 1);
+        assert!(
+            is_replay(&p, &replay(&p, "main", reads, &crafted, None)),
+            "a wait closing a cycle"
+        );
+        break;
+    }
+    assert!(found, "some order crosses the keys");
+}
+
+// ---- state ----
+
+const STATE: &str = r#"
+state: { count: Int, notes: [Untrusted<Str>] } = { count: 0, notes: [] }
+
+fn bump() -> Int {
+  let s = state.update(|s| { count: s.count + 1, notes: s.notes })
+  s.count
+}
+
+fn remember() -> Int {
+  let f = tools.read_file("a.env")
+  state.set({ count: state.get().count + 10, notes: [f.text] })
+  state.get().count
+}
+
+fn read() -> { count: Int, notes: [Untrusted<Str>] } { state.get() }
+
+fn reset() -> Int { state.reset(); state.get().count }
+
+fn in_branch() -> [Int] { par_map([1, 2], |i: Int| state.get().count + i) }
+"#;
+
+#[test]
+fn state_persists_across_turns_with_its_labels() {
+    let p = support::prepared(STATE);
+    let store = Arc::new(SessionStore::new([3; 32]).expect("a key"));
+    let h = host(secrets, 0);
+    assert_eq!(shown(&p, &run_stored(&p, "bump", &h, &store)), "1");
+    assert_eq!(shown(&p, &run_stored(&p, "bump", &h, &store)), "2");
+    assert_eq!(shown(&p, &run_stored(&p, "remember", &h, &store)), "12");
+    // Resumed from the journal.
+    let resumed = Arc::new(SessionStore::new([3; 32]).expect("a key"));
+    for line in store.take_journal() {
+        resumed.restore(&line).expect("restores");
+    }
+    let f = run_stored(&p, "read", &h, &resumed);
+    assert_eq!(shown(&p, &f), r#"{"count":12,"notes":["ok"]}"#);
+    let Outcome::Returned(v) = &f.outcome else {
+        panic!()
+    };
+    let notes = v.field("notes").unwrap().elements().unwrap();
+    assert!(
+        !notes[0].scan().is_empty(),
+        "the stored secret is still labelled"
+    );
+    assert_eq!(
+        shown(&p, &run_stored(&p, "in_branch", &h, &resumed)),
+        "[13,14]"
+    );
+    assert_eq!(shown(&p, &run_stored(&p, "reset", &h, &resumed)), "0");
+    assert_eq!(
+        shown(&p, &run_stored(&p, "read", &h, &resumed)),
+        r#"{"count":0,"notes":[]}"#
+    );
+}
+
+#[test]
+fn a_replay_writes_no_state() {
+    let p = support::prepared(STATE);
+    let (f, text, _) = record(&p, "bump", reads, 0);
+    assert_eq!(shown(&p, &f), "1");
+    let (r, _, _) = replay(&p, "bump", reads, &text, None).expect("loads");
+    assert_eq!(shown(&p, &r), "1");
+}
+
+// ---- time, memo, retry, fallback, ensure, readings ----
+
+const MISC: &str = r#"
+fn clock() -> (Bool, Bool, Int) {
+  let a = time.now()
+  let b = time.now()
+  let d = time.since(a)
+  (b.micros >= a.micros, d >= 0s, time.today().year)
+}
+
+fn pure_time() -> (Str, Instant?, Int, Str, Float) {
+  let t = time.add({ micros: 0 }, 90s)
+  (time.format(t, "%F %T %a", "+01:00"), time.parse("2024-03-01T12:30:00Z"),
+   time.date(t).weekday, time.show(3843s), time.seconds(1500ms))
+}
+
+fn memoised() -> (Int, Int) {
+  let f = memo(|x: Int| { tools.read_file("m{x}"); x * 2 })
+  let ys = par_map([1, 1, 2, 1, 2], f)
+  (list.sum(ys), f(1))
+}
+
+// `Backoff`'s variants are lower case, so a program cannot write one as a literal (a proposed
+// erratum): the default backoff waits about a second before the second attempt.
+fn retried() -> Str {
+  retry(|| { tools.list_dir("d"); "done" }, attempts: 3, on: [ErrorKind.ToolFailed])
+}
+
+fn fell_back() -> Int {
+  let k = ErrorKind.User { tag: "x" }
+  fallback([|| { raise fail("x", "no") }, || 2], on: [k])
+}
+
+fn ensured() -> Int { ensure(list.get([1, 2], 5), "missing") }
+
+fn readings() -> (Int?, Int) {
+  with { budget: { tool_calls: 5 } } {
+    tools.read_file("r")
+    (budget_left().tool_calls, spent().tool_calls)
+  }
+}
+
+fn sleepy() -> Bool { time.sleep(1ms); cancelled() }
+"#;
+
+#[test]
+fn time_readings_are_recorded_and_replayed() {
+    let p = support::prepared(MISC);
+    let (f, text, _) = record(&p, "clock", reads, 0);
+    assert_eq!(shown(&p, &f), "[true,true,2026]");
+    assert_eq!(text.matches("\"ev\":\"clock\"").count(), 4, "{text}");
+    let (r, _, _) = replay(&p, "clock", reads, &text, None).expect("loads");
+    assert_eq!(shown(&p, &r), shown(&p, &f));
+    // A clock reading missing from the tape diverges.
+    let line = text
+        .lines()
+        .find(|l| l.contains("\"ev\":\"clock\""))
+        .unwrap();
+    let crafted = text.replacen(line, &line.replace("\"key\":\"", "\"key\":\"x"), 1);
+    assert!(is_replay(&p, &replay(&p, "clock", reads, &crafted, None)));
+}
+
+#[test]
+fn pure_time_functions() {
+    let p = support::prepared(MISC);
+    let f = run(&p, "pure_time", &host(reads, 0));
+    assert_eq!(
+        shown(&p, &f),
+        r#"["1970-01-01 01:01:30 Thu",{"micros":1709296200000000},4,"1h 4m 3s",1.5]"#
+    );
+}
+
+#[test]
+fn memo_remembers_by_argument_single_flight() {
+    let p = support::prepared(MISC);
+    for jitter in [0u64, 4, 12] {
+        let h = host(reads, jitter);
+        let f = run(&p, "memoised", &h);
+        assert_eq!(shown(&p, &f), "[14,2]");
+        assert_eq!(h.seen().len(), 2, "one call per distinct argument");
+    }
+    let (f, text, _) = record(&p, "memoised", reads, 3);
+    let (r, _, _) = replay(&p, "memoised", reads, &text, Some(5)).expect("loads");
+    assert_eq!(shown(&p, &r), shown(&p, &f));
+}
+
+#[test]
+fn retry_fallback_ensure_and_readings() {
+    let p = support::prepared(MISC);
+    let h = host(flaky, 0);
+    assert_eq!(shown(&p, &run(&p, "retried", &h)), r#""done""#);
+    assert_eq!(h.seen().iter().filter(|s| s.tool == "list_dir").count(), 2);
+    assert_eq!(shown(&p, &run(&p, "fell_back", &host(reads, 0))), "2");
+    assert_eq!(kind(&p, &run(&p, "ensured", &host(reads, 0))), "Assertion");
+    assert_eq!(shown(&p, &run(&p, "readings", &host(reads, 0))), "[4,1]");
+    let (f, text, _) = record(&p, "readings", reads, 0);
+    assert_eq!(shown(&p, &f), "[4,1]");
+    assert_eq!(text.matches("\"ev\":\"reading\"").count(), 2);
+    let (r, _, _) = replay(&p, "readings", reads, &text, None).expect("loads");
+    assert_eq!(shown(&p, &r), "[4,1]");
+    // A reading that does not follow from the rebuilt ledgers is refused.
+    let crafted = text.replacen("\"tool_calls\":4", "\"tool_calls\":3", 1);
+    assert_ne!(crafted, text);
+    assert!(is_replay(
+        &p,
+        &replay(&p, "readings", reads, &crafted, None)
+    ));
+    assert_eq!(shown(&p, &run(&p, "sleepy", &host(reads, 0))), "false");
+}
+
+/// `conformance/eval/rand-par-branches.ratio` and `width-single-flight.ratio` recorded and
+/// replayed under permuted orders: the same values, and no tape entries for the draws.
+#[test]
+fn the_conformance_files_replay_under_permuted_orders() {
+    for name in ["rand-par-branches.ratio", "width-single-flight.ratio"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/eval")
+            .join(name);
+        let source = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        let p = support::prepared(&source);
+        let mut first = None;
+        for jitter in [0u64, 8, 21] {
+            let (f, text, rec) = record(&p, "main", reads, jitter);
+            let got = shown(&p, &f);
+            assert!(!got.starts_with("raise"), "{name}: {got}");
+            assert_eq!(*first.get_or_insert_with(|| got.clone()), got, "{name}");
+            assert!(
+                !text.lines().any(|l| l.starts_with("{\"e\":")),
+                "{name}: no entries\n{text}"
+            );
+            for permute in [1, 6] {
+                let (r, tape, _) = replay(&p, "main", reads, &text, Some(permute)).expect("loads");
+                assert_eq!(shown(&p, &r), got, "{name}: replay {permute}");
+                assert_eq!(tape.events(), rec.events(), "{name}");
+            }
+        }
     }
 }

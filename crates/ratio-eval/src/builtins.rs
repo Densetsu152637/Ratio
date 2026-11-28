@@ -801,7 +801,7 @@ impl Task for FallbackTask {
             Resume::Value(v) => Ok(TaskStep::Done(v)),
             Resume::Raised(e) => {
                 let kind = e.kind(cx.p);
-                if self.next < self.fs.len() && self.on.iter().any(|k| *k == kind) {
+                if self.next < self.fs.len() && self.on.contains(&kind) {
                     return self.call_next(cx);
                 }
                 // Which function's error this is depended on the list: its labels.

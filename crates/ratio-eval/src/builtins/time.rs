@@ -272,7 +272,7 @@ fn show_duration(us: i64) -> String {
         return if rest == 0 {
             format!("{out}{ms}ms")
         } else {
-            format!("{out}{ms}.{:03}ms", rest)
+            format!("{out}{ms}.{rest:03}ms")
                 .trim_end_matches('0')
                 .to_owned()
         };

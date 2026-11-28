@@ -165,6 +165,7 @@ fn event_fields(ev: &Event) -> Vec<&str> {
         Event::CachePromote { at, cache, from } => vec![at, cache, from],
         Event::CacheLeave { at, cache } => vec![at, cache],
         Event::Clock { key, .. } => vec![key],
+        Event::StateRead { package, digest } => vec![package, digest],
         Event::Reading {
             key, frame, kind, ..
         } => vec![key, frame, kind],
@@ -425,6 +426,13 @@ pub enum Event {
         micros: i64,
         offset: i32,
     },
+    /// The package state the turn starts from (its stored record, by digest; `none` without
+    /// one): replay checks the replaying session's store holds the same, since state is read
+    /// from that store and never from a tape.
+    StateRead {
+        package: String,
+        digest: String,
+    },
     /// A budget reading (`budget_left()`: `kind` `left`; `spent()`: `spent`) in `frame`.
     Reading {
         key: String,
@@ -513,6 +521,7 @@ impl Event {
             Event::CachePromote { .. } => "cache_promote",
             Event::CacheLeave { .. } => "cache_leave",
             Event::Clock { .. } => "clock",
+            Event::StateRead { .. } => "state",
             Event::Reading { .. } => "reading",
         }
     }
@@ -673,6 +682,10 @@ impl Event {
                 put("micros", J::Int(*micros));
                 put("offset", J::Int(i64::from(*offset)));
             }
+            Event::StateRead { package, digest } => {
+                put("package", s(package));
+                put("digest", s(digest));
+            }
             Event::Reading {
                 key,
                 frame,
@@ -811,6 +824,10 @@ impl Event {
                     .and_then(|o| i32::try_from(o).ok())
                     .filter(|o| o.abs() <= 24 * 60)
                     .ok_or_else(bad)?,
+            },
+            "state" => Event::StateRead {
+                package: s("package")?,
+                digest: s("digest")?,
             },
             "reading" => Event::Reading {
                 key: s("key")?,
@@ -1012,6 +1029,8 @@ pub trait Tape: Send + Sync {
     fn clock(&self, key: &str) -> Option<(i64, i32)>;
     /// A recorded budget reading (replay), verified against the rebuilt ledgers at load.
     fn reading(&self, key: &str) -> Option<Caps>;
+    /// The recorded digest of a package's stored state at the start of the turn (replay).
+    fn state_read(&self, package: &str) -> Option<String>;
 }
 
 /// A cache lookup's recorded decision.
@@ -1163,6 +1182,7 @@ struct Loaded {
     folds: HashMap<String, Vec<u32>>,
     clocks: HashMap<String, (i64, i32)>,
     readings: HashMap<String, Caps>,
+    states: HashMap<String, String>,
 }
 
 #[derive(Debug, Default)]
@@ -2077,6 +2097,10 @@ impl Tape for TapeHost {
         self.loaded()?.readings.get(key).copied()
     }
 
+    fn state_read(&self, package: &str) -> Option<String> {
+        self.loaded()?.states.get(package).cloned()
+    }
+
     fn turn_end(&self, outcome: &Outcome, program: &Prepared) -> Result<(), String> {
         let text = match outcome {
             Outcome::Returned(v) => format!("ok:{}", crate::to_json_text(program, v)),
@@ -2379,6 +2403,9 @@ fn index(l: &mut Loaded) {
             Event::Reading { key, values, .. } => {
                 l.readings.insert(key.clone(), *values);
             }
+            Event::StateRead { package, digest } => {
+                l.states.insert(package.clone(), digest.clone());
+            }
             Event::Wait { .. } | Event::Complete { .. } | Event::CacheLeave { .. } => {}
         }
     }
@@ -2440,7 +2467,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
                     ));
                 }
             }
-            Event::Clock { .. } => {}
+            Event::Clock { .. } | Event::StateRead { .. } => {}
             Event::Reading {
                 key,
                 frame,

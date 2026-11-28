@@ -256,8 +256,3 @@ pub(crate) fn holds_trusted_text(p: &Prepared, ty: u32) -> bool {
     }
     walk(p, ty, &Vec::new(), 0, &mut Vec::new())
 }
-
-/// Whether values of type `ty` can be stored as JSON (chapter 03: schema-able).
-pub(crate) fn schema_able(p: &Prepared, ty: u32) -> bool {
-    digest(p, ty).is_some()
-}

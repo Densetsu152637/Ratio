@@ -3049,8 +3049,8 @@ impl Machine {
                 self.mode = Mode::Done;
             }
             K::MemoArg { memo, arg, loc } => self.memo_lookup(&memo, arg, &v, loc),
-            K::Produce { lookup, registered } => self.produced(lookup, registered, v),
-            K::StateInit { package, op, loc } => self.state_initialised(package, *op, v, loc),
+            K::Produce { lookup, registered } => self.produced(&lookup, registered, v),
+            K::StateInit { package, op, loc } => self.state_initialised(&package, *op, v, loc),
             K::StateUpdate { package, ty, loc } => self.state_updated(&package, ty, v, loc),
             K::Retry(_) => self.mode = Mode::Ret(v),
             K::CacheWait(_) | K::Clock { .. } | K::Sleep | K::Reading { .. } | K::RetrySleep(_) => {
@@ -3058,7 +3058,7 @@ impl Machine {
                     "a value returned to a built-in waiting for the scheduler",
                     Labels::NONE,
                     Loc::default(),
-                )
+                );
             }
             K::Join(_) => self.invalid(
                 "a value returned to a construct waiting for its branches",

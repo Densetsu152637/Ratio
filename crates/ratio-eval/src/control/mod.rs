@@ -194,19 +194,9 @@ pub(crate) enum ReadingKind {
 #[derive(Debug)]
 pub(crate) enum ControlReq {
     Cache(Box<Lookup>),
-    Clock {
-        at: EffectKey,
-        kind: ClockKind,
-    },
-    Sleep {
-        micros: i64,
-    },
-    Reading {
-        at: EffectKey,
-        kind: ReadingKind,
-    },
-    /// A `par_fold` step machine finished one call of `step` (its outcome is in the machine).
-    FoldStep,
+    Clock { at: EffectKey, kind: ClockKind },
+    Sleep { micros: i64 },
+    Reading { at: EffectKey, kind: ReadingKind },
 }
 
 /// A request to the scheduler ([`crate::Suspend::Control`]); opaque to hosts.
@@ -218,8 +208,18 @@ pub struct ControlRequest(pub(crate) ControlReq);
 pub(crate) struct StateSlot {
     /// The current value, once read or written.
     pub value: Value,
-    /// Written this turn: `Some(type)` for a value set at that type, `None` for a reset.
-    pub changed: Option<Option<u32>>,
+    /// Whether it was written this turn.
+    pub changed: Changed,
+}
+
+/// How a package's state was written in a turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Changed {
+    No,
+    /// Set (or updated) at this type.
+    Set(u32),
+    /// Back to the initialiser.
+    Reset,
 }
 
 /// What the machines of one evaluation share: the packages' state, the session store, and the
@@ -230,8 +230,6 @@ pub(crate) struct Shared {
     pub state: Mutex<std::collections::HashMap<Arc<str>, StateSlot>>,
     /// The turn's seed, for the `rand` generators.
     pub seed: [u8; 32],
-    /// Whether the turn is a replay (persistent writes are suppressed).
-    pub replaying: bool,
     pub notices: Mutex<Vec<String>>,
 }
 
