@@ -291,6 +291,18 @@ IEEE 754 binary64 throughout, no fused operations, so results are identical on e
 | `math.argmin` | `(xs: [Num]) -> Int?` | Index of the smallest (first on ties) | — |
 | `math.entropy` | `(ps: [Float]) -> Float` | Shannon entropy in bits of a distribution (normalised first) | `Invalid` (negative) |
 
+**Notes.** `Num` for `pow` is `Int` or `Float`: `Duration` and `Money` raise `Invalid`, as does
+an `Int` to a negative `Int` (it cannot stay an `Int`). A statistic over `Duration` or `Money`
+(`mean`, `median`, `variance`, `stdev`, `percentile`) is in seconds or whole currency units, as
+`Float`; over `Int`, `Int` converts to `Float`. `argmax`, `argmin` skip `NaN`; `mean`, `median`,
+`mode`, `percentile` and the rest of the list statistics are `none` for an empty list;
+`variance` and `stdev` of one element are `none` when `sample`. `math.round` rounds half away
+from zero on the exact binary value (`round(2.675, 2)` is `2.67`); a negative `digits` rounds to
+tens, hundreds, and so on; a `NaN` result is the canonical quiet `NaN`. `exp`, `ln`, `log2`,
+`log10` and `pow` are computed from the operations IEEE 754 specifies exactly, accurate to under
+one unit in the last place, and their bits are fixed by the specification of the implementation
+(chapter 10, stage 9), so they are the same on every machine.
+
 ## `rand`
 
 Every `rand` built-in is an **effect**: it draws from its branch's own generator (ChaCha20, seeded
@@ -334,18 +346,29 @@ the order in which concurrent branches run. Sequential code has one branch path 
 | --- | --- | --- | --- |
 | `hash.sha256` | `(s: S) -> Str` | Lower-case hex SHA-256 of the UTF-8 bytes | — |
 | `hash.blake3` | `(s: S) -> Str` | Lower-case hex BLAKE3 | — |
-| `hash.stable` | `<T>(v: T) -> Str` | `sha256:` over the value's canonical JSON (sorted keys, no spaces); equal values hash equal across runs and machines | `Invalid` (handles, functions) |
-| `hash.short` | `<T>(v: T, n: Int = 8) -> Str` | The first `n` hex digits of `stable` | — |
+| `hash.stable` | `<T>(v: T) -> Str` | `sha256:` over the value's canonical JSON (keys sorted, no spaces, a field holding `none` left out, `-0.0` written as `0.0`; a non-finite `Float` has none); equal values hash equal across runs and machines | `Invalid` (handles, functions) |
+| `hash.short` | `<T>(v: T, n: Int = 8) -> Str` | The first `n` hex digits of `stable`, after its `sha256:`; `n` is limited to 0..64 | — |
+
+`hash.stable` is charged for the canonical text it writes as well, as `text.show` is: a number
+weighs 1 but writes up to 24 bytes.
 
 ## `diff`
 
 | Built-in | Signature | Semantics | Fails with |
 | --- | --- | --- | --- |
-| `diff.lines` | `(a: S, b: S) -> Diff` | A line diff (Myers), `[{ op: equal \| insert \| delete, text: S }]` | — |
-| `diff.words` | `(a: S, b: S) -> Diff` | A word diff | — |
+| `diff.lines` | `(a: S, b: S) -> Diff<S>` | A line diff, a shortest edit script (deletions before insertions in a changed run), `[{ op: equal \| insert \| delete, text: S }]` | — |
+| `diff.words` | `(a: S, b: S) -> Diff<S>` | A word diff | — |
 | `diff.unified` | `(a: S, b: S, context: Int = 3, from: Str = "a", to: Str = "b") -> S` | A unified diff | — |
 | `diff.apply` | `(text: S, patch: S) -> S` | Applies a unified diff exactly (no fuzz); untrusted if either is | `Invalid` (hunk does not apply, with the hunk) |
-| `diff.stats` | `(d: Diff) -> DiffStats` | `{ added, removed, unchanged }` lines | — |
+| `diff.stats` | `<T>(d: Diff<T>) -> DiffStats` | `{ added, removed, unchanged }` lines | — |
+
+Lines are those of `text.lines` and words those of `text.words`, so line endings and a missing
+final newline do not show in a diff; `diff.apply`'s result ends with a newline when its text did
+(or was empty). `diff.unified` raises `Invalid` for a negative `context` and for a `from` or `to`
+with a line break; `diff.apply` refuses a patch for more than one file. Myers' algorithm is not
+required: its time is `O((n + m) · d)`, above the `product` class's bound on very unequal
+inputs; the implementation finds a shortest script by a linear-space dynamic program in at most
+twice that bound.
 
 ## `template`
 
@@ -357,6 +380,16 @@ sections). No partials, no lambdas, no HTML escaping.
 | --- | --- | --- | --- |
 | `template.render` | `<T>(tpl: Str, vars: T) -> S` | Fills the template from a record or map; untrusted if any filled value is | `Invalid` (syntax, missing name) |
 | `template.names` | `(tpl: Str) -> [Str]` | The names the template refers to | `Invalid` |
+
+**Notes.** `{{.}}` is the current value (a list of scalars renders with `{{#xs}}{{.}}{{/xs}}`).
+A name is looked up in the innermost scope, then outward. A section over a list renders once
+per element; over another truthy value once with it as the scope. Falsy: `none`, `false`, `""`,
+`[]` and `{}`, and a name that is not there (a record's absent optional field cannot be told
+from a misspelt one). A plain tag whose name is missing or `none`, or whose value is not text or
+a scalar, raises `Invalid`. Comments, `{{{raw}}}`, partials and standalone-line trimming do not
+exist. `render` is `Untrusted<Str>` in the checker's table: the rule "untrusted if any filled
+value is" cannot be written there, and the sound reading is taken. A walk that does more than
+`n + m` work (a section that writes nothing, over two lists) is charged for it before it runs.
 
 ## `vec`
 
@@ -388,15 +421,27 @@ Both `/` and `\` are separators on input; output uses `/`.
 | `path.is_absolute` | `(p: S) -> Bool` | Starts with `/`, a drive letter or a UNC prefix | — |
 | `path.relative_to` | `(p: S, base: S) -> S?` | `p` relative to `base`, lexically; `none` when not under it | — |
 
+`normalize` keeps a `./` in front of a relative path whose first component reads as a drive (a letter and a colon), so that resolving `a/../C:/x` away does not make a drive path; `relative_to` returns `none` when the rest would start with such a component, or with `..`.
+
 ## `url`
 
 | Built-in | Signature | Semantics | Fails with |
 | --- | --- | --- | --- |
-| `url.parse` | `(s: S) -> Url?` | `{ scheme, host, port?, path, query: Map<S, S>, fragment? }` (query keys come from the URL, so they carry its trust), parsed as the WHATWG parser does (the one `web_fetch` uses) | — |
+| `url.parse` | `(s: S) -> Url<S>?` | `{ scheme, host, port?, path, query: Map<S, S>, fragment? }` (query keys come from the URL, so they carry its trust), parsed as the WHATWG parser does (the one `web_fetch` uses) | — |
 | `url.host` | `(s: S) -> S?` | The host, lower case, ASCII form | — |
 | `url.with_query` | `(s: S, params: Map<Str, S>) -> S` | Adds or replaces query parameters, encoded | `Invalid` (not a URL) |
 | `url.encode` | `(s: S) -> S` | Percent-encodes a component | — |
 | `url.decode` | `(s: S) -> S?` | Decodes a component; `none` for invalid UTF-8 | — |
+
+`url.parse` is the strict subset of the WHATWG parser: `none` for whitespace, a backslash, a
+non-ASCII host (IDNA is not processed: give `xn--` names), a second `@`, a port over 65,535, a
+`file:` URL with user information, a port or a drive-letter host, an `http`-like URL with no
+host or without `//`, and a URL over 8 KiB. User information is validated and dropped. Hosts of
+special schemes that end in a number are IPv4 addresses in dotted decimal; IPv6 hosts are
+compressed in brackets; default ports are left out; `localhost` is the empty host of a `file`
+URL. The last of repeated query keys wins. `url.host` is lower case for every scheme (`url.parse`
+keeps a non-special host's case, as the standard does). `url.with_query` edits the original
+text.
 
 ## `codec`
 
@@ -408,3 +453,9 @@ Both `/` and `\` are separators on input; output uses `/`.
 | `codec.hex_decode` | `(s: S) -> S?` | Decodes hex to UTF-8 text | — |
 | `codec.csv_parse` | `(s: S, header: Bool = true, delimiter: Str = ",") -> [Map<S, S>]` | RFC 4180 CSV into rows (keys from the header, which carry the text's trust; else `c1`, `c2`, …) | `Invalid` (ragged rows, with the line) |
 | `codec.csv_write` | `(rows: [Map<Str, S>], delimiter: Str = ",") -> S` | Rows to CSV, header from the first row's keys | `Invalid` (missing keys) |
+
+`csv_parse` is strict: a record with a different field count than the header (or the first
+record), a repeated header name, an unterminated or misplaced quote and a lone `\r` raise
+`Invalid` with the line; an empty line is a record of one empty field. `csv_write` writes `\r\n`
+after each record, takes its header from the first row's keys in key order and ignores keys a
+later row has beyond them.

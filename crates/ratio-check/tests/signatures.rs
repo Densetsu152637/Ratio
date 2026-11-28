@@ -11,16 +11,7 @@ use std::fs;
 use std::path::Path;
 
 /// The modules whose signatures later stages add, with the stage.
-const PENDING: &[(&str, &str)] = &[
-    ("math", "stage 9"),
-    ("hash", "stage 9"),
-    ("diff", "stage 9"),
-    ("template", "stage 9"),
-    ("vec", "stage 9"),
-    ("path", "stage 9"),
-    ("url", "stage 9"),
-    ("codec", "stage 9"),
-];
+const PENDING: &[(&str, &str)] = &[];
 
 /// A built-in's module: the part before the dot, or `control` for the unprefixed functions.
 fn module(name: &str) -> &str {

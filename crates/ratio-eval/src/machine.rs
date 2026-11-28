@@ -1333,6 +1333,13 @@ impl Machine {
         } else {
             None
         };
+        // Sizing that reads the arguments is paid for before it reads them.
+        let scan = builtin.scan_chars(args).div_ceil(64);
+        if scan > 0
+            && let Err(e) = self.charge(scan, loc)
+        {
+            return self.fail(e);
+        }
         let sizes = builtin.sizes(args, regex.as_deref());
         // The part of the charge the arguments fix is debited before the built-in runs.
         let pre = steps_for(pre_work(builtin.class, sizes));
@@ -1587,7 +1594,16 @@ impl Machine {
                 }
                 self.mode = Mode::Ret(v);
             }
-            Err(e) => self.fail(e),
+            // A task that fails pays for the work it did, as a pure built-in does through
+            // `debit`: no task gets unpaid work by failing.
+            Err(e) => {
+                if cx.debit > 0
+                    && let Err(budget) = self.charge(cx.debit, loc)
+                {
+                    return self.fail(budget);
+                }
+                self.fail(e);
+            }
         }
     }
 

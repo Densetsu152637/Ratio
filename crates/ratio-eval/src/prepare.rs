@@ -262,6 +262,8 @@ pub(crate) struct Runtime {
     pub budget_kind: u32,
     pub denied_by: u32,
     pub result: u32,
+    /// `DiffOp`, the `op` of a `diff` entry (stage 9).
+    pub diff_op: u32,
     pub json_type: u32,
     pub error: Arc<Layout>,
     pub site: Arc<Layout>,
@@ -482,6 +484,7 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
         budget_kind: find("BudgetKind")?,
         denied_by: find("DeniedBy")?,
         result: find("Result")?,
+        diff_op: find("DiffOp")?,
         json_type: find("JsonType")?,
         violation: Arc::new(Layout {
             names: ["message", "pointer"].into_iter().map(Arc::from).collect(),
@@ -1072,6 +1075,7 @@ pub(crate) fn empty_for_tests() -> Prepared {
             budget_kind: 0,
             denied_by: 0,
             result: 0,
+            diff_op: 0,
             json_type: 0,
             violation: layout(),
             error: layout(),

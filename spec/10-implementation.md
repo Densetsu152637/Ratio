@@ -416,7 +416,7 @@ are committed; 27 is optional and 28 waits on Q9.
 ## The conformance suite
 
 `conformance/` at the root of this repository holds `.ratio` files grouped by chapter (`syntax`, `names`, `types`,
-`taint`, `secrecy`, `eval`, `stdlib/<module>`, `frames`, `replay`, `authored`, `examples`). Each
+`taint`, `secrecy`, `eval`, `data` (one file per built-in of `data`), `frames`, `replay`, `authored`, `examples`). Each
 file starts with expectation lines:
 
 ```ratio

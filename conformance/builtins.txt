@@ -269,11 +269,11 @@ hash.sha256	(s: S) -> Str	pure	linear
 hash.blake3	(s: S) -> Str	pure	linear
 hash.stable	<T>(v: T) -> Str	pure	linear
 hash.short	<T>(v: T, n: Int = 8) -> Str	pure	linear
-diff.lines	(a: S, b: S) -> Diff	pure	product
-diff.words	(a: S, b: S) -> Diff	pure	product
+diff.lines	(a: S, b: S) -> Diff<S>	pure	product
+diff.words	(a: S, b: S) -> Diff<S>	pure	product
 diff.unified	(a: S, b: S, context: Int = 3, from: Str = "a", to: Str = "b") -> S	pure	product
 diff.apply	(text: S, patch: S) -> S	pure	linear
-diff.stats	(d: Diff) -> DiffStats	pure	linear
+diff.stats	<T>(d: Diff<T>) -> DiffStats	pure	linear
 template.render	<T>(tpl: Str, vars: T) -> S	pure	linear
 template.names	(tpl: Str) -> [Str]	pure	linear
 vec.dot	(a: Vector, b: Vector) -> Float	pure	linear
@@ -291,7 +291,7 @@ path.ext	(p: S) -> S?	pure	linear
 path.normalize	(p: S) -> S	pure	linear
 path.is_absolute	(p: S) -> Bool	pure	linear
 path.relative_to	(p: S, base: S) -> S?	pure	linear
-url.parse	(s: S) -> Url?	pure	linear
+url.parse	(s: S) -> Url<S>?	pure	linear
 url.host	(s: S) -> S?	pure	linear
 url.with_query	(s: S, params: Map<Str, S>) -> S	pure	linear
 url.encode	(s: S) -> S	pure	linear

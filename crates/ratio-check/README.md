@@ -406,7 +406,7 @@ refuses nesting beyond 12.
 | `C0031` | Warning: a `let` that shadows an earlier binding (lint `shadowed_binding`) |
 | `C0032` | Warning: a local binding that shadows a standard module |
 | `C0033` | Type parameters on an enum a program declares (only functions and type aliases are generic) |
-| `C0034` | A standard built-in the checker has no signature for yet (its module's stage adds it) |
+| `C0034` | A member of a standard module the table has no signature for (every chapter 06 built-in has one since stage 9, so this is a name chapter 06 does not have) |
 | `C0035` | Untrusted text, a `Brief` or an untrusted prompt where trusted text is required: an instruction position, a `task` section (a `Brief` only), any trusted type |
 | `C0036` | `trust`, `as_task` or `declassify` at a type that is or holds a type parameter, or a built-in that may only be called used as a value |
 | `C0037` | A statically secret value where an unlabelled one is required, at a secrecy sink, or reaching a generic function that may send it on |

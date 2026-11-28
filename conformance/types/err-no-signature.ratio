@@ -2,11 +2,11 @@
 // expect: check-error C0034 at 10:11
 
 fn f(xs: [Int], ys: [Int]) -> Int {
-  let pairs = hash.stable(xs)
+  let pairs = hash.md5("x")
   1
 }
 
 fn g() -> Int {
-  let r = math.clamp(1, 0, 2)
+  let r = math.sin(1.0)
   1
 }
