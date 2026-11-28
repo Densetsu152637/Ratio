@@ -2,11 +2,11 @@
 // expect: check-error C0034 at 10:11
 
 fn f(xs: [Int], ys: [Int]) -> Int {
-  let pairs = rand.shuffle(xs)
+  let pairs = hash.stable(xs)
   1
 }
 
 fn g() -> Int {
-  let r = retry(|| 1)
+  let r = math.clamp(1, 0, 2)
   1
 }

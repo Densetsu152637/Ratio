@@ -1,0 +1,17 @@
+// expect: check-error C0016 at 10:11
+// expect: check-error C0016 at 11:11
+// expect: check-error C0016 at 13:20
+// expect: check-error C0016 at 14:27
+
+// The scheduler's constructs are effects the host's scheduler runs, so a constant, a
+// parameter default and a declared configuration may not use them, even over pure functions.
+// (A `with` block inside a body is an override, evaluated in its frame, and may.)
+
+const A = par([|| 1, || 2])
+const B = timeout(1s, || 10)
+
+harness h(n: Int = timeout(1s, || 10)) -> Int
+  with { budget: { steps: timeout(1s, || 10) } }
+{
+  n
+}

@@ -58,6 +58,9 @@ pub use ratio_eval::{
     evaluate, prepare,
 };
 
+/// This library's version (the `ratio-lang` package's), as `ratio --version` prints it.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Stage 10: frames. A frame's scope and the pure attenuation functions a host mirrors
 /// ([`frame::attenuate`], [`frame::check_within`]), the budget ledgers with admission by
 /// reservation ([`frame::Ledgers`]), the frame context every effect carries
@@ -87,7 +90,7 @@ pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.17";
+pub const SPEC_DRAFT: &str = "0.18";
 
 /// The implementation stage reached (chapter 10's table): the host, the tape and the scheduler
 /// (stage 11a), with stages 1 to 7 and 10 built too (8 and 9 are in progress; 11b follows).

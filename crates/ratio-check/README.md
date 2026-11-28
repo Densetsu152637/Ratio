@@ -163,7 +163,24 @@ crate rather than a second one because its rules change which programs type (the
   user's answers, locals assigned under derived guards, closure parameters, caught errors); a
   trusted conjunct (`if v.pass and approved`) is a guard of its own. Each item is walked until
   its derived locals settle, at most `MAX_ROUNDS` times, then every local counts as derived.
-  `@allow(model_guard)` on the item silences it (statements take no attributes). `declassify`
+  `@allow(model_guard)` on the item silences it (statements take no attributes). A call of a
+  function value counts as what the value may do: a closure's calls, a declaration's summary or
+  a built-in's effects, carried through `let` bindings (`let go = || tools.install_extension(…)`,
+  `let f = meta.author`), and anything at all for a value of unknown origin (a parameter, a
+  harness). So does every function value held by an argument whose parameter type may hold a
+  function: `retry(go)`, but also `par([go])`, `race`, `fallback`, `think.debate`'s `sides`,
+  `think.check`'s `Check.run`, `think.until`'s `Stop.until`, and a program's own
+  `fs: [fn() -> ()]` or `{ run: fn() -> () }`, looking into lists, tuples and records written
+  out and through locals bound to them (`let fs = [go]`), and into enum payloads
+  (`Job.Run { f: go }`, recursive enums included). Once a callee may call into its
+  arguments (a function value, or a declaration with a parameter that may hold a function),
+  every argument counts by what it actually holds, a generic one (`each([go], invoke)`) and a
+  pipe's left side (`go |> retry()`) included; a closure written at the call is linted in
+  place. A call's result is derived when a callback it may call returns a derived value (a
+  closure's result or a derived `return`, a local bound to one, an effectful declaration, a
+  function value of unknown origin), for pure combinators and for `@local` ones of no other effect kind (`retry`, the scheduler's `par`, `race`, `par_map`, `timeout`) alike: `fallback([|| v.install])` and
+  `result(|| v.install)` are as model-derived as `v.install`, `timeout(5s, || p.len() > 3)` over
+  trusted text is not. `declassify`
   is `@user` (the person approves it), so its result is as derived as its argument: the
   person approves removing the label, not where the value came from.
 - **Schemas and digests** ([`src/schema.rs`](src/schema.rs) documents the canonical forms).
@@ -194,6 +211,12 @@ crate rather than a second one because its rules change which programs type (the
   names a registered package in it (`package_readings` lists the candidates in that order). A
   computed name, a name no reading resolves, or one that two readings in the chosen source
   resolve makes it `complete: false`. `test` blocks against a scripted host need the interpreter.
+
+**Open item: prompts drop the static label.** A statically secret value in a prompt section
+(`prompt p(x: Secret<Str>) { data x }`, then `model.generate(p(t))`) checks clean: prompts keep
+labels at run time instead (a stage 5 design point), and the refusal of a labelled prompt sent
+to a hosted model is the host's sink guard, which stages 11a and 12 build. Until then nothing
+refuses it.
 
 What stage 6 must carry at run time: the trust sites (kind, reason, site) to emit `ratio_trust`
 events with the value's digest; secrecy labels on every value, since the checker's static
@@ -231,12 +254,77 @@ with empty bodies, `@pure` where chapter 06's Needs column is `pure`. A declarat
 `@pure` counts as effectful (of an unknown kind), so one added carelessly fails closed. Stage 5's
 attributes say the rest: `@audited(trust | as_task | declassify)`, `@effect(write | command |
 network | delegate | any_tool | model)`, `@tool(name)`, `@secrecy_sink`, `@schema(T)`, `@user`
-(the result is the person's answer), `@secret_answers`, `@loads` and `@local` (its effects keep
-its arguments on the machine: not a secrecy sink). A name that is a Ratio
-keyword is written with a trailing `_` (`meta.harness_`, `agents.spawn`'s `harness_`), which
-the checker drops. The type-parameter names `S`
-(any text, normalised to `Str` or `Untrusted<Str>`) and `Num` (`Int`, `Float`, `Duration`,
-`Money`) carry chapter 06's bounds.
+(the result is the person's answer), `@secret_answers`, `@loads`, `@state` (the `state`
+built-ins, below) and `@local` (its effects keep its arguments on the machine: not a secrecy
+sink). A name that is a Ratio keyword is written with a trailing `_` (`meta.harness_`,
+`model.loop_`, `session.start`'s `prompt_`), which the checker drops; such a parameter can be
+passed only by position. Since draft 0.18 no field or variant of a shared type has a keyword's
+name (`MemoryHit.kind`, `ScriptedReply.when`, `EvalTask.text`, `SessionInfo.package`,
+`Hypothesis.check`, `AgentRole.harness_agent`, `SignatureParam.kind`), since a record literal could not write one; the
+checker would read a trailing `_` off one too. The type-parameter names `S` (any text, normalised to `Str` or `Untrusted<Str>`) and
+`Num` (`Int`, `Float`, `Duration`, `Money`) carry chapter 06's bounds.
+
+**Stage C (checker-complete).** The table has every built-in of `agents`, `context`, `control`
+(with `log`, `trace` and `state`), `eval`, `memory`, `meta`, `model`, `session`, `think` and
+`tools`, and of `rand` and `time` (their run time is stage 11b), with the types they need in
+the prelude (provisional where chapter 06 gives a record only in prose, chosen by chapter 03's
+effect rule). `question` and `meta.frame`, `caller`, `depth`, `limits` and `permissions`
+come from stage 10's frames block (below). How the attributes were decided:
+
+- **Sinks.** Every built-in that sends its arguments off the machine, to another agent, to the
+  person or into persisted or published state is `@secrecy_sink`: the network, browser, MCP and
+  media tools, commands and scripts, writes, delegation, memory writes and searches (a search
+  may use a hosted embedding model), `eval` records, `session.notify`, `stream`, `emit`,
+  `checkpoint`, `branch` and `start`, extension installs and `meta.author`. Model calls are not
+  static sinks (chapter 03 allows a local model; the run-time labels decide), nor are logs and
+  traces (chapter 03 redacts them), but neither is `@local`, so a generic function reaching one
+  cannot be instantiated at a secret (`C0037`).
+- **`@local`** only where nothing a program gives reaches a model, the network, a command,
+  another agent or persisted state: engine and frame reads (`session.info`, `meta.frame`,
+  `context.messages`, `agents.status`), local reads (`tools.read_file`, `list_dir`, `glob`,
+  `grep`, `context.load`, `tools.load_skill`), `rand` and the clock, `retry`'s
+  waits and the user-facing conversions already reviewed (`trust`, `as_task`, `declassify`,
+  `session.ask`, `request_approval`).
+- **Effect kinds** feed the lint and `harnesses.check`: `tools.install_extension` is a write
+  that reaches the network under its own tool name (Imperium asks for every install);
+  `meta.author` a write under `write_harness`; `agents.merge`, memory writes, checkpoints and
+  rewinds writes; `session.start` delegation; `model.loop`, `tools.dispatch` and `dispatch_all`
+  any tool of the frame.
+- **Trusted parameters** stay instruction positions: rubrics, outcomes, a choice's options,
+  test commands, a new session's prompt, harness and package names, extension sources.
+- **`state`.** `state.get`, `set`, `update` and `reset` work at the package's declared `state`
+  type, found in its modules; never inferred or given (a turbofish is `C0015`, no declaration
+  `C0001`), and they may only be called, since a function value's expected type would choose
+  the type (`C0036`). A second `state` declaration in a package is `C0030`.
+- **Generics.** No signature turns untrusted text into trusted text: results built from a model
+  are `Untrusted<T>` (`model.extract`, `think.steps`), and `model.classify`'s label is
+  `Classified<Untrusted<E>>`, the trusted scalar chapter 06 promises for a unit-only enum and
+  untrusted text at any other type (stage 5's `Classified<E>` let `classify::<Str>` launder).
+  A type parameter that only omitted, defaulted parameters mention is `()` at that call
+  (`log.info("done")`'s `data: T?`), so nothing is guessed. Type parameters named `S` mean
+  text, so `think.tree_search` and its kin use `N` for their states.
+- **Generic sinks.** A generic built-in that sends a value of its type parameter to a model,
+  a tool, a person or the network is `@secrecy_sink`, so a secret type argument is refused at
+  the call: `model.rank` (its items, through `show`, to the ranking model) and
+  `think.consensus` (its answers, through `show`, to a judge). The audit of every generic
+  built-in found no other: the combinators (`retry`, `par_map`, `think.vote`, the searches,
+  …) hand their values only to the program's own callbacks, whose bodies are checked where
+  they are written; `cached` and `once` keep labels in the journal (chapter 03); `eval.timer`
+  and `trace.span` record a name and a time; `log.*` and `trace.event` are redacted, not
+  refused (chapter 03); `model.generate_as`, `chat_as`, `extract`, `classify` and
+  `think.steps` take their type parameter only as an output schema; `rand.*`, `meta.signature`
+  and the `data` built-ins compute on the machine. `model.count_tokens` takes chapter 06's
+  `Countable` only (text, a `Prompt` or a `Conversation`), as the bound `Countable`.
+- **Optional callbacks** (`model.stream`'s and `model.loop`'s `until`, `think.until`'s
+  `score`) are `fn(..) -> B = none`, as chapter 06 writes them since draft 0.18 (`(fn(..) -> B)?`
+  would be an option of a one-element tuple); a closure where an optional function is expected
+  is shaped by it.
+
+**Scope cut**: `math` to `codec` are completed by stage 9; `tests/signatures.rs` lists them
+as pending and checks everything else against
+`conformance/builtins.txt` (every built-in present, with chapter 06's parameter names, order
+and defaults). A standard name the table lacks is reported with its own code, `C0034` ("no
+signature yet"), so it is never confused with a name that does not exist (`C0001`).
 
 The frames block at the end of `src/builtins.rs` (`FRAME_PRELUDE`, `FRAME_MODULES`, stage 10)
 adds `question` to `control`, `meta.frame`, `meta.caller`, `meta.depth`, `meta.limits` and
@@ -249,14 +337,9 @@ harness's parameter defaults are checked under the same rule as its declared con
 parameter's value may be the caller's closure (`C0016`). A built-in named twice across the
 joined tables is an internal error, and a check with internal errors is never clean.
 
-**Scope cut**: the table is deliberately partial. It holds what the conformance programs use
-(`control`, `list`, `text`, `map`, `json`, `math`, `model`, `tools`, `session`, `context`,
-`meta`, `agents`); stages 7 to 12 extend it module by module. `list`, `map` and `json` are
-complete since stage 8 (47, 15 and 14 built-ins, with `repeat_` for `list.repeat`), and the
+`list`, `map` and `json` are complete since stage 8 (47, 15 and 14 built-ins, with `repeat_` for `list.repeat`), and the
 prelude gained `JsonType` (`json.type_of`) and `Violation` (`{ pointer, message }`, both
-untrusted text; `json.validate`), which the chapter names without a shape. A standard name it lacks is
-reported with its own code, `C0034` ("no signature yet"), so it is never confused with a name
-that does not exist (`C0001`).
+untrusted text; `json.validate`), which the chapter names without a shape.
 
 ## Bounds
 
@@ -337,10 +420,22 @@ refuses nesting beyond 12.
   file, each folder a package whose `main.ratio` imports the others by path. The entry's header
   says `check-ok`, or lists `check-error CODE at LINE:COL [in FILE]` and `check-warning …`
   lines, all of the checker's diagnostics in any order. Every code has a file.
+- `tests/signatures.rs`: the table against `conformance/builtins.txt`, by module, with the
+  modules stage 9 adds listed as pending.
+- `tests/attributes.rs`: `@pure` exactly where the Needs column says `pure` (or a callback
+  combinator's `as f`), `@tool(...)` exactly its `tool:` names (`mcp__*` for the MCP rows),
+  every parameter type as chapter 06 writes it but for a listed set of documented differences,
+  and `@local`, `@secrecy_sink` and every built-in's kinds of effect (`EFFECTS`: what the lint
+  and `harnesses.check` see) exactly the reviewed lists pinned in the test.
+- `conformance/taint/ok-module-*.ratio` use each module of stage C as a harness would;
+  `err-secret-stdlib-sinks`, `sink-stdlib-trusted-params` and `warn-model-guard-stdlib` refuse
+  secrets at its sinks, untrusted text at its trusted parameters, and show its guarded effects;
+  `conformance/types/err-state-*` and `err-launder-classify` close the laundering paths.
 - `tests/taint.rs`: schema and digest snapshots (fixed bytes, so the same on every platform),
   types without schemas, a doubling type refused quickly, trust sites listed transitively,
   the package summary, `harnesses_check` following loads through a registry (and incomplete for
-  a computed or missing name), and the lint and analysis on hostile bodies.
+  a computed or missing name) and listing extension installs and authored harnesses, and the
+  lint and analysis on hostile bodies.
 - `tests/taint_property.rs`: a fixed-seed generator of well-typed programs mixing untrusted
   sources, joins, generics, closures, `var`s and the conversions, with ground truth computed by
   data provenance; accepted programs never put untrusted text in an instruction position, a

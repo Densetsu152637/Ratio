@@ -296,6 +296,14 @@ pub struct BuiltinRules {
     pub attrs: Vec<String>,
     /// Whether it has type parameters.
     pub generic: bool,
+    /// Its parameters in order, by name as a program writes it (a keyword's trailing `_`
+    /// dropped), and whether each has a default.
+    pub param_specs: Vec<(String, bool)>,
+    /// Each parameter's type as the table writes it.
+    pub param_types: Vec<String>,
+    /// The kinds of effect it makes ([`Effects::names`]) as its attributes give them, the
+    /// derived `other` and `secrecy_sink` included.
+    pub effect_kinds: Vec<&'static str>,
     /// Why it may not be used as a function value, if it may not.
     pub refused_as_value: Option<&'static str>,
     /// Its parameters' names, in order (a host receives the arguments by these names).
@@ -319,6 +327,7 @@ pub fn builtin_rules() -> Vec<BuiltinRules> {
     let mut internal = Vec::new();
     let mut out = Vec::new();
     for m in check::std_modules(&mut internal).iter().skip(1) {
+        let source = m.source.as_str();
         for item in &m.module.items {
             let ratio_syntax::ast::ItemKind::Fn(decl) = &item.kind else {
                 continue;
@@ -335,7 +344,28 @@ pub fn builtin_rules() -> Vec<BuiltinRules> {
                 name,
                 attrs: item.attrs.iter().map(|a| a.name.name.clone()).collect(),
                 generic,
+                param_specs: decl
+                    .params
+                    .iter()
+                    .map(|p| {
+                        (
+                            builtins::builtin_name(&p.name.name).to_owned(),
+                            p.default.is_some(),
+                        )
+                    })
+                    .collect(),
+                param_types: decl
+                    .params
+                    .iter()
+                    .map(|p| {
+                        source
+                            .get(p.ty.span.start..p.ty.span.end)
+                            .unwrap_or("")
+                            .to_owned()
+                    })
+                    .collect(),
                 refused_as_value: traits.value_refusal(generic),
+                effect_kinds: traits.effects.names(),
                 params: decl.params.iter().map(|p| p.name.name.clone()).collect(),
                 effects: builtins::attr_words(&item.attrs, "effect"),
                 tools: builtins::attr_words(&item.attrs, "tool"),
