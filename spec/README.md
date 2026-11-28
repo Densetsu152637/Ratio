@@ -29,6 +29,8 @@ caches), `rand`, `time` and `state`. No grammar change.
   and 03). `TAPE_VERSION` is 2 and `HOST_API_VERSION` 2 (`Host::wall_clock`, `Suspend::Control`,
   `Finished::notices`, the session store), and `rate_limit` and `trace.span` are still host
   operations (chapters 01 and 10).
+- A session-store eviction is journalled as a sealed `evict` record, and the host journals every
+  record `take_journal` returns after every turn (chapter 08, events).
 
 **Changes in draft 0.19** (kept for reference). Errata from stage 9, the `math`, `hash`, `diff`, `template`, `vec`,
 `path`, `url` and `codec` built-ins. No grammar change.
