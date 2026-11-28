@@ -1,0 +1,13 @@
+// expect: check-ok
+
+// The scheduler's constructs are `@pure`, as chapter 06's Needs `as f` says: a constant or a
+// configuration may use them when the functions they run are pure.
+
+const A = par([|| 1, || 2])
+const B = timeout(1s, || 10)
+
+fn f() -> Int {
+  with { budget: { steps: timeout(1s, || 10) } } {
+    1
+  }
+}

@@ -842,16 +842,17 @@ pub(crate) const FRAME_MODULES: &[(&str, &str)] = &[
 @pure fn question(text: Untrusted<Str>, options: [Untrusted<Str>] = []) -> Error {}
 ",
     ),
-    // The scheduler's constructs (stage 11a). They run their functions concurrently and send
-    // nothing anywhere themselves (`@local`); the effects are their functions'.
+    // The scheduler's constructs (stage 11a). Chapter 06 gives them Needs `as f`: they make no
+    // effect of their own (`@pure`, like `result` and `fallback`), and the effects are their
+    // functions', counted where those are written; the machine runs them on the scheduler.
     (
         "control",
         r"
-@local fn par<T>(fs: [fn() -> T], limit: Int? = none) -> [T] {}
-@local fn race<T>(fs: [fn() -> T]) -> T {}
-@local fn par_map<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [U] {}
-@local fn par_map_settled<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [Result<U>] {}
-@local fn timeout<T>(d: Duration, f: fn() -> T) -> T {}
+@pure fn par<T>(fs: [fn() -> T], limit: Int? = none) -> [T] {}
+@pure fn race<T>(fs: [fn() -> T]) -> T {}
+@pure fn par_map<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [U] {}
+@pure fn par_map_settled<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [Result<U>] {}
+@pure fn timeout<T>(d: Duration, f: fn() -> T) -> T {}
 ",
     ),
     (

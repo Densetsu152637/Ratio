@@ -176,7 +176,11 @@ crate rather than a second one because its rules change which programs type (the
   arguments (a function value, or a declaration with a parameter that may hold a function),
   every argument counts by what it actually holds, a generic one (`each([go], invoke)`) and a
   pipe's left side (`go |> retry()`) included; a closure written at the call is linted in
-  place. `declassify`
+  place. A call's result is derived when a callback it may call returns a derived value (a
+  closure's result or a derived `return`, a local bound to one, an effectful declaration, a
+  function value of unknown origin), pure combinators included: `fallback([|| v.install])` and
+  `result(|| v.install)` are as model-derived as `v.install`, `timeout(5s, || p.len() > 3)` over
+  trusted text is not. `declassify`
   is `@user` (the person approves it), so its result is as derived as its argument: the
   person approves removing the label, not where the value came from.
 - **Schemas and digests** ([`src/schema.rs`](src/schema.rs) documents the canonical forms).

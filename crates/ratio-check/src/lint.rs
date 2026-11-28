@@ -82,6 +82,12 @@ struct St<'r> {
     closures: HashMap<(usize, usize), Effects>,
     /// What each local bound to a known function value may do when called.
     fn_locals: HashMap<LocalId, Effects>,
+    /// Whether each closure written in the item returns a derived value, by its span.
+    closure_derived: HashMap<(usize, usize), bool>,
+    /// Whether each local bound to function values may return a derived value when called.
+    fn_derived: HashMap<LocalId, bool>,
+    /// For each enclosing closure body, whether a `return` in it gave a derived value.
+    returned: Vec<bool>,
 }
 
 impl Checker<'_> {
@@ -124,6 +130,9 @@ impl Checker<'_> {
                     acc: Vec::new(),
                     closures: HashMap::new(),
                     fn_locals: HashMap::new(),
+                    closure_derived: HashMap::new(),
+                    fn_derived: HashMap::new(),
+                    returned: Vec::new(),
                 };
                 let mut settled = false;
                 for _ in 0..MAX_ROUNDS {
@@ -465,7 +474,14 @@ impl Checker<'_> {
                 Some(Res::Local(l)) if st.derived.contains(l)
             ),
             ExprKind::Paren(x) | ExprKind::Raise(x) => self.ex(st, x),
-            ExprKind::Return(x) | ExprKind::Break(x) => x.as_ref().is_some_and(|x| self.ex(st, x)),
+            ExprKind::Return(x) => {
+                let d = x.as_ref().is_some_and(|x| self.ex(st, x));
+                if d && let Some(top) = st.returned.last_mut() {
+                    *top = true;
+                }
+                d
+            }
+            ExprKind::Break(x) => x.as_ref().is_some_and(|x| self.ex(st, x)),
             // Every part is walked (for its effects), so no short circuit.
             ExprKind::Tuple(xs) | ExprKind::Par(xs) | ExprKind::Race(xs) => {
                 let mut d = false;
@@ -609,9 +625,13 @@ impl Checker<'_> {
                     Self::bind(st, p.pattern.span);
                 }
                 st.acc.push(Effects::NONE);
-                self.ex(st, body);
+                st.returned.push(false);
+                let gives = self.ex(st, body);
+                let returned = st.returned.pop().unwrap_or(true);
                 let made = st.acc.pop().unwrap_or(Effects::ALL);
                 st.closures.insert((e.span.start, e.span.end), made);
+                st.closure_derived
+                    .insert((e.span.start, e.span.end), gives || returned);
                 false
             }
             ExprKind::FnExpr { params, body, .. } => {
@@ -621,9 +641,13 @@ impl Checker<'_> {
                     }
                 }
                 st.acc.push(Effects::NONE);
-                self.lint_block(st, body);
+                st.returned.push(false);
+                let gives = self.lint_block(st, body);
+                let returned = st.returned.pop().unwrap_or(true);
                 let made = st.acc.pop().unwrap_or(Effects::ALL);
                 st.closures.insert((e.span.start, e.span.end), made);
+                st.closure_derived
+                    .insert((e.span.start, e.span.end), gives || returned);
                 false
             }
             ExprKind::Prompt(body) => self.prompt(st, body),
@@ -772,6 +796,65 @@ impl Checker<'_> {
             .collect();
         if let [local] = inside.as_slice() {
             st.fn_locals.insert(*local, effects);
+            let derived = self.held_fn_derived(st, value);
+            if st.fn_derived.insert(*local, derived) != Some(derived) {
+                st.changed = true;
+            }
+        }
+    }
+
+    /// Whether calling a function value `e` holds may return a derived value: a closure whose
+    /// result is derived, a local bound to one, a declaration or built-in whose result is (one
+    /// that makes effects, other than the person's answers), and any function value of unknown
+    /// origin. Lists, tuples and records written out are looked into.
+    fn held_fn_derived(&self, st: &St<'_>, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Paren(inner) => self.held_fn_derived(st, inner),
+            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } => st
+                .closure_derived
+                .get(&(e.span.start, e.span.end))
+                .copied()
+                .unwrap_or(true),
+            ExprKind::Tuple(items) => items.iter().any(|i| self.held_fn_derived(st, i)),
+            ExprKind::List(items) => items.iter().any(|i| self.held_fn_derived(st, &i.expr)),
+            ExprKind::Record(lit) | ExprKind::Variant { fields: lit, .. } => {
+                lit.fields.iter().any(|f| match f {
+                    FieldInit::Field { value, .. } | FieldInit::Spread(value) => {
+                        self.held_fn_derived(st, value)
+                    }
+                    FieldInit::Shorthand(name) => self.value_fn_derived(st, name.span),
+                })
+            }
+            _ => self.value_fn_derived(st, e.span),
+        }
+    }
+
+    /// [`Checker::held_fn_derived`] for the value at `span`, from its type and resolution.
+    fn value_fn_derived(&self, st: &St<'_>, span: Span) -> bool {
+        let table = &self.tables[st.module.0];
+        let Some(ty) = table.types.get(&Key::from(span)).copied() else {
+            return false;
+        };
+        if !self.holds_fn(ty, 0) {
+            return false;
+        }
+        match table.res.get(&Key::from(span)) {
+            Some(Res::Local(l)) => st.fn_derived.get(l).copied().unwrap_or(true),
+            Some(Res::Item(r)) if matches!(self.types.get(ty), Ty::Fn(..)) => {
+                match (r.origin, self.sig(*r)) {
+                    (Origin::Std(_), ItemSig::Fn(sig)) => {
+                        let pure = matches!(sig.kind, FnKind::Builtin { pure: true });
+                        !pure && !sig.traits.user
+                    }
+                    (Origin::Module(m), _) => st
+                        .results
+                        .summaries
+                        .get(&(m, r.index))
+                        .is_none_or(|s| !s.effects.is_empty()),
+                    _ => true,
+                }
+            }
+            _ => true,
         }
     }
 
@@ -831,11 +914,15 @@ impl Checker<'_> {
         // Function values passed to a call run when it calls them (`retry(go)`): what they may
         // do counts here. A closure written at the call is linted in place instead.
         let mut effects = effects;
+        let mut derived = derived;
         if self.calls_into_args(info) {
             for a in args {
                 if let Some(more) = self.held_fn_effects(st, &a.value, false) {
                     effects = effects.union(more);
                 }
+                // A combinator's result is what its callbacks return (`fallback`, `result`,
+                // `timeout`), whether it is pure or not.
+                derived |= self.held_fn_derived(st, &a.value);
             }
             // The receiver: a pipe's left side (`go |> retry()`), or a method call's object.
             let receiver_at = lhs.or(match callee.map(|c| &c.kind) {
@@ -849,6 +936,7 @@ impl Checker<'_> {
             if let Some(more) = receiver_at.and_then(|at| self.value_fn_effects(st, at)) {
                 effects = effects.union(more);
             }
+            derived |= receiver_at.is_some_and(|at| self.value_fn_derived(st, at));
         }
         if let Some(top) = st.acc.last_mut() {
             *top = top.union(effects);

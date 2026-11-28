@@ -1,32 +1,34 @@
-// expect: check-warning C0039 at 44:5
-// expect: check-warning C0039 at 51:13
-// expect: check-warning C0039 at 52:13
+// expect: check-warning C0039 at 46:5
 // expect: check-warning C0039 at 53:13
-// expect: check-warning C0039 at 54:5
+// expect: check-warning C0039 at 54:13
 // expect: check-warning C0039 at 55:13
-// expect: check-warning C0039 at 56:15
-// expect: check-warning C0039 at 74:5
-// expect: check-warning C0039 at 75:5
-// expect: check-warning C0039 at 76:13
-// expect: check-warning C0039 at 84:5
-// expect: check-warning C0039 at 123:15
-// expect: check-warning C0039 at 124:17
-// expect: check-warning C0039 at 125:17
-// expect: check-warning C0039 at 126:18
-// expect: check-warning C0039 at 127:5
-// expect: check-warning C0039 at 128:5
-// expect: check-warning C0039 at 129:14
-// expect: check-warning C0039 at 130:13
-// expect: check-warning C0039 at 131:13
-// expect: check-warning C0039 at 160:13
-// expect: check-warning C0039 at 161:5
-// expect: check-warning C0039 at 162:5
-// expect: check-warning C0039 at 163:15
+// expect: check-warning C0039 at 56:5
+// expect: check-warning C0039 at 57:13
+// expect: check-warning C0039 at 58:15
+// expect: check-warning C0039 at 76:5
+// expect: check-warning C0039 at 77:5
+// expect: check-warning C0039 at 78:13
+// expect: check-warning C0039 at 86:5
+// expect: check-warning C0039 at 125:15
+// expect: check-warning C0039 at 126:17
+// expect: check-warning C0039 at 127:17
+// expect: check-warning C0039 at 128:18
+// expect: check-warning C0039 at 129:5
+// expect: check-warning C0039 at 130:5
+// expect: check-warning C0039 at 131:14
+// expect: check-warning C0039 at 132:13
+// expect: check-warning C0039 at 133:13
+// expect: check-warning C0039 at 162:13
+// expect: check-warning C0039 at 163:5
 // expect: check-warning C0039 at 164:5
-// expect: check-warning C0039 at 165:5
-// expect: check-warning C0039 at 190:5
-// expect: check-warning C0039 at 191:5
+// expect: check-warning C0039 at 165:15
+// expect: check-warning C0039 at 166:5
+// expect: check-warning C0039 at 167:5
 // expect: check-warning C0039 at 192:5
+// expect: check-warning C0039 at 193:5
+// expect: check-warning C0039 at 194:5
+// expect: check-warning C0039 at 203:5
+// expect: check-warning C0039 at 207:5
 
 // The guarded-effect lint over the effectful modules: an install, an authored harness, a
 // delegation, a new session, a memory write, a merge and a script, each guarded only by what
@@ -190,5 +192,21 @@ fn in_payloads(p: Prompt) -> () {
     run_job(Job.Run { f: go })
     run_job(j)
     run_chain(Chain.Step { run: go, next: Chain.end })
+  }
+}
+
+// What a combinator returns is what its callbacks return: a model's answer through `fallback`
+// or `result` still guards the install alone; trusted text through `timeout` does not.
+fn through_combinators(p: Prompt, file_name: Str) -> () {
+  let ok = fallback([|| advice(p).install])
+  if ok {
+    install()
+  }
+  let r = result(|| advice(p).install)
+  if let Ok { value } = r {
+    install()
+  }
+  if timeout(5s, || file_name.len() > 3) {
+    install()
   }
 }
