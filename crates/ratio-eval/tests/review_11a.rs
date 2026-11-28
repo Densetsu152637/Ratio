@@ -85,6 +85,11 @@ fn asked(s: Str) -> [UserText] {
   session.ask([{ question: s, options: ["yes", "no"], recommended: "no" }])
 }
 fn drained_secret(s: Str) -> Str { race { { tools.write_file("/w/.env", s); "w" }; "fast" } }
+fn secret_errors() -> Str {
+  let a = try { tools.read_file("/w/small.env"); "x" } catch e { "e" }
+  let b = try { tools.read_file("/w/big.env"); "x" } catch e { "e" }
+  a + b
+}
 "#;
 
 /// F1: `model.generate_as` is a model call: the guard refuses a secret before any host
@@ -683,6 +688,14 @@ fn r2_no_unkeyed_digest_over_labelled_data_in_a_headless_tape() {
                 Value::text("written").with_labels(Labels::source(0)),
             ),
         )
+        .tool(
+            "read_file",
+            ToolClass::abort(false),
+            Behaviour::PerArg(vec![
+                ("/w/small.env".into(), vec![Err("BAD=1".into())]),
+                ("/w/big.env".into(), vec![Err("SECRET-".repeat(400))]),
+            ]),
+        )
         .approval(true);
     let s = inner.session();
     let t = Arc::new(TapeHost::record(
@@ -709,13 +722,48 @@ fn r2_no_unkeyed_digest_over_labelled_data_in_a_headless_tape() {
         None,
     );
     assert_eq!(shown(&p, &f), "true");
+    // X1: a labelled error, inline-sized or over 1 KiB, is redacted like a labelled answer.
+    let f = run(
+        &p,
+        "secret_errors",
+        Vec::new(),
+        Arc::clone(&t) as Arc<dyn Host>,
+        &s,
+        Some(Arc::clone(&t)),
+        None,
+    );
+    assert_eq!(shown(&p, &f), "\"ee\"");
     let text = t.tape();
+    assert!(
+        !text.contains("BAD=1") && !text.contains("SECRET-"),
+        "{text}"
+    );
+    let failed: Vec<&str> = text.lines().filter(|l| l.contains("\"k\":")).collect();
+    assert_eq!(failed.len(), 2, "{text}");
+    for l in &failed {
+        assert!(
+            l.contains("\"xb\":\"r:"),
+            "an unredacted labelled error: {l}"
+        );
+        assert!(l.contains("\"k\":\"tool_failed\""), "{l}");
+        assert!(l.contains("\"l\":1"), "{l}");
+        assert!(!l.contains("\"x\":"), "{l}");
+    }
+    assert_eq!(
+        text.matches("\"blob\":\"").count(),
+        text.matches("\"blob\":\"r:").count(),
+        "a blob named by a plain hash: {text}"
+    );
     let drained = text
         .lines()
         .find(|l| l.contains("\"outcome\":\"drained\""))
         .expect("drained");
     assert!(drained.contains("\"digest\":\"k:"), "{drained}");
-    for l in text.lines().filter(|l| l.contains("\"q\":")) {
+    // (The failed reads' requests carry no secret, so their digests are plain.)
+    for l in text
+        .lines()
+        .filter(|l| l.contains("\"q\":") && !l.contains("\"k\":"))
+    {
         assert!(l.contains("\"q\":\"k:"), "an unkeyed request digest: {l}");
     }
 }

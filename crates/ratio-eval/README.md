@@ -479,8 +479,8 @@ first runs the call, a session stop drains). A host supplies a `Fixture`; `Scrip
 (uncompressed: `.jsonl.zst` compression is the host's, applied to the file): a header (tape and
 IR versions, the library version, the mode, the turn's seed, the session frame's caps and
 width), blob lines (a body above 1 KiB, once, named by its BLAKE3 digest; in a headless tape a
-labelled body is not stored and is named only by the redaction digest, HMAC-SHA-256 with the
-session's key, which `RecordOptions::new` requires and refuses when all zero; in a headless tape
+labelled body, an answer's or an error's, is not stored and is named only by the redaction
+digest, HMAC-SHA-256 with the session's key (a redacted error keeps only its kind and labels), which `RecordOptions::new` requires and refuses when all zero; in a headless tape
 every request, output and reply digest over labelled data is keyed the same way, `k:<hmac>`),
 entry lines for input-bearing effects (key, request digest over the built-in and
 its named arguments without labels, and the value or error with its labels), event lines

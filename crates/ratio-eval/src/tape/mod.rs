@@ -177,6 +177,23 @@ impl<'a> PrefixTrie<'a> {
     }
 }
 
+/// Whether an error is labelled (by its message's labels, or by `sink::check` on its data),
+/// and its label bits.
+fn error_labels(e: &HostError) -> (bool, Labels) {
+    match e {
+        HostError::ToolFailed { message, data } => {
+            let data_labels = crate::sink::check(data).err().unwrap_or(Labels::NONE);
+            let labels = message.labels | data_labels | data.labels();
+            (
+                !message.labels.is_empty() || !data_labels.is_empty(),
+                labels,
+            )
+        }
+        HostError::ModelFailed { message } => (!message.labels.is_empty(), message.labels),
+        _ => (false, Labels::NONE),
+    }
+}
+
 /// Lower-case hex.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
@@ -853,9 +870,11 @@ enum Res {
         name: String,
         labels: Labels,
     },
-    /// An error whose body is in a blob.
+    /// An error whose body is in a blob (or, labelled in a headless tape, nowhere), with its
+    /// label bits.
     ErrorBlob {
         name: String,
+        labels: Labels,
     },
 }
 
@@ -1043,6 +1062,51 @@ impl TapeHost {
         lock(&self.rep).outputs_seen.clone()
     }
 
+    /// Stores a recorded answer or error body `j` under `keys` (inline, blob): one rule for
+    /// both. A labelled body of a headless tape is stored nowhere and named by the redaction
+    /// digest only (never by a plain hash); a body above 1 KiB goes to a blob named by its
+    /// digest; any other is written inline. A blob reference keeps the label bits. False when
+    /// the tape has no room for it (the entry is then left out).
+    fn store_body(
+        &self,
+        o: &RecordOptions,
+        m: &mut Vec<(String, J)>,
+        keys: (&str, &str),
+        j: J,
+        labelled: bool,
+        labels: Labels,
+    ) -> bool {
+        let text = j.text();
+        let name = if o.headless && labelled {
+            let name = format!(
+                "r:{}",
+                redaction_digest(&o.redaction_key, text.as_bytes()).hex()
+            );
+            let mut r = lock(&self.rec);
+            if !TapeHost::room(&mut r, name.len()) {
+                return false;
+            }
+            r.blobs.insert(name.clone(), None);
+            name
+        } else if text.len() > BLOB_THRESHOLD {
+            let name = blake3(text.as_bytes()).hex();
+            let mut r = lock(&self.rec);
+            if !r.blobs.contains_key(&name) {
+                if !TapeHost::room(&mut r, name.len() + text.len()) {
+                    return false;
+                }
+                r.blobs.insert(name.clone(), Some(text));
+            }
+            name
+        } else {
+            m.push((keys.0.to_owned(), j));
+            return true;
+        };
+        m.push((keys.1.to_owned(), J::Str(name)));
+        m.push(("l".to_owned(), J::Int(i64::from(labels.bits()))));
+        true
+    }
+
     /// Counts `n` more bytes (and a line) against the tape's limits; at the limit recording
     /// stops for good and the tape is marked truncated (chapter 07).
     fn room(r: &mut Recording, n: usize) -> bool {
@@ -1127,11 +1191,20 @@ impl TapeHost {
         let decoded = match &e.res {
             Res::Value(j) => codec::decode(j).map(Ok),
             Res::Error(j) => codec::decode_error(j).map(Err),
-            Res::ErrorBlob { name } => match l.blobs.get(name) {
+            Res::ErrorBlob { name, labels } => match l.blobs.get(name) {
                 Some(Some(data)) => json::parse(data)
                     .and_then(|j| codec::decode_error(&j))
-                    .map(Err),
-                _ => Err(format!("the blob `{name}` is missing")),
+                    .map(|e| Err(e.with_labels(*labels))),
+                Some(None) => {
+                    if lenient {
+                        return None;
+                    }
+                    Err(format!(
+                        "the error at `{key}` was redacted from this headless tape; replay it \
+                         leniently"
+                    ))
+                }
+                None => Err(format!("the blob `{name}` is missing")),
             },
             Res::Blob { name, labels } => match l.blobs.get(name) {
                 Some(Some(data)) => json::parse(data).and_then(|j| codec::decode(&j)).map(|v| {
@@ -1156,7 +1229,8 @@ impl TapeHost {
                 let own = v.labels() | extra;
                 Some(Ok(v.with_labels(own)))
             }
-            Ok(Err(e)) => Some(Err(e)),
+            // So do replayed errors.
+            Ok(Err(e)) => Some(Err(e.with_labels(extra))),
             Err(msg) => {
                 self.diverge(msg);
                 Some(Err(HostError::Invalid {
@@ -1564,62 +1638,28 @@ impl Tape for TapeHost {
         let q = self.digest(&codec::request_text(&builtin, &args), labelled);
         let key = req.key().to_string();
         let mut m = vec![("e".to_owned(), J::Str(key)), ("q".to_owned(), J::Str(q))];
-        match result {
+        let stored = match result {
             Ok(v) => {
                 let Ok(j) = codec::encode(v, true) else {
                     // Not recordable: the entry is left out, and replay will diverge there.
                     return Ok(());
                 };
-                let text = j.text();
                 let labelled = crate::sink::check(v).is_err();
-                if o.headless && labelled {
-                    // Never named by a plain hash, never stored.
-                    let name = format!(
-                        "r:{}",
-                        redaction_digest(&o.redaction_key, text.as_bytes()).hex()
-                    );
-                    let mut r = lock(&self.rec);
-                    if !TapeHost::room(&mut r, name.len()) {
-                        return Ok(());
-                    }
-                    r.blobs.insert(name.clone(), None);
-                    drop(r);
-                    m.push(("b".to_owned(), J::Str(name)));
-                    m.push(("l".to_owned(), J::Int(i64::from(v.labels().bits()))));
-                } else if text.len() > BLOB_THRESHOLD {
-                    let name = blake3(text.as_bytes()).hex();
-                    let mut r = lock(&self.rec);
-                    if !r.blobs.contains_key(&name) {
-                        if !TapeHost::room(&mut r, name.len() + text.len()) {
-                            return Ok(());
-                        }
-                        r.blobs.insert(name.clone(), Some(text));
-                    }
-                    drop(r);
-                    m.push(("b".to_owned(), J::Str(name)));
-                    m.push(("l".to_owned(), J::Int(i64::from(v.labels().bits()))));
-                } else {
-                    m.push(("v".to_owned(), j));
-                }
+                self.store_body(&o, &mut m, ("v", "b"), j, labelled, v.labels())
             }
             Err(e) => {
                 let j = codec::encode_error(e);
-                let text = j.text();
-                if text.len() > BLOB_THRESHOLD {
-                    let name = blake3(text.as_bytes()).hex();
-                    let mut r = lock(&self.rec);
-                    if !r.blobs.contains_key(&name) {
-                        if !TapeHost::room(&mut r, name.len() + text.len()) {
-                            return Ok(());
-                        }
-                        r.blobs.insert(name.clone(), Some(text));
-                    }
-                    drop(r);
-                    m.push(("xb".to_owned(), J::Str(name)));
-                } else {
-                    m.push(("x".to_owned(), j));
-                }
+                // Its kind survives a redaction, so a lenient replay knows what it was.
+                m.push((
+                    "k".to_owned(),
+                    J::Str(j.str("err").unwrap_or_default().to_owned()),
+                ));
+                let (labelled, labels) = error_labels(e);
+                self.store_body(&o, &mut m, ("x", "xb"), j, labelled, labels)
             }
+        };
+        if !stored {
+            return Ok(());
         }
         let _ = self.push_line(J::Obj(m).text());
         Ok(())
@@ -1810,7 +1850,7 @@ fn load(text: &str) -> Result<Loaded, String> {
                     .to_owned(),
             );
         }
-        for field in ["blob", "e", "q", "b", "out", "d", "end"] {
+        for field in ["blob", "e", "q", "b", "xb", "k", "out", "d", "end"] {
             if let Some(v) = j.str(field) {
                 bounded(field, v).map_err(|e| format!("line {}: {e}", n + 2))?;
             }
@@ -1836,7 +1876,12 @@ fn load(text: &str) -> Result<Loaded, String> {
             } else if let Some(x) = j.get("x") {
                 Res::Error(x.clone())
             } else if let Some(b) = j.str("xb") {
-                Res::ErrorBlob { name: b.to_owned() }
+                Res::ErrorBlob {
+                    name: b.to_owned(),
+                    labels: Labels::from_bits(
+                        j.int("l").and_then(|x| u32::try_from(x).ok()).unwrap_or(0),
+                    ),
+                }
             } else if let Some(b) = j.str("b") {
                 Res::Blob {
                     name: b.to_owned(),
@@ -1876,7 +1921,7 @@ fn load(text: &str) -> Result<Loaded, String> {
         }
     }
     for e in l.entries.values() {
-        if let Res::Blob { name, .. } = &e.res
+        if let Res::Blob { name, .. } | Res::ErrorBlob { name, .. } = &e.res
             && !l.blobs.contains_key(name)
         {
             return Err(format!("the blob `{name}` is missing"));

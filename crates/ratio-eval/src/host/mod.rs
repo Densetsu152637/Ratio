@@ -307,6 +307,27 @@ pub enum HostError {
 }
 
 impl HostError {
+    /// The error with these labels added (never removed) to its message and data, as a
+    /// value's source rules add them.
+    #[must_use]
+    pub(crate) fn with_labels(self, extra: Labels) -> HostError {
+        match self {
+            HostError::ToolFailed { mut message, data } => {
+                message.labels |= extra;
+                let own = data.labels() | extra;
+                HostError::ToolFailed {
+                    message,
+                    data: data.with_labels(own),
+                }
+            }
+            HostError::ModelFailed { mut message } => {
+                message.labels |= extra;
+                HostError::ModelFailed { message }
+            }
+            e => e,
+        }
+    }
+
     /// `Unsupported` with a message.
     pub fn unsupported(message: impl Into<String>) -> HostError {
         HostError::Unsupported {

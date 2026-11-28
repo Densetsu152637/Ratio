@@ -741,14 +741,16 @@ impl ScriptedHost {
             s.finished = Some(Instant::now());
         }
         Polls(self.polls()).await;
-        let r = r.map(|value| {
-            // The source rules: a read of a secret path is labelled.
-            let extra = self.source_labels(&frame, &call.builtin, &call.args);
-            let own = value.labels() | extra;
-            ToolOutcome {
-                value: value.with_labels(own),
-            }
-        });
+        // The source rules: a read of a secret path is labelled, and so is its failure.
+        let extra = self.source_labels(&frame, &call.builtin, &call.args);
+        let r = r
+            .map(|value| {
+                let own = value.labels() | extra;
+                ToolOutcome {
+                    value: value.with_labels(own),
+                }
+            })
+            .map_err(|e| e.with_labels(extra));
         if let Err(HostError::Cancelled(o)) = &r {
             lock(&self.st).ended.push((key, *o));
         }

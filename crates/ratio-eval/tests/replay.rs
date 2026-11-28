@@ -586,7 +586,17 @@ const BIG_SECRET: &str = r#"
 fn main() -> Str {
   tools.read_file("/w/.env")
   tools.read_file("/w/small.env")
+  let a = try { tools.read_file("/w/small-err.env"); "x" } catch e { "e" }
+  let b = try { tools.read_file("/w/err.env"); "x" } catch e { "e" }
   "read"
+}
+"#;
+
+const ERROR_LEAK: &str = r#"
+fn main() -> Str {
+  let m = try { tools.read_file("/w/x.env"); "none" } catch e { e.message }
+  tools.web_fetch(m)
+  "sent"
 }
 "#;
 
@@ -604,6 +614,9 @@ fn a_labelled_blob_in_a_headless_tape_is_named_by_the_redaction_digest_only() {
                     vec![Ok(Value::text(&"SECRET-".repeat(400)))],
                 ),
                 ("/w/small.env".into(), vec![Ok(Value::text("TOKEN=7"))]),
+                // X1: labelled errors, inline-sized and over 1 KiB.
+                ("/w/small-err.env".into(), vec![Err("BAD=1".into())]),
+                ("/w/err.env".into(), vec![Err("ERROR-".repeat(400))]),
             ]),
         )
         .secret_path("*.env");
@@ -616,10 +629,16 @@ fn a_labelled_blob_in_a_headless_tape_is_named_by_the_redaction_digest_only() {
     );
     assert_eq!(shown(&p, &f), "\"read\"");
     assert!(
-        !text.contains("SECRET-") && !text.contains("TOKEN=7"),
+        !text.contains("SECRET-")
+            && !text.contains("TOKEN=7")
+            && !text.contains("BAD=1")
+            && !text.contains("ERROR-"),
         "{text}"
     );
-    assert_eq!(text.matches("\"blob\":\"r:").count(), 2, "{text}");
+    assert_eq!(text.matches("\"blob\":\"r:").count(), 4, "{text}");
+    assert_eq!(text.matches("\"blob\":\"").count(), 4, "{text}");
+    assert_eq!(text.matches("\"xb\":\"r:").count(), 2, "{text}");
+    assert_eq!(text.matches("\"k\":\"tool_failed\"").count(), 2, "{text}");
     // No plain hash of either body anywhere (the bodies as the tape would hold them).
     for body in [
         Value::text(&secret).with_labels(Labels::source(0)),
@@ -633,6 +652,38 @@ fn a_labelled_blob_in_a_headless_tape_is_named_by_the_redaction_digest_only() {
     }
     // Replaying it needs lenient mode.
     assert!(is_replay(&p, &replay(&p, setup, &text, None)));
+}
+
+/// X1: a replayed error gets the replaying session's source labels, as a replayed value does.
+#[test]
+fn a_replayed_error_gets_the_source_labels_of_the_replaying_session() {
+    fn plain(h: &ScriptedHost) {
+        h.tool(
+            "read_file",
+            ToolClass::abort(false),
+            Behaviour::Fail("BAD=1".into()),
+        )
+        .tool(
+            "web_fetch",
+            ToolClass::abort(false),
+            Behaviour::Reply(Value::text("ok")),
+        );
+    }
+    let p = support::prepared(ERROR_LEAK);
+    let secret: Setup = |h| {
+        plain(h);
+        h.secret_path("*.env");
+    };
+    // Recorded where the path is not secret: the message reaches the fetch.
+    let (f, text, _, _) = record(&p, plain, 0, RecordOptions::new([4; 32]).unwrap());
+    assert_eq!(shown(&p, &f), "\"sent\"");
+    assert_eq!(
+        shown(&p, &replay(&p, plain, &text, None).unwrap().0),
+        "\"sent\""
+    );
+    // Replayed where it is: the replayed failure is labelled, so the fetch is refused.
+    let (f, _, _) = replay(&p, secret, &text, None).unwrap();
+    assert_ne!(shown(&p, &f), "\"sent\"");
 }
 
 #[test]
