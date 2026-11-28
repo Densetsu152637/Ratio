@@ -19,7 +19,11 @@ grammar change.
   every kind against its own knowledge (a loaded harness, a loaded `with` site, the entry it
   started), so a harness forged as a block at any site that is not a `with` site, or as an
   entry, is refused, and an entry never replaces or closes the host's record of the session;
-  the contract suite checks each case (chapter 10).
+  one live frame per path, a child's path its parent's and one element; which open frame an
+  effect belongs to stays Ratio's word, a residual in stage 24's scope; the contract suite
+  checks each case (chapter 10).
+- Tape verification checks the branches' step totals against every frame's own steps cap,
+  counting a nested branch once (chapter 01).
 - `count_tokens` is asynchronous; admission awaits it and replay takes the recorded count
   (chapter 10).
 - The contract suite holds the host-level cases; the cancellation cases that need a program run

@@ -1793,7 +1793,6 @@ fn verify(l: &Loaded) -> Result<(), String> {
     let mut nodes: HashMap<&str, NodeId> = HashMap::new();
     nodes.insert(&l.root, root);
     let mut held: HashMap<&str, crate::frame::Reservation> = HashMap::new();
-    let mut steps_sum: u64 = 0;
     let limit = l.root_caps.steps;
     for (i, ev) in l.events.iter().enumerate() {
         let at = || format!("event {}", i + 1);
@@ -1884,15 +1883,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
                     .complete(&r, actual.0)
                     .map_err(|_| format!("{}: `{key}` completed twice", at()))?;
             }
-            Event::Steps { steps, .. } => {
-                steps_sum = steps_sum.saturating_add(*steps);
-                if limit.is_some_and(|lim| steps_sum > lim) {
-                    return Err(format!(
-                        "{}: the branches' step totals exceed the turn's limit",
-                        at()
-                    ));
-                }
-            }
+            Event::Steps { .. } => {}
             Event::Ended {
                 key,
                 outcome,
@@ -1946,6 +1937,42 @@ fn verify(l: &Loaded) -> Result<(), String> {
             | Event::ParFailed { .. }
             | Event::TimeoutFired { .. }
             | Event::Skipped { .. } => {}
+        }
+    }
+    // The branches' step totals stay within every steps cap: the turn's, and each frame's
+    // own. A branch's total includes the branches nested in it, so each cap sums only the
+    // outermost branches below its frame.
+    let branch_path = |label: &str| {
+        let (frame, branch) = label.split_once('|').unwrap_or((label, ""));
+        if branch.is_empty() {
+            frame.to_owned()
+        } else {
+            format!("{frame}/{branch}")
+        }
+    };
+    let branches: Vec<(String, u64)> = l
+        .steps
+        .iter()
+        .map(|(label, s)| (branch_path(label), *s))
+        .collect();
+    let under = |p: &str, prefix: &str| p == prefix || p.starts_with(&format!("{prefix}/"));
+    let caps =
+        std::iter::once((l.root.as_str(), limit)).chain(l.events.iter().filter_map(|e| match e {
+            Event::Frame { path, caps, .. } => Some((path.as_str(), caps.steps)),
+            _ => None,
+        }));
+    for (frame, cap) in caps {
+        let Some(cap) = cap else { continue };
+        let inside: Vec<&(String, u64)> =
+            branches.iter().filter(|(p, _)| under(p, frame)).collect();
+        let total = inside
+            .iter()
+            .filter(|(p, _)| !inside.iter().any(|(q, _)| q != p && under(p, q)))
+            .fold(0u64, |acc, (_, s)| acc.saturating_add(*s));
+        if total > cap {
+            return Err(format!(
+                "the branches' step totals in `{frame}` exceed its steps cap ({total} > {cap})"
+            ));
         }
     }
     // Every admitted call was completed, and has its answer or (cancelled) its outcome; every

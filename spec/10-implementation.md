@@ -114,10 +114,12 @@ IR hash and node), or a harness (the same identity as an entry). A host verifies
 against its own knowledge: it accepts a harness frame only of a harness it loaded, a block only
 at a `with` site it loaded (so a harness call passed off as a block fails whatever node it
 claims), and an entry's frame only for the entry it started itself, once, at its session's
-path, without ever replacing or closing its own record of the session. No frame kind is
-asserted only; what stays Ratio's word (the path's own element, the ledger handle, the
-settings) carries no authority, since the host keys its records, keeps its budgets and applies
-its policy itself. The
+path, without ever replacing or closing its own record of the session. It also keeps one live frame per path (the entry the host started, on its session's record, excepted), and a child's path is its parent's followed by exactly one element: any branch elements (`c<site>#<occurrence>.b<index>`), then `<harness>@s<site>#<occurrence>` naming the frame's harness, a block's site being its origin's. Every frame kind is thus verified against what was loaded and started. A
+documented residual, in the scope of stage 24's review: which open frame an effect belongs to is
+still Ratio's word, because the host finds a call's scope by its frame's path; a Ratio bug there
+could give a call the scope of another open frame, never one wider than a frame the host opened
+and checked. The ledger handle and the settings carry no authority (the host keeps its budgets
+and applies its policy itself). The
 evaluation and every host future may be polled from an executor other than the host's own, so
 a host on an async runtime spawns its own work and returns a `Send` future. The tape is a wrapper (`TapeHost`) that records or
 replays every input-bearing call by effect key and numbers the turn's scheduling events

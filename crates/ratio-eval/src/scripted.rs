@@ -142,6 +142,29 @@ struct Barrier {
     wakers: Vec<Waker>,
 }
 
+/// The element a child frame's path adds to its parent's: zero or more branch elements
+/// (`c<site>#<occurrence>.b<index>`), then one frame element `<name>@s<site>#<occurrence>`;
+/// `None` unless `child` is `parent` and exactly that.
+fn child_element<'a>(parent: &str, child: &'a str) -> Option<(&'a str, u32)> {
+    let rest = child.strip_prefix(parent)?.strip_prefix('/')?;
+    let mut parts: Vec<&str> = rest.split('/').collect();
+    let last = parts.pop()?;
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    for b in parts {
+        let (c, idx) = b.split_once(".b")?;
+        let (site, occ) = c.strip_prefix('c')?.split_once('#')?;
+        if !(number(site) && number(occ) && number(idx)) {
+            return None;
+        }
+    }
+    let (name, tail) = last.rsplit_once("@s")?;
+    let (site, occ) = tail.split_once('#')?;
+    if name.is_empty() || !number(site) || !number(occ) {
+        return None;
+    }
+    Some((name, site.parse().ok()?))
+}
+
 /// A frame the host has a record of.
 #[derive(Clone, Debug)]
 struct Record {
@@ -1051,7 +1074,24 @@ impl Host for ScriptedHost {
                         && *child.harness == name_of(key)
                 }
             };
-        if (child.kind == FrameKind::Block) != block || !parent_ok || !origin_ok {
+        // One live frame per path (the started entry's record on the session's excepted, which
+        // `origin_ok` allows once), and a child's path is its parent's and one element: any
+        // branch elements, then `<harness>@s<site>#<occurrence>`, a block's site its origin's.
+        let fresh_path = child.kind == FrameKind::Entry || !st.frames.contains_key(&*child.path);
+        let path_ok = child.kind == FrameKind::Entry
+            || child_element(&parent.path, &child.path).is_some_and(|(name, site)| {
+                name == &*child.harness
+                    && match &child.origin {
+                        FrameOrigin::Block { site: s } => s.1 == site,
+                        _ => true,
+                    }
+            });
+        if (child.kind == FrameKind::Block) != block
+            || !parent_ok
+            || !origin_ok
+            || !fresh_path
+            || !path_ok
+        {
             return Err(HostError::Denied {
                 by: DeniedBy::Attenuation,
                 message: format!("the frame `{}` does not fit its kind", child.path),

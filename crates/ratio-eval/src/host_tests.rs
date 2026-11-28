@@ -322,7 +322,7 @@ pub fn frames(f: &dyn Fixture) {
     // A forged parent: its context claims the widest scope; the host's record is narrow.
     let forged = ctx("turn", None, FrameKind::Entry, "turn", Scope::session());
     for (i, (dim, wide)) in widenings(&scope).into_iter().enumerate() {
-        let child = harness(&format!("turn/w@s{}#0", i + 10), wide, &known);
+        let child = harness(&format!("turn/h@s{}#0", i + 10), wide, &known);
         assert!(
             refused_by_attenuation(&host.open_frame(&parent, &child)),
             "a child wider in `{dim}` must be refused"
@@ -355,7 +355,7 @@ pub fn frames(f: &dyn Fixture) {
     ] {
         assert!(
             refused_by_attenuation(
-                &host.open_frame(&parent, &harness("turn/x@s5#0", child_of(&scope), &origin))
+                &host.open_frame(&parent, &harness("turn/h@s5#0", child_of(&scope), &origin))
             ),
             "a harness frame of {what} must be refused"
         );
@@ -373,7 +373,7 @@ pub fn frames(f: &dyn Fixture) {
         )
     };
     assert!(
-        host.open_frame(&parent, &block("turn/with@s6#0", site))
+        host.open_frame(&parent, &block(&format!("turn/with@s{}#0", site.1), site))
             .is_ok(),
         "a block at a loaded `with` site must open"
     );
@@ -388,7 +388,10 @@ pub fn frames(f: &dyn Fixture) {
         ("a package never loaded", (other_hash, site.1)),
     ] {
         assert!(
-            refused_by_attenuation(&host.open_frame(&parent, &block("turn/with@s2#0", forged))),
+            refused_by_attenuation(&host.open_frame(
+                &parent,
+                &block(&format!("turn/with@s{}#1", forged.1), forged)
+            )),
             "a harness frame forged as a block at {what} must be refused by its origin"
         );
     }
@@ -426,7 +429,69 @@ pub fn frames(f: &dyn Fixture) {
         host.open_frame(&unknown, &grandchild).is_err(),
         "a child of a frame the host has no record of must be refused"
     );
+    paths(f);
     entries(f);
+}
+
+/// Paths: one live frame per path, and a child's path is its parent's and exactly one element
+/// (any branch elements, then `<harness>@s<site>#<occurrence>`; a block's site its origin's).
+fn paths(f: &dyn Fixture) {
+    let scope = narrow_scope();
+    let host = f.host(&scope);
+    let parent = root(&scope);
+    let known = f.loaded_harness(&host);
+    let site = f.loaded_block(&host);
+    let child = |path: &str, scope: Scope| {
+        ctx_from(
+            path,
+            Some("turn"),
+            FrameKind::Harness,
+            "h",
+            scope,
+            known.clone(),
+        )
+    };
+    assert!(
+        host.open_frame(&parent, &child("turn/c4#0.b1/h@s1#0", child_of(&scope)))
+            .is_ok(),
+        "a child under a branch element must open"
+    );
+    // A second live frame at the same path, narrower or wider, is refused.
+    let mut wider = child_of(&scope);
+    wider.tools = ToolSet::all();
+    for s in [child_of(&scope), wider] {
+        assert!(
+            refused_by_attenuation(&host.open_frame(&parent, &child("turn/c4#0.b1/h@s1#0", s))),
+            "a second live frame at one path must be refused"
+        );
+    }
+    // Paths that are not the parent's and exactly one element.
+    for path in [
+        "turn/a@s9#0/h@s1#0",
+        "elsewhere/h@s1#0",
+        "turn/h@s1#0/",
+        "turn/h@sx#0",
+        "turn/other@s1#0",
+        "turn/c4#0/h@s1#0",
+    ] {
+        assert!(
+            refused_by_attenuation(&host.open_frame(&parent, &child(path, child_of(&scope)))),
+            "`{path}` is not a direct child of `turn` named `h`"
+        );
+    }
+    // A block whose path names another site than its origin's.
+    let block = ctx_from(
+        &format!("turn/with@s{}#0", site.1 + 1),
+        Some("turn"),
+        FrameKind::Block,
+        "with",
+        scope.clone(),
+        FrameOrigin::Block { site },
+    );
+    assert!(
+        refused_by_attenuation(&host.open_frame(&parent, &block)),
+        "a block whose path names another site must be refused"
+    );
 }
 
 /// Entries: a frame of kind `Entry` opens only as the entry the host started, once, at its

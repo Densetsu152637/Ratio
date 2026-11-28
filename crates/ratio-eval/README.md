@@ -391,8 +391,10 @@ harness's key, `<module path>::<name>`). A host verifies every kind against its 
 `ScriptedHost::load` takes them; a harness it did not load, a block at any site that is not a
 loaded `with` site, and an entry it did not start itself (`ScriptedHost::start_entry`) are
 refused, and an entry's record never replaces or closes the session's. A harness entry's frame
-opens on the evaluation's first poll, through the host like any other. What stays Ratio's word
-carries no authority: the path's own element, the ledger handle and the settings. `count_tokens` is asynchronous (an exact
+opens on the evaluation's first poll, through the host like any other. The host also keeps one live frame per path (the entry the host started, on its session's record, excepted), and a child's path is its parent's followed by exactly one element: any branch elements (`c<site>#<occurrence>.b<index>`), then `<harness>@s<site>#<occurrence>` naming the frame's harness, a block's site being its origin's. Every frame kind is thus verified against what was loaded and started.
+**A documented residual, in stage 24's scope:** which open frame an effect belongs to is still
+Ratio's word, since the host finds a call's scope by its path; the ledger handle and the
+settings carry no authority. `count_tokens` is asynchronous (an exact
 tokenizer may be); admission awaits it, a failure is the model call's error, and a replay takes
 the count recorded with the admission instead. Host futures and `timer` may be polled from any
 executor: a host on tokio spawns its own work and hands back a `Send` future (`host::Sleep` is a

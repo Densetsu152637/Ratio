@@ -18,7 +18,7 @@
 //! filled from the program's IR: a harness entry (the entry the host started); a `with` block
 //! at a site (its package's IR hash and node); or a harness, by package, the package's IR hash
 //! and the harness's key. A host checks it against its own knowledge (what it loaded and what
-//! it started), so every frame kind is verified, none asserted only.
+//! it started), so every frame kind is verified against what was loaded and started.
 //!
 //! **Async without a runtime.** The asynchronous methods take `self: Arc<Self>` and return a
 //! [`HostFuture`], a boxed `Send + 'static` future. The trait is therefore object-safe (an
@@ -637,11 +637,15 @@ pub trait Host: Send + Sync + 'static {
     ///   session's and never replaces it, and closing it never closes the session's;
     /// - [`FrameOrigin::Session`](crate::frame::FrameOrigin::Session) is never opened.
     ///
-    /// What remains Ratio's word carries no authority: the frame path's own element (the
-    /// site and occurrence numbers Ratio assigns; the host uses the path as a record key, and
-    /// checks its parent), the ledger handle and node (the host keeps its own budgets) and the
-    /// settings (the host applies its own policy to the model and the rest). The contract suite
-    /// checks every case, the consistent forgeries included.
+    /// The path, too: one live frame per path (the entry the host started, on its session's record, excepted), and a child's path is its parent's followed by exactly one element: any branch elements (`c<site>#<occurrence>.b<index>`), then `<harness>@s<site>#<occurrence>` naming the frame's harness, a block's site being its origin's.
+    ///
+    /// **A documented residual (in the scope of stage 24's review):** which open frame an
+    /// effect belongs to is still Ratio's word. The host finds a call's scope by its frame's
+    /// path, and Ratio says which path a call is made in; a Ratio bug that made a call in one
+    /// open frame under another's path would give it that frame's scope (never a scope wider
+    /// than some frame the host opened and checked). The ledger handle and node (the host keeps
+    /// its own budgets) and the settings (the host applies its own policy) carry no authority.
+    /// The contract suite checks every case above, the consistent forgeries included.
     ///
     /// # Errors
     ///

@@ -410,7 +410,7 @@ fn f6_frame_kinds_come_from_the_hosts_own_knowledge() {
     );
     // A block of a package the host never loaded (a harness call forged consistently as a
     // block) is refused by its origin; once the package is loaded, the block opens.
-    let block = frame("turn/with@s8#0", Some("turn"), FrameKind::Block, "with");
+    let block = frame("turn/with@s3#0", Some("turn"), FrameKind::Block, "with");
     assert!(h.open_frame(&root, &block).is_err());
     h.load_packages([(Arc::from("app"), [0x22; 32])], []);
     assert!(
@@ -819,4 +819,43 @@ fn s2_an_entry_opens_only_where_the_host_started_it() {
         Scope::session(),
         "the session's record survives"
     );
+}
+
+fn crafted(caps: &str, events: &[String]) -> Option<String> {
+    let header = format!(
+        "{{\"tape\":1,\"ratio\":\"0.1.0\",\"ir\":1,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{caps},\"width\":16}}",
+        "0".repeat(64)
+    );
+    let mut text = header;
+    for (i, e) in events.iter().enumerate() {
+        let line = format!("\n{{\"seq\":{},{e}}}", i + 1);
+        text.push_str(&line);
+    }
+    text.push_str("\n{\"end\":\"x\"}\n");
+    TapeHost::replay(dynh(&scripted()), &text, ReplayOptions::default())
+        .unwrap()
+        .divergence()
+}
+
+/// Verification checks every frame's own steps cap, and counts a nested branch once.
+#[test]
+fn step_totals_are_checked_against_every_frames_cap() {
+    let frame =
+        r#""ev":"frame","path":"turn/with@s3#0","parent":"turn","caps":{"steps":100},"width":16"#;
+    let steps = |b: &str, n: u64| format!(r#""ev":"steps","branch":"{b}","steps":{n}"#);
+    let over = crafted(
+        "{}",
+        &[
+            frame.to_owned(),
+            steps("turn/with@s3#0|c5#0.b0", 80),
+            steps("turn/with@s3#0|c5#0.b1", 80),
+        ],
+    );
+    assert!(over.is_some_and(|d| d.contains("turn/with@s3#0")));
+    // A nested branch's steps are in its parent branch's total: counted once.
+    let nested = crafted(
+        r#"{"steps":60}"#,
+        &[steps("turn|c1#0.b0", 50), steps("turn|c1#0.b0/c2#0.b0", 50)],
+    );
+    assert_eq!(nested, None);
 }
