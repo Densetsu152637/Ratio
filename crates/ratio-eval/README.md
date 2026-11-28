@@ -383,12 +383,16 @@ MCP, the named tool for `tools.call_tool`, `dispatch` for the dispatch built-ins
 `session.stream` and `session.notify` to `emit` (output-only, which a host may refuse); the rest
 to `operate`; a built-in the table does not know reaches no host. **Every frame carries its
 `FrameOrigin`**, filled from the IR and consistent with its kind (the interpreter refuses to open
-one that is not): `Entry`; `Block { site }` (the package's IR hash and the node); or
+one that is not): `Session` (the session's own frame, never opened); `Entry { package,
+entry_hash, key }` (a harness entry); `Block { site }` (the package's IR hash and the node); or
 `Harness { package, entry_hash, key }` (the harness's package, that package's IR hash and the
-harness's key, `<module path>::<name>`). A host verifies it against what it loaded
-(`Prepared::loaded` lists a program's packages and harnesses; `ScriptedHost::load` takes them):
-a harness it did not load, or a block at a site of a package it did not load, is refused, so a
-harness call forged as a block fails on its origin. `count_tokens` is asynchronous (an exact
+harness's key, `<module path>::<name>`). A host verifies every kind against its own knowledge:
+`Prepared::loaded` gives a program's packages, harnesses and `with` sites, and
+`ScriptedHost::load` takes them; a harness it did not load, a block at any site that is not a
+loaded `with` site, and an entry it did not start itself (`ScriptedHost::start_entry`) are
+refused, and an entry's record never replaces or closes the session's. A harness entry's frame
+opens on the evaluation's first poll, through the host like any other. What stays Ratio's word
+carries no authority: the path's own element, the ledger handle and the settings. `count_tokens` is asynchronous (an exact
 tokenizer may be); admission awaits it, a failure is the model call's error, and a replay takes
 the count recorded with the admission instead. Host futures and `timer` may be polled from any
 executor: a host on tokio spawns its own work and hands back a `Send` future (`host::Sleep` is a

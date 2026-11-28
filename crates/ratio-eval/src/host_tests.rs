@@ -90,6 +90,12 @@ pub trait Fixture {
     /// A harness the host has loaded, as the origin its frames carry (its package, the
     /// package's IR hash and its key): the suite opens frames of it, and forges others.
     fn loaded_harness(&self, host: &Arc<dyn Host>) -> FrameOrigin;
+    /// The site of a `with` block the host has loaded (its package's IR hash and node; the
+    /// package is the loaded harness's).
+    fn loaded_block(&self, host: &Arc<dyn Host>) -> ([u8; 32], u32);
+    /// The entry the host has started for its session at `turn` (a harness entry, as the
+    /// [`FrameOrigin::Entry`] its frame carries).
+    fn started_entry(&self, host: &Arc<dyn Host>) -> FrameOrigin;
 }
 
 /// The engine operations that are secrecy sinks (briefs, steering and questions to other
@@ -204,7 +210,7 @@ pub fn narrow_scope() -> Scope {
 }
 
 fn ctx(path: &str, parent: Option<&str>, kind: FrameKind, harness: &str, scope: Scope) -> FrameCtx {
-    ctx_from(path, parent, kind, harness, scope, FrameOrigin::Entry)
+    ctx_from(path, parent, kind, harness, scope, FrameOrigin::Session)
 }
 
 fn ctx_from(
@@ -354,29 +360,38 @@ pub fn frames(f: &dyn Fixture) {
             "a harness frame of {what} must be refused"
         );
     }
-    // A block at a site of a loaded package opens.
-    let block = |path: &str, hash: [u8; 32]| {
+    // A block at a loaded `with` site opens.
+    let site = f.loaded_block(&host);
+    let block = |path: &str, site: ([u8; 32], u32)| {
         ctx_from(
             path,
             Some("turn"),
             FrameKind::Block,
             "with",
             scope.clone(),
-            FrameOrigin::Block { site: (hash, 7) },
+            FrameOrigin::Block { site },
         )
     };
     assert!(
-        host.open_frame(&parent, &block("turn/with@s6#0", entry_hash))
+        host.open_frame(&parent, &block("turn/with@s6#0", site))
             .is_ok(),
-        "a block of a loaded package must open"
+        "a block at a loaded `with` site must open"
     );
     // A harness call passed off consistently as a block (kind `Block`, harness `with`, the
-    // parent's depth): within its parent in every dimension, it fails on its origin, a site of
-    // a package the host never loaded.
-    assert!(
-        refused_by_attenuation(&host.open_frame(&parent, &block("turn/with@s2#0", other_hash))),
-        "a harness frame forged consistently as a block must be refused by its origin"
-    );
+    // parent's depth): within its parent in every dimension, it fails on its origin, whether
+    // it claims a node of a loaded package that is no `with` block or a package never loaded.
+    for (what, forged) in [
+        (
+            "a loaded package's node that is no `with`",
+            (site.0, site.1 + 1000),
+        ),
+        ("a package never loaded", (other_hash, site.1)),
+    ] {
+        assert!(
+            refused_by_attenuation(&host.open_frame(&parent, &block("turn/with@s2#0", forged))),
+            "a harness frame forged as a block at {what} must be refused by its origin"
+        );
+    }
     // An origin that does not fit the kind.
     let mismatched = ctx_from(
         "turn/h@s3#0",
@@ -410,6 +425,81 @@ pub fn frames(f: &dyn Fixture) {
     assert!(
         host.open_frame(&unknown, &grandchild).is_err(),
         "a child of a frame the host has no record of must be refused"
+    );
+    entries(f);
+}
+
+/// Entries: a frame of kind `Entry` opens only as the entry the host started, once, at its
+/// session's path; a forged one is refused and leaves the host's own record of the session as
+/// it was; closing the real one does not close the session's record.
+fn entries(f: &dyn Fixture) {
+    let scope = narrow_scope();
+    let host = f.host(&scope);
+    let parent = root(&scope);
+    let started = f.started_entry(&host);
+    let known = f.loaded_harness(&host);
+    let FrameOrigin::Entry {
+        package,
+        entry_hash,
+        key,
+    } = started.clone()
+    else {
+        panic!("the fixture's started entry must be an entry origin");
+    };
+    let name = key.rsplit("::").next().unwrap_or("").to_owned();
+    let entry = |origin: FrameOrigin, name: &str, scope: Scope| {
+        ctx_from("turn", None, FrameKind::Entry, name, scope, origin)
+    };
+    // The session's record is narrow: a wider loaded harness below it is refused.
+    let wide_child = || {
+        let mut s = child_of(&scope);
+        s.tools = ToolSet::all();
+        ctx_from(
+            "turn/h@s1#0",
+            Some("turn"),
+            FrameKind::Harness,
+            "h",
+            s,
+            known.clone(),
+        )
+    };
+    let record_holds =
+        |host: &Arc<dyn Host>| refused_by_attenuation(&host.open_frame(&parent, &wide_child()));
+    // A harness forged as an entry (another key, or the session's own origin), even with the
+    // widest scope, is refused, and the session's record survives.
+    for forged in [
+        FrameOrigin::Entry {
+            package: Arc::clone(&package),
+            entry_hash,
+            key: Arc::from("main.ratio::not_started"),
+        },
+        FrameOrigin::Session,
+    ] {
+        assert!(
+            refused_by_attenuation(
+                &host.open_frame(&parent, &entry(forged, "not_started", Scope::session()))
+            ),
+            "an entry the host did not start must be refused"
+        );
+        assert!(
+            record_holds(&host),
+            "a refused entry must leave the session's record"
+        );
+    }
+    // The started entry opens, once; closing it leaves the session's record.
+    let real = entry(started.clone(), &name, scope.clone());
+    assert!(
+        host.open_frame(&parent, &real).is_ok(),
+        "the started entry must open"
+    );
+    assert!(
+        refused_by_attenuation(&host.open_frame(&parent, &real)),
+        "a second entry frame must be refused"
+    );
+    host.close_frame(&real, crate::host::FrameOutcome::Returned);
+    assert!(
+        record_holds(&host),
+        "closing the entry must leave the session's record"
     );
 }
 
@@ -910,6 +1000,22 @@ impl Fixture for ScriptedFixture {
         };
         self.scripted(host)
             .load_packages([(Arc::from("app"), [0x11; 32])], [origin.clone()]);
+        origin
+    }
+
+    fn loaded_block(&self, host: &Arc<dyn Host>) -> ([u8; 32], u32) {
+        let site = ([0x11; 32], 7);
+        self.scripted(host).load_blocks([site]);
+        site
+    }
+
+    fn started_entry(&self, host: &Arc<dyn Host>) -> FrameOrigin {
+        let origin = FrameOrigin::Entry {
+            package: Arc::from("app"),
+            entry_hash: [0x11; 32],
+            key: Arc::from("main.ratio::turn_entry"),
+        };
+        self.scripted(host).start_entry(origin.clone());
         origin
     }
 }

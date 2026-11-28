@@ -108,13 +108,16 @@ tape (chapter 01).
 `FrameCtx` carries the frame path (the key by which a host finds its own record of the frame),
 its parent's path, its kind and harness name, the attenuated scope (tools, permission mode,
 extra rules, paths, location, budgets, `sees`, depth, width, attended), the ledger handle and the
-settings, and its **origin**, filled by Ratio from the IR and consistent with its kind: an entry,
-a `with` block at a site (its package's IR hash and node), or a harness (its package, that
-package's IR hash and the harness's key). A host verifies the origin against what it loaded:
-it refuses a harness frame of a harness it did not load and a block at a site of a package it
-did not load, and requires an entry's frame to carry its parent's path. The kind is therefore
-not Ratio's word alone: a harness call passed off as a `with` block (kind `Block`, harness
-`with`, its parent's depth, within its parent in every dimension) fails on its origin. The
+settings, and its **origin**, filled by Ratio from the IR and consistent with its kind: a harness
+entry (its package, that package's IR hash and its key), a `with` block at a site (its package's
+IR hash and node), or a harness (the same identity as an entry). A host verifies every kind
+against its own knowledge: it accepts a harness frame only of a harness it loaded, a block only
+at a `with` site it loaded (so a harness call passed off as a block fails whatever node it
+claims), and an entry's frame only for the entry it started itself, once, at its session's
+path, without ever replacing or closing its own record of the session. No frame kind is
+asserted only; what stays Ratio's word (the path's own element, the ledger handle, the
+settings) carries no authority, since the host keys its records, keeps its budgets and applies
+its policy itself. The
 evaluation and every host future may be polled from an executor other than the host's own, so
 a host on an async runtime spawns its own work and returns a `Send` future. The tape is a wrapper (`TapeHost`) that records or
 replays every input-bearing call by effect key and numbers the turn's scheduling events

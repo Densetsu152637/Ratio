@@ -56,8 +56,16 @@ pub struct FrameCtx {
 /// frame whose origin and kind disagree).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FrameOrigin {
-    /// An entry's own frame, or the session's.
-    Entry,
+    /// The session's own frame (the host's, never opened through `open_frame`).
+    Session,
+    /// An entry that is a harness, opening its own frame in the session the host started for
+    /// it: `key` (`<module path>::<name>`) of `package`, whose IR hash is `entry_hash`. A host
+    /// accepts it only as the entry it started itself, once.
+    Entry {
+        package: Arc<str>,
+        entry_hash: [u8; 32],
+        key: Arc<str>,
+    },
     /// A `with { … } { … }` block at this site: the IR hash of its package and the node index.
     /// A host refuses a block whose package it never loaded.
     Block { site: ([u8; 32], u32) },
@@ -76,8 +84,10 @@ impl FrameOrigin {
     pub fn fits(&self, kind: FrameKind) -> bool {
         matches!(
             (self, kind),
-            (FrameOrigin::Entry, FrameKind::Entry)
-                | (FrameOrigin::Block { .. }, FrameKind::Block)
+            (
+                FrameOrigin::Session | FrameOrigin::Entry { .. },
+                FrameKind::Entry
+            ) | (FrameOrigin::Block { .. }, FrameKind::Block)
                 | (FrameOrigin::Harness { .. }, FrameKind::Harness)
         )
     }
@@ -158,7 +168,7 @@ impl FrameStack {
             ledgers: ledgers.clone(),
             node,
             settings: Arc::new(Settings::default()),
-            origin: FrameOrigin::Entry,
+            origin: FrameOrigin::Session,
         };
         let mut s = FrameStack {
             frames: vec![Frame {

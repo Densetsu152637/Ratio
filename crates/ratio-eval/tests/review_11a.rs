@@ -384,7 +384,7 @@ fn frame(path: &str, parent: Option<&str>, kind: FrameKind, harness: &str) -> Fr
         node,
         settings: Arc::new(Settings::default()),
         origin: match kind {
-            FrameKind::Entry => FrameOrigin::Entry,
+            FrameKind::Entry => FrameOrigin::Session,
             FrameKind::Block => FrameOrigin::Block {
                 site: ([0x22; 32], 3),
             },
@@ -413,6 +413,11 @@ fn f6_frame_kinds_come_from_the_hosts_own_knowledge() {
     let block = frame("turn/with@s8#0", Some("turn"), FrameKind::Block, "with");
     assert!(h.open_frame(&root, &block).is_err());
     h.load_packages([(Arc::from("app"), [0x22; 32])], []);
+    assert!(
+        h.open_frame(&root, &block).is_err(),
+        "a loaded package, but no loaded `with` site"
+    );
+    h.load_blocks([([0x22; 32], 3)]);
     assert!(h.open_frame(&root, &block).is_ok());
     // A harness the host never loaded is refused, a loaded one opens.
     let mut harness = frame("turn/h@s1#0", Some("turn"), FrameKind::Harness, "h");
@@ -441,7 +446,8 @@ fn frame_origins_come_from_the_ir_and_are_checked_against_what_was_loaded() {
     let s = h.session();
     let f = run(&p, "main", Vec::new(), dynh(&h), &s, None, None);
     assert_eq!(shown(&p, &f), "raise Denied attenuation");
-    let (packages, harnesses) = p.loaded();
+    let loaded = p.loaded();
+    let (packages, harnesses) = (loaded.packages, loaded.harnesses);
     assert_eq!(packages.len(), 1);
     let FrameOrigin::Harness {
         package,
@@ -452,7 +458,7 @@ fn frame_origins_come_from_the_ir_and_are_checked_against_what_was_loaded() {
         panic!("a harness origin");
     };
     assert_eq!(
-        (&**package, entry_hash, &**key),
+        (&package[..], entry_hash, &key[..]),
         (&*packages[0].0, &packages[0].1, "main.ratio::helper")
     );
     let h = scripted();
@@ -748,4 +754,69 @@ fn r4_sub_call_admissions_share_their_effects_answer() {
     );
     let t = TapeHost::replay(dynh(&scripted()), &text, ReplayOptions::default()).unwrap();
     assert_eq!(t.divergence(), None);
+}
+
+const ENTRY: &str = r"
+harness helper(n: Int) -> Int {
+  with { budget: { tool_calls: 3 } } { n + 1 }
+}
+fn main() -> Int { helper(1) }
+";
+
+/// S1: `Prepared::loaded` lists every `with` site; a host accepts a block only there.
+#[test]
+fn s1_block_sites_come_from_the_loaded_program() {
+    let p = support::prepared(ENTRY);
+    let loaded = p.loaded();
+    assert_eq!(loaded.blocks.len(), 1);
+    assert_eq!(loaded.blocks[0].0, loaded.packages[0].1);
+    let h = scripted();
+    h.load(&p);
+    let s = h.session();
+    let f = run(&p, "main", Vec::new(), dynh(&h), &s, None, None);
+    assert_eq!(shown(&p, &f), "2");
+    // Only the packages and harnesses, not the block sites: the block is refused.
+    let h = scripted();
+    h.load_packages(loaded.packages.clone(), loaded.harnesses.clone());
+    let s = h.session();
+    let f = run(&p, "main", Vec::new(), dynh(&h), &s, None, None);
+    assert_eq!(shown(&p, &f), "raise Denied attenuation");
+}
+
+/// S2: a harness entry opens its frame only as the entry the host started, and leaves the
+/// host's record of its session in place.
+#[test]
+fn s2_an_entry_opens_only_where_the_host_started_it() {
+    let p = support::prepared(ENTRY);
+    let FrameOrigin::Harness {
+        package,
+        entry_hash,
+        key,
+    } = p.loaded().harnesses[0].clone()
+    else {
+        panic!("a harness");
+    };
+    let h = scripted();
+    h.load(&p);
+    let s = h.session();
+    let f = run(&p, "helper", vec![Value::int(1)], dynh(&h), &s, None, None);
+    assert_eq!(
+        shown(&p, &f),
+        "raise Denied attenuation",
+        "an entry the host did not start"
+    );
+    let h = scripted();
+    h.load(&p).start_entry(FrameOrigin::Entry {
+        package,
+        entry_hash,
+        key,
+    });
+    let s = h.session();
+    let f = run(&p, "helper", vec![Value::int(1)], dynh(&h), &s, None, None);
+    assert_eq!(shown(&p, &f), "2");
+    assert_eq!(
+        h.session().scope,
+        Scope::session(),
+        "the session's record survives"
+    );
 }

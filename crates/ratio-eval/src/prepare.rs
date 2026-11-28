@@ -314,6 +314,17 @@ pub struct Prepared {
 /// A package a program holds: its name and IR hash.
 pub type LoadedPackage = (Arc<str>, [u8; 32]);
 
+/// What a host loads with a program ([`Prepared::loaded`]): what every frame's origin is
+/// checked against.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoadedProgram {
+    pub packages: Vec<LoadedPackage>,
+    /// Every harness, as its frames' origin.
+    pub harnesses: Vec<crate::frame::FrameOrigin>,
+    /// Every `with` block's site: its package's IR hash and its node.
+    pub blocks: Vec<([u8; 32], u32)>,
+}
+
 impl Prepared {
     /// The origin of a harness frame entering function `func`: its package, the package's IR
     /// hash and its key (`<module path>::<name>`).
@@ -332,11 +343,13 @@ impl Prepared {
         }
     }
 
-    /// What a host loads when it loads this program: every package's name and IR hash, and
-    /// every harness it may enter (as the [`crate::frame::FrameOrigin::Harness`] its frames
-    /// will carry).
+    /// What a host loads when it loads this program: every package's name and IR hash, every
+    /// harness it may enter (as the [`crate::frame::FrameOrigin::Harness`] its frames will
+    /// carry; as an entry, the same identity in [`crate::frame::FrameOrigin::Entry`]), and the
+    /// site of every `with` block (`(package IR hash, node)`), the only sites a block frame
+    /// may claim.
     #[must_use]
-    pub fn loaded(&self) -> (Vec<LoadedPackage>, Vec<crate::frame::FrameOrigin>) {
+    pub fn loaded(&self) -> LoadedProgram {
         let mut packages: Vec<LoadedPackage> = self
             .modules
             .iter()
@@ -350,7 +363,24 @@ impl Prepared {
             .filter_map(|i| u32::try_from(i).ok())
             .map(|i| self.harness_origin(i))
             .collect();
-        (packages, harnesses)
+        let blocks = self
+            .nodes
+            .iter()
+            .filter(|n| matches!(n.kind, PKind::With(..)))
+            .map(|n| {
+                let hash = self
+                    .hashes
+                    .get(n.loc.module as usize)
+                    .copied()
+                    .unwrap_or([0; 32]);
+                (hash, n.site)
+            })
+            .collect();
+        LoadedProgram {
+            packages,
+            harnesses,
+            blocks,
+        }
     }
 
     /// Every item that can be looked up with [`Prepared::find`]: `(module path, name)`, in

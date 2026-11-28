@@ -661,6 +661,8 @@ pub struct Machine {
     next_scope: u32,
     /// In replay: the step count this branch stops at (its recorded total).
     step_cap: Option<u64>,
+    /// The entry and its arguments, entered on the first `run`.
+    start: Option<(u32, Vec<Option<Value>>)>,
     #[cfg(debug_assertions)]
     work_log: Vec<BuiltinWork>,
 }
@@ -760,12 +762,15 @@ impl Machine {
             cancel_seen: false,
             next_scope: 1,
             step_cap: None,
+            start: None,
             #[cfg(debug_assertions)]
             work_log: Vec::new(),
         };
         let mut given: Vec<Option<Value>> = args.into_iter().map(Some).collect();
         given.resize(m.p.funcs[func as usize].params.len(), None);
-        m.enter_as(func, given, &[], Loc::default(), FrameKind::Entry);
+        // The entry is entered on the first `run`, once the host frames open through is set:
+        // an entry harness's frame is opened through the host like any other.
+        m.start = Some((func, given));
         Ok(m)
     }
 
@@ -886,6 +891,9 @@ impl Machine {
 
     /// Runs until the next checkpoint, effect, construct or the end.
     pub fn run(&mut self) -> Suspend {
+        if let Some((func, given)) = self.start.take() {
+            self.enter_as(func, given, &[], Loc::default(), FrameKind::Entry);
+        }
         // Concurrent branches debit the same ledgers between this machine's slices.
         self.frames.refresh(self.steps);
         loop {
@@ -3604,10 +3612,20 @@ impl Machine {
             return;
         };
         let merged = (Request::merge(req, over), over_settings.over(&settings));
-        let origin = if o.kind == FrameKind::Entry {
-            crate::frame::FrameOrigin::Entry
-        } else {
-            p.harness_origin(o.func)
+        let origin = match (o.kind, p.harness_origin(o.func)) {
+            (
+                FrameKind::Entry,
+                crate::frame::FrameOrigin::Harness {
+                    package,
+                    entry_hash,
+                    key,
+                },
+            ) => crate::frame::FrameOrigin::Entry {
+                package,
+                entry_hash,
+                key,
+            },
+            (_, origin) => origin,
         };
         if !self.open_frame(o.kind, merged, &f.name, o.site, o.loc, origin) {
             return;
@@ -3841,6 +3859,7 @@ impl Machine {
             cancel_seen: false,
             next_scope: 1,
             step_cap: None,
+            start: None,
             #[cfg(debug_assertions)]
             work_log: Vec::new(),
         };

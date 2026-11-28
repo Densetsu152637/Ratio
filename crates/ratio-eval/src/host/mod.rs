@@ -15,9 +15,10 @@
 //! library alone.
 //!
 //! **Frames and their origin.** Every frame carries its [`FrameOrigin`](crate::frame::FrameOrigin),
-//! filled from the program's IR: an entry; a `with` block at a site (its package's IR hash and
-//! node); or a harness, by package, the package's IR hash and the harness's key. A host checks
-//! it against what it loaded, so the kind is no longer Ratio's word alone.
+//! filled from the program's IR: a harness entry (the entry the host started); a `with` block
+//! at a site (its package's IR hash and node); or a harness, by package, the package's IR hash
+//! and the harness's key. A host checks it against its own knowledge (what it loaded and what
+//! it started), so every frame kind is verified, none asserted only.
 //!
 //! **Async without a runtime.** The asynchronous methods take `self: Arc<Self>` and return a
 //! [`HostFuture`], a boxed `Send + 'static` future. The trait is therefore object-safe (an
@@ -624,14 +625,23 @@ pub trait Host: Send + Sync + 'static {
     /// it in every dimension (`frame::check_within`), and records the child.
     ///
     /// **The kind is checked through `child.origin`**, filled by Ratio from the program's IR
-    /// and consistent with `child.kind`: a host verifies it against what it loaded. A
-    /// [`FrameOrigin::Harness`](crate::frame::FrameOrigin::Harness) must name a harness the
-    /// host loaded (its package, the package's IR hash and the harness's key); a
-    /// [`FrameOrigin::Block`](crate::frame::FrameOrigin::Block) a site in a package the host
-    /// loaded; an entry's frame carries its parent's path. So a harness call passed off as a
-    /// `with` block (kind `Block`, harness `with`, the parent's depth, within its parent in
-    /// every dimension) fails on its origin unless its site is one the host loaded. The
-    /// contract suite checks each case, the consistent forgery included.
+    /// and consistent with `child.kind`; a host verifies it against its own knowledge:
+    ///
+    /// - [`FrameOrigin::Harness`](crate::frame::FrameOrigin::Harness): a harness the host loaded
+    ///   (its package, the package's IR hash and the harness's key), named as its key says;
+    /// - [`FrameOrigin::Block`](crate::frame::FrameOrigin::Block): a `with` site the host loaded
+    ///   (`Prepared::loaded().blocks`), so a harness call passed off as a block fails whatever
+    ///   node of a loaded package it claims;
+    /// - [`FrameOrigin::Entry`](crate::frame::FrameOrigin::Entry): only the entry the host itself
+    ///   started for this session, once, at the session's path; its record goes on top of the
+    ///   session's and never replaces it, and closing it never closes the session's;
+    /// - [`FrameOrigin::Session`](crate::frame::FrameOrigin::Session) is never opened.
+    ///
+    /// What remains Ratio's word carries no authority: the frame path's own element (the
+    /// site and occurrence numbers Ratio assigns; the host uses the path as a record key, and
+    /// checks its parent), the ledger handle and node (the host keeps its own budgets) and the
+    /// settings (the host applies its own policy to the model and the rest). The contract suite
+    /// checks every case, the consistent forgeries included.
     ///
     /// # Errors
     ///

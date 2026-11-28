@@ -142,6 +142,16 @@ struct Barrier {
     wakers: Vec<Waker>,
 }
 
+/// A frame the host has a record of.
+#[derive(Clone, Debug)]
+struct Record {
+    scope: Scope,
+    #[allow(dead_code, reason = "kept with the record for inspection")]
+    kind: FrameKind,
+    /// Opened by `open_frame` (the session's own record is not, and is never closed).
+    created: bool,
+}
+
 /// The host's state.
 #[derive(Default)]
 struct State {
@@ -150,7 +160,7 @@ struct State {
     cards: HashMap<String, ModelCard>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
     approvals: VecDeque<bool>,
-    frames: HashMap<String, (Scope, FrameKind)>,
+    frames: HashMap<String, Vec<Record>>,
     secret_paths: Vec<String>,
     seen: Vec<Seen>,
     ended: Vec<(String, CancelOutcome)>,
@@ -161,9 +171,12 @@ struct State {
     barriers: HashMap<String, Barrier>,
     gates: Vec<(String, Arc<ApprovalGate>)>,
     session_allowed: HashSet<String>,
-    /// The packages loaded (name and IR hash) and the harnesses they hold.
+    /// The packages loaded (name and IR hash), the harnesses and `with` sites they hold, and
+    /// the entries this host started (each opens at most one entry frame).
     packages: HashSet<(Arc<str>, [u8; 32])>,
     harnesses: HashSet<FrameOrigin>,
+    blocks: HashSet<([u8; 32], u32)>,
+    entries: HashSet<FrameOrigin>,
     ops_seen: Vec<SeenOp>,
     asked: Vec<ApprovalRequest>,
     conversation_labels: HashMap<u64, Labels>,
@@ -196,7 +209,14 @@ impl ScriptedHost {
     #[must_use]
     pub fn new(root: &str, scope: Scope) -> ScriptedHost {
         let mut st = State::default();
-        st.frames.insert(root.to_owned(), (scope, FrameKind::Entry));
+        st.frames.insert(
+            root.to_owned(),
+            vec![Record {
+                scope,
+                kind: FrameKind::Entry,
+                created: false,
+            }],
+        );
         ScriptedHost {
             st: Mutex::new(st),
             root: Arc::from(root),
@@ -217,7 +237,8 @@ impl ScriptedHost {
         let scope = lock(&self.st)
             .frames
             .get(&*self.root)
-            .map_or_else(Scope::session, |(s, _)| s.clone());
+            .and_then(|r| r.first())
+            .map_or_else(Scope::session, |r| r.scope.clone());
         crate::frame::Session {
             scope,
             root: Arc::clone(&self.root),
@@ -279,8 +300,22 @@ impl ScriptedHost {
     /// Loads a program, as a host loads the packages it runs: their names and IR hashes, and
     /// the harnesses in them. Frames are checked against what was loaded.
     pub fn load(&self, program: &crate::Prepared) -> &Self {
-        let (packages, harnesses) = program.loaded();
-        self.load_packages(packages, harnesses)
+        let l = program.loaded();
+        lock(&self.st).blocks.extend(l.blocks);
+        self.load_packages(l.packages, l.harnesses)
+    }
+
+    /// Loads `with` block sites (a package's IR hash and the block's node).
+    pub fn load_blocks(&self, sites: impl IntoIterator<Item = ([u8; 32], u32)>) -> &Self {
+        lock(&self.st).blocks.extend(sites);
+        self
+    }
+
+    /// The host starts the session's entry: a harness entry (as its
+    /// [`FrameOrigin::Entry`]) may then open its frame, once.
+    pub fn start_entry(&self, entry: FrameOrigin) -> &Self {
+        lock(&self.st).entries.insert(entry);
+        self
     }
 
     /// Loads packages (name and IR hash) and the harnesses they hold.
@@ -449,7 +484,11 @@ impl ScriptedHost {
     /// The frame's scope must allow the tool (the engine's `CallScope` check).
     fn refuse_scope(&self, frame: &FrameCtx, tool: &str) -> Option<HostError> {
         let st = lock(&self.st);
-        let scope = st.frames.get(&*frame.path).map(|(s, _)| s);
+        let scope = st
+            .frames
+            .get(&*frame.path)
+            .and_then(|r| r.last())
+            .map(|r| &r.scope);
         match scope {
             Some(s) if s.tools.allows(tool) => None,
             Some(_) => Some(HostError::Denied {
@@ -968,7 +1007,12 @@ impl Host for ScriptedHost {
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
         let mut st = lock(&self.st);
         // The parent from the host's own record, never from the context passed in.
-        let Some((record, _)) = st.frames.get(&*parent.path).cloned() else {
+        let Some(record) = st
+            .frames
+            .get(&*parent.path)
+            .and_then(|r| r.last())
+            .map(|r| r.scope.clone())
+        else {
             return Err(HostError::Denied {
                 by: DeniedBy::Attenuation,
                 message: format!("no record of the frame `{}`", parent.path),
@@ -983,17 +1027,28 @@ impl Host for ScriptedHost {
             FrameKind::Entry => child.path == parent.path,
             FrameKind::Harness | FrameKind::Block => child.parent.as_deref() == Some(&*parent.path),
         };
+        let name_of = |key: &str| key.rsplit("::").next().unwrap_or("").to_owned();
         let origin_ok = child.origin.fits(child.kind)
             && match &child.origin {
-                FrameOrigin::Entry => true,
-                FrameOrigin::Block { site } => st.packages.iter().any(|(_, h)| *h == site.0),
+                // The session's frame is the host's; it is never opened.
+                FrameOrigin::Session => false,
+                // Only an entry this host started, once, at its session's path.
+                FrameOrigin::Entry { key, .. } => {
+                    st.entries.contains(&child.origin)
+                        && *child.harness == name_of(key)
+                        && st.frames.get(&*child.path).is_some_and(|r| r.len() == 1)
+                }
+                // Only a `with` site the host loaded.
+                FrameOrigin::Block { site } => st.blocks.contains(site),
+                // Only a harness the host loaded, named as its key says.
                 FrameOrigin::Harness {
                     package,
                     entry_hash,
-                    ..
+                    key,
                 } => {
                     st.packages.contains(&(Arc::clone(package), *entry_hash))
                         && st.harnesses.contains(&child.origin)
+                        && *child.harness == name_of(key)
                 }
             };
         if (child.kind == FrameKind::Block) != block || !parent_ok || !origin_ok {
@@ -1012,15 +1067,33 @@ impl Host for ScriptedHost {
                 ),
             });
         }
+        // An entry's frame has its session's path: its record goes on top of the session's,
+        // which it never replaces.
         st.frames
-            .insert(child.path.to_string(), ((*child.scope).clone(), child.kind));
+            .entry(child.path.to_string())
+            .or_default()
+            .push(Record {
+                scope: (*child.scope).clone(),
+                kind: child.kind,
+                created: true,
+            });
         st.opened.push(child.path.to_string());
         Ok(())
     }
 
     fn close_frame(&self, frame: &FrameCtx, outcome: FrameOutcome) {
         let mut st = lock(&self.st);
-        st.frames.remove(&*frame.path);
+        // Only a record this host created by `open_frame` is closed; the session's stays.
+        let empty = match st.frames.get_mut(&*frame.path) {
+            Some(r) if r.last().is_some_and(|x| x.created) => {
+                r.pop();
+                r.is_empty()
+            }
+            _ => false,
+        };
+        if empty {
+            st.frames.remove(&*frame.path);
+        }
         st.closed.push((frame.path.to_string(), outcome));
     }
 
