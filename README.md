@@ -101,13 +101,13 @@ modules (`math` to `codec`) are reported `C0034` until that stage lands.
 
 ## Using Ratio from a host
 
-Depend on a release tag. None exists yet: the first, `v0.1.0`, is tagged after the workspace
-lands on `main`. The crates are not on crates.io (`publish = false`); publishing, and reserving
+Depend on a release tag (the [releases](https://github.com/Densetsu152637/Ratio/releases) list
+them; `v0.2.0` is the first with the `Host` trait). The crates are not on crates.io (`publish = false`); publishing, and reserving
 the names, is deferred until the user's account is set up for it.
 
 ```toml
 [dependencies]
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.1.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.2.0" }
 ```
 
 ```rust
