@@ -54,6 +54,10 @@ use crate::machine::{CancelToken, EffectRequest, Machine, Outcome, Suspend};
 use crate::tape::{Decision, Event, Tape};
 use crate::value::Value;
 
+mod control;
+
+use control::{Caches, FoldRun, Resumption};
+
 /// How an evaluation ended, with what it spent.
 #[derive(Clone, Debug)]
 pub struct Finished {
@@ -62,6 +66,8 @@ pub struct Finished {
     pub steps: u64,
     /// The most heap bytes live at once.
     pub heap_peak: u64,
+    /// Notices the turn leaves for the session (package state reset after a type change).
+    pub notices: Vec<String>,
 }
 
 type TaskId = usize;
@@ -113,8 +119,15 @@ struct Pending {
 enum State {
     /// Holds a slot; runnable.
     Ready,
-    /// Waiting for a slot: a branch not started yet, or a parked task whose construct is done.
-    NeedSlot(Option<Joined>),
+    /// Waiting for a slot: a branch not started yet, or a parked task with what it resumes
+    /// with (its construct's branches, its cache lookup's answer, its fold's result).
+    NeedSlot(Option<Resumption>),
+    /// Parked on a cache lookup (no slot) until the key's producer ends.
+    CacheWait,
+    /// In `time.sleep` or a `retry`'s backoff (holding its slot).
+    Sleep(HostFuture<()>),
+    /// A `par_fold`'s step machine between calls of `step` (no slot).
+    Idle,
     Effect(Box<InFlight>),
     Waiting(Box<Pending>),
     Pool(crate::pool::Waiter),
@@ -141,6 +154,8 @@ struct ForkRun {
     /// No further branch starts.
     closed: bool,
     steps: u64,
+    /// A `par_fold`'s state.
+    fold: Option<FoldRun>,
 }
 
 struct Task {
@@ -168,6 +183,8 @@ struct Task {
     pending_steps: u64,
     /// In replay: the recorded point it is cancelled at.
     replay_cancel: Option<(u64, u64)>,
+    /// A `par_fold`'s step machine (not one of its construct's branches).
+    fold_step: bool,
 }
 
 impl Task {
@@ -188,6 +205,7 @@ impl Task {
             fork: None,
             pending_steps: 0,
             replay_cancel: None,
+            fold_step: false,
         }
     }
 }
@@ -216,6 +234,12 @@ struct Scheduler {
     /// The branches started this turn, and their paths' segments in all.
     branches_started: usize,
     branch_segments: usize,
+    /// The turn's caches (stage 11b).
+    caches: Caches,
+    /// The session's persistent store, if the host gave one.
+    store: Option<Arc<crate::control::SessionStore>>,
+    /// The turn's seed (for the `rand` generators).
+    seed: [u8; 32],
 }
 
 /// An evaluation, as a future.
@@ -245,6 +269,11 @@ impl Evaluation {
         machine.set_fence(Arc::clone(&fence));
         let cancel = machine.cancel_token().clone();
         let started = guard.now();
+        let seed = guard.seed();
+        machine.set_shared(Arc::new(crate::control::Shared {
+            seed,
+            ..crate::control::Shared::default()
+        }));
         let node = machine.frame().node;
         let label: Arc<str> = Arc::clone(&machine.frame().path);
         let mut root = Task::new(Some(machine), None, 0, node);
@@ -269,8 +298,34 @@ impl Evaluation {
                 abort_grace: ABORT_GRACE,
                 branches_started: 0,
                 branch_segments: 0,
+                caches: Caches::default(),
+                store: None,
+                seed,
             },
         }
+    }
+
+    /// The machines' shared state, rebuilt for what the evaluation was given (before it
+    /// starts).
+    fn reshare(&mut self) {
+        let replaying = self.s.replaying();
+        let shared = Arc::new(crate::control::Shared {
+            store: self.s.store.clone(),
+            seed: self.s.seed,
+            replaying,
+            ..crate::control::Shared::default()
+        });
+        self.machine().set_shared(shared);
+    }
+
+    /// Gives the turn the session's persistent store (stage 11b): `session`-scoped `cached`
+    /// and `once` entries are looked up in it, package state is read from it, and what the
+    /// turn changed is written to it when the turn ends (never in a replay).
+    #[must_use]
+    pub fn with_store(mut self, store: Arc<crate::control::SessionStore>) -> Evaluation {
+        self.s.store = Some(store);
+        self.reshare();
+        self
     }
 
     /// Records or replays the turn on `tape` (a [`crate::tape::TapeHost`], which must also be
@@ -280,6 +335,7 @@ impl Evaluation {
         let root = self.machine().frame().clone();
         tape.turn_start(self.s.host.seed(), &root);
         self.s.tape = Some(tape);
+        self.reshare();
         self
     }
 
@@ -512,6 +568,17 @@ impl Scheduler {
                         State::Ready
                     }
                 }
+                State::Sleep(mut t) => {
+                    if t.as_mut().poll(cx).is_ready() {
+                        progressed = true;
+                        self.tasks[id].state = State::Ready;
+                        if let Some(m) = &mut self.tasks[id].machine {
+                            m.sleep_done();
+                        }
+                        continue;
+                    }
+                    State::Sleep(t)
+                }
                 s => s,
             };
             self.tasks[id].state = state;
@@ -561,8 +628,8 @@ impl Scheduler {
             let running = self.tasks.iter().filter(|t| t.slot.is_some()).count();
             self.peak_running = self.peak_running.max(running);
             let state = std::mem::replace(&mut self.tasks[id].state, State::Ready);
-            if let State::NeedSlot(Some(joined)) = state {
-                self.resume_parked(id, joined);
+            if let State::NeedSlot(Some(r)) = state {
+                self.resume_parked(id, r);
             } else if self.tasks[id].machine.is_none() {
                 self.start_branch(id);
             }
@@ -656,6 +723,7 @@ impl Scheduler {
             let s = m.run();
             self.tasks[id].machine = Some(m);
             self.sync_scopes(id);
+            self.drain_notes(id);
             match s {
                 Suspend::Yield => {
                     if self.replay_due(id).is_some() {
@@ -673,6 +741,10 @@ impl Scheduler {
                 }
                 Suspend::Branches(info) => self.park(id, info),
                 Suspend::Fence(node) => self.tasks[id].state = State::Fenced(node),
+                Suspend::Control(req) => self.control(id, req.0, cx),
+                Suspend::Done(outcome) if self.tasks[id].fold_step => {
+                    self.fold_step_done(id, outcome);
+                }
                 Suspend::Done(outcome) => self.task_done(id, outcome),
             }
         }
@@ -1230,7 +1302,27 @@ impl Scheduler {
             winner: None,
             closed: false,
             steps: 0,
+            fold: None,
         });
+        if self.is_fold(id) {
+            let init = self.tasks[id]
+                .machine
+                .as_ref()
+                .and_then(Machine::fold_init)
+                .unwrap_or_default();
+            if let Some(f) = &mut self.tasks[id].fork {
+                f.fold = Some(FoldRun {
+                    acc: init,
+                    delivered: 0,
+                    stopped: false,
+                    busy: false,
+                    over: false,
+                    completed: std::collections::VecDeque::new(),
+                    order: None,
+                    step: None,
+                });
+            }
+        }
         self.queue_next(id);
     }
 
@@ -1288,6 +1380,7 @@ impl Scheduler {
     }
 
     fn task_done(&mut self, id: TaskId, outcome: Outcome) {
+        self.orphaned(id);
         self.release_slot(id);
         let steps = self.tasks[id].machine.as_ref().map_or(0, Machine::steps);
         if self.replaying() && self.tasks[id].replay_cancel.is_some() && !self.tasks[id].cancelled {
@@ -1328,7 +1421,9 @@ impl Scheduler {
             Outcome::Raised(e) => Err(e),
         };
         let mut cancel_rest = false;
+        let fold = matches!(f.info.kind, ForkKind::Fold { .. });
         match (&r, f.info.kind) {
+            (_, ForkKind::Fold { .. }) => {}
             // A program defect or a divergence ends every construct around it.
             (Err(e), _) if matches!(e.class, ErrClass::Fatal | ErrClass::Replay) => {
                 if f.failed.is_none() {
@@ -1354,12 +1449,22 @@ impl Scheduler {
             }
             _ => {}
         }
-        f.results[index as usize] = Some(r);
+        if fold {
+            cancel_rest = self.fold_outcome(p, index, &r, was_cancelled);
+        }
+        if let Some(f) = &mut self.tasks[p].fork {
+            f.results[index as usize] = Some(r);
+        }
         if cancel_rest {
-            f.closed = true;
+            if let Some(f) = &mut self.tasks[p].fork {
+                f.closed = true;
+            }
             self.cancel_children(p);
         } else {
             self.queue_next(p);
+            if fold {
+                self.fold_next(p);
+            }
         }
         self.maybe_join(p);
     }
@@ -1390,6 +1495,16 @@ impl Scheduler {
         for k in kids {
             self.cancel_task(k);
         }
+        // A fold's `step`, while it runs.
+        if let Some(s) = self.tasks[p]
+            .fork
+            .as_ref()
+            .and_then(|f| f.fold.as_ref())
+            .filter(|f| f.busy)
+            .and_then(|f| f.step)
+        {
+            self.cancel_task(s);
+        }
     }
 
     /// When every started branch of `p`'s construct has ended, answers it.
@@ -1404,6 +1519,20 @@ impl Scheduler {
             .flatten()
             .all(|&c| matches!(self.tasks[c].state, State::Done(_)));
         if !started_all || !all_done {
+            return;
+        }
+        if self.is_fold(p) {
+            if !self.fold_settled(p) {
+                return;
+            }
+            let (r, step_steps) = self.fold_result(p);
+            let Some(f) = self.tasks[p].fork.take() else {
+                return;
+            };
+            self.tasks[p].pending_steps = f.steps.saturating_add(step_steps);
+            self.tasks[p].state = State::NeedSlot(Some(Resumption::Fold(r)));
+            let order = self.tasks[p].order.clone();
+            self.queue.insert((0, order), p);
             return;
         }
         let Some(mut f) = self.tasks[p].fork.take() else {
@@ -1440,6 +1569,7 @@ impl Scheduler {
                     ),
                 }
             }
+            ForkKind::Fold { .. } => Joined::Failed(self.fault(p, "a fold joined as a construct")),
             ForkKind::Settled => Joined::Settled(
                 f.results
                     .into_iter()
@@ -1473,18 +1603,26 @@ impl Scheduler {
         };
         self.tasks[p].pending_steps = f.steps;
         // Re-queued ahead of every branch waiting to start.
-        self.tasks[p].state = State::NeedSlot(Some(joined));
+        self.tasks[p].state = State::NeedSlot(Some(Resumption::Joined(joined)));
         let order = self.tasks[p].order.clone();
         self.queue.insert((0, order), p);
     }
 
-    fn resume_parked(&mut self, id: TaskId, joined: Joined) {
+    fn resume_parked(&mut self, id: TaskId, r: Resumption) {
         let steps = std::mem::take(&mut self.tasks[id].pending_steps);
         let cancel = self.tasks[id].cancelled;
         let scope = self.tasks[id].scope_cancel.take();
         self.tasks[id].state = State::Ready;
         if let Some(m) = &mut self.tasks[id].machine {
-            m.join(joined, steps);
+            match r {
+                Resumption::Joined(joined) => m.join(joined, steps),
+                Resumption::Fold(f) => m.join_fold(f, steps),
+                Resumption::Cache(a) => {
+                    if !cancel && scope.is_none() {
+                        m.cache_answer(a);
+                    }
+                }
+            }
             if cancel {
                 m.cancel_branch(0);
             } else if let Some(s) = scope {
@@ -1543,7 +1681,21 @@ impl Scheduler {
             // A parked task whose construct is done: it is cancelled when it resumes.
             State::NeedSlot(j) => self.tasks[id].state = State::NeedSlot(j),
             State::Done(o) => self.tasks[id].state = State::Done(o),
-            State::Ready | State::Waiting(_) | State::Pool(_) | State::Fenced(_) => {
+            // A waiter's cancellation ends only its wait; it unwinds once it has a slot.
+            State::CacheWait => {
+                self.leave_wait(id);
+                self.tasks[id].state = State::NeedSlot(Some(Resumption::Cache(
+                    crate::control::CacheAnswer::Fail(self.cancelled_error(id)),
+                )));
+                let order = self.tasks[id].order.clone();
+                self.queue.insert((0, order), id);
+            }
+            State::Idle => self.tasks[id].state = State::Idle,
+            State::Ready
+            | State::Waiting(_)
+            | State::Pool(_)
+            | State::Fenced(_)
+            | State::Sleep(_) => {
                 if let Some(m) = &mut self.tasks[id].machine {
                     m.cancel_branch(0);
                 }
@@ -1749,7 +1901,21 @@ impl Scheduler {
                 self.tasks[id].scope_cancel = Some(scope.id);
             }
             State::Done(o) => self.tasks[id].state = State::Done(o),
-            State::Ready | State::Waiting(_) | State::Pool(_) | State::Fenced(_) => {
+            State::CacheWait => {
+                self.leave_wait(id);
+                self.tasks[id].scope_cancel = Some(scope.id);
+                self.tasks[id].state = State::NeedSlot(Some(Resumption::Cache(
+                    crate::control::CacheAnswer::Fail(self.cancelled_error(id)),
+                )));
+                let order = self.tasks[id].order.clone();
+                self.queue.insert((0, order), id);
+            }
+            State::Idle => self.tasks[id].state = State::Idle,
+            State::Ready
+            | State::Waiting(_)
+            | State::Pool(_)
+            | State::Fenced(_)
+            | State::Sleep(_) => {
                 if let Some(m) = &mut self.tasks[id].machine {
                     m.cancel_branch(scope.id);
                 }
@@ -1779,6 +1945,7 @@ impl Scheduler {
         {
             outcome = Outcome::Raised(self.diverged(0, &msg, Loc::default()));
         }
+        self.commit();
         self.finished = Some(self.finished_with(outcome));
         true
     }
@@ -1789,6 +1956,12 @@ impl Scheduler {
             outcome,
             steps: m.steps(),
             heap_peak: m.heap().ledger().map_or(0, crate::heap::HeapLedger::peak),
+            notices: m
+                .shared()
+                .notices
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
         }
     }
 }

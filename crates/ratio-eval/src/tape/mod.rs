@@ -30,8 +30,8 @@
 //! its recorded labels and those the replaying host's source rules give it
 //! ([`Host::source_labels`]): replay can add labels, never remove them.
 
-mod codec;
-mod json;
+pub(crate) mod codec;
+pub(crate) mod json;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -140,7 +140,34 @@ fn event_fields(ev: &Event) -> Vec<&str> {
         Event::Reparent { key, owner } => vec![key, owner],
         Event::RaceWon { construct, .. }
         | Event::ParFailed { construct, .. }
-        | Event::Skipped { construct, .. } => vec![construct],
+        | Event::Skipped { construct, .. }
+        | Event::FoldDeliver { construct, .. } => vec![construct],
+        Event::CacheMiss { at, branch, cache } => vec![at, branch, cache],
+        Event::CacheWait {
+            at,
+            branch,
+            cache,
+            producer,
+        }
+        | Event::CacheCycle {
+            at,
+            branch,
+            cache,
+            producer,
+        } => vec![at, branch, cache, producer],
+        Event::CacheHit {
+            at,
+            branch,
+            cache,
+            from,
+        } => vec![at, branch, cache, from],
+        Event::CacheDone { at, cache, outcome } => vec![at, cache, outcome],
+        Event::CachePromote { at, cache, from } => vec![at, cache, from],
+        Event::CacheLeave { at, cache } => vec![at, cache],
+        Event::Clock { key, .. } => vec![key],
+        Event::Reading {
+            key, frame, kind, ..
+        } => vec![key, frame, kind],
     }
 }
 
@@ -342,6 +369,69 @@ pub enum Event {
         construct: String,
         index: u32,
     },
+    /// A `par_fold` with `order: completion` delivered this branch's outcome to `step`.
+    FoldDeliver {
+        construct: String,
+        index: u32,
+    },
+    /// A cache lookup (`at`, by `branch`) missed and its branch became the key's producer.
+    CacheMiss {
+        at: String,
+        branch: String,
+        cache: String,
+    },
+    /// A lookup waits for the producer `producer` (its lookup's `at`).
+    CacheWait {
+        at: String,
+        branch: String,
+        cache: String,
+        producer: String,
+    },
+    /// A lookup hit: the value of the producer `from`, or `store` (a session entry, whose
+    /// value is the entry at `at`).
+    CacheHit {
+        at: String,
+        branch: String,
+        cache: String,
+        from: String,
+    },
+    /// A lookup whose wait would close a wait-for cycle computed instead, unregistered.
+    CacheCycle {
+        at: String,
+        branch: String,
+        cache: String,
+        producer: String,
+    },
+    /// The producer `at` ended: `ok`, `failed` or `cancelled`.
+    CacheDone {
+        at: String,
+        cache: String,
+        outcome: String,
+    },
+    /// After the producer `from` failed or was cancelled, the waiter `at` was promoted.
+    CachePromote {
+        at: String,
+        cache: String,
+        from: String,
+    },
+    /// The waiter `at` was cancelled: its wait ended.
+    CacheLeave {
+        at: String,
+        cache: String,
+    },
+    /// A wall-clock reading (`time.now`, `time.since`, `time.today`).
+    Clock {
+        key: String,
+        micros: i64,
+        offset: i32,
+    },
+    /// A budget reading (`budget_left()`: `kind` `left`; `spent()`: `spent`) in `frame`.
+    Reading {
+        key: String,
+        frame: String,
+        kind: String,
+        values: Caps,
+    },
 }
 
 impl Event {
@@ -414,6 +504,16 @@ impl Event {
             Event::ParFailed { .. } => "par_failed",
             Event::TimeoutFired { .. } => "timeout",
             Event::Skipped { .. } => "skipped",
+            Event::FoldDeliver { .. } => "fold",
+            Event::CacheMiss { .. } => "cache_miss",
+            Event::CacheWait { .. } => "cache_wait",
+            Event::CacheHit { .. } => "cache_hit",
+            Event::CacheCycle { .. } => "cache_cycle",
+            Event::CacheDone { .. } => "cache_done",
+            Event::CachePromote { .. } => "cache_promote",
+            Event::CacheLeave { .. } => "cache_leave",
+            Event::Clock { .. } => "clock",
+            Event::Reading { .. } => "reading",
         }
     }
 
@@ -513,9 +613,76 @@ impl Event {
                 put("effects", n(*effects));
                 put("steps", n(*steps));
             }
-            Event::Skipped { construct, index } => {
+            Event::Skipped { construct, index } | Event::FoldDeliver { construct, index } => {
                 put("construct", s(construct));
                 put("index", n(u64::from(*index)));
+            }
+            Event::CacheMiss { at, branch, cache } => {
+                put("at", s(at));
+                put("branch", s(branch));
+                put("cache", s(cache));
+            }
+            Event::CacheWait {
+                at,
+                branch,
+                cache,
+                producer,
+            }
+            | Event::CacheCycle {
+                at,
+                branch,
+                cache,
+                producer,
+            } => {
+                put("at", s(at));
+                put("branch", s(branch));
+                put("cache", s(cache));
+                put("producer", s(producer));
+            }
+            Event::CacheHit {
+                at,
+                branch,
+                cache,
+                from,
+            } => {
+                put("at", s(at));
+                put("branch", s(branch));
+                put("cache", s(cache));
+                put("from", s(from));
+            }
+            Event::CacheDone { at, cache, outcome } => {
+                put("at", s(at));
+                put("cache", s(cache));
+                put("outcome", s(outcome));
+            }
+            Event::CachePromote { at, cache, from } => {
+                put("at", s(at));
+                put("cache", s(cache));
+                put("from", s(from));
+            }
+            Event::CacheLeave { at, cache } => {
+                put("at", s(at));
+                put("cache", s(cache));
+            }
+            Event::Clock {
+                key,
+                micros,
+                offset,
+            } => {
+                put("key", s(key));
+                put("micros", J::Int(*micros));
+                put("offset", J::Int(i64::from(*offset)));
+            }
+            Event::Reading {
+                key,
+                frame,
+                kind,
+                values,
+            } => {
+                put("key", s(key));
+                put("frame", s(frame));
+                put("kind", s(kind));
+                put("values", caps_j(values));
             }
         }
         J::Obj(m)
@@ -594,6 +761,65 @@ impl Event {
             "skipped" => Event::Skipped {
                 construct: s("construct")?,
                 index: u32_("index")?,
+            },
+            "fold" => Event::FoldDeliver {
+                construct: s("construct")?,
+                index: u32_("index")?,
+            },
+            "cache_miss" => Event::CacheMiss {
+                at: s("at")?,
+                branch: s("branch")?,
+                cache: s("cache")?,
+            },
+            "cache_wait" => Event::CacheWait {
+                at: s("at")?,
+                branch: s("branch")?,
+                cache: s("cache")?,
+                producer: s("producer")?,
+            },
+            "cache_cycle" => Event::CacheCycle {
+                at: s("at")?,
+                branch: s("branch")?,
+                cache: s("cache")?,
+                producer: s("producer")?,
+            },
+            "cache_hit" => Event::CacheHit {
+                at: s("at")?,
+                branch: s("branch")?,
+                cache: s("cache")?,
+                from: s("from")?,
+            },
+            "cache_done" => Event::CacheDone {
+                at: s("at")?,
+                cache: s("cache")?,
+                outcome: s("outcome")?,
+            },
+            "cache_promote" => Event::CachePromote {
+                at: s("at")?,
+                cache: s("cache")?,
+                from: s("from")?,
+            },
+            "cache_leave" => Event::CacheLeave {
+                at: s("at")?,
+                cache: s("cache")?,
+            },
+            "clock" => Event::Clock {
+                key: s("key")?,
+                micros: j.int("micros").ok_or_else(bad)?,
+                offset: j
+                    .int("offset")
+                    .and_then(|o| i32::try_from(o).ok())
+                    .filter(|o| o.abs() <= 24 * 60)
+                    .ok_or_else(bad)?,
+            },
+            "reading" => Event::Reading {
+                key: s("key")?,
+                frame: s("frame")?,
+                kind: s("kind")
+                    .ok()
+                    .filter(|k| k == "left" || k == "spent")
+                    .ok_or_else(bad)?,
+                values: j.get("values").map(caps_from).ok_or_else(bad)??,
             },
             _ => return Err(bad()),
         })
@@ -766,6 +992,35 @@ pub trait Tape: Send + Sync {
     ///
     /// When the replay's reply digest differs from the recorded one.
     fn turn_end(&self, outcome: &Outcome, program: &Prepared) -> Result<(), String>;
+    /// A digest of `text` as this tape names it (keyed when it covers labelled data in a
+    /// headless tape): how cache keys are named.
+    fn name(&self, text: &str, labelled: bool) -> String;
+    /// The recorded decision of the cache lookup `at` (replay).
+    fn cache_decision(&self, at: &str) -> Option<CacheDecision>;
+    /// How the producer `at` ended (replay): `ok`, `failed` or `cancelled`.
+    fn cache_outcome(&self, at: &str) -> Option<String>;
+    /// The waiter promoted after the producer `from` failed (replay).
+    fn cache_promotion(&self, from: &str) -> Option<String>;
+    /// Records a session-cache hit's value (its labelled JSON) under the lookup `at`.
+    fn cache_value(&self, at: &str, text: &str, labels: Labels);
+    /// The recorded value of a session-cache hit (replay): `Err` when it cannot be read (a
+    /// labelled value redacted from a headless tape).
+    fn cached_value(&self, at: &str) -> Option<Result<(String, Labels), String>>;
+    /// A `par_fold`'s recorded completion-order deliveries (replay).
+    fn fold_order(&self, construct: &str) -> Vec<u32>;
+    /// A recorded wall-clock reading (replay).
+    fn clock(&self, key: &str) -> Option<(i64, i32)>;
+    /// A recorded budget reading (replay), verified against the rebuilt ledgers at load.
+    fn reading(&self, key: &str) -> Option<Caps>;
+}
+
+/// A cache lookup's recorded decision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CacheDecision {
+    Miss,
+    Wait { producer: String },
+    Hit { from: String },
+    Cycle,
 }
 
 /// How a turn is recorded.
@@ -902,6 +1157,12 @@ struct Loaded {
     frames: HashMap<String, (Caps, u32)>,
     outputs: HashMap<String, String>,
     reply: Option<String>,
+    cache_decisions: HashMap<String, CacheDecision>,
+    cache_outcomes: HashMap<String, String>,
+    cache_promotions: HashMap<String, String>,
+    folds: HashMap<String, Vec<u32>>,
+    clocks: HashMap<String, (i64, i32)>,
+    readings: HashMap<String, Caps>,
 }
 
 #[derive(Debug, Default)]
@@ -1453,6 +1714,10 @@ impl Host for TapeHost {
         self.inner.now()
     }
 
+    fn wall_clock(&self) -> crate::host::WallClock {
+        self.inner.wall_clock()
+    }
+
     fn seed(&self) -> [u8; 32] {
         match self.loaded() {
             Some(l) => l.seed,
@@ -1737,6 +2002,81 @@ impl Tape for TapeHost {
         self.digest(&text, crate::sink::check(v).is_err())
     }
 
+    fn name(&self, text: &str, labelled: bool) -> String {
+        self.digest(text, labelled)
+    }
+
+    fn cache_decision(&self, at: &str) -> Option<CacheDecision> {
+        self.loaded()?.cache_decisions.get(at).cloned()
+    }
+
+    fn cache_outcome(&self, at: &str) -> Option<String> {
+        self.loaded()?.cache_outcomes.get(at).cloned()
+    }
+
+    fn cache_promotion(&self, from: &str) -> Option<String> {
+        self.loaded()?.cache_promotions.get(from).cloned()
+    }
+
+    fn cache_value(&self, at: &str, text: &str, labels: Labels) {
+        if self.replaying() {
+            return;
+        }
+        let o = self.options();
+        let v = Value::text(text).with_labels(labels);
+        let Ok(j) = codec::encode(&v, true) else {
+            return;
+        };
+        let mut m = vec![
+            ("e".to_owned(), J::Str(at.to_owned())),
+            ("q".to_owned(), J::Str("cache".to_owned())),
+        ];
+        if self.store_body(&o, &mut m, ("v", "b"), j, !labels.is_empty(), labels) {
+            let _ = self.push_line(J::Obj(m).text());
+        }
+    }
+
+    fn cached_value(&self, at: &str) -> Option<Result<(String, Labels), String>> {
+        let l = self.loaded()?;
+        let e = l.entries.get(at)?;
+        if e.req != "cache" {
+            return Some(Err(format!("the entry `{at}` is not a cache value")));
+        }
+        let v = match &e.res {
+            Res::Value(j) => codec::decode(j),
+            Res::Blob { name, labels } => match l.blobs.get(name) {
+                Some(Some(data)) => json::parse(data)
+                    .and_then(|j| codec::decode(&j))
+                    .map(|v| v.with_labels(*labels)),
+                Some(None) => Err(format!(
+                    "the cache value at `{at}` was redacted from this headless tape"
+                )),
+                None => Err(format!("the blob `{name}` is missing")),
+            },
+            Res::Error(_) | Res::ErrorBlob { .. } => {
+                Err(format!("the cache value at `{at}` is an error"))
+            }
+        };
+        Some(v.and_then(|v| match v.as_text() {
+            Some(t) => Ok((t.to_owned(), v.labels())),
+            None => Err(format!("the cache value at `{at}` is not stored JSON")),
+        }))
+    }
+
+    fn fold_order(&self, construct: &str) -> Vec<u32> {
+        self.loaded()
+            .and_then(|l| l.folds.get(construct).cloned())
+            .unwrap_or_default()
+    }
+
+    fn clock(&self, key: &str) -> Option<(i64, i32)> {
+        self.loaded()?.clocks.get(key).copied()
+    }
+
+    fn reading(&self, key: &str) -> Option<Caps> {
+        self.loaded()?.readings.get(key).copied()
+    }
+
     fn turn_end(&self, outcome: &Outcome, program: &Prepared) -> Result<(), String> {
         let text = match outcome {
             Outcome::Returned(v) => format!("ok:{}", crate::to_json_text(program, v)),
@@ -2002,7 +2342,44 @@ fn index(l: &mut Loaded) {
             Event::Skipped { construct, index } => {
                 l.skipped.insert((construct.clone(), *index));
             }
-            Event::Wait { .. } | Event::Complete { .. } => {}
+            Event::FoldDeliver { construct, index } => {
+                l.folds.entry(construct.clone()).or_default().push(*index);
+            }
+            Event::CacheMiss { at, .. } => {
+                l.cache_decisions.insert(at.clone(), CacheDecision::Miss);
+            }
+            Event::CacheWait { at, producer, .. } => {
+                l.cache_decisions.insert(
+                    at.clone(),
+                    CacheDecision::Wait {
+                        producer: producer.clone(),
+                    },
+                );
+            }
+            Event::CacheCycle { at, .. } => {
+                l.cache_decisions.insert(at.clone(), CacheDecision::Cycle);
+            }
+            Event::CacheHit { at, from, .. } => {
+                l.cache_decisions
+                    .insert(at.clone(), CacheDecision::Hit { from: from.clone() });
+            }
+            Event::CacheDone { at, outcome, .. } => {
+                l.cache_outcomes.insert(at.clone(), outcome.clone());
+            }
+            Event::CachePromote { at, from, .. } => {
+                l.cache_promotions.insert(from.clone(), at.clone());
+            }
+            Event::Clock {
+                key,
+                micros,
+                offset,
+            } => {
+                l.clocks.insert(key.clone(), (*micros, *offset));
+            }
+            Event::Reading { key, values, .. } => {
+                l.readings.insert(key.clone(), *values);
+            }
+            Event::Wait { .. } | Event::Complete { .. } | Event::CacheLeave { .. } => {}
         }
     }
 }
@@ -2022,9 +2399,85 @@ fn verify(l: &Loaded) -> Result<(), String> {
     nodes.insert(&l.root, root);
     let mut held: HashMap<&str, crate::frame::Reservation> = HashMap::new();
     let limit = l.root_caps.steps;
+    let mut caches = crate::control::graph::Verifier::default();
+    let mut folds: HashMap<&str, HashSet<u32>> = HashMap::new();
     for (i, ev) in l.events.iter().enumerate() {
         let at = || format!("event {}", i + 1);
+        let cached = |r: Result<(), String>| r.map_err(|e| format!("{}: {e}", at()));
         match ev {
+            Event::CacheMiss {
+                at: a,
+                branch,
+                cache,
+            } => cached(caches.miss(a, branch, cache))?,
+            Event::CacheWait {
+                at: a,
+                branch,
+                cache,
+                producer,
+            } => cached(caches.wait(a, branch, cache, producer, false))?,
+            Event::CacheCycle {
+                at: a,
+                branch,
+                cache,
+                producer,
+            } => cached(caches.wait(a, branch, cache, producer, true))?,
+            Event::CacheHit {
+                at: a, cache, from, ..
+            } => cached(caches.hit(a, cache, from, l.entries.contains_key(a)))?,
+            Event::CacheDone {
+                at: a,
+                cache,
+                outcome,
+            } => cached(caches.done(a, cache, outcome))?,
+            Event::CachePromote { at: a, cache, from } => cached(caches.promote(a, cache, from))?,
+            Event::CacheLeave { at: a, cache } => cached(caches.leave(a, cache))?,
+            Event::FoldDeliver { construct, index } => {
+                if !folds.entry(construct).or_default().insert(*index) {
+                    return Err(format!(
+                        "{}: `{construct}` delivers branch {index} twice",
+                        at()
+                    ));
+                }
+            }
+            Event::Clock { .. } => {}
+            Event::Reading {
+                key,
+                frame,
+                kind,
+                values,
+            } => {
+                // A reading must be what the rebuilt ledgers give at that point, for every
+                // amount they carry (`steps` and `wall` are not on the turn sequence).
+                let n = *nodes
+                    .get(frame.as_str())
+                    .ok_or_else(|| format!("{}: a reading in an unknown frame", at()))?;
+                let (tokens, cost, model_calls, tool_calls) = if kind == "left" {
+                    let r = ledgers.remaining(n);
+                    (r.tokens, r.cost, r.model_calls, r.tool_calls)
+                } else {
+                    let s = ledgers.spent(n);
+                    (
+                        Some(s.tokens),
+                        Some(s.cost),
+                        Some(s.model_calls),
+                        Some(s.tool_calls),
+                    )
+                };
+                if (tokens, cost, model_calls, tool_calls)
+                    != (
+                        values.tokens,
+                        values.cost,
+                        values.model_calls,
+                        values.tool_calls,
+                    )
+                {
+                    return Err(format!(
+                        "{}: the reading `{key}` does not follow from the rebuilt ledgers",
+                        at()
+                    ));
+                }
+            }
             Event::Frame {
                 path,
                 parent,
@@ -2168,6 +2621,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
             | Event::Skipped { .. } => {}
         }
     }
+    caches.end()?;
     // The branches' step totals stay within every steps cap: the turn's, and each frame's
     // own. A branch's total includes the branches nested in it, so a cap counts a branch only
     // when no branch between it and the cap's frame encloses it. In time linear in the paths'

@@ -45,6 +45,11 @@ use crate::prepare::{
 };
 use crate::value::{Fault, Repr, Section, Value};
 
+mod control;
+
+use control::{FoldState, Retry, StateOp};
+pub(crate) use control::{Reading, record};
+
 /// The interpreter's limits (chapter 07, "Resource limits").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -220,6 +225,10 @@ pub enum Suspend {
     /// A frame cannot close while it owns outstanding drains ([`Fence`]): call `run` again
     /// once the frame's drains have finished.
     Fence(LedgerNode),
+    /// A built-in of stage 11b the scheduler answers (a cache lookup, a clock or budget
+    /// reading, a wait); opaque to hosts, which run evaluations through
+    /// [`crate::Evaluation`].
+    Control(crate::control::ControlRequest),
     /// The evaluation ended.
     Done(Outcome),
 }
@@ -475,6 +484,48 @@ enum K {
         f: Option<Value>,
         args: Vec<Option<Value>>,
     },
+    /// A cache lookup waits for the scheduler ([`Machine::cache_answer`]).
+    CacheWait(Box<crate::control::Lookup>),
+    /// A cache producer's function runs.
+    Produce {
+        lookup: Box<crate::control::Lookup>,
+        registered: bool,
+    },
+    /// A `memo` function's argument is being hashed.
+    MemoArg {
+        memo: Value,
+        arg: Value,
+        loc: Loc,
+    },
+    /// A clock reading waits for the scheduler.
+    Clock {
+        kind: crate::control::ClockKind,
+        arg: Option<Value>,
+        loc: Loc,
+    },
+    /// `time.sleep` waits.
+    Sleep,
+    /// A budget reading waits for the scheduler.
+    Reading {
+        kind: crate::control::ReadingKind,
+        loc: Loc,
+    },
+    /// A package's `state` initialiser is being evaluated, for `op`.
+    StateInit {
+        package: Arc<str>,
+        op: Box<StateOp>,
+        loc: Loc,
+    },
+    /// `state.update`'s function runs.
+    StateUpdate {
+        package: Arc<str>,
+        ty: u32,
+        loc: Loc,
+    },
+    /// A `retry`'s attempt runs.
+    Retry(Box<Retry>),
+    /// A `retry` waits before its next attempt.
+    RetrySleep(Box<Retry>),
 }
 
 /// The host frames open and close through (a newtype for `Debug`).
@@ -496,6 +547,8 @@ pub(crate) struct ForkState {
     branches: Branches,
     /// The labels of the list the branches came from (they shape the result).
     own: Labels,
+    /// A `par_fold`'s step and initial accumulator.
+    fold: Option<FoldState>,
 }
 
 #[derive(Debug)]
@@ -528,6 +581,8 @@ enum Mode {
     Wait(Box<Waiting>),
     /// A concurrent construct for the scheduler.
     Fork(ForkInfo),
+    /// A stage 11b request for the scheduler.
+    Control(crate::control::ControlReq),
     Done,
 }
 
@@ -663,6 +718,12 @@ pub struct Machine {
     step_cap: Option<u64>,
     /// The entry and its arguments, entered on the first `run`.
     start: Option<(u32, Vec<Option<Value>>)>,
+    /// What the evaluation's machines share (package state, the session store, the seed).
+    shared: Arc<crate::control::Shared>,
+    /// What this machine tells the scheduler as it runs (cache producers, closed frames).
+    notes: Vec<crate::control::Note>,
+    /// The conversations made in this branch (or this call of `par_fold`'s step).
+    convs: Vec<Value>,
     #[cfg(debug_assertions)]
     work_log: Vec<BuiltinWork>,
 }
@@ -763,6 +824,9 @@ impl Machine {
             next_scope: 1,
             step_cap: None,
             start: None,
+            shared: Arc::new(crate::control::Shared::default()),
+            notes: Vec::new(),
+            convs: Vec::new(),
             #[cfg(debug_assertions)]
             work_log: Vec::new(),
         };
@@ -826,6 +890,7 @@ impl Machine {
         if let Some(K::Effect) = self.ctl.last() {
             self.ctl.pop();
             let pending = self.pending.take();
+            let builtin = pending.as_ref().map(|r| Arc::clone(&r.builtin));
             let result = match (pending, result) {
                 (Some(req), Ok(answer)) if &*req.builtin == "declassify" => {
                     self.declassify(&req, &answer)
@@ -858,6 +923,9 @@ impl Machine {
                 }
                 (_, r) => r,
             };
+            if let (Ok(v), Some(b)) = (&result, &builtin) {
+                self.note_conversation(b, v);
+            }
             self.mode = match result {
                 Ok(v) => Mode::Ret(v),
                 Err(e) => Mode::Unwind(Signal::Raise(e)),
@@ -930,6 +998,10 @@ impl Machine {
                 Mode::Fork(info) => {
                     self.frames.flush(self.steps);
                     return Suspend::Branches(info);
+                }
+                Mode::Control(req) => {
+                    self.frames.flush(self.steps);
+                    return Suspend::Control(crate::control::ControlRequest(req));
                 }
                 Mode::Wait(w) => match w.job.try_take() {
                     Some(Ok(ran)) => {
@@ -1313,6 +1385,7 @@ impl Machine {
                 self.enter(c.func, args, &c.captured, loc);
             }
             Repr::Builtin(b) => self.call_builtin(*b, &args, type_args, loc),
+            Repr::Memo(_) => self.call_memo(f, args, loc),
             _ => self.invalid("this value is not a function", f.labels, loc),
         }
     }
@@ -1680,7 +1753,7 @@ impl Machine {
                         self.mode = Mode::Eval(*c);
                     }
                 }
-                PItemKind::State => {
+                PItemKind::State { .. } => {
                     let e = raise(
                         &p,
                         Kind::Unsupported,
@@ -2542,7 +2615,12 @@ impl Machine {
                 self.dispatch(node, f, args);
                 return;
             }
-            PKind::Effect { name, order, .. } => {
+            PKind::Effect {
+                name,
+                order,
+                type_args,
+                ..
+            } => {
                 let args = arrange(order, vals);
                 if self.opening > 0 {
                     let e = raise(
@@ -2579,6 +2657,13 @@ impl Machine {
                 }
                 if let Some(kind) = control(name) {
                     return self.fork_call(node, kind, &args, loc);
+                }
+                if let Some(i) = crate::control::internal(name) {
+                    let type_args = type_args.clone();
+                    return self.internal(node, i, args, &type_args, loc);
+                }
+                if let Some(e) = self.outside_conversation(name, &args, loc) {
+                    return self.fail(e);
                 }
                 self.frames.flush(self.steps);
                 let hash = p
@@ -2962,6 +3047,18 @@ impl Machine {
             K::BranchRoot => {
                 self.outcome = Some(Outcome::Returned(v));
                 self.mode = Mode::Done;
+            }
+            K::MemoArg { memo, arg, loc } => self.memo_lookup(&memo, arg, &v, loc),
+            K::Produce { lookup, registered } => self.produced(lookup, registered, v),
+            K::StateInit { package, op, loc } => self.state_initialised(package, *op, v, loc),
+            K::StateUpdate { package, ty, loc } => self.state_updated(&package, ty, v, loc),
+            K::Retry(_) => self.mode = Mode::Ret(v),
+            K::CacheWait(_) | K::Clock { .. } | K::Sleep | K::Reading { .. } | K::RetrySleep(_) => {
+                self.invalid(
+                    "a value returned to a built-in waiting for the scheduler",
+                    Labels::NONE,
+                    Loc::default(),
+                )
             }
             K::Join(_) => self.invalid(
                 "a value returned to a construct waiting for its branches",
@@ -3420,6 +3517,28 @@ impl Machine {
                     return;
                 }
                 K::Join(_) => {}
+                K::Produce { lookup, registered } => {
+                    let e = match &s {
+                        Signal::Raise(e) => e.clone(),
+                        // A jump out of the producer's function fails it too.
+                        _ => raise(
+                            &self.p,
+                            Kind::Invalid,
+                            "a jump",
+                            Labels::NONE,
+                            Loc::default(),
+                        ),
+                    };
+                    self.produce_failed(&lookup, registered, &e);
+                }
+                K::Retry(r) => {
+                    if let Signal::Raise(e) = s {
+                        return self.retry_raised(r, e);
+                    }
+                }
+                K::StateInit { .. } => {
+                    self.envs.pop();
+                }
                 K::TimeoutScope { node, scope } => {
                     if let Signal::Raise(e) = &s
                         && e.class == ErrClass::Cancelled
@@ -3831,8 +3950,37 @@ impl Machine {
             node,
             branches,
             own,
+            fold: None,
         })));
         self.mode = Mode::Fork(info);
+    }
+
+    /// Suspends for the scheduler to run a `par_fold`: `f` over `xs` as branches, and `step`
+    /// in a machine of its own ([`Machine::spawn_step`]).
+    #[allow(clippy::too_many_arguments, reason = "a fold's parts")]
+    fn fork_fold(
+        &mut self,
+        node: NodeId,
+        f: Value,
+        xs: Vec<Value>,
+        limit: Option<u32>,
+        own: Labels,
+        loc: Loc,
+        init: Value,
+        step: Value,
+        completion: bool,
+    ) {
+        self.fork(
+            node,
+            ForkKind::Fold { completion },
+            Branches::Map { f, xs },
+            limit,
+            own,
+            loc,
+        );
+        if let Some(K::Join(fs)) = self.ctl.last_mut() {
+            fs.fold = Some(FoldState { step, init });
+        }
     }
 
     /// Branch `idx` of the construct this machine waits for, as a machine of its own: the
@@ -3845,6 +3993,18 @@ impl Machine {
         };
         let i = idx as usize;
         let frames = self.frames.child(fs.info.site, fs.info.occurrence, idx);
+        let mut m = self.spawn_with(frames);
+        let loc = fs.info.loc;
+        match &fs.branches {
+            Branches::Nodes(xs) => m.mode = Mode::Eval(*xs.get(i)?),
+            Branches::Thunks(fs) => m.invoke(fs.get(i)?, Vec::new(), &[], loc),
+            Branches::Map { f, xs } => m.invoke(f, vec![Some(xs.get(i)?.clone())], &[], loc),
+        }
+        Some(m)
+    }
+
+    /// A machine for a branch (or a fold's step) with these frames.
+    fn spawn_with(&self, frames: FrameStack) -> Machine {
         let env = Env {
             slots: self
                 .envs
@@ -3852,7 +4012,7 @@ impl Machine {
                 .map(|e| e.slots.clone())
                 .unwrap_or_default(),
         };
-        let mut m = Machine {
+        Machine {
             p: Arc::clone(&self.p),
             ctl: vec![K::BranchRoot],
             envs: vec![env],
@@ -3883,16 +4043,12 @@ impl Machine {
             next_scope: 1,
             step_cap: None,
             start: None,
+            shared: Arc::clone(&self.shared),
+            notes: Vec::new(),
+            convs: Vec::new(),
             #[cfg(debug_assertions)]
             work_log: Vec::new(),
-        };
-        let loc = fs.info.loc;
-        match &fs.branches {
-            Branches::Nodes(xs) => m.mode = Mode::Eval(*xs.get(i)?),
-            Branches::Thunks(fs) => m.invoke(fs.get(i)?, Vec::new(), &[], loc),
-            Branches::Map { f, xs } => m.invoke(f, vec![Some(xs.get(i)?.clone())], &[], loc),
         }
-        Some(m)
     }
 
     /// Answers the construct this machine waits for. `branch_steps` are the steps its
@@ -4103,7 +4259,10 @@ impl Machine {
         if let Some(HostRef(h)) = &self.host {
             h.close_frame(&self.frames.top().ctx, outcome);
         }
-        self.frames.close(self.steps);
+        let path = Arc::clone(&self.frames.top().ctx.path);
+        if self.frames.close(self.steps).is_some() {
+            self.notes.push(crate::control::Note::FrameClosed(path));
+        }
     }
 
     /// The error a host's answer raises.

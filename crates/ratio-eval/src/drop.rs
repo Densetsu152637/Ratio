@@ -77,6 +77,11 @@ fn take_value(v: Value, stack: &mut Vec<Garbage>) {
                 );
             }
         }
+        Repr::Memo(m) => {
+            if let Some(mut m) = Arc::into_inner(m) {
+                stack.push(Garbage::Value(std::mem::take(&mut m.f)));
+            }
+        }
         Repr::Json(j) => {
             if let Some(mut j) = Arc::into_inner(j) {
                 take_json(&mut j.node, stack);

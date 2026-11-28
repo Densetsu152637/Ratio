@@ -700,6 +700,14 @@ pub trait Host: Send + Sync + 'static {
     /// The monotonic clock deadlines are measured on.
     fn now(&self) -> Instant;
 
+    /// The wall clock (`time.now`, `time.since`, `time.today`; stage 11b): UTC microseconds
+    /// since the Unix epoch and the local zone's offset. Every reading is recorded on the tape
+    /// and a replay takes the recorded one, so it carries no authority. The default reads the
+    /// system clock, in UTC.
+    fn wall_clock(&self) -> WallClock {
+        WallClock::system()
+    }
+
     /// The turn's random seed, drawn once per turn and recorded.
     fn seed(&self) -> [u8; 32];
 
@@ -713,6 +721,30 @@ pub trait Host: Send + Sync + 'static {
     ///
     /// `Denied { by: secrecy }` for a secret at a sink.
     fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError>;
+}
+
+/// A reading of the wall clock ([`Host::wall_clock`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WallClock {
+    /// Microseconds since 1970-01-01T00:00:00Z.
+    pub utc_micros: i64,
+    /// The local zone's offset from UTC, in minutes (`time.today()`'s `local`).
+    pub offset_minutes: i32,
+}
+
+impl WallClock {
+    /// The system clock, with the local zone taken as UTC (the standard library knows no
+    /// zones; a host that does passes its own offset).
+    #[must_use]
+    pub fn system() -> WallClock {
+        let micros = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_micros()).unwrap_or(i64::MAX));
+        WallClock {
+            utc_micros: micros,
+            offset_minutes: 0,
+        }
+    }
 }
 
 /// A host that answers every effect with `Unsupported`: what [`crate::evaluate`] runs a pure

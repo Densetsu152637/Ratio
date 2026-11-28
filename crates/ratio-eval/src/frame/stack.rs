@@ -93,13 +93,17 @@ impl FrameOrigin {
     }
 }
 
-/// One element of a branch path: `c<construct site>#<occurrence>.b<branch index>`.
+/// One element of a branch path: `c<construct site>#<occurrence>.b<branch index>`, or for the
+/// `step` of a `par_fold`, `c<site>#<occurrence>.fold` (index [`FOLD`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct BranchEl {
     site: u32,
     occ: u32,
     idx: u32,
 }
+
+/// The branch index of a `par_fold`'s `step` element (`.fold`), after every branch.
+pub(crate) const FOLD: u32 = u32::MAX;
 
 /// Who called a harness frame.
 #[derive(Clone, Debug)]
@@ -113,6 +117,9 @@ pub(crate) struct Frame {
     pub ctx: FrameCtx,
     branch: Vec<BranchEl>,
     occ: HashMap<(Vec<BranchEl>, u32), u32>,
+    /// This frame's random generator in this branch (chapter 06, `rand`), made at its first
+    /// draw: a function of the turn's seed, the frame path and the branch path alone.
+    pub rng: Option<crate::rng::BranchRng>,
     /// The frame (an index into the stack) whose `limits.depth` binds; 0 is the turn's.
     depth_scope: u32,
     pub caller: Option<Caller>,
@@ -129,7 +136,11 @@ impl Frame {
     fn branch_prefix(&self) -> String {
         let mut out = String::new();
         for b in &self.branch {
-            let _ = write!(out, "c{}#{}.b{}/", b.site, b.occ, b.idx);
+            if b.idx == FOLD {
+                let _ = write!(out, "c{}#{}.fold/", b.site, b.occ);
+            } else {
+                let _ = write!(out, "c{}#{}.b{}/", b.site, b.occ, b.idx);
+            }
         }
         out
     }
@@ -175,6 +186,7 @@ impl FrameStack {
                 ctx,
                 branch: Vec::new(),
                 occ: HashMap::new(),
+                rng: None,
                 depth_scope: 0,
                 caller: None,
             }],
@@ -366,6 +378,7 @@ impl FrameStack {
             },
             branch: Vec::new(),
             occ: HashMap::new(),
+            rng: None,
             depth_scope,
             caller: (kind == FrameKind::Harness).then_some(Caller {
                 harness: caller_name,
@@ -406,6 +419,7 @@ impl FrameStack {
                 ctx: f.ctx.clone(),
                 branch: f.branch.clone(),
                 occ: HashMap::new(),
+                rng: None,
                 depth_scope: f.depth_scope,
                 caller: f.caller.clone(),
             })
@@ -422,6 +436,23 @@ impl FrameStack {
         };
         s.limits(0);
         s
+    }
+
+    /// The top frame's random generator, made from `seed` at its first use.
+    pub(crate) fn rng(&mut self, seed: &[u8; 32]) -> &mut crate::rng::BranchRng {
+        let path = Arc::clone(&self.top().ctx.path);
+        let branch = self.branch_path();
+        self.top_mut()
+            .rng
+            .get_or_insert_with(|| crate::rng::BranchRng::new(seed, &path, &branch))
+    }
+
+    /// The frames, bottom first: their kinds and context modes (for the state-write rule).
+    pub(crate) fn kinds(&self) -> Vec<(FrameKind, super::scope::Context)> {
+        self.frames
+            .iter()
+            .map(|f| (f.ctx.kind, f.ctx.scope.context))
+            .collect()
     }
 
     /// Debits the steps since the last flush and recomputes the top frame's step limit from

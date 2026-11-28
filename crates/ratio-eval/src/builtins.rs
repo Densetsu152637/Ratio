@@ -333,6 +333,7 @@ mod hash;
 mod math;
 mod path;
 mod template;
+pub(crate) mod time;
 mod url;
 mod vec;
 
@@ -360,6 +361,17 @@ table! {
     "result", Const, A(s_none), NONE, Imp::Task(result);
     "assert", Const, A(s_none), NONE, Imp::Pure(assert);
     "assert_eq", Linear, A(s_weight_two), NONE, Imp::Pure(assert_eq);
+    "ensure", Const, A(s_none), NONE, Imp::Pure(ensure);
+    "fallback", Const, A(s_none), NONE, Imp::Task(fallback);
+    // ---- stage 11b: the pure half of `time` ----
+    "time.add", Const, A(s_none), NONE, Imp::Pure(time::add);
+    "time.diff", Const, A(s_none), NONE, Imp::Pure(time::diff);
+    "time.format", Linear, A(time::s_format), NONE, Imp::Pure(time::format);
+    "time.parse", Linear, A(time::s_parse), NONE, Imp::Pure(time::parse);
+    "time.date", Const, A(s_none), NONE, Imp::Pure(time::date);
+    "time.duration", Const, A(s_none), NONE, Imp::Pure(time::duration_of);
+    "time.seconds", Const, A(s_none), NONE, Imp::Pure(time::seconds);
+    "time.show", Const, A(s_none), NONE, Imp::Pure(time::show);
     "list.len", Const, A(s_none), NONE, Imp::Pure(list_len);
     "list.get", Log, A(s_first), NONE, Imp::Pure(list_get);
     "list.first", Const, A(s_none), NONE, Imp::Pure(list_first);
@@ -743,6 +755,130 @@ impl Task for ResultTask {
 fn result(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
     Ok(Box::new(ResultTask {
         f: arg(cx, args, 0)?.clone(),
+    }))
+}
+
+/// `ensure(v, message)`: `v` unwrapped, or `Assertion`.
+fn ensure(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
+    let v = arg(cx, args, 0)?;
+    if !v.is_none() {
+        return Ok(v.clone());
+    }
+    let message = arg(cx, args, 1)?.clone().with_labels(v.labels);
+    Err(raise_with(cx.p, Kind::Assertion, message, None, cx.loc))
+}
+
+/// A variant's name (an `ErrorKind` in a list of kinds).
+fn variant_name_of(p: &crate::prepare::Prepared, v: &Value) -> Option<String> {
+    let (e, i) = match &v.repr {
+        Repr::Variant(e, i, _) => (*e, *i),
+        Repr::VariantP(vd) => (vd.enum_, vd.index),
+        _ => return None,
+    };
+    Some(
+        p.enums
+            .get(e as usize)?
+            .variants
+            .get(i as usize)?
+            .name
+            .to_string(),
+    )
+}
+
+/// `fallback(fs, on)`: each function in order, moving on only on the listed error kinds.
+#[derive(Debug)]
+struct FallbackTask {
+    fs: Vec<Value>,
+    next: usize,
+    on: Vec<String>,
+    labels: Labels,
+}
+
+impl Task for FallbackTask {
+    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+        match input {
+            Resume::Start => self.call_next(cx),
+            Resume::Value(v) => Ok(TaskStep::Done(v)),
+            Resume::Raised(e) => {
+                let kind = e.kind(cx.p);
+                if self.next < self.fs.len() && self.on.iter().any(|k| *k == kind) {
+                    return self.call_next(cx);
+                }
+                // Which function's error this is depended on the list: its labels.
+                let mut e = e;
+                if !self.labels.is_empty() {
+                    e.value = e.value.clone().with_labels(self.labels);
+                }
+                Err(e)
+            }
+            Resume::Charged => Err(raise(
+                cx.p,
+                Kind::Invalid,
+                "a task resumed out of order",
+                Labels::NONE,
+                cx.loc,
+            )),
+        }
+    }
+
+    fn catches(&self) -> bool {
+        true
+    }
+}
+
+impl FallbackTask {
+    fn call_next(&mut self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
+        let Some(f) = self.fs.get(self.next).cloned() else {
+            return Err(raise(
+                cx.p,
+                Kind::Invalid,
+                "`fallback` of no functions",
+                self.labels,
+                cx.loc,
+            ));
+        };
+        self.next += 1;
+        Ok(TaskStep::Call(f, Vec::new()))
+    }
+}
+
+fn fallback(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
+    let fs = arg(cx, args, 0)?;
+    let items = fs.elements().ok_or_else(|| {
+        raise(
+            cx.p,
+            Kind::Invalid,
+            "`fallback` takes a list of functions",
+            fs.labels,
+            cx.loc,
+        )
+    })?;
+    let mut labels = fs.labels;
+    let on = match opt(args, 1) {
+        Some(list) => {
+            labels |= list.quick();
+            list.elements()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|k| variant_name_of(cx.p, k))
+                .collect()
+        }
+        None => [
+            "ModelFailed",
+            "RateLimited",
+            "Timeout",
+            "SchemaMismatch",
+            "Unsupported",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+    };
+    Ok(Box::new(FallbackTask {
+        fs: items,
+        next: 0,
+        on,
+        labels,
     }))
 }
 

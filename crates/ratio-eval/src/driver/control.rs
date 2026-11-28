@@ -1,0 +1,1080 @@
+//! The scheduler's side of stage 11b (see [`crate::control`]): single-flight caches, clock and
+//! budget readings, waits, `par_fold`'s deliveries, and the session store's writes at the end
+//! of the turn.
+//!
+//! **Single flight.** The table holds, per key, the stored value (`turn` and `frame` scopes, in
+//! memory, a heap slot each), or the **flight** computing it: its producer and its waiters,
+//! parked without a slot. A producer that succeeds stores the value and answers every waiter
+//! (a hit); one that fails or is cancelled promotes the first waiter in branch-path order, which
+//! computes in its turn. A lookup whose wait would close a wait-for cycle
+//! ([`crate::control::graph`]) computes without becoming a producer; a branch that looks up the
+//! key it is computing raises `Invalid`. Every decision is an event on the turn sequence.
+//!
+//! **Replay** takes every decision from the tape (verified when it loaded): a recorded wait waits
+//! for the recorded producer's end in this run (or takes its value at once if it has ended), a
+//! recorded promotion promotes the recorded waiter, and a producer that ends otherwise than
+//! recorded is a divergence. A session-store hit takes its value from the tape, unless the
+//! value's type holds trusted text: then it must come from this session's own (sealed) store,
+//! so a crafted tape cannot forge trusted text through a cache.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::task::Context;
+use std::time::Duration;
+
+use ratio_ir::Loc;
+
+use super::{Scheduler, State, TaskId};
+use crate::control::graph::{KeyDigest, Reach, WaitGraph, normalise, order_key};
+use crate::control::{
+    CacheAnswer, ClockKind, ControlReq, Lookup, LookupKind, Note, ReadingKind, Scope, digest,
+};
+use crate::error::{Class as ErrClass, Kind, RtError, raise};
+use crate::fork::ForkKind;
+use crate::heap::Charge;
+use crate::host::Host as _;
+use crate::machine::{Outcome, Reading};
+use crate::tape::{CacheDecision, Event};
+use crate::value::Value;
+
+/// What a parked task resumes with once it has a slot again.
+#[derive(Debug)]
+pub(super) enum Resumption {
+    /// Its construct's branches are done.
+    Joined(crate::fork::Joined),
+    /// Its cache lookup is answered.
+    Cache(CacheAnswer),
+    /// Its `par_fold` is done.
+    Fold(Result<(Value, u32, bool), RtError>),
+}
+
+/// A stored value.
+#[derive(Debug)]
+struct Entry {
+    value: Value,
+    /// The producer's lookup, as the tape names it.
+    producer: String,
+    expires: Option<i64>,
+    frame: Option<Arc<str>>,
+    _charge: Charge,
+}
+
+/// A key being computed.
+#[derive(Debug)]
+struct Flight {
+    producer: TaskId,
+    at: String,
+    lookup: Box<Lookup>,
+    /// The waiters, in branch-path order: their task and lookup.
+    waiters: BTreeMap<(Vec<(u32, u32, u32)>, String), (TaskId, Box<Lookup>)>,
+}
+
+/// The turn's caches.
+#[derive(Debug, Default)]
+pub(super) struct Caches {
+    entries: HashMap<KeyDigest, Entry>,
+    flights: HashMap<KeyDigest, Flight>,
+    graph: WaitGraph,
+    /// `frame`-scoped keys by their frame, dropped when it closes.
+    by_frame: HashMap<Arc<str>, Vec<KeyDigest>>,
+    /// Waiting tasks: their key and lookup's `at`.
+    waiting: HashMap<TaskId, (KeyDigest, String)>,
+    /// Persistent entries to write at the end of the turn: package, key (hex), type digest,
+    /// expiry and labelled JSON.
+    to_store: Vec<(Arc<str>, String, String, Option<i64>, String)>,
+    // ---- replay ----
+    /// How each producer ended in this run (its `at`): the value, or none for a failure.
+    replayed: HashMap<String, Option<Value>>,
+    /// Tasks parked on a producer (by its `at`) in this run.
+    parked_on: HashMap<String, Vec<(TaskId, Box<Lookup>)>>,
+    /// The producers of this run and their keys.
+    replay_producers: HashMap<String, TaskId>,
+}
+
+/// The most stored values and flights one turn's caches hold at once (beyond the heap charge
+/// every entry pays).
+const MAX_ENTRIES: usize = 1 << 16;
+
+impl Scheduler {
+    /// A stage 11b request from task `id`.
+    pub(super) fn control(&mut self, id: TaskId, req: ControlReq, cx: &mut Context<'_>) {
+        self.tasks[id].state = State::Ready;
+        match req {
+            ControlReq::Cache(l) => {
+                if self.replay_due(id).is_some() {
+                    return self.deliver_replay(id);
+                }
+                self.cache_lookup(id, l);
+            }
+            ControlReq::Clock { at, kind } => {
+                let key = at.to_string();
+                let reading = if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
+                    match t.clock(&key) {
+                        Some(r) => r,
+                        None => {
+                            let msg = format!("the tape has no clock reading for `{key}`");
+                            self.abort = Some(self.fault(id, &msg));
+                            return;
+                        }
+                    }
+                } else {
+                    let c = self.host.wall_clock();
+                    self.record(Event::Clock {
+                        key,
+                        micros: c.utc_micros,
+                        offset: c.offset_minutes.clamp(-24 * 60, 24 * 60),
+                    });
+                    (c.utc_micros, c.offset_minutes.clamp(-24 * 60, 24 * 60))
+                };
+                let _ = kind == ClockKind::Now;
+                if let Some(m) = &mut self.tasks[id].machine {
+                    m.clock_answer(reading.0, reading.1);
+                }
+            }
+            ControlReq::Sleep { micros } => {
+                if self.replay_due(id).is_some() {
+                    return self.deliver_replay(id);
+                }
+                if self.replaying() {
+                    // A replay never waits.
+                    if let Some(m) = &mut self.tasks[id].machine {
+                        m.sleep_done();
+                    }
+                    return;
+                }
+                let d = Duration::from_micros(u64::try_from(micros).unwrap_or(0));
+                let mut at = self.host.now() + d;
+                // A wait ends at the deadline at the latest (its scope fires there).
+                if let Some(dl) = self.deadline(id) {
+                    at = at.min(dl);
+                }
+                let mut timer = self.host.timer(at);
+                if timer.as_mut().poll(cx).is_ready() {
+                    if let Some(m) = &mut self.tasks[id].machine {
+                        m.sleep_done();
+                    }
+                } else {
+                    self.tasks[id].state = State::Sleep(timer);
+                }
+            }
+            ControlReq::Reading { at, kind } => {
+                let key = at.to_string();
+                let r = if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
+                    match t.reading(&key) {
+                        Some(c) => Reading {
+                            tokens: c.tokens,
+                            cost: c.cost,
+                            wall: c.wall,
+                            steps: c.steps,
+                            model_calls: c.model_calls,
+                            tool_calls: c.tool_calls,
+                        },
+                        None => {
+                            let msg = format!("the tape has no budget reading for `{key}`");
+                            self.abort = Some(self.fault(id, &msg));
+                            return;
+                        }
+                    }
+                } else {
+                    let Some(m) = &self.tasks[id].machine else {
+                        return;
+                    };
+                    let frame = m.frame().clone();
+                    let elapsed = u64::try_from(
+                        self.host
+                            .now()
+                            .saturating_duration_since(self.started)
+                            .as_micros(),
+                    )
+                    .unwrap_or(u64::MAX);
+                    let r = match kind {
+                        ReadingKind::Left => {
+                            let c = frame.ledgers.remaining(frame.node);
+                            Reading {
+                                tokens: c.tokens,
+                                cost: c.cost,
+                                wall: frame.scope.budget.wall.map(|w| w.saturating_sub(elapsed)),
+                                steps: c.steps,
+                                model_calls: c.model_calls,
+                                tool_calls: c.tool_calls,
+                            }
+                        }
+                        ReadingKind::Spent => {
+                            Reading::spent(frame.ledgers.spent(frame.node), elapsed)
+                        }
+                    };
+                    self.record(Event::Reading {
+                        key,
+                        frame: frame.path.to_string(),
+                        kind: if kind == ReadingKind::Left {
+                            "left"
+                        } else {
+                            "spent"
+                        }
+                        .to_owned(),
+                        values: crate::frame::Caps {
+                            tokens: r.tokens,
+                            cost: r.cost,
+                            wall: r.wall,
+                            steps: r.steps,
+                            model_calls: r.model_calls,
+                            tool_calls: r.tool_calls,
+                        },
+                    });
+                    r
+                };
+                if let Some(m) = &mut self.tasks[id].machine {
+                    m.reading_answer(r);
+                }
+            }
+            ControlReq::FoldStep => {}
+        }
+    }
+
+    // ---- caches ----
+
+    /// How the tape names a key.
+    fn cache_name(&self, l: &Lookup) -> String {
+        let text = crate::tape::hex(&l.key);
+        match &self.tape {
+            Some(t) => t.name(&text, !l.labels.is_empty()),
+            None => text,
+        }
+    }
+
+    fn answer(&mut self, id: TaskId, a: CacheAnswer) {
+        self.tasks[id].state = State::Ready;
+        if let Some(m) = &mut self.tasks[id].machine {
+            m.cache_answer(a);
+        }
+    }
+
+    /// Parks task `id` on a lookup: it gives its slot back until it is answered.
+    fn park_waiter(&mut self, id: TaskId) {
+        self.release_slot(id);
+        self.tasks[id].state = State::CacheWait;
+    }
+
+    /// Answers a parked waiter once it has a slot back (ahead of other waiters).
+    fn wake(&mut self, id: TaskId, a: CacheAnswer) {
+        self.caches.waiting.remove(&id);
+        self.tasks[id].state = State::NeedSlot(Some(Resumption::Cache(a)));
+        let order = self.tasks[id].order.clone();
+        self.queue.insert((0, order), id);
+    }
+
+    fn invalid(&self, id: TaskId, message: &str, loc: Loc) -> RtError {
+        let p = Arc::clone(self.machine_of(id).prepared());
+        raise(&p, Kind::Invalid, message, crate::labels::Labels::NONE, loc)
+    }
+
+    fn cache_lookup(&mut self, id: TaskId, l: Box<Lookup>) {
+        let at = l.at.to_string();
+        let label = Arc::clone(&self.tasks[id].label);
+        let norm = normalise(&label);
+        let name = self.cache_name(&l);
+        if self.producing(id, &l.key) {
+            let e = self.invalid(id, "a branch looked up a key it is computing itself", l.loc);
+            return self.answer(id, CacheAnswer::Fail(e));
+        }
+        if self.replaying() {
+            return self.replay_lookup(id, l, &at);
+        }
+        let now = self.host.wall_clock().utc_micros;
+        // A stored value of this turn.
+        if let Some(e) = self.caches.entries.get(&l.key) {
+            if e.expires.is_none_or(|x| x > now) {
+                let (v, from) = (e.value.clone(), e.producer.clone());
+                self.record(Event::CacheHit {
+                    at,
+                    branch: label.to_string(),
+                    cache: name,
+                    from,
+                });
+                return self.answer(id, CacheAnswer::Value(v));
+            }
+            self.caches.entries.remove(&l.key);
+        }
+        // The session's store.
+        if l.kind.persistent()
+            && let Some(store) = self.store.clone()
+            && let Some(r) = store.cache_get(&self.store_key(&l), now)
+            && r.ty == l.type_hex
+        {
+            let labels = crate::control::store::text_labels(&r.value);
+            if let Some(t) = &self.tape {
+                t.cache_value(&at, &r.value, labels);
+            }
+            self.record(Event::CacheHit {
+                at,
+                branch: label.to_string(),
+                cache: name,
+                from: "store".to_owned(),
+            });
+            return self.answer(id, CacheAnswer::Stored(r.value));
+        }
+        // Being computed: wait, unless waiting would close a cycle.
+        if let Some(f) = self.caches.flights.get(&l.key) {
+            let producer = f.at.clone();
+            if self.caches.graph.reaches(&l.key, &norm) == Reach::Cycle {
+                self.record(Event::CacheCycle {
+                    at,
+                    branch: label.to_string(),
+                    cache: name,
+                    producer,
+                });
+                return self.answer(id, CacheAnswer::Compute { registered: false });
+            }
+            self.record(Event::CacheWait {
+                at: at.clone(),
+                branch: label.to_string(),
+                cache: name,
+                producer,
+            });
+            self.caches.graph.add_wait(norm.clone(), l.key);
+            self.caches.waiting.insert(id, (l.key, at));
+            let key = l.key;
+            if let Some(f) = self.caches.flights.get_mut(&key) {
+                f.waiters.insert(order_key(&norm), (id, l));
+            }
+            return self.park_waiter(id);
+        }
+        if self.caches.flights.len() + self.caches.entries.len() >= MAX_ENTRIES {
+            let e = self.invalid(id, "too many cache entries in one turn", l.loc);
+            return self.answer(id, CacheAnswer::Fail(e));
+        }
+        // A miss: this branch produces.
+        self.record(Event::CacheMiss {
+            at: at.clone(),
+            branch: label.to_string(),
+            cache: name,
+        });
+        self.caches.graph.set_producer(l.key, &norm);
+        self.caches.flights.insert(
+            l.key,
+            Flight {
+                producer: id,
+                at,
+                lookup: l,
+                waiters: BTreeMap::new(),
+            },
+        );
+        self.answer(id, CacheAnswer::Compute { registered: true });
+    }
+
+    /// Whether task `id` produces `key` in this replay.
+    fn producing(&self, id: TaskId, key: &KeyDigest) -> bool {
+        self.caches
+            .flights
+            .get(key)
+            .is_some_and(|f| f.producer == id)
+    }
+
+    /// The store's name for a persistent entry: keyed with the session's key, so the journal
+    /// never holds a plain digest of a (possibly secret) key.
+    fn store_key(&self, l: &Lookup) -> String {
+        self.store
+            .as_ref()
+            .map_or_else(String::new, |s| s.entry_key(&l.key))
+    }
+
+    // ---- replay ----
+
+    fn replay_lookup(&mut self, id: TaskId, l: Box<Lookup>, at: &str) {
+        let Some(t) = self.tape.clone() else { return };
+        match t.cache_decision(at) {
+            Some(CacheDecision::Miss) => {
+                self.caches.replay_producers.insert(at.to_owned(), id);
+                self.caches.flights.insert(
+                    l.key,
+                    Flight {
+                        producer: id,
+                        at: at.to_owned(),
+                        lookup: l,
+                        waiters: BTreeMap::new(),
+                    },
+                );
+                self.answer(id, CacheAnswer::Compute { registered: true });
+            }
+            Some(CacheDecision::Cycle) => {
+                self.answer(id, CacheAnswer::Compute { registered: false })
+            }
+            Some(CacheDecision::Hit { from }) if from == "store" => {
+                self.replay_store_hit(id, &l, at, &t);
+            }
+            Some(CacheDecision::Hit { from } | CacheDecision::Wait { producer: from }) => {
+                self.replay_wait(id, l, at, &from);
+            }
+            None => {
+                let msg = format!("the tape has no decision for the cache lookup `{at}`");
+                self.abort = Some(self.fault(id, &msg));
+            }
+        }
+    }
+
+    /// A recorded wait (or hit) for the producer `from`: its value if it has succeeded in this
+    /// run; computing if it failed and this lookup was the one promoted; else parked on it.
+    fn replay_wait(&mut self, id: TaskId, l: Box<Lookup>, at: &str, from: &str) {
+        let Some(t) = self.tape.clone() else { return };
+        let mut target = from.to_owned();
+        // Follow the recorded promotions past producers that failed in this run.
+        for _ in 0..crate::tape::MAX_TURN_BRANCHES {
+            match self.caches.replayed.get(&target) {
+                Some(Some(v)) => {
+                    let v = v.clone();
+                    return self.answer(id, CacheAnswer::Value(v));
+                }
+                Some(None) => match t.cache_promotion(&target) {
+                    Some(next) if next == at => {
+                        self.caches.replay_producers.insert(at.to_owned(), id);
+                        self.caches.flights.insert(
+                            l.key,
+                            Flight {
+                                producer: id,
+                                at: at.to_owned(),
+                                lookup: l,
+                                waiters: BTreeMap::new(),
+                            },
+                        );
+                        return self.answer(id, CacheAnswer::Compute { registered: true });
+                    }
+                    Some(next) => target = next,
+                    None => {
+                        let msg = format!(
+                            "the producer `{target}` failed and the tape promotes no waiter"
+                        );
+                        self.abort = Some(self.fault(id, &msg));
+                        return;
+                    }
+                },
+                None => break,
+            }
+        }
+        self.caches
+            .parked_on
+            .entry(target)
+            .or_default()
+            .push((id, l));
+        self.park_waiter(id);
+    }
+
+    fn replay_store_hit(
+        &mut self,
+        id: TaskId,
+        l: &Lookup,
+        at: &str,
+        t: &Arc<dyn crate::tape::Tape>,
+    ) {
+        let ty = l.ty.unwrap_or(0);
+        let trusted = {
+            let p = self.machine_of(id).prepared();
+            digest::holds_trusted_text(p, ty)
+        };
+        let from_tape = if trusted {
+            None
+        } else {
+            match t.cached_value(at) {
+                Some(Ok((text, _))) => Some(text),
+                Some(Err(_)) | None => None,
+            }
+        };
+        let text = from_tape.or_else(|| {
+            // Trusted text (or a redacted body) only from this session's sealed store.
+            let store = self.store.clone()?;
+            let now = self.host.wall_clock().utc_micros;
+            let r = store.cache_get(&self.store_key(l), now)?;
+            (r.ty == l.type_hex).then_some(r.value)
+        });
+        match text {
+            Some(text) => self.answer(id, CacheAnswer::Stored(text)),
+            None => {
+                let msg = format!(
+                    "the session-cache hit `{at}` cannot be replayed: its value holds trusted \
+                     text (or was redacted) and this session's store does not hold it"
+                );
+                self.abort = Some(self.fault(id, &msg));
+            }
+        }
+    }
+
+    /// A producer ended in a replay: checked against the tape; its waiters in this run are
+    /// answered or follow the recorded promotion.
+    fn replay_end(&mut self, id: TaskId, at: &str, value: Option<Value>, cancelled: bool) {
+        let Some(t) = self.tape.clone() else { return };
+        let outcome = match (&value, cancelled) {
+            (Some(_), _) => "ok",
+            (None, true) => "cancelled",
+            (None, false) => "failed",
+        };
+        if t.cache_outcome(at).as_deref() != Some(outcome) {
+            let msg = format!("the cache producer `{at}` ended `{outcome}`, not as on the tape");
+            self.abort = Some(self.fault(id, &msg));
+            return;
+        }
+        self.caches.replayed.insert(at.to_owned(), value.clone());
+        self.caches.replay_producers.remove(at);
+        let parked = self.caches.parked_on.remove(at).unwrap_or_default();
+        for (w, l) in parked {
+            let wat = l.at.to_string();
+            let from = at.to_owned();
+            // Re-resolve: a value, a promotion of this waiter, or a wait on the next producer.
+            self.tasks[w].state = State::Ready;
+            match &value {
+                Some(v) => self.wake(w, CacheAnswer::Value(v.clone())),
+                None => match t.cache_promotion(&from) {
+                    Some(next) if next == wat => {
+                        self.caches.replay_producers.insert(wat.clone(), w);
+                        self.caches.flights.insert(
+                            l.key,
+                            Flight {
+                                producer: w,
+                                at: wat,
+                                lookup: l,
+                                waiters: BTreeMap::new(),
+                            },
+                        );
+                        self.wake(w, CacheAnswer::Compute { registered: true });
+                    }
+                    Some(next) => {
+                        self.tasks[w].state = State::CacheWait;
+                        self.caches.parked_on.entry(next).or_default().push((w, l));
+                    }
+                    None => {
+                        let msg =
+                            format!("the producer `{from}` failed and the tape promotes no waiter");
+                        self.abort = Some(self.fault(w, &msg));
+                    }
+                },
+            }
+        }
+    }
+
+    // ---- notes ----
+
+    /// Reads what task `id`'s machine told the scheduler during its slice.
+    pub(super) fn drain_notes(&mut self, id: TaskId) {
+        let notes = match &mut self.tasks[id].machine {
+            Some(m) => m.take_notes(),
+            None => return,
+        };
+        for n in notes {
+            match n {
+                Note::Produced {
+                    key,
+                    at,
+                    value,
+                    json,
+                } => self.produced(id, key, &at.to_string(), value, json),
+                Note::Failed { key, at, cancelled } => {
+                    self.producer_failed(id, key, &at.to_string(), cancelled);
+                }
+                Note::FrameClosed(path) => {
+                    if let Some(keys) = self.caches.by_frame.remove(&path) {
+                        for k in keys {
+                            self.caches.entries.remove(&k);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn produced(
+        &mut self,
+        id: TaskId,
+        key: KeyDigest,
+        at: &str,
+        value: Value,
+        json: Option<Value>,
+    ) {
+        let Some(f) = self.caches.flights.remove(&key) else {
+            return;
+        };
+        if self.replaying() {
+            self.replay_end(id, at, Some(value.clone()), false);
+            self.store_entry(&f.lookup, at, value);
+            return;
+        }
+        let name = self.cache_name(&f.lookup);
+        self.record(Event::CacheDone {
+            at: at.to_owned(),
+            cache: name,
+            outcome: "ok".to_owned(),
+        });
+        self.caches.graph.clear_producer(&key);
+        for (_, (w, wl)) in f.waiters {
+            self.caches
+                .graph
+                .remove_wait(&normalise(&self.tasks[w].label));
+            let _ = wl;
+            self.wake(w, CacheAnswer::Value(value.clone()));
+        }
+        // A persistent entry is written to the session's store at the end of the turn.
+        if f.lookup.kind.persistent()
+            && let Some(j) = json
+            && let Some(text) =
+                crate::control::store::encode_json(&j, crate::control::store::MAX_CACHE_BYTES)
+        {
+            let now = self.host.wall_clock().utc_micros;
+            let expires = f.lookup.ttl.and_then(|t| now.checked_add(t));
+            let k = self.store_key(&f.lookup);
+            self.caches.to_store.push((
+                Arc::clone(&f.lookup.package),
+                k,
+                f.lookup.type_hex.clone(),
+                expires,
+                text,
+            ));
+        }
+        self.store_entry(&f.lookup, at, value);
+    }
+
+    /// Keeps a produced value for the rest of the turn (or its frame), a heap slot each.
+    fn store_entry(&mut self, l: &Lookup, at: &str, value: Value) {
+        let heap = self.machine_of(0).heap().clone();
+        let Ok(charge) = heap.alloc(crate::heap::cost::SLOT * 4) else {
+            // Over the heap: the value is not kept (later lookups compute again).
+            return;
+        };
+        let now = self.host.wall_clock().utc_micros;
+        let frame =
+            matches!(l.kind, LookupKind::Cached(Scope::Frame)).then(|| Arc::clone(&l.frame));
+        if let Some(fr) = &frame {
+            self.caches
+                .by_frame
+                .entry(Arc::clone(fr))
+                .or_default()
+                .push(l.key);
+        }
+        let producer = at.to_owned();
+        self.caches.entries.insert(
+            l.key,
+            Entry {
+                value,
+                producer,
+                expires: if self.replaying() {
+                    None
+                } else {
+                    l.ttl.and_then(|t| now.checked_add(t))
+                },
+                frame,
+                _charge: charge,
+            },
+        );
+    }
+
+    fn producer_failed(&mut self, id: TaskId, key: KeyDigest, at: &str, cancelled: bool) {
+        let Some(mut f) = self.caches.flights.remove(&key) else {
+            return;
+        };
+        if self.replaying() {
+            self.replay_end(id, at, None, cancelled);
+            return;
+        }
+        let name = self.cache_name(&f.lookup);
+        self.record(Event::CacheDone {
+            at: at.to_owned(),
+            cache: name.clone(),
+            outcome: if cancelled { "cancelled" } else { "failed" }.to_owned(),
+        });
+        // Errors are not cached: the first waiter in branch-path order computes in its turn.
+        let Some((_, (w, wl))) = f.waiters.pop_first() else {
+            self.caches.graph.clear_producer(&key);
+            return;
+        };
+        let wat = wl.at.to_string();
+        self.record(Event::CachePromote {
+            at: wat.clone(),
+            cache: name,
+            from: at.to_owned(),
+        });
+        let norm = normalise(&self.tasks[w].label);
+        self.caches.graph.remove_wait(&norm);
+        self.caches.graph.set_producer(key, &norm);
+        self.caches.flights.insert(
+            key,
+            Flight {
+                producer: w,
+                at: wat,
+                lookup: wl,
+                waiters: f.waiters,
+            },
+        );
+        self.wake(w, CacheAnswer::Compute { registered: true });
+    }
+
+    /// A waiter was cancelled: only its wait ends.
+    pub(super) fn leave_wait(&mut self, id: TaskId) {
+        let Some((key, at)) = self.caches.waiting.remove(&id) else {
+            // A replay waiter parked on a producer.
+            for v in self.caches.parked_on.values_mut() {
+                v.retain(|(t, _)| *t != id);
+            }
+            return;
+        };
+        let norm = normalise(&self.tasks[id].label);
+        self.caches.graph.remove_wait(&norm);
+        let mut name = None;
+        if let Some(f) = self.caches.flights.get_mut(&key) {
+            f.waiters.remove(&order_key(&norm));
+            name = Some(f.lookup.clone());
+        }
+        if let Some(l) = name {
+            let cache = self.cache_name(&l);
+            self.record(Event::CacheLeave { at, cache });
+        }
+    }
+
+    /// A task ended while still the registered producer of a key (it cannot, since a producer
+    /// unwinds through its frame; for safety): its flights fail.
+    pub(super) fn orphaned(&mut self, id: TaskId) {
+        let keys: Vec<(KeyDigest, String)> = self
+            .caches
+            .flights
+            .iter()
+            .filter(|(_, f)| f.producer == id)
+            .map(|(k, f)| (*k, f.at.clone()))
+            .collect();
+        for (k, at) in keys {
+            self.producer_failed(id, k, &at, true);
+        }
+    }
+
+    // ---- the end of the turn ----
+
+    /// Writes the turn's persistent changes to the session's store: its `session` and `once`
+    /// entries and each package's state that changed. A replay writes nothing.
+    pub(super) fn commit(&mut self) {
+        if self.replaying() {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        for (package, key, ty, expires, text) in std::mem::take(&mut self.caches.to_store) {
+            store.cache_put(&package, &key, &ty, expires, text);
+        }
+        let m = self.machine_of(0);
+        let p = Arc::clone(m.prepared());
+        let heap = m.heap().clone();
+        let states: Vec<(Arc<str>, crate::control::StateSlot)> = m
+            .shared()
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(_, s)| s.changed.is_some())
+            .map(|(k, s)| (Arc::clone(k), s.clone()))
+            .collect();
+        for (package, slot) in states {
+            match slot.changed {
+                Some(Some(ty)) => {
+                    let Some(d) = digest::digest(&p, ty) else {
+                        continue;
+                    };
+                    let Ok(j) = crate::json::encode(&p, &heap, &slot.value, ty, &[], 0) else {
+                        continue;
+                    };
+                    // Labels make the text larger than the JSON `state.set` measured.
+                    if let Some(text) = crate::control::store::encode_json(
+                        &j,
+                        6 * crate::control::store::MAX_STATE_BYTES,
+                    ) {
+                        store.state_put(
+                            &package,
+                            crate::control::store::StateRecord {
+                                ty: crate::tape::hex(&d),
+                                value: Some(text),
+                            },
+                        );
+                    }
+                }
+                Some(None) => store.state_put(
+                    &package,
+                    crate::control::store::StateRecord {
+                        ty: String::new(),
+                        value: None,
+                    },
+                ),
+                None => {}
+            }
+        }
+    }
+
+    // ---- par_fold ----
+
+    /// Whether task `p`'s construct is a fold.
+    pub(super) fn is_fold(&self, p: TaskId) -> bool {
+        self.tasks[p]
+            .fork
+            .as_ref()
+            .is_some_and(|f| matches!(f.info.kind, ForkKind::Fold { .. }))
+    }
+
+    /// Delivers the next outcome of task `p`'s fold to `step`, when one is due and `step` is
+    /// idle: in index order, the next index once it has ended; in completion order, the next
+    /// that ended (live) or the next recorded (replay).
+    pub(super) fn fold_next(&mut self, p: TaskId) {
+        let replaying = self.replaying();
+        let tape = self.tape.clone();
+        let Some(f) = &mut self.tasks[p].fork else {
+            return;
+        };
+        let Some(fold) = &mut f.fold else { return };
+        if fold.busy || fold.over {
+            return;
+        }
+        let ForkKind::Fold { completion } = f.info.kind else {
+            return;
+        };
+        let idx = if completion {
+            if replaying {
+                if fold.order.is_none() {
+                    fold.order = Some(tape.map(|t| t.fold_order(&f.id)).unwrap_or_default());
+                }
+                let next = fold
+                    .order
+                    .as_ref()
+                    .and_then(|o| o.get(fold.delivered as usize).copied());
+                match next {
+                    Some(i) if f.results.get(i as usize).is_some_and(Option::is_some) => Some(i),
+                    _ => None,
+                }
+            } else {
+                fold.completed.pop_front()
+            }
+        } else {
+            let i = fold.delivered;
+            f.results
+                .get(i as usize)
+                .is_some_and(Option::is_some)
+                .then_some(i)
+        };
+        let Some(idx) = idx else { return };
+        let Some(outcome) = f.results.get_mut(idx as usize).and_then(Option::take) else {
+            return;
+        };
+        // Kept for the join's bookkeeping: delivered outcomes are not needed again.
+        f.results[idx as usize] = Some(Ok(Value::unit()));
+        fold.busy = true;
+        fold.delivered += 1;
+        let acc = fold.acc.clone();
+        let construct = f.id.to_string();
+        let loc = f.info.loc;
+        if completion {
+            self.record(Event::FoldDeliver {
+                construct,
+                index: idx,
+            });
+        }
+        let step_id = self.step_task(p);
+        let Some(s) = step_id else {
+            self.abort = Some(self.fault(p, "a `par_fold`'s step could not be started"));
+            return;
+        };
+        let step = self.tasks[p]
+            .machine
+            .as_ref()
+            .and_then(crate::machine::Machine::fold_step);
+        let (Some(step), Some(m)) = (step, self.tasks[s].machine.as_mut()) else {
+            return;
+        };
+        m.fold_call(&step, acc, idx, outcome, loc);
+        // `step` runs in the caller: it takes a slot ahead of the branches waiting to start.
+        self.tasks[s].state = State::NeedSlot(None);
+        let order = self.tasks[s].order.clone();
+        self.queue.insert((0, order), s);
+    }
+
+    /// The step task of task `p`'s fold, made at its first delivery.
+    fn step_task(&mut self, p: TaskId) -> Option<TaskId> {
+        if let Some(s) = self.tasks[p]
+            .fork
+            .as_ref()
+            .and_then(|f| f.fold.as_ref())
+            .and_then(|f| f.step)
+        {
+            return Some(s);
+        }
+        let m = self.tasks[p].machine.as_ref()?.spawn_step()?;
+        let label: Arc<str> = Arc::from(format!("{}|{}", m.frame().path, m.branch_path()));
+        let (site, occ, node) = {
+            let f = self.tasks[p].fork.as_ref()?;
+            (f.info.site, f.info.occurrence, f.info.frame.node)
+        };
+        let id = self.tasks.len();
+        let mut t = super::Task::new(None, Some(p), u32::MAX, node);
+        let mut order = self.tasks[p].order.clone();
+        order.extend([site, occ, u32::MAX]);
+        t.order = order;
+        t.inherited = self.deadline(p);
+        t.label = Arc::clone(&label);
+        t.state = State::Idle;
+        t.fold_step = true;
+        let mut m = m;
+        if let Some(tape) = self.tape.as_ref().filter(|t| t.replaying()) {
+            t.replay_cancel = tape.cancel_point(&label);
+            if let Some(total) = tape.step_total(&label) {
+                m.cap_steps(total);
+            }
+        }
+        t.machine = Some(m);
+        self.tasks.push(t);
+        if let Some(fold) = self.tasks[p].fork.as_mut().and_then(|f| f.fold.as_mut()) {
+            fold.step = Some(id);
+        }
+        Some(id)
+    }
+
+    /// A call of `step` ended (its machine reported `Done`).
+    pub(super) fn fold_step_done(&mut self, s: TaskId, outcome: Outcome) {
+        self.release_slot(s);
+        self.tasks[s].state = State::Idle;
+        let Some(p) = self.tasks[s].parent else {
+            return;
+        };
+        let read = match &outcome {
+            Outcome::Returned(v) => self.tasks[s]
+                .machine
+                .as_ref()
+                .and_then(|m| m.read_fold(v))
+                .ok_or_else(|| {
+                    self.invalid(
+                        s,
+                        "`par_fold`'s step returned something other than a `Fold`",
+                        Loc::default(),
+                    )
+                }),
+            Outcome::Raised(e) => Err(e.clone()),
+        };
+        let mut cancel = false;
+        if let Some(f) = &mut self.tasks[p].fork
+            && let Some(fold) = &mut f.fold
+        {
+            fold.busy = false;
+            match read {
+                Ok((stop, acc)) => {
+                    fold.acc = acc;
+                    if stop {
+                        fold.stopped = true;
+                        fold.over = true;
+                        cancel = true;
+                    }
+                }
+                Err(e) => {
+                    // A raise in `step` cancels the branches and propagates.
+                    if f.failed.is_none() {
+                        f.failed = Some((u32::MAX, e));
+                    }
+                    fold.over = true;
+                    cancel = true;
+                }
+            }
+        }
+        if cancel {
+            if let Some(f) = &mut self.tasks[p].fork {
+                f.closed = true;
+            }
+            self.cancel_children(p);
+        } else {
+            self.fold_next(p);
+        }
+        self.maybe_join(p);
+    }
+
+    /// Whether task `p`'s fold is done: no `step` running, and every outcome delivered or the
+    /// fold over.
+    pub(super) fn fold_settled(&self, p: TaskId) -> bool {
+        let Some(f) = &self.tasks[p].fork else {
+            return true;
+        };
+        let Some(fold) = &f.fold else { return true };
+        !fold.busy && (fold.over || f.failed.is_some() || fold.delivered >= f.info.count)
+    }
+
+    /// The fold's answer, and the step machine's steps, once it is settled.
+    pub(super) fn fold_result(&mut self, p: TaskId) -> (Result<(Value, u32, bool), RtError>, u64) {
+        let Some(f) = &mut self.tasks[p].fork else {
+            return (Err(self.fault(p, "no fold")), 0);
+        };
+        let failed = f.failed.take();
+        let Some(fold) = &mut f.fold else {
+            return (Err(self.fault(p, "no fold")), 0);
+        };
+        let r = match failed {
+            Some((_, e)) => Err(e),
+            None => Ok((fold.acc.clone(), fold.delivered, fold.stopped)),
+        };
+        let mut steps = 0;
+        if let Some(s) = fold.step.take() {
+            steps = self.tasks[s]
+                .machine
+                .as_ref()
+                .map_or(0, crate::machine::Machine::steps);
+            let label = self.tasks[s].label.to_string();
+            self.record(Event::Steps {
+                branch: label.clone(),
+                steps,
+            });
+            if let Some(t) = self.tape.as_ref().filter(|t| t.replaying())
+                && let Err(msg) = t.check_steps(&label, steps)
+            {
+                self.abort = Some(self.fault(s, &msg));
+            }
+            self.tasks[s].machine = None;
+            self.tasks[s].state = State::Done(Outcome::Returned(Value::unit()));
+        }
+        (r, steps)
+    }
+
+    /// An outcome of a fold's branch: propagating classes end the fold (as for
+    /// `par_map_settled`); the rest wait for `step`.
+    pub(super) fn fold_outcome(
+        &mut self,
+        p: TaskId,
+        index: u32,
+        r: &Result<Value, RtError>,
+        was_cancelled: bool,
+    ) -> bool {
+        let Some(f) = &mut self.tasks[p].fork else {
+            return false;
+        };
+        let Some(fold) = &mut f.fold else {
+            return false;
+        };
+        if let Err(e) = r
+            && !was_cancelled
+            && matches!(
+                e.class,
+                ErrClass::Fatal | ErrClass::Replay | ErrClass::Budget | ErrClass::Cancelled
+            )
+        {
+            if f.failed.is_none() {
+                f.failed = Some((index, e.clone()));
+            }
+            fold.over = true;
+            return true;
+        }
+        if !was_cancelled && !fold.over {
+            fold.completed.push_back(index);
+        }
+        false
+    }
+}
+
+/// A `par_fold` as it runs.
+#[derive(Debug)]
+pub(super) struct FoldRun {
+    pub acc: Value,
+    pub delivered: u32,
+    pub stopped: bool,
+    /// `step` is running.
+    pub busy: bool,
+    /// `Stop`, a raise in `step` or a propagating outcome ended it.
+    pub over: bool,
+    /// Ended branches not delivered yet, in completion order (live).
+    pub completed: std::collections::VecDeque<u32>,
+    /// The recorded delivery order (replay, `order: completion`).
+    pub order: Option<Vec<u32>>,
+    pub step: Option<TaskId>,
+}

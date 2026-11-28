@@ -126,6 +126,9 @@ pub(crate) enum PKind {
         name: Arc<str>,
         args: Box<[NodeId]>,
         order: Box<[ArgFrom]>,
+        /// The type arguments, by index into the program's types (`cached::<T>` keys its
+        /// entries by `T`'s digest; `state.*` works at the package's state type).
+        type_args: Box<[u32]>,
     },
     Field(NodeId, Arc<str>),
     OptChain(NodeId, u32, NodeId),
@@ -218,8 +221,15 @@ pub(crate) struct PFunc {
 #[derive(Debug)]
 pub(crate) enum PItemKind {
     Func(u32),
-    Const { node: NodeId, slots: u32 },
-    State,
+    Const {
+        node: NodeId,
+        slots: u32,
+    },
+    /// The package's `state` initialiser (a constant expression).
+    State {
+        node: NodeId,
+        slots: u32,
+    },
 }
 
 #[derive(Debug)]
@@ -311,6 +321,10 @@ pub struct Prepared {
     pub(crate) hashes: Vec<[u8; 32]>,
     pub(crate) rt: Runtime,
     by_name: HashMap<(String, String), u32>,
+    /// Each package's `state` item, by package name.
+    pub(crate) states: HashMap<Arc<str>, u32>,
+    /// Type digests already computed, by type index (`crate::control::digest`).
+    pub(crate) digests: std::sync::Mutex<HashMap<u32, Option<[u8; 32]>>>,
 }
 
 /// A package a program holds: its name and IR hash.
@@ -537,6 +551,8 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
                 .collect(),
             rt,
             by_name: HashMap::new(),
+            states: HashMap::new(),
+            digests: std::sync::Mutex::new(HashMap::new()),
         },
         item_index: HashMap::new(),
         depth: 0,
@@ -577,9 +593,15 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
                     node: p.expr(value),
                     slots: *slots,
                 },
-                ir::ItemKind::State { .. } => PItemKind::State,
+                ir::ItemKind::State { value, slots } => PItemKind::State {
+                    node: p.expr(value),
+                    slots: *slots,
+                },
             };
             let index = u32::try_from(p.out.items.len()).unwrap_or(u32::MAX);
+            if matches!(kind, PItemKind::State { .. }) {
+                p.out.states.insert(Arc::from(m.package.as_str()), index);
+            }
             p.out
                 .by_name
                 .insert((m.path.clone(), item.name.clone()), index);
@@ -774,6 +796,19 @@ impl Preparer<'_> {
                 index,
             } => PKind::Is(self.expr(value), *enum_, *index),
             E::Call {
+                callee: ir::Callee::Builtin(name),
+                args,
+                order,
+                type_args,
+            } if crate::control::scheduled(name) => PKind::Effect {
+                // `par_fold` and `memo` are pure but need the frame, the branch and an
+                // occurrence: the interpreter runs them as its own effects.
+                name: Arc::from(name.as_str()),
+                args: self.exprs(args),
+                order: order.clone().into_boxed_slice(),
+                type_args: type_args.clone().into_boxed_slice(),
+            },
+            E::Call {
                 callee,
                 args,
                 order,
@@ -802,11 +837,12 @@ impl Preparer<'_> {
                 builtin,
                 args,
                 order,
-                ..
+                type_args,
             } => PKind::Effect {
                 name: Arc::from(builtin.as_str()),
                 args: self.exprs(args),
                 order: order.clone().into_boxed_slice(),
+                type_args: type_args.clone().into_boxed_slice(),
             },
             E::Field { object, name } => PKind::Field(self.expr(object), Arc::from(name.as_str())),
             E::OptChain { object, slot, then } => {
@@ -1083,5 +1119,7 @@ pub(crate) fn empty_for_tests() -> Prepared {
             prelude_enums: HashMap::new(),
         },
         by_name: HashMap::new(),
+        states: HashMap::new(),
+        digests: std::sync::Mutex::new(HashMap::new()),
     }
 }
