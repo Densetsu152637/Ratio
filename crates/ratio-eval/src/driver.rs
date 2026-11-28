@@ -465,12 +465,17 @@ impl Scheduler {
                 return Poll::Pending;
             }
             if !progressed {
-                if self.replay_stalled() {
-                    self.abort = Some(self.fault(
-                        0,
-                        "the replay stalled: a task waits for something the tape promised and \
-                         this run will never do",
-                    ));
+                if self.stalled() {
+                    let e = if self.replaying() {
+                        self.fault(
+                            0,
+                            "the replay stalled: a task waits for something the tape promised \
+                             and this run will never do",
+                        )
+                    } else {
+                        self.fatal("the scheduler stalled: no task can make progress")
+                    };
+                    self.abort = Some(e);
                     continue;
                 }
                 return Poll::Pending;
@@ -478,19 +483,23 @@ impl Scheduler {
         }
     }
 
-    /// In replay, whether nothing can make progress any more: the turn has not ended, and no
-    /// task runs or awaits anything that will wake it (a host answer, a timer, a pool job, an
-    /// admission, the fence, a drain), so a task parked on a producer or a fold waiting for a
-    /// delivery that a crafted tape promised waits for ever. Live, waits always end (they
-    /// depend on running tasks), so this is replay's alone.
-    fn replay_stalled(&self) -> bool {
-        if !self.replaying() || self.finished.is_some() || !self.drains.is_empty() {
+    /// Whether nothing can make progress any more, so returning `Pending` would wait for ever:
+    /// the turn has not ended, no drain is outstanding, and no task runs or awaits anything
+    /// that will wake the scheduler (a host answer, a timer, a pool job, an admission, the
+    /// fence, a wait, a timeout scope's timer, a slot). In replay, a task parked on a producer
+    /// or a fold waiting for a delivery that a crafted tape promised stalls so (`Replay`).
+    /// Live, every wait depends on a running task, so a stall is an interpreter defect
+    /// (`Fatal`); there the turn's cancellation, while unfired, also counts as able to wake the
+    /// scheduler whenever some task could act on it (a waiter it would release, a construct
+    /// with branches it would skip), and anything not proven stuck counts as not stalled.
+    fn stalled(&self) -> bool {
+        if self.finished.is_some()
+            || !self.drains.is_empty()
+            || matches!(self.tasks[0].state, State::Done(_))
+        {
             return false;
         }
-        if matches!(self.tasks[0].state, State::Done(_)) {
-            return false;
-        }
-        !self.tasks.iter().any(|t| {
+        let busy = self.tasks.iter().any(|t| {
             matches!(
                 t.state,
                 State::Ready
@@ -499,8 +508,37 @@ impl Scheduler {
                     | State::Pool(_)
                     | State::Sleep(_)
                     | State::Fenced(_)
-            )
-        })
+                    | State::NeedSlot(_)
+            ) || t.scopes.iter().any(|(_, _, timer)| timer.is_some())
+        });
+        if busy {
+            return false;
+        }
+        if self.replaying() {
+            return true;
+        }
+        let actable = self.tasks.iter().any(|t| {
+            matches!(t.state, State::CacheWait)
+                || (matches!(t.state, State::Parked)
+                    && t.fork
+                        .as_ref()
+                        .is_none_or(|f| !f.closed && f.next < f.info.count))
+        });
+        !actable || self.cancel.is_cancelled()
+    }
+
+    /// A program defect of the scheduler's own: fatal, so nothing swallows it.
+    fn fatal(&self, message: &str) -> RtError {
+        let p = std::sync::Arc::clone(self.machine_of(0).prepared());
+        let mut e = crate::error::raise(
+            &p,
+            crate::error::Kind::Invalid,
+            message,
+            crate::labels::Labels::NONE,
+            Loc::default(),
+        );
+        e.class = ErrClass::Fatal;
+        e
     }
 
     fn replaying(&self) -> bool {
