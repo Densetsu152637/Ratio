@@ -34,7 +34,13 @@ fn args_of(text: &str) -> Vec<Value> {
             if let Some(s) = a.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
                 secret(&unescape(s))
             } else {
-                Value::int(a.parse().expect("an Int argument")).with_labels(SECRET)
+                match (a, a.parse::<i64>(), a.parse::<f64>()) {
+                    ("true" | "false", ..) => Value::bool(a == "true"),
+                    (_, Ok(i), _) => Value::int(i),
+                    (_, _, Ok(f)) => Value::float(f),
+                    _ => panic!("an Int, Float or Bool argument: {a}"),
+                }
+                .with_labels(SECRET)
             }
         })
         .collect()

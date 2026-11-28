@@ -14,9 +14,7 @@ use std::fs;
 use std::path::Path;
 
 /// The modules whose table entries later stages complete (their Needs are all `pure`).
-const PENDING: &[&str] = &[
-    "math", "hash", "diff", "template", "vec", "path", "url", "codec",
-];
+const PENDING: &[&str] = &[];
 
 /// Reviewed against `Traits::local`: nothing a program gives these reaches a model, the network,
 /// a command, another agent or persisted state. Most take no data at all (no argument, or only

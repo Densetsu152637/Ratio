@@ -1,12 +1,36 @@
 # The Ratio specification
 
-Version: draft 0.18 (2026-11-29). Status: design; stages 1 to 8, 10 and 11a of the
+Version: draft 0.19 (2026-11-29). Status: design; stages 1 to 10 and 11a of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
-`json`, `list` and `map` built-ins, frames, and the host, the tape and the scheduler) and stage C (the checker's signatures for every built-in
-outside stage 9's, and `ratio check`) are built in this repository.
+`json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, and the host, the tape and the scheduler) and stage C (the checker's signatures for every built-in
+and `ratio check`) are built in this repository.
 
-**Changes in draft 0.18.** Errata from stage C, checker-complete, from stage 11a's final review,
+**Changes in draft 0.19.** Errata from stage 9, the `math`, `hash`, `diff`, `template`, `vec`,
+`path`, `url` and `codec` built-ins. No grammar change.
+
+- `diff` is a shortest edit script, not Myers' algorithm, whose time exceeds the `product`
+  class's bound on very unequal inputs; `Diff`, `DiffLine`, `Url` and `DiffOp` are declared
+  among the shared types, generic in the text type so that what comes out of untrusted text is
+  untrusted; `diff.unified` and `diff.apply` state their line model and refusals (chapter 06,
+  `diff`, README).
+- `template` states its dialect: `{{.}}`, scope lookup, what is falsy, what is refused and why
+  `render` is `Untrusted<Str>` (chapter 06, `template`).
+- `hash.stable` writes `-0.0` as `0.0` and leaves out `none` fields, is charged for the
+  canonical text it writes, and `hash.short`'s `n` is limited to 0..64 (chapter 06, `hash`).
+- `math`: `pow` is for `Int` and `Float`; statistics of `Duration` and `Money` are in seconds and
+  units; `round` rounds on the exact binary value; the transcendental functions are computed
+  from exactly specified operations so their bits do not depend on the machine (chapter 06,
+  `math`).
+- `url.parse` is the strict subset of the WHATWG parser and says what it refuses; `file:` hosts,
+  IPv4 spellings, ports and the case of hosts are stated; `csv_parse` and `csv_write` state
+  their strictness (chapter 06, `url`, `codec`).
+- `path.normalize` keeps a `./` before a relative path's leading drive-like component, and
+  `path.relative_to` returns `none` when the rest would start with one (chapter 06, `path`).
+- The conformance directory for the library is `conformance/data/`, one file per built-in
+  (chapter 10, the conformance suite).
+
+**Changes in draft 0.18** (kept for reference). Errata from stage C, checker-complete, from stage 11a's final review,
 and from the roadmap (Consul). No grammar change.
 
 - An optional callback is written `f: fn(A) -> B = none` (`model.stream`'s and `model.loop`'s

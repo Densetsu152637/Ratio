@@ -140,6 +140,13 @@ type Plan = { goal: Str, steps: [PlanStep], assumptions: [Str], open_questions: 
 type PlanStep = { title: Str, status: StepStatus, depends_on: [Str], owner?: Str, acceptance?: Str }
 enum StepStatus { pending, in_progress, done, blocked, skipped }
 
+// Diffs, URLs and vectors (generic in the text type: the diff or parse of untrusted text is untrusted)
+enum DiffOp { equal, insert, delete }
+type DiffLine<T> = { op: DiffOp, text: T }
+type Diff<T> = [DiffLine<T>]
+type DiffStats = { added: Int, removed: Int, unchanged: Int }
+type Url<T> = { scheme: T, host: T, port?: Int, path: T, query: Map<T, T>, fragment?: T }
+
 // Results and stopping
 enum Result<T> { Ok { value: T }, Err { error: Error } }
 enum JsonType { null, bool, number, string, array, object }          // json.type_of

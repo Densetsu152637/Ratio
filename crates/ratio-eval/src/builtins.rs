@@ -178,11 +178,26 @@ const REGEX: u8 = 2 | OFFLOAD;
 /// A `re` built-in that iterates over matches, debiting its later work as it goes: with a
 /// pool, it is offloaded whenever the steps left could pay for a long run.
 const REGEX_ITER: u8 = 4 | REGEX;
+/// Sizing the arguments reads them (a diff counts lines): the characters read are debited
+/// first, as `linear`, so a refusal never leaves unpaid work.
+const SCANS: u8 = 8;
+const SCANS_OFFLOAD: u8 = SCANS | OFFLOAD;
 const NONE: u8 = 0;
 
 impl Builtin {
     pub(crate) fn offloadable(&self) -> bool {
         self.flags & OFFLOAD != 0 && matches!(self.imp, Imp::Pure(_))
+    }
+
+    /// The characters sizing reads, to be debited before it does (see [`SCANS`]).
+    pub(crate) fn scan_chars(&self, args: &Args) -> u64 {
+        if self.flags & SCANS == 0 {
+            return 0;
+        }
+        args.iter()
+            .flatten()
+            .filter_map(Value::as_text)
+            .fold(0u64, |n, t| n.saturating_add(t.len() as u64))
     }
 
     pub(crate) fn regex(&self) -> bool {
@@ -308,6 +323,24 @@ pub(crate) fn output_size(v: &Value) -> u64 {
         _ => size(v),
     }
 }
+
+// ---- stage 9: math, hash, diff, template, vec, path, url and codec (data III) ----
+mod codec;
+mod data3;
+mod diff;
+mod fmath;
+mod hash;
+mod math;
+mod path;
+mod template;
+mod url;
+mod vec;
+
+use diff::{s_lines, s_unified, s_words};
+use math::s_list;
+use template::s_template;
+use url::s_with_query;
+use vec::{s_top_k, s_vec, s_weight_two_lists};
 
 // ---- the table ----
 
@@ -462,6 +495,70 @@ table! {
     "math.abs", Const, A(s_none), NONE, Imp::Pure(math_abs);
     "math.min", Const, A(s_none), NONE, Imp::Pure(math_min);
     "math.max", Const, A(s_none), NONE, Imp::Pure(math_max);
+    // ---- stage 9: math (the scalar built-ins are `const`; abs, min and max are above) ----
+    "math.sign", Const, A(s_none), OFFLOAD, Imp::Pure(math::sign);
+    "math.clamp", Const, A(s_none), OFFLOAD, Imp::Pure(math::clamp);
+    "math.floor", Const, A(s_none), OFFLOAD, Imp::Pure(math::floor);
+    "math.ceil", Const, A(s_none), OFFLOAD, Imp::Pure(math::ceil);
+    "math.round", Const, A(s_none), OFFLOAD, Imp::Pure(math::round);
+    "math.trunc", Const, A(s_none), OFFLOAD, Imp::Pure(math::trunc);
+    "math.to_float", Const, A(s_none), OFFLOAD, Imp::Pure(math::to_float);
+    "math.sqrt", Const, A(s_none), OFFLOAD, Imp::Pure(math::sqrt);
+    "math.pow", Const, A(s_none), OFFLOAD, Imp::Pure(math::pow);
+    "math.exp", Const, A(s_none), OFFLOAD, Imp::Pure(math::exp);
+    "math.ln", Const, A(s_none), OFFLOAD, Imp::Pure(math::ln);
+    "math.log2", Const, A(s_none), OFFLOAD, Imp::Pure(math::log2);
+    "math.log10", Const, A(s_none), OFFLOAD, Imp::Pure(math::log10);
+    "math.is_nan", Const, A(s_none), OFFLOAD, Imp::Pure(math::is_nan);
+    "math.mean", Linear, A(s_list), OFFLOAD, Imp::Pure(math::mean);
+    "math.variance", Linear, A(s_list), OFFLOAD, Imp::Pure(math::variance);
+    "math.stdev", Linear, A(s_list), OFFLOAD, Imp::Pure(math::stdev);
+    "math.softmax", Linear, A(s_list), OFFLOAD, Imp::Pure(math::softmax);
+    "math.argmax", Linear, A(s_list), OFFLOAD, Imp::Pure(math::argmax);
+    "math.argmin", Linear, A(s_list), OFFLOAD, Imp::Pure(math::argmin);
+    "math.entropy", Linear, A(s_list), OFFLOAD, Imp::Pure(math::entropy);
+    "math.median", NLogN, A(s_list), OFFLOAD, Imp::Pure(math::median);
+    "math.percentile", NLogN, A(s_list), OFFLOAD, Imp::Pure(math::percentile);
+    "math.mode", NLogN, A(s_list), OFFLOAD, Imp::Pure(math::mode);
+    // ---- end of stage 9's math ----
+    // ---- stage 9, continued: hash, diff, template, vec, path, url and codec ----
+    "hash.sha256", Linear, A(s_first), OFFLOAD, Imp::Pure(hash::sha256);
+    "hash.blake3", Linear, A(s_first), OFFLOAD, Imp::Pure(hash::blake3);
+    "hash.stable", Linear, A(s_weight_first), NONE, Imp::Task(hash::stable);
+    "hash.short", Linear, A(s_weight_first), NONE, Imp::Task(hash::short);
+    "diff.lines", Product, A(s_lines), SCANS_OFFLOAD, Imp::Pure(diff::lines);
+    "diff.words", Product, A(s_words), SCANS_OFFLOAD, Imp::Pure(diff::words);
+    "diff.unified", Product, A(s_unified), SCANS_OFFLOAD, Imp::Pure(diff::unified);
+    "diff.apply", Linear, A(s_two), OFFLOAD, Imp::Pure(diff::apply);
+    "diff.stats", Linear, A(s_weight_first), OFFLOAD, Imp::Pure(diff::stats);
+    "template.render", Linear, A(s_template), NONE, Imp::Task(template::render);
+    "template.names", Linear, A(s_first), OFFLOAD, Imp::Pure(template::names);
+    "vec.dot", Linear, A(s_weight_two_lists), OFFLOAD, Imp::Pure(vec::dot);
+    "vec.norm", Linear, A(s_vec), OFFLOAD, Imp::Pure(vec::norm);
+    "vec.normalize", Linear, A(s_vec), OFFLOAD, Imp::Pure(vec::normalize);
+    "vec.cosine", Linear, A(s_weight_two_lists), OFFLOAD, Imp::Pure(vec::cosine);
+    "vec.add", Linear, A(s_weight_two_lists), OFFLOAD, Imp::Pure(vec::add);
+    "vec.mean", Linear, A(s_vec), OFFLOAD, Imp::Pure(vec::mean);
+    "vec.top_k", NLogN, A(s_top_k), OFFLOAD, Imp::Pure(vec::top_k);
+    "path.join", Linear, A(s_weight_first), OFFLOAD, Imp::Pure(path::join);
+    "path.parent", Linear, A(s_first), OFFLOAD, Imp::Pure(path::parent);
+    "path.name", Linear, A(s_first), OFFLOAD, Imp::Pure(path::name);
+    "path.stem", Linear, A(s_first), OFFLOAD, Imp::Pure(path::stem);
+    "path.ext", Linear, A(s_first), OFFLOAD, Imp::Pure(path::ext);
+    "path.normalize", Linear, A(s_first), OFFLOAD, Imp::Pure(path::normalize);
+    "path.is_absolute", Linear, A(s_first), OFFLOAD, Imp::Pure(path::is_absolute);
+    "path.relative_to", Linear, A(s_two), OFFLOAD, Imp::Pure(path::relative_to);
+    "url.parse", Linear, A(s_first), OFFLOAD, Imp::Pure(url::parse);
+    "url.host", Linear, A(s_first), OFFLOAD, Imp::Pure(url::host);
+    "url.with_query", Linear, A(s_with_query), OFFLOAD, Imp::Pure(url::with_query);
+    "url.encode", Linear, A(s_first), OFFLOAD, Imp::Pure(url::encode);
+    "url.decode", Linear, A(s_first), OFFLOAD, Imp::Pure(url::decode);
+    "codec.base64_encode", Linear, A(s_first), OFFLOAD, Imp::Pure(codec::base64_encode);
+    "codec.base64_decode", Linear, A(s_first), OFFLOAD, Imp::Pure(codec::base64_decode);
+    "codec.hex_encode", Linear, A(s_first), OFFLOAD, Imp::Pure(codec::hex_encode);
+    "codec.hex_decode", Linear, A(s_first), OFFLOAD, Imp::Pure(codec::hex_decode);
+    "codec.csv_parse", Linear, A(s_first), OFFLOAD, Imp::Pure(codec::csv_parse);
+    "codec.csv_write", Linear, A(s_weight_first), OFFLOAD, Imp::Pure(codec::csv_write);
     // ---- frames (stage 10) ----
     "question", Const, A(s_none), NONE, Imp::Pure(crate::frame::meta::question);
 }

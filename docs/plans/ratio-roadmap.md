@@ -166,13 +166,13 @@ Related docs: `spec/10-implementation.md` (authoritative stage definitions), `CO
   propagation tests for every operator; branch restrictions; steps, heap and call-depth limits.
 - Status: done (PR #8, edc3dad, released as v0.1.0)
 
-## Stages 7, 8, 9: Data I, II, III
+## Stages 7, 8 done; 9 in review (draft 0.19): Data I, II, III
 
 - Depends on: 6 (7, then 8, then 9). Owned paths: built-in modules, `conformance/data/**`.
 - Acceptance checks: one conformance test per built-in with each row's failures and label
   propagation; stage 9 adds float determinism with fixed bit patterns.
-- Status: 7 done (PR #9, 4837678); 8 done (PR #12, dfb3d8f; spec draft 0.16); 9 security review
-  converged (3 rounds), branch feat/wt-s9-data3 at ed6ad7a, takes the next free draft after C
+- Status: 7 done (PR #9, 4837678); 8 done (PR #12, dfb3d8f; spec draft 0.16); 9 in review
+  (draft 0.19; security review converged in 3 rounds, branch feat/wt-s9-data3)
 
 ## Stage 10: Frames (security review)
 
@@ -201,7 +201,7 @@ Related docs: `spec/10-implementation.md` (authoritative stage definitions), `CO
   `ratio check` but for the stage 8 and 9 built-ins and listed errata; `ratio check [--json]`
   with exit statuses 0, 1 and 2, `ratio --version` and `ratio help`, tested on the built
   binary; `bash scripts/check-rust.sh` and `scripts/ci/check-links.py` clean.
-- Status: in review (draft 0.18).
+- Status: done (PR #15, cef5586; draft 0.18).
 
 ## Stage 11: Host, tape and concurrency (security review)
 
@@ -223,7 +223,7 @@ PC-4 and PC-9 in 11b).
   every dimension (the suite Imperium's `RatioHost::open_frame` must also pass, stage 13); the
   throwaway Imperium `RatioHost` spike's result against the candidate commit is recorded in the PR
   before merge (the spike code is never merged).
-- Status: done (PR #13, a47dfd6; draft 0.17). On merge: message "Imperium Implementation" (G6).
+- Status: done (PR #13, a47dfd6; draft 0.17; released in v0.2.0). On merge: message "Imperium Implementation" (G6).
 
 ### Stage 11b: Control, rand, time, state
 
