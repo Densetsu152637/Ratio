@@ -1224,7 +1224,8 @@ impl Scheduler {
                     .any(|&c| self.tasks[c].cancelled)
             });
         if !done && !closed && !cancelled && self.replaying() {
-            let msg = "a `par_fold`'s recorded deliveries cannot all be made: every branch has                        ended and the tape names no outcome left to deliver";
+            let msg = "a `par_fold`'s recorded deliveries cannot all be made: every branch has \
+                       ended and the tape names no outcome left to deliver";
             self.abort = Some(self.fault(p, msg));
         }
         true

@@ -466,8 +466,11 @@ impl Scheduler {
             }
             if !progressed {
                 if self.replay_stalled() {
-                    self.abort =
-                        Some(self.fault(0, "the replay stalled: a task waits for something the                                             tape promised and this run will never do"));
+                    self.abort = Some(self.fault(
+                        0,
+                        "the replay stalled: a task waits for something the tape promised and \
+                         this run will never do",
+                    ));
                     continue;
                 }
                 return Poll::Pending;
