@@ -421,6 +421,8 @@ Both `/` and `\` are separators on input; output uses `/`.
 | `path.is_absolute` | `(p: S) -> Bool` | Starts with `/`, a drive letter or a UNC prefix | — |
 | `path.relative_to` | `(p: S, base: S) -> S?` | `p` relative to `base`, lexically; `none` when not under it | — |
 
+`normalize` keeps a `./` in front of a relative path whose first component reads as a drive (a letter and a colon), so that resolving `a/../C:/x` away does not make a drive path; `relative_to` returns `none` when the rest would start with such a component, or with `..`.
+
 ## `url`
 
 | Built-in | Signature | Semantics | Fails with |

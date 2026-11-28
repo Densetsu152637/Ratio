@@ -25,6 +25,8 @@ and `ratio check`) are built in this repository.
 - `url.parse` is the strict subset of the WHATWG parser and says what it refuses; `file:` hosts,
   IPv4 spellings, ports and the case of hosts are stated; `csv_parse` and `csv_write` state
   their strictness (chapter 06, `url`, `codec`).
+- `path.normalize` keeps a `./` before a relative path's leading drive-like component, and
+  `path.relative_to` returns `none` when the rest would start with one (chapter 06, `path`).
 - The conformance directory for the library is `conformance/data/`, one file per built-in
   (chapter 10, the conformance suite).
 

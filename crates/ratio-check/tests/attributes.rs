@@ -453,9 +453,7 @@ const EFFECTS: &[(&str, &str)] = &[
 
 /// Parameter types the table writes differently from chapter 06, each for a documented reason
 /// (`src/builtins.rs` and the crate README): `(built-in, parameter, the table's type)`.
-/// `Diff` is generic in the text type (`Diff<T>`), so that the diff of untrusted text is
-/// untrusted (`std/prelude.ratio`; erratum proposed for chapter 06's shared types).
-const TYPE_DIFFERENCES: &[(&str, &str, &str)] = &[("diff.stats", "d", "Diff<T>")];
+const TYPE_DIFFERENCES: &[(&str, &str, &str)] = &[];
 
 /// Combinators chapter 06 writes `as f` that are not `@pure` here: `once` stores its result in
 /// the session's journal, like `cached` with `session` scope (chapter 06, caching).
