@@ -329,12 +329,25 @@ struct Inner {
     by_key: HashMap<String, u64>,
     cache_bytes: usize,
     states: HashMap<String, StateRecord>,
-    journal: Vec<String>,
+    /// The records waiting for `take_journal`, in the order they were written: only the
+    /// newest for each cache key and each package (a replaced one leaves a hole, compacted as
+    /// the holes grow).
+    journal: Vec<Option<(Pending, String)>>,
+    pending: HashMap<Pending, usize>,
     seq: u64,
 }
 
+/// What a pending journal record is about: a cache key, or a package's state.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Pending {
+    Cache(String),
+    State(String),
+}
+
 impl Inner {
-    fn evict_for(&mut self, bytes: usize) {
+    /// Evicts the oldest entries until `bytes` more fit; returns the keys evicted.
+    fn evict_for(&mut self, bytes: usize) -> Vec<String> {
+        let mut out = Vec::new();
         while self.cache_bytes + bytes > MAX_CACHE_BYTES {
             let Some((&seq, _)) = self.cache.iter().next() else {
                 break;
@@ -342,25 +355,48 @@ impl Inner {
             if let Some(r) = self.cache.remove(&seq) {
                 self.cache_bytes -= r.value.len();
                 self.by_key.remove(&r.key);
+                out.push(r.key);
+            }
+        }
+        out
+    }
+
+    /// Queues `line` for the journal, replacing the pending record about the same thing.
+    fn journal_push(&mut self, about: Pending, line: String) {
+        if let Some(i) = self.pending.remove(&about)
+            && let Some(slot) = self.journal.get_mut(i)
+        {
+            *slot = None;
+        }
+        self.pending.insert(about.clone(), self.journal.len());
+        self.journal.push(Some((about, line)));
+        if self.journal.len() > 2 * self.pending.len() + 16 {
+            self.journal.retain(Option::is_some);
+            for (i, slot) in self.journal.iter().enumerate() {
+                if let Some((a, _)) = slot {
+                    self.pending.insert(a.clone(), i);
+                }
             }
         }
     }
 
-    fn put_cache(&mut self, mut r: CacheRecord) {
+    /// Stores an entry; returns the keys its room evicted.
+    fn put_cache(&mut self, mut r: CacheRecord) -> Vec<String> {
         if r.value.len() > MAX_CACHE_BYTES {
-            return;
+            return Vec::new();
         }
         if let Some(old) = self.by_key.remove(&r.key)
             && let Some(o) = self.cache.remove(&old)
         {
             self.cache_bytes -= o.value.len();
         }
-        self.evict_for(r.value.len());
+        let evicted = self.evict_for(r.value.len());
         self.seq += 1;
         r.seq = self.seq;
         self.cache_bytes += r.value.len();
         self.by_key.insert(r.key.clone(), r.seq);
         self.cache.insert(r.seq, r);
+        evicted
     }
 }
 
@@ -430,6 +466,18 @@ impl SessionStore {
         J::Obj(m).text()
     }
 
+    /// The record of an eviction: a restore removes the entry, so restoring a journal never
+    /// brings back what the store evicted, whatever records were coalesced away.
+    fn evict_line(&self, key: &str) -> String {
+        let mac = self.seal(&["evict", key]);
+        J::Obj(vec![
+            ("ratio".to_owned(), J::Str("evict".to_owned())),
+            ("key".to_owned(), J::Str(key.to_owned())),
+            ("mac".to_owned(), J::Str(mac)),
+        ])
+        .text()
+    }
+
     fn state_line(&self, package: &str, r: &StateRecord) -> String {
         let value = r.value.clone().unwrap_or_default();
         let reset = if r.value.is_none() { "reset" } else { "value" };
@@ -486,7 +534,22 @@ impl SessionStore {
                 if r.value.len() > MAX_CACHE_BYTES {
                     return Err(StoreError("a cache record over 1 MiB".to_owned()));
                 }
-                self.lock().put_cache(r);
+                let _ = self.lock().put_cache(r);
+                Ok(())
+            }
+            Some("evict") => {
+                let key = s("key")?;
+                if self.seal(&["evict", &key]) != mac {
+                    return Err(StoreError(
+                        "an eviction record whose seal does not verify".to_owned(),
+                    ));
+                }
+                let mut i = self.lock();
+                if let Some(seq) = i.by_key.remove(&key)
+                    && let Some(r) = i.cache.remove(&seq)
+                {
+                    i.cache_bytes -= r.value.len();
+                }
                 Ok(())
             }
             Some("state") => {
@@ -522,8 +585,18 @@ impl SessionStore {
     /// package each turn). They hold labelled values: the host redacts them like
     /// `ratio_effect` wherever they leave the daemon.
     #[must_use]
+    ///
+    /// Only the newest record about each cache key and each package is kept (in the order the
+    /// records were written), and an entry the store evicted is journalled as an eviction, so
+    /// restoring the coalesced journal gives the same store as restoring every record.
     pub fn take_journal(&self) -> Vec<String> {
-        std::mem::take(&mut self.lock().journal)
+        let mut i = self.lock();
+        i.pending.clear();
+        std::mem::take(&mut i.journal)
+            .into_iter()
+            .flatten()
+            .map(|(_, line)| line)
+            .collect()
     }
 
     /// Every record the store holds now, for a host that compacts its journal.
@@ -591,9 +664,14 @@ impl SessionStore {
             seq: 0,
         };
         let line = self.cache_line(&r);
+        let key = r.key.clone();
         let mut i = self.lock();
-        i.put_cache(r);
-        i.journal.push(line);
+        let evicted = i.put_cache(r);
+        for k in evicted {
+            let l = self.evict_line(&k);
+            i.journal_push(Pending::Cache(k), l);
+        }
+        i.journal_push(Pending::Cache(key), line);
     }
 
     pub(crate) fn state_get(&self, package: &str) -> Option<StateRecord> {
@@ -605,13 +683,88 @@ impl SessionStore {
         let line = self.state_line(package, &r);
         let mut i = self.lock();
         i.states.insert(package.to_owned(), r);
-        i.journal.push(line);
+        i.journal_push(Pending::State(package.to_owned()), line);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn restored(lines: &[String]) -> Vec<String> {
+        let s = SessionStore::new([6; 32]).unwrap();
+        for l in lines {
+            s.restore(l).unwrap();
+        }
+        s.snapshot()
+    }
+
+    #[test]
+    fn the_journal_keeps_the_newest_record_per_key_and_package() {
+        let s = SessionStore::new([6; 32]).unwrap();
+        let mut every = Vec::new();
+        for n in 0..10_000 {
+            s.cache_put("p", "k", "t", None, format!("[[\"i\",0,{n}]]"));
+            s.state_put(
+                "p",
+                StateRecord {
+                    ty: "t".into(),
+                    value: Some(format!("[[\"i\",0,{n}]]")),
+                },
+            );
+            if n % 1000 == 999 {
+                every.extend(s.take_journal());
+            }
+        }
+        let s2 = SessionStore::new([6; 32]).unwrap();
+        for n in 0..10_000 {
+            s2.cache_put("p", "k", "t", None, format!("[[\"i\",0,{n}]]"));
+            s2.state_put(
+                "p",
+                StateRecord {
+                    ty: "t".into(),
+                    value: Some(format!("[[\"i\",0,{n}]]")),
+                },
+            );
+        }
+        let coalesced = s2.take_journal();
+        assert_eq!(coalesced.len(), 2);
+        assert_eq!(restored(&coalesced), restored(&every));
+        assert_eq!(restored(&coalesced), s2.snapshot());
+    }
+
+    #[test]
+    fn an_evicted_entry_does_not_come_back_from_a_coalesced_journal() {
+        let s = SessionStore::new([6; 32]).unwrap();
+        let mut every = Vec::new();
+        let big = |c: char| "x".repeat(300 * 1024).replace('x', &c.to_string());
+        for (k, c) in [
+            ("a", 'a'),
+            ("b", 'b'),
+            ("a", 'c'),
+            ("c", 'd'),
+            ("d", 'e'),
+            ("b", 'f'),
+        ] {
+            s.cache_put("p", k, "t", None, big(c));
+            every.extend(s.take_journal());
+        }
+        let s2 = SessionStore::new([6; 32]).unwrap();
+        for (k, c) in [
+            ("a", 'a'),
+            ("b", 'b'),
+            ("a", 'c'),
+            ("c", 'd'),
+            ("d", 'e'),
+            ("b", 'f'),
+        ] {
+            s2.cache_put("p", k, "t", None, big(c));
+        }
+        let coalesced = s2.take_journal();
+        assert_eq!(restored(&coalesced), s2.snapshot());
+        assert_eq!(restored(&every), s2.snapshot());
+        assert!(s2.cache_get("a", 0).is_none(), "`a` was evicted");
+    }
 
     fn labelled_json() -> Value {
         let h = Heap::unmetered();

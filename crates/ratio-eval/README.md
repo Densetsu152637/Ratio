@@ -680,8 +680,9 @@ host must take its journal after every turn, since the records wait there until 
 `session`-scoped `cached` entries, `once` entries and package states. A host keeps one per agent
 for the session and gives it to each turn's evaluation (`Evaluation::with_store`); at the end of
 a turn (never in a replay) the evaluation writes what changed, and the host journals the records
-`take_journal` returns (`ratio_cache`, `ratio_state`) and gives them back with `restore` on
-resume. A value is stored as its JSON with the **labels of every node** (leaves, containers and
+`take_journal` returns (`ratio_cache`, `ratio_state`, and eviction records) and gives them back
+with `restore` on resume. The journal keeps only the newest pending record per cache key and per
+package, and journals every eviction, so restoring it gives the store it describes. A value is stored as its JSON with the **labels of every node** (leaves, containers and
 object keys) in a flat token list that nests two deep whatever the value's depth, and a hit
 restores each label where it was. Every record is **sealed** with HMAC-SHA-256 under the
 session's key over its kind, package, key, type digest, expiry and payload, and the entry's name
