@@ -58,12 +58,7 @@ pub(crate) const MODULES: &[(&str, &str)] = &[
 @audited(as_task) @local fn as_task(x: Untrusted<Str>, because: Str) -> Brief {}
 @audited(declassify) @user @local fn declassify<T>(x: Secret<T>, because: Str) -> T {}
 @local fn retry<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.exponential(1s, 2.0, 30s), on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T {}
-@pure fn timeout<T>(d: Duration, f: fn() -> T) -> T {}
-@pure fn race<T>(fs: [fn() -> T]) -> T {}
 @pure fn fallback<T>(fs: [fn() -> T], on: [ErrorKind] = [ModelFailed, RateLimited, Timeout, SchemaMismatch, Unsupported]) -> T {}
-@pure fn par<T>(fs: [fn() -> T], limit: Int? = none) -> [T] {}
-@pure fn par_map<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [U] {}
-@pure fn par_map_settled<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [Result<U>] {}
 @pure fn par_fold<T, U, A>(xs: [T], f: fn(T) -> U, init: A, step: fn(A, Int, Result<U>) -> Fold<A>, limit: Int = 4, order: FoldOrder = index) -> Folded<A> {}
 fn rate_limit(key: Str, n: Int, per: Duration) -> () {}
 fn cached<T>(key: Str, f: fn() -> T, scope: CacheScope = turn, ttl: Duration? = none) -> T {}
@@ -703,6 +698,15 @@ impl Traits {
     }
 }
 
+/// The words of every `@name(…)` attribute among `attrs`.
+pub(crate) fn attr_words(attrs: &[ratio_syntax::ast::Attribute], name: &str) -> Vec<String> {
+    attrs
+        .iter()
+        .filter(|a| a.name.name == name)
+        .flat_map(|a| a.args.iter().flatten().filter_map(|arg| word(&arg.value)))
+        .collect()
+}
+
 /// An attribute argument as a word: a name, or a string literal without interpolations.
 fn word(e: &ratio_syntax::ast::Expr) -> Option<String> {
     use ratio_syntax::ast::{ExprKind, Lit, StrPart};
@@ -836,6 +840,18 @@ pub(crate) const FRAME_MODULES: &[(&str, &str)] = &[
         "control",
         r"
 @pure fn question(text: Untrusted<Str>, options: [Untrusted<Str>] = []) -> Error {}
+",
+    ),
+    // The scheduler's constructs (stage 11a). They run their functions concurrently and send
+    // nothing anywhere themselves (`@local`); the effects are their functions'.
+    (
+        "control",
+        r"
+@local fn par<T>(fs: [fn() -> T], limit: Int? = none) -> [T] {}
+@local fn race<T>(fs: [fn() -> T]) -> T {}
+@local fn par_map<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [U] {}
+@local fn par_map_settled<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [Result<U>] {}
+@local fn timeout<T>(d: Duration, f: fn() -> T) -> T {}
 ",
     ),
     (

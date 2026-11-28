@@ -31,6 +31,11 @@ const LOCAL: &[&str] = &[
     "cancelled",
     "budget_left",
     "spent",
+    "par",
+    "race",
+    "par_map",
+    "par_map_settled",
+    "timeout",
     "model.count_tokens",
     "model.window",
     "model.resolve",
@@ -202,6 +207,11 @@ const SINKS: &[&str] = &[
 /// failing closed, by every effectful built-in that is not `@local`; `other` is an effect of no
 /// listed kind. A built-in not listed makes no effect.
 const EFFECTS: &[(&str, &str)] = &[
+    ("par", "other"),
+    ("race", "other"),
+    ("par_map", "other"),
+    ("par_map_settled", "other"),
+    ("timeout", "other"),
     ("trust", "other"),
     ("as_task", "other"),
     ("declassify", "other"),
@@ -448,8 +458,17 @@ const EFFECTS: &[(&str, &str)] = &[
 const TYPE_DIFFERENCES: &[(&str, &str, &str)] = &[];
 
 /// Combinators chapter 06 writes `as f` that are not `@pure` here: `once` stores its result in
-/// the session's journal, like `cached` with `session` scope (chapter 06, caching).
-const STORES: &[&str] = &["once"];
+/// the session's journal, like `cached` with `session` scope (chapter 06, caching), and the
+/// scheduler's constructs (stage 11a) are run by the host's scheduler, `@local` (they send
+/// nothing anywhere themselves; the effects are their functions').
+const STORES: &[&str] = &[
+    "once",
+    "par",
+    "race",
+    "par_map",
+    "par_map_settled",
+    "timeout",
+];
 
 fn module(name: &str) -> &str {
     name.split_once('.').map_or("control", |(m, _)| m)
@@ -568,7 +587,7 @@ fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
                 problems.push(format!("{}: @tool {ours:?}, Needs has {want:?}", b.name));
             }
             let want_types = param_types(signature);
-            for ((name, _), ty) in b.params.iter().zip(&b.param_types) {
+            for ((name, _), ty) in b.param_specs.iter().zip(&b.param_types) {
                 let Some((_, spec_ty)) = want_types.iter().find(|(n, _)| n == name) else {
                     continue;
                 };
@@ -592,7 +611,7 @@ fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
         }
     }
     for b in &rules {
-        let ours = b.effects.join(" ");
+        let ours = b.effect_kinds.join(" ");
         let pinned = EFFECTS
             .iter()
             .find(|(n, _)| *n == b.name)
@@ -622,7 +641,7 @@ fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
     for (name, param, _) in TYPE_DIFFERENCES {
         let found = rules
             .iter()
-            .any(|b| b.name == *name && b.params.iter().any(|(p, _)| p == param));
+            .any(|b| b.name == *name && b.param_specs.iter().any(|(p, _)| p == param));
         if !found {
             problems.push(format!(
                 "TYPE_DIFFERENCES lists {name}({param}), which does not exist"

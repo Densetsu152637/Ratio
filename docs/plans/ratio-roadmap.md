@@ -201,8 +201,7 @@ Related docs: `spec/10-implementation.md` (authoritative stage definitions), `CO
   `ratio check` but for the stage 8 and 9 built-ins and listed errata; `ratio check [--json]`
   with exit statuses 0, 1 and 2, `ratio --version` and `ratio help`, tested on the built
   binary; `bash scripts/check-rust.sh` and `scripts/ci/check-links.py` clean.
-- Status: security review converged (4 rounds); branch feat/wt-sC-checker; takes the next free
-  draft after 11a, with the 11a review notes and the Consul-as-harness erratum (example 7).
+- Status: in review (draft 0.18).
 
 ## Stage 11: Host, tape and concurrency (security review)
 
@@ -224,9 +223,7 @@ PC-4 and PC-9 in 11b).
   every dimension (the suite Imperium's `RatioHost::open_frame` must also pass, stage 13); the
   throwaway Imperium `RatioHost` spike's result against the candidate commit is recorded in the PR
   before merge (the spike code is never merged).
-- Status: in review: PR #13 (draft 0.17), security review converged (3 rounds plus final check);
-  merges after green CI and the Imperium spike result is recorded. On merge: message "Imperium
-  Implementation" (G6).
+- Status: done (PR #13, a47dfd6; draft 0.17). On merge: message "Imperium Implementation" (G6).
 
 ### Stage 11b: Control, rand, time, state
 
