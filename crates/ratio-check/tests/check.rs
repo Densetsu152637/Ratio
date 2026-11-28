@@ -102,7 +102,7 @@ fn every_expression_has_a_type_and_calls_record_their_instantiation() {
 
 #[test]
 fn contextual_variants_and_coercions_are_recorded() {
-    let source = "fn f() -> GenOpts {\n  { effort: high, model: \"consul\" }\n}\n";
+    let source = "fn f() -> GenOpts {\n  { effort: high, model: \"princeps\" }\n}\n";
     let (checked, codes) = check(source);
     assert!(codes.is_empty(), "{:?}", checked.diagnostics);
     let table = &checked.tables[0];
@@ -111,7 +111,7 @@ fn contextual_variants_and_coercions_are_recorded() {
         table.res[&ratio_check::Key { start, end }],
         Res::Variant(..)
     ));
-    let (start, end) = span_of(source, "\"consul\"");
+    let (start, end) = span_of(source, "\"princeps\"");
     assert_eq!(
         table.coercions[&ratio_check::Key { start, end }],
         ratio_check::Coercion::ModelName

@@ -1,6 +1,7 @@
 # Plan: Ratio-side implementation roadmap
 
-Revision: 2026-11-27 (stage 4 merged as c834361; stage 5 in review; stage L added)
+Revision: 2026-11-26, end of week (stages 1-8 and 10 merged, spec draft 0.16; 11a in PR #13; C and 9
+converged; coordinator: the "Imperium Implementation" session sets order and priorities)
 
 Goals (each verified by the named check):
 
@@ -170,7 +171,8 @@ Related docs: `spec/10-implementation.md` (authoritative stage definitions), `CO
 - Depends on: 6 (7, then 8, then 9). Owned paths: built-in modules, `conformance/data/**`.
 - Acceptance checks: one conformance test per built-in with each row's failures and label
   propagation; stage 9 adds float determinism with fixed bit patterns.
-- Status: 7 done (PR #9, 4837678); 8 done (PR #12, dfb3d8f); 9 in review
+- Status: 7 done (PR #9, 4837678); 8 done (PR #12, dfb3d8f; spec draft 0.16); 9 security review
+  converged (3 rounds), branch feat/wt-s9-data3 at ed6ad7a, takes the next free draft after C
 
 ## Stage 10: Frames (security review)
 
@@ -178,6 +180,28 @@ Related docs: `spec/10-implementation.md` (authoritative stage definitions), `CO
 - Acceptance checks: attenuation monotonicity property; ledger tests; `sees` refusals including
   labelled values entering frames without `secrets`.
 - Status: done (PR #10, c665deb)
+
+## Stage C: checker-complete and the `ratio check` CLI
+
+- Requested by the user so the "Imperium Harnesses" session can write harnesses with full
+  static checking before the run time exists.
+- Depends on: 7 merged (built on stage 7's head; merges `origin/main` when stage 7 lands).
+  Runs beside stages 8, 9 and 10, which add their own modules' signatures.
+- Owned paths: the checker signatures of `agents`, `context`, `control` (with `log`, `trace`,
+  `state`), `eval`, `memory`, `meta`, `model`, `session`, `think`, `tools`, and of `rand` and
+  `time` (their run time is stage 11b), in `crates/ratio-check/src/builtins.rs` (one block per
+  module) and the prelude types they need; `crates/ratio-check/tests/signatures.rs`; a new
+  `crates/ratio-cli/**` (binary `ratio`); its conformance files in `conformance/types/` and
+  `conformance/taint/`.
+- Acceptance checks: every chapter 06 built-in outside `json`, `list`, `map` (stage 8) and
+  `math` to `codec` (stage 9) has a signature, proved against `conformance/builtins.txt`; one
+  accepted conformance file per new module, and rejected files for secrets at each new class of
+  sink, untrusted text at trusted parameters, and installs and harness loads in
+  `harnesses.check` and the guarded-effect lint; the chapter 09 examples check through
+  `ratio check` but for the stage 8 and 9 built-ins and listed errata; `ratio check [--json]`
+  with exit statuses 0, 1 and 2, `ratio --version` and `ratio help`, tested on the built
+  binary; `bash scripts/check-rust.sh` and `scripts/ci/check-links.py` clean.
+- Status: in review (draft 0.18).
 
 ## Stage 11: Host, tape and concurrency (security review)
 
@@ -199,7 +223,7 @@ PC-4 and PC-9 in 11b).
   every dimension (the suite Imperium's `RatioHost::open_frame` must also pass, stage 13); the
   throwaway Imperium `RatioHost` spike's result against the candidate commit is recorded in the PR
   before merge (the spike code is never merged).
-- Status: in review (draft 0.17). On merge: message "Imperium Implementation" (G6).
+- Status: done (PR #13, a47dfd6; draft 0.17). On merge: message "Imperium Implementation" (G6).
 
 ### Stage 11b: Control, rand, time, state
 

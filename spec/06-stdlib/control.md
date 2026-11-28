@@ -9,7 +9,7 @@ its submodules. The block forms `par { … }`, `race { … }` and `with timeout`
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
-| `retry` | `<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.exponential(1s, 2.0, 30s), on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T` | Calls `f` until it returns, or raises an error whose kind is not in `on`, or `attempts` calls have failed (then the last error propagates). Waits between attempts follow `backoff` (`fixed(d)`, `exponential(start, factor, max)`), with jitter drawn from the branch's seeded generator (`data`, `rand`). `Denied`, `Budget` and `Cancelled` are never retried, whatever `on` says | Errors of `f` | as `f`, plus `effect` |
+| `retry` | `<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.exponential { start: 1s, factor: 2.0, max: 30s }, on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T` | Calls `f` until it returns, or raises an error whose kind is not in `on`, or `attempts` calls have failed (then the last error propagates). Waits between attempts follow `backoff` (`fixed { delay }`, `exponential { start, factor, max }`, among the shared types), with jitter drawn from the branch's seeded generator (`data`, `rand`). `Denied`, `Budget` and `Cancelled` are never retried, whatever `on` says | Errors of `f` | as `f`, plus `effect` |
 | `timeout` | `<T>(d: Duration, f: fn() -> T) -> T` | Runs `f`, cancelling it after `d`; `d` is a deadline for every host effect inside (chapter 03) | `Timeout` | as `f` |
 | `race` | `<T>(fs: [fn() -> T]) -> T` | Runs all, returns the first success, cancels the rest; the winner and each loser's cancellation point are recorded for replay. Returns without waiting for losers' `drain`-class tool calls, which the drain fence holds (chapter 03) | the error of the first function in list order, if all fail | as `fs` |
 | `fallback` | `<T>(fs: [fn() -> T], on: [ErrorKind] = [ModelFailed, RateLimited, Timeout, SchemaMismatch, Unsupported]) -> T` | Tries each in order; moves to the next only on the listed kinds | the last error | as `fs` |
@@ -23,6 +23,10 @@ its submodules. The block forms `par { … }`, `race { … }` and `with timeout`
 | `par_map_settled` | `<T, U>(xs: [T], f: fn(T) -> U, limit: Int = 4) -> [Result<U>]` | As `par_map`, never failing fast; `Cancelled` and the frame's own `Budget` still propagate | — | as `f` |
 | `par_fold` | `<T, U, A>(xs: [T], f: fn(T) -> U, init: A, step: fn(A, Int, Result<U>) -> Fold<A>, limit: Int = 4, order: FoldOrder = index) -> Folded<A>` | Runs `f` over `xs` as `par_map` does and delivers each outcome, with its index, to `step`, one at a time; stops early when `step` returns `Stop` (below) | Errors raised by `step`; `Cancelled`, `Replay` and the frame's own `Budget` propagate | as `f` and `step` |
 | `rate_limit` | `(key: Str, n: Int, per: Duration) -> ()` | Waits until fewer than `n` calls with this key have passed in the last `per`, across the session; the wait counts against `wall` | `Timeout` (when the wait would pass the frame's wall budget) | `effect` |
+
+`par`, `race`, `par_map`, `par_map_settled` and `timeout` are run by the host's scheduler: they
+make no effect of their own, but they are effects, so constant expressions, parameter defaults
+and declared configuration may not use them (chapter 02, constants; chapter 04).
 
 Branches start within the frame's width and each construct's `limit`, in program order
 (chapter 03, width and admission). The width counts running branches only, so nested fan-out such

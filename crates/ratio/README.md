@@ -22,8 +22,8 @@ type's JSON Schema and type digest. Stage 6 adds the Core IR of
 `ratio::interp` (`ratio::prepare`, `ratio::evaluate`, `ratio::Value` with its secrecy `Labels`,
 `ratio::Limits`). Stage 7 adds the `text` and `re` built-ins and the offload pool
 (`ratio::interp::Pool`, `Evaluation::offload_to`). It also names the specification draft
-(`SPEC_DRAFT`) and the stage reached (`STAGE`). The rest of the standard library joins it in
-later stages; chapter 10 of the
+(`SPEC_DRAFT`), the stage reached (`STAGE`) and its own version (`VERSION`, which `ratio
+--version` prints). The rest of the standard library joins it in later stages; chapter 10 of the
 [specification](../../spec/10-implementation.md#the-public-api) defines the API and its versions.
 
 Stage 10, frames, adds `ratio::frame` and `ratio::evaluate_in`: a host passes its session's

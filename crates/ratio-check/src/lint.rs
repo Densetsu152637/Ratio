@@ -34,7 +34,7 @@
 //! until nothing changes, at most [`MAX_ROUNDS`] times; past that every local of the item counts
 //! as derived. Each round is linear in the item, so the lint is linear in the program.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ratio_names::ModuleId;
 use ratio_syntax::Span;
@@ -47,12 +47,15 @@ use crate::analysis::{Effects, Results};
 use crate::check::{Checker, FnKind, ItemSig};
 use crate::diag::Code;
 use crate::tables::{ArgSource, Key, LocalId, Origin, PatRes, Res};
-use crate::types::Ty;
+use crate::types::{EnumId, Ty, TypeId};
 
 /// Why a generic declaration instantiated at a secret is refused.
 const SECRET_INSTANCE: &str = "a generic function that may reach a secrecy sink cannot be \
      instantiated at a type holding a secret: its body cannot see the label (`declassify` asks \
      the user)";
+
+/// How deep [`Checker::holds_fn`] looks into a type before it assumes a function is there.
+const MAX_FN_DEPTH: usize = 16;
 
 /// How many times an item is walked for its derived locals to settle.
 pub const MAX_ROUNDS: usize = 8;
@@ -73,6 +76,18 @@ struct St<'r> {
     /// Secrets passed where the callee cannot see their label (errors, not silenced).
     errors: Vec<(Span, String)>,
     depth: usize,
+    /// What the calls written in each enclosing closure body may do, innermost last.
+    acc: Vec<Effects>,
+    /// What each closure written in the item may do when called, by its span.
+    closures: HashMap<(usize, usize), Effects>,
+    /// What each local bound to a known function value may do when called.
+    fn_locals: HashMap<LocalId, Effects>,
+    /// Whether each closure written in the item returns a derived value, by its span.
+    closure_derived: HashMap<(usize, usize), bool>,
+    /// Whether each local bound to function values may return a derived value when called.
+    fn_derived: HashMap<LocalId, bool>,
+    /// For each enclosing closure body, whether a `return` in it gave a derived value.
+    returned: Vec<bool>,
 }
 
 impl Checker<'_> {
@@ -112,6 +127,12 @@ impl Checker<'_> {
                     warnings: Vec::new(),
                     errors: Vec::new(),
                     depth: 0,
+                    acc: Vec::new(),
+                    closures: HashMap::new(),
+                    fn_locals: HashMap::new(),
+                    closure_derived: HashMap::new(),
+                    fn_derived: HashMap::new(),
+                    returned: Vec::new(),
                 };
                 let mut settled = false;
                 for _ in 0..MAX_ROUNDS {
@@ -230,6 +251,7 @@ impl Checker<'_> {
                     if self.ex(st, value) {
                         Self::bind(st, pattern.span);
                     }
+                    self.bind_fn_value(st, pattern.span, value);
                     false
                 }
                 StmtKind::Var { name, value, .. } => {
@@ -452,7 +474,14 @@ impl Checker<'_> {
                 Some(Res::Local(l)) if st.derived.contains(l)
             ),
             ExprKind::Paren(x) | ExprKind::Raise(x) => self.ex(st, x),
-            ExprKind::Return(x) | ExprKind::Break(x) => x.as_ref().is_some_and(|x| self.ex(st, x)),
+            ExprKind::Return(x) => {
+                let d = x.as_ref().is_some_and(|x| self.ex(st, x));
+                if d && let Some(top) = st.returned.last_mut() {
+                    *top = true;
+                }
+                d
+            }
+            ExprKind::Break(x) => x.as_ref().is_some_and(|x| self.ex(st, x)),
             // Every part is walked (for its effects), so no short circuit.
             ExprKind::Tuple(xs) | ExprKind::Par(xs) | ExprKind::Race(xs) => {
                 let mut d = false;
@@ -595,7 +624,14 @@ impl Checker<'_> {
                 for p in params {
                     Self::bind(st, p.pattern.span);
                 }
-                self.ex(st, body);
+                st.acc.push(Effects::NONE);
+                st.returned.push(false);
+                let gives = self.ex(st, body);
+                let returned = st.returned.pop().unwrap_or(true);
+                let made = st.acc.pop().unwrap_or(Effects::ALL);
+                st.closures.insert((e.span.start, e.span.end), made);
+                st.closure_derived
+                    .insert((e.span.start, e.span.end), gives || returned);
                 false
             }
             ExprKind::FnExpr { params, body, .. } => {
@@ -604,10 +640,231 @@ impl Checker<'_> {
                         self.ex(st, d);
                     }
                 }
-                self.lint_block(st, body);
+                st.acc.push(Effects::NONE);
+                st.returned.push(false);
+                let gives = self.lint_block(st, body);
+                let returned = st.returned.pop().unwrap_or(true);
+                let made = st.acc.pop().unwrap_or(Effects::ALL);
+                st.closures.insert((e.span.start, e.span.end), made);
+                st.closure_derived
+                    .insert((e.span.start, e.span.end), gives || returned);
                 false
             }
             ExprKind::Prompt(body) => self.prompt(st, body),
+        }
+    }
+
+    /// Whether a value of type `t` may hold a function: a function or harness, or a list,
+    /// option, map, tuple, record, task or enum argument that holds one (`[fn() -> T]`,
+    /// `Check<T>`'s `run`, `Stop`'s `until`). Deeper than [`MAX_FN_DEPTH`], it may.
+    fn holds_fn(&self, t: TypeId, depth: usize) -> bool {
+        self.holds_fn_in(t, depth, &mut Vec::new())
+    }
+
+    /// [`Checker::holds_fn`], looking into each enum's variant payloads once (`seen` stops a
+    /// recursive enum; a payload's own type parameters are covered by the enum's arguments).
+    fn holds_fn_in(&self, t: TypeId, depth: usize, seen: &mut Vec<EnumId>) -> bool {
+        if depth > MAX_FN_DEPTH {
+            return true;
+        }
+        let deeper = depth + 1;
+        match self.types.get(t) {
+            Ty::Fn(..) | Ty::Harness(..) => true,
+            Ty::Option(a) | Ty::List(a) | Ty::Task(a) | Ty::Untrusted(a) | Ty::Secret(a) => {
+                self.holds_fn_in(*a, deeper, seen)
+            }
+            Ty::Map(k, v) => {
+                self.holds_fn_in(*k, deeper, seen) || self.holds_fn_in(*v, deeper, seen)
+            }
+            Ty::Tuple(items) => items.iter().any(|i| self.holds_fn_in(*i, deeper, seen)),
+            Ty::Record(fields) => fields.iter().any(|f| self.holds_fn_in(f.ty, deeper, seen)),
+            Ty::Enum(id, args) => {
+                if args.iter().any(|a| self.holds_fn_in(*a, deeper, seen)) {
+                    return true;
+                }
+                if seen.contains(id) {
+                    return false;
+                }
+                seen.push(*id);
+                self.types
+                    .enum_def(*id)
+                    .variants
+                    .iter()
+                    .filter_map(|v| v.payload)
+                    .any(|p| self.holds_fn_in(p, deeper, seen))
+            }
+            _ => false,
+        }
+    }
+
+    /// What calling the function values `e` holds may do, joined: a closure's calls (when
+    /// `closures`; a closure written as a call's argument is linted in place instead), a
+    /// declaration's summary, a built-in's effects, a local bound to such values; everything
+    /// for a harness, or for a function value whose origin is unknown (a parameter, a field, a
+    /// call's result). Lists, tuples and records written out are looked into. `None` when `e`
+    /// holds no function.
+    fn held_fn_effects(&self, st: &St<'_>, e: &Expr, closures: bool) -> Option<Effects> {
+        let join = |acc: Option<Effects>, more: Option<Effects>| match (acc, more) {
+            (Some(a), Some(b)) => Some(a.union(b)),
+            (a, b) => a.or(b),
+        };
+        match &e.kind {
+            ExprKind::Paren(inner) => self.held_fn_effects(st, inner, closures),
+            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } => closures.then(|| {
+                st.closures
+                    .get(&(e.span.start, e.span.end))
+                    .copied()
+                    .unwrap_or(Effects::ALL)
+            }),
+            ExprKind::Tuple(items) => items.iter().fold(None, |acc, i| {
+                join(acc, self.held_fn_effects(st, i, closures))
+            }),
+            ExprKind::List(items) => items.iter().fold(None, |acc, i| {
+                join(acc, self.held_fn_effects(st, &i.expr, closures))
+            }),
+            ExprKind::Record(lit) | ExprKind::Variant { fields: lit, .. } => {
+                lit.fields.iter().fold(None, |acc, f| {
+                    let more = match f {
+                        FieldInit::Field { value, .. } | FieldInit::Spread(value) => {
+                            self.held_fn_effects(st, value, closures)
+                        }
+                        FieldInit::Shorthand(name) => self.value_fn_effects(st, name.span),
+                    };
+                    join(acc, more)
+                })
+            }
+            _ => self.value_fn_effects(st, e.span),
+        }
+    }
+
+    /// What calling the function values held by the value at `span` may do, from its type and
+    /// what it resolved to.
+    fn value_fn_effects(&self, st: &St<'_>, span: Span) -> Option<Effects> {
+        let table = &self.tables[st.module.0];
+        let ty = *table.types.get(&Key::from(span))?;
+        if !self.holds_fn(ty, 0) {
+            return None;
+        }
+        if matches!(self.types.get(ty), Ty::Harness(..)) {
+            return Some(Effects::ALL);
+        }
+        let known = match table.res.get(&Key::from(span)) {
+            Some(Res::Local(l)) => st.fn_locals.get(l).copied(),
+            Some(Res::Item(r)) if matches!(self.types.get(ty), Ty::Fn(..)) => {
+                Some(match (r.origin, self.sig(*r)) {
+                    (Origin::Std(_), ItemSig::Fn(sig)) => sig.traits.effects,
+                    (Origin::Module(m), _) => st
+                        .results
+                        .summaries
+                        .get(&(m, r.index))
+                        .map_or(Effects::ALL, |s| s.effects),
+                    _ => Effects::ALL,
+                })
+            }
+            _ => None,
+        };
+        Some(known.unwrap_or(Effects::ALL))
+    }
+
+    /// Whether a built-in is a callback combinator whose result is its callbacks' (`retry`, the
+    /// scheduler's `par`, `race`, `par_map`, `timeout`): `@local`, of no effect kind but
+    /// `other`, and taking a function. Its result is derived exactly when a callback's is, as
+    /// for a pure combinator (`result`, `fallback`).
+    fn combinator(&self, sig: &crate::check::FnSig) -> bool {
+        sig.traits.local
+            && sig.traits.effects == Effects::OTHER
+            && sig.params.iter().any(|p| self.holds_fn(p.ty, 0))
+    }
+
+    /// Whether a call may call into its arguments: a call of a function value (its parameters
+    /// are not known), or of a declaration one of whose parameters may hold a function
+    /// (`retry`'s `f`, `par`'s `fs`, `think.until`'s `stop`, a program's `f: fn(T) -> ()`).
+    /// When it may, every argument and the receiver count, by what they actually hold, so a
+    /// function inside a generic argument (`each([go], invoke)`) is seen too; a declaration
+    /// that cannot call anything (`meta.signature`'s `h: H`) calls none of them.
+    fn calls_into_args(&self, info: Option<&crate::tables::CallInfo>) -> bool {
+        let Some(r) = info.and_then(|i| i.callee) else {
+            return true;
+        };
+        let ItemSig::Fn(sig) = self.sig(r) else {
+            return true;
+        };
+        sig.params.iter().any(|p| self.holds_fn(p.ty, 0))
+    }
+
+    /// Records what a local bound by `let` to a function value may do when called.
+    fn bind_fn_value(&self, st: &mut St<'_>, pattern: Span, value: &Expr) {
+        let Some(effects) = self.held_fn_effects(st, value, true) else {
+            return;
+        };
+        let from = st.binds.partition_point(|(s, _, _)| *s < pattern.start);
+        let inside: Vec<LocalId> = st.binds[from..]
+            .iter()
+            .take_while(|(start, _, _)| *start <= pattern.end)
+            .filter(|(_, end, _)| *end <= pattern.end)
+            .map(|(_, _, l)| *l)
+            .collect();
+        if let [local] = inside.as_slice() {
+            st.fn_locals.insert(*local, effects);
+            let derived = self.held_fn_derived(st, value);
+            if st.fn_derived.insert(*local, derived) != Some(derived) {
+                st.changed = true;
+            }
+        }
+    }
+
+    /// Whether calling a function value `e` holds may return a derived value: a closure whose
+    /// result is derived, a local bound to one, a declaration or built-in whose result is (one
+    /// that makes effects, other than the person's answers), and any function value of unknown
+    /// origin. Lists, tuples and records written out are looked into.
+    fn held_fn_derived(&self, st: &St<'_>, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Paren(inner) => self.held_fn_derived(st, inner),
+            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } => st
+                .closure_derived
+                .get(&(e.span.start, e.span.end))
+                .copied()
+                .unwrap_or(true),
+            ExprKind::Tuple(items) => items.iter().any(|i| self.held_fn_derived(st, i)),
+            ExprKind::List(items) => items.iter().any(|i| self.held_fn_derived(st, &i.expr)),
+            ExprKind::Record(lit) | ExprKind::Variant { fields: lit, .. } => {
+                lit.fields.iter().any(|f| match f {
+                    FieldInit::Field { value, .. } | FieldInit::Spread(value) => {
+                        self.held_fn_derived(st, value)
+                    }
+                    FieldInit::Shorthand(name) => self.value_fn_derived(st, name.span),
+                })
+            }
+            _ => self.value_fn_derived(st, e.span),
+        }
+    }
+
+    /// [`Checker::held_fn_derived`] for the value at `span`, from its type and resolution.
+    fn value_fn_derived(&self, st: &St<'_>, span: Span) -> bool {
+        let table = &self.tables[st.module.0];
+        let Some(ty) = table.types.get(&Key::from(span)).copied() else {
+            return false;
+        };
+        if !self.holds_fn(ty, 0) {
+            return false;
+        }
+        match table.res.get(&Key::from(span)) {
+            Some(Res::Local(l)) => st.fn_derived.get(l).copied().unwrap_or(true),
+            Some(Res::Item(r)) if matches!(self.types.get(ty), Ty::Fn(..)) => {
+                match (r.origin, self.sig(*r)) {
+                    (Origin::Std(_), ItemSig::Fn(sig)) => {
+                        let pure = matches!(sig.kind, FnKind::Builtin { pure: true });
+                        !pure && !sig.traits.user
+                    }
+                    (Origin::Module(m), _) => st
+                        .results
+                        .summaries
+                        .get(&(m, r.index))
+                        .is_none_or(|s| !s.effects.is_empty()),
+                    _ => true,
+                }
+            }
+            _ => true,
         }
     }
 
@@ -643,7 +900,10 @@ impl Checker<'_> {
             match (r.origin, self.sig(r)) {
                 (Origin::Std(_), ItemSig::Fn(sig)) => {
                     let pure = matches!(sig.kind, FnKind::Builtin { pure: true });
-                    (sig.traits.effects, d || (!pure && !sig.traits.user))
+                    (
+                        sig.traits.effects,
+                        d || (!pure && !sig.traits.user && !self.combinator(sig)),
+                    )
                 }
                 (Origin::Module(m), ItemSig::Fn(sig)) => {
                     let effects = st
@@ -657,11 +917,43 @@ impl Checker<'_> {
                 _ => (Effects::NONE, true),
             }
         } else {
-            let harness = callee
-                .and_then(|c| self.tables[st.module.0].types.get(&Key::from(c.span)))
-                .is_some_and(|t| matches!(self.types.get(*t), Ty::Harness(..)));
-            (if harness { Effects::ALL } else { Effects::NONE }, true)
+            // A call of a function value: what the value is known to do (a closure or a
+            // declaration bound to a local), else anything.
+            let effects = callee
+                .and_then(|c| self.held_fn_effects(st, c, true))
+                .unwrap_or(Effects::NONE);
+            (effects, true)
         };
+        // Function values passed to a call run when it calls them (`retry(go)`): what they may
+        // do counts here. A closure written at the call is linted in place instead.
+        let mut effects = effects;
+        let mut derived = derived;
+        if self.calls_into_args(info) {
+            for a in args {
+                if let Some(more) = self.held_fn_effects(st, &a.value, false) {
+                    effects = effects.union(more);
+                }
+                // A combinator's result is what its callbacks return (`fallback`, `result`,
+                // `timeout`), whether it is pure or not.
+                derived |= self.held_fn_derived(st, &a.value);
+            }
+            // The receiver: a pipe's left side (`go |> retry()`), or a method call's object.
+            let receiver_at = lhs.or(match callee.map(|c| &c.kind) {
+                Some(ExprKind::Member { object, .. })
+                    if info.is_some_and(|i| i.args.contains(&ArgSource::Receiver)) =>
+                {
+                    Some(object.span)
+                }
+                _ => None,
+            });
+            if let Some(more) = receiver_at.and_then(|at| self.value_fn_effects(st, at)) {
+                effects = effects.union(more);
+            }
+            derived |= receiver_at.is_some_and(|at| self.value_fn_derived(st, at));
+        }
+        if let Some(top) = st.acc.last_mut() {
+            *top = top.union(effects);
+        }
         if st.collect
             && effects.intersects(Effects::GUARDED)
             && !st.guards.is_empty()
@@ -670,7 +962,7 @@ impl Checker<'_> {
             let kinds: Vec<&str> = effects
                 .names()
                 .into_iter()
-                .filter(|n| !matches!(*n, "model" | "other"))
+                .filter(|n| !matches!(*n, "model" | "other" | "secrecy_sink"))
                 .collect();
             st.warnings.push((
                 span,
