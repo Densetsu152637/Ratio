@@ -125,14 +125,40 @@ const MAX_ENTRIES: usize = 1 << 16;
 impl Scheduler {
     /// A stage 11b request from task `id`.
     pub(super) fn control(&mut self, id: TaskId, req: ControlReq, cx: &mut Context<'_>) {
+        self.answer_control(id, req, cx);
+        if self.replaying() {
+            self.replay_cancel_after(id);
+        }
+    }
+
+    /// In replay, a cancellation recorded at the point a request was made is delivered once the
+    /// request is answered, as recording answered it (at once) before the cancellation came:
+    /// a lookup's recorded decision is taken first (a producer registered, then cancelled; a
+    /// waiter parked, then leaving its wait), so every recorded cache event has its run.
+    fn replay_cancel_after(&mut self, id: TaskId) {
+        let Some(due) = self.replay_due(id) else {
+            return;
+        };
+        if !matches!(self.tasks[id].state, State::CacheWait) {
+            return self.deliver_replay(id);
+        }
+        self.leave_wait(id);
+        if due == 0 {
+            self.tasks[id].cancelled = true;
+        } else {
+            self.tasks[id].scopes.retain(|(s, _, _)| s.id != due);
+            self.tasks[id].scope_cancel = Some(due);
+        }
+        let e = self.cancelled_error(id);
+        self.tasks[id].state = State::NeedSlot(Some(Resumption::Cache(CacheAnswer::Fail(e))));
+        let order = self.tasks[id].order.clone();
+        self.queue.insert((0, order), id);
+    }
+
+    fn answer_control(&mut self, id: TaskId, req: ControlReq, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
         match req {
-            ControlReq::Cache(l) => {
-                if self.replay_due(id).is_some() {
-                    return self.deliver_replay(id);
-                }
-                self.cache_lookup(id, l);
-            }
+            ControlReq::Cache(l) => self.cache_lookup(id, l),
             ControlReq::Clock { at, kind } => {
                 let key = at.to_string();
                 let reading = if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
@@ -157,9 +183,6 @@ impl Scheduler {
                 }
             }
             ControlReq::Sleep { micros } => {
-                if self.replay_due(id).is_some() {
-                    return self.deliver_replay(id);
-                }
                 if self.replaying() {
                     // A replay never waits.
                     if let Some(m) = &mut self.tasks[id].machine {
@@ -425,6 +448,11 @@ impl Scheduler {
                 self.replay_store_hit(id, &l, at, &t);
             }
             Some(CacheDecision::Hit { from } | CacheDecision::Wait { producer: from }) => {
+                if self.replay_due(id).is_some() {
+                    // Cancelled right here when recorded (before its producer ended, whatever
+                    // this run's order): it only waits, and leaves.
+                    return self.park_waiter(id);
+                }
                 self.replay_wait(id, l, at, &from);
             }
             None => {

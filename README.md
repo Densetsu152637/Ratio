@@ -35,6 +35,9 @@ guard the interpreter wraps around every host, the scheduler that runs `par`, `r
 `par_map` and timeouts with real concurrency within the width (cancellation by class, the
 drain fence, deadlines), the scripted test host and the host contract suite, and the effect
 tape (`TAPE_VERSION` 1) that records a turn and replays it verified against the tape alone.
+Stage 11b is built on it: `par_fold`, single-flight `cached`, `memo` and `once` whose session
+entries keep their labels, `rand` drawn per branch, `time` and package `state`, every decision
+recorded on the turn sequence and verified in replay.
 Stage 8 adds `json`, `list` and `map`. Stage C makes the checker complete for harness
 authors: every built-in outside the stage 9 data modules has a checked signature, and the
 `ratio check` command checks packages on disk. Ratio is a language in its own right: this repository holds its specification,
@@ -54,7 +57,7 @@ belong to which repository).
 | [`crates/ratio-check/`](crates/ratio-check/README.md) | Package and library `ratio-check`: the type checker (stage 4) with schemas and taint (stage 5): types, subtyping, inference, exhaustiveness, constants, sinks, trust sites, secrets, schemas, type digests and `harnesses.check`, and the side tables later stages read |
 | [`crates/ratio-ir/`](crates/ratio-ir/README.md) | Package and library `ratio-ir`: the Core IR (stage 6): lowering, site ids, the canonical form and the IR hash |
 | [`crates/ratio-cli/`](crates/ratio-cli/README.md) | Package `ratio-cli`, binary `ratio`: `ratio check` parses, resolves, type-checks and taint-checks packages on disk (stage C) |
-| [`crates/ratio-eval/`](crates/ratio-eval/README.md) | Package and library `ratio-eval`: the core interpreter (stage 6): the prepared form, labelled values, the evaluator and its limits; the `text` and `re` built-ins (stage 7), the `json`, `list` and `map` built-ins (stage 8), the regex engine and the offload pool (stage 7); frames (stage 10); the `Host` trait, the sink guard, the scheduler, `ScriptedHost`, the host contract suite and the tape (stage 11a); `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` (stage 9) |
+| [`crates/ratio-eval/`](crates/ratio-eval/README.md) | Package and library `ratio-eval`: the core interpreter (stage 6): the prepared form, labelled values, the evaluator and its limits; the `text` and `re` built-ins (stage 7), the `json`, `list` and `map` built-ins (stage 8), the regex engine and the offload pool (stage 7); frames (stage 10); the `Host` trait, the sink guard, the scheduler, `ScriptedHost`, the host contract suite and the tape (stage 11a); `control`, `rand`, `time` and `state` with the session store (stage 11b); `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` (stage 9) |
 | `std/` | The built-in packages' sources (`std:default` and the rest), embedded by the `ratio` library; it arrives with stage 23 |
 | `conformance/` | The conformance corpus, by chapter (`syntax/`, `names/`, `types/`, `taint/`, `eval/`, `data/` and `frames/` so far); `spec-map.txt` names the chapters each directory tests; `builtins.txt` lists every built-in of chapter 06 with its signature, Needs and cost class, generated from the chapter (regenerate with `RATIO_BLESS=1 cargo test -p ratio-lang --test spec builtins`) |
 | `scripts/` | The checks CI runs: `check-rust.sh`, and `ci/check-links.py` and `ci/check-license.py` |

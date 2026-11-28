@@ -41,7 +41,14 @@ answers, with concurrent branches), `ratio::ScriptedHost`, `ratio::tape` with `T
 `ratio::TAPE_VERSION`, `ratio::rng` (per-branch random generators) and, behind the
 `host-tests` feature, `ratio::host_tests`: the host contract suite a host runs against itself
 with a fixture (see [`ratio-eval`](../ratio-eval/README.md#the-host-the-scheduler-and-the-tape-stage-11a)).
-`STAGE` is 11.
+
+Stage 11b adds the run time of `control` (`par_fold`; single-flight `cached`, `memo` and
+`once`; `retry`, `fallback`, `ensure`, `cancelled`, `budget_left` and `spent`), `rand`, `time`
+and package `state`, and `ratio::control` with `ratio::SessionStore`: the session's sealed store
+of `session`-scoped cache entries and package state, which a host keeps for the session, gives
+each turn (`Evaluation::with_store`) and journals (see
+[`ratio-eval`](../ratio-eval/README.md#control-rand-time-and-state-stage-11b)). `Host` gains
+`wall_clock`, with a default. `STAGE` is 11.
 
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in

@@ -1052,3 +1052,77 @@ fn delivered_and_stopped_carry_the_labels_of_what_step_returned() {
         );
     }
 }
+
+const CANCELLED_PRODUCERS: &str = r#"
+fn k(i: Int) -> Int {
+  cached("k{i % 2}", || { tools.write_file("/w/p{i}", "x"); tools.list_dir("d"); i })
+}
+
+fn main() -> [Int] {
+  par_map([0, 1, 2, 3, 4, 5], |i: Int| {
+    tools.read_file("f{i}")
+    if i == 4 { raise fail("stop", "a sibling fails") }
+    k(i)
+  }, limit: 6)
+}
+"#;
+
+fn jittery(h: &ScriptedHost) {
+    h.tool(
+        "read_file",
+        ToolClass::abort(false),
+        Behaviour::After(Duration::from_millis(1), Value::text("ok")),
+    )
+    .tool(
+        "write_file",
+        ToolClass::abort(false),
+        Behaviour::After(Duration::from_millis(2), Value::text("w")),
+    )
+    .tool(
+        "list_dir",
+        ToolClass::abort(false),
+        Behaviour::Sequence(vec![Err("boom".into()), Ok(Value::text("listed"))]),
+    );
+}
+
+/// Producers and waiters cancelled at any point (a failing sibling), under random completion
+/// orders: every recording replays, under permuted orders, to the same result and events, and
+/// never hangs.
+#[test]
+fn cancelled_producers_and_waiters_replay_under_any_order() {
+    let p = support::prepared(CANCELLED_PRODUCERS);
+    let mut promoted_or_left = 0;
+    for jitter in 1..=40u64 {
+        let (f, text, rec) = record(&p, "main", jittery, jitter * 7919);
+        assert!(
+            matches!(kind(&p, &f).as_str(), "User" | "ToolFailed"),
+            "{}",
+            shown(&p, &f)
+        );
+        promoted_or_left +=
+            usize::from(text.contains("cache_promote") || text.contains("cache_leave"));
+        for permute in [jitter, jitter + 50] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (p2, text2) = (Arc::clone(&p), text.clone());
+            std::thread::spawn(move || {
+                let r = replay(&p2, "main", jittery, &text2, Some(permute))
+                    .map(|(f, t, _)| (shown(&p2, &f), t.events()));
+                let _ = tx.send(r);
+            });
+            let r = rx
+                .recv_timeout(Duration::from_secs(20))
+                .unwrap_or_else(|_| panic!("the replay hung (jitter {jitter})\n{text}"));
+            let (got, events) = r.expect("loads");
+            assert_eq!(
+                got,
+                shown(&p, &f),
+                "jitter {jitter}, permute {permute}\n{text}"
+            );
+            assert_eq!(events, rec.events());
+        }
+    }
+    assert!(
+        promoted_or_left > 0,
+        "some order promotes a waiter or cancels one"
+    );
+}

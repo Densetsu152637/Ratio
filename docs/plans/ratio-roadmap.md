@@ -233,7 +233,7 @@ PC-4 and PC-9 in 11b).
   on a raise; single-flight caches (one producer, promotion, no deadlock, verified waits in
   replay); labels kept by session caches and the `sees` refusal of labelled hits; per-branch `rand`
   draws identical under permuted orders with no tape entries.
-- Status: pending.
+- Status: in review.
 
 ## Stage 12: Model and think (security review)
 

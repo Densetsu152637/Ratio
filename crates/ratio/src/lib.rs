@@ -85,6 +85,13 @@ pub use ratio_eval::tape;
 pub use ratio_eval::tape::{TAPE_VERSION, TapeHost};
 pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 
+/// Stage 11b: `control`'s run time (`par_fold`, single-flight `cached`, `memo` and `once`),
+/// `rand`, `time` and package `state`, and the session's sealed store a host keeps for
+/// `session`-scoped entries and state ([`control::SessionStore`],
+/// [`Evaluation::with_store`]).
+pub use ratio_eval::control;
+pub use ratio_eval::control::SessionStore;
+
 /// The draft of the specification (`spec/` in this repository) this release implements.
 ///
 /// The specification and the implementation live in the same repository, so they move together:

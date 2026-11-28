@@ -2,8 +2,9 @@
 
 Ratio's core interpreter: the second half of stage 6 of the
 [implementation plan](../../spec/10-implementation.md), stage 7's data built-ins (`text`,
-`re`), cost classes and offload pool, and the `json`, `list` and `map` built-ins of stage 8
-([below](#stage-8-json-list-and-map)). Hosts reach it through the
+`re`), cost classes and offload pool, the `json`, `list` and `map` built-ins of stage 8
+([below](#stage-8-json-list-and-map)), and stage 11b's `control`, `rand`, `time` and `state`
+([below](#control-rand-time-and-state-stage-11b)). Hosts reach it through the
 [`ratio` facade](../ratio/README.md) (`ratio::prepare`, `ratio::evaluate`, `ratio::interp`).
 
 ```rust
@@ -35,7 +36,7 @@ code always runs on the walk's own stack. Values are `Send + Sync`, and so is th
 `par` and `race` run their branches concurrently (the scheduler, below) and enforce the branch
 restriction: a `var` declared outside a branch cannot be assigned inside it. That is a program
 defect, not a recoverable error: it raises `Invalid` with the class `Fatal`, which no `catch`,
-`result` or sibling `race` branch can swallow. `state` raises `Unsupported` until stage 11b;
+`result` or sibling `race` branch can swallow. Package `state` is stage 11b's (below);
 harness calls, `with` blocks, call overrides and tool sets open frames (below).
 
 ## Values and secrecy labels
@@ -598,8 +599,139 @@ host's source rules give them (`Host::source_labels`), and the reply digest is c
 end. Any failure raises `Replay`.
 
 **Per-branch random generators** ([`src/rng.rs`](src/rng.rs)): `ChaCha20` keyed by
-`BLAKE3(seed, frame path, 0, branch path)`, for stage 11b's `rand`. BLAKE3 is
+`BLAKE3(seed, frame path, 0, branch path)`, which stage 11b's `rand` draws from. BLAKE3 is
 [`src/builtins/blake3.rs`](src/builtins/blake3.rs), the same file stage 9's `hash` uses.
+
+## Control, `rand`, `time` and `state` (stage 11b)
+
+Stage 11b runs the rest of chapter 06's `control` (`par_fold`; single-flight `cached`, `memo`
+and `once`; `retry`, `fallback`, `ensure`, `cancelled`, `budget_left`, `spent`), `rand`, `time`
+and package `state` ([`src/control/`](src/control/mod.rs); the machine's half in
+[`src/machine/control.rs`](src/machine/control.rs), the scheduler's in
+[`src/driver/control.rs`](src/driver/control.rs)). None of them reaches a host. The machine
+answers `rand`, `state`, `cancelled()` and makes `memo`'s function values; it suspends with
+`Suspend::Control` (opaque to hosts) for a cache lookup, a clock or budget reading and a wait,
+which the scheduler answers. `par_fold` and `memo` are `@pure` in the checker's table, but they
+need the frame, the branch and an occurrence, so the preparation makes their calls effect nodes.
+
+**`par_fold`** is a construct of the scheduler, like `par_map_settled`: `f` runs over the list as
+branches within the width and `limit:` (default 4), and each outcome reaches `step` as a
+`Result`, one at a time, in a **step machine** of its own: the caller's frames with the branch
+element `c<site>#<occurrence>.fold` on the top frame's path, one level deeper (so the branch
+restrictions hold in `step`), kept across calls so its occurrences, its random generator and its
+step count go on from one call to the next. It takes a slot ahead of the branches waiting to start
+while it runs and gives it back between calls. With `order: index`, outcome *i* is delivered
+once 0 to *i*−1 have been; with `order: completion`, as they complete, each delivery a `fold`
+event on the turn sequence, and a replay delivers in the recorded order. `Stop` and a raise in
+`step` close the construct: running branches are cancelled at recorded points and branches not
+started never start (`skipped` events), so they make no model call. A branch's `Cancelled`,
+`Replay`, `Budget` or fatal outcome is not delivered: it ends the fold and propagates. `delivered`
+and `stopped` carry the labels of the list, the order and every `Fold` value `step` returned.
+
+**The branch restrictions.** A state write in a branch or in `step` is a program defect: fatal
+`Invalid` at run time, and `C0040` from the checker (below). A built-in that appends to or runs
+a model on a conversation, any built-in neither `@local` nor `@pure` whose first parameter is
+`conv` (the table's traits, so a new one is covered), is refused with a fatal `Invalid` inside a
+branch or `step` unless the conversation was made there (by `context.new`, `context.fork` or
+`context.fork_at`; for `step`, in that call): `model.chat` on a conversation made outside is
+refused before the host is asked.
+
+**Single flight.** `cached` and `once` key an entry by BLAKE3 over its package, kind, scope (and
+frame path for `frame` scope), key and type digest; `memo` by its function's id (the frame,
+branch, site and occurrence of the `memo` call) and its argument's `hash.stable`. The
+**type digest** is `sha256` of the canonical form of chapter 03 written from the IR's types
+([`src/control/digest.rs`](src/control/digest.rs), the checker's format), computed once per type
+and program. A lookup is charged on its key's length. The scheduler holds, per key, the stored
+value (turn and frame scopes, a heap charge each, at most 65,536 entries a turn; a frame's
+entries go when it closes) or the **flight** computing it: one producer and its waiters, parked
+without a slot until the producer ends. A producer that succeeds stores the value and answers
+every waiter; one that fails or is cancelled promotes the waiter first in branch-path order,
+which computes in its turn (errors are not cached). A waiter's cancellation ends only its wait.
+A branch that looks up the key it is computing raises `Invalid`. A lookup whose wait would close
+a cycle in the wait-for graph ([`src/control/graph.rs`](src/control/graph.rs): open waits and
+the ancestry the branch labels imply) computes without becoming the producer; the search visits
+at most a fixed amount of the graph (4,096 units, a unit per producer or wait plus one per 64
+bytes of its label) and past that answers "cycle", so a lookup costs a constant. Every result
+carries the labels of what decided it (the key, `scope`, `ttl`, a `memo` argument deeply), and a
+hit, single-flight or not, that would deliver a labelled value to a frame whose `sees` lacks
+`secrets` raises `Denied { by: sees }`.
+
+**Cache events and their verification.** Every miss, wait, hit (`from` a producer, or `store`),
+cycle-avoiding computation, producer end (`ok`, `failed`, `cancelled`), promotion and cancelled
+wait is an event on the turn sequence (`cache_miss`, `cache_wait`, `cache_hit`, `cache_cycle`,
+`cache_done`, `cache_promote`, `cache_leave`), naming the lookup (`at`, its effect key), its
+branch and the key by the tape's digest of its internal name (keyed with the session's key when
+the key is labelled in a headless tape). A tape is verified against these events alone when it
+loads, in time linear in the tape (each event costs at most one bounded search): every lookup is
+decided once and made below the branch it names; a miss finds no producer open; a wait names
+its key's open producer (so not another key's, not one without an earlier miss, not one that
+ended), its branch waits for one thing at a time, and it closes no cycle with the open waits and
+the ancestry edges (so it never names the waiter's own ancestor); a cycle-avoiding computation
+did close one; a promotion follows its producer's failure or cancellation and takes the first
+open wait in branch-path order; a hit names a producer of its key that succeeded, or a store
+entry on the tape; at the end no producer or wait is open. Any failure is `Replay`. In replay a
+lookup follows its recorded decision: a wait or hit takes its producer's value once that
+producer ends in this run (at once if it has), a producer that ends otherwise than recorded is a
+divergence, and a failed producer's waiters follow the recorded promotions (the chains are
+compressed as they are followed).
+
+**The session store** ([`src/control/store.rs`](src/control/store.rs), `SessionStore`, public) holds
+`session`-scoped `cached` entries, `once` entries and package states. A host keeps one per agent
+for the session and gives it to each turn's evaluation (`Evaluation::with_store`); at the end of
+a turn (never in a replay) the evaluation writes what changed, and the host journals the records
+`take_journal` returns (`ratio_cache`, `ratio_state`) and gives them back with `restore` on
+resume. A value is stored as its JSON with the **labels of every node** (leaves, containers and
+object keys) in a flat token list that nests two deep whatever the value's depth, and a hit
+restores each label where it was. Every record is **sealed** with HMAC-SHA-256 under the
+session's key over its kind, package, key, type digest, expiry and payload, and the entry's name
+in the store is itself keyed, so a journal edited or replaced outside the daemon (labels
+stripped, a value moved to another key or type) is refused when restored, and a host that loses
+its storage loses entries, never labels. Cache records hold at most 1 MiB in all (the oldest are
+evicted; a larger value is not stored, and the turn's queue of writes is held to the same
+bound); state at most 64 KiB of JSON (`state.set` refuses more, paying for what it wrote).
+
+**Replay and the store.** A session-store hit records its value on the tape. A replay takes it
+from there only when the value's type holds no trusted text; a value that can hold trusted text
+(`Str`, `UserText`, `Brief`, a prompt, a tool name, `Json` or anything unknown) must come from
+the replaying session's own sealed store, or the replay diverges, so a crafted tape cannot forge
+trusted text through a cache. Package state is never read from a tape: the turn records the
+digest of each package's stored state as it starts (`state` events), and a replay against a
+store holding anything else diverges.
+
+**`state`.** `state.get` reads the package's current value: the turn's, else the store's when
+its type digest is the declared type's, else, when the stored type differs and the declared type
+holds no trusted text, the stored JSON decoded at the declared type, else the initialiser (with a
+notice in `Finished::notices`). Reads need `sees.state` (gated before anything is read) and are
+refused (`Denied { by: sees }`) when labelled in a frame without `secrets`. Writes (`set`,
+`update`, `reset`) also need `sees.state` and a frame that is, past `with` blocks, an entry's own
+or a `fork` frame of one (`Denied { by: attenuation }` otherwise), outside any concurrent branch
+(fatal `Invalid`). Changes are visible at once and written when the turn ends.
+
+**`rand`** draws from the top frame's generator in its branch (`rng.rs`), made at its first draw:
+a function of the turn's seed (the host's, the tape's in replay), the frame path and the branch
+path alone, so draws need no tape entries and do not depend on the order branches run in.
+`rand.int` is uniform without modulo bias, `float` has 53 bits, `sample` and `shuffle` are a
+partial Fisher–Yates over a heap-charged copy (charged linear), `uuid` is version 4. Results carry
+the labels of the arguments that shaped them.
+
+**`time`.** `now`, `since` and `today` read the host's wall clock (`Host::wall_clock`, a new
+method with a default that reads the system clock in UTC; the trait's version is unchanged), each
+reading a `clock` event, and a replay takes the recorded one. `sleep` waits on the earlier of the
+host's timer and Ratio's own clock, at most until the effect deadline (its scope fires there),
+holding its slot, and returns at once in replay. The pure functions (`add`, `diff`, `format`,
+`parse`, `date`, `duration`, `seconds`, `show`, [`src/builtins/time.rs`](src/builtins/time.rs))
+know `UTC` and fixed offsets only: without a zone database an IANA name is `Invalid`, and
+`local` is `today`'s alone (the host's offset). Formats are `strftime`-style on a fixed set;
+`weekday` is ISO (Monday 1).
+
+**The rest of `control`.** `retry` calls `f` until it returns or raises a kind not in `on`
+(never `Denied`, `Budget` or `Cancelled`), waiting between attempts by `backoff` with jitter from
+the branch's generator (between half the delay and all of it); `fallback` tries each function in
+order on the listed kinds; `ensure` unwraps or raises `Assertion`; `cancelled()` says whether this
+branch's cancellation has been delivered; `budget_left()` and `spent()` read the frame's ledgers,
+each a `reading` event that verification checks against the rebuilt ledgers (tokens, cost, model
+and tool calls) and a replay answers from. `rate_limit` and `trace.span` are not run yet (open
+items).
 
 ## Tests
 
@@ -615,7 +747,7 @@ round-trips random JSON through `diff`, `patch`, `set` and `get`; `tests/schema.
 expectations); `tests/labels.rs` covers label propagation for every operator and built-in,
 `Json`, `declassify` and the sink check; `src/properties.rs` checks the persistent structures
 against models and the summary property (including labels a replay adds; the `ratio_cache`
-restore is a stub until stage 11b); `tests/limits.rs` covers the cost classes, the heap ledger,
+restore is the session store's encoding since stage 11b, node for node); `tests/limits.rs` covers the cost classes, the heap ledger,
 call and value depth, hostile programs on a 256 KiB stack, cancellation, and a 5,000,000-step
 loop that lets a second session progress on a single-threaded executor.
 
@@ -668,3 +800,21 @@ admitted; the guard failing closed; approvals never answered from a tape; keyed 
 headless tapes and the required key; truncated tapes refused; the scheduler bounding drains and
 unacknowledged aborts on a host that breaks the contract; frame kinds from the host's own
 knowledge; approvals redacted; labelled conversations refused to hosted models).
+
+Stage 11b: `tests/control.rs` (eight branches on one `cached` key make one model call; a failing
+producer promotes the first waiter in branch-path order; crossed keys complete, and a lookup below
+its own key's producer computes; a branch looking up the key it computes raises `Invalid`; a
+labelled hit in a frame without `secrets` is `Denied { by: sees }`; `session` and `once` entries,
+and package state, come back labelled in a later turn of a resumed session, and a stripped label
+does not restore; record then replay of cache events under permuted orders; crafted tapes whose
+wait names another key's producer, a producer without its miss, the waiter's own ancestor or a
+cycle raise `Replay`; `par_fold` in index order, in completion order replayed in the recorded
+order, after `Stop` (branches not started make no model call) and with a raise in `step`;
+`model.chat` in `step` on an outside conversation is `Invalid`; `rand` draws identical under
+permuted orders with no tape entries; clock and budget readings recorded and verified; state read
+from the session's store, never a tape; labelled keys keyed in headless tapes; `memo`, `retry`,
+`fallback`, `ensure`, `time`); `conformance/eval/width-single-flight.ratio` and
+`rand-par-branches.ratio`, also recorded and replayed under permuted orders; `src/control/`'s
+unit tests (the wait-for graph, the store's seals and eviction, labelled JSON round trips); the
+`ratio_cache` restore property in `src/properties.rs`; and the checker's `C0040`
+(`conformance/types/err-state-write-in-branch.ratio`).
