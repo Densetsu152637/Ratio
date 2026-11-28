@@ -517,7 +517,9 @@ impl SessionStore {
     }
 
     /// The records written since the last call, oldest first, for the host to journal
-    /// (`ratio_cache`, `ratio_state`). They hold labelled values: the host redacts them like
+    /// (`ratio_cache`, `ratio_state`). A host must call it after every turn: the records wait
+    /// here until it does (at most a turn's worth of cache records, 1 MiB, and one state per
+    /// package each turn). They hold labelled values: the host redacts them like
     /// `ratio_effect` wherever they leave the daemon.
     #[must_use]
     pub fn take_journal(&self) -> Vec<String> {

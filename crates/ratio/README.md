@@ -48,7 +48,9 @@ and package `state`, and `ratio::control` with `ratio::SessionStore`: the sessio
 of `session`-scoped cache entries and package state, which a host keeps for the session, gives
 each turn (`Evaluation::with_store`) and journals (see
 [`ratio-eval`](../ratio-eval/README.md#control-rand-time-and-state-stage-11b)). `Host` gains
-`wall_clock`, with a default. `STAGE` is 11.
+`wall_clock`, with a default, and `HOST_API_VERSION` and `TAPE_VERSION` are 2 (the tape has new
+events). A host must call `SessionStore::take_journal` after every turn and journal what it
+returns: the records wait in the store until it does. `STAGE` is 11.
 
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in

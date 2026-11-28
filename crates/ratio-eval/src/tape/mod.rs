@@ -10,13 +10,13 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 1). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 2). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
 //!
 //! ```text
-//! {"tape":1,"ratio":"0.1.0","ir":1,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
+//! {"tape":2,"ratio":"0.2.0","ir":1,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
 //! {"blob":"<blake3 hex>","data":"<the encoded value>"}            a body above 1 KiB, once
 //! {"blob":"r:<redaction digest>","redacted":true}                  a labelled body, headless
 //! {"e":"<key>","q":"<request digest>","v":<value>}                 an entry (or "x": error,
@@ -56,7 +56,12 @@ use crate::value::Value;
 
 /// The version of the tape format: its header, entry encoding and label encoding
 /// (chapter 10, "Versions"). A tape is replayable only when this and `IR_VERSION` match.
-pub const TAPE_VERSION: u32 = 1;
+///
+/// Version 2 (stage 11b) adds the events `fold`, `cache_miss`, `cache_wait`, `cache_hit`,
+/// `cache_cycle`, `cache_done`, `cache_promote`, `cache_leave`, `clock`, `reading` and `state`,
+/// and entries with the request digest `cache` (a session-cache hit's value): a reader of
+/// version 1 refuses such a tape by its version rather than as malformed.
+pub const TAPE_VERSION: u32 = 2;
 
 /// The most a tape may hold (chapter 07: 64 MiB per turn by default); recording stops beyond.
 pub const MAX_TAPE_BYTES: usize = 64 * 1024 * 1024;

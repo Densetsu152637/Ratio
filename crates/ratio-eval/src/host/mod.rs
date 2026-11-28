@@ -66,9 +66,14 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 1);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 2);
 /// ```
-pub const HOST_API_VERSION: u32 = 1;
+///
+/// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
+/// gives its host, `Suspend::Control`, `Finished::notices` and the session store
+/// (`Evaluation::with_store`, whose journal the host must take: see
+/// [`crate::control::SessionStore::take_journal`]).
+pub const HOST_API_VERSION: u32 = 2;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.

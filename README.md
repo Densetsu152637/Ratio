@@ -30,11 +30,11 @@ effects arrive with stage 11's host), and the first data built-ins (`text`, and 
 linear-time engine) with their cost classes and the bounded pool large built-ins run on.
 Stage 10, frames, is built too: harness calls, entries and `with` blocks open frames
 attenuated in every dimension, with budget ledgers that admit effects by reservation.
-Stage 11a is built: the `Host` trait every effect crosses (`HOST_API_VERSION` 1) with the sink
+Stage 11a is built: the `Host` trait every effect crosses (`HOST_API_VERSION` 1, 2 since stage 11b) with the sink
 guard the interpreter wraps around every host, the scheduler that runs `par`, `race`,
 `par_map` and timeouts with real concurrency within the width (cancellation by class, the
 drain fence, deadlines), the scripted test host and the host contract suite, and the effect
-tape (`TAPE_VERSION` 1) that records a turn and replays it verified against the tape alone.
+tape (`TAPE_VERSION` 1, 2 since stage 11b) that records a turn and replays it verified against the tape alone.
 Stage 11b is built on it: `par_fold`, single-flight `cached`, `memo` and `once` whose session
 entries keep their labels, `rand` drawn per branch, `time` and package `state`, every decision
 recorded on the turn sequence and verified in replay.

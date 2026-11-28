@@ -448,7 +448,7 @@ any error (and is refused by `sees` like any other value).
 
 ## The host, the scheduler and the tape (stage 11a)
 
-**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 1) is everything outside
+**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 2 since stage 11b, which added `wall_clock`) is everything outside
 the interpreter: model calls (`generate`, `embed`, `count_tokens`, `resolve_model`), tool calls
 (`call_tool`, `tool_class`, `is_secret_path`, `source_labels`), conversations (`conversation`,
 `conversation_digest`, `conversation_labels`, `chat`), frames (`open_frame`, `close_frame`), the engine's operations
@@ -561,7 +561,7 @@ first runs the call, a session stop drains). A host supplies a `Fixture`; `Scrip
 `ScriptedHost`'s. The scheduler's own cancellation cases (race and the fence, re-parenting,
 `defer`, a command killed by its timeout but not by a race) are `tests/scheduler.rs`.
 
-**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 1) is a JSON Lines file
+**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 2 since stage 11b, which added its events) is a JSON Lines file
 (uncompressed: `.jsonl.zst` compression is the host's, applied to the file): a header (tape and
 IR versions, the library version, the mode, the turn's seed, the session frame's caps and
 width), blob lines (a body above 1 KiB, once, named by its BLAKE3 digest; in a headless tape a
@@ -675,7 +675,8 @@ producer ends in this run (at once if it has), a producer that ends otherwise th
 divergence, and a failed producer's waiters follow the recorded promotions (the chains are
 compressed as they are followed).
 
-**The session store** ([`src/control/store.rs`](src/control/store.rs), `SessionStore`, public) holds
+**The session store** ([`src/control/store.rs`](src/control/store.rs), `SessionStore`, public; a
+host must take its journal after every turn, since the records wait there until it does) holds
 `session`-scoped `cached` entries, `once` entries and package states. A host keeps one per agent
 for the session and gives it to each turn's evaluation (`Evaluation::with_store`); at the end of
 a turn (never in a replay) the evaluation writes what changed, and the host journals the records
