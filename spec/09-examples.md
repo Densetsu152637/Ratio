@@ -455,9 +455,12 @@ is private is only known when it is read.
 Emperor and Consul are two harnesses over one model, Princeps: Emperor is the root's loop, Consul
 the reviewer this package calls. The `@task` entry runs a subagent's turn with the native loop's
 structure and has `consul` review each result; it counts rejections, and after the second Consul
-takes over: it reads the conversation so far and its direction goes into the same conversation,
-which carries on from where it stands. After the takeover, results are reviewed by an
-independent critic, since Consul directed the work. The `@turn` entry has Consul review the
+takes over the remaining work. The takeover is not the `consul` critic, which is read-only (no
+tools, plan mode) and only reviews: it runs in the task's own frame, with the subagent's tools
+and permissions, and every later `model.chat` of the turn runs on Princeps under Consul's worker
+framing, carrying on from where the conversation stands. After the takeover, results are
+reviewed by an independent critic on a frontier route, a model separate from the one doing the
+work. The `@turn` entry has Consul review the
 root's plan whenever it changes, before execution when the plan arrives alone. Chapter 08 maps
 each requirement of item 64 to this code. Consul's own wording is the Harnesses session's; the
 harness here is illustrative.
@@ -478,21 +481,27 @@ const TAKEOVER_AFTER = 2
 const RESULT_RUBRIC = "Accept only a result that does what the task asked, says what was verified and what was not, and claims nothing the transcript does not show."
 const PLAN_RUBRIC = "A good plan has steps in a workable order, an acceptance check for each step that can actually be checked, and no step that needs information nobody has."
 const QUESTION_MARK = "QUESTION:"
+/// Consul's framing as a critic: it reviews, and changes nothing.
+const CONSUL_REVIEWER = "You are Consul. Hold the work to its goals, and say plainly what does not meet them."
+/// Consul's framing as the worker that takes over a subagent's task.
+const CONSUL_WORKER = "From here you are Consul, and you do the remaining work of this task yourself, with the task's own tools: carry on from where the conversation stands; do not start again."
 
-/// What Consul is asked to look at.
-enum Review { result, takeover, plan }
+/// What Consul is asked to review.
+enum Review { result, plan }
 
-/// Consul: reviews an artifact against goals on Princeps, given its earlier review if any.
+/// Consul as a critic: reviews an artifact against goals on Princeps, given its earlier review if
+/// any. Read-only: no tools, plan mode. It never does the work; the takeover runs in the task's
+/// own frame.
 pub harness consul(artifact: Untrusted<Str>, goals: Str, kind: Review, prior: Untrusted<Critique>?) -> Untrusted<Critique>
-  with { model: PRINCEPS, context: none, effort: high }
+  with { model: PRINCEPS, context: none, effort: high, tools: [], permissions: { mode: plan } }
 {
   let what = match kind {
     result => "a subagent's result",
-    takeover => "a subagent's conversation, which you now direct: say what to do next",
     plan => "the root agent's plan",
   }
   model.generate_as::<Critique>(prompt {
-    system "You are Consul. Review {what} against the goals, and say plainly what does not meet them."
+    system CONSUL_REVIEWER
+    instruct "Review {what}."
     instruct goals
     data artifact as "the work"
     data text.show(prior) as "your earlier review, if any"
@@ -520,7 +529,11 @@ pub harness task(task: TaskInput) -> Report
     if steps >= max_steps {
       break { text: "Stopped at the step limit before the task was finished.", ok: false }
     }
-    let reply = model.chat(conv)
+    // After the takeover Consul does the remaining work in this frame, with the task's own tools
+    // and permissions: every call runs on Princeps under its worker framing, put into the
+    // conversation at the takeover.
+    let opts: GenOpts = if taken_over { { model: PRINCEPS } } else { {} }
+    let reply = model.chat(conv, opts: opts)
     steps += 1
 
     if reply.tool_calls.is_empty() {
@@ -552,9 +565,7 @@ pub harness task(task: TaskInput) -> Report
       taken_over = true
       eval.metric("consul_takeovers", 1.0)
       session.notify("Consul is taking over \"{task.title}\" after {rejections} rejections.")
-      let direction = consul(text.show(context.snapshot(conv)), RESULT_RUBRIC, Review.takeover, last_review)
-      context.notice(conv, "Consul has taken over this task. Follow its direction below and carry on from where the conversation stands; do not start again.",
-        data: text.show(direction))
+      context.notice(conv, CONSUL_WORKER, data: text.show(last_review))
     }
   }
 }
@@ -568,7 +579,7 @@ fn is_rejection(r: ToolResult) -> Bool {
 }
 
 /// The root agent, Emperor: the default loop, plus a Consul review of every new or changed plan.
-@turn @allow(model_guard)
+@turn
 pub harness turn(turn: Turn) -> Reply
   with { context: main }
 {

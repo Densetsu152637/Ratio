@@ -325,8 +325,8 @@ type ScriptedToolReply = { when?: Json, ok: Bool, text: Str, denied?: DeniedBy }
 // meta
 enum HarnessSource { std, user, plugin, project, authored }
 enum EntryKind { turn, task }
-type SignatureParam = { name: Str, type_: Str, schema: Json, default?: Json }
-type SignatureType = { type_: Str, schema: Json }
+type SignatureParam = { name: Str, kind: Str, schema: Json, default?: Json }
+type SignatureType = { kind: Str, schema: Json }
 type Signature = { name: Str, params: [SignatureParam], returns: SignatureType }
 type HarnessInfo = {
   name: Str, version: Str, source: HarnessSource, description: Untrusted<Str>,

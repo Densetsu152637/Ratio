@@ -11,12 +11,15 @@ and from the roadmap (Consul). No grammar change.
 
 - An optional callback is written `f: fn(A) -> B = none` (`model.stream`'s and `model.loop`'s
   `until`, `think.until`'s `score`): `(fn(A) -> B)?` is an option of a one-element tuple
-  (chapter 02), and `fn(T) -> Float?` a function returning an option (chapter 06, README).
+  (chapter 02). `think.until`'s `score` is therefore an optional callback that returns a
+  `Float`, not a callback returning an optional score as `fn(T) -> Float? = none` read
+  (chapter 06, README).
 - No field or variant of a shared type has a keyword's name, since a record literal cannot
   write one: memory's `type` is `kind` (`MemoryHit`, `MemoryEntry`, `NewMemory`, `IndexLine`, and
   `memory.search`'s parameter), `ScriptedReply.match` and `ScriptedToolReply.match` are `when`,
   `EvalTask.prompt` is `text`, `SessionInfo.harness` and `AgentFileInfo.harness` are `package`,
-  `AgentInfo`'s role `harness` is `harness_agent`, and `Hypothesis.test` is `check` (chapter 06).
+  `AgentInfo`'s role `harness` is `harness_agent`, `Hypothesis.test` is `check`, and the `type`
+  of `meta.signature`'s parameters and result is `kind` (chapter 06).
 - A type parameter named `S` is the text bound only: `think.tree_search`, `beam_search` and
   `mcts` take `<N>`, and the `state` built-ins are written over `State`, the package's declared
   state type, fixed at each call (chapter 06).
@@ -35,16 +38,20 @@ and from the roadmap (Consul). No grammar change.
   `instructions` parameter the rows do not have (chapter 06, README).
 - Chapter 09's examples check clean: `std:self_consistency` no longer shadows its `n`,
   `tree_of_thought`'s label and `std:tdd_fix`'s metric tag are trusted text, and the loops of
-  `std:plan_execute_verify` and `std:consul_escalation` that act on a model's decisions carry
-  `@allow(model_guard)`.
+  `std:plan_execute_verify`'s `@turn` and `std:consul_escalation`'s `@task`, which act on a
+  model's decisions, carry `@allow(model_guard)`.
 - Stage 11a: in replay, user answers and approvals are asked live, never taken from the tape,
   and every digest over labelled data in a headless tape is keyed (chapter 07, T13); a
   `budget_left()` or `spent()` reading is a recorded decision (chapter 10, stage 11a).
 - Consul is not a model: Emperor and Consul are two Ratio harnesses over one model, Princeps.
-  `std:consul_escalation` calls a `consul(artifact, goals, kind, prior)` harness on `princeps`
-  to review results and plans and to direct the takeover, which still comes after
-  `TAKEOVER_AFTER = 2` rejections; the debate example's `pro` side runs on `princeps`
-  (chapters 08 and 09). Consul's wording there is illustrative: it is the Harnesses session's.
+  `std:consul_escalation` calls a read-only `consul(artifact, goals, kind, prior)` critic
+  harness on `princeps` (no tools, plan mode) to review results and plans. After
+  `TAKEOVER_AFTER = 2` rejections Consul takes over the remaining work (item 64) in the task's
+  own frame, with the subagent's tools and permissions: every later `model.chat` of the turn
+  runs on Princeps under Consul's worker framing, and a critic on a frontier route, separate
+  from the model doing the work, reviews the results; the debate example's `pro` side runs on `princeps`
+  (chapters 08 and 09), and the model table id in chapter 04's example is `princeps`. Consul's
+  wording there is illustrative: it is the Harnesses session's.
 
 **Changes in draft 0.16** (kept for reference). Errata from stage 8, Data II. No grammar change.
 

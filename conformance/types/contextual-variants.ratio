@@ -18,7 +18,7 @@ fn efforts() -> [Effort] {
 }
 
 fn opts() -> GenOpts {
-  { effort: high, model: "consul", tool_choice: no_tools }
+  { effort: high, model: "princeps", tool_choice: no_tools }
 }
 
 fn routed() -> ModelRef {

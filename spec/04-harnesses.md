@@ -50,7 +50,7 @@ are given below.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `model` | `ModelRef` | A model table id (`"consul"`), a spec (`"llamacpp:qwen3-4b"`), `model.route(tier:, location:, tags:)` for the router to pick (`docs/04-models-and-routing.md#routing`), `inherit`, or `session` (the session's current model) |
+| `model` | `ModelRef` | A model table id (`"princeps"`), a spec (`"llamacpp:qwen3-4b"`), `model.route(tier:, location:, tags:)` for the router to pick (`docs/04-models-and-routing.md#routing`), `inherit`, or `session` (the session's current model) |
 | `effort` | `Effort` | `low`, `medium`, `high`, `max`, sent only to models that can reason (`docs/04-models-and-routing.md#reasoning-effort`) |
 | `thinking` | `Thinking` | Effort plus an optional token budget for backends that take one (chapter 05) |
 | `sampling` | `Sampling` | Defaults for model calls in the frame (chapter 05) |

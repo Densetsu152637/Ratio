@@ -256,7 +256,7 @@ sink). A name that is a Ratio keyword is written with a trailing `_` (`meta.harn
 `model.loop_`, `session.start`'s `prompt_`), which the checker drops; such a parameter can be
 passed only by position. Since draft 0.18 no field or variant of a shared type has a keyword's
 name (`MemoryHit.kind`, `ScriptedReply.when`, `EvalTask.text`, `SessionInfo.package`,
-`Hypothesis.check`, `AgentRole.harness_agent`), since a record literal could not write one; the
+`Hypothesis.check`, `AgentRole.harness_agent`, `SignatureParam.kind`), since a record literal could not write one; the
 checker would read a trailing `_` off one too. The type-parameter names `S` (any text, normalised to `Str` or `Untrusted<Str>`) and
 `Num` (`Int`, `Float`, `Duration`, `Money`) carry chapter 06's bounds.
 
