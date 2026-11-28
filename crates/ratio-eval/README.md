@@ -493,7 +493,10 @@ timeouts and branches that never started. Approvals and every `@user` built-in (
 session's rules, and a declassification's request digest covers a keyed digest of what was
 declassified. Recording stops at the size limit (64 MiB, blobs and held events counted); the
 tape then says it was truncated and replay refuses it. `TapeHost::record` writes it; `TapeHost::replay`
-loads it within fixed bounds (64 MiB, 2^20 lines, nesting 64, numbers of at most 20 digits),
+loads it within fixed bounds (64 MiB, 2^20 lines, nesting 64, numbers of at most 20 digits,
+every path-like field at most 16 KiB and 512 `/`-segments, an event line at most 64 KiB; the
+interpreter refuses to open a frame or start a branch whose path would pass 15 KiB or 504
+segments, so it never records a longer one),
 checks every blob against its digest and the versions, then verifies it against itself:
 numbered without gaps; the ledgers rebuilt from the frame events reproduce every admission (its
 held amounts and effective `max_tokens`), refusal (by the same budget) and completion in

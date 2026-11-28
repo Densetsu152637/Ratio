@@ -3787,6 +3787,13 @@ impl Machine {
         own: Labels,
         loc: Loc,
     ) {
+        if !self.frames.branch_within_bounds() {
+            return self.invalid(
+                "concurrent constructs nested too deeply for their branch paths to be recorded",
+                own,
+                loc,
+            );
+        }
         let count = match &branches {
             Branches::Nodes(xs) => xs.len(),
             Branches::Thunks(fs) => fs.len(),

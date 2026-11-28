@@ -67,6 +67,105 @@ pub const MAX_TAPE_LINES: usize = 1 << 20;
 /// A response body above this many bytes is stored once, in a blob line.
 pub const BLOB_THRESHOLD: usize = 1024;
 
+/// The longest a path-like field of a tape may be (a frame path, a branch label, an effect key,
+/// a construct id, a digest), in bytes and in `/`-segments. The interpreter never makes a longer
+/// one: it refuses to open a frame or start a branch whose path would pass
+/// [`MAX_RUN_PATH_BYTES`] or [`MAX_RUN_PATH_SEGMENTS`], which leave room for the suffixes the tape
+/// adds (an effect's `/e<node>#<occurrence>`, a construct's `|c<site>#<occurrence>`). Harness
+/// frames are at most `MAX_DEPTH` (32) elements; `with` blocks and concurrent constructs nest at
+/// most the parser's nesting limit (256) within one function, but recursion can stack them, so
+/// the run-time limit, not the grammar, is what bounds a path. An element is at most a name and
+/// three 10-digit numbers.
+pub const MAX_PATH_BYTES: usize = 16 * 1024;
+pub const MAX_PATH_SEGMENTS: usize = 512;
+/// The longest an event line may be: a few path-like fields and numbers.
+pub const MAX_EVENT_LINE: usize = 4 * MAX_PATH_BYTES;
+
+/// The run-time limits on a frame or branch path (see [`MAX_PATH_BYTES`]).
+pub const MAX_RUN_PATH_BYTES: usize = MAX_PATH_BYTES - 1024;
+pub const MAX_RUN_PATH_SEGMENTS: usize = MAX_PATH_SEGMENTS - 8;
+
+/// Refuses a path-like field over the bounds.
+fn bounded(what: &str, s: &str) -> Result<(), String> {
+    if s.len() > MAX_PATH_BYTES {
+        return Err(format!(
+            "a {what} of {} bytes, over the limit of {MAX_PATH_BYTES}",
+            s.len()
+        ));
+    }
+    // Counted with a byte scan that stops at the limit.
+    let segments = s
+        .bytes()
+        .filter(|b| *b == b'/')
+        .take(MAX_PATH_SEGMENTS)
+        .count()
+        + 1;
+    if segments > MAX_PATH_SEGMENTS {
+        return Err(format!(
+            "a {what} of more than {MAX_PATH_SEGMENTS} segments"
+        ));
+    }
+    Ok(())
+}
+
+/// Every path-like field of an event.
+fn event_fields(ev: &Event) -> Vec<&str> {
+    match ev {
+        Event::Frame { path, parent, .. } => vec![path, parent],
+        Event::Admit { key, frame, .. } | Event::Refuse { key, frame, .. } => vec![key, frame],
+        Event::Wait { key } | Event::Complete { key, .. } => vec![key],
+        Event::Steps { branch, .. }
+        | Event::CancelPoint { branch, .. }
+        | Event::TimeoutFired { branch, .. } => vec![branch],
+        Event::Ended {
+            key,
+            outcome,
+            digest,
+        } => {
+            let mut v: Vec<&str> = vec![key, outcome];
+            if let Some(d) = digest {
+                v.push(d);
+            }
+            v
+        }
+        Event::Reparent { key, owner } => vec![key, owner],
+        Event::RaceWon { construct, .. }
+        | Event::ParFailed { construct, .. }
+        | Event::Skipped { construct, .. } => vec![construct],
+    }
+}
+
+/// The `/`-prefixes of paths as trie nodes (node 0 is the empty prefix), built one segment at
+/// a time so that every segment is hashed once.
+#[derive(Default)]
+struct PrefixTrie<'a> {
+    nodes: HashMap<(u32, &'a str), u32>,
+}
+
+impl<'a> PrefixTrie<'a> {
+    fn insert_from(&mut self, mut at: u32, segments: impl Iterator<Item = &'a str>) -> Vec<u32> {
+        let mut ids = Vec::new();
+        for seg in segments {
+            let next = u32::try_from(self.nodes.len() + 1).unwrap_or(u32::MAX);
+            at = *self.nodes.entry((at, seg)).or_insert(next);
+            ids.push(at);
+        }
+        ids
+    }
+
+    fn insert(&mut self, segments: impl Iterator<Item = &'a str>) -> Vec<u32> {
+        self.insert_from(0, segments)
+    }
+
+    fn find(&self, segments: impl Iterator<Item = &'a str>) -> Option<u32> {
+        let mut at = 0;
+        for seg in segments {
+            at = *self.nodes.get(&(at, seg))?;
+        }
+        Some(at)
+    }
+}
+
 /// Lower-case hex.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
@@ -1631,7 +1730,11 @@ fn load(text: &str) -> Result<Loaded, String> {
         } else {
             RecordMode::Default
         },
-        root: header.str("root").unwrap_or("turn").to_owned(),
+        root: {
+            let root = header.str("root").unwrap_or("turn");
+            bounded("root path", root)?;
+            root.to_owned()
+        },
         root_caps: header
             .get("caps")
             .map(caps_from)
@@ -1644,6 +1747,14 @@ fn load(text: &str) -> Result<Loaded, String> {
         if n >= MAX_TAPE_LINES {
             return Err("too many lines".to_owned());
         }
+        // An event line holds a few bounded fields: refuse a long one before parsing it.
+        if line.starts_with("{\"seq\"") && line.len() > MAX_EVENT_LINE {
+            return Err(format!(
+                "line {}: an event line of {} bytes, over the limit of {MAX_EVENT_LINE}",
+                n + 2,
+                line.len()
+            ));
+        }
         let j = json::parse(line).map_err(|e| format!("line {}: {e}", n + 2))?;
         if j.get("truncated").is_some() {
             return Err(
@@ -1651,6 +1762,11 @@ fn load(text: &str) -> Result<Loaded, String> {
                  replayed"
                     .to_owned(),
             );
+        }
+        for field in ["blob", "e", "q", "b", "out", "d", "end"] {
+            if let Some(v) = j.str(field) {
+                bounded(field, v).map_err(|e| format!("line {}: {e}", n + 2))?;
+            }
         }
         if let Some(name) = j.str("blob") {
             let data = j.str("data").map(str::to_owned);
@@ -1691,6 +1807,9 @@ fn load(text: &str) -> Result<Loaded, String> {
         } else if j.get("seq").is_some() {
             let seq = j.uint("seq").ok_or("a malformed sequence number")?;
             let ev = Event::from_j(&j)?;
+            for f in event_fields(&ev) {
+                bounded("path", f).map_err(|e| format!("line {}: {e}", n + 2))?;
+            }
             if seq != l.events.len() as u64 + 1 {
                 // Numbered in order, from 1, without gaps: checked again by `verify`.
                 l.events.push(ev);
@@ -1941,39 +2060,39 @@ fn verify(l: &Loaded) -> Result<(), String> {
     }
     // The branches' step totals stay within every steps cap: the turn's, and each frame's
     // own. A branch's total includes the branches nested in it, so a cap counts a branch only
-    // when no branch between it and the cap's frame encloses it. In near-linear time: each
-    // branch adds its steps to every `/`-prefix of its path (itself included) longer than its
-    // nearest enclosing branch, and each cap is compared with its frame's sum.
-    let mut branches: HashMap<String, u64> = HashMap::new();
+    // when no branch between it and the cap's frame encloses it. In time linear in the paths'
+    // length: every `/`-prefix of a path is a node of a trie built one segment at a time (each
+    // segment hashed once); each branch finds its nearest enclosing branch among its prefixes'
+    // nodes and adds its steps to every prefix node longer than that one; each cap is compared
+    // with its frame's node's sum.
+    let mut trie = PrefixTrie::default();
+    let mut branches: Vec<(Vec<u32>, u64)> = Vec::with_capacity(l.steps.len());
+    let mut is_branch: HashMap<u32, usize> = HashMap::new();
     for (label, n) in &l.steps {
-        let path = match label.split_once('|') {
-            Some((frame, branch)) if !branch.is_empty() => format!("{frame}/{branch}"),
-            Some((frame, _)) => frame.to_owned(),
-            None => label.clone(),
-        };
-        let e = branches.entry(path).or_insert(0);
-        *e = e.saturating_add(*n);
+        let (frame, branch) = label.split_once('|').unwrap_or((label.as_str(), ""));
+        let mut ids = trie.insert(frame.split('/'));
+        if !branch.is_empty() {
+            let parent = ids.last().copied().unwrap_or(0);
+            ids.extend(trie.insert_from(parent, branch.split('/')));
+        }
+        let last = ids.last().copied().unwrap_or(0);
+        // Labels naming the same path add up, as before.
+        if let Some(&i) = is_branch.get(&last) {
+            branches[i].1 = branches[i].1.saturating_add(*n);
+        } else {
+            is_branch.insert(last, branches.len());
+            branches.push((ids, *n));
+        }
     }
-    // The `/`-prefixes of `p`, longest first, ending with `p` itself first.
-    let prefixes = |p: &str| -> Vec<usize> {
-        let mut ends: Vec<usize> = p.match_indices('/').map(|(i, _)| i).collect();
-        ends.push(p.len());
-        ends.reverse();
-        ends
-    };
-    let mut sums: HashMap<&str, u64> = HashMap::new();
-    for (path, n) in &branches {
-        let ends = prefixes(path);
+    let mut sums: HashMap<u32, u64> = HashMap::new();
+    for (ids, n) in &branches {
         // The nearest enclosing branch: the longest proper prefix that is a branch.
-        let floor = ends[1..]
+        let floor = ids[..ids.len().saturating_sub(1)]
             .iter()
-            .find(|&&e| branches.contains_key(&path[..e]))
-            .copied();
-        for &e in &ends {
-            if floor.is_some_and(|f| e <= f) {
-                break;
-            }
-            let x = sums.entry(&path[..e]).or_insert(0);
+            .rposition(|id| is_branch.contains_key(id));
+        let from = floor.map_or(0, |f| f + 1);
+        for id in &ids[from..] {
+            let x = sums.entry(*id).or_insert(0);
             *x = x.saturating_add(*n);
         }
     }
@@ -1984,7 +2103,10 @@ fn verify(l: &Loaded) -> Result<(), String> {
         }));
     for (frame, cap) in caps {
         let Some(cap) = cap else { continue };
-        let total = sums.get(frame).copied().unwrap_or(0);
+        let total = trie
+            .find(frame.split('/'))
+            .and_then(|id| sums.get(&id).copied())
+            .unwrap_or(0);
         if total > cap {
             return Err(format!(
                 "the branches' step totals in `{frame}` exceed its steps cap ({total} > {cap})"

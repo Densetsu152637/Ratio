@@ -886,3 +886,69 @@ fn step_cap_verification_scales() {
     let d = crafted("{}", &events);
     assert!(d.is_some_and(|d| d.contains("turn/with@s3#0")));
 }
+
+/// V1: path-like fields are bounded when a tape loads: a 64 MiB label and a label just over the
+/// bound are refused fast; deep labels sharing a prefix at the bound verify in linear time.
+#[test]
+fn v1_path_fields_are_bounded_and_walked_in_linear_time() {
+    use ratio_eval::tape::{MAX_PATH_BYTES, MAX_PATH_SEGMENTS};
+    let steps = |b: &str, n: u64| format!(r#""ev":"steps","branch":"{b}","steps":{n}"#);
+    let load = |events: &[String]| {
+        let header = format!(
+            "{{\"tape\":1,\"ratio\":\"0.1.0\",\"ir\":1,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{\"steps\":100000000}},\"width\":16}}",
+            "0".repeat(64)
+        );
+        let mut text = header;
+        for (i, e) in events.iter().enumerate() {
+            let line = format!("\n{{\"seq\":{},{e}}}", i + 1);
+            text.push_str(&line);
+        }
+        text.push_str("\n{\"end\":\"x\"}\n");
+        TapeHost::replay(dynh(&scripted()), &text, ReplayOptions::default())
+    };
+    let start = Instant::now();
+    // A single label of nearly 64 MiB (200,000 segments, and far over the bytes).
+    let huge = format!("turn|{}", "c1#0.b0/".repeat(8_000_000));
+    let e = load(&[steps(&huge, 1)]).unwrap_err();
+    assert!(e.to_string().contains("over the limit"), "{e}");
+    // Just over the bounds: in bytes, and in segments.
+    let long = format!("turn|{}", "x".repeat(MAX_PATH_BYTES));
+    assert!(load(&[steps(&long, 1)]).is_err());
+    let deep = format!("turn|{}", "a/".repeat(MAX_PATH_SEGMENTS));
+    assert!(load(&[steps(&deep, 1)]).is_err());
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+    // At the bound: 2,000 labels sharing a 500-segment prefix verify quickly.
+    let prefix = "c1#0.b0/".repeat(500);
+    let events: Vec<String> = (0..2_000)
+        .map(|i| steps(&format!("turn|{prefix}c9#0.b{i}"), 1))
+        .collect();
+    let start = Instant::now();
+    let t = load(&events).unwrap();
+    assert_eq!(t.divergence(), None);
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+/// V1: the interpreter never makes a branch path a tape could not hold: concurrent
+/// constructs stacked by recursion past the bound raise `Invalid`.
+#[test]
+fn v1_branch_paths_stay_within_the_tape_bounds() {
+    let p = support::prepared(
+        "fn r(n: Int) -> Int {\n  if n == 0 { 0 } else {\n    let (a, b) = par { r(n - 1); 0 }\n    a + b\n  }\n}\nfn shallow() -> Int { r(20) }\nfn deep() -> Int { r(700) }\n",
+    );
+    let limits = Limits {
+        call_depth: 4096,
+        ..Limits::default()
+    };
+    let f = support::run_with(&p, "shallow", Vec::new(), limits);
+    assert_eq!(shown(&p, &f), "0");
+    let f = support::run_with(&p, "deep", Vec::new(), limits);
+    assert_eq!(shown(&p, &f), "raise Invalid ");
+}

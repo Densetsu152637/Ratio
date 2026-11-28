@@ -328,6 +328,14 @@ impl FrameStack {
                 top.branch_prefix()
             ))
         };
+        // The path stays within what a tape can hold (`tape::MAX_RUN_PATH_*`).
+        if !path_within_bounds(&path) {
+            return Err(refuse(Refusal {
+                depth: true,
+                dimension: super::scope::Dimension::Depth,
+                message: "frames nested too deeply for their path to be recorded".to_owned(),
+            }));
+        }
         let Some(node) = self.ledgers.open(parent_node, scope.budget, scope.width) else {
             return Err(refuse(Refusal {
                 depth: false,
@@ -462,10 +470,25 @@ impl FrameStack {
         (n >= 2).then(|| &self.frames[n - 2].ctx)
     }
 
+    /// Whether a branch of the top frame's next construct would have a path within the
+    /// tape's bounds (its element counted at its longest).
+    pub(crate) fn branch_within_bounds(&self) -> bool {
+        let top = self.top();
+        let bytes = top.ctx.path.len() + top.branch_prefix().len() + 40;
+        let segments = top.ctx.path.matches('/').count() + top.branch.len() + 2;
+        bytes <= crate::tape::MAX_RUN_PATH_BYTES && segments <= crate::tape::MAX_RUN_PATH_SEGMENTS
+    }
+
     /// The top frame's branch path, rendered (empty outside concurrent constructs).
     pub(crate) fn branch_path(&self) -> String {
         let mut s = self.top().branch_prefix();
         s.pop();
         s
     }
+}
+
+/// Whether a frame path is within the run-time bounds a tape can hold.
+fn path_within_bounds(path: &str) -> bool {
+    path.len() <= crate::tape::MAX_RUN_PATH_BYTES
+        && path.matches('/').count() < crate::tape::MAX_RUN_PATH_SEGMENTS
 }

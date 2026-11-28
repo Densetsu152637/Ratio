@@ -265,6 +265,7 @@ examples on the eval suites (chapter 10, stage 24).
 | Log and event data | 16 KiB per event | — | Cut with a marker |
 | Live-view site events | 20 per second per frame (chapter 08) | 60 | Coalesced |
 | Tape per turn | 64 MiB | 1 GiB | Recording stops with a notice; the turn continues live; the tape is marked truncated and refused for replay |
+| Frame or branch path (and every path-like field of a tape) | 16 KiB, 512 segments | 16 KiB, 512 segments | A frame or branch that would pass 15 KiB or 504 segments is refused (`Budget { which: depth }` for a frame, `Invalid` for a branch); a tape with a longer field is refused |
 
 Parser nesting counts the depth of the syntax tree, not only brackets: a nested expression, type
 or pattern costs one level, a `defer` block and a prompt `if` or `for` section one each, a parenthesis one, a call two, a tuple pattern two, and every link of

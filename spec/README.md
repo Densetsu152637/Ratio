@@ -23,7 +23,8 @@ grammar change.
   effect belongs to stays Ratio's word, a residual in stage 24's scope; the contract suite
   checks each case (chapter 10).
 - Tape verification checks the branches' step totals against every frame's own steps cap,
-  counting a nested branch once (chapter 01).
+  counting a nested branch once, in time linear in the paths' length; every path-like field of
+  a tape is bounded, and the interpreter refuses paths past those bounds (chapters 01, 07).
 - `count_tokens` is asynchronous; admission awaits it and replay takes the recorded count
   (chapter 10).
 - The contract suite holds the host-level cases; the cancellation cases that need a program run
