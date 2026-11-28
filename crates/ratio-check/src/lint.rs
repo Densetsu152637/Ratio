@@ -766,6 +766,16 @@ impl Checker<'_> {
         Some(known.unwrap_or(Effects::ALL))
     }
 
+    /// Whether a built-in is a callback combinator whose result is its callbacks' (`retry`, the
+    /// scheduler's `par`, `race`, `par_map`, `timeout`): `@local`, of no effect kind but
+    /// `other`, and taking a function. Its result is derived exactly when a callback's is, as
+    /// for a pure combinator (`result`, `fallback`).
+    fn combinator(&self, sig: &crate::check::FnSig) -> bool {
+        sig.traits.local
+            && sig.traits.effects == Effects::OTHER
+            && sig.params.iter().any(|p| self.holds_fn(p.ty, 0))
+    }
+
     /// Whether a call may call into its arguments: a call of a function value (its parameters
     /// are not known), or of a declaration one of whose parameters may hold a function
     /// (`retry`'s `f`, `par`'s `fs`, `think.until`'s `stop`, a program's `f: fn(T) -> ()`).
@@ -890,7 +900,10 @@ impl Checker<'_> {
             match (r.origin, self.sig(r)) {
                 (Origin::Std(_), ItemSig::Fn(sig)) => {
                     let pure = matches!(sig.kind, FnKind::Builtin { pure: true });
-                    (sig.traits.effects, d || (!pure && !sig.traits.user))
+                    (
+                        sig.traits.effects,
+                        d || (!pure && !sig.traits.user && !self.combinator(sig)),
+                    )
                 }
                 (Origin::Module(m), ItemSig::Fn(sig)) => {
                     let effects = st

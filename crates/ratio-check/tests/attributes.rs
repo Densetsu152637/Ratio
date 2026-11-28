@@ -31,6 +31,11 @@ const LOCAL: &[&str] = &[
     "cancelled",
     "budget_left",
     "spent",
+    "par",
+    "race",
+    "par_map",
+    "par_map_settled",
+    "timeout",
     "model.count_tokens",
     "model.window",
     "model.resolve",
@@ -202,6 +207,11 @@ const SINKS: &[&str] = &[
 /// failing closed, by every effectful built-in that is not `@local`; `other` is an effect of no
 /// listed kind. A built-in not listed makes no effect.
 const EFFECTS: &[(&str, &str)] = &[
+    ("par", "other"),
+    ("race", "other"),
+    ("par_map", "other"),
+    ("par_map_settled", "other"),
+    ("timeout", "other"),
     ("trust", "other"),
     ("as_task", "other"),
     ("declassify", "other"),
@@ -451,6 +461,11 @@ const TYPE_DIFFERENCES: &[(&str, &str, &str)] = &[];
 /// the session's journal, like `cached` with `session` scope (chapter 06, caching).
 const STORES: &[&str] = &["once"];
 
+/// The scheduler's constructs (stage 11a): run by the host's scheduler; Needs `as f`, but they
+/// make effects and are refused in constants and configuration (chapter 03), so they are
+/// `@local`, not `@pure`.
+const SCHEDULER: &[&str] = &["par", "race", "par_map", "par_map_settled", "timeout"];
+
 fn module(name: &str) -> &str {
     name.split_once('.').map_or("control", |(m, _)| m)
 }
@@ -547,9 +562,8 @@ fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
             problems.push(format!("{}: not in chapter 06", b.name));
             continue;
         };
-        let combinator = needs.starts_with("as ")
-            && !needs.contains("effect")
-            && !STORES.contains(&b.name.as_str());
+        let excepted = STORES.iter().chain(SCHEDULER).any(|n| *n == b.name);
+        let combinator = needs.starts_with("as ") && !needs.contains("effect") && !excepted;
         if has("pure") != (needs == "pure" || combinator) {
             problems.push(format!(
                 "{}: @pure is {}, Needs is `{needs}`",

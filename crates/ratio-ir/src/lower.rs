@@ -72,21 +72,14 @@ pub const FRAME_ENUMS: [&str; 5] = [
     "RuleAction",
 ];
 
-/// The scheduler's constructs (stage 11a). They are `@pure` in the checker's table (chapter 06:
-/// Needs `as f`, no effect of their own), but the scheduler runs them, so they lower to effects
-/// the machine hands the scheduler, never to calls the pure evaluator makes.
-const SCHEDULED: &[&str] = &["par", "race", "par_map", "par_map_settled", "timeout"];
-
-/// Whether the built-in a program calls by `name` is evaluated as a pure call (its table entry
-/// has `@pure` and the scheduler does not run it).
+/// Whether the built-in a program calls by `name` is pure (its table entry has `@pure`).
 fn pure_builtins() -> &'static HashMap<String, bool> {
     static PURE: OnceLock<HashMap<String, bool>> = OnceLock::new();
     PURE.get_or_init(|| {
         ratio_check::builtin_rules()
             .into_iter()
             .map(|r| {
-                let pure =
-                    r.attrs.iter().any(|a| a == "pure") && !SCHEDULED.contains(&r.name.as_str());
+                let pure = r.attrs.iter().any(|a| a == "pure");
                 (r.name, pure)
             })
             .collect()

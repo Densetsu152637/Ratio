@@ -24,6 +24,10 @@ its submodules. The block forms `par { … }`, `race { … }` and `with timeout`
 | `par_fold` | `<T, U, A>(xs: [T], f: fn(T) -> U, init: A, step: fn(A, Int, Result<U>) -> Fold<A>, limit: Int = 4, order: FoldOrder = index) -> Folded<A>` | Runs `f` over `xs` as `par_map` does and delivers each outcome, with its index, to `step`, one at a time; stops early when `step` returns `Stop` (below) | Errors raised by `step`; `Cancelled`, `Replay` and the frame's own `Budget` propagate | as `f` and `step` |
 | `rate_limit` | `(key: Str, n: Int, per: Duration) -> ()` | Waits until fewer than `n` calls with this key have passed in the last `per`, across the session; the wait counts against `wall` | `Timeout` (when the wait would pass the frame's wall budget) | `effect` |
 
+`par`, `race`, `par_map`, `par_map_settled` and `timeout` are run by the host's scheduler: they
+make no effect of their own, but they are effects, so constant expressions, parameter defaults
+and declared configuration may not use them (chapter 02, constants; chapter 04).
+
 Branches start within the frame's width and each construct's `limit`, in program order
 (chapter 03, width and admission). The width counts running branches only, so nested fan-out such
 as `par_map(groups, |g| par_map(g.items, check, limit: 4), limit: 16)` never deadlocks. Branches

@@ -178,7 +178,7 @@ crate rather than a second one because its rules change which programs type (the
   pipe's left side (`go |> retry()`) included; a closure written at the call is linted in
   place. A call's result is derived when a callback it may call returns a derived value (a
   closure's result or a derived `return`, a local bound to one, an effectful declaration, a
-  function value of unknown origin), pure combinators included: `fallback([|| v.install])` and
+  function value of unknown origin), for pure combinators and for `@local` ones of no other effect kind (`retry`, the scheduler's `par`, `race`, `par_map`, `timeout`) alike: `fallback([|| v.install])` and
   `result(|| v.install)` are as model-derived as `v.install`, `timeout(5s, || p.len() > 3)` over
   trusted text is not. `declassify`
   is `@user` (the person approves it), so its result is as derived as its argument: the

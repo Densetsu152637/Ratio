@@ -40,6 +40,9 @@ and from the roadmap (Consul). No grammar change.
   `tree_of_thought`'s label and `std:tdd_fix`'s metric tag are trusted text, and the loops of
   `std:plan_execute_verify`'s `@turn` and `std:consul_escalation`'s `@task`, which act on a
   model's decisions, carry `@allow(model_guard)`.
+- The scheduler's constructs (`par`, `race`, `par_map`, `par_map_settled`, `timeout`) are
+  effects the host's scheduler runs, so constant expressions, parameter defaults and declared
+  configuration may not use them (chapters 02, 04 and 06, `control`).
 - Stage 11a: in replay, user answers and approvals are asked live, never taken from the tape,
   and every digest over labelled data in a headless tape is keyed (chapter 07, T13); a
   `budget_left()` or `spent()` reading is a recorded decision (chapter 10, stage 11a).
