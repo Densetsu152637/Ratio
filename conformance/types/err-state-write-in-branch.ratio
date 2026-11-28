@@ -1,0 +1,33 @@
+// expect: check-error C0040 at 14:9
+// expect: check-error C0040 at 18:28
+// expect: check-error C0040 at 23:5
+// expect: check-error C0040 at 27:54
+
+// Package state may not be written inside a concurrent branch or `par_fold`'s `step`, nor by a
+// function or harness called there (chapter 03, "Branch restrictions"): `C0040`. Reads are
+// allowed, and so is a write after the construct.
+state: { count: Int } = { count: 0 }
+
+fn bump() -> Int { state.update(|s| { count: s.count + 1 }).count }
+
+fn in_par() -> ((), Int) {
+  par { state.set({ count: 1 }); state.get().count }
+}
+
+fn in_par_map() -> [()] {
+  par_map([1, 2], |i: Int| state.reset())
+}
+
+fn in_step() -> Folded<Int> {
+  par_fold([1, 2], |x: Int| x, init: 0, step: |acc: Int, i: Int, r: Result<Int>| {
+    state.set({ count: acc }); Fold.Next { acc: acc + 1 }
+  })
+}
+
+fn through_a_call() -> [Int] { par_map([1], |i: Int| bump()) }
+
+fn after() -> Int {
+  let n = par_map([1, 2], |i: Int| state.get().count + i)
+  state.set({ count: list.sum(n) })
+  state.get().count
+}

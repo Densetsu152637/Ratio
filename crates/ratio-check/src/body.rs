@@ -61,6 +61,8 @@ pub(crate) struct Body {
     /// The function level (closure nesting) each local was declared at.
     levels: HashMap<LocalId, usize>,
     pub(crate) log: EffectLog,
+    /// How many concurrent branches (and `par_fold` steps) enclose what is being checked.
+    pub(crate) branch: u32,
 }
 
 impl Body {
@@ -76,6 +78,7 @@ impl Body {
             }],
             levels: HashMap::new(),
             log: EffectLog::default(),
+            branch: 0,
         }
     }
 
