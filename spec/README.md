@@ -24,7 +24,8 @@ grammar change.
   checks each case (chapter 10).
 - Tape verification checks the branches' step totals against every frame's own steps cap,
   counting a nested branch once, in time linear in the paths' length; every path-like field of
-  a tape is bounded, and the interpreter refuses paths past those bounds (chapters 01, 07).
+  a tape is bounded, every line but a blob's is at most 64 KiB, a turn starts at most 131,072
+  branches, and the interpreter refuses paths and branches past those bounds (chapters 01, 07).
 - `count_tokens` is asynchronous; admission awaits it and replay takes the recorded count
   (chapter 10).
 - The contract suite holds the host-level cases; the cancellation cases that need a program run

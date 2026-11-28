@@ -213,6 +213,9 @@ struct Scheduler {
     peak_running: usize,
     /// How long a cancelled `abort` call has to be acknowledged.
     abort_grace: Duration,
+    /// The branches started this turn, and their paths' segments in all.
+    branches_started: usize,
+    branch_segments: usize,
 }
 
 /// An evaluation, as a future.
@@ -264,6 +267,8 @@ impl Evaluation {
                 abort: None,
                 peak_running: 0,
                 abort_grace: ABORT_GRACE,
+                branches_started: 0,
+                branch_segments: 0,
             },
         }
     }
@@ -595,6 +600,23 @@ impl Scheduler {
             return;
         };
         let label: Arc<str> = Arc::from(format!("{}|{}", m.frame().path, m.branch_path()));
+        // A turn starts at most `MAX_TURN_BRANCHES` branches (what a tape can hold).
+        self.branches_started += 1;
+        self.branch_segments = self
+            .branch_segments
+            .saturating_add(label.matches('/').count() + 1);
+        if self.branches_started > crate::tape::MAX_TURN_BRANCHES
+            || self.branch_segments > crate::tape::MAX_TURN_BRANCH_SEGMENTS
+        {
+            let e = HostError::Invalid {
+                message: format!(
+                    "the turn started more than {} branches",
+                    crate::tape::MAX_TURN_BRANCHES
+                ),
+            };
+            self.abort = Some(self.rt(p, e, Loc::default()));
+            return;
+        }
         self.tasks[id].replay_cancel = self
             .tape
             .as_ref()

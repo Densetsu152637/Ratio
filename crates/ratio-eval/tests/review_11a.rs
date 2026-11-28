@@ -952,3 +952,96 @@ fn v1_branch_paths_stay_within_the_tape_bounds() {
     let f = support::run_with(&p, "deep", Vec::new(), limits);
     assert_eq!(shown(&p, &f), "raise Invalid ");
 }
+
+fn load_lines(lines: &[String]) -> Result<TapeHost, ratio_eval::tape::TapeError> {
+    let header = format!(
+        "{{\"tape\":1,\"ratio\":\"0.1.0\",\"ir\":1,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{}},\"width\":16}}",
+        "0".repeat(64)
+    );
+    let mut text = header;
+    for l in lines {
+        text.push('\n');
+        text.push_str(l);
+    }
+    text.push_str("\n{\"end\":\"x\"}\n");
+    TapeHost::replay(dynh(&scripted()), &text, ReplayOptions::default())
+}
+
+/// W1: the line cap holds for every line but a blob's, whatever its key order or leading
+/// whitespace.
+#[test]
+fn w1_every_non_blob_line_is_capped() {
+    let pad = "x".repeat(70 * 1024);
+    for line in [
+        format!(r#"{{"ev":"steps","seq":1,"branch":"turn|b","steps":1,"pad":"{pad}"}}"#),
+        format!(r#"   {{"seq":1,"ev":"steps","branch":"turn|b","steps":1,"pad":"{pad}"}}"#),
+        format!(r#"{{"q":"x","e":"k","v":["s","{pad}"]}}"#),
+    ] {
+        let e = load_lines(&[line]).unwrap_err();
+        assert!(e.to_string().contains("over the limit"), "{e}");
+    }
+}
+
+/// W2: a tape with more distinct branch totals than a turn can start is refused at load.
+#[test]
+fn w2_branch_totals_over_the_turn_cap_are_refused() {
+    let n = ratio_eval::tape::MAX_TURN_BRANCHES + 1;
+    let lines: Vec<String> = (0..n)
+        .map(|i| {
+            format!(
+                r#"{{"seq":{},"ev":"steps","branch":"turn|c1#0.b{i}","steps":1}}"#,
+                i + 1
+            )
+        })
+        .collect();
+    let e = load_lines(&lines).unwrap_err();
+    assert!(e.to_string().contains("more than a turn can start"), "{e}");
+}
+
+/// W1: an error answer with a large body is stored in a blob, so its entry line stays short,
+/// and replays the same.
+#[test]
+fn w1_a_large_error_answer_goes_to_a_blob() {
+    let p = support::prepared(SRC);
+    let inner = scripted();
+    inner.tool(
+        "read_file",
+        ToolClass::abort(false),
+        Behaviour::Fail("e".repeat(5000)),
+    );
+    let s = inner.session();
+    let t = Arc::new(TapeHost::record(
+        dynh(&inner),
+        RecordOptions::new([2; 32]).unwrap(),
+    ));
+    let f = run(
+        &p,
+        "reads",
+        Vec::new(),
+        Arc::clone(&t) as Arc<dyn Host>,
+        &s,
+        Some(Arc::clone(&t)),
+        None,
+    );
+    let recorded = shown(&p, &f);
+    assert!(recorded.starts_with("raise ToolFailed"), "{recorded}");
+    let text = t.tape();
+    assert!(text.contains("\"xb\":"));
+    assert!(
+        text.lines()
+            .filter(|l| !l.starts_with("{\"blob\":\""))
+            .all(|l| l.len() < 4096)
+    );
+    let r = Arc::new(TapeHost::replay(dynh(&scripted()), &text, ReplayOptions::default()).unwrap());
+    let s = scripted().session();
+    let f = run(
+        &p,
+        "reads",
+        Vec::new(),
+        Arc::clone(&r) as Arc<dyn Host>,
+        &s,
+        Some(r),
+        None,
+    );
+    assert_eq!(shown(&p, &f), recorded);
+}

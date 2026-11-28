@@ -81,6 +81,15 @@ pub const MAX_PATH_SEGMENTS: usize = 512;
 /// The longest an event line may be: a few path-like fields and numbers.
 pub const MAX_EVENT_LINE: usize = 4 * MAX_PATH_BYTES;
 
+/// The most branches one turn may start, and the most `/`-segments their paths may have in
+/// all. The scheduler ends a turn that would start more (`Invalid`), so a recording never holds
+/// more distinct branch totals than this, and a tape that does is refused when it loads. The
+/// width runs at most 64 branches at once; 131,072 started over a turn is far past any
+/// fan-out a harness makes, and at 32 segments a path on average it bounds the step-cap check's
+/// trie at about 4 million nodes (a few hundred MB at worst).
+pub const MAX_TURN_BRANCHES: usize = 1 << 17;
+pub const MAX_TURN_BRANCH_SEGMENTS: usize = 1 << 22;
+
 /// The run-time limits on a frame or branch path (see [`MAX_PATH_BYTES`]).
 pub const MAX_RUN_PATH_BYTES: usize = MAX_PATH_BYTES - 1024;
 pub const MAX_RUN_PATH_SEGMENTS: usize = MAX_PATH_SEGMENTS - 8;
@@ -143,18 +152,20 @@ struct PrefixTrie<'a> {
 }
 
 impl<'a> PrefixTrie<'a> {
-    fn insert_from(&mut self, mut at: u32, segments: impl Iterator<Item = &'a str>) -> Vec<u32> {
-        let mut ids = Vec::new();
+    /// Inserts the segments below node `at`, pushing each prefix's node onto `ids`; returns
+    /// the last node.
+    fn insert_into(
+        &mut self,
+        mut at: u32,
+        segments: impl Iterator<Item = &'a str>,
+        ids: &mut Vec<u32>,
+    ) -> u32 {
         for seg in segments {
             let next = u32::try_from(self.nodes.len() + 1).unwrap_or(u32::MAX);
             at = *self.nodes.entry((at, seg)).or_insert(next);
             ids.push(at);
         }
-        ids
-    }
-
-    fn insert(&mut self, segments: impl Iterator<Item = &'a str>) -> Vec<u32> {
-        self.insert_from(0, segments)
+        at
     }
 
     fn find(&self, segments: impl Iterator<Item = &'a str>) -> Option<u32> {
@@ -838,7 +849,14 @@ struct Entry {
 enum Res {
     Value(J),
     Error(J),
-    Blob { name: String, labels: Labels },
+    Blob {
+        name: String,
+        labels: Labels,
+    },
+    /// An error whose body is in a blob.
+    ErrorBlob {
+        name: String,
+    },
 }
 
 /// A tape as loaded for replay.
@@ -1109,6 +1127,12 @@ impl TapeHost {
         let decoded = match &e.res {
             Res::Value(j) => codec::decode(j).map(Ok),
             Res::Error(j) => codec::decode_error(j).map(Err),
+            Res::ErrorBlob { name } => match l.blobs.get(name) {
+                Some(Some(data)) => json::parse(data)
+                    .and_then(|j| codec::decode_error(&j))
+                    .map(Err),
+                _ => Err(format!("the blob `{name}` is missing")),
+            },
             Res::Blob { name, labels } => match l.blobs.get(name) {
                 Some(Some(data)) => json::parse(data).and_then(|j| codec::decode(&j)).map(|v| {
                     let own = v.labels() | *labels;
@@ -1578,7 +1602,24 @@ impl Tape for TapeHost {
                     m.push(("v".to_owned(), j));
                 }
             }
-            Err(e) => m.push(("x".to_owned(), codec::encode_error(e))),
+            Err(e) => {
+                let j = codec::encode_error(e);
+                let text = j.text();
+                if text.len() > BLOB_THRESHOLD {
+                    let name = blake3(text.as_bytes()).hex();
+                    let mut r = lock(&self.rec);
+                    if !r.blobs.contains_key(&name) {
+                        if !TapeHost::room(&mut r, name.len() + text.len()) {
+                            return Ok(());
+                        }
+                        r.blobs.insert(name.clone(), Some(text));
+                    }
+                    drop(r);
+                    m.push(("xb".to_owned(), J::Str(name)));
+                } else {
+                    m.push(("x".to_owned(), j));
+                }
+            }
         }
         let _ = self.push_line(J::Obj(m).text());
         Ok(())
@@ -1701,7 +1742,11 @@ fn load(text: &str) -> Result<Loaded, String> {
         return Err(format!("larger than {MAX_TAPE_BYTES} bytes"));
     }
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let header = json::parse(lines.next().ok_or("empty")?)?;
+    let first = lines.next().ok_or("empty")?;
+    if first.len() > MAX_EVENT_LINE {
+        return Err(format!("a header of {} bytes", first.len()));
+    }
+    let header = json::parse(first)?;
     match header.int("tape") {
         Some(v) if v == i64::from(TAPE_VERSION) => {}
         v => {
@@ -1747,10 +1792,12 @@ fn load(text: &str) -> Result<Loaded, String> {
         if n >= MAX_TAPE_LINES {
             return Err("too many lines".to_owned());
         }
-        // An event line holds a few bounded fields: refuse a long one before parsing it.
-        if line.starts_with("{\"seq\"") && line.len() > MAX_EVENT_LINE {
+        // Every line but a blob's (written as `{"blob":"…` exactly) holds a few bounded fields:
+        // refuse a long one before parsing it.
+        if !line.starts_with("{\"blob\":\"") && line.len() > MAX_EVENT_LINE {
             return Err(format!(
-                "line {}: an event line of {} bytes, over the limit of {MAX_EVENT_LINE}",
+                "line {}: a line of {} bytes, over the limit of {MAX_EVENT_LINE} for anything but \
+                 a blob",
                 n + 2,
                 line.len()
             ));
@@ -1788,6 +1835,8 @@ fn load(text: &str) -> Result<Loaded, String> {
                 Res::Value(v.clone())
             } else if let Some(x) = j.get("x") {
                 Res::Error(x.clone())
+            } else if let Some(b) = j.str("xb") {
+                Res::ErrorBlob { name: b.to_owned() }
             } else if let Some(b) = j.str("b") {
                 Res::Blob {
                     name: b.to_owned(),
@@ -1834,6 +1883,21 @@ fn load(text: &str) -> Result<Loaded, String> {
         }
     }
     index(&mut l);
+    if l.steps.len() > MAX_TURN_BRANCHES {
+        return Err(format!(
+            "{} branch totals, more than a turn can start ({MAX_TURN_BRANCHES})",
+            l.steps.len()
+        ));
+    }
+    let segments = l.steps.keys().fold(0usize, |acc, k| {
+        acc.saturating_add(k.matches('/').count() + 1)
+    });
+    if segments > MAX_TURN_BRANCH_SEGMENTS {
+        return Err(format!(
+            "branch paths of {segments} segments in all, more than a turn can make \
+             ({MAX_TURN_BRANCH_SEGMENTS})"
+        ));
+    }
     Ok(l)
 }
 
@@ -2019,7 +2083,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
                                 .and_then(Option::as_ref)
                                 .and_then(|t| json::parse(t).ok())
                                 .and_then(|j| codec::decode(&j).ok()),
-                            Res::Error(_) => None,
+                            Res::Error(_) | Res::ErrorBlob { .. } => None,
                         };
                         // A keyed digest (a labelled answer of a headless tape) can only be
                         // checked with the session's key; its body is redacted anyway.
@@ -2033,7 +2097,8 @@ fn verify(l: &Loaded) -> Result<(), String> {
                         }
                     }
                     // Drained with a failure: the failure is its entry.
-                    ("drained", None, Some(e)) if matches!(e.res, Res::Error(_)) => {}
+                    ("drained", None, Some(e))
+                        if matches!(e.res, Res::Error(_) | Res::ErrorBlob { .. }) => {}
                     // Never ran, or (`failed`, `unacknowledged`) was ended by the scheduler at
                     // its bound or grace.
                     (
@@ -2066,26 +2131,30 @@ fn verify(l: &Loaded) -> Result<(), String> {
     // nodes and adds its steps to every prefix node longer than that one; each cap is compared
     // with its frame's node's sum.
     let mut trie = PrefixTrie::default();
-    let mut branches: Vec<(Vec<u32>, u64)> = Vec::with_capacity(l.steps.len());
+    // Every branch's prefix ids are a slice `(start, len)` of one shared vector.
+    let mut all_ids: Vec<u32> = Vec::new();
+    let mut branches: Vec<(usize, usize, u64)> = Vec::with_capacity(l.steps.len());
     let mut is_branch: HashMap<u32, usize> = HashMap::new();
     for (label, n) in &l.steps {
         let (frame, branch) = label.split_once('|').unwrap_or((label.as_str(), ""));
-        let mut ids = trie.insert(frame.split('/'));
+        let start = all_ids.len();
+        let at = trie.insert_into(0, frame.split('/'), &mut all_ids);
         if !branch.is_empty() {
-            let parent = ids.last().copied().unwrap_or(0);
-            ids.extend(trie.insert_from(parent, branch.split('/')));
+            trie.insert_into(at, branch.split('/'), &mut all_ids);
         }
-        let last = ids.last().copied().unwrap_or(0);
+        let last = all_ids.last().copied().unwrap_or(0);
         // Labels naming the same path add up, as before.
         if let Some(&i) = is_branch.get(&last) {
-            branches[i].1 = branches[i].1.saturating_add(*n);
+            branches[i].2 = branches[i].2.saturating_add(*n);
+            all_ids.truncate(start);
         } else {
             is_branch.insert(last, branches.len());
-            branches.push((ids, *n));
+            branches.push((start, all_ids.len() - start, *n));
         }
     }
     let mut sums: HashMap<u32, u64> = HashMap::new();
-    for (ids, n) in &branches {
+    for &(start, len, n) in &branches {
+        let ids = &all_ids[start..start + len];
         // The nearest enclosing branch: the longest proper prefix that is a branch.
         let floor = ids[..ids.len().saturating_sub(1)]
             .iter()
@@ -2093,7 +2162,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
         let from = floor.map_or(0, |f| f + 1);
         for id in &ids[from..] {
             let x = sums.entry(*id).or_insert(0);
-            *x = x.saturating_add(*n);
+            *x = x.saturating_add(n);
         }
     }
     let caps =

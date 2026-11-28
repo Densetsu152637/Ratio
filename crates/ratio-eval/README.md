@@ -494,7 +494,10 @@ session's rules, and a declassification's request digest covers a keyed digest o
 declassified. Recording stops at the size limit (64 MiB, blobs and held events counted); the
 tape then says it was truncated and replay refuses it. `TapeHost::record` writes it; `TapeHost::replay`
 loads it within fixed bounds (64 MiB, 2^20 lines, nesting 64, numbers of at most 20 digits,
-every path-like field at most 16 KiB and 512 `/`-segments, an event line at most 64 KiB; the
+every path-like field at most 16 KiB and 512 `/`-segments, every line but a blob's at most
+64 KiB (a large error answer is stored in a blob too), at most 131,072 branch totals with
+4,194,304 path segments in all, which a turn can never pass since the scheduler ends one that
+would start more branches; the
 interpreter refuses to open a frame or start a branch whose path would pass 15 KiB or 504
 segments, so it never records a longer one),
 checks every blob against its digest and the versions, then verifies it against itself:
