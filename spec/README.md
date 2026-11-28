@@ -1,11 +1,48 @@
 # The Ratio specification
 
-Version: draft 0.16 (2026-11-26). Status: design; stages 1 to 8 and 10 of the implementation
-(the token reader, the parser, modules and names, the type checker, schemas and taint, the IR
-and core interpreter, the `text` and `re` built-ins with the offload pool, the `json`, `list`
-and `map` built-ins, and frames) are built in this repository.
+Version: draft 0.17 (2026-11-26). Status: design; stages 1 to 8, 10 and 11a of the
+implementation (the token reader, the parser, modules and names, the type checker, schemas and
+taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
+`json`, `list` and `map` built-ins, frames, and the host, the tape and the scheduler) are built
+in this repository.
 
-**Changes in draft 0.16.** Errata from stage 8, Data II. No grammar change.
+**Changes in draft 0.17.** Errata from stage 11a, the host, the tape and the scheduler. No
+grammar change.
+
+- The `Host` trait replaces the sketch: asynchronous methods take `self: Arc<Self>` and return a
+  boxed `'static` future (object-safe, no runtime); `open_frame` verifies and records the child
+  the interpreter built; `cancelled(frame)` gives way to the evaluation's cancellation token;
+  `timer`, `is_secret_path`, `source_labels` and `conversation_labels` are new; `emit` can refuse;
+  agents, memory and session go through `operate` until their stages type them (chapter 10).
+- Every frame carries its origin (a harness entry or a harness by package, IR hash and key; a
+  block by its `with` site), filled from the IR and consistent with its kind; a host verifies
+  every kind against its own knowledge (a loaded harness, a loaded `with` site, the entry it
+  started), so a harness forged as a block at any site that is not a `with` site, or as an
+  entry, is refused, and an entry never replaces or closes the host's record of the session;
+  one live frame per path, a child's path its parent's and one element; which open frame an
+  effect belongs to stays Ratio's word, a residual in stage 24's scope; the contract suite
+  checks each case (chapter 10).
+- Tape verification checks the branches' step totals against every frame's own steps cap,
+  counting a nested branch once, in time linear in the paths' length; every path-like field of
+  a tape is bounded, every line but a blob's is at most 64 KiB, a turn starts at most 131,072
+  branches, and the interpreter refuses paths and branches past those bounds (chapters 01, 07).
+- `count_tokens` is asynchronous; admission awaits it and replay takes the recorded count
+  (chapter 10).
+- The contract suite holds the host-level cases; the cancellation cases that need a program run
+  against `ScriptedHost` in the interpreter's tests (chapter 10).
+- A tape alteration raises `Replay` when it changes a recorded decision or breaks the tape's
+  consistency (chapter 10, stage 11a).
+- `.jsonl.zst` compression is applied by the host to the file (chapters 01 and 10).
+- `with timeout` and `timeout(d, f)` add no branch-path element (chapter 01).
+- The `wall` deadline is measured from the start of the evaluation (chapter 03).
+- The recording mode with digest-only entries for output-only effects is `full` (the design
+  review's `strict`).
+- Approvals, `declassify` and every answer of the user are never taken from a tape; every digest
+  over labelled data in a headless tape is keyed; a truncated tape is refused (chapters 01, 07).
+- The interpreter bounds `drain` calls itself and gives an unacknowledged `abort` call
+  `ABORT_GRACE` (30 s) (chapters 03 and 10).
+
+**Changes in draft 0.16** (kept for reference). Errata from stage 8, Data II. No grammar change.
 
 - `json.validate` and `json.patch` are `product`, not `linear`: validation visits pairs of
   instance and schema nodes, and each patch operation may copy a path through the document
