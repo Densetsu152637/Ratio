@@ -1087,39 +1087,3 @@ impl Preparer<'_> {
         }
     }
 }
-
-/// A program with nothing in it, for tests of value rendering.
-#[cfg(test)]
-pub(crate) fn empty_for_tests() -> Prepared {
-    let layout = || {
-        Arc::new(Layout {
-            names: Box::default(),
-        })
-    };
-    Prepared {
-        nodes: Vec::new(),
-        pats: Vec::new(),
-        funcs: Vec::new(),
-        items: Vec::new(),
-        prompts: Vec::new(),
-        enums: Vec::new(),
-        types: Vec::new(),
-        modules: Vec::new(),
-        hashes: Vec::new(),
-        rt: Runtime {
-            error_kind: 0,
-            budget_kind: 0,
-            denied_by: 0,
-            result: 0,
-            diff_op: 0,
-            json_type: 0,
-            violation: layout(),
-            error: layout(),
-            site: layout(),
-            prelude_enums: HashMap::new(),
-        },
-        by_name: HashMap::new(),
-        states: HashMap::new(),
-        digests: std::sync::Mutex::new(HashMap::new()),
-    }
-}

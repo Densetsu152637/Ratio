@@ -38,6 +38,10 @@ use crate::machine::{Outcome, Reading};
 use crate::tape::{CacheDecision, Event};
 use crate::value::Value;
 
+/// A fold's answer: its accumulator, the outcomes delivered, whether `Stop` ended it, and
+/// the labels of what decided the last two.
+pub(crate) type FoldAnswer = Result<(Value, u32, bool, crate::labels::Labels), RtError>;
+
 /// What a parked task resumes with once it has a slot again.
 #[derive(Debug)]
 pub(super) enum Resumption {
@@ -46,7 +50,7 @@ pub(super) enum Resumption {
     /// Its cache lookup is answered.
     Cache(CacheAnswer),
     /// Its `par_fold` is done.
-    Fold(Result<(Value, u32, bool, crate::labels::Labels), RtError>),
+    Fold(FoldAnswer),
 }
 
 /// A stored value.
@@ -446,11 +450,11 @@ impl Scheduler {
         // Follow the recorded promotions past producers that failed in this run (compressing
         // the chain as it goes, so every lookup follows each link at most once in all).
         loop {
-            if let Some(head) = self.caches.chain.get(&target) {
-                if *head != target {
-                    passed.push(std::mem::replace(&mut target, head.clone()));
-                    continue;
-                }
+            if let Some(head) = self.caches.chain.get(&target)
+                && *head != target
+            {
+                passed.push(std::mem::replace(&mut target, head.clone()));
+                continue;
             }
             match self.caches.replayed.get(&target) {
                 Some(Some(v)) => {
@@ -1107,13 +1111,7 @@ impl Scheduler {
     }
 
     /// The fold's answer, and the step machine's steps, once it is settled.
-    pub(super) fn fold_result(
-        &mut self,
-        p: TaskId,
-    ) -> (
-        Result<(Value, u32, bool, crate::labels::Labels), RtError>,
-        u64,
-    ) {
+    pub(super) fn fold_result(&mut self, p: TaskId) -> (FoldAnswer, u64) {
         let Some(f) = &mut self.tasks[p].fork else {
             return (Err(self.fault(p, "no fold")), 0);
         };
