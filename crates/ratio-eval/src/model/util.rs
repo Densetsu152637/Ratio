@@ -308,10 +308,18 @@ pub(crate) fn main_system(p: &Prepared, v: &Value) -> Result<Arc<str>, String> {
     }
     let mut r = Renderer::new(p);
     r.prompt(v).map_err(|e| format!("{e:?}"))?;
-    let out = r.out;
+    system_text(r.out)
+}
+
+/// A rendered prompt's whole text as a system prompt; refused when any part of it is not the
+/// program's own trusted text (the checker's rule, held at run time too).
+fn system_text(out: Rendered) -> Result<Arc<str>, String> {
     let mut parts = out.system;
     for m in out.messages {
         parts.extend(m.parts);
+    }
+    if parts.iter().any(|x| !x.trusted) {
+        return Err("an untrusted prompt as the main conversation's system prompt".to_owned());
     }
     let text = parts
         .iter()
@@ -319,4 +327,26 @@ pub(crate) fn main_system(p: &Prepared, v: &Value) -> Result<Arc<str>, String> {
         .collect::<Vec<_>>()
         .join("\n\n");
     Ok(Arc::from(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prompt::{Plain, render_plain};
+
+    #[test]
+    fn an_untrusted_part_is_refused_as_a_system_prompt() {
+        let ok = render_plain(&[
+            Plain::System("Be good.".to_owned()),
+            Plain::Instruct("Hi".to_owned()),
+        ])
+        .unwrap();
+        assert_eq!(&*system_text(ok).unwrap(), "Be good.\n\nHi");
+        let bad = render_plain(&[Plain::Data {
+            label: "x".to_owned(),
+            text: "evil".to_owned(),
+        }])
+        .unwrap();
+        assert!(system_text(bad).is_err());
+    }
 }

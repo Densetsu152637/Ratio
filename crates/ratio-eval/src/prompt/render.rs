@@ -518,23 +518,9 @@ impl<'a> Renderer<'a> {
             self.grow(text.len())?;
             let l = labels | m.quick();
             if role == Role::System {
-                self.out.system.push(Part {
-                    section: "context",
-                    text,
-                    trusted: false,
-                    labels: l,
-                });
-                continue;
+                self.work = self.work.saturating_add(framing::defuse_work(&text));
             }
-            self.out.messages.push(Message {
-                role,
-                parts: vec![Part {
-                    section: "context",
-                    text,
-                    trusted: false,
-                    labels: l,
-                }],
-            });
+            self.out.messages.push(prior_turn(role, text, l));
         }
         if let Some(t) = tail {
             self.out.messages.push(t);
@@ -555,6 +541,26 @@ impl<'a> Renderer<'a> {
             ));
         }
         Ok((self.out, self.work))
+    }
+}
+
+/// A prior turn of a `context` section: the message as recorded, untrusted. A transcript's
+/// system message never reaches the system message: it becomes a prior user turn holding it
+/// framed as data.
+fn prior_turn(role: Role, text: String, labels: Labels) -> Message {
+    let (role, text) = if role == Role::System {
+        (Role::User, framing::frame_data("system", &text))
+    } else {
+        (role, text)
+    };
+    Message {
+        role,
+        parts: vec![Part {
+            section: "context",
+            text,
+            trusted: false,
+            labels,
+        }],
     }
 }
 
@@ -643,19 +649,12 @@ pub fn render_plain(sections: &[Plain]) -> Result<Rendered, RenderError> {
             Plain::Note(t) => tail.push(part("note", note_text(t), true)),
             Plain::Format(schema) => tail.push(part("format", format_text(schema), true)),
             Plain::Context(role, t) => {
-                let p = part("context", t.clone(), false);
-                if *role == Role::System {
-                    out.system.push(p);
-                } else {
-                    prior.push(Message {
-                        role: *role,
-                        parts: vec![p],
-                    });
-                }
+                prior.push(prior_turn(*role, t.clone(), Labels::NONE));
             }
         }
     }
-    if size > MAX_RENDERED_BYTES {
+    let prior_size: usize = prior.iter().map(|m| m.parts[0].text.len()).sum();
+    if size.saturating_add(prior_size) > MAX_RENDERED_BYTES {
         return Err(RenderError::Invalid(format!(
             "the rendered prompt is longer than {MAX_RENDERED_BYTES} bytes"
         )));
