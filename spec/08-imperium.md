@@ -71,9 +71,11 @@ re-selection shows the diff and, under `ratio.trust = "ask"`, any new trust site
 runs it is refused with `-32006`, as a model switch is
 (`docs/03-agent-engine.md#switching-models-and-compaction`). The conversation is kept; the new
 harness's `@turn` entry reads it with `context.main()`. When that entry has `context: main` and a
-`system` prompt, the host applies the prompt (`FrameCtx::main_system`) to the main conversation
-before the turn's first model call, in place of the engine's; its digest is on the tape's frame
-event and a replay verifies it. A resumed session uses the pinned version
+`system` or `system_append` prompt, the host applies `FrameCtx::main_system` to the main
+conversation before the turn's first model call: `MainSystem::Replace` in place of the engine's
+prompt, `MainSystem::Append` composed as the engine's assembled prompt (what
+`context.system_default` returns) followed by the appended text as a trusted section. Its kind
+and digest are on the tape's frame event and a replay verifies both. A resumed session uses the pinned version
 the journal last recorded. A package's `state` belongs to the package: switching away and back
 finds it again.
 

@@ -1,0 +1,32 @@
+// expect: check-error C0046 at 18:77
+// expect: check-error C0046 at 20:31
+// expect: check-error C0046 at 22:47
+// expect: check-error C0046 at 24:58
+// expect: check-error C0046 at 27:25
+// expect: check-error C0046 at 31:18
+
+// `system_append` adds to the engine's own main-conversation system prompt (chapter 04,
+// `context: main`): only a harness's declared configuration that sets `context: main` (an
+// entry's own frame) may write it, and never beside `system`, which replaces that prompt.
+// Elsewhere, and beside `system`, it is refused with `C0046`; written once on such a
+// declaration, and with `context: main` spelled out as the variant, it is accepted.
+
+harness entry() -> Int with { context: main, system_append: prompt { system "Be brief." } } { 1 }
+
+harness spelled() -> Int with { context: ContextMode.main, system_append: prompt { system "Be brief." } } { 1 }
+
+harness both() -> Int with { context: main, system: prompt { system "A." }, system_append: prompt { system "B." } } { 1 }
+
+harness fresh() -> Int with { system_append: prompt { system "B." } } { 1 }
+
+harness forked() -> Int with { context: fork, system_append: prompt { system "B." } } { 1 }
+
+harness passed(c: ContextMode) -> Int with { context: c, system_append: prompt { system "B." } } { 1 }
+
+harness in_block() -> Int with { context: main } {
+  with { context: main, system_append: prompt { system "B." } } { 1 }
+}
+
+harness overridden() -> Int with { context: main } {
+  fresh() with { system_append: prompt { system "B." } }
+}

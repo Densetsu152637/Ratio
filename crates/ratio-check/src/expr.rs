@@ -228,6 +228,7 @@ impl Checker<'_> {
                 let want = self.known_type("HarnessConfig");
                 let got = self.record_lit(b, config, Some(want), Code::RecordFields);
                 self.mismatch(b, config.span, got, want);
+                self.config_rules(b, config, false);
                 self.block(b, body, expected)
             }
             ExprKind::Closure { params, body } => self.closure(b, params, body, expected),
@@ -500,6 +501,19 @@ impl Checker<'_> {
     ) -> TypeId {
         let target = expected.map(|t| self.strip_option(t));
         if target == Some(TypeId::TOOL_SET) {
+            // A `ToolSet` record is built from its written fields only, so a spread is
+            // refused as in a configuration record (`C0047`) rather than dropped.
+            for init in &lit.fields {
+                if let FieldInit::Spread(x) = init {
+                    self.report(
+                        b.origin(),
+                        Code::ConfigSpread,
+                        x.span,
+                        "a `ToolSet` record takes no `..` spread: write `need` and `want`"
+                            .to_owned(),
+                    );
+                }
+            }
             let names = self.types.list(TypeId::TOOL_NAME);
             let shape = self.types.record(vec![
                 Field {

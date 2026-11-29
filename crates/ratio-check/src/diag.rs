@@ -130,6 +130,15 @@ codes! {
     /// there), or in its `on_text` other than `session.stream` and logging (chapter 06, `model`;
     /// stage 12).
     EffectfulCallback => "C0041",
+    /// `system_append` outside a harness's declared configuration that sets `context: main`
+    /// (the configuration of an entry's own frame), or beside `system` there (chapter 04,
+    /// `context: main`; a proposed erratum). `C0042` to `C0045` are reserved for stage 21.
+    SystemAppend => "C0046",
+    /// A spread (`..base`) in a configuration record (a harness's declared `with { … }`, a call
+    /// override, a `with` block) or in a record literal built as a `ToolSet`: what it would
+    /// bring in, a narrower `budget` or `sees` or the tools, is not part of the record built,
+    /// so it is refused rather than dropped (chapter 04, "The configuration record").
+    ConfigSpread => "C0047",
 }
 
 impl Code {

@@ -123,6 +123,11 @@ enum Finish { stop, tool_calls, length, content_filter, cancelled }
 // Frames (chapter 04)
 type Sees = { turn?: Bool, attachments?: Bool, plan?: Bool, memory_environment?: Bool,
               memory_index?: Bool, agents?: Bool, system_default?: Bool, state?: Bool, secrets?: Bool }
+// chapter 04, "The configuration record": written without `..` (C0047)
+type HarnessConfig = { model?: ModelRef, effort?: Effort, thinking?: Thinking, sampling?: Sampling,
+                       tools?: ToolSet, permissions?: PermissionRequest, budget?: Budget,
+                       limits?: Limits, context?: ContextMode, sees?: Sees, system?: TrustedPrompt,
+                       system_append?: TrustedPrompt, title?: Str, attended?: Bool }
 
 // Tools
 // ToolName: a tool's name, checked against the universe; ToolSet: a set of names and patterns
