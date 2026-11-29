@@ -7,16 +7,18 @@
 //! hash covers them.
 //!
 //! **Defusing** inserts a `\` right after an **opener** that could start a tag or a marker, and
-//! changes nothing else. After an opener, the text is read as: a **gap** (gap characters,
-//! [`GAP_RANGES`]: `White_Space`, every `Default_Ignorable_Code_Point` and the combining-mark
-//! blocks), an optional **slash** (`/` or `／`, U+FF0F), and another gap; more than
-//! [`MAX_GAP`] gap characters in all defuse the opener whatever follows. Then:
+//! changes nothing else.
 //!
-//! 1. A **tag opener** (`<`, `＜` U+FF1C, `﹤` U+FE64) is defused when the next character is
-//!    alphabetic (Unicode `Alphabetic`) or one of [`TAG_STARTS`] (`_`, `|`, `｜` U+FF5C, `!`).
-//!    No name list: `</data>`, `<|im_start|>`, `<bos>`, `<tool_response>` and `Vec<T>` all
-//!    become `<\…` (fail closed; the backslash changes nothing else).
-//! 2. A **bracket opener** (`[`, `［` U+FF3B) is defused when the **name** that follows, read
+//! 1. A **tag opener** (`<`, `＜` U+FF1C, `﹤` U+FE64) is read past ASCII whitespace, a run of
+//!    slashes (`/` or `／`, U+FF0F) and ASCII whitespace; more than [`MAX_GAP`] characters
+//!    skipped defuse it. It stays live only before the end of the text or an ASCII character
+//!    that is not a letter and not one of [`TAG_STARTS`] (`_`, `|`, `!`); anything else, every
+//!    non-ASCII character included, defuses it (a **safe set**: no name list, no Unicode
+//!    table). `</data>`, `<|im_start|>`, `<bos>`, `Vec<T>`, `a < b` and `<`
+//!    followed by a combining mark all become `<\…`; `a < 1`, `<=` and `<>` stay.
+//! 2. A **bracket opener** (`[`, `［` U+FF3B) is read past a gap (gap characters,
+//!    [`GAP_RANGES`]), an optional slash and a gap (more than [`MAX_GAP`] defuse), and is
+//!    defused when the **name** that follows, read
 //!    as the longest run of characters that fold ([`ratio_ir::prompts::fold`]) to ASCII
 //!    letters, digits or `_`, gap characters inside it skipped, is one of [`BRACKET_NAMES`]
 //!    (`[INST]`, `[/INST]`, `[SYSTEM_PROMPT]`, …), whole or up to its first gap character.
@@ -47,6 +49,9 @@ fn must_defuse(rest: &str, own: &str) -> bool {
     };
     let tag = TAG_OPENERS.contains(&opener);
     let mut it = chars.peekable();
+    if tag {
+        return tag_live_after(it);
+    }
     let mut gap = 0usize;
     let skip = |it: &mut std::iter::Peekable<std::str::Chars<'_>>, gap: &mut usize| {
         while it.peek().is_some_and(|c| is_gap(*c)) {
@@ -61,11 +66,6 @@ fn must_defuse(rest: &str, own: &str) -> bool {
     skip(&mut it, &mut gap);
     if gap > MAX_GAP {
         return true;
-    }
-    if tag {
-        return it
-            .peek()
-            .is_some_and(|c| c.is_alphabetic() || TAG_STARTS.contains(c));
     }
     // A bracketed name, folded, gap characters inside it skipped; whole, or up to its first
     // gap character.
@@ -89,6 +89,34 @@ fn must_defuse(rest: &str, own: &str) -> bool {
     }
     let listed = |n: &str| !n.is_empty() && BRACKET_NAMES.contains(&n);
     listed(&name) || first.is_some_and(|f| listed(&name[..f]))
+}
+
+/// Whether a tag opener followed by `it` must be defused (a **safe set**): after ASCII
+/// whitespace, a run of slashes and ASCII whitespace (more than [`MAX_GAP`] skipped in all
+/// defuse), it stays live only before the end of the text or an ASCII character that is not a
+/// letter and not one of [`TAG_STARTS`]; anything else, any non-ASCII character included,
+/// defuses it.
+fn tag_live_after(mut it: std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    let mut skipped = 0usize;
+    while it.peek().is_some_and(char::is_ascii_whitespace) {
+        it.next();
+        skipped += 1;
+    }
+    while it.peek().is_some_and(|c| SLASHES.contains(c)) {
+        it.next();
+        skipped += 1;
+    }
+    while it.peek().is_some_and(char::is_ascii_whitespace) {
+        it.next();
+        skipped += 1;
+    }
+    if skipped > MAX_GAP {
+        return true;
+    }
+    match it.peek() {
+        None => false,
+        Some(c) => !c.is_ascii() || c.is_ascii_alphabetic() || TAG_STARTS.contains(c),
+    }
 }
 
 /// The work [`defuse_into`] does on `text`: a unit per byte, and at each opener a unit per

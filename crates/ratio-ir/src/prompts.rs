@@ -52,14 +52,15 @@ pub const HARNESS_TAGS: &[&str] = &[
     "user",
 ];
 
-/// The characters that open a tag: `<`, and its fullwidth and small lookalikes. After one, a
-/// gap, an optional slash and a gap, any alphabetic character or one of [`TAG_STARTS`] defuses
-/// it: no name list is needed.
+/// The characters that open a tag: `<`, and its fullwidth and small lookalikes. After one,
+/// ASCII whitespace, a run of slashes and ASCII whitespace, it stays live only before the end
+/// of the text or an ASCII character that is not a letter and not one of [`TAG_STARTS`]; any
+/// other character (every non-ASCII one included) defuses it. No name list, no Unicode table.
 pub const TAG_OPENERS: &[char] = &['<', '\u{FF1C}', '\u{FE64}'];
 
-/// The characters besides alphabetic ones that, after a tag opener (and its gap and slash),
-/// defuse it: `_`, the role bars `|` and `｜` (U+FF5C), and `!`.
-pub const TAG_STARTS: &[char] = &['_', '|', '\u{FF5C}', '!'];
+/// The ASCII characters besides letters that, after a tag opener (and its ASCII whitespace and
+/// slashes), defuse it: `_`, `|` and `!`. Every non-ASCII character defuses it too.
+pub const TAG_STARTS: &[char] = &['_', '|', '!'];
 
 /// The characters that open a bracketed marker: `[` and its fullwidth form.
 pub const BRACKET_OPENERS: &[char] = &['[', '\u{FF3B}'];
@@ -71,14 +72,16 @@ pub const BRACKET_NAMES: &[&str] = &[
     "available_tools",
     "inst",
     "system_prompt",
+    "think",
     "tool_calls",
+    "tool_content",
     "tool_results",
 ];
 
 /// The slashes an opener may be followed by: `/` and its fullwidth form.
 pub const SLASHES: &[char] = &['/', '\u{FF0F}'];
 
-/// The **gap** characters, looked through after an opener and inside a bracketed name, as
+/// The **gap** characters, looked through after a bracket opener and inside its name, as
 /// inclusive code point ranges: Unicode `White_Space`, every `Default_Ignorable_Code_Point`,
 /// the other format characters (`Cf`), and the main combining-mark blocks (U+0300–036F,
 /// U+0483–0489, U+0591–05BD, U+1AB0–1AFF, U+1DC0–1DFF, U+20D0–20FF, U+FE20–FE2F), so nothing
@@ -173,8 +176,8 @@ pub fn fold(c: char) -> char {
     }
 }
 
-/// The most gap characters looked through after an opener (across the gaps before and after
-/// its slash); an opener followed by more is defused whatever follows (fail closed).
+/// The most characters looked through after an opener (its whitespace or gap characters and
+/// slashes); an opener followed by more is defused whatever follows (fail closed).
 pub const MAX_GAP: usize = 16;
 
 /// The longest a label may be, in characters, after cleaning (before defusing).
@@ -204,6 +207,11 @@ pub fn framing_digest_with(tags: &[&str]) -> [u8; 32] {
     let rules = [
         ("harness_tags", tags.join(",")),
         ("tag_openers", chars(TAG_OPENERS)),
+        (
+            "tag_rule",
+            "ascii-whitespace,slash-run,ascii-whitespace;live:end|ascii-non-letter-not-starts"
+                .to_owned(),
+        ),
         ("tag_starts", chars(TAG_STARTS)),
         ("bracket_openers", chars(BRACKET_OPENERS)),
         ("bracket_names", BRACKET_NAMES.join(",")),

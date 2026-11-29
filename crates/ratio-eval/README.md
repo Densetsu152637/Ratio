@@ -747,13 +747,16 @@ argument's sections are rendered in place, each keeping its trust). Every
 rendered part keeps whether it is the program's own trusted text or framed data (and the labels
 of the values it came from), so a host sends each in the channel it belongs to.
 [`prompt::framing`](src/prompt/framing.rs) holds the helpers the engine must match. Defusing
-inserts `\` right after an opener that could start a tag or a marker, structurally: after a tag
-opener (`<`, `＜`, `﹤`), a gap, an optional slash and a gap, any alphabetic character or `_`,
-`|`, `｜`, `!` defuses it (so `Vec<T>` becomes `Vec<\T>`: fail closed); after a bracket opener
-(`[`, `［`) the same reading, then a folded name among `inst`, `system_prompt`,
-`available_tools`, `tool_calls` and `tool_results`. Gap characters are `White_Space`, every
-`Default_Ignorable_Code_Point`, the other `Cf` characters and the main combining-mark blocks;
-more than 16 defuse whatever follows. A label loses its control characters and quotes, is cut
+inserts `\` right after an opener that could start a tag or a marker, structurally. A tag
+opener (`<`, `＜`, `﹤`) is read past ASCII whitespace, a run of slashes (`/`, `／`) and ASCII
+whitespace, and stays live only before the end of the text or an ASCII character that is not a
+letter and not `_`, `|` or `!`: a safe set, so every other character, each non-ASCII one
+included, defuses it (`Vec<T>` becomes `Vec<\T>` and `a < b` becomes `a <\ b`, fail closed;
+`a < 1`, `<=` and `<>` stay). A bracket opener (`[`, `［`) is read past a gap, an optional slash
+and a gap, then defused before a folded name among `inst`, `system_prompt`, `available_tools`,
+`tool_calls`, `tool_results`, `tool_content` and `think`; its gap characters are `White_Space`,
+every `Default_Ignorable_Code_Point`, the other `Cf` characters and the main combining-mark
+blocks. More than 16 characters skipped after either opener defuse it. A label loses its control characters and quotes, is cut
 at 200 characters, then defused. The tables are `ratio_ir::prompts`'s and are part of the
 `framing` digest; `conformance/framing/gen.py` is the separate reference that writes the
 vectors. A `data` block is the data line, `<data label="…">`, the defused text

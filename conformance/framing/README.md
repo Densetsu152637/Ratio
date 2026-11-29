@@ -21,17 +21,20 @@ The rules, as the vectors pin them (the tables are `ratio_ir::prompts`'s, and th
 digest in the IR hash covers them):
 
 - Defusing inserts `\` right after an opener that could start a tag or a marker, and changes
-  nothing else. After an opener come a gap, an optional slash (`/` or `／`, U+FF0F) and a gap;
-  gap characters are Unicode `White_Space`, every `Default_Ignorable_Code_Point`, the other
-  format characters (`Cf`) and the main combining-mark blocks, and more than 16 in all defuse
-  the opener whatever follows.
-- A tag opener (`<`, `＜` U+FF1C, `﹤` U+FE64) is then defused when the next character is
-  alphabetic or one of `_`, `|`, `｜` (U+FF5C), `!`. No name list: `</data>`, `<|im_start|>`,
-  `<bos>`, `<tool_response>` and `Vec<T>` all become `<\…`.
-- A bracket opener (`[`, `［` U+FF3B) is defused when the name after it, folded (fullwidth and
-  mathematical alphanumerics to ASCII, lower case, `ſ` to `s`, `ı` to `i`; gap characters inside
-  skipped, whole or up to the first), is `inst`, `system_prompt`, `available_tools`,
-  `tool_calls` or `tool_results`. `xs[i]` is left as it is.
+  nothing else. More than 16 characters skipped after an opener defuse it whatever follows.
+- A tag opener (`<`, `＜` U+FF1C, `﹤` U+FE64) is read past ASCII whitespace, a run of slashes
+  (`/` or `／`, U+FF0F) and ASCII whitespace. It stays live only before the end of the text or
+  an ASCII character that is not a letter and not `_`, `|` or `!`; anything else, every
+  non-ASCII character included, defuses it (a safe set: no name list and no Unicode table).
+  `</data>`, `<|im_start|>`, `<bos>`, `<tool_response>`, `Vec<T>`, `a < b` (to `a <\ b`) and
+  `<` before a combining mark all become `<\…`; `a < 1`, `<=`, `<>` and `</ /data>` stay.
+- A bracket opener (`[`, `［` U+FF3B) is read past a gap (Unicode `White_Space`, every
+  `Default_Ignorable_Code_Point`, the other format characters `Cf` and the main combining-mark
+  blocks), an optional slash and a gap, and is defused when the name after it, folded
+  (fullwidth and mathematical alphanumerics to ASCII, lower case, `ſ` to `s`, `ı` to `i`; gap
+  characters inside skipped, whole or up to the first), is `inst`, `system_prompt`,
+  `available_tools`, `tool_calls`, `tool_results`, `tool_content` or `think`. `xs[i]` and
+  `[thinking]` are left as they are.
 - A label loses its control characters and `"` quotes, is cut at 200 characters, then defused.
 - A `data` block is the data line, `<data label="…">`, the defused text and `</data>`; another
   agent's `task` is the task line, `<task from="agent">`, the defused text and `</task>`.
