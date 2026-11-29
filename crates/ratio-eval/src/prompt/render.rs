@@ -350,16 +350,24 @@ impl<'a> Renderer<'a> {
             self.out.user_mut().parts.push(p);
         }
         for m in inner.out.messages {
-            if m.role == Role::User {
-                for mut p in m.parts {
-                    p.labels |= own;
+            for mut p in m.parts {
+                p.labels |= own;
+                // Untrusted text from a `context` section (a prior turn of any role) is
+                // framed as data here; framed data stays as it was framed, and the
+                // prompt's own trusted text stays trusted.
+                if p.section == "context" && !p.trusted {
+                    let label = if m.role == Role::User {
+                        "user"
+                    } else {
+                        m.role.name()
+                    };
+                    self.data_as("context", label, &p.text, p.labels)?;
+                } else if m.role == Role::User {
                     self.grow(p.text.len())?;
                     self.out.user_mut().parts.push(p);
+                } else {
+                    self.data_as("context", m.role.name(), &p.text, p.labels)?;
                 }
-            } else {
-                let labels = m.labels() | own;
-                let text = m.text();
-                self.data_as("context", m.role.name(), &text, labels)?;
             }
         }
         Ok(())
@@ -515,12 +523,14 @@ impl<'a> Renderer<'a> {
                 .field("text")
                 .and_then(|x| x.as_text().map(str::to_owned))
                 .unwrap_or_default();
-            self.grow(text.len())?;
             let l = labels | m.quick();
             if role == Role::System {
                 self.work = self.work.saturating_add(framing::defuse_work(&text));
             }
-            self.out.messages.push(prior_turn(role, text, l));
+            let turn = prior_turn(role, text, l);
+            // The size counted is what the message holds, framed.
+            self.grow(turn.parts.iter().map(|p| p.text.len()).sum())?;
+            self.out.messages.push(turn);
         }
         if let Some(t) = tail {
             self.out.messages.push(t);
