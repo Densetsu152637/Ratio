@@ -123,7 +123,7 @@ crate rather than a second one because its rules change which programs type (the
   type would bind. Each converts only at a monomorphic type, and may only be called directly:
   a type parameter in `T`, or naming one as a value, is `C0036`.
 - **Built-ins as values.** Every rule a built-in's attributes impose holds for a function value
-  too. Those enforced only where it is called (`@audited`, `@loads`, `@secret_answers`, and
+  too. Those enforced only where it is called (`@audited`, `@loads`, `@secret_answers`, `@setting_key`, and
   `@secrecy_sink` on a generic built-in) make the built-in callable only: naming it as a value
   is `C0036` (so `let load: fn(Str) -> H = meta.harness` cannot load a harness no list names,
   and `session.ask` cannot lose `secret: true`). The others hold for values: effects, tools and
@@ -287,7 +287,8 @@ with empty bodies, `@pure` where chapter 06's Needs column is `pure`. A declarat
 `@pure` counts as effectful (of an unknown kind), so one added carelessly fails closed. Stage 5's
 attributes say the rest: `@audited(trust | as_task | declassify)`, `@effect(write | command |
 network | delegate | any_tool | model)`, `@tool(name)`, `@secrecy_sink`, `@schema(T)`, `@user`
-(the result is the person's answer), `@secret_answers`, `@loads`, `@state` (the `state`
+(the result is the person's answer), `@secret_answers`, `@loads`, `@setting_key` (`meta.setting`:
+a literal key must be an identifier, `C0012` otherwise; callable only), `@state` (the `state`
 built-ins, below) and `@local` (its effects keep its arguments on the machine: not a secrecy
 sink). A name that is a Ratio keyword is written with a trailing `_` (`meta.harness_`,
 `model.loop_`, `session.start`'s `prompt_`), which the checker drops; such a parameter can be

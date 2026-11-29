@@ -601,7 +601,19 @@ checks frames against its own records (a forged parent or kind is refused), enfo
 from the per-call flag as an engine's dispatch does, honours tokens by class, bounds calls by
 deadlines and declared bounds, and records what it saw (calls with their start and end times
 and deadlines, outcomes, events, frames). `jitter(seed)` delays answers by pseudo-random numbers
-of polls, for random completion orders.
+of polls, for random completion orders. `setting(package, key, value)` sets what
+`[harness.settings."<package>"]` holds, for `meta.setting` to be answered from (a key not set is `none`).
+
+**`meta.setting(key)`** is an engine operation (`Host::operate`, family `Meta`, built-in
+`"meta.setting"`) with two arguments: `key` and, added by the engine, `package`, the qualified name
+of the package that contains the call (the call site, never the calling frame's). The host answers
+from `[harness.settings."<package>"]` of the **user's and the environment's** configuration only,
+never a project's: text of at most 4 KiB, or `none` for an unset key (a longer answer, or anything
+else, raises `Invalid`). The engine checks the key (`ratio_check::is_setting_key`: ASCII letters,
+digits and `_`, 1 to 64 characters; else `Invalid`, the host not asked), answers `none` itself,
+without asking the host, for an authored package (`Prepared::call_site_package`), and bounds the
+answer before it is recorded or used, so a replay takes it from the tape and a crafted tape entry
+is bounded the same way.
 
 **The contract suite** ([`src/host_tests.rs`](src/host_tests.rs), feature `host-tests`) is what
 every host must do, driven through the raw trait without the guard: `frames` (a child wider than

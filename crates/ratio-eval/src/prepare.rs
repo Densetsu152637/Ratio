@@ -427,6 +427,16 @@ impl Prepared {
         }
     }
 
+    /// The qualified name of the package whose source holds `loc`, and whether it is authored
+    /// (from its source, as for [`Prepared::is_authored`]): what `meta.setting` reads by, the
+    /// package of the call site, never that of the calling frame. `None` for a location in no
+    /// module of the program (the caller then treats it as authored: no setting).
+    #[must_use]
+    pub fn call_site_package(&self, loc: ir::Loc) -> Option<(Arc<str>, bool)> {
+        let (package, _) = self.modules.get(loc.module as usize)?;
+        Some((Arc::clone(package), self.authored.contains(package)))
+    }
+
     /// Whether `origin` enters a harness declared `@task` (an authored `@task` entry may use
     /// its own main conversation, chapter 07).
     pub(crate) fn is_task_entry(&self, origin: &crate::frame::FrameOrigin) -> bool {

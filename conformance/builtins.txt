@@ -356,6 +356,7 @@ memory.search_sessions	(query: Untrusted<Str>, archived: Bool = false, limit: In
 meta.harnesses	(query: Str? = none) -> [HarnessInfo]	meta	-
 meta.harness	<H>(name: Untrusted<Str>) -> H	meta	-
 meta.has_harness	(name: Untrusted<Str>) -> Bool	meta	-
+meta.setting	(key: Str) -> Str?	meta	-
 meta.signature	<H>(h: H) -> Signature	pure	-
 meta.package	() -> PackageInfo	meta	-
 meta.trust_sites	() -> [Site]	meta	-

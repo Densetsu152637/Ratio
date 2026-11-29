@@ -1,0 +1,24 @@
+// expect: check-ok
+
+// `meta.setting` reads a setting the user or the environment configured for this package
+// (`[harness.settings."<package>"]`): trusted text, or `none` when it is unset. Being trusted
+// text it may name the harness to load (a lookup, whose result is typed untrusted at the load),
+// and it can be kept as a plain `Str`.
+
+type Critic = harness(Untrusted<Str>) -> Untrusted<Str>
+
+@allow(model_guard)
+fn review(work: Untrusted<Str>) -> Untrusted<Str> {
+  let name: Str = meta.setting("critic") ?? "std:critics.strict"
+  if meta.has_harness(name) {
+    let critic = meta.harness::<Critic>(name)
+    critic(work)
+  } else {
+    work
+  }
+}
+
+fn verbose() -> Bool {
+  let level: Str? = meta.setting("Log_Level_2")
+  level == "debug"
+}
