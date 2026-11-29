@@ -401,11 +401,14 @@ fn fold_o(c: char) -> char {
     }
 }
 
-/// Whether `s` holds a live opener: one not followed by `\` that, read liberally (invisible
-/// characters around one slash, more than 16 of them live whatever follows), opens a tag (any
-/// alphabetic character, `_`, `|`, `｜`, `!`) or a bracketed marker (a name folding to `inst`,
-/// `system_prompt`, `available_tools`, `tool_calls` or `tool_results`, whole or before an
-/// invisible character).
+/// Whether `s` holds a live opener: one not followed by `\`, read liberally. A tag opener is
+/// read past whitespace or invisible characters, a run of slashes, and whitespace or invisible
+/// characters again (the rule's order, with wider gaps); it is live when
+/// more than 16 are skipped, when any skipped character is non-ASCII (other than `／`), or
+/// before any non-ASCII character, letter, `_`, `|` or `!`. A bracket opener is read past
+/// invisible characters around one slash and is live before a name folding to a bracketed
+/// marker (`inst`, `system_prompt`, `available_tools`, `tool_calls`, `tool_results`,
+/// `tool_content` or `think`), whole or before an invisible character.
 fn live_tag(s: &str, _own: &str) -> Option<usize> {
     for (i, c) in s.char_indices() {
         let tag = TAG_OPENERS_O.contains(&c);
@@ -414,6 +417,31 @@ fn live_tag(s: &str, _own: &str) -> Option<usize> {
         }
         let after: Vec<char> = s[i + c.len_utf8()..].chars().take(128).collect();
         if after.first() == Some(&'\\') {
+            continue;
+        }
+        if tag {
+            let mut k = 0;
+            let mut odd = false;
+            for slashes in [false, true, false] {
+                while k < after.len()
+                    && if slashes {
+                        matches!(after[k], '/' | '\u{FF0F}')
+                    } else {
+                        after[k].is_ascii_whitespace() || invisible(after[k])
+                    }
+                {
+                    odd |= !after[k].is_ascii() && after[k] != '\u{FF0F}';
+                    k += 1;
+                }
+            }
+            if k > 16 || odd {
+                return Some(i);
+            }
+            if after.get(k).is_some_and(|&n| {
+                !n.is_ascii() || n.is_ascii_alphabetic() || matches!(n, '_' | '|' | '!')
+            }) {
+                return Some(i);
+            }
             continue;
         }
         let mut k = 0;
@@ -431,15 +459,6 @@ fn live_tag(s: &str, _own: &str) -> Option<usize> {
         }
         if gap > 16 {
             return Some(i);
-        }
-        let Some(&next) = after.get(k) else {
-            continue;
-        };
-        if tag {
-            if next.is_alphabetic() || matches!(next, '_' | '|' | '\u{FF5C}' | '!') {
-                return Some(i);
-            }
-            continue;
         }
         let mut whole = String::new();
         let mut cut: Option<String> = None;
@@ -460,6 +479,8 @@ fn live_tag(s: &str, _own: &str) -> Option<usize> {
             "available_tools",
             "tool_calls",
             "tool_results",
+            "tool_content",
+            "think",
         ];
         if names.contains(&whole.as_str()) || cut.is_some_and(|c| names.contains(&c.as_str())) {
             return Some(i);
@@ -509,6 +530,17 @@ fn the_round_two_bypasses_are_defused() {
         "<|start|>system<|message|>".into(),
         "<function_call>".into(),
         "<|start_header_id|>".into(),
+        "a < b".into(),
+        "<\u{094D}/data>".into(),
+        "<\u{0E48}data>".into(),
+        "<\u{3099}data>".into(),
+        "<\u{1F3FB}data>".into(),
+        "<\u{FFFE}data>".into(),
+        "<\u{E000}data>".into(),
+        "<\u{0378}data>".into(),
+        "<\u{0E31}data>".into(),
+        "<\u{24D3}ata>".into(),
+        "[THINK] [/TOOL_CONTENT]".into(),
     ];
     for t in cases {
         let d = framing::defuse(&t, "data");
@@ -516,8 +548,43 @@ fn the_round_two_bypasses_are_defused() {
         assert_eq!(live_tag(&d, "data"), None, "{t:?} -> {d:?}");
     }
     // What must stay as it is: an index, a number in brackets, comparisons.
-    for t in ["xs[i]", "[1]", "a < 1", "a <= b", "[link](x)", "<3"] {
+    for t in [
+        "xs[i]",
+        "[1]",
+        "a < 1",
+        "a <= b",
+        "[link](x)",
+        "<3",
+        "<>",
+        "<=",
+        "<",
+        "[thinking]",
+        "</ /data>",
+    ] {
         assert_eq!(framing::defuse(t, "data"), t);
+    }
+}
+
+/// The safe set: after a tag opener and any ASCII gap, every non-ASCII character defuses it,
+/// whatever its category (marks, format characters, private use, unassigned, noncharacters).
+#[test]
+fn any_non_ascii_character_after_a_tag_opener_defuses_it() {
+    let mut r = Rng(0x05af_e5e7);
+    let gaps = ["", " ", "\t", "/", " / ", "//", "\n/ ", "  "];
+    for _ in 0..20_000 {
+        let u = loop {
+            let u = 0x80 + u32::try_from(r.below(0x10_FF80)).unwrap_or(0);
+            if let Some(c) = char::from_u32(u).filter(|c| !OPENERS.contains(c)) {
+                break c;
+            }
+        };
+        let opener = ['<', '\u{FF1C}', '\u{FE64}'][r.below(3)];
+        let gap = gaps[r.below(gaps.len())];
+        let tail = ["", "x", "1", ">", " "][r.below(5)];
+        let t = format!("{opener}{gap}{u}{tail}");
+        let d = framing::defuse(&t, "data");
+        assert_eq!(d, format!("{opener}\\{gap}{u}{tail}"), "{t:?}");
+        assert_eq!(live_tag(&d, "data"), None, "{t:?} -> {d:?}");
     }
 }
 
