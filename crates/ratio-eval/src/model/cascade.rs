@@ -483,7 +483,9 @@ impl Cascade {
     ) -> Result<TaskStep, RtError> {
         let l = self.labels;
         let stopped = util::unit(&self.c.p, "CascadeStop", stopped).map_err(|f| self.fault(f))?;
-        let attempts = Value::list(self.attempts.clone()).map_err(|f| self.fault(f))?;
+        let attempts = Value::list(self.attempts.clone())
+            .map_err(|f| self.fault(f))?
+            .with_labels(l);
         let conf = rated.field("confidence").unwrap_or_default();
         let v = rec(
             &self.heap,

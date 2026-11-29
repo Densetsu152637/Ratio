@@ -710,6 +710,11 @@ fn replay_is_exact_and_the_node_is_checked() {
         "{}",
         shown(&p, &r)
     );
+    // The attempts admitted in the frame instead of the node: the node's caps would be lifted.
+    let in_frame = tape.replace(&format!("\"frame\":\"{node}\""), "\"frame\":\"turn\"");
+    assert_ne!(in_frame, tape);
+    let moved = shown(&p, &replay(&p, &in_frame).expect("loads"));
+    assert!(moved.starts_with("raise Replay"), "{moved}");
     // A cap tightened below what was admitted: refused when the tape loads.
     let tight = tape.replace("\"tokens\":5000", "\"tokens\":10");
     let e = refused(&p, replay(&p, &tight));

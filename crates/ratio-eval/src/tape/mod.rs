@@ -74,7 +74,8 @@ use crate::value::Value;
 /// `frame`; a refusal the node itself gave says `"by":"cap"`. On load the node is rebuilt under
 /// its frame's like a frame's node, every admission naming it is checked against it and its
 /// ancestors, `"by":"cap"` against which node refused, and a node named twice, below an
-/// unknown frame, or with another cap is refused. A rated model call's entry (a cascade's
+/// unknown frame, or with another cap is refused; in replay the program's `budget` must equal
+/// the event's caps, and each attempt's recorded admission must name the node. A rated model call's entry (a cascade's
 /// attempt, `model.generate_rated`) is `{ text, tokens?, usage: { input, output, cost },
 /// model }`; on load, a token list of more than 65,536 entries, or a log probability that is not
 /// finite or is above 0, is refused.
@@ -1146,6 +1147,10 @@ pub trait Tape: Send + Sync {
     fn cap_refused(&self, _key: &str) -> bool {
         false
     }
+    /// The frame (or cascade node) the recorded admission or refusal of `key` names (replay).
+    fn admitted_in(&self, _key: &str) -> Option<String> {
+        None
+    }
 }
 
 /// A cache lookup's recorded decision.
@@ -1304,6 +1309,8 @@ struct Loaded {
     caps: HashMap<String, (String, Caps)>,
     /// Refusals a cascade node gave itself, by key.
     cap_refusals: HashSet<String>,
+    /// The frame or cascade node each admission and refusal names, by key.
+    admitted_in: HashMap<String, String>,
 }
 
 #[derive(Debug, Default)]
@@ -2448,6 +2455,10 @@ impl Tape for TapeHost {
         self.loaded().is_some_and(|l| l.cap_refusals.contains(key))
     }
 
+    fn admitted_in(&self, key: &str) -> Option<String> {
+        self.loaded()?.admitted_in.get(key).cloned()
+    }
+
     fn state_read(&self, package: &str) -> Option<String> {
         self.loaded()?.states.get(package).cloned()
     }
@@ -2778,12 +2789,20 @@ fn index(l: &mut Loaded) {
                 l.frames
                     .insert(path.clone(), (*caps, *width, system.clone()));
             }
-            Event::Admit { key, max, .. } => {
+            Event::Admit {
+                key, frame, max, ..
+            } => {
                 l.admissions.insert(key.clone(), Decision::Admit(*max));
+                l.admitted_in.insert(key.clone(), frame.clone());
             }
             Event::Refuse {
-                key, which, by_cap, ..
+                key,
+                frame,
+                which,
+                by_cap,
+                ..
             } => {
+                l.admitted_in.insert(key.clone(), frame.clone());
                 if let Some(k) = BudgetKind::ALL.into_iter().find(|k| k.name() == which) {
                     l.admissions.insert(key.clone(), Decision::Refuse(k));
                 }

@@ -1431,6 +1431,17 @@ impl Scheduler {
             };
             for i in 0..n {
                 let k = sub_key(key, i);
+                // A cascade's attempt must have been admitted against its node: a tape that
+                // admitted it in the frame alone would lift the node's caps.
+                if let Some(name) = cap.and_then(CapNode::name)
+                    && t.admitted_in(&k).as_deref() != Some(&*name)
+                {
+                    return Err(Refusal(self.diverged(
+                        id,
+                        &format!("the tape does not admit `{k}` against its cascade node `{name}`"),
+                        loc,
+                    )));
+                }
                 match t.admission_named(&k) {
                     Some(Decision::Admit(max)) => {
                         if let Some(slot) = model_max_tokens(call) {
