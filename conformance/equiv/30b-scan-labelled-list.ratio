@@ -1,0 +1,18 @@
+// arg: secret [1, 2, 3]
+// case equiv: value
+// case equiv: labels >=
+// case loop: scan secret
+// case vec: scan secret
+
+// E-3 for `scan`: the list's own labels decide how many results there are, so they are on the
+// result list's own labels; the loop's result list carries them only through its elements.
+fn loop_scan(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  var acc = 0
+  for x in xs {
+    acc = acc + x
+    out = out.push(acc)
+  }
+  out
+}
+fn vec_scan(xs: [Int]) -> [Int] { list.scan(xs, 0, |a, x| a + x) }

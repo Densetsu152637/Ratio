@@ -1,0 +1,23 @@
+// arg: [1, 2, 3, 4]
+// case equiv: error User at 2
+
+// E-4 and the order of evaluation: the condition holds for 1 and 2; the element expression
+// fails at 2, before the condition is asked about 3 and 4 (which would raise a different
+// error). A loop evaluates the condition, then the element, element by element, and so does
+// `list.comprehend`.
+fn keep(x: Int) -> Bool {
+  if x >= 3 { raise fail("e", "the condition ran at {x}") }
+  true
+}
+fn element(x: Int) -> Int {
+  if x == 2 { raise fail("e", "the element ran at {x}") }
+  x
+}
+fn loop_comprehension(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs {
+    if keep(x) { out = out.push(element(x)) }
+  }
+  out
+}
+fn vec_comprehend(xs: [Int]) -> [Int] { list.comprehend(xs, keep, element) }

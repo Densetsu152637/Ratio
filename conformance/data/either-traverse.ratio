@@ -1,0 +1,55 @@
+// builtin: either.traverse
+// case main: value ["ok 2,4,6", "err second", "ok "]
+// case stops_at_first_err: value "err second"
+// case steps_all_ok: steps 37
+// case steps_early_err: steps 24
+// case raises: error User
+// case ordered: value "err boom 2"
+// labels traverse_of(xs, k): [1, 2, 3] | 10
+// labels traverse_err(xs, k): [1, 2, 3] | 10 ; inert 1
+// labels traverse_result_labels(xs, ys): [1, 2] | [3, 4]
+// labels traverse_before_err(xs): [1, 2]
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn describe(r: Result<[Int]>) -> Untrusted<Str> {
+  match r {
+    Ok { value } => "ok {text.join(value.map(|v| text.show(v)), sep: ",")}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn main() -> [Untrusted<Str>] {
+  let absent: [Int] = []
+  [
+    describe(either.traverse([1, 2, 3], |x| ok(x * 2))),
+    describe(either.traverse([1, 2, 3], |x| if x == 2 { Err { error: fail("second", "second") } } else { ok(x) })),
+    describe(either.traverse(absent, |x| ok(x))),
+  ]
+}
+// `f` is not called after the first `Err`: element 3 would raise.
+fn stops_at_first_err() -> Untrusted<Str> {
+  describe(either.traverse([1, 2, 3], |x| {
+    if x == 3 { raise fail("past", "f ran after the first Err") }
+    if x == 2 { Err { error: fail("second", "second") } } else { ok(x) }
+  }))
+}
+// The error of the first failing index, though later ones fail too.
+fn ordered() -> Untrusted<Str> {
+  describe(either.traverse([1, 2, 3], |x| if x >= 2 { Err { error: fail("boom", "boom {x}") } } else { ok(x) }))
+}
+fn steps_all_ok() -> Result<[Int]> { either.traverse([1, 2, 3], |x| ok(x)) }
+fn steps_early_err() -> Result<[Int]> { either.traverse([1, 2, 3], |x| if x == 1 { Err { error: fail("e", "e") } } else { ok(x) }) }
+fn raises() -> Result<[Int]> { either.traverse([1], |x| raise fail("boom", "in f")) }
+fn traverse_of(xs: [Int], k: Int) -> Result<[Int]> { either.traverse(xs, |x| ok(x + k)) }
+// Which index failed first depends on the elements the callback saw.
+fn traverse_err(xs: [Int], k: Int) -> Result<[Int]> {
+  either.traverse(xs, |x| if x > k { Err { error: fail("big", "big {x}") } } else { ok(x) })
+}
+// The callback result of element 1 is an `Err` because the one before it was an `Ok` with its own
+// labels: they are on the `Err` returned (which index failed first depends on them).
+fn traverse_before_err(xs: [Int]) -> Result<[Int]> {
+  either.traverse([1, 2], |i| if i == 1 { first_ok(xs) } else { Err { error: fail("boom", "boom") } })
+}
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+// A callback result whose own labels come from a labelled list reaches the result.
+fn traverse_result_labels(xs: [Int], ys: [Int]) -> Result<[Int]> {
+  either.traverse([1, 2], |i| if i == 1 { first_ok(xs) } else { first_ok(ys) })
+}

@@ -1,0 +1,19 @@
+// builtin: maybe.zip
+// case main: value [[1, 2], null, null, null]
+// case method: value [[1, 2]]
+// labels zip_some(xs, ys): [1, 2] | [3, 4]
+// labels zip_first_none(xs, ys): [1, 2] | [3, 4]
+// labels zip_second_none(xs, ys): [1, 2] | [3, 4]
+fn main() -> [(Int, Int)?] {
+  let absent: Int? = none
+  [maybe.zip(1, 2), maybe.zip(absent, 2), maybe.zip(1, absent), maybe.zip(absent, absent)]
+}
+fn method() -> [(Int, Int)?] {
+  let one: Int? = 1
+  [one.zip(2)]
+}
+fn some_of(xs: [Int]) -> Int? { xs.first() }
+fn none_of(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
+fn zip_some(xs: [Int], ys: [Int]) -> (Int, Int)? { maybe.zip(some_of(xs), some_of(ys)) }
+fn zip_first_none(xs: [Int], ys: [Int]) -> (Int, Int)? { maybe.zip(none_of(xs), some_of(ys)) }
+fn zip_second_none(xs: [Int], ys: [Int]) -> (Int, Int)? { maybe.zip(some_of(xs), none_of(ys)) }

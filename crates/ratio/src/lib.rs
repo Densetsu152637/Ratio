@@ -97,7 +97,7 @@ pub use ratio_eval::control::SessionStore;
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.23";
+pub const SPEC_DRAFT: &str = "0.24";
 
 /// The implementation stage reached (chapter 10's table): `model` and `think` with prompt
 /// rendering and the framing vectors (stage 12), on stages 1 to 11b and C.

@@ -1,0 +1,30 @@
+// builtin: either.or_raise
+// case main: value 5
+// case method: value 5
+// case raises: error User
+// case same_error: value "boom"
+// case caught_as_err: value "err boom"
+// labels or_raise_ok(xs): [1, 2]
+// labels or_raise_err(xs): [1, 2]
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn main() -> Int { either.or_raise(ok(5)) }
+fn method() -> Int { ok(5).or_raise() }
+fn raises() -> Int { either.or_raise(bad()) }
+// `or_raise` raises exactly the error the `Err` holds: `result` gives it back unchanged.
+fn same_error() -> Untrusted<Str> {
+  match result(|| either.or_raise(bad())) {
+    Ok { .. } => "no raise",
+    Err { error } => error.message,
+  }
+}
+fn caught_as_err() -> Untrusted<Str> {
+  match result(|| either.or_raise(bad())) {
+    Ok { value } => "ok {value}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn or_raise_ok(xs: [Int]) -> Int { either.or_raise(first_ok(xs)) }
+fn or_raise_err(xs: [Int]) -> Int { either.or_raise(first_err(xs)) }

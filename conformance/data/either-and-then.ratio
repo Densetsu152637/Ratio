@@ -1,0 +1,31 @@
+// builtin: either.and_then
+// case main: value ["ok 2", "err boom", "err boom"]
+// case method: value ["ok 2", "err inner"]
+// case raises: error User
+// labels and_then_ok(xs, k): [1, 2] | 3
+// labels and_then_err(xs): [1, 2]
+fn describe(r: Result<Int>) -> Untrusted<Str> {
+  match r {
+    Ok { value } => "ok {value}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn main() -> [Untrusted<Str>] {
+  [
+    describe(either.and_then(ok(1), |v| ok(v + 1))),
+    describe(either.and_then(ok(1), |v| bad())),
+    // `f` is not called on an `Err`
+    describe(either.and_then(bad(), |v| raise fail("called", "f ran on an Err"))),
+  ]
+}
+fn method() -> [Untrusted<Str>] {
+  let inner: Result<Int> = Err { error: fail("inner", "inner") }
+  [describe(ok(1).and_then(|v| ok(v + 1))), describe(ok(1).and_then(|v| inner))]
+}
+fn raises() -> Result<Int> { either.and_then(ok(1), |v| raise fail("boom", "in f")) }
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn and_then_ok(xs: [Int], k: Int) -> Result<Int> { either.and_then(first_ok(xs), |v| ok(v + k)) }
+fn and_then_err(xs: [Int]) -> Result<Int> { either.and_then(first_err(xs), |v| ok(v + 1)) }

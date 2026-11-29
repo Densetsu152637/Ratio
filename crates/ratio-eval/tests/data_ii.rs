@@ -398,7 +398,7 @@ fn the_data_corpus_runs_as_expected() {
         // Other stages' built-ins have their files here too.
         .filter(|p| {
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            ["json.", "list.", "map."]
+            ["json.", "list.", "map.", "either-", "maybe-"]
                 .iter()
                 .any(|m| name.starts_with(m))
         })
@@ -428,13 +428,13 @@ fn the_data_corpus_runs_as_expected() {
         .lines()
         .filter_map(|l| {
             let name = l.strip_prefix("| `")?.split('`').next()?;
-            ["json.", "list.", "map."]
+            ["json.", "list.", "map.", "either.", "maybe."]
                 .iter()
                 .any(|m| name.starts_with(m))
                 .then(|| name.to_owned())
         })
         .collect();
-    assert_eq!(rows.len(), 14 + 47 + 15, "the chapter's tables");
+    assert_eq!(rows.len(), 14 + 50 + 15 + 13 + 9, "the chapter's tables");
     let implemented: Vec<&str> = ratio_eval::builtins::implemented()
         .into_iter()
         .map(|(n, _)| n)
@@ -528,7 +528,7 @@ fn pooled_runs_of_the_data_corpus_match_inline_runs() {
         .map(|e| e.path())
         .filter(|p| {
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            ["json.", "list.", "map."]
+            ["json.", "list.", "map.", "either-", "maybe-"]
                 .iter()
                 .any(|m| name.starts_with(m))
                 && p.extension().is_some_and(|e| e == "ratio")
