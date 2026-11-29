@@ -1,12 +1,37 @@
 # The Ratio specification
 
-Version: draft 0.20 (2026-11-29). Status: design; stages 1 to 10, 11a and 11b of the
+Version: draft 0.21 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
-`json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, and `control`, `rand`, `time` and `state`) and stage C (the checker's signatures for every built-in
+`json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.20.** Errata from stage 11b, `control` (with `par_fold` and single-flight
+**Changes in draft 0.21.** Errata from stage 12, prompt rendering, `model` and `think`. No
+grammar change.
+
+- Defusing is stated as exact rules: tag openers use a safe set (`TAG_SKIP` and `TAG_LIVE`, by
+  code point), bracket openers a folded name list with `tool_content` and `think`, more than 16
+  skipped characters defuse, a label is cleaned and cut before it is defused, a transcript's
+  system message becomes framed data, and the rules are in the IR hash (chapter 05, framing).
+- `repairs` defaults to 2 (0 for a `model ×1` built-in) and is at most 8 (chapter 05).
+- `model.stream`: the text so far is charged before each `until` call; the tape holds the usage
+  the stream was charged; callbacks must be written in place or be named functions, and
+  `C0041` refuses an effectful one or one whose effects cannot be checked; `model.chat_as` and
+  `model.loop` wait for stage 13; `model.embed` is admitted as ⌈n/16⌉ model calls (chapter 06,
+  `model`; chapter 10).
+- `think`: the prompt texts live in `ratio_ir::prompts`; early stopping samples in
+  deterministic batches, at most 256 samples, with `Scored.samples`; loops stop at 10,000
+  rounds without `max_rounds`; `DebateResult.winner` is `none`; the scratchpad is deferred
+  (chapter 06, `think`).
+- An entry with `context: main` and a `system` prompt replaces the main conversation's system
+  prompt; the host applies it before the turn's first model call, and its digest is on the tape
+  (chapters 04 and 08; chapter 06, `context`).
+- `IR_VERSION` 2 (`prompts` lines, `task-brief`, the result type as the last type argument),
+  `HOST_API_VERSION` 3 (the rendered request, streaming, `finish` and `tokens`,
+  `Countable::Rendered`, `FrameCtx::main_system`) and `TAPE_VERSION` 3 (stream entries and the
+  frame `system` digest) (chapter 10).
+
+**Changes in draft 0.20** (kept for reference). Errata from stage 11b, `control` (with `par_fold` and single-flight
 caches), `rand`, `time` and `state`. No grammar change.
 
 - `C0040` refuses a state write inside a concurrent branch or `par_fold`'s `step`, directly or

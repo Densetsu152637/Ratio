@@ -23,7 +23,7 @@ harness answer(question: Str) -> Str {
 
 ## Status
 
-Specification draft 0.20. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
+Specification draft 0.21. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
 are built: the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR with the core interpreter (the pure language, with run-time secrecy labels;
 effects arrive with stage 11's host), and the first data built-ins (`text`, and `re` on a
@@ -38,7 +38,7 @@ tape (`TAPE_VERSION` 1, 2 since stage 11b) that records a turn and replays it ve
 Stage 11b is built on it: `par_fold`, single-flight `cached`, `memo` and `once` whose session
 entries keep their labels, `rand` drawn per branch, `time` and package `state`, every decision
 recorded on the turn sequence and verified in replay.
-Stage 12 is built (in review): prompt rendering by chapter 05's framing rules with the shared
+Stage 12 is built: prompt rendering by chapter 05's framing rules with the shared
 framing vectors, every `model` and `think` built-in that runs without the engine's
 conversations, structured generation with bounded repairs, `model.stream` with `until` and its
 deltas on the tape, and early stopping (`HOST_API_VERSION` and `TAPE_VERSION` 3, `IR_VERSION` 2).

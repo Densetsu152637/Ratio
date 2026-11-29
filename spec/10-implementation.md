@@ -154,7 +154,15 @@ clock in UTC), and what an evaluation gives its host gains `Suspend::Control` (r
 scheduler answers, opaque to hosts), `Finished::notices` and the session store
 (`SessionStore`, given to each turn with `Evaluation::with_store`; the host must take its journal
 after every turn). It also ships `TAPE_VERSION` 2 (chapter 01, "Tape storage"). `rate_limit` and
-`trace.span` are still carried by `operate` in 11b.
+`trace.span` are still carried by `operate` in 11b. Stage 12 ships `HOST_API_VERSION` 3:
+`ModelRequest` carries the rendered prompt (`rendered`, with each part's trust and labels) in
+place of `prompt`, and gains `schema`, `attempt`, `temperature`, `logprobs` and `raw`;
+`ModelResponse` gains `tokens` (`TokenLogprob`s) and `finish` (`Finish`: `Done`, `MaxTokens`,
+`Cancelled`); `Countable::Prompt` becomes `Countable::Rendered`; the trait gains `stream`
+(returning a `ModelStream` of `StreamItem`s: `Delta`, `End(StreamEnd { usage, finish })` or
+`Failed(error, usage?)`, with a default that answers through `generate` in one delta); and
+`FrameCtx` gains `main_system`, an entry's `context: main` system prompt. It also ships
+`TAPE_VERSION` 3 and `IR_VERSION` 2 (below).
 
 ## What it touches in Imperium
 
@@ -247,13 +255,20 @@ may change in any release.
   serialisation, the IR hash or the effect keys (frame and branch paths included) change. Harness
   hashes from another IR version are not comparable. The prepared form (chapter 01) is not
   covered: it is never serialised or hashed. `IR_VERSION` 1 is fixed at the first release
-  (`v0.1.0`); changes to the IR before it do not bump it.
+  (`v0.1.0`); changes to the IR before it do not bump it. `IR_VERSION` 2 (stage 12): the
+  canonical form gains `prompts` lines (each built-in prompt text a package uses, and the
+  `framing` digest of the framing rules), the `task-brief` section kind, and the result type as
+  the last type argument of a decoding model effect.
 - **`ratio::TAPE_VERSION`** (an integer, from stage 11a) changes whenever the tape's file format
   changes (its header, entry encoding or label encoding). The first version covers the format of
   chapter 01: entries for input-bearing effects only, the numbered turn-sequence events, blob
   lines named by BLAKE3 digest, the end-of-turn reply digest, `full` mode's digest-only entries
   and labels stored with every value or blob reference. Compression (`.jsonl.zst`) is a property
-  of the file, applied by the host that writes and reads it, not a format version. It is separate from `IR_VERSION`: a
+  of the file, applied by the host that writes and reads it, not a format version.
+  `TAPE_VERSION` 2 (stage 11b) adds the wall-clock readings and the state digests;
+  `TAPE_VERSION` 3 (stage 12) adds stream entries (`{ deltas, finish, usage[, message] }`, the
+  usage being what the stream was charged, each field bounded and checked on load) and the frame
+  event's `system` digest (an entry's `context: main` system prompt). It is separate from `IR_VERSION`: a
   tape is replayable only when both match, because its keys come from the IR and its encoding
   from the tape format.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
