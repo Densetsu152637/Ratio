@@ -193,10 +193,14 @@ const O_NOFOLLOW: i32 = 0o100_000;
     ))
 ))]
 const O_NOFOLLOW: i32 = 0o400_000;
+#[cfg(any(target_os = "illumos", target_os = "solaris"))]
+const O_NOFOLLOW: i32 = 0x20000;
 /// Another Unix: no flag; the walk's checks and the handle's recheck still refuse a link.
 #[cfg(all(
     unix,
     not(any(
+        target_os = "illumos",
+        target_os = "solaris",
         target_os = "macos",
         target_os = "ios",
         target_os = "freebsd",

@@ -731,3 +731,53 @@ fn a_hard_linked_fixture_is_refused() {
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&outside).unwrap();
 }
+
+#[test]
+fn a_labelled_reply_never_reaches_the_scorer_or_the_report() {
+    let harness = support::program_of(&[(
+        "main.ratio",
+        "@turn\npub harness turn(turn: Turn) -> Reply {\n  let text = model.generate(prompt { task turn.message })\n  { text: text, status: done }\n}\n",
+    )]);
+    let harness = ratio_eval::prepare(&harness).unwrap();
+    let scorer = support::prepared(
+        "pub fn score(task: EvalTask, run: RunRecord) -> Float { if run.ok { 1.0 } else { 0.0 } }\n",
+    );
+    let scorer = ratio_eval::suite::Scorer {
+        entry: scorer.find("main.ratio", "score").unwrap(),
+        program: scorer,
+        path: "scorer.ratio".into(),
+        function: "score".into(),
+        hash: [3; 32],
+    };
+    let suite = ratio_eval::suite::Suite::parse(
+        r#"{ "suite": "s", "entry": "turn", "tasks": "t.jsonl", "runs": 1, "scorer": "scorer.ratio#score", "pass_at": 1.0 }"#,
+    )
+    .unwrap();
+    let tasks = concat!(
+        r#"{"id": "plain", "text": "q", "ratio_fixtures": {"model": [{"text": "visible"}]}}"#,
+        "\n",
+        r#"{"id": "secret", "text": "q", "ratio_fixtures": {"model": [{"text": "s3cret", "secret": true}]}}"#,
+        "\n"
+    );
+    let report = ratio_eval::suite::run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        Some(&scorer),
+        &ratio_eval::suite::RunHost::Scripted { keep: false },
+    )
+    .unwrap();
+    let json = report.to_json(false);
+    let plain = &report.tasks[0].runs[0];
+    assert!(plain.pass && plain.reply == "visible", "{json}");
+    let secret = &report.tasks[1].runs[0];
+    assert!(!secret.pass && secret.score.is_none(), "{json}");
+    assert!(
+        secret.error.as_deref().unwrap_or_default().contains("sees"),
+        "{json}"
+    );
+    assert!(secret.reply.starts_with("[secret: "), "{json}");
+    assert!(!json.contains("s3cret"), "{json}");
+}

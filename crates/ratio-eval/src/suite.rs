@@ -440,6 +440,9 @@ pub struct RunResult {
     pub error: Option<String>,
     /// The reply's status when it is not `done`.
     pub stop: Option<String>,
+    /// The reply's text, or `[secret: <digest>]` for a labelled reply (the substitution the
+    /// daemon makes in everything it sends a client): a report never holds a secret.
+    pub reply: String,
     /// What the scorer used: model calls, tokens and cost.
     pub scoring: (u64, u64, u64),
     pub tape: Option<String>,
@@ -619,6 +622,7 @@ impl SuiteReport {
                 if walls {
                     let _ = write!(o, ",\"wall_ms\":{}", r.wall_ms);
                 }
+                let _ = write!(o, ",\"reply\":{}", quote(&r.reply));
                 if let Some(e) = &r.error {
                     let _ = write!(o, ",\"error\":{}", quote(e));
                 }
@@ -781,7 +785,8 @@ fn seed_of(suite: &str, task: &str, run: u32) -> [u8; 32] {
 
 /// What a run gave its scorer.
 struct Ran {
-    reply: String,
+    /// The reply's text with its labels: a labelled reply stays labelled up to the scorer.
+    reply: Value,
     ok: bool,
     error: Option<String>,
     notes: crate::testing::RunNotes,
@@ -864,10 +869,11 @@ fn run_task(
     let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let (reply, ok, error, stop) = match &finished.outcome {
         Outcome::Returned(v) => {
+            // `field` keeps the record's labels on the field; the text keeps its own.
             let reply = v
                 .field("text")
-                .and_then(|t| t.as_text().map(str::to_owned))
-                .unwrap_or_default();
+                .filter(|t| t.as_text().is_some())
+                .unwrap_or_else(|| Value::text(""));
             match suite.entry {
                 EntryKind::Turn => {
                     let status = v.field("status").and_then(|s| match s.repr {
@@ -892,7 +898,7 @@ fn run_task(
                 }
             }
         }
-        Outcome::Raised(e) => (String::new(), false, Some(e.kind(p)), None),
+        Outcome::Raised(e) => (Value::text(""), false, Some(e.kind(p)), None),
     };
     // What the run used, from its tape's completions: the same whether recorded or replayed.
     let text = match host {
@@ -917,6 +923,20 @@ fn run_task(
         stop,
         kept,
     ))
+}
+
+/// A reply as a report shows it: its text, or `[secret: <digest>]` when it is labelled (the
+/// digest keyed, as a tape's redaction digests are, so it names the text without revealing it).
+fn shown_reply(reply: &Value) -> String {
+    let text = reply.as_text().unwrap_or_default();
+    if reply.scan().is_empty() {
+        text.to_owned()
+    } else {
+        format!(
+            "[secret: {}]",
+            crate::tape::redaction_digest(&TAPE_KEY, text.as_bytes()).hex()
+        )
+    }
 }
 
 /// What a tape's completions charged: tokens (in `input_tokens`), cost and calls.
@@ -998,7 +1018,7 @@ fn scorer_args(s: &Prepared, task: &Task, ran: &Ran) -> Result<Vec<Value>, Strin
     ])
     .map_err(bad)?;
     let record = Value::record(vec![
-        ("reply", Value::text(&ran.reply)),
+        ("reply", ran.reply.clone()),
         ("ok", Value::bool(ran.ok)),
         ("error", error),
         (
@@ -1057,6 +1077,15 @@ fn score(
             (0, 0, 0),
         );
     };
+    // The scorer's frame sees nothing: a labelled reply is refused as a frame without
+    // `secrets` refuses any labelled value it would receive, and the run is an error. The text
+    // never reaches the scorer, nor any model it would call.
+    if !ran.reply.scan().is_empty() {
+        return (
+            Err("Denied { by: sees }: the reply is labelled and the scorer's frame does not see `secrets`".to_owned()),
+            (0, 0, 0),
+        );
+    }
     let args = match scorer_args(&s.program, task, ran) {
         Ok(a) => a,
         Err(e) => return (Err(e), (0, 0, 0)),
@@ -1098,6 +1127,9 @@ fn score(
     let c = host.counted();
     let used = (c.model_calls, c.input_tokens + c.output_tokens, c.cost);
     let r = match &finished.outcome {
+        Outcome::Returned(v) if !v.scan().is_empty() => {
+            Err("the scorer's score is labelled: it depended on a secret".to_owned())
+        }
         Outcome::Returned(v) => match v.as_float() {
             Some(x) if (0.0..=1.0).contains(&x) => Ok(x),
             Some(x) => Err(format!("the scorer gave {x}, outside 0..1")),
@@ -1150,6 +1182,7 @@ pub fn run(
                 wall_ms: ran.wall_ms,
                 error,
                 stop,
+                reply: shown_reply(&ran.reply),
                 scoring,
                 tape,
             });
