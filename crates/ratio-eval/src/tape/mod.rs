@@ -1154,6 +1154,10 @@ pub trait Tape: Send + Sync {
     }
     /// Checks a rated call's resolved model against the `model` its entry recorded (replay):
     /// a replaying host that resolves the model to another name diverges.
+    ///
+    /// # Errors
+    ///
+    /// The divergence, which the tape also records.
     fn check_rated_model(&self, _key: &str, _model: &str) -> Result<(), String> {
         Ok(())
     }
