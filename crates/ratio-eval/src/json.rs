@@ -156,7 +156,9 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
             out.push('}');
         }
         Repr::Json(j) => write_json(p, &j.node, out),
-        Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) | Repr::Memo(_) => quote("<fn>", out),
+        Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) | Repr::Memo(_) | Repr::Native(_) => {
+            quote("<fn>", out);
+        }
         Repr::Prompt(_) => quote("<prompt>", out),
     }
 }

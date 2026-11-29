@@ -194,6 +194,9 @@ pub struct EffectRequest {
     /// Whether the effect is made in a `defer` block (exempt from cancellation and from the
     /// drain fence).
     pub in_defer: bool,
+    /// A model call's rendered request (stage 12): every model call a `model.*` or `think.*`
+    /// built-in makes carries one.
+    pub model: Option<Arc<crate::model::ModelSpec>>,
 }
 
 impl EffectRequest {
@@ -696,6 +699,8 @@ pub struct Machine {
     pending_override: Option<Value>,
     /// The site of the call being made (for frame paths).
     site_hint: u32,
+    /// The call node being dispatched (stage 12's tasks start constructs at it).
+    node_hint: NodeId,
     /// Harness calls between binding their arguments and opening their frames.
     opening: u32,
     /// Where large pure built-ins run, if anywhere but here.
@@ -813,6 +818,7 @@ impl Machine {
             frames: FrameStack::new(session, limits.steps),
             pending_override: None,
             site_hint: 0,
+            node_hint: 0,
             opening: 0,
             offload: None,
             re_cache: ReCache::default(),
@@ -1386,6 +1392,10 @@ impl Machine {
             }
             Repr::Builtin(b) => self.call_builtin(*b, &args, type_args, loc),
             Repr::Memo(_) => self.call_memo(f, args, loc),
+            Repr::Native(n) => {
+                let n = Arc::clone(n);
+                self.call_native(&n, args, loc);
+            }
             _ => self.invalid("this value is not a function", f.labels, loc),
         }
     }
@@ -1490,7 +1500,8 @@ impl Machine {
                     work: 0,
                 };
                 match mk(&mut cx, args) {
-                    Ok(task) => {
+                    Ok(mut task) => {
+                        task.bind(self.node_hint, self.site_hint);
                         self.ctl.push(K::Task {
                             task,
                             class: builtin.class,
@@ -1658,6 +1669,38 @@ impl Machine {
                     loc,
                 });
                 self.drive_task(Resume::Charged);
+            }
+            Ok(TaskStep::Model(e)) => {
+                self.ctl.push(K::Task {
+                    task,
+                    class,
+                    n,
+                    loc,
+                });
+                let req = self.effect_request(e.builtin, e.args, e.site, loc, Some(e.spec));
+                self.mode = Mode::Effect(req);
+            }
+            Ok(TaskStep::Fork(f)) => {
+                self.ctl.push(K::Task {
+                    task,
+                    class,
+                    n,
+                    loc,
+                });
+                let f = *f;
+                self.fork(
+                    f.node,
+                    f.kind,
+                    Branches::Thunks(f.thunks),
+                    f.limit,
+                    f.own,
+                    loc,
+                );
+                if let Some((step, init)) = f.fold
+                    && let Some(K::Join(fs)) = self.ctl.last_mut()
+                {
+                    fs.fold = Some(control::FoldState { step, init });
+                }
             }
             Ok(TaskStep::Done(v)) => {
                 if class == Class::Linear
@@ -2665,24 +2708,26 @@ impl Machine {
                 if let Some(e) = self.outside_conversation(name, &args, loc) {
                     return self.fail(e);
                 }
-                self.frames.flush(self.steps);
-                let hash = p
-                    .hashes
-                    .get(loc.module as usize)
-                    .copied()
-                    .unwrap_or([0; 32]);
-                let occurrence = self.frames.next_occ(n.site);
-                self.effects += 1;
-                self.mode = Mode::Effect(EffectRequest {
-                    builtin: Arc::clone(name),
-                    args,
-                    site: (hash, n.site),
-                    loc,
-                    frame: self.frames.top().ctx.clone(),
-                    branch: self.frames.branch_path(),
-                    occurrence,
-                    in_defer: self.ctl.iter().any(|k| matches!(k, K::Defers { .. })),
-                });
+                // A `model` or `think` built-in that asks a model runs as a task (stage 12).
+                let secrets = self.frames.top().ctx.scope.sees.has(SeesItem::Secrets);
+                match crate::model::effect_task(
+                    &p, &self.heap, name, &args, type_args, node, n.site, secrets, loc,
+                ) {
+                    Ok(Some(task)) => {
+                        self.ctl.push(K::Task {
+                            task,
+                            class: Class::Const,
+                            n: 0,
+                            loc,
+                        });
+                        self.drive_task(Resume::Start);
+                        return;
+                    }
+                    Ok(None) => {}
+                    Err(e) => return self.fail(e),
+                }
+                let req = self.effect_request(Arc::clone(name), args, n.site, loc, None);
+                self.mode = Mode::Effect(req);
                 return;
             }
             _ => Err(raise(
@@ -2699,6 +2744,55 @@ impl Machine {
         }
     }
 
+    /// An effect request at `site` in the current frame and branch, with the next occurrence.
+    fn effect_request(
+        &mut self,
+        builtin: Arc<str>,
+        args: Vec<Option<Value>>,
+        site: u32,
+        loc: Loc,
+        model: Option<Arc<crate::model::ModelSpec>>,
+    ) -> EffectRequest {
+        self.frames.flush(self.steps);
+        let hash = self
+            .p
+            .hashes
+            .get(loc.module as usize)
+            .copied()
+            .unwrap_or([0; 32]);
+        let occurrence = self.frames.next_occ(site);
+        self.effects += 1;
+        EffectRequest {
+            builtin,
+            args,
+            site: (hash, site),
+            loc,
+            frame: self.frames.top().ctx.clone(),
+            branch: self.frames.branch_path(),
+            occurrence,
+            in_defer: self.ctl.iter().any(|k| matches!(k, K::Defers { .. })),
+            model,
+        }
+    }
+
+    /// Calls a function the interpreter made (stage 12), as a task.
+    fn call_native(
+        &mut self,
+        n: &Arc<crate::value::NativeData>,
+        args: Vec<Option<Value>>,
+        loc: Loc,
+    ) {
+        let args: Vec<Value> = args.into_iter().map(Option::unwrap_or_default).collect();
+        let task = crate::model::native_task(n, args);
+        self.ctl.push(K::Task {
+            task,
+            class: Class::Const,
+            n: 0,
+            loc,
+        });
+        self.drive_task(Resume::Start);
+    }
+
     /// Makes the call `node` describes, with its callee value (for a call of a value) and its
     /// arguments in parameter order.
     fn dispatch(&mut self, node: NodeId, f: Option<Value>, args: Vec<Option<Value>>) {
@@ -2712,6 +2806,7 @@ impl Machine {
             return self.invalid("a call node that is not a call", Labels::NONE, loc);
         };
         self.site_hint = n.site;
+        self.node_hint = node;
         {
             {
                 match callee {
@@ -3257,11 +3352,11 @@ impl Machine {
             return;
         };
         match part {
-            PPrompt::Format(t) => {
+            PPrompt::Format(t, ty) => {
                 match Section::new(
                     &self.heap,
                     ratio_ir::SectionKind::Data,
-                    Some(Arc::clone(t)),
+                    Some((Arc::clone(t), *ty)),
                     Box::default(),
                 ) {
                     Ok(section) => {
@@ -3673,6 +3768,27 @@ impl Machine {
             self.steps, kind, &request, settings, name, site, loc, origin,
         ) {
             Ok(()) => {
+                // An entry with `context: main` whose configuration sets `system` replaces
+                // the main conversation's whole system prompt (the host applies it before the
+                // turn's first model call there); without `system` the engine keeps its own.
+                if kind == FrameKind::Entry {
+                    let top = &self.frames.top().ctx;
+                    let system = (top.scope.context == crate::frame::Context::Main)
+                        .then(|| top.settings.system.clone())
+                        .flatten();
+                    if let Some(v) = system {
+                        match crate::model::main_system(&self.p, &v) {
+                            Ok(text) => self.frames.set_main_system(text),
+                            Err(m) => {
+                                self.frames.close(self.steps);
+                                let e =
+                                    raise(&self.p, Kind::Denied("secrecy"), &m, Labels::NONE, loc);
+                                self.fail(e);
+                                return false;
+                            }
+                        }
+                    }
+                }
                 // The host checks the child against its own record of the parent.
                 let Some(HostRef(host)) = self.host.clone() else {
                     return true;
@@ -4033,6 +4149,7 @@ impl Machine {
             frames,
             pending_override: None,
             site_hint: 0,
+            node_hint: 0,
             opening: 0,
             offload: self.offload.clone(),
             re_cache: ReCache::default(),

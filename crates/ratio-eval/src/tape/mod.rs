@@ -10,13 +10,13 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 2). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 3). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
 //!
 //! ```text
-//! {"tape":2,"ratio":"0.2.0","ir":1,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
+//! {"tape":3,"ratio":"0.2.0","ir":1,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
 //! {"blob":"<blake3 hex>","data":"<the encoded value>"}            a body above 1 KiB, once
 //! {"blob":"r:<redaction digest>","redacted":true}                  a labelled body, headless
 //! {"e":"<key>","q":"<request digest>","v":<value>}                 an entry (or "x": error,
@@ -47,7 +47,7 @@ use crate::frame::{Amounts, BudgetKind, Caps, Card, FrameCtx, Ledgers, ModelCall
 use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
     FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, Operation, RatioEvent, ToolClass, ToolInvocation, ToolOutcome, Usage,
+    ModelResponse, Operation, RatioEvent, ToolClass, ToolInvocation, ToolOutcome,
 };
 use crate::labels::Labels;
 use crate::machine::{EffectRequest, Outcome};
@@ -61,7 +61,11 @@ use crate::value::Value;
 /// `cache_cycle`, `cache_done`, `cache_promote`, `cache_leave`, `clock`, `reading` and `state`,
 /// and entries with the request digest `cache` (a session-cache hit's value): a reader of
 /// version 1 refuses such a tape by its version rather than as malformed.
-pub const TAPE_VERSION: u32 = 2;
+///
+/// Version 3 (stage 12) adds the `frame` event's `system` field (an entry's main-conversation
+/// system prompt, by digest) and the entries of streamed model calls (`{ deltas, finish,
+/// usage }`, every delta with its boundaries, under the stream's key).
+pub const TAPE_VERSION: u32 = 3;
 
 /// The most a tape may hold (chapter 07: 64 MiB per turn by default); recording stops beyond.
 pub const MAX_TAPE_BYTES: usize = 64 * 1024 * 1024;
@@ -308,6 +312,8 @@ pub enum Event {
         parent: String,
         caps: Caps,
         width: u32,
+        /// An entry's main-conversation system prompt, by its BLAKE3 digest (stage 12).
+        system: Option<String>,
     },
     /// An admission with its reservation and the inputs of its arithmetic.
     Admit {
@@ -545,9 +551,13 @@ impl Event {
                 parent,
                 caps,
                 width,
+                system,
             } => {
                 put("path", s(path));
                 put("parent", s(parent));
+                if let Some(d) = system {
+                    put("system", s(d));
+                }
                 put("caps", caps_j(caps));
                 put("width", n(u64::from(*width)));
             }
@@ -722,6 +732,18 @@ impl Event {
                 parent: s("parent")?,
                 caps: j.get("caps").map(caps_from).ok_or_else(bad)??,
                 width: u32_("width")?,
+                system: match j.get("system") {
+                    None => None,
+                    // A digest: 64 lower-case hex digits, nothing else.
+                    Some(J::Str(d))
+                        if d.len() == 64
+                            && d.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+                    {
+                        Some(d.clone())
+                    }
+                    Some(_) => return Err(bad()),
+                },
             },
             "admit" => Event::Admit {
                 key: s("key")?,
@@ -1178,7 +1200,7 @@ struct Loaded {
     steps: HashMap<String, u64>,
     ended: HashMap<String, (String, Option<String>)>,
     reparented: HashSet<String>,
-    frames: HashMap<String, (Caps, u32)>,
+    frames: HashMap<String, (Caps, u32, Option<String>)>,
     outputs: HashMap<String, String>,
     reply: Option<String>,
     cache_decisions: HashMap<String, CacheDecision>,
@@ -1588,19 +1610,48 @@ impl Host for TapeHost {
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         if self.replaying() {
-            let mut args = req.options.clone();
-            args.push((Arc::from("p"), req.prompt.clone()));
-            args.sort_by(|a, b| a.0.cmp(&b.0));
+            let args = crate::host::bridge::model_digest_args(&req);
             return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
-                Some(r) => self.replayed(r.map(|v| ModelResponse {
-                    text: Labelled::new(v.as_text().unwrap_or_default().to_owned(), v.labels()),
-                    usage: Usage::default(),
-                })),
+                Some(r) => self.replayed(r.map(|v| crate::host::bridge::value_response(&v))),
                 None if self.lenient() => Arc::clone(&self.inner).generate(frame, cx, req),
                 None => not_recorded(&req.builtin),
             };
         }
         Arc::clone(&self.inner).generate(frame, cx, req)
+    }
+
+    fn stream(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn crate::host::ModelStream> {
+        if !self.replaying() {
+            return Arc::clone(&self.inner).stream(frame, cx, req);
+        }
+        let args = crate::host::bridge::model_digest_args(&req);
+        let taped = match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
+            Some(Ok(v)) => crate::driver::read_stream_record(&v),
+            Some(Err(e)) => Ok((Vec::new(), Err(e))),
+            None if self.lenient() => return Arc::clone(&self.inner).stream(frame, cx, req),
+            None => Err(format!("the tape has no stream for `{}`", cx.key)),
+        };
+        match taped {
+            Ok((deltas, end)) => Box::new(ReplayStream {
+                tape: Arc::clone(&self),
+                key: cx.key.to_string(),
+                deltas: deltas.into(),
+                end: Some(end),
+                cancel: cx.cancel,
+                polls: self.delay(),
+            }),
+            Err(msg) => {
+                self.diverge(msg);
+                Box::new(crate::host::Refused(Some(HostError::Invalid {
+                    message: "replay diverged".to_owned(),
+                })))
+            }
+        }
     }
 
     fn embed(
@@ -1610,6 +1661,14 @@ impl Host for TapeHost {
         texts: Vec<Labelled<String>>,
         model: Option<ModelRef>,
     ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        if self.replaying() {
+            let args = embed_args(&texts, model.as_ref());
+            return match self.answer(&cx, "model.embed", &args, Labels::NONE) {
+                Some(r) => self.replayed(r.map(|v| embeddings_of(&v))),
+                None if self.lenient() => Arc::clone(&self.inner).embed(frame, cx, texts, model),
+                None => not_recorded("model.embed"),
+            };
+        }
         Arc::clone(&self.inner).embed(frame, cx, texts, model)
     }
 
@@ -1674,15 +1733,31 @@ impl Host for TapeHost {
         conv: ConvId,
         req: ChatRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
+        if self.replaying() {
+            let args = chat_args(conv, &req);
+            return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
+                Some(r) => self.replayed(r.map(|v| crate::host::bridge::value_response(&v))),
+                None if self.lenient() => Arc::clone(&self.inner).chat(frame, cx, conv, req),
+                None => not_recorded(&req.builtin),
+            };
+        }
         Arc::clone(&self.inner).chat(frame, cx, conv, req)
     }
 
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
         let caps = child.scope.budget;
         let width = child.scope.width;
+        let system = child
+            .main_system
+            .as_ref()
+            .map(|t| blake3(t.as_bytes()).hex());
         match self.loaded() {
             Some(l) => match l.frames.get(&*child.path) {
-                Some((c, w)) if *c == caps && *w == width => {}
+                Some((c, w, sys)) if *c == caps && *w == width && *sys == system => {}
+                Some((c, w, _)) if *c == caps && *w == width => self.diverge(format!(
+                    "the frame `{}` set another main-conversation system prompt than on the tape",
+                    child.path
+                )),
                 Some(_) => self.diverge(format!(
                     "the frame `{}` opened with other budgets than on the tape",
                     child.path
@@ -1694,6 +1769,7 @@ impl Host for TapeHost {
                 parent: parent.path.to_string(),
                 caps,
                 width,
+                system,
             }),
         }
         self.inner.open_frame(parent, child)
@@ -1763,6 +1839,113 @@ impl Host for TapeHost {
     }
 }
 
+/// The arguments an embedding request's digest covers.
+fn embed_args(texts: &[Labelled<String>], model: Option<&ModelRef>) -> Vec<(Arc<str>, Value)> {
+    let items: Vec<Value> = texts
+        .iter()
+        .map(|t| Value::text(&t.value).with_labels(t.labels))
+        .collect();
+    let mut a = vec![(Arc::from("texts"), Value::list(items).unwrap_or_default())];
+    if let Some(m) = model {
+        a.push((Arc::from("model"), Value::text(&m.0)));
+    }
+    a
+}
+
+/// The arguments a chat request's digest covers: its options and the conversation.
+fn chat_args(conv: ConvId, c: &ChatRequest) -> Vec<(Arc<str>, Value)> {
+    let mut a = c.options.clone();
+    a.push((
+        Arc::from("~conv"),
+        Value::int(i64::try_from(conv.0).unwrap_or(i64::MAX)),
+    ));
+    a.sort_by(|x, y| x.0.cmp(&y.0));
+    a
+}
+
+/// A taped list of vectors.
+fn embeddings_of(v: &Value) -> Vec<Vec<f32>> {
+    #[allow(clippy::cast_possible_truncation, reason = "taped from `f32`s")]
+    v.elements()
+        .unwrap_or_default()
+        .iter()
+        .map(|e| {
+            e.elements()
+                .unwrap_or_default()
+                .iter()
+                .map(|x| x.as_float().unwrap_or(0.0) as f32)
+                .collect()
+        })
+        .collect()
+}
+
+/// A replayed stream: the taped deltas, then the taped end. It checks that the replaying
+/// program stops it where the recording did: a cancellation before the last taped delta, or
+/// a recording cancelled after its last delta that this run does not cancel, is a divergence.
+struct ReplayStream {
+    tape: Arc<TapeHost>,
+    key: String,
+    deltas: std::collections::VecDeque<Labelled<String>>,
+    end: Option<Result<crate::host::StreamEnd, HostError>>,
+    cancel: crate::machine::CancelToken,
+    polls: u32,
+}
+
+impl crate::host::ModelStream for ReplayStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<crate::host::StreamItem> {
+        use crate::host::{Finish, StreamItem};
+        if self.polls > 0 {
+            self.polls -= 1;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        self.polls = self.tape.delay();
+        let Some(end) = self.end.as_ref() else {
+            return Poll::Pending;
+        };
+        let taped_cancel = matches!(end, Ok(e) if e.finish == Finish::Cancelled);
+        if self.cancel.is_cancelled() {
+            if !(self.deltas.is_empty() && taped_cancel) {
+                self.tape.diverge(format!(
+                    "the stream at `{}` was stopped at another delta than on the tape",
+                    self.key
+                ));
+            }
+            let end = self
+                .end
+                .take()
+                .unwrap_or(Ok(crate::host::StreamEnd::default()));
+            return Poll::Ready(match end {
+                Ok(mut e) => {
+                    e.finish = Finish::Cancelled;
+                    StreamItem::End(e)
+                }
+                Err(e) => StreamItem::Failed(e),
+            });
+        }
+        if let Some(d) = self.deltas.pop_front() {
+            return Poll::Ready(StreamItem::Delta(d));
+        }
+        if taped_cancel {
+            // The recording was stopped here; this run asks for more.
+            self.tape.diverge(format!(
+                "the stream at `{}` was stopped after its last delta on the tape, and this run \
+                 asks for more",
+                self.key
+            ));
+            self.end = None;
+            return Poll::Ready(StreamItem::Failed(HostError::Invalid {
+                message: "replay diverged".to_owned(),
+            }));
+        }
+        Poll::Ready(match self.end.take() {
+            Some(Ok(e)) => StreamItem::End(e),
+            Some(Err(e)) => StreamItem::Failed(e),
+            None => return Poll::Pending,
+        })
+    }
+}
+
 /// The arguments an approval's request digest covers (the summary and detail).
 fn approval_args(req: &ApprovalRequest) -> Vec<(Arc<str>, Value)> {
     let mut a = vec![(
@@ -1782,11 +1965,16 @@ fn digest_args(req: &EffectRequest, key: &[u8; 32]) -> (String, Vec<(Arc<str>, V
     match call {
         crate::host::bridge::Call::Tool(t, _) => (t.builtin.to_string(), t.args),
         crate::host::bridge::Call::Op(o) => (o.builtin.to_string(), o.args),
-        crate::host::bridge::Call::Model(m) => {
-            let mut a = m.options;
-            a.push((Arc::from("p"), m.prompt));
-            a.sort_by(|x, y| x.0.cmp(&y.0));
+        crate::host::bridge::Call::Model(m) | crate::host::bridge::Call::Stream(m) => {
+            let a = crate::host::bridge::model_digest_args(&m);
             (m.builtin.to_string(), a)
+        }
+        crate::host::bridge::Call::Embed(texts, model) => {
+            ("model.embed".to_owned(), embed_args(&texts, model.as_ref()))
+        }
+        crate::host::bridge::Call::Chat(conv, c) => (c.builtin.to_string(), chat_args(conv, &c)),
+        crate::host::bridge::Call::StreamNext | crate::host::bridge::Call::StreamCancel => {
+            ("model.stream~".to_owned(), Vec::new())
         }
         crate::host::bridge::Call::Approve(a) => {
             let b = match a.kind {
@@ -2320,9 +2508,14 @@ fn index(l: &mut Loaded) {
     for ev in &l.events {
         match ev {
             Event::Frame {
-                path, caps, width, ..
+                path,
+                caps,
+                width,
+                system,
+                ..
             } => {
-                l.frames.insert(path.clone(), (*caps, *width));
+                l.frames
+                    .insert(path.clone(), (*caps, *width, system.clone()));
             }
             Event::Admit { key, max, .. } => {
                 l.admissions.insert(key.clone(), Decision::Admit(*max));
@@ -2518,6 +2711,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
                 parent,
                 caps,
                 width,
+                ..
             } => {
                 let p = *nodes
                     .get(parent.as_str())

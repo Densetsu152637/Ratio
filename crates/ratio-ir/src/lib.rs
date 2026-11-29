@@ -20,6 +20,7 @@
 pub mod canon;
 mod ir;
 mod lower;
+pub mod prompts;
 mod stack;
 
 pub use ir::*;

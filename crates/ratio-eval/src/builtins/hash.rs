@@ -321,6 +321,7 @@ fn open(
         | Repr::Builtin(_)
         | Repr::Closure(_)
         | Repr::Memo(_)
+        | Repr::Native(_)
         | Repr::Prompt(_) => Err(refuse(
             cx,
             "a function, range or prompt has no canonical JSON",

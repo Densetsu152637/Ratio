@@ -55,6 +55,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub(crate) use guard::Refused;
 pub use guard::{Guard, SinkRule, operation_rule, sink_rule};
 
 use crate::frame::{Card, FrameCtx, Location};
@@ -66,14 +67,22 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 2);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 3);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
 /// gives its host, `Suspend::Control`, `Finished::notices` and the session store
 /// (`Evaluation::with_store`, whose journal the host must take: see
 /// [`crate::control::SessionStore::take_journal`]).
-pub const HOST_API_VERSION: u32 = 2;
+///
+/// Version 3 (stage 12) sends a model request **rendered** ([`ModelRequest::rendered`], the
+/// framed messages of chapter 05, in place of the prompt value), with its structured-generation
+/// schema, attempt, default temperature and the `logprobs` and `raw` switches; adds
+/// [`ModelResponse::tokens`] and [`ModelResponse::finish`], streaming ([`Host::stream`],
+/// [`ModelStream`], [`StreamItem`], [`StreamEnd`]), [`Countable::Rendered`] (in place of
+/// `Countable::Prompt`), and the entry frame's main-conversation system prompt
+/// ([`FrameCtx::main_system`](crate::frame::FrameCtx::main_system)).
+pub const HOST_API_VERSION: u32 = 3;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -362,20 +371,79 @@ pub struct ModelCard {
     pub card: Card,
 }
 
-/// A model request. The prompt is the program's `Prompt` (or text) value, with its labels;
-/// rendering and the framing rules are stage 12's (chapter 05).
+/// A model request, rendered (chapter 05): the host sends exactly [`ModelRequest::rendered`],
+/// each part in the channel its trust says (the program's own text as instructions, framed
+/// data and prior turns as what they are), and nothing it builds from the program's values by
+/// itself.
 #[derive(Clone, Debug)]
 pub struct ModelRequest {
     /// The built-in (`model.generate`, …).
     pub builtin: Arc<str>,
     pub model: ModelRef,
-    pub prompt: Value,
+    /// The messages to send, framed, with each part's trust and labels.
+    pub rendered: Arc<crate::prompt::Rendered>,
     /// The effective `max_tokens` the admission reserved (chapter 04): the host sends it.
     pub max_tokens: Option<u64>,
-    /// The other arguments, by parameter name.
+    /// The program's other arguments, by parameter name (`opts` and the built-in's own); the
+    /// inputs a built-in frames are in `rendered`, never only here.
     pub options: Vec<(Arc<str>, Value)>,
+    /// Structured generation: the JSON Schema the reply must match. The host uses the
+    /// strongest mechanism the backend has (native schema output, constrained decoding) and may
+    /// then leave out the parts whose section is `format`; the interpreter validates the reply
+    /// whatever the host did.
+    pub schema: Option<Arc<str>>,
+    /// Which call of the built-in this is: 0 first, then repairs, retries and samples.
+    pub attempt: u32,
+    /// The temperature to use when neither the frame nor `opts` sets one (`generate_n`'s 0.8).
+    pub temperature: Option<f64>,
+    /// Whether token log probabilities are wanted ([`ModelResponse::tokens`]).
+    pub logprobs: bool,
+    /// A raw completion without a chat template (`model.complete`): `rendered` holds one
+    /// trusted user part, the text.
+    pub raw: bool,
     /// Whether any part of the request is labelled.
     pub secret: bool,
+}
+
+/// A generated token with its log probability and the most likely alternatives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TokenLogprob {
+    pub token: String,
+    pub logprob: f64,
+    pub top: Vec<(String, f64)>,
+}
+
+/// Why a generation ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Finish {
+    /// The model stopped by itself (or at a stop sequence).
+    #[default]
+    Done,
+    /// At `max_tokens`.
+    MaxTokens,
+    /// The request was cancelled (a stream stopped by `until`, or a cancelled scope).
+    Cancelled,
+}
+
+impl Finish {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Finish::Done => "done",
+            Finish::MaxTokens => "max_tokens",
+            Finish::Cancelled => "cancelled",
+        }
+    }
+
+    #[must_use]
+    pub fn named(s: &str) -> Option<Finish> {
+        Some(match s {
+            "done" => Finish::Done,
+            "max_tokens" => Finish::MaxTokens,
+            "cancelled" => Finish::Cancelled,
+            _ => return None,
+        })
+    }
 }
 
 /// What a model call used.
@@ -388,17 +456,87 @@ pub struct Usage {
 }
 
 /// A model reply.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ModelResponse {
     pub text: Labelled<String>,
     pub usage: Usage,
+    /// The tokens with their log probabilities, when the request asked and the backend gave
+    /// them (`None` otherwise: `model.logprobs` then raises `Unsupported`).
+    pub tokens: Option<Vec<TokenLogprob>>,
+    pub finish: Finish,
 }
 
 /// What [`Host::count_tokens`] counts.
 #[derive(Clone, Debug)]
 pub enum Countable {
     Text(Labelled<String>),
-    Prompt(Value),
+    /// A rendered request (a model call's input).
+    Rendered(Arc<crate::prompt::Rendered>),
+}
+
+/// The most deltas one streamed reply may have, and the most bytes of text: a host that sends
+/// more fails the call (`ModelFailed`), so a stream and its tape entry are bounded.
+pub const MAX_STREAM_DELTAS: usize = 65_536;
+pub const MAX_STREAM_BYTES: usize = crate::value::MAX_STR_BYTES;
+
+/// How a stream ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamEnd {
+    /// What the request used. For a cancelled request: what the provider reported, or, when it
+    /// reported nothing, the host's count of the text received.
+    pub usage: Usage,
+    pub finish: Finish,
+}
+
+/// What a [`ModelStream`] yields next.
+#[derive(Clone, Debug)]
+pub enum StreamItem {
+    /// The next text delta.
+    Delta(Labelled<String>),
+    /// The end: after the last delta, or once the request's token fired (`Cancelled`).
+    End(StreamEnd),
+    /// The request failed.
+    Failed(HostError),
+}
+
+/// A streamed model reply ([`Host::stream`]). Once the request's cancellation token fires, the
+/// host ends the stream promptly with [`StreamItem::End`] (`finish: Cancelled`) and the usage of
+/// the cancelled request; it yields nothing after an `End` or a `Failed`.
+pub trait ModelStream: Send {
+    fn poll_next(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<StreamItem>;
+}
+
+/// The stream [`Host::stream`]'s default gives: the whole reply as one delta.
+struct Whole {
+    fut: Option<HostFuture<Result<ModelResponse, HostError>>>,
+    end: Option<StreamEnd>,
+}
+
+impl ModelStream for Whole {
+    fn poll_next(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<StreamItem> {
+        if let Some(end) = self.end.take() {
+            return std::task::Poll::Ready(StreamItem::End(end));
+        }
+        let Some(fut) = &mut self.fut else {
+            return std::task::Poll::Pending;
+        };
+        match fut.as_mut().poll(cx) {
+            std::task::Poll::Pending => std::task::Poll::Pending,
+            std::task::Poll::Ready(r) => {
+                self.fut = None;
+                std::task::Poll::Ready(match r {
+                    Ok(resp) => {
+                        self.end = Some(StreamEnd {
+                            usage: resp.usage,
+                            finish: resp.finish,
+                        });
+                        StreamItem::Delta(resp.text)
+                    }
+                    Err(e) => StreamItem::Failed(e),
+                })
+            }
+        }
+    }
 }
 
 /// A tool call: the tool's name (`read_file`, `mcp__server__tool`), the built-in that made it,
@@ -559,6 +697,20 @@ pub trait Host: Send + Sync + 'static {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>>;
+
+    /// A streamed model call (`model.stream`). The default answers through [`Host::generate`]
+    /// and yields the whole reply as one delta.
+    fn stream(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn ModelStream> {
+        Box::new(Whole {
+            fut: Some(self.generate(frame, cx, req)),
+            end: None,
+        })
+    }
 
     /// Embeddings of each text.
     fn embed(

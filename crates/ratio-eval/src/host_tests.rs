@@ -232,6 +232,7 @@ fn ctx_from(
         ledgers,
         node,
         settings: Arc::new(Settings::default()),
+        main_system: None,
     }
 }
 
@@ -641,9 +642,25 @@ pub fn sinks(f: &dyn Fixture) {
     let req = ModelRequest {
         builtin: Arc::from("model.generate"),
         model: f.hosted_model(),
-        prompt: Value::text("the key is").with_labels(crate::labels::Labels::source(0)),
+        rendered: Arc::new(crate::prompt::Rendered {
+            system: Vec::new(),
+            messages: vec![crate::prompt::Message {
+                role: crate::prompt::Role::User,
+                parts: vec![crate::prompt::Part {
+                    section: "data",
+                    text: "the key is".to_owned(),
+                    trusted: false,
+                    labels: crate::labels::Labels::source(0),
+                }],
+            }],
+        }),
         max_tokens: Some(16),
         options: Vec::new(),
+        schema: None,
+        attempt: 0,
+        temperature: None,
+        logprobs: false,
+        raw: false,
         secret: true,
     };
     let r = run_for(
