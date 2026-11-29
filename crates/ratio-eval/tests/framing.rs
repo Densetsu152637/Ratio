@@ -375,6 +375,7 @@ fn strip_inserted(s: &str) -> String {
 }
 
 /// A character folded as a bracketed name compares it (the oracle's own folding).
+#[allow(clippy::cast_possible_truncation, reason = "offsets below 52")]
 fn fold_o(c: char) -> char {
     let u = u32::from(c);
     let c = match u {

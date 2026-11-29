@@ -66,10 +66,11 @@ impl Scheduler {
         req: EffectRequest,
         m: ModelRequest,
         reservations: Vec<Reservation>,
-        token: CancelToken,
         ecx: EffectCtx,
         input: u64,
     ) {
+        // The request's own cancellation token, the one its effect context carries.
+        let token = ecx.cancel.clone();
         let frame = req.frame.clone();
         let stream = Arc::clone(&self.host).stream(frame, ecx, m);
         let ledgers = req.frame.ledgers.clone();

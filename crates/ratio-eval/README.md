@@ -747,14 +747,16 @@ argument's sections are rendered in place, each keeping its trust). Every
 rendered part keeps whether it is the program's own trusted text or framed data (and the labels
 of the values it came from), so a host sends each in the channel it belongs to.
 [`prompt::framing`](src/prompt/framing.rs) holds the helpers the engine must match. Defusing
-inserts `\` right after an opener that could start a tag or a marker: a tag opener (`<`, `＜`,
-`﹤`) followed (through zero-width characters) by a role bar (`|`, `｜`), or a tag opener or
-`[` followed by an optional slash, a gap of whitespace and zero-width characters (more than 16
-defuse fail-closed) and a name (zero-width characters inside it skipped, or ending it) that is
-a harness tag, a chat-template marker (`s`, `sys`, `start_of_turn`, `end_of_turn`, `think`;
-`inst` after `[`) or the block's own tag; a label loses its control characters and quotes, is
-cut at 200 characters, then defused. The lists are `ratio_ir::prompts`'s and are part of the
-`framing` digest. A `data` block is the data line, `<data label="…">`, the defused text
+inserts `\` right after an opener that could start a tag or a marker, structurally: after a tag
+opener (`<`, `＜`, `﹤`), a gap, an optional slash and a gap, any alphabetic character or `_`,
+`|`, `｜`, `!` defuses it (so `Vec<T>` becomes `Vec<\T>`: fail closed); after a bracket opener
+(`[`, `［`) the same reading, then a folded name among `inst`, `system_prompt`,
+`available_tools`, `tool_calls` and `tool_results`. Gap characters are `White_Space`, every
+`Default_Ignorable_Code_Point`, the other `Cf` characters and the main combining-mark blocks;
+more than 16 defuse whatever follows. A label loses its control characters and quotes, is cut
+at 200 characters, then defused. The tables are `ratio_ir::prompts`'s and are part of the
+`framing` digest; `conformance/framing/gen.py` is the separate reference that writes the
+vectors. A `data` block is the data line, `<data label="…">`, the defused text
 and `</data>`; a `task` whose value is a `Brief` from elsewhere (the lowering marks it from its
 static type) is the task line, `<task from="agent">`, the text and `</task>`; non-text data is
 compact JSON; `format T` renders `T`'s JSON Schema. A prompt with no user content is `Invalid`;
