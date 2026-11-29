@@ -161,7 +161,9 @@ place of `prompt`, and gains `schema`, `attempt`, `temperature`, `logprobs` and 
 `Cancelled`); `Countable::Prompt` becomes `Countable::Rendered`; the trait gains `stream`
 (returning a `ModelStream` of `StreamItem`s: `Delta`, `End(StreamEnd { usage, finish })` or
 `Failed(error, usage?)`, with a default that answers through `generate` in one delta); and
-`FrameCtx` gains `main_system`, an entry's `context: main` system prompt. It also ships
+`FrameCtx` gains `main_system: Option<MainSystem>` (`Replace` from `system`, `Append` from
+`system_append`), an entry's `context: main` system prompt, and `Settings` gains
+`system_append`. It also ships
 `TAPE_VERSION` 3 and `IR_VERSION` 2 (below).
 
 ## What it touches in Imperium
@@ -271,7 +273,8 @@ may change in any release.
   `TAPE_VERSION` 3 (stage 12) adds stream entries (marked `"t": "stream"`, holding
   `{ deltas, finish, usage[, message] }`, the usage being what the stream was charged, each
   field bounded and every stream entry checked on load) and the frame
-  event's `system` digest (an entry's `context: main` system prompt). It is separate from `IR_VERSION`: a
+  event's `system` record (`{ kind: replace | append, digest }`, an entry's `context: main` system
+  prompt; any other shape is refused on load, and replay checks both). It is separate from `IR_VERSION`: a
   tape is replayable only when both match, because its keys come from the IR and its encoding
   from the tape format.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
