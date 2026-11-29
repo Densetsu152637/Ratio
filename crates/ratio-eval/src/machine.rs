@@ -3528,7 +3528,7 @@ impl Machine {
                         if let Some(pair) = pair_pattern(p, pn)
                             && crate::value::Meta::of([&k, &v]).check().is_ok()
                         {
-                            return self.bind_pair(p, pair, k, v, labels, loc);
+                            return self.bind_pair(p, pair, &k, &v, labels, loc);
                         }
                         match Value::new_tuple(&self.heap, vec![k, v]) {
                             Ok(t) => Some(t),
@@ -3592,8 +3592,8 @@ impl Machine {
         &mut self,
         p: &Prepared,
         pair: Pair,
-        k: Value,
-        v: Value,
+        k: &Value,
+        v: &Value,
         labels: Labels,
         loc: Loc,
     ) {
@@ -3605,8 +3605,8 @@ impl Machine {
         let mut seen = Labels::NONE;
         let bound = self
             .charge(1, loc)
-            .and_then(|()| self.test(p, pair.key, &k, loc, &mut seen))
-            .and_then(|_| self.test(p, pair.value, &v, loc, &mut seen));
+            .and_then(|()| self.test(p, pair.key, k, loc, &mut seen))
+            .and_then(|_| self.test(p, pair.value, v, loc, &mut seen));
         self.credit.give(tuple);
         match bound {
             Ok(_) => self.mode = Mode::Eval(pair.body),

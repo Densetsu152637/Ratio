@@ -264,6 +264,12 @@ impl Machine {
                 self.fast_stack.push(v);
             }
             FastOp::Open(node) => self.charge(1, p.node(node).loc)?,
+            // `eval` of the block, then `block_next` of its one statement, in one transition.
+            FastOp::Block(node) => {
+                let loc = p.node(node).loc;
+                self.charge(1, loc)?;
+                self.charge(1, loc)?;
+            }
             FastOp::Hold(node) => {
                 self.credit
                     .take(&self.heap, cost::SLOT)

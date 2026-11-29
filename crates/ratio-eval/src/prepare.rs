@@ -226,9 +226,10 @@ pub(crate) struct PFunc {
 /// The body of a **simple** function, compiled for the machine to evaluate directly when a
 /// built-in calls it back (design `loops-and-vector-ops`, LV-3): its parameters are plain
 /// bindings or `_` without defaults, and its body is a tree of `Const`, `Local`, `Field`,
-/// `Unary`, `Binary` (arithmetic, comparison, membership), `Index`, `and`, `or`, `??` and calls
-/// of `const`-class pure built-ins. Nothing in it calls a function value, makes an effect,
-/// loops, raises, makes a closure or allocates beyond what those nodes make.
+/// `Unary`, `Binary` (arithmetic, comparison, membership), `Index`, `and`, `or`, `??`, calls
+/// of `const`-class pure built-ins and blocks of one expression (a function item's body).
+/// Nothing in it calls a function value, makes an effect, loops, raises, makes a closure or
+/// allocates beyond what those nodes make.
 ///
 /// The ops are the general walk's transitions in its order, one each: what each charges,
 /// gathers, gives back and computes is what the walk does at that point, through the same
@@ -258,6 +259,9 @@ pub(crate) enum FastOp {
     Finish(NodeId, u32),
     /// A built-in call without arguments: its step and its value.
     Call0(NodeId),
+    /// A block of one expression: its step and its statement's (its value is the
+    /// expression's).
+    Block(NodeId),
     /// The left side of the `and`, `or` or `??` at the node: the value when it decides
     /// alone (the evaluation goes on at op `end`), else its labels kept for the right side.
     Test(NodeId, u32),
@@ -298,7 +302,7 @@ fn fast_body(p: &Prepared, func: &PFunc) -> Option<FastBody> {
             FastOp::Leaf(_) | FastOp::Call0(_) => 1,
             FastOp::Finish(_, n) => 1 - i64::from(*n),
             FastOp::Test(..) => -1,
-            FastOp::Open(_) | FastOp::Hold(_) | FastOp::Join => 0,
+            FastOp::Open(_) | FastOp::Hold(_) | FastOp::Join | FastOp::Block(_) => 0,
         };
         most = most.max(now);
     }
@@ -341,6 +345,13 @@ impl FastCompiler<'_> {
         }
         match &self.p.nodes.get(node as usize)?.kind {
             PKind::Const(_) | PKind::Local(_) => self.push(FastOp::Leaf(node)),
+            PKind::Block(stmts) => match &**stmts {
+                [PStmt::Expr(x)] => {
+                    self.push(FastOp::Block(node))?;
+                    self.node(*x, depth + 1)
+                }
+                _ => None,
+            },
             PKind::Unary(_, x) | PKind::Field(x, _) => self.operands(node, &[*x], depth),
             PKind::Binary(op, a, b) if fast_binary(*op) => self.operands(node, &[*a, *b], depth),
             PKind::Index(a, b) => self.operands(node, &[*a, *b], depth),
