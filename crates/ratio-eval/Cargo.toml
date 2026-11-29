@@ -13,8 +13,8 @@ description = "Ratio's core interpreter (stage 6): the prepared form, values wit
 host-tests = []
 
 [dependencies]
-ratio-ir = { path = "../ratio-ir", version = "0.5.0" }
-ratio-check = { path = "../ratio-check", version = "0.5.0" }
+ratio-ir = { path = "../ratio-ir", version = "0.5.1" }
+ratio-check = { path = "../ratio-check", version = "0.5.1" }
 
 [dev-dependencies]
 ratio-syntax.workspace = true
