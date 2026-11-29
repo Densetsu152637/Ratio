@@ -1170,6 +1170,8 @@ impl std::error::Error for TapeError {}
 struct Entry {
     req: String,
     res: Res,
+    /// A `model.stream` entry (`"t": "stream"`): checked field by field on load.
+    stream: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -2160,6 +2162,12 @@ impl Tape for TapeHost {
         if !stored {
             return Ok(());
         }
+        if matches!(
+            crate::host::bridge::classify(req),
+            crate::host::bridge::Call::Stream(_)
+        ) {
+            m.push(("t".to_owned(), J::Str("stream".to_owned())));
+        }
         let _ = self.push_line(J::Obj(m).text());
         Ok(())
     }
@@ -2446,7 +2454,7 @@ fn load(text: &str) -> Result<Loaded, String> {
                     .to_owned(),
             );
         }
-        for field in ["blob", "e", "q", "b", "xb", "k", "out", "d", "end"] {
+        for field in ["blob", "e", "q", "b", "xb", "k", "t", "out", "d", "end"] {
             if let Some(v) = j.str(field) {
                 bounded(field, v).map_err(|e| format!("line {}: {e}", n + 2))?;
             }
@@ -2489,7 +2497,14 @@ fn load(text: &str) -> Result<Loaded, String> {
                 return Err("an entry without a response".to_owned());
             };
             if l.entries
-                .insert(key.to_owned(), Entry { req, res })
+                .insert(
+                    key.to_owned(),
+                    Entry {
+                        req,
+                        res,
+                        stream: j.str("t") == Some("stream"),
+                    },
+                )
                 .is_some()
             {
                 return Err(format!("two entries for `{key}`"));
@@ -2648,6 +2663,32 @@ fn index(l: &mut Loaded) {
     }
 }
 
+/// Checks every stream entry field by field (its bounds included), whether or not the replay
+/// reaches it: a malformed one is refused before the turn starts.
+fn check_streams(l: &Loaded) -> Result<(), String> {
+    let mut keys: Vec<&String> = l.entries.keys().collect();
+    keys.sort();
+    for key in keys {
+        let e = &l.entries[key];
+        if !e.stream {
+            continue;
+        }
+        let v = match &e.res {
+            Res::Value(j) => codec::decode(j),
+            Res::Blob { name, .. } => match l.blobs.get(name) {
+                Some(Some(data)) => json::parse(data).and_then(|j| codec::decode(&j)),
+                // Redacted from a headless tape: nothing to check.
+                _ => continue,
+            },
+            Res::Error(_) | Res::ErrorBlob { .. } => continue,
+        };
+        let v = v.map_err(|m| format!("the stream at `{key}`: {m}"))?;
+        let _taped = crate::driver::read_stream_record(&v)
+            .map_err(|m| format!("the stream at `{key}`: {m}"))?;
+    }
+    Ok(())
+}
+
 /// Verifies the tape against itself: the turn sequence is numbered without gaps; replaying
 /// its ledger events in sequence order into ledgers built from its frame events reproduces
 /// every admission (its reservation and effective `max_tokens`), refusal and completion; the
@@ -2658,6 +2699,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
     if l.reply.as_deref().is_some_and(|r| r.starts_with("seq:")) {
         return Err("the turn sequence is not numbered in order".to_owned());
     }
+    check_streams(l)?;
     let (ledgers, root) = Ledgers::new(l.root_caps, l.root_width.max(1));
     let mut nodes: HashMap<&str, NodeId> = HashMap::new();
     nodes.insert(&l.root, root);

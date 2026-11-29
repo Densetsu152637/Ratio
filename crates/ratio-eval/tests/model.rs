@@ -1094,6 +1094,83 @@ fn model_stream_stops_at_until_and_replays() {
     }
 }
 
+/// T2: every stream entry is checked when the tape loads. A crafted, malformed stream entry
+/// under a key the replay never reaches is refused with `Replay`; the same line without its
+/// stream marker is an ordinary unused entry, and the replay passes.
+#[test]
+fn a_malformed_stream_entry_is_refused_on_load_even_when_unreached() {
+    let p = support::prepared(STREAM);
+    let inner = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    streams(&inner);
+    inner.load(&p);
+    let session = inner.session();
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&inner) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = start(
+        &p,
+        "main",
+        Vec::new(),
+        Arc::clone(&tape) as Arc<dyn Host>,
+        &session,
+    )
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    let live = shown(
+        &p,
+        &support::with_timeout(move || ratio_eval::block_on(eval)),
+    );
+    let text = tape.tape();
+    let entry = text
+        .lines()
+        .find(|l| l.contains("\"deltas\""))
+        .expect("a stream entry");
+    assert!(entry.contains(r#""t":"stream""#), "{entry}");
+    let key = entry
+        .split(r#""e":""#)
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .expect("its key");
+    let bad = entry
+        .replace(key, "turn/never-reached#0")
+        .replace("\"cancelled\"", "\"exploded\"");
+    let inner2 = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    inner2.card(card("m", Location::Local));
+    inner2.load(&p);
+    let s2 = inner2.session();
+    let run = |tampered: &str| {
+        let replay = Arc::new(
+            TapeHost::replay(
+                Arc::clone(&inner2) as Arc<dyn Host>,
+                tampered,
+                ReplayOptions::default(),
+            )
+            .expect("loads"),
+        );
+        let eval = start(
+            &p,
+            "main",
+            Vec::new(),
+            Arc::clone(&replay) as Arc<dyn Host>,
+            &s2,
+        )
+        .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
+        support::with_timeout(move || ratio_eval::block_on(eval))
+    };
+    let with = text.replace(entry, &format!("{entry}\n{bad}"));
+    let r = run(&with);
+    assert_eq!(kind(&p, &r), "Replay");
+    assert!(
+        shown(&p, &r).contains("malformed stream entry"),
+        "{}",
+        shown(&p, &r)
+    );
+    let unmarked = bad.replace(r#","t":"stream""#, "");
+    assert_ne!(unmarked, bad);
+    let without = text.replace(entry, &format!("{entry}\n{unmarked}"));
+    assert_eq!(shown(&p, &run(&without)), live);
+}
+
 #[test]
 fn model_stream_without_until_runs_to_the_end() {
     let p = support::prepared(STREAM);
