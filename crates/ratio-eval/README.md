@@ -741,15 +741,20 @@ items).
 **Prompt rendering** ([`src/prompt/`](src/prompt/mod.rs)) turns a `Prompt` value into the
 messages a request sends, by the rules of chapter 05: `system` sections go to the system
 message, joined with blank lines; the other sections render in written order into the final
-user message, joined with blank lines; `context` sections become prior messages. Every
+user message, joined with blank lines; `context` sections become prior messages (a
+transcript's system message a prior user turn holding it framed as data; a `context: Prompt`
+argument's sections are rendered in place, each keeping its trust). Every
 rendered part keeps whether it is the program's own trusted text or framed data (and the labels
 of the values it came from), so a host sends each in the channel it belongs to.
-[`prompt::framing`](src/prompt/framing.rs) holds the helpers the engine must match: inside
-framed text an opening or closing tag of a name in `HARNESS_TAGS` (the harness's block tags and
-every section and role name) or of the block's own tag is defused (`<name` becomes `<\name`,
-`</name` becomes `<\/name`, ASCII case-insensitively, at a name boundary), and a chat-template
-marker `<|` becomes `<\|`; a label loses its control characters and quotes, is cut at 200
-characters, then defused. A `data` block is the data line, `<data label="…">`, the defused text
+[`prompt::framing`](src/prompt/framing.rs) holds the helpers the engine must match. Defusing
+inserts `\` right after an opener that could start a tag or a marker: a tag opener (`<`, `＜`,
+`﹤`) followed (through zero-width characters) by a role bar (`|`, `｜`), or a tag opener or
+`[` followed by an optional slash, a gap of whitespace and zero-width characters (more than 16
+defuse fail-closed) and a name (zero-width characters inside it skipped, or ending it) that is
+a harness tag, a chat-template marker (`s`, `sys`, `start_of_turn`, `end_of_turn`, `think`;
+`inst` after `[`) or the block's own tag; a label loses its control characters and quotes, is
+cut at 200 characters, then defused. The lists are `ratio_ir::prompts`'s and are part of the
+`framing` digest. A `data` block is the data line, `<data label="…">`, the defused text
 and `</data>`; a `task` whose value is a `Brief` from elsewhere (the lowering marks it from its
 static type) is the task line, `<task from="agent">`, the text and `</task>`; non-text data is
 compact JSON; `format T` renders `T`'s JSON Schema. A prompt with no user content is `Invalid`;
@@ -783,7 +788,8 @@ the violations as framed data, at most `opts.repairs` times (default 2 where cha
 error the task raises, so a model output derived from a secret is secret. A request that holds
 a secret is refused in a frame whose `sees` lacks `secrets` (`Denied { by: sees }`) before it is
 made, and the guard refuses it to a hosted model (`Denied { by: secrecy }`). An embedding of a
-secret is labelled too.
+secret is labelled too. An embedding is admitted as `⌈n / 16⌉` model calls, each for its share
+of the input the host's tokenizer counts.
 
 **`model.stream`** is one model call, admitted once. The scheduler keeps the host's stream
 ([`Host::stream`], whose default answers through `generate`) open between deltas: the opening
@@ -792,10 +798,15 @@ request when `until` holds, with control effects of its own (`src/driver/stream.
 stream's tape entry is written when it closes, under the opening key: every delta, how it ended
 and what it used, so replay delivers the same deltas, the callbacks run as they did, and the
 replaying stream checks it is stopped where it was (`Replay` otherwise). A cancelled request is
-charged what the host reports (or, if the branch abandons it, all it held after the abort
-grace). At most 65,536 deltas and 16 MiB. While a stream is open its branch may only stream and
-log; any other effect abandons the stream and raises `Invalid` (the checker refuses it first,
-`C0041`, where it can see the callback).
+charged what the host reports, one the host does not end within the abort grace all it held, an
+overrun what the host reports, and a failure without a report the text it delivered (a token per
+four bytes); the entry holds that charge, and a replay charges the same. At most 65,536 deltas and
+16 MiB. While a stream is open its branch runs only its callbacks' pure work (checkpoints,
+built-ins on the pool, constructs whose branches are held to the same rule, cache lookups and
+readings), `session.stream` and logging; any other effect abandons the stream and raises
+`Invalid`. The checker refuses such a callback first (`C0041`), and refuses any callback it
+cannot see into (a function value passed in or bound with `let`, a call of a function value
+inside one), so the run-time check is defence in depth.
 
 **`think`.** The callback built-ins are tasks too: `vote`, `self_consistency` and `best_of`
 (sampling in batches, each a settled construct of its own: one batch of `n`, or with
