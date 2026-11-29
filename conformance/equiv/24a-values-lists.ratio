@@ -1,0 +1,44 @@
+// arg: [3, 1, 4, 1, 5, 2]
+// case equiv: value
+// case equiv: labels =
+
+// E-1 for the built-ins that build a list: `map_indexed`, `filter_map`, `flat_map`, `partition`,
+// `take_while`, `zip`, `enumerate` and `reverse` give the values of their loops.
+fn loop_lists(xs: [Int]) -> ([Int], [Int], [Int], ([Int], [Int]), [Int], [(Int, Int)], [(Int, Int)], [Int]) {
+  var indexed: [Int] = []
+  var odd_tens: [Int] = []
+  var twice: [Int] = []
+  var yes: [Int] = []
+  var no: [Int] = []
+  var prefix: [Int] = []
+  var taking = true
+  var pairs: [(Int, Int)] = []
+  var numbered: [(Int, Int)] = []
+  var reversed: [Int] = []
+  var i = 0
+  for x in xs {
+    indexed = indexed.push(i * 100 + x)
+    if x % 2 == 1 { odd_tens = odd_tens.push(x * 10) }
+    twice = twice.push(x)
+    twice = twice.push(x)
+    if x < 5 { yes = yes.push(x) } else { no = no.push(x) }
+    if taking and x < 5 { prefix = prefix.push(x) } else { taking = false }
+    pairs = pairs.push((x, i))
+    numbered = numbered.push((i, x))
+    reversed = [x] + reversed
+    i += 1
+  }
+  (indexed, odd_tens, twice, (yes, no), prefix, pairs, numbered, reversed)
+}
+fn vec_lists(xs: [Int]) -> ([Int], [Int], [Int], ([Int], [Int]), [Int], [(Int, Int)], [(Int, Int)], [Int]) {
+  (
+    list.map_indexed(xs, |i, x| i * 100 + x),
+    list.filter_map(xs, |x| if x % 2 == 1 { x * 10 } else { none }),
+    list.flat_map(xs, |x| [x, x]),
+    list.partition(xs, |x| x < 5),
+    list.take_while(xs, |x| x < 5),
+    list.zip(xs, list.range(0, 100)),
+    list.enumerate(xs),
+    list.reverse(xs)
+  )
+}

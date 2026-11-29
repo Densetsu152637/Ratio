@@ -383,7 +383,10 @@ harness is being set up. The configuration record is read into a `Request` (over
 field by field, and within `budget`, `limits`, `sees` and `permissions` sub-field by
 sub-field; `deny` and `ask` rules of both apply); a value that cannot be read exactly (a
 negative cap, a tool pattern with an inner `*`, a folder that is not absolute or holds `..`,
-a width of 0, a list of more than 256 tools, folders or rules) raises `Invalid`. Opening is
+a width of 0, a list of more than 256 tools, folders or rules) raises `Invalid`. A
+configuration record, and a record literal built as a `ToolSet`, holds only the fields written
+in it: one with a `..` spread is refused (`C0047` from the checker, and `Invalid` when prepared
+IR evaluates it), never run with the spread's fields dropped. Opening is
 charged a step per comparison it makes, before it makes them: reading the lists (an entry,
 16 bytes of text and the cover filter), the tools' and paths' meets in both directions, the
 cover filters over their results, and `check_within`; a test keeps the time of a 256-folder
@@ -612,7 +615,7 @@ first runs the call, a session stop drains). A host supplies a `Fixture`; `Scrip
 `ScriptedHost`'s. The scheduler's own cancellation cases (race and the fence, re-parenting,
 `defer`, a command killed by its timeout but not by a race) are `tests/scheduler.rs`.
 
-**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 3 since stage 12, which added streamed entries and the entry's system digest) is a JSON Lines file
+**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 3 since stage 12, which added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
 (uncompressed: `.jsonl.zst` compression is the host's, applied to the file): a header (tape and
 IR versions, the library version, the mode, the turn's seed, the session frame's caps and
 width), blob lines (a body above 1 KiB, once, named by its BLAKE3 digest; in a headless tape a
@@ -874,10 +877,18 @@ carries the labels of everything its callbacks returned. `consensus`, `confidenc
 structured built-ins ask through the model task.
 
 **The main conversation's system prompt.** An entry's own frame with `context: main` whose
-configuration sets `system` carries that trusted prompt's rendered text in
-`FrameCtx::main_system`; the host applies it before the turn's first model call on the main
-conversation (it grants no authority). The tape's `frame` event records its digest
-(`TAPE_VERSION` 3), and replay verifies it.
+configuration sets `system` or `system_append` carries that trusted prompt's rendered text in
+`FrameCtx::main_system`, a `MainSystem`: `Replace(text)` from `system`, which the host uses as
+the whole system prompt, or `Append(text)` from `system_append`, which the host adds as a
+trusted section after its own assembled prompt (what `context.system_default` returns). The
+host applies either before the turn's first model call on the main conversation; neither grants
+authority. `system_append` is the frame's own setting, never inherited. Anywhere else (a
+harness call, a block, an override, an entry without `context: main`), or beside `system`, it is
+refused with `Invalid` when the frame opens, as the checker refuses it first (`C0046`); a
+labelled or untrusted one is refused as a labelled `system` is (`Denied`). The tape's `frame`
+event records `"system":{"kind":"replace"|"append","digest":"<blake3 hex>"}` (`TAPE_VERSION`
+3); a tape whose record has another shape is refused when it loads, and replay verifies both the
+kind and the digest. `ScriptedHost::main_systems` returns each applied `MainSystem`.
 
 **Not in this stage** (they need the engine's conversations, stage 13): `model.chat_as` and
 `model.loop` raise `Unsupported`; `model.chat` reaches `Host::chat` and returns the reply text.

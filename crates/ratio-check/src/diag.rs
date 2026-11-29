@@ -146,6 +146,15 @@ codes! {
     /// be authored (an `authored:` name, or a computed one) or the caller is authored: an
     /// authored harness's result reaches its caller as deep-`Untrusted<R>` (chapter 07).
     AuthoredResult => "C0045",
+    /// `system_append` outside a harness's declared configuration that sets `context: main`
+    /// (the configuration of an entry's own frame), or beside `system` there (chapter 04,
+    /// `context: main`; a proposed erratum).
+    SystemAppend => "C0046",
+    /// A spread (`..base`) in a configuration record (a harness's declared `with { … }`, a call
+    /// override, a `with` block) or in a record literal built as a `ToolSet`: what it would
+    /// bring in, a narrower `budget` or `sees` or the tools, is not part of the record built,
+    /// so it is refused rather than dropped (chapter 04, "The configuration record").
+    ConfigSpread => "C0047",
 }
 
 impl Code {

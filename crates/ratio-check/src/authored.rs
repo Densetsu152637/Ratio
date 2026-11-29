@@ -172,7 +172,7 @@ impl Checker<'_> {
 
     /// `C0043`: a harness of an authored package that is not a `@task` entry may not take the
     /// main conversation, so its declared `context` must be written as `fresh`, `fork` or
-    /// `none` (a spread base could set it, so it is refused too). The interpreter refuses
+    /// `none` (a spread is `C0047` for every source). The interpreter refuses
     /// `context: main` for such frames by every route, call overrides included.
     fn authored_context(&mut self, m: ModuleId, harness: &str, config: &ast::RecordLit) {
         for field in &config.fields {
@@ -186,7 +186,6 @@ impl Checker<'_> {
                     },
                 ),
                 ast::FieldInit::Shorthand(name) if name.name == "context" => (name.span, false),
-                ast::FieldInit::Spread(e) => (e.span, false),
                 _ => continue,
             };
             if !ok {

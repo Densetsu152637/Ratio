@@ -1,0 +1,51 @@
+// arg: [3, 1, 4, 1, 5, 2]
+// case equiv: value
+// case equiv: labels =
+// case loop: value [[3, 1, 4, 5, 2], [3, 4], [3, -3, 1, -1, 4, -4, 1, -1, 5, -5, 2, -2], 32, [0, 1, 2], [3, 1, 4, 1, 5, 2]]
+
+// E-1 for `unique`, `unique_by`, `flatten`, `reduce`, `group_by` and `map.keys`/`map.values`
+// over the groups: the values of their loops, first occurrence first, groups in key order.
+fn loop_sets(xs: [Int]) -> ([Int], [Int], [Int], Int, [Int], [Int]) {
+  var seen: [Int] = []
+  var parities: [Int] = []
+  var first_of_parity: [Int] = []
+  var flat: [Int] = []
+  var folded = 0
+  var started = false
+  for x in xs {
+    if not (x in seen) { seen = seen.push(x) }
+    if not ((x % 2) in parities) {
+      parities = parities.push(x % 2)
+      first_of_parity = first_of_parity.push(x)
+    }
+    flat = flat + [x, -x]
+    if started { folded = folded * 2 - x } else {
+      folded = x
+      started = true
+    }
+  }
+  var keys: [Int] = []
+  var values: [Int] = []
+  for k in 0..3 {
+    var group: [Int] = []
+    for x in xs {
+      if x % 3 == k { group = group.push(x) }
+    }
+    if list.len(group) > 0 {
+      keys = keys.push(k)
+      values = values + group
+    }
+  }
+  (seen, first_of_parity, flat, folded, keys, values)
+}
+fn vec_sets(xs: [Int]) -> ([Int], [Int], [Int], Int, [Int], [Int]) {
+  let groups = list.group_by(xs, |x| x % 3)
+  (
+    list.unique(xs),
+    list.unique_by(xs, |x| x % 2),
+    list.flatten(list.map(xs, |x| [x, -x])),
+    list.reduce(xs, |a, x| a * 2 - x) ?? 0,
+    map.keys(groups),
+    list.flatten(map.values(groups))
+  )
+}

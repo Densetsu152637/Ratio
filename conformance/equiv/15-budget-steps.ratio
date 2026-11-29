@@ -1,0 +1,14 @@
+// arg: [0 * 10000]
+// case limits: steps 5000
+// case equiv: error Budget steps
+// case loop: error Budget steps
+// case vec: error Budget steps
+
+// Pair 15. With 5,000 steps left, a loop over 10,000 elements and `list.map` over them both
+// raise `Budget { which: steps }` (E-4: the kind only; the point of exhaustion may differ).
+fn loop_map(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs { out = out.push(x + 1) }
+  out
+}
+fn vec_map(xs: [Int]) -> [Int] { list.map(xs, |x| x + 1) }

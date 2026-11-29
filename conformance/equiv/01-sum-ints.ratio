@@ -1,0 +1,17 @@
+// arg: [1, 2, 3, 4]
+// case equiv: value
+// case equiv: labels =
+// case equiv(vec_sum): steps <= -1
+// case equiv(vec_fold): steps <= +2
+// case loop: value 10
+// case vec: value 10
+
+// Pair 1. A summing loop, `list.sum` and `list.fold` give 10 for [1, 2, 3, 4], and the
+// built-ins are charged no more than the loop (E-1, E-5).
+fn loop_sum(xs: [Int]) -> Int {
+  var s = 0
+  for x in xs { s += x }
+  s
+}
+fn vec_sum(xs: [Int]) -> Int { list.sum(xs) }
+fn vec_fold(xs: [Int]) -> Int { list.fold(xs, 0, |a, x| a + x) }

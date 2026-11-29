@@ -1,0 +1,19 @@
+// arg: [[1e16, 1.0], [1.0, 1.0], [-1e16, 1.0]]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps <= -1
+// case loop: value [0.0, 1.0]
+
+// `vec.mean` sums each component in index order with plain `+`, then divides by the count:
+// the bits of the loop (E-1). A compensated sum would give 1/3 for the first component, so
+// this fails if `vec.mean` is ever compensated without the spec saying so.
+fn loop_mean(vs: [[Float]]) -> [Float] {
+  var out: [Float] = []
+  for d in 0..2 {
+    var s = 0.0
+    for v in vs { s += v[d] }
+    out = out.push(s / math.to_float(list.len(vs)))
+  }
+  out
+}
+fn vec_mean(vs: [[Float]]) -> [Float] { vec.mean(vs) ?? [] }

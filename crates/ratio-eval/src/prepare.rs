@@ -164,6 +164,9 @@ pub(crate) enum PKind {
     /// A construct that needs a later stage (frames, the scheduler, a host): raises
     /// `Unsupported` without evaluating anything.
     Unsupported(&'static str),
+    /// IR the checker would refuse (a configuration record with a spread, `C0047`): raises
+    /// `Invalid` without evaluating anything, so the program never runs on part of it.
+    Invalid(&'static str),
     ToolName(Value),
     /// `with { config } { body }`: a block in its own frame (stage 10).
     With(NodeId, NodeId),
@@ -646,7 +649,7 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
                 ir::ItemKind::Fn(f) => PItemKind::Func(p.func(f, FuncKind::Fn, Arc::clone(&name))),
                 ir::ItemKind::Harness { func, config } => {
                     let f = p.func(func, FuncKind::Harness, Arc::clone(&name));
-                    let config = config.as_ref().map(|c| p.expr(c));
+                    let config = config.as_ref().map(|c| p.config_expr(c));
                     p.out.funcs[f as usize].config = config;
                     PItemKind::Func(f)
                 }
@@ -1018,12 +1021,12 @@ impl Preparer<'_> {
                 PKind::Timeout(d, b, else_.as_ref().map(|e| self.expr(e)))
             }
             E::With { config, body } => {
-                let c = self.expr(config);
+                let c = self.config_expr(config);
                 PKind::With(c, self.expr(body))
             }
             E::Override { call, config } => {
                 let c = self.expr(call);
-                let cfg = self.expr(config);
+                let cfg = self.config_expr(config);
                 match &mut self.out.nodes[c as usize].kind {
                     PKind::Call { config, .. } => {
                         *config = Some(cfg);
@@ -1033,9 +1036,33 @@ impl Preparer<'_> {
                 }
             }
             E::ToolName(n) => PKind::ToolName(Value::tool(crate::value::Str::plain(n))),
-            E::ToolSet(x) => PKind::ToolSet(self.expr(x)),
+            // A `ToolSet` record is built from its written fields only: one with a spread is
+            // refused (`C0047`) rather than opened with the spread's tools dropped.
+            E::ToolSet(x) => match &x.kind {
+                E::Record { parts, .. }
+                    if parts.iter().any(|p| matches!(p, ir::RecordPart::Spread(_))) =>
+                {
+                    PKind::Invalid("a spread in a `ToolSet` record (the checker refuses it)")
+                }
+                _ => PKind::ToolSet(self.expr(x)),
+            },
         };
         self.push(kind, e)
+    }
+
+    /// A configuration record (declared, override or block). One with a spread is refused
+    /// (`C0047`): its record is built from the written fields only, so a spread would drop
+    /// what it brings in (a narrower `budget` or `sees`) without a word.
+    fn config_expr(&mut self, e: &ir::Expr) -> NodeId {
+        if let ir::ExprKind::Record { parts, .. } = &e.kind
+            && parts.iter().any(|x| matches!(x, ir::RecordPart::Spread(_)))
+        {
+            return self.push(
+                PKind::Invalid("a spread in a configuration record (the checker refuses it)"),
+                e,
+            );
+        }
+        self.expr(e)
     }
 
     fn arms(&mut self, arms: &[ir::Arm]) -> Box<[PArm]> {

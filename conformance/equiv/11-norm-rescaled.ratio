@@ -1,0 +1,13 @@
+// arg: [1e200, 1e200]
+// case loop: bits 0x7ff0000000000000
+// case vec: finite
+
+// Pair 11, `vec.norm`: a documented difference (E-2). The sum of squares of [1e200, 1e200]
+// overflows, so the loop gives inf; `vec.norm` rescales by the largest component and is
+// finite (sqrt(2) * 1e200, to within rounding).
+fn loop_norm(xs: [Float]) -> Float {
+  var ss = 0.0
+  for x in xs { ss += x * x }
+  math.sqrt(ss)
+}
+fn vec_norm(xs: [Float]) -> Float { vec.norm(xs) }

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
-use crate::frame::{FrameCtx, FrameKind, FrameOrigin, Location, Scope, check_within};
+use crate::frame::{FrameCtx, FrameKind, FrameOrigin, Location, MainSystem, Scope, check_within};
 use crate::host::{
     ApprovalRequest, CancelClass, CancelOutcome, ChatRequest, ConvId, ConvSelector, Countable,
     DeniedBy, Digest, EffectCtx, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard,
@@ -215,8 +215,9 @@ struct State {
     streamed: Vec<(usize, bool)>,
     /// Token log probabilities given with the next replies, in order.
     tokens: VecDeque<Vec<crate::host::TokenLogprob>>,
-    /// The main-conversation system prompts the entry frames applied, in order.
-    main_systems: Vec<Arc<str>>,
+    /// The main-conversation system prompts the entry frames applied, in order, each with how
+    /// it was applied (replacing the host's or appended to it).
+    main_systems: Vec<MainSystem>,
 }
 
 /// A host answering from scripts (see the module documentation).
@@ -336,9 +337,10 @@ impl ScriptedHost {
         lock(&self.st).streamed.clone()
     }
 
-    /// The main-conversation system prompts applied (one per entry frame that set one).
+    /// The main-conversation system prompts applied (one per entry frame that set one), each
+    /// as [`MainSystem::Replace`] or [`MainSystem::Append`] with its rendered text.
     #[must_use]
-    pub fn main_systems(&self) -> Vec<Arc<str>> {
+    pub fn main_systems(&self) -> Vec<MainSystem> {
         lock(&self.st).main_systems.clone()
     }
 
@@ -1324,12 +1326,13 @@ impl Host for ScriptedHost {
                 created: true,
             });
         st.opened.push(child.path.to_string());
-        // An entry's replacement of the main conversation's system prompt, applied before the
-        // turn's first model call (only an entry's own frame may carry one).
+        // An entry's replacement of, or addition to, the main conversation's system prompt,
+        // applied before the turn's first model call (only an entry's own frame may carry
+        // one). This host has no prompt of its own to append to: it records both as given.
         if let Some(sys) = &child.main_system
             && matches!(child.origin, FrameOrigin::Entry { .. })
         {
-            st.main_systems.push(Arc::clone(sys));
+            st.main_systems.push(sys.clone());
         }
         Ok(())
     }

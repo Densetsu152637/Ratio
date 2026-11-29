@@ -1,0 +1,17 @@
+// arg: [3, 1, 4, 1, 5, 9, 2, 6]
+// case equiv: value
+// case equiv: labels =
+// case loop: value {"even": 3, "odd": 5}
+
+// `map.count_by` against a counting loop (E-1).
+fn loop_count_by(xs: [Int]) -> Map<Str, Int> {
+  var even = 0
+  var odd = 0
+  for x in xs {
+    if x % 2 == 0 { even += 1 } else { odd += 1 }
+  }
+  { even: even, odd: odd }
+}
+fn vec_count_by(xs: [Int]) -> Map<Str, Int> {
+  map.count_by(xs, |x| if x % 2 == 0 { "even" } else { "odd" })
+}

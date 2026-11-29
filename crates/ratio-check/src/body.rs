@@ -12,7 +12,7 @@ use crate::check::{Checker, FnSig, ItemSig, Lazy, MAX_DEMAND_DEPTH};
 use crate::diag::Code;
 use crate::effects::EffectLog;
 use crate::pattern::{Binder, PatCx};
-use crate::tables::{ItemRef, Key, LocalId, LocalInfo, Origin, PatRes};
+use crate::tables::{ItemRef, Key, LocalId, LocalInfo, Origin, PatRes, Res};
 use crate::types::{ParamId, Ty, TypeId};
 
 /// Which warnings declaring a local may draw.
@@ -390,6 +390,7 @@ impl Checker<'_> {
                     let want = self.known_type("HarnessConfig");
                     let got = self.record_lit(&mut b, config, Some(want), Code::RecordFields);
                     self.mismatch(&b, config.span, got, want);
+                    self.config_rules(&b, config, true);
                 }
                 self.config_logs.insert(r, std::mem::take(&mut b.log));
                 b.fns[0].ret = Ret::Known(sig.ret);
@@ -552,6 +553,61 @@ impl Checker<'_> {
         self.tables[module.0].items[r.index] = Some(self.types.function(params, ty));
         self.logs.insert(r, b.log);
         ty
+    }
+
+    /// The rules of a configuration literal beyond its type (checked after the literal itself):
+    /// no spread (`C0047`: the frame's configuration is what is written, and a spread's fields
+    /// would be dropped); `system_append` only in a harness's own declared configuration
+    /// (`declared`) that writes `context: main`, the configuration of an entry's own frame, and
+    /// never beside `system` there (`C0046`).
+    pub(crate) fn config_rules(&mut self, b: &Body, config: &ast::RecordLit, declared: bool) {
+        for f in &config.fields {
+            if let ast::FieldInit::Spread(x) = f {
+                self.report(
+                    b.origin(),
+                    Code::ConfigSpread,
+                    x.span,
+                    "a configuration record takes no `..` spread: write each field".to_owned(),
+                );
+            }
+        }
+        let written = |name: &str| {
+            config.fields.iter().find_map(|f| match f {
+                ast::FieldInit::Field { name: n, value } if n.name == name => {
+                    Some((n.span, Some(value)))
+                }
+                ast::FieldInit::Shorthand(n) if n.name == name => Some((n.span, None)),
+                _ => None,
+            })
+        };
+        let Some((span, _)) = written("system_append") else {
+            return;
+        };
+        // `context: main` written as the variant itself (resolved, not a local of that name).
+        let main = declared
+            && written("context")
+                .and_then(|(_, v)| v)
+                .is_some_and(|v| self.is_context_main(b, v.span));
+        let message = if !main {
+            "`system_append` is allowed only in a harness's declared configuration that sets \
+             `context: main` (an entry's own frame)"
+        } else if written("system").is_some() {
+            "`system_append` beside `system`: `system` replaces the main conversation's system \
+             prompt, `system_append` adds to the engine's own; set one"
+        } else {
+            return;
+        };
+        self.report(b.origin(), Code::SystemAppend, span, message.to_owned());
+    }
+
+    /// Whether the expression at `span` resolved to the variant `ContextMode.main`.
+    fn is_context_main(&mut self, b: &Body, span: Span) -> bool {
+        let Some(&Res::Variant(e, i)) = self.tables[b.module.0].res.get(&Key::from(span)) else {
+            return false;
+        };
+        let want = self.known_type("ContextMode");
+        let want = self.types.resolve(want);
+        self.types.as_enum(want) == Some(e) && self.types.enum_def(e).variant("main") == Some(i)
     }
 
     /// A shared type of the prelude by name (the checker's own declarations; always there).

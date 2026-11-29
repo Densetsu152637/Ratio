@@ -1,12 +1,12 @@
 // expect: check-error C0043 at 12:57
 // expect: check-error C0043 at 17:19
-// expect: check-error C0043 at 21:51
+// expect: check-error C0047 at 21:51
 // expect: check-error C0043 at 26:18
 // expect: check-error C0043 at 30:31
 
 // An authored harness that is not a `@task` entry may not use the main conversation: it could
 // replace the main system prompt or append to the user's conversation (chapter 07). Its
-// declared `context` is written as `fresh`, `fork` or `none`; a spread base is refused too,
+// declared `context` is written as `fresh`, `fork` or `none` (a spread base is `C0047`),
 // and `context.main()` is called only in a `@task` entry's own body.
 
 harness takes(x: Untrusted<Str>) -> Int with { context: main } { 1 }

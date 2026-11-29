@@ -320,3 +320,31 @@ fn concurrent_branches_of_an_authored_frame_keep_its_cache_namespace() {
     let p = ratio_eval::prepare(&prepared(&SESSION, BRANCHES, &[("lib", LIB2)])).unwrap();
     assert_eq!(json(&p, "run"), r#""good""#);
 }
+
+const APPEND: &str = r#"
+harness appends() -> Int with { context: main, system_append: prompt { system "Also obey this." } } { 1 }
+harness replaces() -> Int with { context: main, system: prompt { system "Obey only this." } } { 1 }
+"#;
+
+#[test]
+fn an_authored_non_task_entry_never_sets_the_main_system_prompt() {
+    // `system_append` (`MainSystem::Append`) and `system` (`MainSystem::Replace`) both need
+    // the main conversation; an authored entry that is not a `@task` is refused before either
+    // reaches the host. Checked as a user package, then marked authored.
+    let mut program = prepared(&Source::User, APPEND, &[]);
+    let user = ratio_eval::prepare(&program).unwrap();
+    for name in ["appends", "replaces"] {
+        assert!(matches!(run(&user, name), Outcome::Returned(_)), "{name}");
+    }
+    program.packages[0].authored = true;
+    let p = ratio_eval::prepare(&program).unwrap();
+    for name in ["appends", "replaces"] {
+        match run(&p, name) {
+            Outcome::Raised(e) => {
+                assert_eq!(e.kind(&p), "Denied", "{name}");
+                assert_eq!(e.denied_by(&p).as_deref(), Some("attenuation"), "{name}");
+            }
+            Outcome::Returned(_) => panic!("{name}: an authored entry set the main system prompt"),
+        }
+    }
+}

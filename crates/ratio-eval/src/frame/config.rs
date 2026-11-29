@@ -1,5 +1,5 @@
 //! Reading a configuration record (`HarnessConfig`, chapter 04) into a [`Request`] and the
-//! [`Settings`] a host reads (model, effort, sampling, system prompt, title).
+//! [`Settings`] a host reads (model, effort, sampling, system prompt and its append, title).
 //!
 //! The authority fields (`tools`, `permissions`, `budget`, `limits`, `context`, `sees`,
 //! `attended`) become a [`Request`], which attenuation narrows; a value this module cannot
@@ -25,6 +25,9 @@ pub struct Settings {
     pub thinking: Option<Value>,
     pub sampling: Option<Value>,
     pub system: Option<Value>,
+    /// An entry's addition to the main conversation's system prompt (`context: main` only;
+    /// never inherited from a caller, unlike the others).
+    pub system_append: Option<Value>,
     pub title: Option<Value>,
 }
 
@@ -38,6 +41,7 @@ impl Settings {
             thinking: self.thinking.or_else(|| outer.thinking.clone()),
             sampling: self.sampling.or_else(|| outer.sampling.clone()),
             system: self.system.or_else(|| outer.system.clone()),
+            system_append: self.system_append.or_else(|| outer.system_append.clone()),
             title: self.title.or_else(|| outer.title.clone()),
         }
     }
@@ -236,6 +240,7 @@ pub(crate) fn read(p: &Prepared, cfg: &Value) -> Result<(Request, Settings), Str
         thinking: field(cfg, "thinking"),
         sampling: field(cfg, "sampling"),
         system: field(cfg, "system"),
+        system_append: field(cfg, "system_append"),
         title: field(cfg, "title"),
     };
     Ok((r, settings))

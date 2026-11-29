@@ -106,7 +106,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.21";
+pub const SPEC_DRAFT: &str = "0.23";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 21 (authored
 /// and offered harnesses), on stages 1 to 12 and C (stages 13 to 20 are Imperium's).
