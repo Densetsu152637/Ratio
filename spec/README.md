@@ -1,12 +1,33 @@
 # The Ratio specification
 
-Version: draft 0.32 (2026-11-30). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.33 (2026-11-30). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.32.** Tests and scored suites (slice T; design `llm-control.md`, TS-1 to
+**Changes in draft 0.33.** Errata from the replay ledger fix (PR #39). No grammar change and no
+built-in added.
+
+- Chapter 01, *The turn sequence*: frame openings (`frame` events, with caps and width) are
+  listed among the ledger events. The replaying run's own ledgers hold each recorded
+  reservation and charge each recorded completion's actual amount, never what the replaying
+  host reports; a completion the tape lacks is a divergence. A frame opens in replay with the
+  room the model rebuilt from the tape gives at its `frame` event (`steps` and `wall` from the
+  recorded caps), whatever order its siblings resolved in. Before, a replay charged nothing, so
+  a frame opened after its siblings' calls (or beside a running one) inherited other budgets
+  than on the tape and the replay diverged.
+- Chapter 06, `eval`: `eval.task`'s `raw` and `eval.fixture` are built by the host with
+  `Value::json_from_str`.
+- Chapter 10, *The public API*: `ratio::Value::json_from_str(text, labels)`, a host's way to
+  build a `Json` value, by `json.parse`'s limits, untrusted by construction, with the labels the
+  host gives. Stage 11a's row: the replay's ledgers and frame rooms, and their tests.
+- **Compatibility.** No `IR_VERSION`, `TAPE_VERSION` or `HOST_API_VERSION` change; package hashes
+  and tapes do not change. The `ratio::tape::Tape` trait gains `held_named`, `completed_named`
+  and `frame_room` (`TapeHost` implements them). Tapes of turns that opened a frame after
+  spending now replay; before, they diverged.
+
+**Changes in draft 0.32** (kept for reference). Tests and scored suites (slice T; design `llm-control.md`, TS-1 to
 TS-5). No grammar change; the `eval` built-ins gain run-time behaviour, and the script built-ins
 change class.
 
