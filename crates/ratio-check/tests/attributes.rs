@@ -453,7 +453,13 @@ const EFFECTS: &[(&str, &str)] = &[
 
 /// Parameter types the table writes differently from chapter 06, each for a documented reason
 /// (`src/builtins.rs` and the crate README): `(built-in, parameter, the table's type)`.
-const TYPE_DIFFERENCES: &[(&str, &str, &str)] = &[];
+const TYPE_DIFFERENCES: &[(&str, &str, &str)] = &[
+    // Stage 21: looking a harness up by name is a lookup, not a sink, so a name a package's
+    // author chose (`meta.harnesses()`, untrusted for every source) can be loaded; a computed
+    // name types the load for an untrusted result (`C0045`). Proposed erratum for chapter 06.
+    ("meta.harness", "name", "Untrusted<Str>"),
+    ("meta.has_harness", "name", "Untrusted<Str>"),
+];
 
 /// Combinators chapter 06 writes `as f` that are not `@pure` here: `once` stores its result in
 /// the session's journal, like `cached` with `session` scope (chapter 06, caching).

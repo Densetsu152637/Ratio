@@ -493,9 +493,9 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
     (
         "meta",
         r"
-@loads fn harness_<H>(name: Str) -> H {}
+@loads fn harness_<H>(name: Untrusted<Str>) -> H {}
 @local fn harnesses(query: Str? = none) -> [HarnessInfo] {}
-@local fn has_harness(name: Str) -> Bool {}
+@local fn has_harness(name: Untrusted<Str>) -> Bool {}
 @pure fn signature<H>(h: H) -> Signature {}
 @local fn package() -> PackageInfo {}
 @local fn trust_sites() -> [Site] {}
@@ -921,10 +921,10 @@ pub(crate) fn primitive(name: &str) -> Option<Primitive> {
 /// chapter 06 names them without spelling out every field.
 pub(crate) const FRAME_PRELUDE: &str = r"
 type FrameInfo = {
-  name: Str, title: Str, depth: Int, path: Str, model: ModelRef, effort?: Effort,
+  name: Untrusted<Str>, title: Untrusted<Str>, depth: Int, path: Untrusted<Str>, model: ModelRef, effort?: Effort,
   mode: PermissionMode, location: Location, attended: Bool, context: ContextMode, tools: Int,
 }
-type CallerInfo = { name: Str, site: Site }
+type CallerInfo = { name: Untrusted<Str>, site: Site }
 type FrameLimits = { budget: Budget, depth: Int, width: Int, heap: Int }
 type PermissionView = { mode: PermissionMode, location: Location, paths?: [Str], extra_rules: [Rule], tools: [Str] }
 type Rule = { action: RuleAction, rule: Str }
