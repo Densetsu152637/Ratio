@@ -376,6 +376,13 @@ impl<'a> Renderer<'a> {
                         for m in inner.out.messages {
                             all.extend(m.parts);
                         }
+                        // Only a trusted prompt may be a system prompt (the checker's rule,
+                        // held here too): nothing framed or prior reaches the system message.
+                        if all.iter().any(|p| !p.trusted) {
+                            return Err(RenderError::Invalid(
+                                "an untrusted prompt as a system prompt".to_owned(),
+                            ));
+                        }
                         let t = join(&all);
                         self.system(&t, labels)?;
                     }

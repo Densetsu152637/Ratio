@@ -1311,3 +1311,60 @@ fn a_labelled_or_untrusted_system_prompt_is_refused_by_the_checker() {
         assert!(codes.iter().any(|c| c == code), "{src}: {codes:?}");
     }
 }
+
+/// A stream whose branch stops waiting for it (its callback raised) is cancelled, charged as
+/// the host reports, and taped with the deltas the branch saw, so a replay ends the same way.
+#[test]
+fn an_abandoned_stream_is_taped_and_replays() {
+    let p = support::prepared(
+        r#"
+fn main() -> Untrusted<Streamed> {
+  model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| { assert(not text.contains(d, "2"), "two"); session.stream(d) }, opts: { model: "m" })
+}
+"#,
+    );
+    let inner = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    streams(&inner);
+    inner.load(&p);
+    let session = inner.session();
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&inner) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = start(
+        &p,
+        "main",
+        Vec::new(),
+        Arc::clone(&tape) as Arc<dyn Host>,
+        &session,
+    )
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    let f = support::with_timeout(move || ratio_eval::block_on(eval));
+    assert_eq!(kind(&p, &f), "Assertion");
+    assert_eq!(inner.streamed(), vec![(2, true)]);
+    let text = tape.tape();
+    assert!(text.contains("\"deltas\""), "{text}");
+    let inner2 = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    inner2.card(card("m", Location::Local));
+    inner2.load(&p);
+    let s2 = inner2.session();
+    let replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&inner2) as Arc<dyn Host>,
+            &text,
+            ReplayOptions::default(),
+        )
+        .expect("loads"),
+    );
+    let eval = start(
+        &p,
+        "main",
+        Vec::new(),
+        Arc::clone(&replay) as Arc<dyn Host>,
+        &s2,
+    )
+    .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
+    let r = support::with_timeout(move || ratio_eval::block_on(eval));
+    assert_eq!(kind(&p, &r), "Assertion");
+    assert!(inner2.model_calls().is_empty());
+}

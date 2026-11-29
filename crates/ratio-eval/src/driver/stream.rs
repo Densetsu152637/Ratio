@@ -270,15 +270,22 @@ impl Scheduler {
                 continue;
             }
             let s = self.abandoned.swap_remove(i);
-            match ended {
-                Some(usage) => self.close_stream(&s, usage),
-                None => {
-                    for (j, r) in s.reservations.iter().enumerate() {
-                        let _ = s.ledgers.complete(r, r.held);
-                        self.record_complete(&s.req, j, r.held);
-                    }
+            let usage = if let Some(usage) = ended {
+                self.close_stream(&s, usage);
+                usage
+            } else {
+                for (j, r) in s.reservations.iter().enumerate() {
+                    let _ = s.ledgers.complete(r, r.held);
+                    self.record_complete(&s.req, j, r.held);
                 }
-            }
+                crate::host::Usage::default()
+            };
+            // Taped with the deltas its branch saw, so a replay stops it at the same delta.
+            let end = StreamEnd {
+                usage,
+                finish: Finish::Cancelled,
+            };
+            self.stream_entry(&s, &Ok(end));
             progressed = true;
         }
         progressed
