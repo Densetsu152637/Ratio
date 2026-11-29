@@ -427,6 +427,23 @@ fn model_max_tokens(call: &mut Call) -> Option<&mut Option<u64>> {
     }
 }
 
+/// The model calls an embedding of `n` texts makes: one per batch of 16.
+fn embed_calls(n: usize) -> u64 {
+    (n as u64).div_ceil(16).max(1)
+}
+
+/// An embedding's input, as one text to count.
+fn embed_input(texts: &[crate::host::Labelled<String>]) -> crate::host::Labelled<String> {
+    let mut s = String::new();
+    let mut labels = crate::labels::Labels::NONE;
+    for t in texts {
+        s.push_str(&t.value);
+        s.push('\n');
+        labels |= t.labels;
+    }
+    crate::host::Labelled::new(s, labels)
+}
+
 /// `model.embed`'s answer: a list of vectors.
 fn embeddings_value(vs: &[Vec<f32>]) -> Value {
     let lists: Vec<Value> = vs
@@ -1094,9 +1111,16 @@ impl Scheduler {
         // A live model call's input is counted first (the host's tokenizer may be async); a
         // replay takes the recorded admission instead.
         let input = match (&call, input) {
-            (Call::Model(m) | Call::Stream(m), None) if !self.replaying() => {
-                let mut count = Arc::clone(&self.host)
-                    .count_tokens(frame.clone(), Countable::Rendered(Arc::clone(&m.rendered)));
+            (Call::Model(_) | Call::Stream(_) | Call::Embed(..), None) if !self.replaying() => {
+                let what = match &call {
+                    Call::Model(m) | Call::Stream(m) => {
+                        Countable::Rendered(Arc::clone(&m.rendered))
+                    }
+                    // An embedding's input is its texts.
+                    Call::Embed(texts, _) => Countable::Text(embed_input(texts)),
+                    _ => Countable::Text(crate::host::Labelled::plain(String::new())),
+                };
+                let mut count = Arc::clone(&self.host).count_tokens(frame.clone(), what);
                 match count.as_mut().poll(cx) {
                     Poll::Ready(Ok(n)) => Some(n),
                     Poll::Ready(Err(e)) => {
@@ -1181,9 +1205,12 @@ impl Scheduler {
                 let labels = texts
                     .iter()
                     .fold(crate::labels::Labels::NONE, |l, t| l | t.labels);
+                // Each of its calls is charged its share of the counted input.
+                let share = input.unwrap_or(0).div_ceil(embed_calls(texts.len()));
                 answer(host.embed(frame, ecx, texts, model), move |vs| {
                     let v = embeddings_value(&vs).with_labels(labels);
                     let actual = Amounts {
+                        tokens: share,
                         model_calls: 1,
                         ..Amounts::default()
                     };
@@ -1245,7 +1272,8 @@ impl Scheduler {
         if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
             let n = match call {
                 Call::Tool(_, n) => *n,
-                Call::Model(_) | Call::Stream(_) | Call::Embed(..) | Call::Chat(..) => 1,
+                Call::Model(_) | Call::Stream(_) | Call::Chat(..) => 1,
+                Call::Embed(texts, _) => embed_calls(texts.len()),
                 _ => return Ok(Vec::new()),
             };
             for i in 0..n {
@@ -1295,7 +1323,55 @@ impl Scheduler {
                 }
                 Ok(held)
             }
-            Call::Model(_) | Call::Stream(_) | Call::Embed(..) | Call::Chat(..) => {
+            // An embedding is ⌈n / 16⌉ model calls (chapter 06, `model.embed`), each admitted
+            // for its share of the input and one output token.
+            Call::Embed(texts, model) => {
+                let name = model
+                    .clone()
+                    .unwrap_or_else(|| crate::host::ModelRef(Arc::from("default")));
+                let card = self
+                    .host
+                    .resolve_model(frame, &name)
+                    .map_err(|e| Refusal(self.rt(id, e, loc)))?
+                    .card;
+                let calls = embed_calls(texts.len());
+                let mut held: Vec<Reservation> = Vec::new();
+                let release = |s: &Self, held: &[Reservation]| {
+                    for (j, h) in held.iter().enumerate() {
+                        let _ = frame.ledgers.cancel(h);
+                        s.record(Event::Complete {
+                            key: sub_key(key, j as u64),
+                            actual: Amounts::default().into(),
+                        });
+                    }
+                };
+                for i in 0..calls {
+                    let k = sub_key(key, i);
+                    let mc = ModelCall {
+                        input: input.div_ceil(calls),
+                        max_tokens: Some(1),
+                        card,
+                        min_reply: MIN_REPLY_TOKENS,
+                    };
+                    match frame.ledgers.admit_model(frame.node, &mc) {
+                        Admission::Admitted(r) => {
+                            self.record(Event::admit_named(&k, &key.frame, &r, Some(mc)));
+                            held.push(r);
+                        }
+                        Admission::Wait { epoch, .. } => {
+                            release(self, &held);
+                            return Err(Wait(epoch));
+                        }
+                        Admission::Refused(r) => {
+                            self.record(Event::refuse_named(&k, &key.frame, r.which, Some(mc)));
+                            release(self, &held);
+                            return Err(Refusal(self.budget(id, r.which, r.node, loc)));
+                        }
+                    }
+                }
+                Ok(held)
+            }
+            Call::Model(_) | Call::Stream(_) | Call::Chat(..) => {
                 let name = model_ref(call);
                 let card = self
                     .host

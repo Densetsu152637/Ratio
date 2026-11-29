@@ -1480,3 +1480,20 @@ fn a_context_prompt_is_rendered_into_the_request() {
     );
     assert!(requests(&h)[0].contains("<data label=\"facts\">\nCTX-2\n</data>"));
 }
+
+/// F3: an embedding is admitted as one model call per 16 texts, for its counted input.
+#[test]
+fn an_embedding_is_admitted_per_batch_of_sixteen_for_its_input() {
+    let p = support::prepared(
+        r#"
+fn texts(n: Int, each: Str) -> [Untrusted<Str>] { list.map(list.range(0, n), |i: Int| text.repeat(each, 1)) }
+fn calls() -> [Vector] { with { budget: { model_calls: 1 } } { model.embed(texts(17, "ab")) } }
+fn one_batch() -> [Vector] { with { budget: { model_calls: 1 } } { model.embed(texts(16, "ab")) } }
+fn tokens() -> [Vector] { with { budget: { tokens: 50 } } { model.embed(texts(2, text.repeat("word ", 100))) } }
+"#,
+    );
+    assert_eq!(kind(&p, &run(&p, "calls", &host(&[]))), "Budget");
+    let got = shown(&p, &run(&p, "one_batch", &host(&[])));
+    assert!(got.starts_with("[[2.0]"), "{got}");
+    assert_eq!(kind(&p, &run(&p, "tokens", &host(&[]))), "Budget");
+}
