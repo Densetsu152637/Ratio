@@ -1,6 +1,7 @@
 // arg: secret [1, 2, 3]
 // case equiv: value
 // case equiv: labels >=
+// case equiv: steps <= +3
 // case loop: value [2, 4, 6]
 // case loop: scan secret
 // case vec: scan secret

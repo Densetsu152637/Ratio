@@ -4,7 +4,7 @@
 // case loop: scan none
 // case vec: scan secret
 
-// E-3 for `count` and `any` with a labelled element deciding: the built-in's result carries
+// E-3 for `count` with a labelled element deciding: the built-in's result carries
 // the label of every callback result, the loop's counter only that of the elements it adds.
 fn loop_count(xs: [Int]) -> Int {
   var n = 0

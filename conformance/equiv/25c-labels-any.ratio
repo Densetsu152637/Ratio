@@ -1,0 +1,20 @@
+// arg: [1, secret 2, 3]
+// case equiv: value
+// case equiv: labels >=
+// case loop: value true
+// case loop: scan none
+// case vec: scan secret
+
+// E-3 for `any`: the labelled element is tested and rejected before the answer is found, an
+// implicit flow the loop does not track and the built-in does.
+fn loop_any(xs: [Int]) -> Bool {
+  var found = false
+  for x in xs {
+    if x > 2 {
+      found = true
+      break
+    }
+  }
+  found
+}
+fn vec_any(xs: [Int]) -> Bool { list.any(xs, |x| x > 2) }

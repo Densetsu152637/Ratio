@@ -1,6 +1,7 @@
 // arg: [1, secret 2, 3]
 // case equiv: value
 // case equiv: labels =
+// case equiv: steps <= +3
 // case loop: value [2, 4, 6]
 
 // Pair 4. A push loop and `list.map` give [2, 4, 6]; each element's labels are equal, and

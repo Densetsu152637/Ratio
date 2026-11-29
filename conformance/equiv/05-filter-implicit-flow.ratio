@@ -1,13 +1,15 @@
 // arg: [1, 2, secret 3, 4]
 // case equiv: value
 // case equiv: labels >=
+// case equiv: steps <= +3
 // case loop: value [2, 4]
 // case loop: scan none
 // case vec: scan secret
 
 // Pair 5. An `if` on a labelled element is an implicit flow the loop does not track, so the
 // loop's result [2, 4] is unlabelled while `list.filter` puts the predicate results' labels
-// on the list (E-3 case a). The built-in is the stronger form.
+// on the list (E-3 case a). The built-in is the stronger form. The design's comprehension
+// half of this pair (FS-1, `[x for x in xs if ...]`) is deferred to stage F.
 fn loop_filter(xs: [Int]) -> [Int] {
   var out: [Int] = []
   for x in xs {
