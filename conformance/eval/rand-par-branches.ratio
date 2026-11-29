@@ -1,0 +1,12 @@
+// expect: value [[502568, 597192], [290579, 192160], [805643, 906870], [503541, 760053]]
+
+// Each branch draws from its own generator, keyed by the turn's seed, the frame path and the
+// branch path (chapter 06, `rand`): the draws are a function of the branch's position alone,
+// whatever order the branches run in (here the last starts its draws first), and need no tape
+// entries. The values are those of the conformance runner's seed (all zero).
+fn draw(i: Int) -> [Int] {
+  time.sleep([6ms, 4ms, 2ms, 0ms][i])
+  [rand.int(0, 1000000), rand.int(0, 1000000)]
+}
+
+fn main() -> [[Int]] { par_map([0, 1, 2, 3], draw, limit: 4) }

@@ -134,6 +134,7 @@ pub(crate) fn eq(a: &Value, b: &Value) -> bool {
         (Repr::Item(x), Repr::Item(y)) => x == y,
         (Repr::Builtin(x), Repr::Builtin(y)) => x == y,
         (Repr::Closure(x), Repr::Closure(y)) => std::sync::Arc::ptr_eq(x, y),
+        (Repr::Memo(x), Repr::Memo(y)) => std::sync::Arc::ptr_eq(x, y),
         (Repr::Json(_), Repr::Json(_)) => crate::jsonedit::json_equal(a, b),
         (Repr::Prompt(x), Repr::Prompt(y)) => {
             x.sections.len() == y.sections.len()
@@ -391,7 +392,7 @@ pub(crate) fn show(p: &Prepared, v: &Value) -> String {
             r.end
         ),
         Repr::Tool(s) => s.as_str().to_owned(),
-        Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) => "<fn>".to_owned(),
+        Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) | Repr::Memo(_) => "<fn>".to_owned(),
         Repr::Prompt(_) => "<prompt>".to_owned(),
         _ => {
             let mut out = String::new();

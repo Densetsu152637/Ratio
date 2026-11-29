@@ -26,6 +26,9 @@ pub enum ForkKind {
     /// `race`: the first success; the rest are cancelled; when all fail, the failure of the
     /// first branch in written order.
     Race,
+    /// `par_fold`: each outcome delivered to `step`, one at a time, in index order or (with
+    /// `completion`) as they complete; `Stop` or a raise in `step` cancels the rest.
+    Fold { completion: bool },
 }
 
 /// A concurrent construct, as the scheduler sees it.

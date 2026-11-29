@@ -186,26 +186,59 @@ fn no_container_with_a_labelled_leaf_has_a_clear_summary() {
     }
 }
 
-/// TODO(stage 11b): replace with the real `ratio_cache` restore. A session cache entry stores
-/// the value as JSON with the labels of every leaf; here the store and the restore are the
-/// typeless JSON parse of the stored text with its labels put back on, the representation
-/// stage 11b's entry will use. The property is the same: a value cached while labelled comes
-/// back labelled, and its summary holds.
+/// A random `Json` tree with labels on random nodes, object keys included.
+fn json_tree(rng: &mut Rng, depth: u32) -> Value {
+    use crate::value::{Json, Str};
+    let h = Heap::unmetered();
+    let l = rng.labels();
+    let node = if depth == 0 || rng.below(3) == 0 {
+        match rng.below(5) {
+            0 => Json::Null,
+            1 => Json::Bool(rng.below(2) == 0),
+            2 => Json::Int(i64::try_from(rng.below(1000)).unwrap_or(0) - 500),
+            #[allow(clippy::cast_precision_loss, reason = "a test float")]
+            3 => Json::Float(rng.below(1000) as f64 / 7.0),
+            _ => Json::Str(Str::plain(&format!("s{}", rng.below(100)))),
+        }
+    } else if rng.below(2) == 0 {
+        let items = (0..rng.below(4))
+            .map(|_| json_tree(rng, depth - 1))
+            .collect();
+        Json::Array(crate::plist::List::from_vec(&h, items).unwrap())
+    } else {
+        let entries: Vec<(Value, Value)> = (0..rng.below(4))
+            .map(|i| {
+                let k = Value::text(&format!("k{i}")).with_labels(rng.labels());
+                (k, json_tree(rng, depth - 1))
+            })
+            .collect();
+        Json::Object(entries.into())
+    };
+    Value::new_json(&h, node).unwrap().with_labels(l)
+}
+
+/// Every node's own labels, in document order (keys before their values).
+fn own_labels(v: &Value, out: &mut Vec<Labels>) {
+    out.push(v.labels);
+    v.for_each_child(&mut |c| own_labels(c, out));
+}
+
+/// A `ratio_cache` entry (and package state) stores a value's JSON with the labels of every
+/// node, and a restore puts each back where it was: a value cached while labelled comes back
+/// labelled, node for node, and its summaries hold.
 #[test]
-fn values_restored_from_a_cache_entry_keep_labels_stub() {
+fn values_restored_from_a_cache_entry_keep_every_label() {
     let heap = Heap::unmetered();
-    for seed in 1..100u64 {
+    for seed in 1..200u64 {
         let mut rng = Rng(seed * 131);
-        let v = nested(&mut rng, 4);
-        let labels = v.scan();
-        let mut text = String::new();
-        let p = crate::prepare::empty_for_tests();
-        crate::json::write(&p, &v, &mut text);
-        let restored = crate::json::parse(&heap, &text, labels).unwrap();
+        let v = json_tree(&mut rng, 5);
+        let text = crate::control::store::encode_json(&v, 1 << 20).unwrap();
+        let restored = crate::control::store::decode_json(&heap, &text).unwrap();
         assert!(holds(&restored), "seed {seed}");
-        assert!(
-            restored.scan().contains(labels),
-            "seed {seed}: a restored value lost a label"
-        );
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        own_labels(&v, &mut a);
+        own_labels(&restored, &mut b);
+        assert_eq!(a, b, "seed {seed}: a restored node lost or gained a label");
+        assert!(crate::ops::eq(&restored, &v), "seed {seed}");
     }
 }

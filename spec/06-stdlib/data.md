@@ -325,12 +325,23 @@ the order in which concurrent branches run. Sequential code has one branch path 
 
 `Instant` is a UTC timestamp in microseconds. Reading the clock is an **effect** (recorded).
 
+**Zones, formats and dates.** The pure functions (`add`, `diff`, `format`, `parse`, `date`,
+`duration`, `seconds`, `show`) carry no zone database: a zone is `UTC` (or `Z`) or a fixed offset
+(`+02:00`, `-0530`), and anything else, an IANA name or `local`, is `Invalid`. `local` is
+`time.today`'s alone, answered with the host's offset (`Host::wall_clock`). `format` writes
+`%Y` `%m` `%d` `%e` `%H` `%M` `%S` `%f` (microseconds, six digits) `%j` `%y` `%a` `%A` `%b` `%B`
+`%z` (`+0200`) `%Z` (`UTC` or `+02:00`) `%F` `%T` `%s` and `%%`; any other sequence is `Invalid`.
+`parse` reads `%Y` `%m` `%d` `%H` `%M` `%S` `%f` `%z` (also `Z`) and `%%` with the literal text
+between them, and answers `none` for text that does not match or is not a date. `Date.weekday` is
+the ISO day: Monday is 1 and Sunday 7. `show` writes hours, minutes and seconds with the zero parts
+left out (`1h 4m 3s`), up to three decimals of a second, and below a second `250ms` or `40µs`.
+
 | Built-in | Signature | Semantics | Fails with |
 | --- | --- | --- | --- |
 | `time.now` | `() -> Instant` | The current time | `effect` |
 | `time.since` | `(t: Instant) -> Duration` | Time elapsed since `t` | `effect` |
 | `time.sleep` | `(d: Duration) -> ()` | Waits; counts against `wall`; returns at once in replay | `effect` |
-| `time.today` | `(tz: Str = "local") -> Date` | Today's date in a time zone (IANA name or `local`) | `Invalid` (zone); `effect` |
+| `time.today` | `(tz: Str = "local") -> Date` | Today's date in a time zone (`local`, `UTC` or a fixed offset) | `Invalid` (zone); `effect` |
 | `time.add` | `(t: Instant, d: Duration) -> Instant` | `t + d` | `Invalid` (overflow) |
 | `time.diff` | `(a: Instant, b: Instant) -> Duration` | `a - b` (may be negative) | — |
 | `time.format` | `(t: Instant, fmt: Str = "%Y-%m-%dT%H:%M:%SZ", tz: Str = "UTC") -> Str` | `strftime`-style formatting | `Invalid` |

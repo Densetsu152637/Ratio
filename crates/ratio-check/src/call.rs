@@ -252,8 +252,17 @@ impl Checker<'_> {
                 b.log
                     .direct
                     .push((span, format!("{how} the harness `{name}` makes effects")));
+                b.log.harnesses.push(r);
+                if b.branch > 0 {
+                    b.log.in_branch.push((r, span));
+                }
             }
-            (FnKind::Fn | FnKind::Prompt, Origin::Module(_)) => b.log.calls.push((r, span)),
+            (FnKind::Fn | FnKind::Prompt, Origin::Module(_)) => {
+                b.log.calls.push((r, span));
+                if b.branch > 0 {
+                    b.log.in_branch.push((r, span));
+                }
+            }
             _ => {}
         }
     }
@@ -1162,6 +1171,36 @@ impl Checker<'_> {
         // Type arguments: the package's state type for `state.*`, the turbofish's, or inference
         // variables.
         let mut pairs: Vec<(ParamId, TypeId)> = Vec::with_capacity(sig.type_params.len());
+        // A write of package state, and the concurrent constructs whose function arguments run
+        // as branches (chapter 03, "Branch restrictions").
+        let std_name = r.and_then(|r| match r.origin {
+            Origin::Std(s) => Some((self.std[s].name, name.clone())),
+            Origin::Module(_) => None,
+        });
+        // A write: a `@state` built-in that is not `@local` (only `state.get` reads).
+        if sig.traits.state
+            && !sig.traits.local
+            && let Some(n) = std_name.as_ref().map(|(_, n)| n.as_str())
+        {
+            b.log.state_writes.push(span);
+            if b.branch > 0 {
+                self.report(
+                    origin,
+                    Code::BranchStateWrite,
+                    span,
+                    format!(
+                        "`state.{n}` inside a concurrent branch or `par_fold`'s `step`, which may \
+                         not write package state"
+                    ),
+                );
+            }
+        }
+        let branching: &[&str] = match std_name.as_ref().map(|(m, n)| (*m, n.as_str())) {
+            Some(("control", "par" | "race")) => &["fs"],
+            Some(("control", "par_map" | "par_map_settled")) => &["f"],
+            Some(("control", "par_fold")) => &["f", "step"],
+            _ => &[],
+        };
         if sig.traits.state {
             let state = self.state_type_at(b, span, &name, !type_args.is_empty());
             for p in &sig.type_params {
@@ -1292,7 +1331,13 @@ impl Checker<'_> {
                 if is_closure(value) != closures {
                     continue;
                 }
+                let in_branch = sig
+                    .params
+                    .get(i)
+                    .is_some_and(|p| branching.contains(&p.name.as_str()));
+                b.branch += u32::from(in_branch);
                 let got = self.expr(b, value, Some(params[i]));
+                b.branch -= u32::from(in_branch);
                 saw_error |= self.types.resolve(got) == TypeId::ERROR;
                 if self.mismatch(b, value.span, got, params[i]) {
                     placed.push((got, value.span, i));

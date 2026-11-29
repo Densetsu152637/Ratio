@@ -222,6 +222,8 @@ pub struct ScriptedHost {
     rogue: AtomicBool,
     frozen: AtomicBool,
     count_fails: AtomicBool,
+    /// The wall clock: UTC microseconds, advanced a millisecond at every reading.
+    wall: std::sync::atomic::AtomicI64,
 }
 
 impl std::fmt::Debug for ScriptedHost {
@@ -254,6 +256,8 @@ impl ScriptedHost {
             rogue: AtomicBool::new(false),
             frozen: AtomicBool::new(false),
             count_fails: AtomicBool::new(false),
+            // 2026-01-01T00:00:00Z.
+            wall: std::sync::atomic::AtomicI64::new(1_767_225_600_000_000),
         }
     }
 
@@ -1193,6 +1197,13 @@ impl Host for ScriptedHost {
 
     fn now(&self) -> Instant {
         Instant::now()
+    }
+
+    fn wall_clock(&self) -> crate::host::WallClock {
+        crate::host::WallClock {
+            utc_micros: self.wall.fetch_add(1_000, Ordering::SeqCst),
+            offset_minutes: 0,
+        }
     }
 
     fn seed(&self) -> [u8; 32] {

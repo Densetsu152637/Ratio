@@ -122,6 +122,10 @@ codes! {
     /// that writes, runs a command, delegates, reaches the network or runs a tool a model chose
     /// (lint `model_guard`, chapter 03, "What the guarantee covers").
     ModelGuard => "C0039",
+    /// `state.set`, `state.update` or `state.reset` inside a concurrent branch (`par`, `race`,
+    /// `par_map`, `par_map_settled`, `par_fold`) or `par_fold`'s `step`, directly or in a
+    /// function or harness called there (chapter 03, "Branch restrictions").
+    BranchStateWrite => "C0040",
 }
 
 impl Code {

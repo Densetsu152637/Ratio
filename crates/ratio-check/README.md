@@ -412,6 +412,7 @@ refuses nesting beyond 12.
 | `C0037` | A statically secret value where an unlabelled one is required, at a secrecy sink, or reaching a generic function that may send it on |
 | `C0038` | A type that must be schema-able and is not, or a schema attribute that does not fit its field |
 | `C0039` | Warning: a model-derived condition is the only guard on a write, command, delegation, network effect or model-chosen tool (lint `model_guard`) |
+| `C0040` | `state.set`, `state.update` or `state.reset` inside a concurrent branch or `par_fold`'s `step`, directly or through a function or harness called there (stage 11b; chapter 03, "Branch restrictions"; a proposed erratum adds it to chapter 10's table) |
 
 ## Tests
 

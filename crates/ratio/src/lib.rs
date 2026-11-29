@@ -71,7 +71,7 @@ pub use ratio_eval::{evaluate_in, frame};
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
-/// `const _: () = assert!(ratio::HOST_API_VERSION == 1);`).
+/// `const _: () = assert!(ratio::HOST_API_VERSION == 2);`; version 2 is stage 11b's).
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).
@@ -85,12 +85,19 @@ pub use ratio_eval::tape;
 pub use ratio_eval::tape::{TAPE_VERSION, TapeHost};
 pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 
+/// Stage 11b: `control`'s run time (`par_fold`, single-flight `cached`, `memo` and `once`),
+/// `rand`, `time` and package `state`, and the session's sealed store a host keeps for
+/// `session`-scoped entries and state ([`control::SessionStore`],
+/// [`Evaluation::with_store`]).
+pub use ratio_eval::control;
+pub use ratio_eval::control::SessionStore;
+
 /// The draft of the specification (`spec/` in this repository) this release implements.
 ///
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.19";
+pub const SPEC_DRAFT: &str = "0.20";
 
 /// The implementation stage reached (chapter 10's table): the host, the tape and the scheduler
 /// (stage 11a), with stages 1 to 7 and 10 built too (8 and 9 are in progress; 11b follows).
