@@ -1,0 +1,14 @@
+// expect: test-pass 1
+
+// TS-2, samples: `think.self_consistency` makes each sample's call in the sample's branch, so
+// replies scripted by `sample` answer exactly those calls, and the vote is on those three.
+test "the vote is on the three scripted samples" {
+  eval.script_model([
+    { sample: 0, text: "x" },
+    { sample: 1, text: "y" },
+    { sample: 2, text: "x" },
+  ])
+  let v = think.self_consistency(3, || model.generate(prompt { task "q" }), |a: Untrusted<Str>| a)
+  assert_eq(trust(v.key, "scripted"), "x")
+  assert_eq(v.failures, 0)
+}

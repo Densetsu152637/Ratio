@@ -1,0 +1,7 @@
+// expect: parse-ok
+
+fn factor() -> Int { 2 }
+
+pub fn twice(x: Int) -> Int { x * factor() }
+
+test "a private helper" { assert_eq(factor(), 2) }

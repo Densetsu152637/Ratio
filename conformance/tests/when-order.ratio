@@ -1,0 +1,29 @@
+// expect: test-pass 2
+// expect: test-fail "nothing is scripted" script
+
+// TS-2: a model call takes the first queued reply whose `when` is a substring of the request
+// text, else the first queued reply without `when`; a call no reply answers fails the test.
+fn ask(question: Str) -> Untrusted<Str> {
+  model.generate(prompt { task question })
+}
+
+test "when picks its reply, the others go in order" {
+  eval.script_model([
+    { text: "first" },
+    { when: "capital", text: "Paris" },
+    { text: "second" },
+  ])
+  assert_eq(trust(ask("What is the capital of France?"), "scripted"), "Paris")
+  assert_eq(trust(ask("Say something."), "scripted"), "first")
+  assert_eq(trust(ask("Again."), "scripted"), "second")
+}
+
+test "a reply with when waits for its call" {
+  eval.script_model([{ when: "later", text: "for later" }, { text: "now" }])
+  assert_eq(trust(ask("now please"), "scripted"), "now")
+  assert_eq(trust(ask("later please"), "scripted"), "for later")
+}
+
+test "nothing is scripted" {
+  let _ = ask("unscripted")
+}

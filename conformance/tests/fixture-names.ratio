@@ -1,0 +1,15 @@
+// expect: test-pass 0
+// expect: test-fail "a parent folder" Invalid
+// expect: test-fail "a separator" Invalid
+// expect: test-fail "a device name" Invalid
+// expect: test-fail "an upper-case name" Invalid
+// expect: test-fail "a missing fixture" NotFound
+
+// Confinement: a fixture or golden name is `[a-z0-9][a-z0-9_.-]{0,63}`, without `..` or a
+// final `.`, and never a Windows device name; links are refused on every component (the
+// runner's own tests make the links).
+test "a parent folder" { let _ = eval.fixture("../secret") }
+test "a separator" { let _ = eval.fixture("a/b") }
+test "a device name" { let _ = eval.fixture("nul") }
+test "an upper-case name" { let _ = eval.fixture("Input") }
+test "a missing fixture" { let _ = eval.fixture("absent") }

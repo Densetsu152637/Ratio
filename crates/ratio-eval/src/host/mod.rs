@@ -57,6 +57,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) use guard::Refused;
 pub use guard::{Guard, SinkRule, operation_rule, sink_rule};
+pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_script};
 
 use crate::frame::{Card, FrameCtx, Location};
 use crate::labels::Labels;

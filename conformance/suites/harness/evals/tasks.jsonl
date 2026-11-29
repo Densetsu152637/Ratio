@@ -1,0 +1,3 @@
+{"id": "arithmetic", "text": "What is 2 + 2?", "expected": "4", "ratio_fixtures": {"model": [{"when": "2 + 2", "text": "4"}]}}
+{"id": "capital", "text": "What is the capital of France?", "expected": "Paris", "ratio_fixtures": {"model": [{"text": "Paris", "usage": {"input": 12, "output": 2, "cost": 30}}]}}
+{"id": "colour", "text": "What colour is the sky?", "expected": "blue", "ratio_fixtures": {"model": [{"text": "green"}]}}

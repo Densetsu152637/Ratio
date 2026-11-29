@@ -123,6 +123,8 @@ struct Lowerer<'a> {
     max_depth: usize,
     /// The lowered piped value of each enclosing method stage, taken by its receiver.
     stages: Vec<Option<Expr>>,
+    /// Whether `test` blocks are lowered (the test overlay, [`lower_tests`]).
+    tests: bool,
 }
 
 /// Lowers every module of a cleanly checked load.
@@ -132,11 +134,29 @@ struct Lowerer<'a> {
 /// [`LowerError::NotClean`] when the load or the check has errors; [`LowerError::Internal`]
 /// when the tables do not describe the tree (a bug).
 pub fn lower(loaded: &Loaded, checked: &Checked) -> Result<Program, LowerError> {
+    lower_with(loaded, checked, false)
+}
+
+/// Lowers every module of a cleanly checked load **with its tests** (slice T): each module's
+/// `test "name" { … }` blocks become nullary functions of that module, in the slots the blocks
+/// occupy by source index, marked [`Item::test`] (the **test overlay**). The packages' IR
+/// hashes, closure hashes and every site id are those of [`lower`]: the canonical form skips
+/// the overlay, whose nodes are numbered after every node of their package, and whose own
+/// digest is [`Package::overlay_hash`].
+///
+/// # Errors
+///
+/// As [`lower`].
+pub fn lower_tests(loaded: &Loaded, checked: &Checked) -> Result<Program, LowerError> {
+    lower_with(loaded, checked, true)
+}
+
+fn lower_with(loaded: &Loaded, checked: &Checked, tests: bool) -> Result<Program, LowerError> {
     if !loaded.is_clean() || !checked.is_clean() {
         return Err(LowerError::NotClean);
     }
     let done = crate::stack::run(|max_depth| {
-        let mut program = lower_on(loaded, checked, max_depth)?;
+        let mut program = lower_on(loaded, checked, max_depth, tests)?;
         crate::canon::finish(&mut program, max_depth).ok_or(LowerError::TooDeep)?;
         crate::closure::finish(&mut program, loaded)
             .ok_or_else(|| LowerError::Internal("a package's closure".to_owned()))?;
@@ -145,8 +165,9 @@ pub fn lower(loaded: &Loaded, checked: &Checked) -> Result<Program, LowerError> 
     done.unwrap_or(Err(LowerError::TooDeep))
 }
 
-fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Program> {
+fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -> Res_<Program> {
     let mut l = Lowerer {
+        tests,
         loaded,
         checked,
         module: ModuleId(0),
@@ -182,7 +203,11 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
             .is_some_and(|t| !t.items.is_empty())
             || m.ast.items.is_empty();
         for (index, item) in m.ast.items.iter().enumerate() {
-            items.push(if has_table { l.item(item)? } else { None });
+            items.push(if has_table {
+                l.item(index, item)?
+            } else {
+                None
+            });
             if has_table && let ast::ItemKind::Harness(decl) = &item.kind {
                 l.signature(i, index, item, decl)?;
             }
@@ -200,6 +225,7 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
                 modules: vec![index],
                 hash: [0; 32],
                 closure_hash: [0; 32],
+                overlay_hash: [0; 32],
                 authored: matches!(m.package.source, ratio_names::Source::Authored(_)),
             }),
         }
@@ -437,8 +463,9 @@ impl Lowerer<'_> {
 
     // ---- items ----
 
-    fn item(&mut self, item: &ast::Item) -> Res_<Option<Item>> {
+    fn item(&mut self, index: usize, item: &ast::Item) -> Res_<Option<Item>> {
         let attrs = item.attrs.iter().map(|a| a.name.name.clone()).collect();
+        let mut test = None;
         let (name, kind) = match &item.kind {
             ast::ItemKind::Fn(d) => (
                 d.name.name.clone(),
@@ -502,6 +529,15 @@ impl Lowerer<'_> {
                     },
                 )
             }
+            // A test, with tests on: a nullary function of its module (the overlay), so it sees
+            // the module's private items as it was checked to.
+            ast::ItemKind::Test(d) if self.tests => {
+                test = Some(ratio_names::plain_text(&d.name).unwrap_or_default());
+                (
+                    format!("test@{index}"),
+                    ItemKind::Fn(self.func(&[], &d.body, None)?),
+                )
+            }
             ast::ItemKind::Import(_)
             | ast::ItemKind::Type(_)
             | ast::ItemKind::Enum(_)
@@ -512,6 +548,7 @@ impl Lowerer<'_> {
             public: item.public,
             attrs,
             kind,
+            test,
         }))
     }
 

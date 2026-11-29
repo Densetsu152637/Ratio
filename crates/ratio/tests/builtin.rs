@@ -260,3 +260,56 @@ fn a_package_can_be_built_by_hand() {
     );
     assert_eq!(package.id().unwrap().to_string(), "std:hand");
 }
+
+/// Slice T: a package's `fixtures/*.json` and `golden/*.txt` are embedded by name, read-only,
+/// beside its sources; other files there are not, and a name `ratio test` could not read is
+/// refused at build time.
+#[test]
+fn the_generator_embeds_fixtures_and_goldens_by_name() {
+    let dir = scratch("data");
+    fs::create_dir_all(dir.join("ok/fixtures")).unwrap();
+    fs::create_dir_all(dir.join("ok/golden")).unwrap();
+    fs::write(dir.join("ok/main.ratio"), "").unwrap();
+    fs::write(dir.join("ok/fixtures/input.json"), "{}").unwrap();
+    fs::write(dir.join("ok/fixtures/notes.md"), "not a fixture").unwrap();
+    fs::write(dir.join("ok/golden/out.txt"), "text\n").unwrap();
+    let found = embed::scan(&dir).unwrap();
+    let names = |l: &[(String, std::path::PathBuf)]| -> Vec<String> {
+        l.iter().map(|(n, _)| n.clone()).collect()
+    };
+    assert_eq!(names(&found[0].fixtures), ["input"]);
+    assert_eq!(names(&found[0].goldens), ["out"]);
+    let text = embed::render_data("D", &found);
+    assert!(text.contains("package: \"ok\""), "{text}");
+    assert!(text.contains("path: \"input\""), "{text}");
+    assert!(text.contains("path: \"out\""), "{text}");
+    assert_eq!(
+        embed::render_data("D", &[]),
+        "pub static D: &[StdData] = &[\n];\n"
+    );
+    fs::write(dir.join("ok/fixtures/Bad.json"), "{}").unwrap();
+    let err = embed::scan(&dir).unwrap_err();
+    assert!(err.contains("cannot name a fixture"), "{err}");
+    fs::remove_dir_all(&dir).unwrap();
+    // The library's own table is std/'s.
+    let on_disk = embed::scan(&repo().join("std")).expect("std/ scans");
+    let data = ratio::test::std_data();
+    assert_eq!(on_disk.len(), data.len());
+    for (disk, d) in on_disk.iter().zip(data) {
+        assert_eq!(disk.name, d.package);
+        assert_eq!(
+            names(&disk.fixtures),
+            d.fixtures
+                .iter()
+                .map(|f| f.path.to_owned())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            names(&disk.goldens),
+            d.goldens
+                .iter()
+                .map(|f| f.path.to_owned())
+                .collect::<Vec<_>>()
+        );
+    }
+}

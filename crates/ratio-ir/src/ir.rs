@@ -64,6 +64,12 @@ pub struct Package {
     /// imports, transitively, their versions, the framing digest and the format versions
     /// (see [`crate::closure`]; chapter 07). Authored versions are pinned and approved by it.
     pub closure_hash: [u8; 32],
+    /// `sha256` over the canonical serialisation of the package's **test overlay** (its
+    /// `test` items, [`Item::test`]), when the program was lowered with tests
+    /// ([`crate::lower_tests`]); all zeros otherwise, or when the package has no tests. The
+    /// overlay is never part of [`Package::hash`] or [`Package::closure_hash`], so adding or
+    /// editing a test changes neither.
+    pub overlay_hash: [u8; 32],
     /// Whether the registry holds the package in an authored area (its `Source`, never its
     /// text): its frames are authored frames (chapter 07). Not part of the canonical form.
     pub authored: bool,
@@ -77,7 +83,9 @@ pub struct Module {
     /// The module's path in its package (`main.ratio`, `lib/critics.ratio`).
     pub path: String,
     /// By the item's index in the source; `None` for items with no run-time meaning (imports,
-    /// types, enums, tests) and for items not lowered.
+    /// types, enums), for items not lowered, and for `test` blocks unless the program was
+    /// lowered with tests ([`crate::lower_tests`]), which fills their slots with items marked
+    /// [`Item::test`]: the **test overlay**.
     pub items: Vec<Option<Item>>,
 }
 
@@ -91,11 +99,17 @@ pub struct ItemId {
 
 #[derive(Clone, Debug)]
 pub struct Item {
+    /// The item's name; `test@<source index>` for a test (never an identifier, so it names no
+    /// other item).
     pub name: String,
     pub public: bool,
     /// The attributes' names (`turn`, `task`), in source order.
     pub attrs: Vec<String>,
     pub kind: ItemKind,
+    /// `Some(name)` for a `test "name" { … }` block lowered as a nullary function of its module
+    /// (the test overlay, slice T): the canonical serialisation and the IR hash skip it, and
+    /// its nodes are numbered after every node of the package.
+    pub test: Option<String>,
 }
 
 #[derive(Clone, Debug)]

@@ -23,7 +23,7 @@ harness answer(question: Str) -> Str {
 
 ## Status
 
-Specification draft 0.31. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
+Specification draft 0.32. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
 are built: the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR with the core interpreter (the pure language, with run-time secrecy labels;
 effects arrive with stage 11's host), and the first data built-ins (`text`, and `re` on a
@@ -106,6 +106,13 @@ library; `ratio check --std std/<name>` checks a built-in package's folder as `s
 ([`std/README.md`](std/README.md)). Built-ins of the stage 9 data
 modules (`math` to `codec`) are reported `C0034` until that stage lands.
 [crates/ratio-cli/README.md](crates/ratio-cli/README.md) has the details.
+
+## Testing harnesses with `ratio test` and `ratio eval`
+
+`ratio test <path>` runs a package's `test` blocks against the testing host (model calls from
+`eval.script_model`, tools from `eval.script_tool`, fixtures and goldens beside the package),
+each recorded and then replayed; `ratio eval <suite.json>` runs a scored suite of tasks and
+compares it with a baseline report. [docs/testing.md](docs/testing.md) describes both.
 
 ## Using Ratio from a host
 

@@ -18,12 +18,24 @@ cargo run -p ratio-cli -- check harness.ratio      # without installing
 
 ```text
 ratio check [--json] <path>...  Check .ratio packages: parse, names, types and taint
+ratio test [options] <path> | --std <folder or name>
+                                Run a package's `test` blocks against the testing host
+ratio eval [options] <suite.json>
+                                Run a scored suite against scripted replies or tapes
 ratio help [<command>]          Show this help, or a command's
 ratio --version                 Show the ratio-lang version, spec draft and stage
 ```
 
 `ratio --version` prints `ratio <ratio-lang version> (spec draft <SPEC_DRAFT>, stage <STAGE>)`.
 `ratio lint` (stage L) and `ratio run` (a later stage) are reserved: they say so and exit 2.
+
+### `ratio test` and `ratio eval`
+
+`ratio test` checks the package as `ratio check` does and then runs its `test` blocks through
+`ratio::test::run`, each recorded and replayed against the testing host; `ratio eval` runs a
+scored suite through `ratio::suite` and compares it with a baseline report. Both are described
+in [docs/testing.md](../../docs/testing.md); `ratio help test` and `ratio help eval` list their
+options. `tests/cli.rs` runs `conformance/tests/` and `conformance/suites/` through the binary.
 
 ### `ratio check`
 

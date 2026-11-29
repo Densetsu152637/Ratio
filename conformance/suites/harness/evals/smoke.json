@@ -1,0 +1,3 @@
+{ "suite": "smoke", "entry": "turn", "tasks": "tasks.jsonl", "runs": 2,
+  "scorer": "../../scorer/main.ratio#score", "pass_at": 1.0,
+  "limits": { "steps": 5000000 }, "budget": { "cost": "$2.00", "tokens": 400000 } }

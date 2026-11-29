@@ -198,6 +198,8 @@ const SINKS: &[&str] = &[
     "eval.label",
     "eval.expect",
     "eval.golden",
+    "eval.script_model",
+    "eval.script_tool",
 ];
 
 /// Every built-in's kinds of effect ([`ratio_check::Effects::names`]), reviewed: what the
@@ -439,6 +441,8 @@ const EFFECTS: &[(&str, &str)] = &[
     ("eval.mode", "other"),
     ("eval.tape", "other"),
     ("eval.golden", "write secrecy_sink"),
+    ("eval.script_model", "other secrecy_sink"),
+    ("eval.script_tool", "other secrecy_sink"),
     ("rand.int", "other"),
     ("rand.float", "other"),
     ("rand.bool", "other"),

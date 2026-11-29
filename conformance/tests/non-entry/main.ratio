@@ -1,0 +1,9 @@
+// expect: test-pass 2
+
+// Tests in a module other than the entry run with that module's scope (its private items)
+// and are named `<module path>::<name>`.
+import "lib.ratio" as lib
+
+pub fn main() -> Int { lib.twice(21) }
+
+test "the entry's own" { assert_eq(main(), 42) }

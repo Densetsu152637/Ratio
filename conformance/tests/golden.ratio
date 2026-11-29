@@ -1,0 +1,18 @@
+// expect: test-pass 1
+// expect: test-fail "the report" golden
+
+// TS-1: `eval.golden` compares with `golden.golden/<name>.txt` beside this one-file package,
+// line endings normalised; a mismatch fails the test with a line diff. Run with
+// `--update-golden`, the file is written and the test passes.
+fn report(n: Int) -> Str {
+  "items: {n}\ntotal: {n * 2}\n"
+}
+
+test "the report" {
+  eval.golden("report", report(3))
+}
+
+test "a fixture beside the package" {
+  let f = eval.fixture("input")
+  eval.expect(json.equal(f, json.encode({ items: 3 })), "the fixture's value")
+}

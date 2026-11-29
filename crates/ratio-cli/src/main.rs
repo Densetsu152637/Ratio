@@ -1,13 +1,16 @@
 //! `ratio`, the command-line tool for Ratio sources.
 //!
 //! `ratio check` parses, resolves, type-checks and taint-checks packages and prints their
-//! diagnostics; `ratio --version` and `ratio help` describe the tool. `ratio lint` (stage L) and
+//! diagnostics; `ratio test` (slice T) runs a package's `test` blocks against the testing host;
+//! `ratio --version` and `ratio help` describe the tool. `ratio lint` (stage L) and
 //! `ratio run` are reserved for later stages. The arguments are parsed by hand: the tool has
 //! no dependency beyond the `ratio` library.
 
 mod check;
+mod eval;
 mod fsreg;
 mod render;
+mod test;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -25,6 +28,10 @@ ratio: the Ratio language tool
 Usage:
   ratio check [--json] [--std] <path>...
                                   Check .ratio packages: parse, names, types and taint
+  ratio test [options] <path> | --std <folder or name>
+                                  Run a package's `test` blocks against the testing host
+  ratio eval [options] <suite.json>
+                                  Run a scored suite against scripted replies or tapes
   ratio help [<command>]          Show this help, or a command's
   ratio --version                 Show the ratio-lang version, spec draft and stage
 
@@ -86,6 +93,8 @@ fn run(args: &[String]) -> u8 {
     };
     match first.as_str() {
         "check" => check_command(&args[1..]),
+        "test" => test::command(&args[1..]),
+        "eval" => eval::command(&args[1..]),
         "help" | "--help" | "-h" => help(args.get(1).map(String::as_str)),
         "--version" | "-V" | "version" => {
             say(&format!(
@@ -114,6 +123,14 @@ fn help(topic: Option<&str>) -> u8 {
         }
         Some("check") => {
             say(CHECK_TEXT);
+            CLEAN
+        }
+        Some("test") => {
+            say(test::TEST_TEXT);
+            CLEAN
+        }
+        Some("eval") => {
+            say(eval::EVAL_TEXT);
             CLEAN
         }
         Some(cmd @ ("lint" | "run")) => {

@@ -1,0 +1,18 @@
+// expect: test-pass 1
+// expect: test-fail "an unscripted tool" script
+
+// TS-1: tools never run in a test. A call takes the first queued result whose `when` its
+// arguments contain; a tool call with no scripted result fails the test.
+test "scripted reads match their arguments" {
+  eval.script_tool("read_file", [
+    { when: json.encode({ path: "b.txt" }), ok: true, text: "B" },
+    { ok: true, text: "anything else" },
+  ])
+  let a = tools.read_file("a.txt")
+  let b = tools.read_file("b.txt")
+  eval.expect(true, "both answered")
+}
+
+test "an unscripted tool" {
+  let _ = tools.read_file("x.txt")
+}
