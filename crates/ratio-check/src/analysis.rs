@@ -154,6 +154,8 @@ pub(crate) struct Records {
     pub(crate) loads: Vec<(ModuleId, Span, Option<String>)>,
     /// Calls of harness values.
     pub(crate) harness_calls: Vec<(ModuleId, Span)>,
+    /// Calls of `context.main` (stage 21: an authored package calls it only in a `@task`).
+    pub(crate) main_calls: Vec<(ModuleId, Span)>,
     /// Generic declarations named as values: where, which, and their type arguments.
     pub(crate) value_uses: Vec<(ModuleId, Span, ItemRef, Vec<TypeId>)>,
 }
@@ -239,6 +241,8 @@ impl Checker<'_> {
             }
         }
         let mut records = std::mem::take(&mut self.records);
+        // The authored rules read these after the analysis.
+        self.records.main_calls = std::mem::take(&mut records.main_calls);
         out.value_uses = std::mem::take(&mut records.value_uses)
             .into_iter()
             .map(|(m, span, r, targs)| {

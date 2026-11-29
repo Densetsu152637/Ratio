@@ -1,22 +1,21 @@
-// expect: check-error C0035 at 22:32
-// expect: check-error C0035 at 23:29
-// expect: check-error C0035 at 24:31
-// expect: check-error C0035 at 25:35
-// expect: check-error C0035 at 26:31
-// expect: check-error C0035 at 27:25
-// expect: check-error C0035 at 31:43
-// expect: check-error C0035 at 32:47
-// expect: check-error C0035 at 33:23
-// expect: check-error C0035 at 34:32
-// expect: check-error C0035 at 38:35
-// expect: check-error C0035 at 39:25
+// expect: check-error C0035 at 21:32
+// expect: check-error C0035 at 22:29
+// expect: check-error C0035 at 23:31
+// expect: check-error C0035 at 24:35
+// expect: check-error C0035 at 25:31
+// expect: check-error C0035 at 26:25
+// expect: check-error C0035 at 30:43
+// expect: check-error C0035 at 31:47
+// expect: check-error C0035 at 32:23
+// expect: check-error C0035 at 37:35
+// expect: check-error C0035 at 38:25
+// expect: check-error C0035 at 39:32
 // expect: check-error C0035 at 40:32
-// expect: check-error C0035 at 41:32
-// expect: check-error C0035 at 42:24
+// expect: check-error C0035 at 41:24
 
 // Untrusted text cannot reach the trusted parameters of the effectful modules: instructions
 // (rubrics, outcomes, options a model must choose from, a new session's prompt, a test
-// command), harness and package names, extension sources and names, references and labels.
+// command), package names (`meta.has_harness`'s is a lookup), extension sources and names, refs.
 
 fn instructions(work: Untrusted<Str>, said: Untrusted<Str>) -> () {
   let c = think.critique(work, said)

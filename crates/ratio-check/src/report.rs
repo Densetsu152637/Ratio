@@ -179,6 +179,11 @@ impl Checked {
                                 "the parameter `{}` is not schema-able",
                                 p.name.name
                             ));
+                        } else if self.types.secret_inside(*t) {
+                            runnable = Err(format!(
+                                "the parameter `{}` is a `Secret`, which a model's JSON never is",
+                                p.name.name
+                            ));
                         } else if self.types.holds_trusted_text(*t) {
                             runnable = Err(format!(
                                 "the parameter `{}` holds trusted text (`{}`): take it \

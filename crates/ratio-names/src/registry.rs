@@ -35,9 +35,9 @@ use crate::source::{PackageId, PackageName, Source};
 ///   than `max_bytes`. The loader checks the length again and refuses a longer answer.
 ///
 /// **Pinning is the host's.** The loader hands back every file's text
-/// ([`LoadedModule::source`](crate::LoadedModule::source)); the daemon pins a package by hashing
-/// those texts (the closure hash of chapter 07), and chooses which authored version `find`
-/// returns.
+/// ([`LoadedModule::source`](crate::LoadedModule::source)) for the host to journal; the daemon
+/// pins a package by the closure hash the library computes from the lowered IR (chapter 07;
+/// `ratio_ir::closure`), and chooses which authored version `find` returns.
 pub trait Registry {
     /// The entry file of package `name` of `source`, relative to the package's root, or `None`
     /// when the source has no such package (or the source does not exist, such as a plugin that

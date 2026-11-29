@@ -1,0 +1,49 @@
+// expect: check-error C0035 at 17:12
+// expect: check-error C0035 at 23:12
+// expect: check-error C0035 at 34:28
+// expect: check-error C0035 at 38:18
+// expect: check-error C0035 at 43:12
+// expect: check-error C0045 at 48:3
+
+// A name a package's author chose (an authored package's is a model's) never reaches an
+// instruction position: from `meta.harnesses()`, `meta.signature`, `meta.package()`,
+// `meta.frame()`, `meta.caller()` or an error's site. Loading by such a name types the load
+// for an untrusted result (`C0045`).
+
+type H = harness(Untrusted<Str>) -> Untrusted<Str>
+
+fn listed() -> Prompt {
+  prompt {
+    system meta.harnesses()[0].name
+  }
+}
+
+fn signature(h: H) -> Prompt {
+  prompt {
+    system meta.signature(h).params[0].name
+  }
+}
+
+harness critic(x: Untrusted<Str>) -> Untrusted<Str> { x }
+
+fn configured(x: Untrusted<Str>) -> Untrusted<Str> {
+  let named = prompt {
+    instruct "Review."
+    data meta.package().name as "package"
+  }
+  critic(x) with { system: named }
+}
+
+fn framed(x: Untrusted<Str>) -> Untrusted<Str> {
+  model.complete(meta.frame().name)
+}
+
+fn site(e: Error) -> Prompt {
+  prompt {
+    system e.site.file
+  }
+}
+
+fn trusted_result() -> harness(Untrusted<Str>) -> Str {
+  meta.harness::<harness(Untrusted<Str>) -> Str>(meta.harnesses()[0].name)
+}

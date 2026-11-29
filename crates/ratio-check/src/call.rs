@@ -1486,8 +1486,46 @@ impl Checker<'_> {
                 result = self.types.list(secret);
             }
         }
+        if std_name
+            .as_ref()
+            .is_some_and(|(m, n)| *m == "context" && n == "main")
+        {
+            self.records.main_calls.push((b.module, span));
+        }
         if traits.loads {
             let loaded = first_literal(args, &slots);
+            // An authored harness's result reaches every caller as deep-`Untrusted<R>`
+            // (chapter 07): where the load may be authored (an `authored:` name, a computed
+            // name) or the caller is authored (whatever it loads), `H`'s result must already
+            // be untrusted, so no route returns trusted text into or out of authored code.
+            let may_be_authored = self.is_authored(b.module)
+                || loaded
+                    .as_deref()
+                    .is_none_or(crate::authored::may_name_authored);
+            if may_be_authored
+                && let Some(&h) = targs.first()
+                && let Ty::Harness(_, ret) = self.types.get(h).clone()
+                && self.types.holds_trusted_text(ret)
+            {
+                let shown = self.types.display(ret);
+                // `Untrusted<…>` of a function, harness, handle or task is the type itself,
+                // still refused: such results cannot cross the authored boundary at all.
+                let mapped = self.types.untrusted(ret);
+                let message = if self.types.holds_trusted_text(mapped) {
+                    format!(
+                        "`{name}` may load an authored harness here, and its result `{shown}` \
+                         holds a function, harness, handle, task or other value that cannot \
+                         cross the authored boundary: return data (untrusted) instead"
+                    )
+                } else {
+                    format!(
+                        "`{name}` may load an authored harness here, whose result reaches the \
+                         caller untrusted: write the harness type's result as \
+                         `Untrusted<{shown}>`"
+                    )
+                };
+                self.report(origin, Code::AuthoredResult, span, message);
+            }
             self.records.loads.push((b.module, span, loaded));
             let not_harness = targs
                 .first()

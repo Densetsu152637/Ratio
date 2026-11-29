@@ -1,7 +1,7 @@
 // expect: value {"depths": [0, 1, 2], "caller": "outer", "title": "Inner", "name": "inner", "top": true}
 
 // `meta` reports the frame: its depth, its caller, its name and title.
-type Seen = { depth: Int, caller: Str, title: Str, name: Str }
+type Seen = { depth: Int, caller: Untrusted<Str>, title: Untrusted<Str>, name: Untrusted<Str> }
 
 harness inner() -> Seen with { title: "Inner" } {
   let f = meta.frame()
@@ -13,7 +13,7 @@ harness outer() -> (Int, Seen) {
   (meta.depth(), inner())
 }
 
-fn main() -> { depths: [Int], caller: Str, title: Str, name: Str, top: Bool } {
+fn main() -> { depths: [Int], caller: Untrusted<Str>, title: Untrusted<Str>, name: Untrusted<Str>, top: Bool } {
   let (d1, i) = outer()
   let top = if let c = meta.caller() { false } else { true }
   { depths: [meta.depth(), d1, i.depth], caller: i.caller, title: i.title,

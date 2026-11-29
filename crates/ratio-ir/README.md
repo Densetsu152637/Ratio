@@ -54,5 +54,20 @@ hashed, so `IR_VERSION` does not cover it. `IR_VERSION` is 2 since stage 12, who
 lines, `task-brief` section kind and result-typed model effects changed the form (every hash of
 version 1 differs).
 
+## Closure hashes
+
+`closure::closure_text(&program, &loaded, package)` names a package's whole import closure, one
+line each: `ratio-closure 1`, `ratio-ir <IR_VERSION>`, `stdlib <STDLIB_VERSION>`, `builtins <the
+checker's built-in tables' digest>` (`ratio_check::builtins_digest`: every built-in's name,
+signature and attributes, and the prelude), `authored-rules <AUTHORED_RULES_VERSION>`, `framing <the
+framing rules' digest>`, `root "<package>"`, then `package "<name>" "<meta version>" <IR hash>`
+for the package and every package its modules import, transitively, sorted by name.
+`Package::closure_hash` is its `sha256`, set by `lower` (which refuses rather than leave a
+placeholder). Each IR hash covers its package's items, types and prompt-text digests, so a change
+anywhere in the closure, a version, the framing rules or the IR version changes the hash; other
+packages of the load, load order and the platform do not. Chapter 07 pins authored versions and
+keys caller-tier approvals by it. `Program::signatures` keeps every harness's parameter names,
+types and defaults for a host's `run_harness` decoding; it is not part of the canonical form.
+
 `tests/hash.rs` holds a hash snapshot that CI checks on Linux, Windows and macOS, and checks that
 layout does not change the hash, that meaning does, and that every expression has its own site.

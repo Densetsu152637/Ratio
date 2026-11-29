@@ -1,0 +1,28 @@
+// expect: check-ok
+
+// Names a package's author chose are untrusted for every source (stage 21): a harness found
+// with `meta.harnesses()` can still be loaded by its name, a lookup, with its result typed
+// untrusted, and the names can be logged or framed as data.
+
+type H = harness(Untrusted<Str>) -> Untrusted<Str>
+
+@allow(model_guard)
+fn first_critic(x: Untrusted<Str>) -> Untrusted<Str> {
+  let found = meta.harnesses(query: "critic")
+  let name = found[0].name
+  if meta.has_harness(name) {
+    let h = meta.harness::<H>(name)
+    h(x)
+  } else {
+    x
+  }
+}
+
+fn listed(x: Untrusted<Str>) -> Untrusted<Str> {
+  let found = meta.harnesses()
+  model.generate(prompt {
+    instruct "Pick the best harness for the task."
+    data found[0].name as "harness"
+    data x as "task"
+  })
+}

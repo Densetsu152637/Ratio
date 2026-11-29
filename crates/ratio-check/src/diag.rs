@@ -130,9 +130,25 @@ codes! {
     /// there), or in its `on_text` other than `session.stream` and logging (chapter 06, `model`;
     /// stage 12).
     EffectfulCallback => "C0041",
+    /// A `trust`, `as_task` or `declassify` site in an authored package, or in a module it
+    /// imports (reported at the import), chapter 07's authored rules.
+    AuthoredTrustSite => "C0042",
+    /// `@turn` on a harness of an authored package, a declared `context` other than `fresh`,
+    /// `fork` or `none` on one that is not a `@task` entry, or `context.main()` anywhere in an
+    /// authored package but a `@task` entry's own body (chapter 07, authored rules: the main
+    /// conversation is a `@turn`'s or a task's own).
+    AuthoredTurn => "C0043",
+    /// A `pub` harness of an authored package, not an entry, with a parameter type that holds
+    /// trusted text (`Str`, `UserText`, `Brief`, `TrustedPrompt`) anywhere: not runnable by
+    /// models (chapter 07, "Harnesses reached by models").
+    NotRunnableByModels => "C0044",
+    /// `meta.harness::<H>` whose result type holds trusted text where the harness loaded may
+    /// be authored (an `authored:` name, or a computed one) or the caller is authored: an
+    /// authored harness's result reaches its caller as deep-`Untrusted<R>` (chapter 07).
+    AuthoredResult => "C0045",
     /// `system_append` outside a harness's declared configuration that sets `context: main`
     /// (the configuration of an entry's own frame), or beside `system` there (chapter 04,
-    /// `context: main`; a proposed erratum). `C0042` to `C0045` are reserved for stage 21.
+    /// `context: main`; a proposed erratum).
     SystemAppend => "C0046",
     /// A spread (`..base`) in a configuration record (a harness's declared `with { … }`, a call
     /// override, a `with` block) or in a record literal built as a `ToolSet`: what it would

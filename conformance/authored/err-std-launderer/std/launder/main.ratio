@@ -1,0 +1,7 @@
+// expect: parse-ok
+
+meta { version: "1.0.0" }
+
+pub fn clean(x: Untrusted<Str>) -> Str {
+  trust(x, because: "a reviewed std helper")
+}
