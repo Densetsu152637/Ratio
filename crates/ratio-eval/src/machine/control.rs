@@ -1331,12 +1331,64 @@ impl Machine {
     /// Records conversations an effect made in this branch (or call of `step`): the only ones
     /// a branch may append to or run a model on (chapter 03, branch restrictions).
     pub(super) fn note_conversation(&mut self, builtin: &str, answer: &Value) {
+        if builtin == "context.main" {
+            let mut mains = self
+                .shared
+                .main_convs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if mains.len() < 64 && !mains.iter().any(|c| crate::ops::eq(c, answer)) {
+                mains.push(answer.clone());
+            }
+        }
         if self.level > 0
             && matches!(builtin, "context.new" | "context.fork" | "context.fork_at")
             && self.convs.len() < 4096
         {
             self.convs.push(answer.clone());
         }
+    }
+
+    /// Refuses `context.main()`, and every built-in whose `conv` is the main conversation,
+    /// while an authored frame that is not a declared `@task` entry is open (stage 21): such a
+    /// harness could otherwise append notices or user messages to the user's conversation or
+    /// read it. `Denied { by: attenuation }`.
+    pub(super) fn authored_main(
+        &self,
+        builtin: &str,
+        args: &[Option<Value>],
+        loc: Loc,
+    ) -> Option<RtError> {
+        let held = self
+            .frames
+            .origins()
+            .any(|o| self.p.is_authored(o) && !self.p.is_task_entry(o));
+        if !held {
+            return None;
+        }
+        let reaches = builtin == "context.main"
+            || crate::host::bridge::traits(builtin)
+                .is_some_and(|t| t.params.first().map(|p| &**p) == Some("conv"))
+                && args.first().cloned().flatten().is_some_and(|conv| {
+                    self.shared
+                        .main_convs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .iter()
+                        .any(|c| crate::ops::eq(c, &conv))
+                });
+        reaches.then(|| {
+            raise(
+                &self.p,
+                Kind::Denied("attenuation"),
+                &format!(
+                    "`{builtin}` reaches the main conversation, which an authored harness that is \
+                     not a `@task` entry may not use"
+                ),
+                Labels::NONE,
+                loc,
+            )
+        })
     }
 
     /// Inside a branch or `step`: refuses an effect that appends to or runs a model on a

@@ -2708,6 +2708,9 @@ impl Machine {
                 if let Some(e) = self.outside_conversation(name, &args, loc) {
                     return self.fail(e);
                 }
+                if let Some(e) = self.authored_main(name, &args, loc) {
+                    return self.fail(e);
+                }
                 // A `model` or `think` built-in that asks a model runs as a task (stage 12).
                 let secrets = self.frames.top().ctx.scope.sees.has(SeesItem::Secrets);
                 match crate::model::effect_task(
@@ -3493,7 +3496,7 @@ impl Machine {
     // ---- unwinding ----
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
-    fn unwind(&mut self, s: Signal) {
+    fn unwind(&mut self, mut s: Signal) {
         loop {
             let Some(k) = self.ctl.pop() else {
                 match s {
@@ -3683,7 +3686,20 @@ impl Machine {
                 K::PromptRoot => {
                     self.prompts.pop();
                 }
-                K::Open(_) => self.opening = self.opening.saturating_sub(1),
+                K::Open(o) => {
+                    self.opening = self.opening.saturating_sub(1);
+                    // An error raised while an authored harness's defaults or declared
+                    // configuration are evaluated, before its frame opens, is rewritten as
+                    // one leaving its frame would be (stage 21).
+                    if self.p.is_authored(&self.p.harness_origin(o.func)) {
+                        s = match s {
+                            Signal::Raise(e) => {
+                                Signal::Raise(crate::error::from_authored(&self.p, e))
+                            }
+                            other => other,
+                        };
+                    }
+                }
                 _ => {}
             }
         }

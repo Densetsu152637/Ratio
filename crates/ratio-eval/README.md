@@ -467,10 +467,13 @@ package's `Source`, never from its name or text) is held to four rules:
   tag moves into `data` as untrusted JSON (`{ "tag": …, "data": <the original data> }`, the tag
   keeping its labels), and the site becomes blank (no file, line, column or frame path). An
   error already rewritten passes unchanged, so nested authored frames and re-raises inside the
-  authored code rewrite it once.
+  authored code rewrite it once. An error raised while an authored harness's parameter defaults
+  or declared configuration are evaluated, before its frame opens, is rewritten the same way.
 - **Only a declared `@task` entry may hold the main conversation**: any other authored frame
   with `context: main` (which brings the main system prompt and every main-conversation
-  setting) is refused, `Denied { by: attenuation }`.
+  setting) is refused, `Denied { by: attenuation }`. While such a frame is open,
+  `context.main()` and every built-in whose `conv` is a main-conversation handle (one
+  `context.main()` returned in the turn, whoever passed it in) are refused the same way.
 - **Caches and state are its own.** While any open frame is an authored harness's, `cached`,
   `memo`, `once` and package `state` key their entries by `<package>@<authored package>`, so
   authored code calling a trusted package's cached or stateful function never writes where that

@@ -233,6 +233,9 @@ pub(crate) struct Shared {
     /// The turn's seed, for the `rand` generators.
     pub seed: [u8; 32],
     pub notices: Mutex<Vec<String>>,
+    /// The main conversation's handles `context.main()` returned in this turn (stage 21: an
+    /// authored frame that is not a `@task` entry may not reach them).
+    pub main_convs: Mutex<Vec<Value>>,
 }
 
 impl Shared {
