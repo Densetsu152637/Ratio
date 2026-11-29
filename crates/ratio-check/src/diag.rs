@@ -135,9 +135,9 @@ codes! {
     /// `context: main`; a proposed erratum). `C0042` to `C0045` are reserved for stage 21.
     SystemAppend => "C0046",
     /// A spread (`..base`) in a configuration record (a harness's declared `with { … }`, a call
-    /// override, a `with` block): what it would bring in, a narrower `budget` or `sees`
-    /// included, is not part of the frame's configuration, so it is refused rather than
-    /// dropped (chapter 04, "The configuration record"; a proposed erratum).
+    /// override, a `with` block) or in a record literal built as a `ToolSet`: what it would
+    /// bring in, a narrower `budget` or `sees` or the tools, is not part of the record built,
+    /// so it is refused rather than dropped (chapter 04, "The configuration record").
     ConfigSpread => "C0047",
 }
 

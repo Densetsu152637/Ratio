@@ -957,7 +957,16 @@ impl Preparer<'_> {
                 }
             }
             E::ToolName(n) => PKind::ToolName(Value::tool(crate::value::Str::plain(n))),
-            E::ToolSet(x) => PKind::ToolSet(self.expr(x)),
+            // A `ToolSet` record is built from its written fields only: one with a spread is
+            // refused (`C0047`) rather than opened with the spread's tools dropped.
+            E::ToolSet(x) => match &x.kind {
+                E::Record { parts, .. }
+                    if parts.iter().any(|p| matches!(p, ir::RecordPart::Spread(_))) =>
+                {
+                    PKind::Invalid("a spread in a `ToolSet` record (the checker refuses it)")
+                }
+                _ => PKind::ToolSet(self.expr(x)),
+            },
         };
         self.push(kind, e)
     }

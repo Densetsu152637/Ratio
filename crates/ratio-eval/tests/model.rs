@@ -1437,7 +1437,8 @@ fn a_misplaced_or_labelled_system_append_is_refused_at_run_time() {
 
 /// A spread in a configuration record is refused by the checker (`C0047`) and, in IR that
 /// skipped it, raises `Invalid` instead of running with the spread's fields dropped: here a
-/// narrower budget, a `system` and a `system_append`. Nothing reaches the host or a model.
+/// narrower budget, a `system`, a `system_append` and a `ToolSet`'s tools. Nothing reaches the
+/// host or a model.
 #[test]
 fn a_spread_in_a_configuration_is_refused_not_dropped() {
     let src = r#"
@@ -1464,14 +1465,30 @@ harness overridden() -> Untrusted<Str> with { context: main } {
 harness in_block() -> Untrusted<Str> with { context: main } {
   with { ..narrow() } { model.generate(prompt { instruct "Hi" }, opts: { model: "m" }) }
 }
+
+fn names() -> [ToolName] { ["read_file"] }
+
+harness tooled() -> Untrusted<Str> with { context: main, tools: { ..{ need: names() } } } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
 "#;
     let (p, codes) = prepared_unchecked(src, "C0047");
-    assert_eq!(codes, ["C0047"; 4], "{codes:?}");
-    for name in ["declared", "entry_append", "overridden", "in_block"] {
+    assert_eq!(codes, ["C0047"; 5], "{codes:?}");
+    for name in [
+        "declared",
+        "entry_append",
+        "overridden",
+        "in_block",
+        "tooled",
+    ] {
         let h = entry_host(&p, name);
         assert_eq!(
             shown(&p, &run(&p, name, &h)),
-            "raise Invalid a spread in a configuration record (the checker refuses it)",
+            if name == "tooled" {
+                "raise Invalid a spread in a `ToolSet` record (the checker refuses it)"
+            } else {
+                "raise Invalid a spread in a configuration record (the checker refuses it)"
+            },
             "{name}"
         );
         assert!(h.main_systems().is_empty(), "{name}");

@@ -384,9 +384,9 @@ field by field, and within `budget`, `limits`, `sees` and `permissions` sub-fiel
 sub-field; `deny` and `ask` rules of both apply); a value that cannot be read exactly (a
 negative cap, a tool pattern with an inner `*`, a folder that is not absolute or holds `..`,
 a width of 0, a list of more than 256 tools, folders or rules) raises `Invalid`. A
-configuration record holds only the fields written in it: one with a `..` spread is refused
-(`C0047` from the checker, and `Invalid` when prepared IR evaluates it), never run with the
-spread's fields dropped. Opening is
+configuration record, and a record literal built as a `ToolSet`, holds only the fields written
+in it: one with a `..` spread is refused (`C0047` from the checker, and `Invalid` when prepared
+IR evaluates it), never run with the spread's fields dropped. Opening is
 charged a step per comparison it makes, before it makes them: reading the lists (an entry,
 16 bytes of text and the cover filter), the tools' and paths' meets in both directions, the
 cover filters over their results, and `check_within`; a test keeps the time of a 256-folder
