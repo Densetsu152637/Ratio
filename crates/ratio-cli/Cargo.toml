@@ -13,7 +13,7 @@ name = "ratio"
 path = "src/main.rs"
 
 [dependencies]
-ratio-lang = { path = "../ratio", version = "0.2.0" }
+ratio-lang = { path = "../ratio", version = "0.3.0" }
 
 [lints]
 workspace = true

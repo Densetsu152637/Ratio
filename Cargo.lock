@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ratio-check"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ratio-names",
  "ratio-syntax",
@@ -12,14 +12,14 @@ dependencies = [
 
 [[package]]
 name = "ratio-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ratio-lang",
 ]
 
 [[package]]
 name = "ratio-eval"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ratio-check",
  "ratio-ir",
@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "ratio-ir"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ratio-check",
  "ratio-names",
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "ratio-lang"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ratio-check",
  "ratio-eval",
@@ -49,11 +49,11 @@ dependencies = [
 
 [[package]]
 name = "ratio-names"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ratio-syntax",
 ]
 
 [[package]]
 name = "ratio-syntax"
-version = "0.2.0"
+version = "0.3.0"
