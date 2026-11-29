@@ -1,0 +1,91 @@
+meta { name: "std:tdd_fix", version: "1.0.0", description: "Fix code until the tests pass, without touching the tests" }
+
+const ATTEMPTS = 3
+const EDIT_TOOLS: ToolSet = [read_file, grep, glob, list_dir, edit_file, write_file]
+const TEST_PATH = r"(^|/)(tests?|__tests__|spec)/|_test\.(go|py|rs)$|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$"
+
+@task
+pub harness fix(task: TaskInput) -> Report
+  with { context: main, budget: { tokens: 400k, wall: 30m } }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let command = test_command()
+  let before = eval.run_tests(command)
+  eval.metric("failing_before", math.to_float(before.failed))
+  if before.ok {
+    return { text: "All {before.passed} tests already pass; nothing to fix.", ok: true }
+  }
+  session.checkpoint("before std:tdd_fix")
+
+  context.append_user(conv, prompt {
+    instruct "Make the failing tests pass by changing the code under test. Do not edit, delete or skip tests. Change as little as possible, and stop when you believe the fix is complete."
+    data before.raw.truncate(8000) as "test output"
+  })
+
+  var last = before
+  for attempt in 1..=ATTEMPTS {
+    model.loop(conv, max_steps: 25, tools: EDIT_TOOLS)
+
+    let touched = test_files_touched()
+    if not touched.is_empty() {
+      context.notice(conv, "You changed test files. Revert those changes and fix the code instead.",
+        data: text.join(touched, "\n"))
+      continue
+    }
+
+    let after = eval.run_tests(command)
+    eval.metric("failing_after_attempt", math.to_float(after.failed), tags: { attempt: "{attempt}" })
+    if after.ok {
+      eval.score("tests", 1.0)
+      return { text: "Fixed in {attempt} attempt(s): {after.passed} tests pass (were {before.failed} failing).", ok: true }
+    }
+    last = after
+    context.notice(conv, "The tests still fail. The new output follows; continue from here.",
+      data: after.raw.truncate(8000))
+  }
+  eval.score("tests", math.to_float(last.passed) / math.to_float(math.max(1, last.passed + last.failed)))
+  { text: "Could not make the tests pass in {ATTEMPTS} attempts. Last failures:\n{last.raw.truncate(2000)}", ok: false }
+}
+
+/// The test command, from the files at the project root, checking that a test setup exists
+/// rather than guessing from the language alone.
+fn test_command() -> Str {
+  let names = tools.list_dir(".").entries.map(|e| e.name)
+  if "Cargo.toml" in names {
+    return "cargo test --quiet"
+  }
+  if "go.mod" in names {
+    return "go test ./..."
+  }
+  if "package.json" in names {
+    let pkg = json.parse(tools.read_file("package.json").text)
+    if json.get(pkg, "/scripts/test") != none {
+      return "npm test --silent"
+    }
+  }
+  let pytest_config = "pyproject.toml" in names and tools.read_file("pyproject.toml").text.contains("pytest")
+  if "pytest.ini" in names or "conftest.py" in names or pytest_config {
+    return "python -m pytest -q"
+  }
+  raise fail("no-tests", "no recognised test setup at the project root")
+}
+
+/// Test files changed, added, deleted or renamed in the working tree since the last commit, by git.
+fn test_files_touched() -> [Untrusted<Str>] {
+  let r = tools.run_command("git status --porcelain=v1 --untracked-files=all")
+  r.stdout.lines()
+    |> list.flat_map(|l| porcelain_paths(l.slice(3)))
+    |> list.filter(|p| re.is_match(TEST_PATH, p))
+}
+
+/// The paths of one porcelain entry: both sides of a rename, else the one path; quotes removed.
+fn porcelain_paths(entry: Untrusted<Str>) -> [Untrusted<Str>] {
+  let parts = if let (from, to) = entry.split_once(" -> ") { [from, to] } else { [entry] }
+  parts.map(|p| unquote(p.trim()))
+}
+
+fn unquote(p: Untrusted<Str>) -> Untrusted<Str> {
+  let opened = p.strip_prefix("\"") ?? p
+  opened.strip_suffix("\"") ?? opened
+}
