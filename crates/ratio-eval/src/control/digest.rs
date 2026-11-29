@@ -196,12 +196,23 @@ pub(crate) fn digest(p: &Prepared, ty: u32) -> Option<[u8; 32]> {
 /// somewhere the interpreter cannot authenticate (a replayed session-cache hit, state stored
 /// under another type) are used only when every text position is already untrusted.
 pub(crate) fn holds_trusted_text(p: &Prepared, ty: u32) -> bool {
+    trusted_walk(p, ty, false)
+}
+
+/// As [`holds_trusted_text`], but `Json` and `Image` count as untrusted (chapter 03: they are
+/// untrusted by construction), as for a model's `run_harness` arguments.
+pub(crate) fn holds_trusted_text_in_arguments(p: &Prepared, ty: u32) -> bool {
+    trusted_walk(p, ty, true)
+}
+
+fn trusted_walk(p: &Prepared, ty: u32, json_untrusted: bool) -> bool {
     fn walk(
         p: &Prepared,
         ty: u32,
         env: &Env,
         depth: usize,
         seen: &mut Vec<(u32, Vec<u32>)>,
+        json_untrusted: bool,
     ) -> bool {
         if depth > MAX_FORM_DEPTH {
             return true;
@@ -223,10 +234,18 @@ pub(crate) fn holds_trusted_text(p: &Prepared, ty: u32) -> bool {
             | Type::Never
             | Type::UntrustedStr
             | Type::Untrusted(_) => false,
-            Type::Secret(a) | Type::Option(a) | Type::List(a) => walk(p, *a, env, d, seen),
-            Type::Map(k, v) => walk(p, *k, env, d, seen) || walk(p, *v, env, d, seen),
-            Type::Tuple(ts) => ts.iter().any(|x| walk(p, *x, env, d, seen)),
-            Type::Record(fields) => fields.iter().any(|f| walk(p, f.ty, env, d, seen)),
+            Type::Json | Type::Image if json_untrusted => false,
+            Type::Secret(a) | Type::Option(a) | Type::List(a) => {
+                walk(p, *a, env, d, seen, json_untrusted)
+            }
+            Type::Map(k, v) => {
+                walk(p, *k, env, d, seen, json_untrusted)
+                    || walk(p, *v, env, d, seen, json_untrusted)
+            }
+            Type::Tuple(ts) => ts.iter().any(|x| walk(p, *x, env, d, seen, json_untrusted)),
+            Type::Record(fields) => fields
+                .iter()
+                .any(|f| walk(p, f.ty, env, d, seen, json_untrusted)),
             Type::Enum(e, args) => {
                 let Some(args) = args
                     .iter()
@@ -247,12 +266,12 @@ pub(crate) fn holds_trusted_text(p: &Prepared, ty: u32) -> bool {
                 en.variants
                     .iter()
                     .filter_map(|v| v.payload_ty)
-                    .any(|t| walk(p, t, &env, d, seen))
+                    .any(|t| walk(p, t, &env, d, seen, json_untrusted))
             }
             // Text, JSON (whose strings are whatever was written), prompts, tools, handles
             // and functions: trusted or unknown.
             _ => true,
         }
     }
-    walk(p, ty, &Vec::new(), 0, &mut Vec::new())
+    walk(p, ty, &Vec::new(), 0, &mut Vec::new(), json_untrusted)
 }

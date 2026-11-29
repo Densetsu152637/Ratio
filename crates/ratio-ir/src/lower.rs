@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 use ratio_check::{
     ArgSource, CallInfo, Checked, Coercion, EnumId, ItemRef, Key, LocalId, ModuleTable, Origin,
-    PatRes, Res, Ty, TypeId,
+    PatRes, Res, Sugar, Ty, TypeId,
 };
 use ratio_names::{Loaded, ModuleId};
 use ratio_syntax::Span;
@@ -25,7 +25,7 @@ use ratio_syntax::ast::{
 use crate::ir::{
     ArgFrom, Arm, AssignOp, BinOp, Callee, Catch, EnumDef, Expr, ExprKind, FieldType, Func, Item,
     ItemId, ItemKind, ListItem, Lit, Loc, Module, Package, Param, Pattern, PlaceStep, Program,
-    PromptPart, RecordPart, RecordPat, SectionKind, Stmt, Type, UnOp, VariantDef,
+    PromptPart, RecordPart, RecordPat, SectionKind, Signature, Stmt, Type, UnOp, VariantDef,
 };
 
 /// Why a program could not be lowered.
@@ -121,6 +121,8 @@ struct Lowerer<'a> {
     prog: Program,
     depth: usize,
     max_depth: usize,
+    /// The lowered piped value of each enclosing method stage, taken by its receiver.
+    stages: Vec<Option<Expr>>,
 }
 
 /// Lowers every module of a cleanly checked load.
@@ -136,6 +138,8 @@ pub fn lower(loaded: &Loaded, checked: &Checked) -> Result<Program, LowerError> 
     let done = crate::stack::run(|max_depth| {
         let mut program = lower_on(loaded, checked, max_depth)?;
         crate::canon::finish(&mut program, max_depth).ok_or(LowerError::TooDeep)?;
+        crate::closure::finish(&mut program, loaded)
+            .ok_or_else(|| LowerError::Internal("a package's closure".to_owned()))?;
         Ok(program)
     });
     done.unwrap_or(Err(LowerError::TooDeep))
@@ -153,6 +157,7 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
         prog: Program::default(),
         depth: 0,
         max_depth,
+        stages: Vec::new(),
     };
     // The enums the interpreter itself builds values of.
     for (id, r) in checked.enum_items.iter().enumerate() {
@@ -176,8 +181,11 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
             .table(ModuleId(i))
             .is_some_and(|t| !t.items.is_empty())
             || m.ast.items.is_empty();
-        for item in &m.ast.items {
+        for (index, item) in m.ast.items.iter().enumerate() {
             items.push(if has_table { l.item(item)? } else { None });
+            if has_table && let ast::ItemKind::Harness(decl) = &item.kind {
+                l.signature(i, index, item, decl)?;
+            }
         }
         l.prog.modules.push(Module {
             package: package.clone(),
@@ -191,6 +199,8 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
                 name: package,
                 modules: vec![index],
                 hash: [0; 32],
+                closure_hash: [0; 32],
+                authored: matches!(m.package.source, ratio_names::Source::Authored(_)),
             }),
         }
     }
@@ -432,7 +442,7 @@ impl Lowerer<'_> {
         let (name, kind) = match &item.kind {
             ast::ItemKind::Fn(d) => (
                 d.name.name.clone(),
-                ItemKind::Fn(self.func(&d.params, &d.body)?),
+                ItemKind::Fn(self.func(&d.params, &d.body, d.where_.as_ref())?),
             ),
             ast::ItemKind::Harness(d) => {
                 // The declared configuration is evaluated with the parameters bound, in the
@@ -443,7 +453,7 @@ impl Lowerer<'_> {
                     Some(c) => Some(self.record_lit(c, c.span)?),
                     None => None,
                 };
-                let body = self.block(&d.body)?;
+                let body = self.body(&d.body, d.where_.as_ref())?;
                 let frame = self.frames.pop().expect("a frame");
                 let func = Func {
                     params,
@@ -505,6 +515,51 @@ impl Lowerer<'_> {
         }))
     }
 
+    /// Records the signature of harness `index` of module `module`.
+    fn signature(
+        &mut self,
+        module: usize,
+        index: usize,
+        item: &ast::Item,
+        decl: &ast::HarnessDecl,
+    ) -> Res_<()> {
+        let Some(Some(ty)) = self
+            .checked
+            .table(ModuleId(module))
+            .map(|t| t.items.get(index).copied().flatten())
+        else {
+            return internal("a harness without a type");
+        };
+        let Ty::Harness(ps, ret) = self.checked.types.get(ty).clone() else {
+            return internal("a harness whose type is not a harness type");
+        };
+        let mut params = Vec::with_capacity(ps.len());
+        for (p, t) in decl.params.iter().zip(ps.iter()) {
+            params.push((
+                p.name.name.clone(),
+                self.type_index(*t)?,
+                p.default.is_some(),
+            ));
+        }
+        let returns = self.type_index(ret)?;
+        self.prog.signatures.push(Signature {
+            item: ItemId {
+                module: u32::try_from(module).unwrap_or(u32::MAX),
+                item: u32::try_from(index).unwrap_or(u32::MAX),
+            },
+            public: item.public,
+            entry: item
+                .attrs
+                .iter()
+                .map(|a| a.name.name.as_str())
+                .find(|a| matches!(*a, "turn" | "task"))
+                .map(str::to_owned),
+            params,
+            returns,
+        });
+        Ok(())
+    }
+
     fn params(&mut self, params: &[ast::Param]) -> Res_<Vec<Param>> {
         let mut out = Vec::with_capacity(params.len());
         for p in params {
@@ -523,10 +578,15 @@ impl Lowerer<'_> {
         Ok(out)
     }
 
-    fn func(&mut self, params: &[ast::Param], body: &ast::Block) -> Res_<Func> {
+    fn func(
+        &mut self,
+        params: &[ast::Param],
+        body: &ast::Block,
+        where_: Option<&ast::Block>,
+    ) -> Res_<Func> {
         self.push_frame();
         let params = self.params(params)?;
-        let body = self.block(body)?;
+        let body = self.body(body, where_)?;
         let frame = self.frames.pop().expect("a frame");
         Ok(Func {
             params,
@@ -537,6 +597,19 @@ impl Lowerer<'_> {
     }
 
     // ---- blocks and statements ----
+
+    /// An item's body: its `where` bindings first, in written order, then the body's
+    /// statements, in one block (design FS-6).
+    fn body(&mut self, b: &ast::Block, where_: Option<&ast::Block>) -> Res_<Expr> {
+        let Some(w) = where_ else {
+            return self.block(b);
+        };
+        let mut stmts = Vec::with_capacity(w.stmts.len() + b.stmts.len());
+        for s in w.stmts.iter().chain(&b.stmts) {
+            stmts.push(self.stmt(s)?);
+        }
+        Ok(self.expr_of(ExprKind::Block(stmts), b.span))
+    }
 
     fn block(&mut self, b: &ast::Block) -> Res_<Expr> {
         let mut stmts = Vec::with_capacity(b.stmts.len());
@@ -598,7 +671,367 @@ impl Lowerer<'_> {
             }
             ast::StmtKind::Defer(b) => Stmt::Defer(self.block(b)?),
             ast::StmtKind::Expr(e) => Stmt::Expr(self.expr(e)?),
+            ast::StmtKind::Bind { .. } => return internal("a bind outside a chain block"),
         })
+    }
+
+    // ---- the functional syntax (slice F) ----
+
+    /// A call of a built-in the checker recorded at `key` for the functional syntax, with the
+    /// written arguments in order: the call a program writing it out would lower to.
+    fn sugar_builtin(&mut self, key: Span, loc: Span, written: Vec<Expr>) -> Res_<Expr> {
+        let Some(info) = self.table().calls.get(&Key::from(key)).cloned() else {
+            return internal(format!(
+                "a desugared call at {}:{} the checker did not record",
+                key.line, key.col
+            ));
+        };
+        let Some(r) = info.callee else {
+            return internal("a desugared call of no built-in");
+        };
+        let order = info
+            .args
+            .iter()
+            .map(|s| match s {
+                ArgSource::Receiver => ArgFrom::Written(0),
+                ArgSource::Arg(k) => ArgFrom::Written(u32::try_from(*k).unwrap_or(u32::MAX)),
+                ArgSource::Default => ArgFrom::Default,
+            })
+            .collect();
+        let type_args = self.type_list(&info.type_args)?;
+        let ExprKind::Builtin(name) = self.item_ref(r)? else {
+            return internal("a desugared call of no built-in");
+        };
+        Ok(self.expr_of(
+            ExprKind::Call {
+                callee: Callee::Builtin(name),
+                args: written,
+                order,
+                type_args,
+            },
+            loc,
+        ))
+    }
+
+    /// A one-parameter closure binding `pattern`, whose body `body` lowers in its frame.
+    fn lambda(
+        &mut self,
+        pattern: &ast::Pattern,
+        loc: Span,
+        body: impl FnOnce(&mut Self) -> Res_<Expr>,
+    ) -> Res_<Expr> {
+        self.push_frame();
+        let pattern = self.pattern(pattern, None)?;
+        let body = body(self)?;
+        let frame = self.frames.pop().expect("a frame");
+        Ok(self.expr_of(
+            ExprKind::Closure(Box::new(Func {
+                params: vec![Param {
+                    pattern,
+                    default: None,
+                }],
+                slots: frame.next,
+                captures: frame.captures,
+                body,
+            })),
+            loc,
+        ))
+    }
+
+    /// The `for` clause heading `clauses`, its `if`s and the rest, as the checker resolved
+    /// them (see `ratio_check`'s comprehension rules): `list.map`, `list.comprehend`,
+    /// `list.flat_map`, or `list.flatten` of `list.comprehend`.
+    fn comp_group(&mut self, element: &ast::Expr, clauses: &[ast::CompClause]) -> Res_<Expr> {
+        // Each `for` clause nests a closure: one level, as the checker counts it.
+        self.enter()?;
+        let out = self.comp_group_inner(element, clauses);
+        self.leave();
+        out
+    }
+
+    fn comp_group_inner(&mut self, element: &ast::Expr, clauses: &[ast::CompClause]) -> Res_<Expr> {
+        use ast::CompClauseKind as C;
+        let Some((head, rest)) = clauses.split_first() else {
+            return internal("a comprehension without a clause");
+        };
+        let C::For { pattern, iter } = &head.kind else {
+            return internal("a comprehension that starts with no `for`");
+        };
+        let ifs = rest
+            .iter()
+            .take_while(|c| matches!(c.kind, C::If(_)))
+            .count();
+        let later = &rest[ifs..];
+        let source = self.comp_source(pattern, iter)?;
+        let element_fn = |l: &mut Self| {
+            if later.is_empty() {
+                l.expr(element)
+            } else {
+                l.comp_group(element, later)
+            }
+        };
+        if ifs == 0 {
+            let f = self.lambda(pattern, head.span, element_fn)?;
+            return self.sugar_builtin(head.span, head.span, vec![source, f]);
+        }
+        let conds = &rest[..ifs];
+        let keep = self.lambda(pattern, conds[0].span, |l| {
+            let mut acc: Option<(Expr, Span)> = None;
+            for c in conds {
+                let C::If(x) = &c.kind else {
+                    return internal("a condition clause without a condition");
+                };
+                let lowered = l.expr(x)?;
+                acc = Some(match acc {
+                    None => (lowered, x.span),
+                    Some((lhs, at)) => {
+                        let span = join_spans(at, x.span);
+                        (
+                            l.expr_of(ExprKind::And(Box::new(lhs), Box::new(lowered)), span),
+                            span,
+                        )
+                    }
+                });
+            }
+            acc.map(|(e, _)| e)
+                .map_or_else(|| internal("no condition"), Ok)
+        })?;
+        let f = self.lambda(pattern, head.span, element_fn)?;
+        let call = self.sugar_builtin(head.span, head.span, vec![source, keep, f])?;
+        if later.is_empty() {
+            return Ok(call);
+        }
+        self.sugar_builtin(conds[0].span, conds[0].span, vec![call])
+    }
+
+    /// A comprehension's source: the list, `map.entries(m)` or `list.range(a, b)` (the calls
+    /// recorded at the pattern's span).
+    fn comp_source(&mut self, pattern: &ast::Pattern, iter: &ast::Expr) -> Res_<Expr> {
+        if let ast::ExprKind::Binary {
+            op: BinaryOp::Range,
+            lhs,
+            rhs,
+        } = &iter.kind
+        {
+            let written = vec![self.expr(lhs)?, self.expr(rhs)?];
+            return self.sugar_builtin(pattern.span, iter.span, written);
+        }
+        let is_map = self
+            .type_at(iter.span)
+            .is_some_and(|t| matches!(self.checked.types.get(t), Ty::Map(..)));
+        let source = self.expr(iter)?;
+        if is_map {
+            return self.sugar_builtin(pattern.span, iter.span, vec![source]);
+        }
+        Ok(source)
+    }
+
+    /// A chain block (design R-5): the statements before its first bind, then the bind's
+    /// `and_then`. With no statement before the bind it is the call itself.
+    fn chain(&mut self, block: &ast::Block) -> Res_<Expr> {
+        let first = block
+            .stmts
+            .iter()
+            .position(|s| matches!(s.kind, ast::StmtKind::Bind { .. }))
+            .unwrap_or(0);
+        if first == 0 {
+            return self.chain_from(&block.stmts);
+        }
+        let mut stmts = Vec::with_capacity(first + 1);
+        for s in &block.stmts[..first] {
+            stmts.push(self.stmt(s)?);
+        }
+        let call = self.chain_from(&block.stmts[first..])?;
+        stmts.push(Stmt::Expr(call));
+        Ok(self.expr_of(ExprKind::Block(stmts), block.span))
+    }
+
+    /// `either.and_then(source, |p| rest)` (or `maybe.and_then`) for the bind heading `stmts`.
+    fn chain_from(&mut self, stmts: &[ast::Stmt]) -> Res_<Expr> {
+        // Each bind nests a closure: one level, as the checker counts it.
+        self.enter()?;
+        let out = self.chain_from_inner(stmts);
+        self.leave();
+        out
+    }
+
+    fn chain_from_inner(&mut self, stmts: &[ast::Stmt]) -> Res_<Expr> {
+        let Some((bind, rest)) = stmts.split_first() else {
+            return internal("an empty chain");
+        };
+        let ast::StmtKind::Bind { pattern, value } = &bind.kind else {
+            return internal("a chain that starts with no bind");
+        };
+        let result = match self.table().calls.get(&Key::from(bind.span)) {
+            Some(CallInfo {
+                callee: Some(r), ..
+            }) => self.checked.builtin_name(*r).as_deref() == Some("either.and_then"),
+            _ => return internal("a bind the checker did not resolve"),
+        };
+        let source = self.expr(value)?;
+        let f = self.lambda(pattern, bind.span, |l| l.chain_body(rest, result))?;
+        self.sugar_builtin(bind.span, bind.span, vec![source, f])
+    }
+
+    /// The body of a bind's closure: the statements up to the next bind, then that bind's
+    /// call or the chain's value; a block only when there are such statements.
+    fn chain_body(&mut self, rest: &[ast::Stmt], result: bool) -> Res_<Expr> {
+        let next = rest
+            .iter()
+            .position(|s| matches!(s.kind, ast::StmtKind::Bind { .. }));
+        let upto = next.unwrap_or(rest.len().saturating_sub(1));
+        // In written order: the statements, then the bind or the value (which may use them).
+        let mut stmts = Vec::with_capacity(upto + 1);
+        for s in &rest[..upto] {
+            stmts.push(self.stmt(s)?);
+        }
+        let tail = match next {
+            Some(i) => self.chain_from(&rest[i..])?,
+            None => match rest.last().map(|s| &s.kind) {
+                Some(ast::StmtKind::Expr(e)) => self.chain_value(e, result)?,
+                _ => return internal("a chain without a value"),
+            },
+        };
+        if stmts.is_empty() {
+            return Ok(tail);
+        }
+        stmts.push(Stmt::Expr(tail));
+        let span = join_spans(rest[0].span, rest[rest.len() - 1].span);
+        Ok(self.expr_of(ExprKind::Block(stmts), span))
+    }
+
+    /// A chain's value: `Ok { value: e }` for a `Result` chain, `e` for an option chain.
+    fn chain_value(&mut self, e: &ast::Expr, result: bool) -> Res_<Expr> {
+        let value = self.expr(e)?;
+        if !result {
+            return Ok(value);
+        }
+        let Some(en) = self.prelude_enum("Result") else {
+            return internal("no `Result` enum");
+        };
+        let def = self.checked.types.enum_def(en);
+        let Some(index) = def.variant("Ok") else {
+            return internal("`Result` has no `Ok`");
+        };
+        let Some(payload) = def.variants[index].payload else {
+            return internal("`Ok` has no payload");
+        };
+        let enum_ = self.enum_index(en)?;
+        let ty = self.type_index(payload)?;
+        let record = self.expr_of(
+            ExprKind::Record {
+                parts: vec![RecordPart::Field("value".to_owned(), value)],
+                ty,
+            },
+            e.span,
+        );
+        Ok(self.expr_of(
+            ExprKind::Variant {
+                enum_,
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+                payload: Some(Box::new(record)),
+            },
+            e.span,
+        ))
+    }
+
+    /// The prelude's enum `name`.
+    fn prelude_enum(&self, name: &str) -> Option<EnumId> {
+        self.checked
+            .enum_items
+            .iter()
+            .enumerate()
+            .find(|(i, r)| {
+                r.origin == Origin::Std(0)
+                    && self
+                        .checked
+                        .types
+                        .enum_def(EnumId(u32::try_from(*i).unwrap_or(u32::MAX)))
+                        .name
+                        == name
+            })
+            .map(|(i, _)| EnumId(u32::try_from(i).unwrap_or(u32::MAX)))
+    }
+
+    /// `f.then(g)` and `g.compose(f)`: the receiver and the argument into fresh locals, in
+    /// written order, then the closure `|a…| g(f(a…))` capturing them (design FS-4).
+    fn compose(
+        &mut self,
+        e: &ast::Expr,
+        object: &ast::Expr,
+        arg: &ast::Expr,
+        then: bool,
+    ) -> Res_<Expr> {
+        let receiver = self.expr(object)?;
+        let argument = self.expr(arg)?;
+        let (r_slot, a_slot) = (self.fresh_slot(), self.fresh_slot());
+        let first_at = if then { object.span } else { arg.span };
+        let arity = match self.type_at(first_at).map(|t| self.checked.types.get(t)) {
+            Some(Ty::Fn(ps, _)) => ps.len(),
+            _ => return internal("a composition of something that is not a function"),
+        };
+        let n = u32::try_from(arity).unwrap_or(u32::MAX);
+        let (first_outer, second_outer) = if then {
+            (r_slot, a_slot)
+        } else {
+            (a_slot, r_slot)
+        };
+        // Numbered as a closure written `|a| g(f(a))` numbers them: by first reference, the
+        // outer callee first.
+        let (second, first) = (n, n + 1);
+        let args: Vec<Expr> = (0..n)
+            .map(|i| self.expr_of(ExprKind::Local(i), e.span))
+            .collect();
+        let inner = self.expr_of(
+            ExprKind::Call {
+                callee: Callee::Value(Box::new(self.expr_of(ExprKind::Local(first), e.span))),
+                args,
+                order: (0..n).map(ArgFrom::Written).collect(),
+                type_args: Vec::new(),
+            },
+            e.span,
+        );
+        let outer = self.expr_of(
+            ExprKind::Call {
+                callee: Callee::Value(Box::new(self.expr_of(ExprKind::Local(second), e.span))),
+                args: vec![inner],
+                order: vec![ArgFrom::Written(0)],
+                type_args: Vec::new(),
+            },
+            e.span,
+        );
+        let closure = self.expr_of(
+            ExprKind::Closure(Box::new(Func {
+                params: (0..n)
+                    .map(|slot| Param {
+                        pattern: Pattern::Bind { slot, sub: None },
+                        default: None,
+                    })
+                    .collect(),
+                slots: n + 2,
+                captures: vec![(second_outer, second), (first_outer, first)],
+                body: outer,
+            })),
+            e.span,
+        );
+        let stmts = vec![
+            Stmt::Let {
+                pattern: Pattern::Bind {
+                    slot: r_slot,
+                    sub: None,
+                },
+                value: receiver,
+            },
+            Stmt::Let {
+                pattern: Pattern::Bind {
+                    slot: a_slot,
+                    sub: None,
+                },
+                value: argument,
+            },
+            Stmt::Expr(closure),
+        ];
+        Ok(self.expr_of(ExprKind::Block(stmts), e.span))
     }
 
     // ---- expressions ----
@@ -666,6 +1099,13 @@ impl Lowerer<'_> {
                     index: u32::try_from(index).unwrap_or(u32::MAX),
                     payload,
                 }
+            }
+            K::Do(b)
+                if b.stmts
+                    .iter()
+                    .any(|s| matches!(s.kind, ast::StmtKind::Bind { .. })) =>
+            {
+                return self.chain(b);
             }
             K::Block(b) | K::Do(b) => return self.block(b),
             K::Unary { op, operand } => {
@@ -792,12 +1232,41 @@ impl Lowerer<'_> {
                     body,
                 }))
             }
-            K::FnExpr { params, body, .. } => ExprKind::Closure(Box::new(self.func(params, body)?)),
+            K::FnExpr { params, body, .. } => {
+                ExprKind::Closure(Box::new(self.func(params, body, None)?))
+            }
             K::Prompt(body) => return self.prompt_expr(body),
             K::Return(x) => ExprKind::Return(self.opt(x.as_deref())?),
             K::Break(x) => ExprKind::Break(self.opt(x.as_deref())?),
             K::Continue => ExprKind::Continue,
             K::Raise(x) => ExprKind::Raise(self.boxed(x)?),
+            K::Comprehension { element, clauses } => return self.comp_group(element, clauses),
+            K::Placeholder => self.name(e.span, e.span)?,
+            K::Implicit { hole, body } => {
+                self.push_frame();
+                let slot = self.bound_at(*hole)?;
+                let body = self.expr(body)?;
+                let frame = self.frames.pop().expect("a frame");
+                ExprKind::Closure(Box::new(Func {
+                    params: vec![Param {
+                        pattern: Pattern::Bind { slot, sub: None },
+                        default: None,
+                    }],
+                    slots: frame.next,
+                    captures: frame.captures,
+                    body,
+                }))
+            }
+            K::Receiver => {
+                return match self.stages.last_mut().and_then(Option::take) {
+                    Some(x) => Ok(x),
+                    None => internal("a method stage's object outside its pipe"),
+                };
+            }
+            K::Propagate(x) => {
+                let inner = self.expr(x)?;
+                return self.sugar_builtin(e.span, e.span, vec![inner]);
+            }
         };
         Ok(self.expr_of(kind, e.span))
     }
@@ -1070,6 +1539,13 @@ impl Lowerer<'_> {
         rhs: &ast::Expr,
     ) -> Res_<ExprKind> {
         let op = match op {
+            BinaryOp::Pipe if stage_receiver(rhs) => {
+                let left = self.expr(lhs)?;
+                self.stages.push(Some(left));
+                let out = self.expr(rhs);
+                self.stages.pop();
+                return Ok(out?.kind);
+            }
             BinaryOp::Pipe => {
                 let (callee, args): (&ast::Expr, &[Arg]) = match &rhs.kind {
                     ast::ExprKind::Call { callee, args, .. } => (callee, args),
@@ -1114,6 +1590,25 @@ impl Lowerer<'_> {
     }
 
     fn call(&mut self, e: &ast::Expr, callee: &ast::Expr, args: &[Arg]) -> Res_<Expr> {
+        match self.table().sugar.get(&Key::from(e.span)).copied() {
+            Some(Sugar::UnwrapOr) => {
+                let (x, d) = match (&callee.kind, args) {
+                    (_, [x, d]) => (self.expr(&x.value)?, self.expr(&d.value)?),
+                    (ast::ExprKind::Member { object, .. }, [d]) => {
+                        (self.expr(object)?, self.expr(&d.value)?)
+                    }
+                    _ => return internal("an `unwrap_or` of the wrong shape"),
+                };
+                return Ok(self.expr_of(ExprKind::Coalesce(Box::new(x), Box::new(d)), e.span));
+            }
+            Some(sugar @ (Sugar::Then | Sugar::Compose)) => {
+                let (ast::ExprKind::Member { object, .. }, [arg]) = (&callee.kind, args) else {
+                    return internal("a composition of the wrong shape");
+                };
+                return self.compose(e, object, &arg.value, sugar == Sugar::Then);
+            }
+            None => {}
+        }
         // A method call: `x.f(a)` (receiver `x`) unless `x` is a module or the member is a
         // field holding a function.
         if let ast::ExprKind::Member {
@@ -1683,6 +2178,32 @@ impl Lowerer<'_> {
             fields,
             rest: rp.rest,
         })
+    }
+}
+
+/// A span from the start of `a` to the end of `b`.
+fn join_spans(a: Span, b: Span) -> Span {
+    Span {
+        start: a.start,
+        end: b.end,
+        line: a.line,
+        col: a.col,
+        end_line: b.end_line,
+        end_col: b.end_col,
+    }
+}
+
+/// Whether `e` is a method stage of a pipe (`.m(a)`): its innermost object is the piped value.
+fn stage_receiver(mut e: &ast::Expr) -> bool {
+    loop {
+        match &e.kind {
+            ast::ExprKind::Receiver => return true,
+            ast::ExprKind::Member { object, .. }
+            | ast::ExprKind::Index { object, .. }
+            | ast::ExprKind::Propagate(object) => e = object,
+            ast::ExprKind::Call { callee, .. } => e = callee,
+            _ => return false,
+        }
     }
 }
 

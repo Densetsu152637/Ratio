@@ -22,8 +22,48 @@ use crate::body::{Body, is_closure};
 use crate::builtins::{self, TrustKind};
 use crate::check::{Checker, FnKind, FnSig, ItemSig, ModRef, item_name};
 use crate::diag::Code;
-use crate::tables::{ArgSource, CallInfo, ItemRef, Key, Origin, Res};
+use crate::tables::{ArgSource, CallInfo, ItemRef, Key, LocalId, Origin, Res, Sugar};
 use crate::types::{Bound, EnumId, Erase, ParamId, Ty, TypeId};
+
+/// An argument of a call the functional syntax makes (slice F).
+pub(crate) enum SArg<'x> {
+    /// An expression, checked as a written argument.
+    Expr(&'x Expr),
+    /// A value already checked (a comprehension's source, a chain's bind source).
+    Typed(TypeId, Span),
+    /// A closure the syntax makes.
+    Lambda(Lambda<'x>),
+}
+
+/// A one-parameter closure of the functional syntax: a comprehension's condition or element,
+/// or the rest of a chain block after a bind.
+pub(crate) struct Lambda<'x> {
+    pub(crate) pattern: &'x ast::Pattern,
+    pub(crate) body: LambdaBody<'x>,
+    /// What it is, for the messages about jumps and `var`s ("a comprehension").
+    pub(crate) what: String,
+    /// It binds what the previous closure of the call bound (a comprehension's element
+    /// closure, after its condition's): the same pattern, once.
+    pub(crate) reuse: bool,
+}
+
+pub(crate) enum LambdaBody<'x> {
+    Expr(&'x Expr),
+    /// Conditions joined by `and`.
+    Conds(Vec<&'x Expr>),
+    /// The rest of a comprehension, from its next `for` clause.
+    Comp {
+        element: &'x Expr,
+        clauses: &'x [ast::CompClause],
+    },
+    /// The rest of a chain block after a bind (`end`: the bind, where a missing value is
+    /// reported).
+    Chain {
+        stmts: &'x [ast::Stmt],
+        kind: crate::body::ChainKind,
+        end: Span,
+    },
+}
 
 /// What a call's callee is.
 enum Callable {
@@ -98,6 +138,26 @@ impl Checker<'_> {
         TypeId::ERROR
     }
 
+    /// Reports (`C0052`) `list.comprehend` named in source: what comprehensions lower to.
+    fn internal_builtin(&mut self, b: &Body, r: ItemRef, span: Span) -> bool {
+        let Origin::Std(s) = r.origin else {
+            return false;
+        };
+        let internal = self.std[s].name == "list"
+            && item_name(&self.item(r).kind).is_some_and(|i| i.name == "comprehend");
+        if internal {
+            self.report(
+                b.origin(),
+                Code::InternalBuiltin,
+                span,
+                "`list.comprehend` is internal (what a comprehension with `if` clauses lowers \
+                 to): write `[e for x in xs if c]`"
+                    .to_owned(),
+            );
+        }
+        internal
+    }
+
     fn no_signature(&mut self, origin: Origin, span: Span, name: &str) -> TypeId {
         self.report(
             origin,
@@ -146,6 +206,9 @@ impl Checker<'_> {
                 let Some(sig) = self.fn_sig(r) else {
                     return TypeId::ERROR;
                 };
+                if self.internal_builtin(b, r, span) {
+                    return TypeId::ERROR;
+                }
                 if let Some(why) = sig.traits.value_refusal(!sig.type_params.is_empty()) {
                     // Every rule a built-in's attributes impose must hold for a value too;
                     // these are enforced only where it is called, so it may only be called.
@@ -652,11 +715,16 @@ impl Checker<'_> {
             Ty::Error => TypeId::ERROR,
             _ => {
                 let shown = self.types.display(t);
+                let hint = if self.chain_kind_of(t) == Some(crate::body::ChainKind::Result) {
+                    "; for the `Ok` value of a `Result`, write `(r?).f` (`?.` is optional chaining)"
+                } else {
+                    ""
+                };
                 self.report(
                     b.origin(),
                     Code::Operator,
                     span,
-                    format!("`?.` needs an option on its left, not `{shown}`"),
+                    format!("`?.` needs an option on its left, not `{shown}`{hint}"),
                 );
                 TypeId::ERROR
             }
@@ -705,7 +773,21 @@ impl Checker<'_> {
                     TypeId::ERROR
                 }
                 None => {
-                    if let ModRef::Std(s) = m {
+                    if let ModRef::Std(s) = m
+                        && self.std[s].name == "maybe"
+                        && name.name == "unwrap_or"
+                    {
+                        self.report(
+                            origin,
+                            Code::InternalBuiltin,
+                            span,
+                            "`maybe.unwrap_or` is not a built-in but `x ?? d` (lazy in `d`): write \
+                             `x.unwrap_or(d)` or `maybe.unwrap_or(x, d)` with positional \
+                             arguments; it is not a value or a pipe stage"
+                                .to_owned(),
+                        );
+                        TypeId::ERROR
+                    } else if let ModRef::Std(s) = m {
                         let full = format!("{}.{}", self.std[s].name, name.name);
                         self.no_signature(origin, span, &full)
                     } else {
@@ -782,6 +864,23 @@ impl Checker<'_> {
         if let ExprKind::Member {
             object,
             name,
+            optional: false,
+        } = &callee.kind
+            && name.name == "unwrap_or"
+            && type_args.is_empty()
+            && let [x, d] = args
+            && x.name.is_none()
+            && d.name.is_none()
+            && matches!(self.module_path(b, object), Some(ModRef::Std(s)) if self.std[s].name == "maybe")
+        {
+            // `maybe.unwrap_or(x, d)` is `x ?? d` (design R-2).
+            let want = expected.map(|t| self.types.option(t));
+            let t = self.expr(b, &x.value, want);
+            return self.unwrap_or(b, e.span, t, x.value.span, &d.value, expected);
+        }
+        if let ExprKind::Member {
+            object,
+            name,
             optional,
         } = &callee.kind
             && self.module_path(b, object).is_none()
@@ -804,6 +903,39 @@ impl Checker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let left = self.expr(b, lhs, None);
+        // A method stage, `x |> .m(a)`: the method call with `x` as its object (design FS-3).
+        if stage_receiver(rhs) {
+            b.stages.push(left);
+            let t = self.expr(b, rhs, expected);
+            b.stages.pop();
+            return t;
+        }
+        // A stage that is a closure (a `_` stage, design FS-2, or a closure literal) is called
+        // with the piped value, which gives its parameter's type.
+        let mut stage = rhs;
+        while let ExprKind::Paren(inner) = &stage.kind {
+            stage = inner;
+        }
+        let closure = match &stage.kind {
+            ExprKind::Implicit { hole, body } => {
+                let t = self.implicit(b, *hole, body, None, Some(left));
+                self.record_type(b.module, stage.span, t);
+                Some(t)
+            }
+            ExprKind::Closure { params, .. } if params.len() == 1 && params[0].ty.is_none() => {
+                b.closure_hint = Some(left);
+                let t = self.expr(b, stage, None);
+                b.closure_hint = None;
+                Some(t)
+            }
+            _ => None,
+        };
+        if let Some(t) = closure {
+            if !std::ptr::eq(stage, rhs) {
+                self.record_type(b.module, rhs.span, t);
+            }
+            return self.call_value(b, e.span, t, Some((left, lhs.span)), &[], &[]);
+        }
         let (callee, type_args, args): (&Expr, &[ast::Type], &[Arg]) = match &rhs.kind {
             ExprKind::Call {
                 callee,
@@ -860,6 +992,7 @@ impl Checker<'_> {
         if let Some(r) = found
             && let Some(sig) = self.fn_sig(r)
         {
+            self.internal_builtin(b, r, callee.span);
             self.res(b, callee.span, Res::Item(r));
             let ty = self.sig_type(r, &sig, callee.span);
             self.record_type(b.module, callee.span, ty);
@@ -914,6 +1047,27 @@ impl Checker<'_> {
             self.unchecked_args(b, args);
             return TypeId::ERROR;
         }
+        // `x.unwrap_or(d)` on an option is `x ?? d` (design R-2, E-8).
+        if !optional
+            && name.name == "unwrap_or"
+            && matches!(self.types.get(base), Ty::Option(_))
+            && type_args.is_empty()
+            && let [d] = args
+            && d.name.is_none()
+        {
+            return self.unwrap_or(b, e.span, base, object.span, &d.value, expected);
+        }
+        // `f.then(g)` and `g.compose(f)` on a function value (design FS-4).
+        if !optional
+            && matches!(name.name.as_str(), "then" | "compose")
+            && let Ty::Fn(ps, ret) = self.types.get(base).clone()
+            && self.field_type(base, &name.name).is_none()
+            && type_args.is_empty()
+            && let [other] = args
+            && other.name.is_none()
+        {
+            return self.compose(b, e, name, (ps.to_vec(), ret), &other.value);
+        }
         if let Some(field) = self.field_type(base, &name.name) {
             self.res(b, callee.span, Res::Field(name.name.clone()));
             self.record_type(b.module, callee.span, field);
@@ -954,6 +1108,7 @@ impl Checker<'_> {
         let Some(sig) = self.fn_sig(r) else {
             return TypeId::ERROR;
         };
+        self.internal_builtin(b, r, name.span);
         self.res(b, callee.span, Res::Item(r));
         let ty = self.sig_type(r, &sig, callee.span);
         self.record_type(b.module, callee.span, ty);
@@ -968,6 +1123,215 @@ impl Checker<'_> {
             expected,
         );
         wrap(self, ty)
+    }
+
+    /// `x ?? d` for `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` (`t` is `x`'s type), checked
+    /// as the coalescing it lowers to and recorded as [`Sugar::UnwrapOr`] at the call.
+    fn unwrap_or(
+        &mut self,
+        b: &mut Body,
+        span: Span,
+        t: TypeId,
+        at: Span,
+        d: &Expr,
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        let resolved = self.types.resolve(t);
+        let inner = match self.types.get(resolved) {
+            Ty::Option(inner) => *inner,
+            Ty::Error => TypeId::ERROR,
+            _ => {
+                let shown = self.types.display(t);
+                self.report(
+                    b.origin(),
+                    Code::Mismatch,
+                    at,
+                    format!("`maybe.unwrap_or` takes an option, not `{shown}`"),
+                );
+                TypeId::ERROR
+            }
+        };
+        let r = self.expr(b, d, expected.or(Some(inner)));
+        self.table(b.module)
+            .sugar
+            .insert(Key::from(span), Sugar::UnwrapOr);
+        self.join_all(b, &[(inner, at), (r, d.span)], expected, span)
+    }
+
+    /// `f.then(g)` (`|a| g(f(a))`) and `g.compose(f)` (the same), on function values: the
+    /// receiver's type is `(ps, ret)`. `g` takes one argument.
+    fn compose(
+        &mut self,
+        b: &mut Body,
+        e: &Expr,
+        name: &Ident,
+        (ps, ret): (Vec<TypeId>, TypeId),
+        other: &Expr,
+    ) -> TypeId {
+        let then = name.name == "then";
+        // `f.then(g)` gives `g`'s parameter type: `f`'s result (`parse.then(_.score)`).
+        let o = match &other.kind {
+            ExprKind::Implicit { hole, body } if then => {
+                let t = self.implicit(b, *hole, body, None, Some(ret));
+                self.record_type(b.module, other.span, t);
+                t
+            }
+            ExprKind::Closure { .. } if then => {
+                b.closure_hint = Some(ret);
+                let t = self.expr(b, other, None);
+                b.closure_hint = None;
+                t
+            }
+            _ => self.expr(b, other, None),
+        };
+        let o = self.types.resolve(o);
+        let Ty::Fn(ops, oret) = self.types.get(o).clone() else {
+            if o != TypeId::ERROR {
+                let shown = self.types.display(o);
+                self.report(
+                    b.origin(),
+                    Code::NotCallable,
+                    other.span,
+                    format!("`{}` composes with a function, not `{shown}`", name.name),
+                );
+            }
+            return TypeId::ERROR;
+        };
+        // `then`: the receiver runs first; `compose`: the argument does.
+        let (first, second) = if then {
+            ((ps, ret), (ops.to_vec(), oret))
+        } else {
+            ((ops.to_vec(), oret), (ps, ret))
+        };
+        let [middle] = second.0.as_slice() else {
+            self.report(
+                b.origin(),
+                Code::Arguments,
+                if then { other.span } else { e.span },
+                format!(
+                    "`{}` composes with a function of one parameter, which receives the other's \
+                     result",
+                    name.name
+                ),
+            );
+            return TypeId::ERROR;
+        };
+        self.mismatch(b, other.span, first.1, *middle);
+        self.table(b.module).sugar.insert(
+            Key::from(e.span),
+            if then { Sugar::Then } else { Sugar::Compose },
+        );
+        self.table(b.module).calls.insert(
+            Key::from(e.span),
+            CallInfo {
+                callee: None,
+                type_args: Vec::new(),
+                args: vec![ArgSource::Receiver, ArgSource::Arg(0)],
+            },
+        );
+        self.types.function(first.0, second.1)
+    }
+
+    /// A call of the built-in `module.name` that the functional syntax makes, checked as the
+    /// written call would be (as [`Checker::call_sig`] does for a built-in without special
+    /// attributes): the type parameters as inference variables, the arguments that are not
+    /// closures, then what the call is expected to give, then the closures; then every
+    /// argument again against its final parameter type. Recorded at `key` as a call with the
+    /// arguments in order (parameters past them take their defaults).
+    pub(crate) fn sugar_call(
+        &mut self,
+        b: &mut Body,
+        key: Span,
+        (module, name): (&'static str, &'static str),
+        args: &[SArg<'_>],
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        let r = match self.std_module(module) {
+            ModRef::Std(s) => self.std[s].scope.get(name).map(|&index| ItemRef {
+                origin: Origin::Std(s),
+                index,
+            }),
+            _ => None,
+        };
+        let Some((r, sig)) = r.and_then(|r| Some((r, self.fn_sig(r)?))) else {
+            return self.no_signature(b.origin(), key, &format!("{module}.{name}"));
+        };
+        let pairs: Vec<(ParamId, TypeId)> = sig
+            .type_params
+            .iter()
+            .map(|p| (*p, self.types.new_var(*p)))
+            .collect();
+        let params: Vec<TypeId> = sig
+            .params
+            .iter()
+            .map(|p| self.types.substitute(p.ty, &pairs))
+            .collect();
+        let ret = self.types.substitute(sig.ret, &pairs);
+        let mut placed: Vec<(TypeId, Span, usize)> = Vec::new();
+        let mut saw_error = false;
+        for (i, arg) in args.iter().enumerate() {
+            let Some(&want) = params.get(i) else {
+                continue;
+            };
+            let (got, at) = match arg {
+                SArg::Expr(x) => (self.expr(b, x, Some(want)), x.span),
+                SArg::Typed(t, at) => (*t, *at),
+                SArg::Lambda(_) => continue,
+            };
+            saw_error |= self.types.resolve(got) == TypeId::ERROR;
+            if self.mismatch(b, at, got, want) {
+                placed.push((got, at, i));
+            }
+        }
+        if let Some(want) = expected
+            && self.types.has_vars(ret)
+        {
+            self.types.subtype_quiet(&mut self.memo, ret, want);
+        }
+        let mut prev: Vec<(String, LocalId)> = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let (SArg::Lambda(lam), Some(&want)) = (arg, params.get(i)) else {
+                continue;
+            };
+            let (got, bound) = self.lambda(b, lam, Some(want), &prev);
+            prev = bound;
+            saw_error |= self.types.resolve(got) == TypeId::ERROR;
+            if self.mismatch(b, lam.pattern.span, got, want) {
+                placed.push((got, lam.pattern.span, i));
+            }
+        }
+        let shown = format!("{module}.{name}");
+        self.close_vars(b, &pairs, &shown, key, saw_error);
+        let mut secret_arg = false;
+        for (got, at, i) in placed {
+            let want = self.types.resolve(params[i]);
+            let got = self.types.resolve(got);
+            secret_arg |= self.types.secret_inside(got);
+            self.mismatch(b, at, got, want);
+        }
+        let mut result = self.types.resolve(ret);
+        if secret_arg && carries_data(result) && !self.types.secret_inside(result) {
+            result = self.types.secret(result);
+        }
+        let targs: Vec<TypeId> = pairs.iter().map(|(_, t)| self.types.resolve(*t)).collect();
+        let sources = (0..params.len())
+            .map(|i| {
+                if i < args.len() {
+                    ArgSource::Arg(i)
+                } else {
+                    ArgSource::Default
+                }
+            })
+            .collect();
+        self.table(b.module).calls.insert(
+            Key::from(key),
+            CallInfo {
+                callee: Some(r),
+                type_args: targs,
+                args: sources,
+            },
+        );
+        result
     }
 
     /// Whether a value of type `t` can be the first argument of `sig`.
@@ -1486,8 +1850,60 @@ impl Checker<'_> {
                 result = self.types.list(secret);
             }
         }
+        if std_name
+            .as_ref()
+            .is_some_and(|(m, n)| *m == "context" && n == "main")
+        {
+            self.records.main_calls.push((b.module, span));
+        }
+        if traits.setting_key
+            && let Some(key) = first_literal(args, &slots)
+            && !crate::builtins::is_setting_key(&key)
+        {
+            self.report(
+                origin,
+                Code::Arguments,
+                span,
+                format!(
+                    "`{name}`'s key must be an identifier of ASCII letters, digits and `_`, 1 to {} characters",
+                    crate::builtins::SETTING_KEY_MAX
+                ),
+            );
+        }
         if traits.loads {
             let loaded = first_literal(args, &slots);
+            // An authored harness's result reaches every caller as deep-`Untrusted<R>`
+            // (chapter 07): where the load may be authored (an `authored:` name, a computed
+            // name) or the caller is authored (whatever it loads), `H`'s result must already
+            // be untrusted, so no route returns trusted text into or out of authored code.
+            let may_be_authored = self.is_authored(b.module)
+                || loaded
+                    .as_deref()
+                    .is_none_or(crate::authored::may_name_authored);
+            if may_be_authored
+                && let Some(&h) = targs.first()
+                && let Ty::Harness(_, ret) = self.types.get(h).clone()
+                && self.types.holds_trusted_text(ret)
+            {
+                let shown = self.types.display(ret);
+                // `Untrusted<…>` of a function, harness, handle or task is the type itself,
+                // still refused: such results cannot cross the authored boundary at all.
+                let mapped = self.types.untrusted(ret);
+                let message = if self.types.holds_trusted_text(mapped) {
+                    format!(
+                        "`{name}` may load an authored harness here, and its result `{shown}` \
+                         holds a function, harness, handle, task or other value that cannot \
+                         cross the authored boundary: return data (untrusted) instead"
+                    )
+                } else {
+                    format!(
+                        "`{name}` may load an authored harness here, whose result reaches the \
+                         caller untrusted: write the harness type's result as \
+                         `Untrusted<{shown}>`"
+                    )
+                };
+                self.report(origin, Code::AuthoredResult, span, message);
+            }
             self.records.loads.push((b.module, span, loaded));
             let not_harness = targs
                 .first()
@@ -1705,6 +2121,21 @@ impl Checker<'_> {
                     format!("`{shown}` has no variant `{}` here", name.name),
                 );
             }
+        }
+    }
+}
+
+/// Whether `e` is a method stage of a pipe (`.m(a)`, `.f.g()`): its innermost object is the
+/// piped value.
+pub(crate) fn stage_receiver(mut e: &Expr) -> bool {
+    loop {
+        match &e.kind {
+            ExprKind::Receiver => return true,
+            ExprKind::Member { object, .. }
+            | ExprKind::Index { object, .. }
+            | ExprKind::Propagate(object) => e = object,
+            ExprKind::Call { callee, .. } => e = callee,
+            _ => return false,
         }
     }
 }

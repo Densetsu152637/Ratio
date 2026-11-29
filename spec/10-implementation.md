@@ -18,8 +18,10 @@ and Imperium uses the engine it provides to run harnesses.
 
 The built-in packages' sources (`std:default`, `std:consul_escalation` and the rest) live in
 `std/` at the root of this repository, one folder per package, and the facade embeds them in the
-library at build time, so a host gets exactly the `std` of the release it depends on. The folder
-arrives with stage 23.
+library at build time, so a host gets exactly the `std` of the release it depends on. Each package folder
+holds its entry `main.ratio` and any other `.ratio` files it imports by path; the entry's `meta`
+has `name: "std:<folder name>"`, a `version` (`MAJOR.MINOR.PATCH`) and a `description`; `ratio
+check --std std/<name>` checks a folder as that package. The layout is in `std/README.md`.
 
 The facade's package is `ratio-lang` because a bare `ratio` may be taken on crates.io; its library
 is `ratio`, so code reads `ratio::lex`, `ratio::Host`. The crates depend on no Imperium crate
@@ -388,7 +390,7 @@ review.
 | Session budgets (tokens, cost, wall clock), approvals, unattended refusals, the permission broker | Admission by reservation with the effective `max_tokens` and the reply floor; debits frame ledgers through the host | Owns: `BudgetGate` (including the refusal of a hosted model without an explicitly configured price under any cost cap, from stage 13; the card it gives a `local` model has price 0, which counts as priced), the broker, the unattended rules |
 | Cancellation (classes, the drain fence, withdrawal, deadlines) | Owns the scheduler's side: cancellation points, re-parenting and the fence, withdrawal and outcomes on the tape, deadlines in `EffectCtx`, the contract tests (each `drain` tool declares a bound of at most 3600 s and is failed there) | Owns the class table, the read-only command classifier (a conservative allowlist, stage 17; until then no command is read-only), read-only MCP tools from user configuration only, the drain clamps (MCP `timeout_s`, browser tools), atomic withdrawal in the broker, abortable dispatch |
 | Source loading: imports without escape or links, source size limits | Owns: the loader, given source roots | Decides which roots exist and their trust |
-| Authored harnesses | Owns the authored rules in the checker (no trust sites, untrusted parameters, forced taint) and closure hashes | Owns storage, `write_harness` and `run_harness`, the contained tier, and approvals keyed by closure hash |
+| Authored harnesses | Owns the authored rules in the checker (no trust sites, untrusted parameters, forced taint), the run-time rules of authored frames (error rewrite, cache and state namespace, the main conversation and `secrets` refusals), closure hashes and the decoding of `run_harness` arguments | Owns storage, `write_harness` and `run_harness`, the contained tier, and approvals keyed by closure hash |
 | Plugins, project sources, the safety floor on harness folders | — | Owns |
 | Prompt framing | Owns the rules (chapter 05) and the vectors | Runs the vectors against the engine's helpers |
 | The security review (stage 24) | Reviews this repository | Reviews the engine bindings, gates, clients and redaction |
@@ -462,6 +464,14 @@ An `eval` file runs its `fn main()` with no arguments, the default limits and no
 order), `runtime-error` names the kind it raises, and `steps` is the number of interpreter steps
 it is charged, as chapter 07 ("Resource limits") counts them.
 
+An `examples` file (stage 23) is a folder `conformance/examples/<NN-name>/` with its entry
+`main.ratio`: header lines `// expect: check-ok` (or `check-error`/`check-warning` lines) and
+`// source: <chapter file> <n>`, a blank line, then the program exactly as the `n`th `ratio`
+block of that chapter prints it. An example named `std:<name>` is checked as that built-in
+package, any other as a `user:` package; the facade's `tests/examples.rs` runs them and fails when
+a file differs from its block or a block of chapter 09 (or `std:default` in chapter 08) has no
+file.
+
 The token reader's expectations (stage 1) are:
 
 ```ratio
@@ -530,6 +540,9 @@ The parse diagnostic codes (chapter 02 defines the rules; the limit is chapter 0
 | `P0008` | A block head whose `{` is on the next line (head split across lines) |
 | `P0009` | A positional argument after a named one |
 | `P0010` | Internal error: the parser could not run (no source triggers it; the module is empty) |
+| `P0011` | A second `_` in one implicit closure (`f(_, _)`, `_ + _`; chapter 02, rule 12) |
+| `P0012` | A `_` with nothing around it to make a closure of (`let f = _`, `xs \|> _`) |
+| `P0013` | A `where` block holding something other than `let` statements |
 
 The name diagnostic codes (stage 3; chapter 03 defines the rules, chapter 07 the limits; `N0020`
 and `N0021` are warnings):
@@ -604,8 +617,17 @@ the limits; `C0031`, `C0032` and `C0039` are warnings):
 | `C0039` | Warning: a condition derived from model or tool output is the only guard on an effect that writes, runs a command, delegates, reaches the network or runs a model-chosen tool (lint `model_guard`) |
 | `C0040` | `state.set`, `state.update` or `state.reset` inside a branch of `par`, `race`, `par_map`, `par_map_settled` or `par_fold`, or inside `par_fold`'s `step`, directly or through a function or harness called there |
 | `C0041` | An effect in `model.stream`'s `until` (directly, or through a function or harness called there), or in its `on_text` other than `session.stream` and logging; or a callback whose effects cannot be checked (neither a closure written in place nor a named function, or one that calls a function value) |
+| `C0042` | A `trust`, `as_task` or `declassify` site in an authored package, or in a module it imports (reported at the import that reaches it) |
+| `C0043` | `@turn` on a harness of an authored package, a declared `context` other than `fresh`, `fork` or `none` on one that is not a `@task` entry, or `context.main()` in an authored package outside a `@task` entry's body |
+| `C0044` | A `pub` harness of an authored package that is not an entry, with a parameter type that holds trusted text (`Str`, `UserText`, `Brief`, `TrustedPrompt`, or a type whose contents cannot be seen) anywhere: not runnable by models |
+| `C0045` | `meta.harness::<H>` whose result type holds trusted text where the harness it loads may be authored (an `authored:` name, or a computed one) or the caller is an authored package |
 | `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (an entry's own frame), or beside `system` in it |
 | `C0047` | A `..` spread in a configuration record (a harness's declared `with { … }`, a call override `f(x) with { … }` or a `with { … } { … }` block) or in a record literal built as a `ToolSet` |
+| `C0048` | `e?` where `e` is not a `Result` (on an option: `x ?? d` or `x.ok_or(err)?`; chapter 03, "Errors") |
+| `C0049` | A chain block's bind whose source is not a `Result` or an option, or not of the first bind's kind; a chain block without a final value |
+| `C0050` | A value of a chain block's kind dropped in it, or a `Result` chain's final value that is itself a `Result` |
+| `C0051` | Warning: `x<-y` (a comparison) in a block nested in a `do` block, where it cannot bind |
+| `C0052` | `list.comprehend` named in source (what comprehensions lower to), or `maybe.unwrap_or` used other than called |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,

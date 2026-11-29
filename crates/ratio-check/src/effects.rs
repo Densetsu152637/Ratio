@@ -113,6 +113,29 @@ impl Checker<'_> {
                 }
             }
         }
+        let mut wheres: Vec<(ItemRef, Vec<(ItemRef, Span)>)> = self
+            .where_calls
+            .iter()
+            .map(|(r, calls)| (*r, calls.clone()))
+            .collect();
+        wheres.sort_by_key(|(r, _)| *r);
+        for (r, calls) in wheres {
+            for (callee, span) in calls {
+                if impure.contains(&callee) {
+                    let name = crate::check::item_name(&self.item(callee).kind)
+                        .map_or_else(String::new, |i| i.name.clone());
+                    self.report(
+                        r.origin,
+                        Code::EffectInConstant,
+                        span,
+                        format!(
+                            "`{name}` makes effects, so a `where` binding may not use it (it is evaluated \
+                             before the body)"
+                        ),
+                    );
+                }
+            }
+        }
         self.constant_cycles();
         self.branch_state_writes();
         self.effectful_until(&impure);

@@ -461,6 +461,45 @@ element named `with`. `meta.frame`, `meta.caller`, `meta.depth`, `meta.limits` a
 builds the `Question` error a callee raises to its caller, which propagates and is caught like
 any error (and is refused by `sees` like any other value).
 
+**Authored frames (stage 21).** A frame entering a harness of an authored package
+(`Prepared::is_authored(&origin)`, from `ir::Package::authored`, which lowering takes from the
+package's `Source`, never from its name or text) is held to four rules:
+
+- **Errors carry no authored text as trusted.** An error unwinding out of such a frame is
+  rewritten (`error::from_authored`): a `User` tag becomes the fixed `"authored"`, the original
+  tag moves into `data` as untrusted JSON (`{ "tag": …, "data": <the original data> }`, the tag
+  keeping its labels), and the site becomes blank (no file, line, column or frame path). An
+  error already rewritten passes unchanged, so nested authored frames and re-raises inside the
+  authored code rewrite it once. An error raised while an authored harness's parameter defaults
+  or declared configuration are evaluated, before its frame opens, is rewritten the same way.
+- **Only a declared `@task` entry may hold the main conversation**: any other authored frame
+  with `context: main` (which brings the main system prompt and every main-conversation
+  setting) is refused, `Denied { by: attenuation }`. While such a frame is open,
+  `context.main()` and every built-in whose `conv` is a main-conversation handle (one
+  `context.main()` returned in the turn, whoever passed it in) are refused the same way.
+- **Caches and state are its own.** While any open frame is an authored harness's, `cached`,
+  `memo`, `once` and package `state` key their entries by `<package>@<authored package>`, so
+  authored code calling a trusted package's cached or stateful function never writes where that
+  package's trusted callers read.
+- **No secrets.** It is refused when it asks for `sees: { secrets: true }` (`Denied { by: attenuation }`), and
+otherwise opens without `secrets` even where it would inherit them (an entry, a `fork` frame),
+so a secret-labelled argument or result is refused (`Denied { by: sees }`) at either tier.
+Imperium's own record of such a frame should drop `secrets` too; the child is narrower than its
+parent, so `check_within` passes either way.
+
+**A model's `run_harness` arguments (stage 21).** [`src/args.rs`](src/args.rs):
+`args::offerable(&prepared, entry)` refuses a harness whose parameter types hold trusted text
+(failing closed; `Json` and `Image` count as untrusted), and `args::decode_arguments(&prepared,
+entry, json, labels, heap_limit)` reads the model's JSON object through each parameter's type
+(`json.decode`'s rules and violations), labels every value with the conversation's `labels`,
+charges a heap of `heap_limit` bytes while building, and returns the values in parameter order.
+Trailing parameters left out take their defaults; a defaulted parameter left out before a given
+one is refused (`Gap`), since a host passes values positionally. A repeated top-level key is
+refused (`Repeated`, or `Unknown` when it names no parameter), escaped spellings included.
+`offerable` also refuses private harnesses and entries (`NotReachable`, from
+`ir::Signature::public` and `entry`), and parameter types with no JSON form a model could write
+(`Image`, prompts, handles, tasks, functions, ranges, tool names and sets, secrets).
+
 ## The host, the scheduler and the tape (stage 11a)
 
 **The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 3 since stage 12, which sends model requests rendered and adds streaming) is everything outside
@@ -562,7 +601,21 @@ checks frames against its own records (a forged parent or kind is refused), enfo
 from the per-call flag as an engine's dispatch does, honours tokens by class, bounds calls by
 deadlines and declared bounds, and records what it saw (calls with their start and end times
 and deadlines, outcomes, events, frames). `jitter(seed)` delays answers by pseudo-random numbers
-of polls, for random completion orders.
+of polls, for random completion orders. `setting(package, key, value)` sets what
+`[harness.settings."<package>"]` holds, for `meta.setting` to be answered from (a key not set is `none`).
+
+**`meta.setting(key)`** is an engine operation (`Host::operate`, family `Meta`, built-in
+`"meta.setting"`) with two arguments: `key` and, added by the engine, `package`, the qualified name
+of the package that contains the call (the call site, never the calling frame's). The host answers
+from `[harness.settings."<package>"]` of the **user's and the environment's** configuration only,
+never a project's: text of at most 4 KiB, or `none` for an unset key (a longer answer, or anything
+else, raises `Invalid`). The engine checks the key (`ratio_check::is_setting_key`: ASCII letters,
+digits and `_`, 1 to 64 characters; else `Invalid`, the host not asked), answers `none` itself,
+without asking the host, for an authored package (`Prepared::call_site_package`), and bounds the
+answer before it is recorded or used, so a replay takes it from the tape and a crafted tape entry
+is bounded the same way. Model-written code cannot read a setting itself (an authored package gets
+`none`); a package may pass its own setting on like any trusted value, so settings must not hold
+secrets.
 
 **The contract suite** ([`src/host_tests.rs`](src/host_tests.rs), feature `host-tests`) is what
 every host must do, driven through the raw trait without the guard: `frames` (a child wider than

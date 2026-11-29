@@ -1,0 +1,12 @@
+// expect: check-error C0048 at 7:26
+// expect: check-error C0048 at 8:25
+// expect: check-error C0026 at 11:40
+// expect: check-error C0026 at 12:39
+
+// `?` applies to a `Result` only (design R-4): an option has no error to raise.
+fn opt(x: Int?) -> Int { x? }
+fn num(x: Int) -> Int { x? }
+// `r?.f` is optional chaining and `r ?? d` coalescing, which need an option: on a `Result` the
+// message gives the fix (`(r?).f`, `r.unwrap_or(d)`).
+fn chained(r: Result<[Int]>) -> Int? { r?.len() }
+fn coalesced(r: Result<Int>) -> Int { r ?? 0 }

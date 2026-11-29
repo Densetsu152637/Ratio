@@ -354,8 +354,9 @@ memory.links	(entry: Untrusted<MemoryEntry>) -> [Untrusted<Str>]	pure	-
 memory.used	() -> [Untrusted<Str>]	sees:memory_index	-
 memory.search_sessions	(query: Untrusted<Str>, archived: Bool = false, limit: Int = 10) -> Untrusted<[SessionHit]>	tool:search_sessions	-
 meta.harnesses	(query: Str? = none) -> [HarnessInfo]	meta	-
-meta.harness	<H>(name: Str) -> H	meta	-
-meta.has_harness	(name: Str) -> Bool	meta	-
+meta.harness	<H>(name: Untrusted<Str>) -> H	meta	-
+meta.has_harness	(name: Untrusted<Str>) -> Bool	meta	-
+meta.setting	(key: Str) -> Str?	meta	-
 meta.signature	<H>(h: H) -> Signature	pure	-
 meta.package	() -> PackageInfo	meta	-
 meta.trust_sites	() -> [Site]	meta	-

@@ -22,7 +22,7 @@ fn a_host_runs_a_pure_function_through_the_facade() {
     let checked = ratio::check(&loaded);
     let program = ratio::lower(&loaded, &checked).unwrap();
     assert_eq!(ratio::IR_VERSION, 2);
-    assert_eq!(ratio::STAGE, 12);
+    assert_eq!(ratio::STAGE, 23);
     assert_eq!(ratio::HOST_API_VERSION, 3);
     assert_eq!(ratio::TAPE_VERSION, 3);
     assert_eq!(program.packages[0].hash_hex().len(), 64);

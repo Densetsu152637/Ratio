@@ -1,0 +1,25 @@
+// arg: [1, 2, 3]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps =
+
+// Pair 19 with `?` in the loop that pushes: the `either.or_raise` form exactly; `f` is not
+// called after its first `Err`.
+fn f(x: Int) -> Result<Int> {
+  if x == 3 { raise fail("past", "f ran after the first Err") }
+  if x == 2 { Err { error: fail("second", "failed at {x}") } } else { Ok { value: x } }
+}
+fn loop_push(xs: [Int]) -> Result<[Int]> {
+  result(|| {
+    var out: [Int] = []
+    for x in xs { out = out.push(either.or_raise(f(x))) }
+    out
+  })
+}
+fn vec_push_question(xs: [Int]) -> Result<[Int]> {
+  result(|| {
+    var out: [Int] = []
+    for x in xs { out = out.push(f(x)?) }
+    out
+  })
+}

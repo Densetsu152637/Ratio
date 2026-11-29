@@ -1,0 +1,6 @@
+// expect: parse-error P0011 at 5:25
+
+// Each `_` is the one parameter of its implicit closure: two in one are refused.
+fn two(xs: [Int]) -> [Int] {
+  xs.map(|x| x).map(_ + _)
+}

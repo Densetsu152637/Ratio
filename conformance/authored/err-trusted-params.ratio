@@ -1,0 +1,40 @@
+// expect: check-error C0044 at 20:18
+// expect: check-error C0044 at 22:18
+// expect: check-error C0044 at 24:19
+// expect: check-error C0044 at 26:20
+// expect: check-error C0044 at 28:18
+// expect: check-error C0044 at 30:18
+// expect: check-error C0044 at 32:19
+// expect: check-error C0044 at 34:21
+// expect: check-error C0044 at 36:19
+// expect: check-error C0044 at 38:42
+// expect: check-error C0044 at 40:30
+
+// A pub, non-entry harness of an authored package is offered to models through
+// `run_harness`, so no parameter type may hold trusted text anywhere: through records,
+// lists, options, maps (keys included), tuples, enum payloads and aliases, and whether or not
+// it has a default (chapter 07, "Harnesses reached by models").
+
+type Nested = { inner: { deep: [Str?] } }
+enum Choice { plain, worded { text: Str } }
+pub harness text(x: Str) -> Int { 1 }
+
+pub harness user(x: UserText) -> Int { 1 }
+
+pub harness brief(x: Brief) -> Int { 1 }
+
+pub harness system(x: TrustedPrompt) -> Int { 1 }
+
+pub harness deep(x: Nested) -> Int { 1 }
+
+pub harness keys(x: Map<Str, Int>) -> Int { 1 }
+
+pub harness tuple(x: (Int, Str)) -> Int { 1 }
+
+pub harness payload(x: Choice) -> Int { 1 }
+
+pub harness lists(x: [[Str]]) -> Int { 1 }
+
+pub harness defaulted(x: Untrusted<Str>, wording: Str = "Be brief") -> Int { 1 }
+
+pub harness untrusted_prompt(x: Prompt) -> Int { 1 }

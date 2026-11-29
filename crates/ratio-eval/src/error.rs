@@ -170,6 +170,70 @@ pub(crate) fn site(p: &Prepared, loc: Loc) -> Value {
         .unwrap_or_else(|_| Value::unit())
 }
 
+/// The tag every `User` error has once it leaves an authored frame (stage 21).
+pub const AUTHORED_TAG: &str = "authored";
+
+/// An error leaving a frame of an authored harness (chapter 07; stage 21): the `User` tag,
+/// which the authored code wrote and a caller reads as trusted `Str`, becomes the fixed
+/// [`AUTHORED_TAG`], and the original tag moves into `data` as untrusted JSON
+/// (`{ "tag": <tag>, "data": <the original data> }`, the tag keeping its labels); the site
+/// becomes the engine's blank one (no file, line or column, no frame path). `message` and
+/// `data` are untrusted already and stay. An error already rewritten (the fixed tag and a
+/// blank site) is left as it is, so nested authored frames do not nest its data.
+pub(crate) fn from_authored(p: &Prepared, mut e: RtError) -> RtError {
+    let v = &e.value;
+    let (Some(kind), Some(message), Some(site_v)) =
+        (v.field("kind"), v.field("message"), v.field("site"))
+    else {
+        return e;
+    };
+    let data = v.field("data").unwrap_or_else(null);
+    let heap = Heap::unmetered();
+    let ek = p.rt.error_kind;
+    let user = p.enums.get(ek as usize).and_then(|en| en.variant("User"));
+    let blank_site = site_v
+        .field("file")
+        .and_then(|f| f.as_text().map(str::is_empty))
+        .unwrap_or(false);
+    let mut new_kind = kind.clone();
+    let mut new_data = data.clone();
+    if let crate::value::Repr::VariantP(vp) = &kind.repr
+        && vp.enum_ == ek
+        && Some(vp.index) == user
+        && let Some(tag) = vp.payload.field("tag")
+    {
+        let text = tag.as_text().unwrap_or("");
+        if text == AUTHORED_TAG && blank_site {
+            return e;
+        }
+        let tag_json = Value::new_json(&heap, Json::Str(crate::value::Str::plain(text)))
+            .map_or_else(|_| null(), |j| j.with_labels(tag.labels()));
+        let entries = vec![(Value::text("tag"), tag_json), (Value::text("data"), data)];
+        new_data = Value::new_json(&heap, Json::Object(entries.into_boxed_slice()))
+            .unwrap_or_else(|_| null());
+        new_kind = kind_value(p, Kind::User(AUTHORED_TAG, Labels::NONE));
+    }
+    let site = Value::new_record(
+        &heap,
+        Arc::clone(&p.rt.site),
+        vec![
+            Value::int(0),
+            Value::text(""),
+            Value::new_list(crate::plist::List::empty()),
+            Value::int(0),
+        ],
+    )
+    .unwrap_or_else(|_| Value::unit());
+    if let Ok(value) = Value::new_record(
+        &heap,
+        Arc::clone(&p.rt.error),
+        vec![new_data, new_kind, message, site],
+    ) {
+        e.value = value;
+    }
+    e
+}
+
 /// The `ErrorKind` value of `kind`.
 fn kind_value(p: &Prepared, kind: Kind<'_>) -> Value {
     let heap = Heap::unmetered();

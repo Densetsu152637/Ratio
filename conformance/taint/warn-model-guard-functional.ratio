@@ -1,0 +1,71 @@
+// expect: check-warning C0039 at 20:57
+// expect: check-warning C0039 at 26:13
+// expect: check-warning C0039 at 33:13
+// expect: check-warning C0039 at 40:4
+// expect: check-warning C0039 at 54:23
+// expect: check-warning C0039 at 59:30
+// expect: check-warning C0039 at 64:11
+// expect: check-warning C0039 at 70:44
+
+// Design R-6: the new forms hide a branch inside a call, and the guarded-effect lint sees it.
+type Verdict = { pass: Bool, reasons: [Str] }
+
+fn review(p: Prompt) -> Untrusted<Verdict> {
+  model.generate_as::<Verdict>(p)
+}
+
+// The callback of a branching combinator is guarded by its receiver: a model-only guard when
+// the receiver is derived.
+fn in_and_then(p: Prompt, file: Str) -> Result<()> {
+  result(|| review(p)).and_then(|v| result(|| { let _ = tools.write_file(file, "fixed") }))
+}
+// The statements after a `?` on a derived `Result` are guarded by it.
+fn after_question(p: Prompt, file: Str) -> Result<()> {
+  result(|| {
+    let v = result(|| review(p))?
+    let _ = tools.write_file(file, "fixed")
+  })
+}
+// A chain block follows from its desugaring: what follows a bind is its callback.
+fn in_chain(p: Prompt, file: Str) -> Result<Bool> {
+  do {
+    v <- result(|| review(p))
+    let _ = tools.write_file(file, "fixed")
+    v.pass
+  }
+}
+// In a comprehension an `if` clause guards the element.
+fn in_comprehension(p: Prompt, files: [Str]) -> [Int] {
+  let says = model.generate(p)
+  [tools.write_file(f, "x").bytes for f in files if text.contains(says, f)]
+}
+// A receiver that is not derived is a trusted guard: no warning.
+fn parse(s: Str) -> Result<Int> { if s == "" { Err { error: fail("e", "empty") } } else { Ok { value: 1 } } }
+fn trusted(s: Str, file: Str) -> Result<()> {
+  parse(s).and_then(|n| result(|| { let _ = tools.write_file(file, "{n}") }))
+}
+// `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` are `x ?? d`: `x` guards `d`.
+fn pick(p: Prompt) -> Untrusted<Str>? {
+  let v = review(p)
+  if v.pass { v.reasons[0] } else { none }
+}
+fn via_unwrap_or(p: Prompt, file: Str) -> Int {
+  let o = pick(p)
+  let _ = o.unwrap_or(tools.write_file(file, "x").path)
+  1
+}
+fn via_maybe_unwrap_or(p: Prompt, file: Str) -> Int {
+  let o = pick(p)
+  let _ = maybe.unwrap_or(o, tools.write_file(file, "x").path)
+  1
+}
+// A `?` in a `where` binding guards the body; a `?` guards the expressions after it in a tuple.
+fn in_where(r: Result<Untrusted<Verdict>>, file: Str) -> Int {
+  let _ = tools.write_file(file, "x")
+  1
+} where {
+  let v = r?
+}
+fn in_tuple(p: Prompt, file: Str) -> Result<(Bool, Int)> {
+  result(|| ((result(|| review(p))?).pass, tools.write_file(file, "x").bytes))
+}

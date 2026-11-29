@@ -1,0 +1,9 @@
+// expect: check-error C0052 at 6:32
+// expect: check-error C0052 at 7:36
+// expect: check-error C0052 at 9:38
+
+// `list.comprehend` is what a comprehension lowers to; programs do not name it.
+fn named(xs: [Int]) -> [Int] { list.comprehend(xs, |x| x > 1, |x| x) }
+fn method(xs: [Int]) -> [Int] { xs.comprehend(|x| x > 1, |x| x) }
+// `maybe.unwrap_or` is `x ?? d`, lazy in `d`: it may only be called.
+fn value() -> fn(Int?, Int) -> Int { maybe.unwrap_or }

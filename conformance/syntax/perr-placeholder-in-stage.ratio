@@ -1,0 +1,6 @@
+// expect: parse-error P0012 at 5:29
+
+// In a method stage the call is the stage, so a bare `_` argument has no call to be a closure of.
+fn stage(xs: [Int]) -> [Int] {
+  xs |> .map(|x| x) |> .map(_)
+}

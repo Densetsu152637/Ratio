@@ -14,4 +14,4 @@ fn loop_comprehension(xs: [Int]) -> [Int] {
   }
   out
 }
-fn vec_comprehend(xs: [Int]) -> [Int] { list.comprehend(xs, |x| x > 2, |x| x) }
+fn vec_comprehend(xs: [Int]) -> [Int] { [x for x in xs if x > 2] }

@@ -66,7 +66,7 @@ words! {
         Meta => "meta", State => "state", Par => "par", Race => "race", Timeout => "timeout",
         System => "system", Instruct => "instruct", Task => "task", Data => "data",
         Example => "example", Format => "format", Steps => "steps", Context => "context",
-        Note => "note", Include => "include", Image => "image",
+        Note => "note", Include => "include", Image => "image", Where => "where",
     }
 }
 
@@ -79,7 +79,8 @@ impl Contextual {
             | Contextual::State
             | Contextual::Par
             | Contextual::Race
-            | Contextual::Timeout => None,
+            | Contextual::Timeout
+            | Contextual::Where => None,
             section => Some(section),
         }
     }

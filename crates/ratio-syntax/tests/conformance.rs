@@ -123,11 +123,13 @@ fn parse(path: &Path, text: &str) -> Result<Case, String> {
             tree_lines.push(tree.trim());
         } else if rest.starts_with("fixture: ")
             || rest.starts_with("arg: ")
+            || rest.starts_with("source: ")
             || rest.starts_with("builtin: ")
             || rest.starts_with("case ")
             || rest.starts_with("labels ")
         {
-            // `fixture:` is stage 11's; `arg:` is stage 7's data corpus; `builtin:`, `case` and
+            // `fixture:` is stage 11's; `source:` names the specification block an `examples` file
+            // equals (stage 23, `ratio`'s `tests/examples.rs`); `arg:` is stage 7's data corpus; `builtin:`, `case` and
             // `labels` are stage 8's (`ratio-eval`'s `tests/data_ii.rs`).
             case.other_stage = true;
         } else if let Some(option) = rest.strip_prefix("option: ") {

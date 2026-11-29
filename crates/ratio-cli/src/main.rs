@@ -23,7 +23,8 @@ const USAGE_TEXT: &str = "\
 ratio: the Ratio language tool
 
 Usage:
-  ratio check [--json] <path>...  Check .ratio packages: parse, names, types and taint
+  ratio check [--json] [--std] <path>...
+                                  Check .ratio packages: parse, names, types and taint
   ratio help [<command>]          Show this help, or a command's
   ratio --version                 Show the ratio-lang version, spec draft and stage
 
@@ -34,18 +35,24 @@ Planned: `ratio lint` (stage L) and `ratio run` (a later stage).
 ";
 
 const CHECK_TEXT: &str = "\
-Usage: ratio check [--json] <path>...
+Usage: ratio check [--json] [--std] <path>...
 
-Checks each path as a `user:` package and prints its diagnostics (syntax P, names N, types and
+Checks each path as a `user:` package (with --std, a built-in `std:` package) and prints its diagnostics (syntax P, names N, types and
 taint C) as `file:line:col: severity CODE: message` with the source line and a caret.
 
 A path is a .ratio file, whose folder is the package's source root, or a folder holding a
 package, whose entry is main.ratio, else the only .ratio file there with a `meta` block.
 Imports by path stay inside the source root; links are refused. Packages named together may
 import one another as `user:<name>` (a folder's name, or a file's name without `.ratio`).
-No `std:` packages ship yet, so a `std:` import is reported as not found.
+A `std:` import finds the packages embedded in the library (the `std/` folder of the repository).
 
 Options:
+  --std    Check each folder as the built-in package `std:<folder name>`, as `std/<name>` is
+           embedded: the entry is main.ratio, the package may import only `std:` packages (the
+           others named with it, and the embedded ones; a folder shadows the embedded package
+           of its name), and its `meta` must be `name: \"std:<folder name>\"`, a `version`
+           (MAJOR.MINOR.PATCH) and a `description`. Layout and manifest problems print as
+           `std-layout` and `std-manifest` errors. Only folders are accepted.
   --json   One JSON object per diagnostic and line: file, line, column, end_line,
            end_column, severity, code, message.
   --       Every later argument is a path.
@@ -135,6 +142,7 @@ fn not_yet(cmd: &str, when: &str) -> u8 {
 
 fn check_command(args: &[String]) -> u8 {
     let mut json = false;
+    let mut std = false;
     let mut paths: Vec<&str> = Vec::new();
     let mut only_paths = false;
     for a in args {
@@ -142,6 +150,7 @@ fn check_command(args: &[String]) -> u8 {
             _ if only_paths => paths.push(a),
             "--" => only_paths = true,
             "--json" => json = true,
+            "--std" => std = true,
             "-h" | "--help" => {
                 say(CHECK_TEXT);
                 return CLEAN;
@@ -174,7 +183,7 @@ fn check_command(args: &[String]) -> u8 {
             }
         }
     }
-    let (findings, internal) = check::check_all(&targets);
+    let (findings, internal) = check::check_all(&targets, std);
     let mut out = std::io::stdout().lock();
     let mut errors = 0usize;
     let mut warnings = 0usize;

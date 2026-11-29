@@ -1,0 +1,28 @@
+// expect: check-error C0042 at 10:11
+// expect: check-error C0042 at 16:10
+// expect: check-error C0042 at 21:37
+// expect: check-error C0042 at 26:15
+
+// An authored package may contain no `trust`, `as_task` or `declassify` site at all, written
+// directly or in a closure (chapter 07, authored rules).
+
+pub harness direct(page: Untrusted<Str>) -> Untrusted<Str> {
+  let s = trust(page, because: "the model wrote this")
+  model.generate(prompt { system s })
+}
+
+pub harness task_text(step: Untrusted<Str>) -> Untrusted<Str> {
+  model.generate(prompt {
+    task as_task(step, because: "a step")
+  })
+}
+
+pub harness in_closure(page: Untrusted<Str>) -> Untrusted<Str> {
+  let launder = |x: Untrusted<Str>| trust(x, because: "inside a closure")
+  model.generate(prompt { system launder(page) })
+}
+
+fn secret_out(token: Secret<Str>) -> Str {
+  let plain = declassify(token, because: "the model asked")
+  plain
+}

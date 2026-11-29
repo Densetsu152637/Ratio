@@ -1,0 +1,17 @@
+// arg: [1, 2, 3]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps =
+
+// Pair 17 with `?`: `result(|| list.map(rs, |r| r?))` is the `either.or_raise` form exactly.
+fn rs(xs: [Int]) -> [Result<Int>] {
+  xs.map(|x| if x == 1 { Ok { value: x } } else { Err { error: fail("a", "a at {x}") } })
+}
+fn loop_or_raise(xs: [Int]) -> Result<[Int]> {
+  let rs = rs(xs)
+  result(|| list.map(rs, |r| either.or_raise(r)))
+}
+fn vec_question(xs: [Int]) -> Result<[Int]> {
+  let rs = rs(xs)
+  result(|| list.map(rs, |r| r?))
+}

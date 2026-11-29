@@ -20,4 +20,4 @@ fn loop_comprehension(xs: [Int]) -> [Int] {
   }
   out
 }
-fn vec_comprehend(xs: [Int]) -> [Int] { list.comprehend(xs, keep, element) }
+fn vec_comprehend(xs: [Int]) -> [Int] { [element(x) for x in xs if keep(x)] }

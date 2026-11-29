@@ -55,6 +55,9 @@ fn fixture(name: &str) -> Setup {
             );
         },
         "everything" => everything,
+        "settings" => |h| {
+            h.setting("user:app", "greeting", Value::text("trusted text"));
+        },
         other => panic!("no fixture `{other}`"),
     }
 }
@@ -204,7 +207,7 @@ fn conformance_replay_files() {
         .filter(|p| p.extension().is_some_and(|x| x == "ratio"))
         .collect();
     files.sort();
-    assert!(files.len() >= 4);
+    assert!(files.len() >= 5);
     for path in files {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let source = std::fs::read_to_string(&path)
@@ -730,4 +733,75 @@ fn tape_size_regression() {
     let (_, text, _, _) = record(&p, setup, 0, opts());
     // Measured at 5,4xx bytes when written; a format change that grows tapes shows here.
     assert!(text.len() < 7_000, "the tape grew to {} bytes", text.len());
+}
+
+const SETTING: &str = r#"
+fn main() -> (Str?, Str?) {
+  (meta.setting("greeting"), meta.setting("unset_key"))
+}
+"#;
+
+#[test]
+fn a_setting_comes_from_the_tape_in_replay() {
+    let p = support::prepared(SETTING);
+    let (f, text, _, live) = record(&p, fixture("settings"), 0, opts());
+    assert_eq!(shown(&p, &f), r#"["trusted text",null]"#);
+    // Recording asked the host once per key, by the call site's package.
+    let asked = live.ops_seen();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    let package = |i: usize| {
+        asked[i]
+            .1
+            .iter()
+            .find(|(n, _)| &**n == "package")
+            .and_then(|(_, v)| v.as_text().map(str::to_owned))
+    };
+    assert_eq!(package(0).as_deref(), Some("user:app"));
+
+    // A replay on a host that would answer differently takes the recorded value, and asks
+    // nothing.
+    let changed: Setup = |h| {
+        h.setting(
+            "user:app",
+            "greeting",
+            Value::text("what the host says now"),
+        );
+        h.setting("user:app", "unset_key", Value::text("now set"));
+    };
+    let (r, _, host) = replay(&p, changed, &text, Some(3)).expect("loads");
+    assert_eq!(shown(&p, &r), r#"["trusted text",null]"#);
+    assert!(host.ops_seen().is_empty(), "a replay never asks the host");
+}
+
+const SETTING_PRESENT: &str = r#"
+fn main() -> Bool {
+  if let greeting = meta.setting("greeting") { true } else { false }
+}
+"#;
+
+#[test]
+fn a_crafted_tape_entry_for_a_setting_is_bounded() {
+    // The program's own result does not depend on the value, so a crafted value that reached it
+    // would replay cleanly: only the engine's bound on the entry can make the replay differ.
+    let p = support::prepared(SETTING_PRESENT);
+    let setup = fixture("settings");
+    let (f, text, _, _) = record(&p, setup, 0, opts());
+    assert_eq!(shown(&p, &f), "true");
+    // The longest allowed value (4 KiB) replays.
+    let at_limit = mutate(&text, "trusted text", &"y".repeat(4096));
+    let (r, _, _) = replay(&p, setup, &at_limit, None).expect("loads");
+    assert_eq!(shown(&p, &r), "true", "4 KiB is allowed");
+    // One byte more is refused (`Invalid` where it is taken, so the turn's result differs).
+    let over = mutate(&text, "trusted text", &"y".repeat(4097));
+    let (r, _, _) = replay(&p, setup, &over, None).expect("loads");
+    assert_eq!(kind(&p, &r), "Replay", "{}", shown(&p, &r));
+    // A tape line over the format's own bound does not load.
+    let huge = mutate(&text, "trusted text", &"y".repeat(1 << 20));
+    assert!(replay(&p, setup, &huge, None).is_err());
+    // Something that is not text is refused too: a number where the text was.
+    let number = mutate(&text, "\"trusted text\"", "7");
+    match replay(&p, setup, &number, None) {
+        Err(_) => {}
+        Ok((r, _, _)) => assert_eq!(kind(&p, &r), "Replay", "{}", shown(&p, &r)),
+    }
 }

@@ -123,7 +123,7 @@ crate rather than a second one because its rules change which programs type (the
   type would bind. Each converts only at a monomorphic type, and may only be called directly:
   a type parameter in `T`, or naming one as a value, is `C0036`.
 - **Built-ins as values.** Every rule a built-in's attributes impose holds for a function value
-  too. Those enforced only where it is called (`@audited`, `@loads`, `@secret_answers`, and
+  too. Those enforced only where it is called (`@audited`, `@loads`, `@secret_answers`, `@setting_key`, and
   `@secrecy_sink` on a generic built-in) make the built-in callable only: naming it as a value
   is `C0036` (so `let load: fn(Str) -> H = meta.harness` cannot load a harness no list names,
   and `session.ask` cannot lose `secret: true`). The others hold for values: effects, tools and
@@ -212,6 +212,39 @@ crate rather than a second one because its rules change which programs type (the
   computed name, a name no reading resolves, or one that two readings in the chosen source
   resolve makes it `complete: false`. `test` blocks against a scripted host need the interpreter.
 
+## Authored packages (stage 21)
+
+[`src/authored.rs`](src/authored.rs) applies chapter 07's authored rules to every module of a
+package the registry holds in an authored area (`Source::Authored`; the loader gives the source,
+so a model's text cannot claim another one):
+
+- `C0042`: no `trust`, `as_task` or `declassify` site in the package or in anything it imports
+  (`std` packages included, reported once per import that reaches them), so nothing in its
+  closure converts untrusted text or removes a label.
+- `C0043`: no `@turn`, and a harness that is not a `@task` entry writes its declared
+  `context` as `fresh`, `fork` or `none` (no `main`, no constant; a spread is `C0047`), and
+  `context.main()` is called only in a `@task` entry's own body; the interpreter refuses both
+  for such frames by every route.
+- `C0044`: every `pub` harness that is not an entry takes untrusted parameters: no parameter type
+  may hold trusted text anywhere (`Types::holds_trusted_text`, which fails closed on type
+  parameters, unbound variables, errors, handles, tasks, functions, transcripts and tool names).
+- `C0045` (in `call.rs`, for callers of every source): `meta.harness::<H>` whose result holds
+  trusted text where the load may be authored (an `authored:` name or a computed one) or the
+  caller is authored.
+
+**Names an author chose are untrusted, for every source.** `HarnessInfo.name` and `version`,
+`Signature`'s names and kinds, `PackageInfo.name`, `version` and `path`, `Site.file` and
+`frame` (so an error's site too), and `FrameInfo.name`, `title` and `path` and `CallerInfo.name`
+are `Untrusted<Str>`, since an authored package's are a model's. `meta.harness` and
+`meta.has_harness` take an `Untrusted<Str>` name (a lookup, not a sink; chapter 06 since
+draft 0.25), so a harness found with `meta.harnesses()` can be
+loaded by its name, and `C0045` types such a load for an untrusted result.
+`agents.spawn`'s and `agents.delegate`'s `package` stay trusted.
+
+For packages of other sources the not-offerable rule stays data: `HarnessInfo::runnable_by_models`
+says why a harness is "not runnable by models" (not `pub`, an entry, a parameter not
+schema-able, a `Secret`, or holding trusted text; a `Prompt` counts as trusted text) (chapter 09's examples 5, 6 and 9 check cleanly).
+
 **Open item: prompts drop the static label.** A statically secret value in a prompt section
 (`prompt p(x: Secret<Str>) { data x }`, then `model.generate(p(t))`) checks clean: prompts keep
 labels at run time instead (a stage 5 design point), and the refusal of a labelled prompt sent
@@ -254,7 +287,8 @@ with empty bodies, `@pure` where chapter 06's Needs column is `pure`. A declarat
 `@pure` counts as effectful (of an unknown kind), so one added carelessly fails closed. Stage 5's
 attributes say the rest: `@audited(trust | as_task | declassify)`, `@effect(write | command |
 network | delegate | any_tool | model)`, `@tool(name)`, `@secrecy_sink`, `@schema(T)`, `@user`
-(the result is the person's answer), `@secret_answers`, `@loads`, `@state` (the `state`
+(the result is the person's answer), `@secret_answers`, `@loads`, `@setting_key` (`meta.setting`:
+a literal key must be an identifier, `C0012` otherwise; callable only), `@state` (the `state`
 built-ins, below) and `@local` (its effects keep its arguments on the machine: not a secrecy
 sink). A name that is a Ratio keyword is written with a trailing `_` (`meta.harness_`,
 `model.loop_`, `session.start`'s `prompt_`), which the checker drops; such a parameter can be
@@ -414,12 +448,18 @@ refuses nesting beyond 12.
 | `C0039` | Warning: a model-derived condition is the only guard on a write, command, delegation, network effect or model-chosen tool (lint `model_guard`) |
 | `C0040` | `state.set`, `state.update` or `state.reset` inside a concurrent branch or `par_fold`'s `step`, directly or through a function or harness called there (stage 11b; chapter 03, "Branch restrictions"; a proposed erratum adds it to chapter 10's table) |
 | `C0041` | An effect in `model.stream`'s `until` (directly, or through a function or harness called there), or in its `on_text` other than `session.stream` and logging; or a callback whose effects cannot be checked (neither a closure written in place nor a named function, or calling a function value) (stage 12; chapter 06, `model`) |
-| `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table; `C0042` to `C0045` are reserved for stage 21) |
+| `C0042` | A `trust`, `as_task` or `declassify` site in an authored package or in a module it imports (stage 21) |
+| `C0043` | `@turn` on a harness of an authored package, a `context` other than `fresh`, `fork` or `none` on one that is not a `@task` entry, or `context.main()` outside a `@task` entry's body (stage 21) |
+| `C0044` | A `pub`, non-entry harness of an authored package with a parameter type that holds trusted text: not runnable by models (stage 21) |
+| `C0045` | `meta.harness::<H>` with a trusted result where the load may be authored or the caller is authored (stage 21) |
+| `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table) |
 | `C0047` | A `..` spread in a configuration record (declared `with`, call override, `with` block) or in a record literal built as a `ToolSet`: its fields would not reach the frame, so it is refused rather than dropped; the interpreter raises `Invalid` for either in IR that skipped the checker (stage 12 erratum; chapter 04, "The configuration record"; a proposed erratum adds it to chapter 10's table) |
 
 ## Tests
 
-- `tests/conformance.rs` runs `conformance/types/` and `conformance/taint/` (one refused
+- `tests/conformance.rs` runs `conformance/types/`, `conformance/taint/` and, loaded as
+  `authored:session/app`, `conformance/authored/` (whose folders may hold `std/<name>/` and
+  `authored/<name>/` packages they import) (one refused
   program per sink, one accepted per allowed flow, trust sites, secrets, schemas, the lint): each `.ratio` file is a package of one
   file, each folder a package whose `main.ratio` imports the others by path. The entry's header
   says `check-ok`, or lists `check-error CODE at LINE:COL [in FILE]` and `check-warning …`
