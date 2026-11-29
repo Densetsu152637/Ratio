@@ -133,9 +133,10 @@ codes! {
     /// A `trust`, `as_task` or `declassify` site in an authored package, or in a module it
     /// imports (reported at the import), chapter 07's authored rules.
     AuthoredTrustSite => "C0042",
-    /// `@turn` on a harness of an authored package, or a declared `context` other than
-    /// `fresh`, `fork` or `none` on one that is not a `@task` entry (chapter 07, authored rules:
-    /// the main conversation is a `@turn`'s or a task's own).
+    /// `@turn` on a harness of an authored package, a declared `context` other than `fresh`,
+    /// `fork` or `none` on one that is not a `@task` entry, or `context.main()` anywhere in an
+    /// authored package but a `@task` entry's own body (chapter 07, authored rules: the main
+    /// conversation is a `@turn`'s or a task's own).
     AuthoredTurn => "C0043",
     /// A `pub` harness of an authored package, not an entry, with a parameter type that holds
     /// trusted text (`Str`, `UserText`, `Brief`, `TrustedPrompt`) anywhere: not runnable by

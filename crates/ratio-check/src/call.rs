@@ -1486,6 +1486,12 @@ impl Checker<'_> {
                 result = self.types.list(secret);
             }
         }
+        if std_name
+            .as_ref()
+            .is_some_and(|(m, n)| *m == "context" && n == "main")
+        {
+            self.records.main_calls.push((b.module, span));
+        }
         if traits.loads {
             let loaded = first_literal(args, &slots);
             // An authored harness's result reaches every caller as deep-`Untrusted<R>`

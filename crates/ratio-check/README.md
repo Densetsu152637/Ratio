@@ -222,8 +222,9 @@ so a model's text cannot claim another one):
   (`std` packages included, reported once per import that reaches them), so nothing in its
   closure converts untrusted text or removes a label.
 - `C0043`: no `@turn`, and a harness that is not a `@task` entry writes its declared
-  `context` as `fresh`, `fork` or `none` (no `main`, no constant, no spread base); the
-  interpreter refuses `context: main` for such frames by every route.
+  `context` as `fresh`, `fork` or `none` (no `main`, no constant, no spread base), and
+  `context.main()` is called only in a `@task` entry's own body; the interpreter refuses both
+  for such frames by every route.
 - `C0044`: every `pub` harness that is not an entry takes untrusted parameters: no parameter type
   may hold trusted text anywhere (`Types::holds_trusted_text`, which fails closed on type
   parameters, unbound variables, errors, handles, tasks, functions, transcripts and tool names).
@@ -447,7 +448,7 @@ refuses nesting beyond 12.
 | `C0040` | `state.set`, `state.update` or `state.reset` inside a concurrent branch or `par_fold`'s `step`, directly or through a function or harness called there (stage 11b; chapter 03, "Branch restrictions"; a proposed erratum adds it to chapter 10's table) |
 | `C0041` | An effect in `model.stream`'s `until` (directly, or through a function or harness called there), or in its `on_text` other than `session.stream` and logging; or a callback whose effects cannot be checked (neither a closure written in place nor a named function, or calling a function value) (stage 12; chapter 06, `model`) |
 | `C0042` | A `trust`, `as_task` or `declassify` site in an authored package or in a module it imports (stage 21) |
-| `C0043` | `@turn` on a harness of an authored package, or a `context` other than `fresh`, `fork` or `none` on one that is not a `@task` entry (stage 21) |
+| `C0043` | `@turn` on a harness of an authored package, a `context` other than `fresh`, `fork` or `none` on one that is not a `@task` entry, or `context.main()` outside a `@task` entry's body (stage 21) |
 | `C0044` | A `pub`, non-entry harness of an authored package with a parameter type that holds trusted text: not runnable by models (stage 21) |
 | `C0045` | `meta.harness::<H>` with a trusted result where the load may be authored or the caller is authored (stage 21) |
 

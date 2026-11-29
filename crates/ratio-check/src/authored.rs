@@ -67,6 +67,7 @@ impl Checker<'_> {
         for &m in &authored {
             self.authored_items(m);
         }
+        self.authored_main_calls();
     }
 
     /// `C0042`: every trust site an authored module holds or imports.
@@ -124,6 +125,36 @@ impl Checker<'_> {
         }
     }
 
+    /// `C0043`: `context.main()` in an authored package, anywhere but the body of a `@task`
+    /// entry (a closure written there included): the main conversation is the task's own.
+    fn authored_main_calls(&mut self) {
+        let loaded = self.loaded;
+        let calls = std::mem::take(&mut self.records.main_calls);
+        for &(m, span) in &calls {
+            if !self.is_authored(m) {
+                continue;
+            }
+            let module = &loaded.modules[m.0];
+            let in_task = module.ast.items.iter().any(|item| {
+                item.span.start <= span.start
+                    && span.end <= item.span.end
+                    && matches!(item.kind, ItemKind::Harness(_))
+                    && item.attrs.iter().any(|a| a.name.name == "task")
+            });
+            if !in_task {
+                self.report(
+                    Origin::Module(m),
+                    Code::AuthoredTurn,
+                    span,
+                    "an authored package reaches the main conversation (`context.main()`) only \
+                     in a `@task` entry's own body (chapter 07)"
+                        .to_owned(),
+                );
+            }
+        }
+        self.records.main_calls = calls;
+    }
+
     /// The modules reachable from `start` through imports, `start` included.
     fn reach(&self, start: ModuleId) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
@@ -164,7 +195,9 @@ impl Checker<'_> {
                     Code::AuthoredTurn,
                     span,
                     format!(
-                        "`{harness}` is an authored harness that is not a `@task` entry, so it                          may not use the main conversation (chapter 07): write `context` as                          `fresh`, `fork` or `none`"
+                        "`{harness}` is an authored harness that is not a `@task` entry, so it may \
+                         not use the main conversation (chapter 07): write `context` as `fresh`, \
+                         `fork` or `none`"
                     ),
                 );
             }
