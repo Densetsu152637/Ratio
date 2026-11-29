@@ -2939,7 +2939,12 @@ fn verify(l: &Loaded) -> Result<(), String> {
     nodes.insert(&l.root, root);
     // Cascade nodes (`cap` events), apart from frames: no frame opens below one, and only
     // model admissions name one.
-    let mut cap_nodes: HashMap<&str, NodeId> = HashMap::new();
+    // Each with the node of the frame it is under: a cascade's refusal is its frame's first.
+    let mut cap_nodes: HashMap<&str, (NodeId, NodeId)> = HashMap::new();
+    let admit = |n: NodeId, outer: Option<NodeId>, call: &ModelCall| match outer {
+        Some(o) => ledgers.admit_model_within(n, o, call),
+        None => ledgers.admit_model(n, call),
+    };
     let mut held: HashMap<&str, crate::frame::Reservation> = HashMap::new();
     let limit = l.root_caps.steps;
     let mut caches = crate::control::graph::Verifier::default();
@@ -3052,7 +3057,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
                 let n = ledgers
                     .open(p, *caps, 1)
                     .ok_or_else(|| format!("{}: a cascade node below a closed frame", at()))?;
-                cap_nodes.insert(node, n);
+                cap_nodes.insert(node, (n, p));
             }
             Event::Admit {
                 key,
@@ -3061,15 +3066,17 @@ fn verify(l: &Loaded) -> Result<(), String> {
                 max,
                 model,
             } => {
-                let n = *nodes
+                let cap = model.and(cap_nodes.get(frame.as_str()).copied());
+                let n = nodes
                     .get(frame.as_str())
-                    .or_else(|| model.and(cap_nodes.get(frame.as_str())))
+                    .copied()
+                    .or(cap.map(|c| c.0))
                     .ok_or_else(|| format!("{}: an admission in an unknown frame", at()))?;
                 let r = match model {
                     None => ledgers
                         .admit_tool(n)
                         .map_err(|_| format!("{}: `{key}` was not coverable", at()))?,
-                    Some(call) => match ledgers.admit_model(n, call) {
+                    Some(call) => match admit(n, cap.map(|c| c.1), call) {
                         crate::frame::Admission::Admitted(r) => r,
                         _ => return Err(format!("{}: `{key}` was not coverable", at())),
                     },
@@ -3093,7 +3100,8 @@ fn verify(l: &Loaded) -> Result<(), String> {
             } => {
                 // A refusal must have been one: the same admission is refused now, by the
                 // same budget, and (a cascade's) by the node the tape says.
-                let cap = model.and(cap_nodes.get(frame.as_str()).copied());
+                let outer = model.and(cap_nodes.get(frame.as_str()).copied());
+                let cap = outer.map(|c| c.0);
                 let n = nodes
                     .get(frame.as_str())
                     .copied()
@@ -3107,7 +3115,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
                         }
                         Err(r) => Some(r),
                     },
-                    Some(call) => match ledgers.admit_model(n, call) {
+                    Some(call) => match admit(n, outer.map(|c| c.1), call) {
                         crate::frame::Admission::Admitted(r) => {
                             let _ = ledgers.cancel(&r);
                             None

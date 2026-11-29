@@ -441,6 +441,14 @@ test "a frame's budget propagates through the cascade" {
   }
 }
 
+test "the node and the frame both exhausted: the frame's refusal" {
+  eval.script_model([fix("a", -2.0), fix("b", -0.1)])
+  with { budget: { model_calls: 1 } } {
+    let _ = model.cascade::<Fix>(task(), tiers: ["local:a", "local:b"], min_confidence: 0.5,
+      budget: { model_calls: 1 })
+  }
+}
+
 test "a tokens cap the node can cover" {
   eval.script_model([
     { text: "\{\"file\":\"a\"\}", usage: { input: 10, output: 5 } },
@@ -466,6 +474,12 @@ test "a tokens cap the node can cover" {
     fails(
         &r,
         "a frame's budget propagates through the cascade",
+        "Budget",
+    );
+    // Not `stopped: budget`: the frame's `Budget` leaves the `with` block.
+    fails(
+        &r,
+        "the node and the frame both exhausted: the frame's refusal",
         "Budget",
     );
     passes(&r, "a tokens cap the node can cover");

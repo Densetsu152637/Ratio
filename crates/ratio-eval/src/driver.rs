@@ -1566,7 +1566,14 @@ impl Scheduler {
                 };
                 let k = key.to_string();
                 let at = named.as_deref().unwrap_or(&key.frame);
-                match frame.ledgers.admit_model(node, &mc) {
+                // A cascade's attempt that both its node and the frame (or an ancestor) would
+                // refuse is the frame's refusal.
+                let admitted = if named.is_some() {
+                    frame.ledgers.admit_model_within(node, frame.node, &mc)
+                } else {
+                    frame.ledgers.admit_model(node, &mc)
+                };
+                match admitted {
                     Admission::Admitted(r) => {
                         if let Some(slot) = model_max_tokens(call) {
                             *slot = r.max_tokens;
