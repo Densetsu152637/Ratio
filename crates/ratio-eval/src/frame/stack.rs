@@ -50,11 +50,38 @@ pub struct FrameCtx {
     /// What opened the frame, from the program's IR, for the host to verify against what it
     /// loaded: the kind alone is Ratio's assertion, the origin is checkable.
     pub origin: FrameOrigin,
-    /// On an entry's own frame with `context: main` whose configuration sets `system`: that
-    /// trusted prompt's rendered text, which replaces the main conversation's whole system
-    /// prompt (the host applies it before the turn's first model call on the main
-    /// conversation; it grants no authority). `None` everywhere else: the engine keeps its own.
-    pub main_system: Option<Arc<str>>,
+    /// On an entry's own frame with `context: main` whose configuration sets `system` or
+    /// `system_append`: that trusted prompt's rendered text and how the host applies it to the
+    /// main conversation's system prompt, before the turn's first model call there (it grants
+    /// no authority). `None` everywhere else: the engine keeps its own prompt unchanged.
+    pub main_system: Option<MainSystem>,
+}
+
+/// How an entry's configuration changes the main conversation's system prompt (chapter 04,
+/// `context: main`): the rendered text of a trusted prompt, never labelled or untrusted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MainSystem {
+    /// From `system`: the host uses this text as the whole system prompt, dropping its own.
+    Replace(Arc<str>),
+    /// From `system_append`: the host keeps its own assembled prompt (what
+    /// `context.system_default` returns) and appends this text after it as a trusted section.
+    Append(Arc<str>),
+}
+
+impl MainSystem {
+    /// The rendered text, whichever way it is applied.
+    #[must_use]
+    pub fn text(&self) -> &Arc<str> {
+        match self {
+            MainSystem::Replace(t) | MainSystem::Append(t) => t,
+        }
+    }
+
+    /// Whether the host appends the text to its own prompt rather than replacing it.
+    #[must_use]
+    pub fn is_append(&self) -> bool {
+        matches!(self, MainSystem::Append(_))
+    }
 }
 
 /// What opened a frame (consistent with [`FrameCtx::kind`]; the interpreter refuses to open a
@@ -211,7 +238,7 @@ impl FrameStack {
     }
 
     /// Sets the top frame's main-conversation system prompt (an entry's, stage 12).
-    pub(crate) fn set_main_system(&mut self, system: Arc<str>) {
+    pub(crate) fn set_main_system(&mut self, system: MainSystem) {
         self.top_mut().ctx.main_system = Some(system);
     }
 
@@ -367,13 +394,18 @@ impl FrameStack {
             }));
         };
         // Every setting left out is inherited from the caller, except a harness's title,
-        // which defaults to its name (chapter 04).
+        // which defaults to its name (chapter 04), and `system_append`, which is only ever the
+        // frame's own.
         let settings = match kind {
             FrameKind::Entry | FrameKind::Harness => settings.over(&Settings {
                 title: None,
+                system_append: None,
                 ..(*parent_settings).clone()
             }),
-            FrameKind::Block => settings.over(&parent_settings),
+            FrameKind::Block => settings.over(&Settings {
+                system_append: None,
+                ..(*parent_settings).clone()
+            }),
         };
         self.frames.push(Frame {
             ctx: FrameCtx {

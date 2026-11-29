@@ -3708,6 +3708,7 @@ impl Machine {
                 &s.thinking,
                 &s.sampling,
                 &s.system,
+                &s.system_append,
                 &s.title,
             ]
             .into_iter()
@@ -3780,24 +3781,19 @@ impl Machine {
         ) {
             Ok(()) => {
                 // An entry with `context: main` whose configuration sets `system` replaces
-                // the main conversation's whole system prompt (the host applies it before the
-                // turn's first model call there); without `system` the engine keeps its own.
-                if kind == FrameKind::Entry {
-                    let top = &self.frames.top().ctx;
-                    let system = (top.scope.context == crate::frame::Context::Main)
-                        .then(|| top.settings.system.clone())
-                        .flatten();
-                    if let Some(v) = system {
-                        match crate::model::main_system(&self.p, &v) {
-                            Ok(text) => self.frames.set_main_system(text),
-                            Err(m) => {
-                                self.frames.close(self.steps);
-                                let e =
-                                    raise(&self.p, Kind::Denied("secrecy"), &m, Labels::NONE, loc);
-                                self.fail(e);
-                                return false;
-                            }
-                        }
+                // the main conversation's whole system prompt, and one that sets
+                // `system_append` adds to the engine's own (the host applies either before
+                // the turn's first model call there); with neither the engine keeps its own.
+                // `system_append` anywhere else, or beside `system`, is refused (the checker
+                // refuses it first, `C0046`; this holds whatever reaches here regardless).
+                match self.main_system(kind) {
+                    Ok(Some(m)) => self.frames.set_main_system(m),
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.frames.close(self.steps);
+                        let e = raise(&self.p, e.0, &e.1, Labels::NONE, loc);
+                        self.fail(e);
+                        return false;
                     }
                 }
                 // The host checks the child against its own record of the parent.
@@ -3841,6 +3837,44 @@ impl Machine {
                 false
             }
         }
+    }
+
+    /// What the just-opened top frame, of `kind`, does to the main conversation's system
+    /// prompt: `system` replaces it and `system_append` adds to it, on an entry's own frame
+    /// with `context: main` only. `Err` is the error kind and message to raise.
+    fn main_system(
+        &self,
+        kind: FrameKind,
+    ) -> Result<Option<crate::frame::MainSystem>, (Kind<'static>, String)> {
+        let top = &self.frames.top().ctx;
+        let entry_main =
+            kind == FrameKind::Entry && top.scope.context == crate::frame::Context::Main;
+        let s = &top.settings;
+        let (v, append) = match (&s.system, &s.system_append) {
+            (_, Some(_)) if !entry_main => {
+                return Err((
+                    Kind::Invalid,
+                    "`system_append` is only for an entry's own frame with `context: main`"
+                        .to_owned(),
+                ));
+            }
+            (Some(_), Some(_)) => {
+                return Err((
+                    Kind::Invalid,
+                    "`system` and `system_append` on one frame".to_owned(),
+                ));
+            }
+            (None, Some(v)) => (v, true),
+            (Some(v), None) if entry_main => (v, false),
+            (_, None) => return Ok(None),
+        };
+        let text =
+            crate::model::main_system(&self.p, v).map_err(|m| (Kind::Denied("secrecy"), m))?;
+        Ok(Some(if append {
+            crate::frame::MainSystem::Append(text)
+        } else {
+            crate::frame::MainSystem::Replace(text)
+        }))
     }
 
     /// Reads a configuration value (`None`: nothing configured), or raises `Invalid`.

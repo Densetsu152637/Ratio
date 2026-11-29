@@ -1,0 +1,15 @@
+// expect: check-error C0035 at 10:40
+// expect: check-error C0035 at 10:56
+// expect: check-error C0035 at 14:40
+// expect: check-error C0037 at 14:56
+
+// `system_append` is a `TrustedPrompt`, as `system` is: untrusted text there is refused
+// (`C0035`), and a statically secret value (`C0037`).
+
+harness untrusted(page: Untrusted<Str>) -> Int
+  with { context: main, system_append: prompt { system page } }
+{ 1 }
+
+harness secret(key: Secret<Str>) -> Int
+  with { context: main, system_append: prompt { system key } }
+{ 1 }

@@ -81,7 +81,10 @@ use crate::value::Value;
 /// [`ModelResponse::tokens`] and [`ModelResponse::finish`], streaming ([`Host::stream`],
 /// [`ModelStream`], [`StreamItem`], [`StreamEnd`]), [`Countable::Rendered`] (in place of
 /// `Countable::Prompt`), and the entry frame's main-conversation system prompt
-/// ([`FrameCtx::main_system`](crate::frame::FrameCtx::main_system)).
+/// ([`FrameCtx::main_system`](crate::frame::FrameCtx::main_system), a
+/// [`MainSystem`](crate::frame::MainSystem): `Replace` makes its text the whole system prompt,
+/// `Append` adds it as a trusted section after the host's own assembled prompt) and the
+/// configuration setting it is read from ([`Settings::system_append`](crate::frame::Settings)).
 pub const HOST_API_VERSION: u32 = 3;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host

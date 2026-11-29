@@ -63,7 +63,7 @@ use crate::value::Value;
 /// version 1 refuses such a tape by its version rather than as malformed.
 ///
 /// Version 3 (stage 12) adds the `frame` event's `system` field (an entry's main-conversation
-/// system prompt, by digest) and the entries of streamed model calls (`{ deltas, finish,
+/// system prompt: whether it replaces the host's or is appended to it, and its digest) and the entries of streamed model calls (`{ deltas, finish,
 /// usage }`, every delta with its boundaries, under the stream's key).
 pub const TAPE_VERSION: u32 = 3;
 
@@ -303,6 +303,57 @@ impl From<Amounts> for AmountsRec {
     }
 }
 
+/// An entry's main-conversation system prompt on a `frame` event, as
+/// `{"kind":"replace"|"append","digest":"<blake3 hex>"}`: how the host applies it
+/// ([`MainSystem`](crate::frame::MainSystem)) and the digest of its text. Replay checks both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemRec {
+    /// `system_append` (the host keeps its own prompt) rather than `system` (it replaces it).
+    pub append: bool,
+    /// The BLAKE3 digest of the rendered text: 64 lower-case hex digits.
+    pub digest: String,
+}
+
+impl SystemRec {
+    fn of(m: &crate::frame::MainSystem) -> SystemRec {
+        SystemRec {
+            append: m.is_append(),
+            digest: blake3(m.text().as_bytes()).hex(),
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        if self.append { "append" } else { "replace" }
+    }
+
+    fn to_j(&self) -> J {
+        J::Obj(vec![
+            ("kind".to_owned(), J::Str(self.kind().to_owned())),
+            ("digest".to_owned(), J::Str(self.digest.clone())),
+        ])
+    }
+
+    /// Exactly a kind and a digest, nothing else.
+    fn from_j(j: &J) -> Option<SystemRec> {
+        let J::Obj(m) = j else {
+            return None;
+        };
+        let append = match j.str("kind")? {
+            "replace" => false,
+            "append" => true,
+            _ => return None,
+        };
+        let d = j.str("digest")?;
+        let hex = d.len() == 64
+            && d.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        (m.len() == 2 && hex).then(|| SystemRec {
+            append,
+            digest: d.to_owned(),
+        })
+    }
+}
+
 /// A scheduling event on the turn sequence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -312,8 +363,8 @@ pub enum Event {
         parent: String,
         caps: Caps,
         width: u32,
-        /// An entry's main-conversation system prompt, by its BLAKE3 digest (stage 12).
-        system: Option<String>,
+        /// An entry's main-conversation system prompt (stage 12).
+        system: Option<SystemRec>,
     },
     /// An admission with its reservation and the inputs of its arithmetic.
     Admit {
@@ -556,7 +607,7 @@ impl Event {
                 put("path", s(path));
                 put("parent", s(parent));
                 if let Some(d) = system {
-                    put("system", s(d));
+                    put("system", d.to_j());
                 }
                 put("caps", caps_j(caps));
                 put("width", n(u64::from(*width)));
@@ -734,15 +785,7 @@ impl Event {
                 width: u32_("width")?,
                 system: match j.get("system") {
                     None => None,
-                    // A digest: 64 lower-case hex digits, nothing else.
-                    Some(J::Str(d))
-                        if d.len() == 64
-                            && d.bytes()
-                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
-                    {
-                        Some(d.clone())
-                    }
-                    Some(_) => return Err(bad()),
+                    Some(d) => Some(SystemRec::from_j(d).ok_or_else(bad)?),
                 },
             },
             "admit" => Event::Admit {
@@ -1211,7 +1254,7 @@ struct Loaded {
     steps: HashMap<String, u64>,
     ended: HashMap<String, (String, Option<String>)>,
     reparented: HashSet<String>,
-    frames: HashMap<String, (Caps, u32, Option<String>)>,
+    frames: HashMap<String, (Caps, u32, Option<SystemRec>)>,
     outputs: HashMap<String, String>,
     reply: Option<String>,
     cache_decisions: HashMap<String, CacheDecision>,
@@ -1768,16 +1811,16 @@ impl Host for TapeHost {
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
         let caps = child.scope.budget;
         let width = child.scope.width;
-        let system = child
-            .main_system
-            .as_ref()
-            .map(|t| blake3(t.as_bytes()).hex());
+        let system = child.main_system.as_ref().map(SystemRec::of);
         match self.loaded() {
             Some(l) => match l.frames.get(&*child.path) {
                 Some((c, w, sys)) if *c == caps && *w == width && *sys == system => {}
-                Some((c, w, _)) if *c == caps && *w == width => self.diverge(format!(
-                    "the frame `{}` set another main-conversation system prompt than on the tape",
-                    child.path
+                Some((c, w, sys)) if *c == caps && *w == width => self.diverge(format!(
+                    "the frame `{}` set another main-conversation system prompt than on the tape \
+                     ({} where the tape has {})",
+                    child.path,
+                    system.as_ref().map_or("none", SystemRec::kind),
+                    sys.as_ref().map_or("none", SystemRec::kind),
                 )),
                 Some(_) => self.diverge(format!(
                     "the frame `{}` opened with other budgets than on the tape",

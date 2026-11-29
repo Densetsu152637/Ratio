@@ -414,6 +414,7 @@ refuses nesting beyond 12.
 | `C0039` | Warning: a model-derived condition is the only guard on a write, command, delegation, network effect or model-chosen tool (lint `model_guard`) |
 | `C0040` | `state.set`, `state.update` or `state.reset` inside a concurrent branch or `par_fold`'s `step`, directly or through a function or harness called there (stage 11b; chapter 03, "Branch restrictions"; a proposed erratum adds it to chapter 10's table) |
 | `C0041` | An effect in `model.stream`'s `until` (directly, or through a function or harness called there), or in its `on_text` other than `session.stream` and logging; or a callback whose effects cannot be checked (neither a closure written in place nor a named function, or calling a function value) (stage 12; chapter 06, `model`) |
+| `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there; a spread is not looked into (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table; `C0042` to `C0045` are reserved for stage 21) |
 
 ## Tests
 

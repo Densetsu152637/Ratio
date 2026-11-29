@@ -130,6 +130,10 @@ codes! {
     /// there), or in its `on_text` other than `session.stream` and logging (chapter 06, `model`;
     /// stage 12).
     EffectfulCallback => "C0041",
+    /// `system_append` outside a harness's declared configuration that sets `context: main`
+    /// (the configuration of an entry's own frame), or beside `system` there (chapter 04,
+    /// `context: main`; a proposed erratum). `C0042` to `C0045` are reserved for stage 21.
+    SystemAppend => "C0046",
 }
 
 impl Code {
