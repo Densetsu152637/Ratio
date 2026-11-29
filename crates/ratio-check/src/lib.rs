@@ -55,7 +55,7 @@ pub use schema::{
 pub use sha256::{hex, sha256};
 pub use tables::{
     ArgSource, CallInfo, Coercion, ItemRef, Key, LocalId, LocalInfo, ModuleTable, Origin, PatRes,
-    Res,
+    Res, Sugar,
 };
 pub use types::{
     Bound, EnumDef, EnumId, Field, FieldMeta, Handle, MAX_TYPE_DEPTH, ParamDef, ParamId, Ty,

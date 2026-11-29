@@ -68,11 +68,11 @@ use std::fmt::Write as _;
 use crate::stack::{self, FALLBACK_DEPTH};
 
 use crate::ast::{
-    Arg, Arm, Attribute, BinaryOp, Block, Catch, ClosureParam, Condition, Doc, Else, EnumDecl,
-    Expr, ExprKind, FieldInit, FieldPattern, FieldType, Ident, Import, ImportPath, Item, ItemKind,
-    ListItem, ListPattern, Lit, Module, Param, Pattern, PatternKind, PromptBody, RecordLit,
-    RecordPattern, Section, SectionKind, SourceName, Stmt, StmtKind, StrPart, StringLit, Type,
-    TypeKind, UnaryOp, Variant,
+    Arg, Arm, Attribute, BinaryOp, Block, Catch, ClosureParam, CompClauseKind, Condition, Doc,
+    Else, EnumDecl, Expr, ExprKind, FieldInit, FieldPattern, FieldType, Ident, Import, ImportPath,
+    Item, ItemKind, ListItem, ListPattern, Lit, Module, Param, Pattern, PatternKind, PromptBody,
+    RecordLit, RecordPattern, Section, SectionKind, SourceName, Stmt, StmtKind, StrPart, StringLit,
+    Type, TypeKind, UnaryOp, Variant,
 };
 
 /// The canonical source text of `module` (the notation is described in the module documentation).
@@ -423,6 +423,7 @@ impl Printer {
                 self.ret_type(decl.ret.as_ref());
                 self.w(" ");
                 self.block(&decl.body);
+                self.where_block(decl.where_.as_ref());
             }
             ItemKind::Harness(decl) => {
                 self.w("harness ");
@@ -435,6 +436,7 @@ impl Printer {
                 }
                 self.w(" ");
                 self.block(&decl.body);
+                self.where_block(decl.where_.as_ref());
             }
             ItemKind::Prompt(decl) => {
                 self.w("prompt ");
@@ -461,6 +463,14 @@ impl Printer {
         }
         self.open_head = false;
         self.nl();
+    }
+
+    /// ` where { let … }` after an item's body.
+    fn where_block(&mut self, block: Option<&Block>) {
+        if let Some(block) = block {
+            self.w(" where ");
+            self.block(block);
+        }
     }
 
     fn import(&mut self, import: &Import) {
@@ -692,6 +702,20 @@ impl Printer {
                 }
             }
             StmtKind::Expr(expr) => self.expr(expr),
+            StmtKind::Bind { pattern, value } => {
+                self.pattern(pattern);
+                self.w(" <- ");
+                self.expr(value);
+            }
+        }
+    }
+
+    /// Writes the object of a postfix operation. After `e?` a space keeps the next `?` or `.`
+    /// from joining it into `??` or `?.` (which are other tokens).
+    fn postfix_object(&mut self, object: &Expr, next_is_dot_or_question: bool) {
+        self.expr(object);
+        if next_is_dot_or_question && matches!(object.kind, ExprKind::Propagate(_)) {
+            self.w(" ");
         }
     }
 
@@ -848,7 +872,7 @@ impl Printer {
                 name,
                 optional,
             } => {
-                self.expr(object);
+                self.postfix_object(object, true);
                 self.w(if *optional { "?." } else { "." });
                 self.ident(name);
             }
@@ -981,6 +1005,32 @@ impl Printer {
             ExprKind::Raise(value) => {
                 self.w("raise ");
                 self.expr(value);
+            }
+            ExprKind::Comprehension { element, clauses } => {
+                self.w("[");
+                self.expr(element);
+                for clause in clauses {
+                    match &clause.kind {
+                        CompClauseKind::For { pattern, iter } => {
+                            self.w(" for ");
+                            self.pattern(pattern);
+                            self.w(" in ");
+                            self.expr(iter);
+                        }
+                        CompClauseKind::If(cond) => {
+                            self.w(" if ");
+                            self.expr(cond);
+                        }
+                    }
+                }
+                self.w("]");
+            }
+            ExprKind::Placeholder => self.w("_"),
+            ExprKind::Implicit { body, .. } => self.expr(body),
+            ExprKind::Receiver => {}
+            ExprKind::Propagate(value) => {
+                self.postfix_object(value, true);
+                self.w("?");
             }
         }
     }

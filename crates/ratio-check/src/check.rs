@@ -197,6 +197,9 @@ pub(crate) struct Checker<'a> {
     /// reference in `configs`.
     pub(crate) logs: HashMap<ItemRef, EffectLog>,
     pub(crate) config_logs: HashMap<ItemRef, EffectLog>,
+    /// The user functions and prompts each item's `where` bindings call (slice F): refused
+    /// when impure, as in a constant.
+    pub(crate) where_calls: HashMap<ItemRef, Vec<(ItemRef, Span)>>,
     /// The prompt declarations' inferred result types.
     pub(crate) prompt_types: HashMap<ItemRef, Lazy>,
     /// The `state` declarations' types, lowered once (by the declaration's body check or the
@@ -250,6 +253,7 @@ impl<'a> Checker<'a> {
             fuel_reported: false,
             logs: HashMap::new(),
             config_logs: HashMap::new(),
+            where_calls: HashMap::new(),
             prompt_types: HashMap::new(),
             state_types: HashMap::new(),
             demand_depth: 0,

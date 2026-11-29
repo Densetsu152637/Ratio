@@ -1,0 +1,18 @@
+// arg: [1, 2, 3]
+// case equiv: error User at 2
+// case equiv: steps =
+
+// Pair 20 with `?` in `par_fold`'s `step`: an `Err` outcome becomes fail-fast, as with
+// `either.or_raise`, which it desugars to.
+fn f(x: Int) -> Int {
+  if x == 2 { raise fail("e", "at {x}") }
+  x
+}
+fn loop_or_raise(xs: [Int]) -> [Int] {
+  let start: [Int] = []
+  par_fold(xs, f, init: start, step: |acc: [Int], i: Int, r: Result<Int>| Fold.Next { acc: acc.push(either.or_raise(r)) }).value
+}
+fn vec_question(xs: [Int]) -> [Int] {
+  let start: [Int] = []
+  par_fold(xs, f, init: start, step: |acc: [Int], i: Int, r: Result<Int>| Fold.Next { acc: acc.push(r?) }).value
+}

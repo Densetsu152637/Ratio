@@ -1,12 +1,29 @@
 # The Ratio specification
 
-Version: draft 0.28 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.29 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.28.** Implicit flows in values (slice Q2), adopted by the user as
+**Changes in draft 0.29.** Functional syntax (slice F; design `loops-and-vector-ops.md`, FS-1 to
+FS-4, FS-6, R-4 to R-6). Every form is sugar desugared to the existing Core IR: a program written
+with it hashes as the same program written out. No built-in added.
+
+- Chapter 02: comprehensions `[e for p in xs if c]`, `_` placeholder closures, method stages
+  `xs |> .m(a)`, `where { let … }` after a `fn` or `harness` body (`where` a contextual keyword),
+  postfix `?`, and binds `p <- e` directly in a `do` block (rules 11 to 15). Parse codes
+  `P0011` (a second `_` in one closure), `P0012` (a bare `_`) and `P0013` (a `where` block that
+  is not `let`s).
+- Chapter 03: the semantics of the forms (*Functional forms*); `?` (`either.or_raise`) and chain
+  blocks (nested `either.and_then` or `maybe.and_then`), with E-7 to E-9; `then` and `compose` on
+  function values; `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` as `x ?? d`; the guarded-effect
+  lint's guards for these forms. Check codes `C0048` to `C0052` (chapter 10).
+- Chapter 06: `list.comprehend` may no longer be named in source (`C0052`); `result(|| r?)`
+  equals `r`; the pending notes of slice D4 go.
+- Equivalence pairs 16g to 16i, 17b, 18, 19d and 20b, with an exact steps relation (`steps =`).
+
+**Changes in draft 0.28** (kept for reference). Implicit flows in values (slice Q2), adopted by the user as
 hardening, not a guarantee. No grammar change and no built-in added.
 
 - Chapter 03, *Implicit flows in values* (after *Propagation*): the value of an `if` carries its

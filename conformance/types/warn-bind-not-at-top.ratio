@@ -1,0 +1,10 @@
+// expect: check-warning C0051 at 7:12
+
+// Binds are read only at the top of a `do` block; in a nested block `x<-y` stays the comparison
+// it was, with a hint.
+fn nested(x: Int, y: Int, c: Bool) -> Int {
+  do {
+    if c { x<-y }
+    1
+  }
+}

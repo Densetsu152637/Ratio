@@ -281,7 +281,7 @@ draft when it merges, one at a time, and the files each slice owns are listed in
   beside P2.
 - Status: design accepted (critic converged after four revisions). P1 done (PR #18, fec3d7d);
   P0 done (PR #20; draft 0.22); D4 done (PR #23; draft 0.24); Q2 done (PR #28; draft 0.28);
-  F and P2/P2b pending.
+  F done (PR #29; draft 0.29); P2/P2b pending.
 
 ## Stage L: `.ratio` text linter
 

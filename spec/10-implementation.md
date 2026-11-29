@@ -540,6 +540,9 @@ The parse diagnostic codes (chapter 02 defines the rules; the limit is chapter 0
 | `P0008` | A block head whose `{` is on the next line (head split across lines) |
 | `P0009` | A positional argument after a named one |
 | `P0010` | Internal error: the parser could not run (no source triggers it; the module is empty) |
+| `P0011` | A second `_` in one implicit closure (`f(_, _)`, `_ + _`; chapter 02, rule 12) |
+| `P0012` | A `_` with nothing around it to make a closure of (`let f = _`, `xs \|> _`) |
+| `P0013` | A `where` block holding something other than `let` statements |
 
 The name diagnostic codes (stage 3; chapter 03 defines the rules, chapter 07 the limits; `N0020`
 and `N0021` are warnings):
@@ -620,6 +623,11 @@ the limits; `C0031`, `C0032` and `C0039` are warnings):
 | `C0045` | `meta.harness::<H>` whose result type holds trusted text where the harness it loads may be authored (an `authored:` name, or a computed one) or the caller is an authored package |
 | `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (an entry's own frame), or beside `system` in it |
 | `C0047` | A `..` spread in a configuration record (a harness's declared `with { … }`, a call override `f(x) with { … }` or a `with { … } { … }` block) or in a record literal built as a `ToolSet` |
+| `C0048` | `e?` where `e` is not a `Result` (on an option: `x ?? d` or `x.ok_or(err)?`; chapter 03, "Errors") |
+| `C0049` | A chain block's bind whose source is not a `Result` or an option, or not of the first bind's kind; a chain block without a final value |
+| `C0050` | A value of a chain block's kind dropped in it, or a `Result` chain's final value that is itself a `Result` |
+| `C0051` | Warning: `x<-y` (a comparison) in a block nested in a `do` block, where it cannot bind |
+| `C0052` | `list.comprehend` named in source (what comprehensions lower to), or `maybe.unwrap_or` used other than called |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,

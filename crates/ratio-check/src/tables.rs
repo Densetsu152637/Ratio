@@ -13,6 +13,7 @@
 //!   arguments and which argument fills each parameter ([`CallInfo`]);
 //! - `coercions`: literals that build a value of another type ([`Coercion`]);
 //! - `patterns`: what each binding or variant pattern means ([`PatRes`]);
+//! - `sugar`: calls of the functional syntax lowered to another form ([`Sugar`]);
 //! - `locals`: every local binding, by [`LocalId`].
 
 use std::collections::HashMap;
@@ -129,6 +130,17 @@ pub enum PatRes {
     Variant(EnumId, usize),
 }
 
+/// A call the functional syntax resolved to a form lowering writes itself (slice F).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sugar {
+    /// `x.unwrap_or(d)` or `maybe.unwrap_or(x, d)` on an option: lowered to `x ?? d`.
+    UnwrapOr,
+    /// `f.then(g)`: `|a| g(f(a))`, `f` and `g` evaluated once, in written order.
+    Then,
+    /// `g.compose(f)`: `|a| g(f(a))`, `g` and `f` evaluated once, in written order.
+    Compose,
+}
+
 /// The tables of one module.
 #[derive(Clone, Debug, Default)]
 pub struct ModuleTable {
@@ -137,6 +149,9 @@ pub struct ModuleTable {
     pub calls: HashMap<Key, CallInfo>,
     pub coercions: HashMap<Key, Coercion>,
     pub patterns: HashMap<Key, PatRes>,
+    /// The calls of the functional syntax that lower to something other than a call, by the
+    /// call's span.
+    pub sugar: HashMap<Key, Sugar>,
     pub locals: Vec<LocalInfo>,
     /// The type of each item, by its index: a function's or harness's type, a constant's, an
     /// alias's target, an enum's type with its parameters; `None` for imports, `state` and tests.
