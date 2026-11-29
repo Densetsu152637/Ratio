@@ -152,6 +152,23 @@ impl Charge {
 }
 
 impl Charge {
+    /// Whether these bytes are charged to `heap`'s ledger (never true for an unmetered heap or
+    /// a charge of nothing): what an in-place update needs of every node it reuses (LV-8).
+    pub(crate) fn is_of(&self, heap: &Heap) -> bool {
+        matches!((&self.ledger, &heap.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+    }
+
+    /// Moves `bytes` of this charge (at most what it holds) into a charge of their own, to the
+    /// same ledger; the ledger sees nothing.
+    pub(crate) fn split(&mut self, bytes: u64) -> Charge {
+        let bytes = bytes.min(self.bytes);
+        self.bytes -= bytes;
+        Charge {
+            ledger: self.ledger.clone(),
+            bytes,
+        }
+    }
+
     /// The bytes held.
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
