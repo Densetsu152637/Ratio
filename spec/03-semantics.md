@@ -457,6 +457,48 @@ Bindings are in scope in the first block only.
   that assigns the value of a branch tracks the labels that decided it (*Implicit flows in
   values* above), and then its labels equal the built-in's.
 - `return` leaves the enclosing function or harness; inside a closure, it leaves the closure.
+  The bodies of a comprehension, an implicit `_` closure and a chain block (below) become
+  closures, so no `return`, `break` or `continue` may leave them, and they may not assign a
+  `var` declared outside them (`C0021`, `C0019`, the message naming the form).
+
+### Functional forms
+
+These forms are sugar: the checker checks each as what it desugars to (diagnostics point at
+what was written), and lowering writes the desugared form, so they add no IR node and a program
+written with them hashes as the same program written out (chapter 10). Taint and secrecy follow:
+a desugared closure is an ordinary closure, its parameters labelled as the values it is called
+with, and the effect rule (`C0016`) sees the desugared calls.
+
+- **Comprehensions** (chapter 02, rule 11). `[e for p in xs]` is `list.map(xs, |p| e)`;
+  `[e for p in xs if c]` is the internal `list.comprehend(xs, |p| c, |p| e)` (several `if`s
+  join with `and`), which calls the condition, then the element, element by element, as the
+  loop does; `[e for p in xs for q in ys …]` is `list.flat_map(xs, |p| [e for q in ys …])`,
+  and with `if`s before a later `for`, `list.flatten(list.comprehend(xs, |p| c, |p| [e for q in
+  ys …]))`. A map source is `map.entries(m)` (pairs in key order, as `for`); a range written
+  `a..b` is `list.range(a, b)`, which raises `Invalid` past 1,000,000 elements before any element
+  is made. A source of another type (a range held in a variable, `a..=b`) is a type error.
+  Its `for` patterns, like a `for` loop's, must be irrefutable (`C0010`).
+  A comprehension has filter semantics: **its result carries the labels of every condition
+  that decided which elements it kept**, as `list.filter` then `list.map` would. It does not
+  short-circuit on `Result`s: `either.traverse(xs, f)` stops at the first `Err`, and
+  `[f(x)? for x in xs]` raises at it.
+- **Placeholders** (rule 12). An implicit closure is an ordinary closure with one parameter.
+  Its parameter's type comes from the expected function type, as for an unannotated closure
+  (`let f = _ + 1` is `C0014`); a pipe stage gives it the piped value's type, and so does a
+  closure literal written as a stage (`x |> (|a| a + 1)`).
+- **Method stages.** `x |> .m(a)` is `x.m(a)`.
+- **Composition.** On function values, `f.then(g)` and `g.compose(f)` are `|a| g(f(a))`: the
+  receiver and the argument are evaluated once, in written order, into fresh locals, and the
+  closure calls them (with the labels a call of a labelled function value adds). `g` takes one
+  argument; `f` any number.
+- **`where`.** `fn f(…) -> T { body } where { let a = …; let b = … }` places the `let`s at
+  the start of the body, in written order, after the parameters are bound: they see the
+  parameters and the earlier bindings, and the body sees them all. Evaluation is strict, so the
+  bindings must be effect-free, as a constant is (`C0016`, which also refuses calling a function
+  value there): eager evaluation is then unobservable but for its steps and an error a binding
+  raises.
+- **`unwrap_or`.** `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` on an option are `x ?? d`, lazy
+  in `d` (chapter 06, `maybe`); `maybe.unwrap_or` cannot be used as a value (`C0052`).
 
 ## Errors
 
@@ -507,6 +549,56 @@ let report = try {
 propagate. `result(|| expr)` evaluates `expr` and returns `Result<T>` (`Ok { value }` or
 `Err { error }`), which is how fan-out collects per-branch outcomes without stopping at the first
 failure.
+
+**`?`.** `e?`, for `e: Result<T>`, is `either.or_raise(e)`: the `Ok` value, or exactly
+`raise e.error` (the error value gains the `Result`'s own labels). It is the bridge back from
+`Result` values to raised errors, as `result` is the bridge the other way: `result(|| r?)`
+equals `r` in value. Being a raise, it behaves as one everywhere: in a closure it leaves the
+closure's call (a `list.map` stops there), in a `par` or `par_map` branch it fails the branch,
+in `par_fold`'s `step` it turns an `Err` outcome into fail-fast, and inside `result(|| …)` it is
+caught back into an `Err`. Only a `Result` takes it (`C0048`): an option has no error to raise
+(`x ?? d`, `x.ok_or(err)?`). Its charge is the call and the `const` built-in.
+
+**Chain blocks.** A `do` block holding a bind (`pattern <- e`, chapter 02, rule 13) chains
+`Result`s or options: `do { a <- f(x); b <- g(a); h(b) }`.
+
+- Its kind is its first bind's source's: `Result<_>` or an option; every bind must be of that
+  kind (`.ok()`, `.ok_or(err)` convert), else `C0049`.
+- It desugars to `either.and_then(e1, |p1| { s1…; either.and_then(e2, |p2| { s2…; Ok { value:
+  e } }) })`, the statements before the first bind running first (`maybe.and_then` and a bare
+  `e` for an option chain, where an option value passes through: `T??` is `T?`). A closure body
+  is a block only when statements stand between its bind and the next. A bind's pattern, like
+  a `for` pattern and a closure parameter, must be irrefutable (`C0010`).
+- It ends with its value, an expression after its last bind (`C0049`). A `Result` chain's
+  value that is itself a `Result`, and a value of the chain's kind dropped anywhere in it (a
+  statement, a branch of an `if` without `else`, a loop body), are refused (`C0050`): bind it
+  (`_ <- e`) or ignore it (`let _ = e`), so no `Err` is dropped silently.
+- Raises inside propagate as raises: the chain short-circuits on `Err` values (and `none`)
+  only; wrap it in `result(|| …)` to reify those too. `return` keeps its meaning of leaving the
+  function, so it may not appear in a chain block, nor `break` or `continue`; a `var` declared
+  before a bind is captured by value by the closures after it, and assigning it after the bind
+  is refused, naming the bind.
+- Each `and_then` adds its receiver's own labels, so the chain's result carries the labels of
+  every bind that decided it.
+
+**Equivalence (E-7 to E-9).** Four spellings of one computation: A, the chain block; B, its
+combinators; C, `result(|| { let a = f(x)?; let b = g(a)?; h(b) })`; D, explicit `match`es.
+When no expression raises, their values are equal and the first failing step, in written order,
+returns its `Error` unchanged (kind, message, data, site) in all four; A and B are one IR, so
+their labels and steps are equal exactly; B's labels contain C's, which contain D's (equal when
+the final value depends on every bound value). When an expression raises, A, B and D propagate
+the raise and C returns it as an `Err`. `x.unwrap_or(d)` is `x ?? d` in value, labels and steps
+(E-8). `either.traverse(xs, f)`, `result(|| list.map(xs, |x| f(x)?))` and the loop pushing
+`f(x)?` inside `result` agree on value and on the first failing index, and none calls `f` after
+it (E-9).
+
+**The guarded-effect lint and these forms (`C0039`).** The forms hide a branch inside a call,
+and the lint sees it: the callback of a branching combinator (`either.map`, `and_then`,
+`map_err`, `or_else`, `unwrap_or_else`, and the `maybe` rows with a callback) is guarded by its
+receiver, a model-only guard when the receiver is derived; the statements after a `?` on a
+derived `Result` are guarded by it; a chain block follows from its desugaring (what follows a
+bind is guarded by its source); in a comprehension an `if` clause guards its element and every
+later clause, and the `for` patterns' bindings are derived, as closure parameters are.
 
 **Budgets cannot be swallowed where they run out.** A `Budget` error raised because the budget of
 a scope ran out (a harness call's, or a `with { budget: … }` block's) cannot be caught inside that

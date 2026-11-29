@@ -1,0 +1,13 @@
+// arg: secret 5
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps =
+// case loop: value 5
+
+// Pair 18, E-8: `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` are `x ?? d`: lazy in `d` (here a
+// call that raises, never made since `x` is present), with the same value, labels and steps,
+// and the same IR.
+fn d() -> Int { raise fail("d", "the default was evaluated") }
+fn loop_coalesce(x: Int?) -> Int { x ?? d() }
+fn vec_method(x: Int?) -> Int { x.unwrap_or(d()) }
+fn vec_call(x: Int?) -> Int { maybe.unwrap_or(x, d()) }

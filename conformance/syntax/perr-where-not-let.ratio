@@ -1,0 +1,4 @@
+// expect: parse-error P0013 at 4:29
+
+// A `where` block holds `let` statements only.
+fn f() -> Int { a } where { a = 1 }

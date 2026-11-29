@@ -1,0 +1,16 @@
+// expect: parse-ok
+
+// Design FS-2: `_` in an expression is the parameter of an implicit closure whose body is the
+// smallest argument, pipe stage or call that properly contains it. In patterns it is the
+// wildcard still.
+fn uses(xs: [Item], files: [File], n: Int) {
+  let a = xs.map(_ + 1)
+  let b = files |> list.sort_by(_.path)
+  let c = xs.filter(_.score > 0.5)
+  let add2 = add(_, 2)
+  let d = xs.map(_.path.len())
+  let e = xs |> list.take(_, 3)
+  let f = n |> math.max(0, _)
+  let g = xs.map(|x| _ + x)
+  let (_, h) = (1, 2)
+}

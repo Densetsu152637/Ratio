@@ -18,12 +18,12 @@
 //! or item), `,` (a list) or closing delimiter.
 
 use crate::ast::{
-    Arg, Arm, AssignOp, Attribute, BinaryOp, Block, Catch, ClosureParam, Condition, ConstDecl, Doc,
-    Else, EnumDecl, Expr, ExprKind, FieldInit, FieldPattern, FieldType, FnDecl, HarnessDecl, Ident,
-    Import, ImportPath, Item, ItemKind, ListItem, ListPattern, Lit, Meta, Module, Param, Pattern,
-    PatternKind, PromptBody, PromptDecl, RecordLit, RecordPattern, Section, SectionKind,
-    SourceName, StateDecl, Stmt, StmtKind, StrPart, StringLit, TestDecl, Type, TypeDecl, TypeKind,
-    UnaryOp, Variant,
+    Arg, Arm, AssignOp, Attribute, BinaryOp, Block, Catch, ClosureParam, CompClause,
+    CompClauseKind, Condition, ConstDecl, Doc, Else, EnumDecl, Expr, ExprKind, FieldInit,
+    FieldPattern, FieldType, FnDecl, HarnessDecl, Ident, Import, ImportPath, Item, ItemKind,
+    ListItem, ListPattern, Lit, Meta, Module, Param, Pattern, PatternKind, PromptBody, PromptDecl,
+    RecordLit, RecordPattern, Section, SectionKind, SourceName, StateDecl, Stmt, StmtKind, StrPart,
+    StringLit, TestDecl, Type, TypeDecl, TypeKind, UnaryOp, Variant,
 };
 use crate::diag::{Code, Diagnostic};
 use crate::lexer::{LexOptions, MAX_DIAGNOSTICS, MAX_NESTING, lex_with};
@@ -244,6 +244,20 @@ fn as_path(mut expr: &Expr) -> Option<Vec<Ident>> {
     }
 }
 
+/// Whether `e` is (the start of) a method stage: its innermost object is the piped value.
+fn in_stage(mut e: &Expr) -> bool {
+    loop {
+        match &e.kind {
+            ExprKind::Receiver => return true,
+            ExprKind::Member { object, .. }
+            | ExprKind::Index { object, .. }
+            | ExprKind::Propagate(object) => e = object,
+            ExprKind::Call { callee, .. } => e = callee,
+            _ => return false,
+        }
+    }
+}
+
 /// A place: a name followed by `.name` and `[index]` steps.
 fn is_place(mut expr: &Expr) -> bool {
     loop {
@@ -406,6 +420,8 @@ struct Parser {
     /// The token index of the last error, so one bad token gives one diagnostic.
     last_error: Option<usize>,
     eof: TokenKind,
+    /// The spans of the `_`s read that no implicit closure has taken yet (design FS-2).
+    holes: Vec<Span>,
 }
 
 impl Parser {
@@ -447,6 +463,7 @@ impl Parser {
             halted: false,
             last_error: None,
             eof: TokenKind::Eof,
+            holes: Vec::new(),
         }
     }
 
@@ -849,6 +866,7 @@ impl Parser {
     }
 
     fn item(&mut self) -> Option<Item> {
+        self.holes.clear();
         let start = self.span();
         let mut docs = self.take_docs();
         let mut attrs = Vec::new();
@@ -884,6 +902,14 @@ impl Parser {
                 return None;
             }
         };
+        if let Some(&hole) = self.holes.first() {
+            self.report(
+                Code::BarePlaceholder,
+                "a `_` with nothing around it to make a closure of: write a closure (`|a| …`)",
+                hole,
+            );
+            self.holes.clear();
+        }
         Some(Item {
             docs,
             attrs,
@@ -1045,7 +1071,9 @@ impl Parser {
             None
         };
         self.expect(&TokenKind::Eq, "`=`");
+        let before = self.holes.len();
         let value = self.expr();
+        let value = self.capture(before, value);
         ConstDecl { name, ty, value }
     }
 
@@ -1056,12 +1084,14 @@ impl Parser {
         let params = self.params();
         let ret = self.ret_type();
         let body = self.block();
+        let where_ = self.where_block();
         FnDecl {
             name,
             type_params,
             params,
             ret,
             body,
+            where_,
         }
     }
 
@@ -1076,13 +1106,35 @@ impl Parser {
             None
         };
         let body = self.block();
+        let where_ = self.where_block();
         HarnessDecl {
             name,
             params,
             ret,
             config,
             body,
+            where_,
         }
+    }
+
+    /// `where { let …; … }` after an item's body (design FS-6). The token reader makes `where` a
+    /// keyword only directly after the `}` of a `fn` or `harness` item's body.
+    fn where_block(&mut self) -> Option<Block> {
+        if !matches!(self.kind(), TokenKind::Contextual(Contextual::Where)) {
+            return None;
+        }
+        self.bump();
+        let block = self.block();
+        for stmt in &block.stmts {
+            if !matches!(stmt.kind, StmtKind::Let { .. }) {
+                self.report(
+                    Code::WhereNotLet,
+                    "a `where` block holds `let` statements only",
+                    stmt.span,
+                );
+            }
+        }
+        Some(block)
     }
 
     fn prompt_decl(&mut self) -> PromptDecl {
@@ -1098,7 +1150,9 @@ impl Parser {
         self.expect(&TokenKind::Colon, "`:`");
         let ty = self.ty();
         self.expect(&TokenKind::Eq, "`=`");
+        let before = self.holes.len();
         let value = self.expr();
+        let value = self.capture(before, value);
         StateDecl { ty, value }
     }
 
@@ -1140,7 +1194,9 @@ impl Parser {
             p.expect(&TokenKind::Colon, "`:` and the parameter's type");
             let ty = p.ty();
             let default = if p.eat(&TokenKind::Eq) {
-                Some(p.expr())
+                let before = p.holes.len();
+                let value = p.expr();
+                Some(p.capture(before, value))
             } else {
                 None
             };
@@ -1304,6 +1360,11 @@ impl Parser {
     // ---- blocks and statements ----
 
     fn block(&mut self) -> Block {
+        self.block_with(false)
+    }
+
+    /// A block; `binds` allows `pattern <- value` statements directly in it (a `do` block).
+    fn block_with(&mut self, binds: bool) -> Block {
         let start = self.span();
         if !self.open_brace(BraceKind::Block, "a block") {
             return Block {
@@ -1311,7 +1372,7 @@ impl Parser {
                 span: point(start),
             };
         }
-        let stmts = self.block_body();
+        let stmts = self.block_body(binds);
         self.close(&TokenKind::RBrace, "`;`, a line end or `}`");
         Block {
             stmts,
@@ -1320,13 +1381,13 @@ impl Parser {
     }
 
     /// Statements up to the `}` (not consumed).
-    fn block_body(&mut self) -> Vec<Stmt> {
+    fn block_body(&mut self, binds: bool) -> Vec<Stmt> {
         let mut stmts = Vec::new();
         loop {
             if self.at(&TokenKind::RBrace) || self.at_hard_stop() {
                 break;
             }
-            if let Some(stmt) = self.statement() {
+            if let Some(stmt) = self.statement(binds) {
                 stmts.push(stmt);
             }
             if self.eat_semi() {
@@ -1341,7 +1402,61 @@ impl Parser {
         stmts
     }
 
-    fn statement(&mut self) -> Option<Stmt> {
+    /// Whether the statement ahead is a bind, `pattern <- value`: at nesting depth 0 before
+    /// the statement's end there is a `<` immediately followed by `-`, and every token before
+    /// it can be part of a pattern (a name, a literal, `.`, `..`, `@`, `|`, `,`, a bracketed
+    /// group not directly after a name). Linear in the statement's tokens.
+    fn bind_ahead(&self) -> bool {
+        let mut depth = 0usize;
+        let mut i = 0usize;
+        let mut prev_name = false;
+        loop {
+            let kind = self.nth(i);
+            if matches!(kind, TokenKind::Eof) {
+                return false;
+            }
+            if depth == 0 {
+                match kind {
+                    TokenKind::Semi { .. } | TokenKind::RBrace => return false,
+                    TokenKind::Lt => {
+                        let adjacent = matches!(self.nth(i + 1), TokenKind::Minus)
+                            && self.nth_span(i).end == self.nth_span(i + 1).start;
+                        return adjacent && i > 0;
+                    }
+                    TokenKind::LParen if prev_name => return false,
+                    TokenKind::Ident(_)
+                    | TokenKind::Contextual(_)
+                    | TokenKind::Int(_)
+                    | TokenKind::Quantity(_)
+                    | TokenKind::Float(_)
+                    | TokenKind::Duration(_)
+                    | TokenKind::Money(_)
+                    | TokenKind::RawString { .. }
+                    | TokenKind::Keyword(Keyword::True | Keyword::False | Keyword::None)
+                    | TokenKind::Dot
+                    | TokenKind::DotDot
+                    | TokenKind::At
+                    | TokenKind::Pipe
+                    | TokenKind::Comma => {}
+                    k if is_opener(k) => {}
+                    _ => return false,
+                }
+            }
+            prev_name =
+                depth == 0 && matches!(kind, TokenKind::Ident(_) | TokenKind::Contextual(_));
+            if is_opener(kind) {
+                depth += 1;
+            } else if is_closer(kind) {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            i += 1;
+        }
+    }
+
+    fn statement(&mut self, binds: bool) -> Option<Stmt> {
         if self.at(&TokenKind::At) {
             self.error_here(
                 Code::MisplacedModifier,
@@ -1356,7 +1471,20 @@ impl Parser {
             return None;
         }
         let start = self.span();
+        let before = self.holes.len();
         let kind = match self.kind() {
+            _ if binds && self.bind_ahead() => {
+                let pattern = self.pattern();
+                if self.at(&TokenKind::Lt) && matches!(self.nth(1), TokenKind::Minus) {
+                    self.bump();
+                    self.bump();
+                } else {
+                    self.expected("`<-` after the pattern of a bind");
+                }
+                let value = self.expr();
+                let value = self.capture(before, value);
+                StmtKind::Bind { pattern, value }
+            }
             TokenKind::Keyword(Keyword::Let) => {
                 self.bump();
                 let pattern = self.pattern();
@@ -1367,6 +1495,7 @@ impl Parser {
                 };
                 self.expect(&TokenKind::Eq, "`=`");
                 let value = self.expr();
+                let value = self.capture(before, value);
                 StmtKind::Let { pattern, ty, value }
             }
             TokenKind::Keyword(Keyword::Var) => {
@@ -1379,6 +1508,7 @@ impl Parser {
                 };
                 self.expect(&TokenKind::Eq, "`=`");
                 let value = self.expr();
+                let value = self.capture(before, value);
                 StmtKind::Var { name, ty, value }
             }
             TokenKind::Keyword(Keyword::Defer) => {
@@ -1407,10 +1537,12 @@ impl Parser {
                         );
                     }
                     self.bump();
+                    let value_start = self.holes.len();
                     let value = self.expr();
+                    let value = self.capture(value_start, value);
                     StmtKind::Assign { target, op, value }
                 } else {
-                    StmtKind::Expr(target)
+                    StmtKind::Expr(self.capture(before, target))
                 }
             }
         };
@@ -1426,6 +1558,47 @@ impl Parser {
         Expr {
             kind: ExprKind::Error,
             span: point(self.span()),
+        }
+    }
+
+    /// At a position a `_` may not cross (a statement, a closure body, an arm, an argument):
+    /// wraps `e` in the implicit closure of the `_` read since `before`, if there is one. A
+    /// second `_` there is `P0011`; a bare `_` is `P0012` (it has nothing to be a closure of).
+    fn capture(&mut self, before: usize, e: Expr) -> Expr {
+        if self.holes.len() <= before {
+            return e;
+        }
+        if matches!(e.kind, ExprKind::Placeholder) {
+            self.report(
+                Code::BarePlaceholder,
+                "a bare `_` stands for nothing here: write a closure (`|a| …`)",
+                e.span,
+            );
+            self.holes.truncate(before);
+            return e;
+        }
+        self.wrap_holes(before, e)
+    }
+
+    /// Wraps `e` in the implicit closure of the one `_` read since `before`.
+    fn wrap_holes(&mut self, before: usize, e: Expr) -> Expr {
+        let hole = self.holes[before];
+        if let Some(second) = self.holes.get(before + 1).copied() {
+            self.report(
+                Code::TwoPlaceholders,
+                "a second `_` in one implicit closure: each `_` makes a one-parameter closure, \
+                 so write a closure (`|a, b| …`) for two",
+                second,
+            );
+        }
+        self.holes.truncate(before);
+        let span = e.span;
+        Expr {
+            kind: ExprKind::Implicit {
+                hole,
+                body: Box::new(e),
+            },
+            span,
         }
     }
 
@@ -1507,7 +1680,9 @@ impl Parser {
         lhs
     }
 
-    /// `coalesce { "|>" postfix }`.
+    /// `coalesce { "|>" ( postfix | "." MEMBER postfix ) }`: a stage that starts with `.` is a
+    /// method stage (design FS-3), its object the piped value. A stage holding a `_` is itself
+    /// the implicit closure, applied to the piped value (design FS-2).
     fn pipe(&mut self) -> Expr {
         let mut lhs = self.coalesce();
         let mut chain = 0;
@@ -1517,7 +1692,17 @@ impl Parser {
                 break;
             }
             self.bump();
-            let rhs = self.postfix_expr();
+            let before = self.holes.len();
+            let rhs = if self.at(&TokenKind::Dot) {
+                let receiver = Expr {
+                    kind: ExprKind::Receiver,
+                    span: self.span(),
+                };
+                self.postfix_from(receiver, before)
+            } else {
+                self.postfix_expr()
+            };
+            let rhs = self.capture(before, rhs);
             lhs = Self::binary(BinaryOp::Pipe, lhs, rhs);
         }
         self.leave_n(chain);
@@ -1654,6 +1839,7 @@ impl Parser {
             | TokenKind::LParen
             | TokenKind::Dot
             | TokenKind::QuestionDot
+            | TokenKind::Question
             | TokenKind::LBracket => true,
             // A call override starts on the line of the call (rule 7).
             TokenKind::Keyword(Keyword::With) => {
@@ -1669,22 +1855,54 @@ impl Parser {
     }
 
     fn postfix_expr(&mut self) -> Expr {
-        let mut expr = self.primary();
+        let before = self.holes.len();
+        let expr = self.primary();
+        self.postfix_from(expr, before)
+    }
+
+    /// The postfix operations after `expr`; `before` is where the `_`s of the chain start.
+    fn postfix_from(&mut self, mut expr: Expr, before: usize) -> Expr {
         let mut chain = 0;
         while self.postfix_follows(&expr) {
             chain += 1;
             if !self.enter() {
                 break;
             }
-            expr = self.postfix(expr);
+            expr = self.postfix(expr, before);
         }
         self.leave_n(chain);
         expr
     }
 
-    fn postfix(&mut self, expr: Expr) -> Expr {
+    /// A call whose arguments held a bare `_` (`add(_, 2)`) is the body of its implicit
+    /// closure, with everything of the chain before it (`a.f(_)`).
+    /// In a method stage (`xs |> .map(_)`) the call is the stage, whose object is the piped
+    /// value, so it cannot be the closure: a bare `_` argument there is `P0012`.
+    fn call_with_holes(&mut self, before: usize, bare: usize, call: Expr) -> Expr {
+        if bare == 0 {
+            return call;
+        }
+        if in_stage(&call) {
+            let at = self.holes.get(before).copied().unwrap_or(call.span);
+            self.report(
+                Code::BarePlaceholder,
+                "a bare `_` argument in a method stage has no call to make a closure of (the \
+                 stage's object is the piped value): write a closure (`|a| …`)",
+                at,
+            );
+            self.holes.truncate(before);
+            return call;
+        }
+        self.wrap_holes(before, call)
+    }
+
+    fn postfix(&mut self, expr: Expr, before: usize) -> Expr {
         let start = expr.span;
         let kind = match self.kind() {
+            TokenKind::Question => {
+                self.bump();
+                ExprKind::Propagate(Box::new(expr))
+            }
             TokenKind::ColonColon => {
                 self.bump();
                 let type_args = if self.expect(&TokenKind::Lt, "`<` and type arguments") {
@@ -1700,25 +1918,33 @@ impl Parser {
                 } else {
                     Vec::new()
                 };
-                let args = if self.at(&TokenKind::LParen) {
-                    self.call_args()
+                let (args, bare) = if self.at(&TokenKind::LParen) {
+                    self.call_args_holes()
                 } else {
                     self.expected("`(` and the arguments (`f::<T>(x)`)");
-                    Vec::new()
+                    (Vec::new(), 0)
                 };
-                ExprKind::Call {
-                    callee: Box::new(expr),
-                    type_args,
-                    args,
-                }
+                let call = Expr {
+                    kind: ExprKind::Call {
+                        callee: Box::new(expr),
+                        type_args,
+                        args,
+                    },
+                    span: self.finish(start),
+                };
+                return self.call_with_holes(before, bare, call);
             }
             TokenKind::LParen => {
-                let args = self.call_args();
-                ExprKind::Call {
-                    callee: Box::new(expr),
-                    type_args: Vec::new(),
-                    args,
-                }
+                let (args, bare) = self.call_args_holes();
+                let call = Expr {
+                    kind: ExprKind::Call {
+                        callee: Box::new(expr),
+                        type_args: Vec::new(),
+                        args,
+                    },
+                    span: self.finish(start),
+                };
+                return self.call_with_holes(before, bare, call);
             }
             TokenKind::Dot | TokenKind::QuestionDot => {
                 let optional = self.at(&TokenKind::QuestionDot);
@@ -1760,10 +1986,33 @@ impl Parser {
         }
     }
 
+    /// An attribute's arguments: there is no call to make a closure of a bare `_`.
     fn call_args(&mut self) -> Vec<Arg> {
+        let before = self.holes.len();
+        let (args, bare) = self.call_args_holes();
+        if bare > 0 {
+            for arg in &args {
+                if matches!(arg.value.kind, ExprKind::Placeholder) {
+                    self.report(
+                        Code::BarePlaceholder,
+                        "a bare `_` stands for nothing here: write a closure (`|a| …`)",
+                        arg.value.span,
+                    );
+                }
+            }
+            self.holes.truncate(before);
+        }
+        args
+    }
+
+    /// The arguments of a call, and how many of them are a bare `_` (left in `holes` for the
+    /// call to take). Every other argument holding a `_` is its own implicit closure.
+    fn call_args_holes(&mut self) -> (Vec<Arg>, usize) {
         self.bump();
         let mut named_seen = false;
+        let mut bare = 0usize;
         let args = self.comma_list(&TokenKind::RParen, true, "argument lists", |p| {
+            let before = p.holes.len();
             let named = p.at_ident()
                 && matches!(p.nth(1), TokenKind::Colon)
                 && !matches!(p.nth(2), TokenKind::Colon);
@@ -1771,12 +2020,25 @@ impl Parser {
                 let name = p.ident("a parameter name");
                 p.bump();
                 named_seen = true;
+                let value = p.expr();
+                let value = if matches!(value.kind, ExprKind::Placeholder) {
+                    bare += 1;
+                    value
+                } else {
+                    p.capture(before, value)
+                };
                 return Some(Arg {
                     name: Some(name),
-                    value: p.expr(),
+                    value,
                 });
             }
             let value = p.expr();
+            let value = if matches!(value.kind, ExprKind::Placeholder) {
+                bare += 1;
+                value
+            } else {
+                p.capture(before, value)
+            };
             if named_seen {
                 p.report(
                     Code::PositionalAfterNamed,
@@ -1788,7 +2050,7 @@ impl Parser {
             Some(Arg { name: None, value })
         });
         self.close(&TokenKind::RParen, "`,` or `)`");
-        args
+        (args, bare)
     }
 
     #[allow(
@@ -1823,20 +2085,14 @@ impl Parser {
                     ExprKind::Par(branches)
                 }
             }
+            TokenKind::Ident(name) if name == "_" => {
+                self.bump();
+                self.holes.push(start);
+                ExprKind::Placeholder
+            }
             TokenKind::Ident(_) | TokenKind::Contextual(_) => ExprKind::Name(self.ident("a name")),
             TokenKind::LParen => self.paren_or_tuple(),
-            TokenKind::LBracket => {
-                self.bump();
-                let items = self.comma_list(&TokenKind::RBracket, true, "lists", |p| {
-                    let spread = p.eat(&TokenKind::DotDot);
-                    Some(ListItem {
-                        spread,
-                        expr: p.expr(),
-                    })
-                });
-                self.close(&TokenKind::RBracket, "`,` or `]`");
-                ExprKind::List(items)
-            }
+            TokenKind::LBracket => self.list_or_comprehension(),
             TokenKind::LBrace(BraceKind::Record) => ExprKind::Record(self.record_lit()),
             TokenKind::LBrace(_) => ExprKind::Block(self.block()),
             TokenKind::Keyword(Keyword::If) => return self.if_expr(),
@@ -1873,7 +2129,7 @@ impl Parser {
             TokenKind::Keyword(Keyword::With) => self.with_expr(),
             TokenKind::Keyword(Keyword::Do) => {
                 self.bump();
-                ExprKind::Do(self.block())
+                ExprKind::Do(self.block_with(true))
             }
             TokenKind::Keyword(Keyword::Fn) => {
                 self.bump();
@@ -1908,6 +2164,73 @@ impl Parser {
         Expr {
             kind,
             span: self.finish(start),
+        }
+    }
+
+    /// `[a, b]`, or a comprehension `[e for p in xs if c …]` (design FS-1): a `for` after the
+    /// first element, which no other list allows.
+    fn list_or_comprehension(&mut self) -> ExprKind {
+        self.bump();
+        let mut items = Vec::new();
+        if !self.at(&TokenKind::RBracket) && !self.at(&TokenKind::DotDot) && !self.at_hard_stop() {
+            let before = self.holes.len();
+            let first = self.expr();
+            if self.at_kw(Keyword::For) {
+                let element = self.capture(before, first);
+                return self.comprehension(element);
+            }
+            items.push(ListItem {
+                spread: false,
+                expr: first,
+            });
+            if !self.eat(&TokenKind::Comma) {
+                self.close(&TokenKind::RBracket, "`,` or `]`");
+                return ExprKind::List(items);
+            }
+        }
+        items.extend(self.comma_list(&TokenKind::RBracket, true, "lists", |p| {
+            let spread = p.eat(&TokenKind::DotDot);
+            Some(ListItem {
+                spread,
+                expr: p.expr(),
+            })
+        }));
+        self.close(&TokenKind::RBracket, "`,` or `]`");
+        ExprKind::List(items)
+    }
+
+    /// The clauses of a comprehension, from its first `for` to the `]`. The element and every
+    /// clause but the first source are closure bodies, so a `_` does not cross them.
+    fn comprehension(&mut self, element: Expr) -> ExprKind {
+        let mut clauses = Vec::new();
+        loop {
+            let start = self.span();
+            let before = self.holes.len();
+            let kind = if self.eat_kw(Keyword::For) {
+                let pattern = self.pattern();
+                self.expect(&TokenKind::Keyword(Keyword::In), "`in`");
+                let iter = self.expr();
+                let iter = if clauses.is_empty() {
+                    iter
+                } else {
+                    self.capture(before, iter)
+                };
+                CompClauseKind::For { pattern, iter }
+            } else if self.eat_kw(Keyword::If) {
+                let cond = self.expr();
+                CompClauseKind::If(self.capture(before, cond))
+            } else {
+                break;
+            };
+            clauses.push(CompClause {
+                kind,
+                span: self.finish(start),
+            });
+        }
+        self.close(&TokenKind::RBracket, "`for`, `if` or `]`");
+        ExprKind::Comprehension {
+            element: Box::new(element),
+            clauses,
         }
     }
 
@@ -2130,12 +2453,16 @@ impl Parser {
             let start = p.span();
             let pattern = p.pattern();
             let guard = if p.eat_kw(Keyword::If) {
-                Some(p.expr())
+                let before = p.holes.len();
+                let guard = p.expr();
+                Some(p.capture(before, guard))
             } else {
                 None
             };
             p.expect(&TokenKind::FatArrow, "`=>`");
+            let before = p.holes.len();
             let body = p.expr();
+            let body = p.capture(before, body);
             Some(Arm {
                 pattern,
                 guard,
@@ -2218,7 +2545,9 @@ impl Parser {
                 self.recover_stmt();
                 continue;
             }
-            branches.push(self.expr());
+            let before = self.holes.len();
+            let branch = self.expr();
+            branches.push(self.capture(before, branch));
             if self.eat_semi() {
                 continue;
             }
@@ -2252,7 +2581,9 @@ impl Parser {
             self.close(&TokenKind::Pipe, "`,` or `|`");
             params
         };
-        let body = Box::new(self.expr());
+        let before = self.holes.len();
+        let body = self.expr();
+        let body = Box::new(self.capture(before, body));
         ExprKind::Closure { params, body }
     }
 
@@ -2514,7 +2845,8 @@ impl Parser {
                 | Contextual::State
                 | Contextual::Par
                 | Contextual::Race
-                | Contextual::Timeout => return None,
+                | Contextual::Timeout
+                | Contextual::Where => return None,
             }
         } else if self.at_kw(Keyword::If) || self.at_kw(Keyword::For) {
             // A prompt `if` or `for` section is a level of nesting, like an expression.

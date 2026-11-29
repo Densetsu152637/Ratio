@@ -5,8 +5,8 @@
 //! `none`'s. Every result carries `Lx`, and `filter` adds the labels of the predicate's result,
 //! which decided what it kept. A value that passes through keeps its own labels. A result that
 //! is itself an option collapses (`T??` is `T?`) because an option has no wrapper to nest.
-//! `maybe.unwrap_or` is not a built-in, and is pending slice F: the checker will resolve it to
-//! `x ?? d`, so that `d` is evaluated only when `x` is `none`.
+//! `maybe.unwrap_or` is not a built-in: the checker resolves it to `x ?? d`, so that `d` is
+//! evaluated only when `x` is `none`.
 
 use crate::error::RtError;
 use crate::labels::Labels;
