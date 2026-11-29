@@ -1,10 +1,15 @@
-// expect: check-error C0041 at 12:56
 // expect: check-error C0041 at 17:56
-// expect: check-error C0041 at 21:60
+// expect: check-error C0041 at 22:56
+// expect: check-error C0041 at 26:60
+// expect: check-error C0041 at 36:84
+// expect: check-error C0041 at 42:84
+// expect: check-error C0041 at 47:56
 
 // `model.stream`'s `until` may make no effect, and its `on_text` none but `session.stream` and
 // logging (chapter 06, `model`): `C0041`, directly or through a function or harness called
-// there. A pure `until` and an `on_text` that streams and logs are accepted.
+// there; a callback that is neither a closure written in place nor a named function, and a
+// call of a function value inside one, are refused too, since their effects cannot be checked.
+// A pure `until` and an `on_text` that streams and logs are accepted.
 fn peek(file: Untrusted<Str>) -> Bool { tools.read_file(file).more }
 
 fn direct() -> Untrusted<Streamed> {
@@ -24,4 +29,20 @@ fn on_text_writes() -> Untrusted<Streamed> {
 fn accepted() -> Untrusted<Streamed> {
   model.stream(prompt { task "hi" }, |d: Untrusted<Str>| { session.stream(d); log.info("delta") },
     until: |d: Untrusted<Str>, so_far: Untrusted<Str>| text.contains(so_far, "STOP"))
+}
+
+fn let_bound() -> Untrusted<Streamed> {
+  let stop = |d: Untrusted<Str>, so_far: Untrusted<Str>| peek(d)
+  model.stream(prompt { task "hi" }, |d: Untrusted<Str>| session.stream(d), until: stop)
+}
+
+fn stops(d: Untrusted<Str>, so_far: Untrusted<Str>) -> Bool { peek(so_far) }
+
+fn named() -> Untrusted<Streamed> {
+  model.stream(prompt { task "hi" }, |d: Untrusted<Str>| session.stream(d), until: stops)
+}
+
+fn passed_in(stop: fn(Untrusted<Str>, Untrusted<Str>) -> Bool) -> Untrusted<Streamed> {
+  model.stream(prompt { task "hi" }, |d: Untrusted<Str>| session.stream(d),
+    until: |d: Untrusted<Str>, so_far: Untrusted<Str>| stop(d, so_far))
 }

@@ -1271,28 +1271,25 @@ fn an_entrys_system_prompt_replaces_the_main_conversations() {
     assert_eq!(kind(&p, &r), "Replay");
 }
 
-/// A callback the checker cannot see (a function value) that makes an effect while the stream
-/// is open: the stream is cancelled and charged, and the call raises `Invalid`.
+/// F7 (c): a callback the checker cannot see into (a function value passed in, a let-bound
+/// closure, a call of a function value inside one) is refused statically (`C0041`), so the
+/// scheduler's run-time refusal of an effect while a stream is open is defence in depth only.
 #[test]
-fn an_effect_in_a_streams_callback_is_refused_at_run_time() {
-    let p = support::prepared(
-        r#"
+fn a_callback_whose_effects_cannot_be_checked_is_refused() {
+    let src = r#"
 fn go(stop: fn(Untrusted<Str>, Untrusted<Str>) -> Bool) -> Untrusted<Streamed> {
   model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| session.stream(d), until: stop, opts: { model: "m" })
 }
-fn main() -> Untrusted<Streamed> {
-  go(|d: Untrusted<Str>, s: Untrusted<Str>| tools.read_file(d).more)
-}
-"#,
-    );
-    let h = Arc::new(ScriptedHost::new("turn", Scope::session()));
-    streams(&h);
-    let f = run(&p, "main", &h);
-    assert_eq!(kind(&p, &f), "Invalid", "{}", shown(&p, &f));
-    assert_eq!(
-        h.streamed(),
-        vec![(1, true)],
-        "the open stream was cancelled"
+"#;
+    let loaded = support::load_files(&[("main.ratio", src)]);
+    let checked = ratio_check::check(&loaded);
+    assert!(
+        checked
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_str() == "C0041"),
+        "{:?}",
+        checked.diagnostics
     );
 }
 
