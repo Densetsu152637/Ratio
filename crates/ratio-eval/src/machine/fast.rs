@@ -33,7 +33,7 @@ use crate::labels::Labels;
 use crate::prepare::{FastOp, PCallee, PItemKind, PKind, Prepared};
 use crate::value::{Repr, Value};
 
-use super::{K, Machine, Mode, Signal, arrange, fault, field_value, unary_value};
+use super::{K, Machine, Mode, Short, Signal, arrange, fault, field_value, unary_value};
 
 /// A simple callback stopped at a checkpoint ([`K::Fast`]).
 #[derive(Debug)]
@@ -294,13 +294,13 @@ impl Machine {
             }
             FastOp::Test(node, end) => {
                 let a = self.fast_stack.pop().unwrap_or_default();
-                let alone = match &p.node(node).kind {
-                    PKind::And(..) => a.as_bool() == Some(false),
-                    PKind::Or(..) => a.as_bool() == Some(true),
-                    PKind::Coalesce(..) => !a.is_none(),
+                let short = match &p.node(node).kind {
+                    PKind::And(..) => Short::And,
+                    PKind::Or(..) => Short::Or,
+                    PKind::Coalesce(..) => Short::Coalesce,
                     _ => return Err(not_simple(p, p.node(node).loc)),
                 };
-                if alone {
+                if short.decides(&a) {
                     self.fast_stack.push(a);
                     *pc = end as usize;
                 } else {

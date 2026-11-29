@@ -447,7 +447,7 @@ impl Credit {
     /// Gives `bytes` back; the ledger gets back what lies unused beyond the slack.
     fn give(&mut self, bytes: u64) {
         self.used = self.used.saturating_sub(bytes);
-        if self.charge.bytes() - self.used > self.slack {
+        if self.charge.bytes().saturating_sub(self.used) > self.slack {
             self.charge
                 .shrink_to(self.used + self.slack.min(self.chunk));
         }
@@ -3203,31 +3203,9 @@ impl Machine {
                     Err(e) => self.fail(e),
                 }
             }
-            K::And(b) => {
-                if let Some(false) = v.as_bool() {
-                    self.mode = Mode::Ret(v);
-                } else {
-                    self.ctl.push(K::AddLabels(v.labels));
-                    self.mode = Mode::Eval(b);
-                }
-            }
-            K::Or(b) => {
-                if let Some(true) = v.as_bool() {
-                    self.mode = Mode::Ret(v);
-                } else {
-                    self.ctl.push(K::AddLabels(v.labels));
-                    self.mode = Mode::Eval(b);
-                }
-            }
-            K::Coalesce(b) => {
-                if v.is_none() {
-                    // Which side was taken depends on the option.
-                    self.ctl.push(K::AddLabels(v.labels));
-                    self.mode = Mode::Eval(b);
-                } else {
-                    self.mode = Mode::Ret(v);
-                }
-            }
+            K::And(b) => self.short(Short::And, b, v),
+            K::Or(b) => self.short(Short::Or, b, v),
+            K::Coalesce(b) => self.short(Short::Coalesce, b, v),
             K::AddLabels(l) => self.mode = Mode::Ret(v.with_labels(l)),
             K::Opt(slot, then) => {
                 if v.is_none() {
@@ -3611,6 +3589,17 @@ impl Machine {
         match bound {
             Ok(_) => self.mode = Mode::Eval(pair.body),
             Err(e) => self.fail(e),
+        }
+    }
+
+    /// The left side `v` of an `and`, `or` or `??` has returned: it is the value, or the right
+    /// side `b` is evaluated and gets its labels (which side was taken depends on it).
+    fn short(&mut self, short: Short, b: NodeId, v: Value) {
+        if short.decides(&v) {
+            self.mode = Mode::Ret(v);
+        } else {
+            self.ctl.push(K::AddLabels(v.labels));
+            self.mode = Mode::Eval(b);
         }
     }
 
@@ -4917,6 +4906,26 @@ fn field_value(p: &Prepared, v: &Value, name: &str, loc: Loc) -> Result<Value, R
             v.labels,
             loc,
         )),
+    }
+}
+
+/// `and`, `or` and `??`, which evaluate their right side only when the left one does not decide.
+#[derive(Clone, Copy)]
+enum Short {
+    And,
+    Or,
+    Coalesce,
+}
+
+impl Short {
+    /// Whether the left side `v` is the value (the walk's `K::And`, `K::Or` and `K::Coalesce`,
+    /// and the direct evaluation of simple callbacks, LV-3).
+    fn decides(self, v: &Value) -> bool {
+        match self {
+            Short::And => v.as_bool() == Some(false),
+            Short::Or => v.as_bool() == Some(true),
+            Short::Coalesce => !v.is_none(),
+        }
     }
 }
 
