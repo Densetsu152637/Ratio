@@ -236,8 +236,8 @@ so a model's text cannot claim another one):
 `Signature`'s names and kinds, `PackageInfo.name`, `version` and `path`, `Site.file` and
 `frame` (so an error's site too), and `FrameInfo.name`, `title` and `path` and `CallerInfo.name`
 are `Untrusted<Str>`, since an authored package's are a model's. `meta.harness` and
-`meta.has_harness` take an `Untrusted<Str>` name (a lookup, not a sink; listed in
-`tests/attributes.rs`'s `TYPE_DIFFERENCES`), so a harness found with `meta.harnesses()` can be
+`meta.has_harness` take an `Untrusted<Str>` name (a lookup, not a sink; chapter 06 since
+draft 0.25), so a harness found with `meta.harnesses()` can be
 loaded by its name, and `C0045` types such a load for an untrusted result.
 `agents.spawn`'s and `agents.delegate`'s `package` stay trusted.
 

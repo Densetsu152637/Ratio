@@ -80,7 +80,13 @@ a function, defined in chapter 06, `meta`). The rules for `run_harness` hold for
 - It reaches only `pub` harnesses that are not entries, of packages in `harness.offered` or the
   session's authored areas.
 - **Every argument is deep-`Untrusted`.** The model's JSON is decoded through the parameter's
-  schema and given untrusted text, whatever the harness declares.
+  schema and given untrusted text, whatever the harness declares. The library decodes it
+  (`ratio::decode_arguments`): the arguments are one JSON object keyed by parameter name, a
+  repeated key is refused, a parameter with a default may be left out only when every later one
+  is too, and every value carries the labels of the conversation the model wrote it on. A
+  harness is refused before anything is decoded when it is private or an entry, or when a
+  parameter type holds trusted text or has no JSON form a model could write (an `Image`, a
+  prompt, a handle, a task, a function, a secret; `ratio::offerable`).
 - **A harness with trusted text in its parameters is not offerable.** If any parameter's type
   contains `Str`, `UserText`, `Brief` or `TrustedPrompt` anywhere (inside records, lists, options
   and enums included), the harness is refused for `run_harness`: at check time
@@ -110,7 +116,13 @@ description)` (a Ratio program with `meta.author`). The engine:
 3. gives it a version number (1, 2, …) and pins it by a **closure hash**: the IR hash of the
    package together with the IR hashes of its whole transitive import closure (other authored
    packages of the area and the `std` packages it imports, with their versions). A change anywhere
-   in the closure is a new version; versions are never edited in place;
+   in the closure is a new version; versions are never edited in place. The hash is `sha256` over
+   a canonical text, one line each: `ratio-closure 1`, `ratio-ir <IR_VERSION>`, `stdlib
+   <STDLIB_VERSION>`, `builtins <digest of the checker's built-in tables and prelude>`,
+   `authored-rules <version>`, `framing <digest of the framing rules>`, `root "<package>"`, then
+   `package "<name>" "<meta version>" <IR hash>` for every package of the closure, sorted by
+   name. A package `meta.harness` loads at run time is outside the closure: the engine decides
+   that target's tier by its own closure hash, and it never inherits its caller's approval;
 4. journals `harness_authored` (`name`, `version`, `closure_hash`, the agent that wrote it, the
    source of every package in the closure, the diagnostics, and the diffs from the previous
    version), with `untrusted: true` on every source field, and shows it in the clients' authored
@@ -122,11 +134,18 @@ most 64 KiB per package, 32 versions per name and 16 names per session.
 
 **Authored rules.** An authored package:
 
-- may contain no `trust`, `as_task` or `declassify` sites at all (a checker error);
+- may contain no `trust`, `as_task` or `declassify` sites at all, nor import a module that does,
+  `std` packages included (`C0042`, reported at the import that reaches the site);
 - may import only the standard library and authored packages of the same area;
 - may not declare `@turn` (it can never become a session's root harness), and may declare `@task`;
-- follows the `run_harness` rules above for every harness it exposes (and has no `trust` or
-  `as_task` to convert with).
+  only a `@task` entry may hold the main conversation: any other harness writes its `context` as
+  `fresh`, `fork` or `none` and calls `context.main()` nowhere (`C0043`);
+- follows the `run_harness` rules above for every harness it exposes, as an error (`C0044`: a
+  `pub` harness that is not an entry with trusted text in a parameter type is not runnable by
+  models), and has no `trust` or `as_task` to convert with.
+
+The package's source is where the registry holds it (an authored area), never anything its text
+says: a `meta { name: "std:x" }` header changes nothing.
 
 Rejected: allowing trust sites with per-site approval. A person cannot judge from a site what text
 will flow through it, and a model under injection would write exactly the site it needs.
@@ -137,7 +156,37 @@ will flow through it, and a model under injection would write exactly the site i
 - every result of an authored harness reaches its caller as deep-`Untrusted<R>`, at both tiers
   and by every route: `run_harness`, `meta.harness`, `spawn_agent`'s report. `meta.harness::<H>`
   for an authored name is checked against `H` with its result type mapped to `Untrusted<R>`, so
-  the caller's code is typed for untrusted results from the start.
+  the caller's code is typed for untrusted results from the start. The checker requires it
+  wherever the load may be authored: an `authored:` name, a computed name, or any load from
+  authored code (`C0045`); a function, harness, handle or task result cannot cross at all;
+- names an author chose are untrusted for every source: `HarnessInfo.name` and `version`,
+  `Signature`'s names and kinds, `PackageInfo.name`, `version` and `path`, `Site.file` and
+  `frame`, `FrameInfo.name`, `title` and `path`, and `CallerInfo.name` (chapter 06, `meta`).
+  `meta.harness` takes an untrusted name, so trusted code can load a harness a model named;
+  this is an **accepted risk**, bounded by the untrusted result above, the registry's trust
+  rules (chapter 03) and the loaded harness's own frame and tier.
+
+**Authored frames at run time.** A frame entering a harness of an authored package (known from
+the package's source) is held, at both tiers, to these rules, which the interpreter enforces
+whatever the checker saw:
+
+- **Errors carry no authored text as trusted.** An error leaving the frame, or raised while its
+  parameter defaults or declared configuration are evaluated, has its `User` tag replaced by the
+  fixed `"authored"` (the original tag moves into `data` as untrusted JSON, `{ tag, data }`) and
+  its site blanked (no file, line, column or frame path). It is rewritten once, however many
+  authored frames it leaves.
+- **The main conversation is a task's own.** Only the evaluation's declared `@task` entry may
+  take `context: main`, set the main system prompt (`system` or `system_append`), call
+  `context.main()` or pass a main-conversation handle to a built-in; anything else is
+  `Denied { by: attenuation }`, by every route (an override, a handle a trusted caller passed
+  in, a `@task` harness called as a plain harness).
+- **Caches and state are its own.** While any authored frame is open, `cached`, `memo`, `once`
+  and package `state` key their entries by `<package>@<authored package>`, so authored code
+  calling a trusted package's cached or stateful function never writes where that package's
+  trusted callers read.
+- **No secrets.** The frame never holds `secrets`: asking for them is refused, and inherited
+  `sees` (an entry, a `fork` frame) drops them, so a secret-labelled argument or result is
+  refused. The engine's own record of the frame drops them too.
 
 **Running.** An authored harness runs as a frame, from Ratio with
 `meta.harness::<H>("authored:session/vote")` or from a model with the model-facing tool
@@ -146,7 +195,7 @@ will flow through it, and a model under injection would write exactly the site i
 | Tier | Authority | Approval |
 | --- | --- | --- |
 | **Contained** (default) | The caller's frame attenuated further: tools only from the read set (`read_file`, `list_dir`, `glob`, `grep`, `memory_search`, `memory_read`, `search_sessions`); mode `plan`; no network, browser, MCP, command, write, delegation, memory-write, user-interaction or pseudo-tools; `sees` empty unless the caller grants items it has, and never `secrets`; the model **pinned to the caller's current model**, with provider-side tools (hosted web search, code execution, file search and similar) turned off; budget at most `ratio.authored.contained_budget` (default 50k tokens, 20 model calls, 2 minutes) and at most the caller's | None |
-| **Caller** | At most the caller's frame: its tools, mode, rules, paths, location, `sees` and budget, attenuated as any harness call | The user approves **this closure hash at this authority** (below) |
+| **Caller** | At most the caller's frame: its tools, mode, rules, paths, location, `sees` (never `secrets`) and budget, attenuated as any harness call | The user approves **this closure hash at this authority** (below) |
 
 A route that cannot turn provider-side tools off (an endpoint that always searches, a model whose
 card says it may call hosted tools on its own) is refused at contained tier with

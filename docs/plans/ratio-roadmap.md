@@ -245,7 +245,7 @@ PC-4 and PC-9 in 11b).
 
 - 21 (authored and offered harnesses, security review): depends on 12. Checker rules for authored
   harnesses, not-offerable rule, closure hashes, `meta.author`. Ratio side does not block on Imperium.
-  Status: Ratio part in review (branch `feat/wt-s21-authored`; errata for draft 0.23). Codes
+  Status: Ratio part in review (branch `feat/wt-s21-authored`; spec draft 0.25). Codes
   C0042 to C0045, closure hashes on `ir::Package` and `LoadedProgram::closures`,
   `ratio::authored`, `ratio::decode_arguments`, authored frames never see secrets. HOST_API,
   TAPE and IR versions unchanged (3, 3, 2).
