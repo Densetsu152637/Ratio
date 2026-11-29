@@ -1,0 +1,68 @@
+// expect: check-ok
+// source: 09-examples.md 4
+
+meta { name: "tree_of_thought", version: "1.0.0", description: "Best-first search over partial solutions" }
+
+type Node = { steps: [Str], state: Str "What has been established so far" }
+type Proposals = { @len(1, 4) next: [Node] }
+enum Rating { sure, likely, unlikely, impossible }
+type Evaluation = { rating: Rating, solved: Bool, why: Str }
+
+pub harness search(problem: UserText) -> Untrusted<Str>
+  with { context: none, budget: { model_calls: 90, tokens: 300k } }
+{
+  let rate = memo(|n: Untrusted<Node>| evaluate(problem, n))
+  let root: Untrusted<Node> = { steps: [], state: problem }
+  let found = think.tree_search(root,
+    expand: |n| propose(problem, n),
+    score: |n| score_of(rate(n)),
+    is_goal: |n| rate(n).solved,
+    strategy: best_first, beam: 3, max_nodes: 30, max_depth: 6)
+  eval.metric("expanded", math.to_float(found.expanded))
+  eval.label("goal_reached", if found.goal_reached { "yes" } else { "no" })
+  if found.goal_reached {
+    text.join(found.best.steps, "\n")
+  } else {
+    "No complete solution found. Most promising partial solution:\n{text.join(found.best.steps, "\n")}"
+  }
+}
+
+fn propose(problem: UserText, n: Untrusted<Node>) -> [Untrusted<Node>] {
+  model.generate_as::<Proposals>(prompt {
+    instruct "Propose up to four different next steps. Each must follow from the current state."
+    task problem
+    data text.join(n.steps, "\n") as "steps so far"
+    data n.state as "current state"
+    format Proposals
+  }, opts: { sampling: { temperature: 0.8 } }).next
+    .map(|c| { steps: n.steps + c.steps, state: c.state })
+}
+
+fn evaluate(problem: UserText, n: Untrusted<Node>) -> Untrusted<Evaluation> {
+  model.generate_as::<Evaluation>(prompt {
+    instruct "Rate how likely this partial solution is to lead to a correct solution, and say whether it already is one."
+    task problem
+    data text.join(n.steps, "\n") as "partial solution"
+    format Evaluation
+  }, opts: { sampling: { temperature: 0.0 } })
+}
+
+fn score_of(e: Untrusted<Evaluation>) -> Float {
+  match e.rating {
+    sure => 1.0,
+    likely => 0.6,
+    unlikely => 0.2,
+    impossible => 0.0,
+  }
+}
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+  let answer = search(turn.message)
+  context.append_assistant(conv, answer)
+  { text: answer, status: ReplyStatus.done }
+}
