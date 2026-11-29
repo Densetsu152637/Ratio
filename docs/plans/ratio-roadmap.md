@@ -239,7 +239,7 @@ PC-4 and PC-9 in 11b).
 
 - Depends on: 11. Owned paths: prompt rendering, `model.*`, `think.*`, `conformance/framing/**`.
 - Acceptance checks: scripted-host tests per built-in; prompt rendering snapshots; framing vectors.
-- Status: in review (branch feat/wt-s12-model). HOST_API_VERSION 3 and TAPE_VERSION 3.
+- Status: in review (branch feat/wt-s12-model). HOST_API_VERSION 3, TAPE_VERSION 3 and IR_VERSION 2.
 
 ## Ratio parts of the shared stages
 

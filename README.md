@@ -41,7 +41,7 @@ recorded on the turn sequence and verified in replay.
 Stage 12 is built (in review): prompt rendering by chapter 05's framing rules with the shared
 framing vectors, every `model` and `think` built-in that runs without the engine's
 conversations, structured generation with bounded repairs, `model.stream` with `until` and its
-deltas on the tape, and early stopping (`HOST_API_VERSION` and `TAPE_VERSION` 3).
+deltas on the tape, and early stopping (`HOST_API_VERSION` and `TAPE_VERSION` 3, `IR_VERSION` 2).
 Stage 8 adds `json`, `list` and `map`. Stage C makes the checker complete for harness
 authors: every built-in outside the stage 9 data modules has a checked signature, and the
 `ratio check` command checks packages on disk. Ratio is a language in its own right: this repository holds its specification,

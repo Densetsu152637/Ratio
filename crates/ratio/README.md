@@ -57,7 +57,8 @@ Stage 12 adds `model` and `think` (see
 prompts by chapter 05's framing rules (the helpers the engine must match, and the shared vectors
 in `conformance/framing/`); a model request reaches the host rendered, with its schema, attempt
 and switches; `Host::stream` streams; an entry's `context: main` system prompt reaches the host
-in `FrameCtx::main_system`. `HOST_API_VERSION` and `TAPE_VERSION` are 3. `STAGE` is 12.
+in `FrameCtx::main_system`. `HOST_API_VERSION` and `TAPE_VERSION` are 3, and `IR_VERSION` is 2
+(the canonical form gained the built-in prompt texts' digests). `STAGE` is 12.
 
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in
