@@ -38,11 +38,23 @@ other than the entry is named `<module path>::<name>`.
 ### What a test runs in
 
 Each test is the entry of a session at the path `test@<index>`: the default limits, no budget
-but what its `with` blocks set, unattended (`session.ask` raises `Question`), `sees` empty, and
-the seed `sha256("ratio-test" ‖ build hash ‖ name)`. The testing host's wall clock starts at
-2026-01-01T00:00:00Z for every test and for its replay, advancing a millisecond per reading;
-timers fire at once. Every model is a hosted one (so a secret is never sent to one), priced at
-zero unless the script says what a reply cost.
+but what its `with` blocks set, unattended (`session.ask` raises `Question`), `sees` only
+`secrets`, and the seed `sha256("ratio-test" ‖ build hash ‖ name)`. Seeing `secrets` lets a
+test hold a labelled value (a reply scripted `secret: true`) and check where it may go; a test
+has no authority (every effect is answered from its own script), so nothing is widened by it.
+The testing host's wall clock starts at 2026-01-01T00:00:00Z for every test and for its
+replay, advancing a millisecond per reading; timers fire at once.
+
+Models: a model named `local` or `local:<name>` is a local scripted model, which may take a
+labelled prompt; every other is hosted, and a labelled prompt to it is refused
+(`Denied { by: secrecy }`). All are priced at zero unless the script says what a reply cost.
+A routed reference (`model.route(location: local)`) cannot be told apart: under host API 3 it
+reaches every host as the frame's or the default model, with the route only in its options, so
+the guard treats it as hosted (see the deviations below).
+
+The testing host answers `trust` and `as_task` with the value itself, so **tests do not
+exercise trust-site policy**: an engine's audit or refusal of a trust site is the engine's to
+test.
 
 ### Scripts
 
@@ -76,16 +88,25 @@ are secrecy sinks too, so a labelled value cannot be scripted back as an unlabel
 
 A folder package keeps them in `<dir>/fixtures/<name>.json` and `<dir>/golden/<name>.txt`; a
 one-file package `<stem>.ratio`, in `<stem>.fixtures/` and `<stem>.golden/` beside it. A fixture
-is at most 16 MiB and nested at most 128 deep; it comes back as `Json`. A golden compares with
+is at most 16 MiB and nested at most 128 deep, and a test reads at most 64 MiB of fixtures in
+all (`MAX_FIXTURE_TOTAL`: a fixture's value is built before the machine's heap sees it, so this
+bounds that memory however often a test reads); it comes back as `Json`. A golden compares with
 line endings normalised to `\n`; a mismatch fails the test with a line diff (at most 200
 lines), and `--update-golden` writes the file instead.
 
 Confinement: a name is `[a-z0-9][a-z0-9_.-]{0,63}`, without `..` or a final `.`, and never a
 Windows device name (`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`), on every
 platform. Every component from the package folder down is read with metadata that does not
-follow links, and a symbolic link, a junction or any other reparse point is refused. A golden
-is written to a new file created exclusively in the golden folder (never following a link),
-then renamed over the target, so a link there is replaced, not written through. The built-in
+follow links, and a symbolic link, a junction or any other reparse point is refused. The file
+is opened without following a link (`O_NOFOLLOW` on Unix, `FILE_FLAG_OPEN_REPARSE_POINT` on
+Windows) and its handle checked again; on Unix a file with another name (a hard link) is
+refused. A golden is written to a new file created exclusively in the golden folder (never
+following a link), the folder is checked again just before the rename, and the file is then
+renamed over the target, so a link there is replaced, not written through.
+
+**What bounds a test.** Its steps, heap and call depth are the default limits; its file reads
+are the fixture bounds above and goldens of at most a string's limit; a golden diff is
+quadratic only up to a fixed size; nothing else reads or writes files, and no tool runs. The built-in
 packages' `fixtures/` and `golden/` are embedded read-only beside their sources; their goldens
 are updated only from the source folder.
 
@@ -123,6 +144,35 @@ unchanged, the exact two-sided sign test on the discordant ones, and the ratios 
 and mean tokens with a paired bootstrap 95 % interval (10,000 resamples, seeded from the two
 reports' digests). It never prints a verdict. Live scoring is the engine's
 (`imperium run --suite`), through the same library (`ratio::suite`).
+
+## Deviations from the design (errata for it)
+
+These were accepted at review and are listed for the design's text (slice T):
+
+- A test's frame sees `secrets` (the design's TS-1 says `sees` empty), so secrecy paths can be
+  tested; a test has no authority, so nothing widens.
+- A test runs as the entry of a session at `test@<index>` (an entry frame), not a frame of a new
+  kind `test`, which would need a change to the machine.
+- `ScriptedReply.tool_calls` is refused (`Invalid`): host API 3 carries no tool calls in a model
+  reply; it waits for a later host API. `finish` takes `stop`, `length` and `cancelled` only;
+  `error` takes the kinds a host raises (`ModelFailed`, `SchemaMismatch` as `ModelFailed`,
+  `ToolFailed`, `RateLimited`, `Timeout`, `NotFound`, `Invalid`, `Unsupported`, `Denied`).
+- In a concurrent branch a reply named by `attempt` or `sample` also names its call, not only
+  one with `when` (what `model.generate_n` and `think.self_consistency` need).
+- The script built-ins are secrecy sinks as well as engine effects.
+- The design's security paragraph says a test costs "CPU bounded by the limits"; memory and file
+  reads are bounded too, by the fixture bounds (16 MiB each, 64 MiB per test) and the golden
+  read bound, as "What bounds a test" above says.
+- The testing host answers `trust` and `as_task` with the value; `eval.mode` is not answered
+  (`Unsupported`).
+- Local models are named (`local`, `local:<name>`); a routed reference reaches no host as its
+  route under host API 3 (the bridge names it by the frame's or the default model), which slice
+  D's host API 4 should carry.
+- A suite's report gives each run's tokens as one total: a tape keeps no split of input and
+  output, and a replay must report what the recording did. `cost_per_pass` is the total cost
+  over the passing runs; a scorer's model calls are scripted from `ratio_fixtures.scorer_model`;
+  kept tapes are named `<task id>.<run>.jsonl`; a suite run's frame, like a test's, sees
+  `secrets` only.
 
 The corpus is `conformance/tests/` (each file's header says how many tests pass and which fail
 with what) and `conformance/suites/` (a scripted suite, its expected report and a comparison
