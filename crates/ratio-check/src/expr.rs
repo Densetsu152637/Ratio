@@ -1362,6 +1362,8 @@ impl Checker<'_> {
                 let tparams = b.tparams.clone();
                 let ty = self.lower_type(b.origin(), &tparams, t);
                 self.require_schema(b, ty, t.span, "a `format` section's type");
+                // Lowering resolves it for the schema a `format` section renders (stage 12).
+                self.record_type(b.module, t.span, ty);
                 true
             }
             S::Context(e) => {

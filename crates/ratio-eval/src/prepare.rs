@@ -80,7 +80,7 @@ pub(crate) enum PCatch {
 #[derive(Debug)]
 pub(crate) enum PPrompt {
     Section(SectionKind, Box<[NodeId]>),
-    Format(Arc<str>),
+    Format(Arc<str>, Option<u32>),
     If(NodeId, u32, u32),
     For(PatId, NodeId, u32),
 }
@@ -1016,7 +1016,7 @@ impl Preparer<'_> {
             .iter()
             .map(|p| match p {
                 ir::PromptPart::Section(kind, xs) => PPrompt::Section(*kind, self.exprs(xs)),
-                ir::PromptPart::Format(t) => PPrompt::Format(Arc::from(t.as_str())),
+                ir::PromptPart::Format(t, ty) => PPrompt::Format(Arc::from(t.as_str()), *ty),
                 ir::PromptPart::If { cond, then, else_ } => {
                     let c = self.expr(cond);
                     let t = self.prompt(then);

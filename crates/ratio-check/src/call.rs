@@ -244,6 +244,27 @@ impl Checker<'_> {
                 } else {
                     format!("{module}.{name}")
                 };
+                // `model.stream`'s callbacks: `until` makes no effect, `on_text` only streams
+                // and logs.
+                if let Some(&level) = b.callback.last() {
+                    let output = module == "log" || shown == "session.stream";
+                    if level == 2 || !output {
+                        let which = if level == 2 { "`until`" } else { "`on_text`" };
+                        self.report(
+                            b.origin(),
+                            Code::EffectfulCallback,
+                            span,
+                            format!(
+                                "{how} `{shown}` makes effects, which `model.stream`'s {which} may not do{}",
+                                if level == 2 {
+                                    ""
+                                } else {
+                                    " (only `session.stream` and logging)"
+                                }
+                            ),
+                        );
+                    }
+                }
                 b.log
                     .direct
                     .push((span, format!("{how} `{shown}` makes effects")));
@@ -253,12 +274,18 @@ impl Checker<'_> {
                     .direct
                     .push((span, format!("{how} the harness `{name}` makes effects")));
                 b.log.harnesses.push(r);
+                if b.callback.last().is_some() {
+                    b.log.in_until.push((r, span));
+                }
                 if b.branch > 0 {
                     b.log.in_branch.push((r, span));
                 }
             }
             (FnKind::Fn | FnKind::Prompt, Origin::Module(_)) => {
                 b.log.calls.push((r, span));
+                if b.callback.last().is_some() {
+                    b.log.in_until.push((r, span));
+                }
                 if b.branch > 0 {
                     b.log.in_branch.push((r, span));
                 }
@@ -966,6 +993,17 @@ impl Checker<'_> {
     /// Notes a call of a function value: a harness value makes effects; any other is noted
     /// for the rule on harness defaults and configuration.
     fn log_value_call(&mut self, b: &mut Body, span: Span, harness: bool) {
+        // Inside `model.stream`'s callbacks a function value's effects cannot be checked, so
+        // calling one is refused (conservatively).
+        if b.callback.last().is_some() {
+            self.report(
+                b.origin(),
+                Code::EffectfulCallback,
+                span,
+                "calling a function value, whose effects cannot be checked, in a callback of `model.stream`, which may make no effect (`on_text`: but `session.stream` and logging)"
+                    .to_owned(),
+            );
+        }
         if harness {
             b.log
                 .direct
@@ -1336,7 +1374,37 @@ impl Checker<'_> {
                     .get(i)
                     .is_some_and(|p| branching.contains(&p.name.as_str()));
                 b.branch += u32::from(in_branch);
+                let callback = match (
+                    std_name.as_ref().map(|(m, n)| (*m, n.as_str())),
+                    sig.params.get(i),
+                ) {
+                    (Some(("model", "stream")), Some(p)) if p.name == "until" => Some(2),
+                    (Some(("model", "stream")), Some(p)) if p.name == "on_text" => Some(1),
+                    _ => None,
+                };
+                if let Some(c) = callback {
+                    b.callback.push(c);
+                }
                 let got = self.expr(b, value, Some(params[i]));
+                if callback.is_some() {
+                    b.callback.pop();
+                    // Only a closure written in place (checked where it stands) or a named
+                    // function (checked through what it calls) may be a callback: any other
+                    // function value's effects cannot be checked, so it is refused.
+                    let named = matches!(
+                        self.tables[b.module.0].res.get(&Key::from(value.span)),
+                        Some(Res::Item(_))
+                    );
+                    if !is_closure(value) && !named {
+                        self.report(
+                            b.origin(),
+                            Code::EffectfulCallback,
+                            value.span,
+                            "a function value whose effects cannot be checked, as a callback of `model.stream` (pass a closure written here, or a named function)"
+                                .to_owned(),
+                        );
+                    }
+                }
                 b.branch -= u32::from(in_branch);
                 saw_error |= self.types.resolve(got) == TypeId::ERROR;
                 if self.mismatch(b, value.span, got, params[i]) {

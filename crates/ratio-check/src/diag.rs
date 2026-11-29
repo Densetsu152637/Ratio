@@ -126,6 +126,10 @@ codes! {
     /// `par_map`, `par_map_settled`, `par_fold`) or `par_fold`'s `step`, directly or in a
     /// function or harness called there (chapter 03, "Branch restrictions").
     BranchStateWrite => "C0040",
+    /// An effect in `model.stream`'s `until` (directly, or through a function or harness called
+    /// there), or in its `on_text` other than `session.stream` and logging (chapter 06, `model`;
+    /// stage 12).
+    EffectfulCallback => "C0041",
 }
 
 impl Code {

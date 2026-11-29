@@ -6,6 +6,7 @@
 //! suppressed in replay). A built-in the table does not know reaches no host at all.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -95,6 +96,15 @@ pub(crate) enum Call {
     /// A tool call, admitted as this many tool calls.
     Tool(ToolInvocation, u64),
     Model(ModelRequest),
+    /// A streamed model call (`model.stream`).
+    Stream(ModelRequest),
+    /// The next item, or the cancellation, of the stream the branch has open.
+    StreamNext,
+    StreamCancel,
+    /// `model.embed`.
+    Embed(Vec<Labelled<String>>, Option<ModelRef>),
+    /// `model.chat` on a conversation.
+    Chat(super::ConvId, super::ChatRequest),
     Approve(ApprovalRequest),
     /// Output-only: no result, no tape entry, suppressed in replay.
     Event(RatioEvent),
@@ -106,8 +116,35 @@ pub(crate) enum Call {
 impl Call {
     /// Whether the program reads the effect's response (it gets a tape entry).
     pub(crate) fn input_bearing(&self) -> bool {
-        !matches!(self, Call::Event(_))
+        !matches!(self, Call::Event(_) | Call::StreamNext | Call::StreamCancel)
     }
+}
+
+/// The arguments a model request's tape digest covers: the program's options, the rendered
+/// request's canonical text as `p` (with the request's labels, so a secret prompt's digest is
+/// keyed), and the schema, attempt and switches.
+pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
+    let mut a = m.options.clone();
+    a.push((
+        Arc::from("p"),
+        Value::text(&m.rendered.canonical()).with_labels(m.rendered.labels()),
+    ));
+    if let Some(s) = &m.schema {
+        a.push((Arc::from("~schema"), Value::text(s)));
+    }
+    let mut flags = format!("a{}", m.attempt);
+    if let Some(t) = m.temperature {
+        let _ = write!(flags, " t{t}");
+    }
+    if m.logprobs {
+        flags.push_str(" logprobs");
+    }
+    if m.raw {
+        flags.push_str(" raw");
+    }
+    a.push((Arc::from("~call"), Value::text(&flags)));
+    a.sort_by(|x, y| x.0.cmp(&y.0));
+    a
 }
 
 /// The tool a `tools.*` built-in calls, or `None` for an engine read that calls none.
@@ -194,9 +231,15 @@ pub(crate) fn class_of(host: &dyn super::Host, frame: &FrameCtx, call: &Call) ->
     match call {
         Call::Tool(t, _) => host.tool_class(frame, &t.tool),
         Call::Op(o) => operation_class(&o.builtin),
-        Call::Model(_) | Call::Approve(_) | Call::Event(_) | Call::Unknown(_) => {
-            ToolClass::abort(false)
-        }
+        Call::Model(_)
+        | Call::Stream(_)
+        | Call::StreamNext
+        | Call::StreamCancel
+        | Call::Embed(..)
+        | Call::Chat(..)
+        | Call::Approve(_)
+        | Call::Event(_)
+        | Call::Unknown(_) => ToolClass::abort(false),
     }
 }
 
@@ -261,30 +304,7 @@ pub(crate) fn classify(req: &EffectRequest) -> Call {
         });
     }
     if t.effects.iter().any(|e| e == "model") {
-        let prompt_name = ["p", "text", "input"]
-            .into_iter()
-            .find(|n| arg(&args, n).is_some());
-        let prompt = prompt_name
-            .and_then(|n| arg(&args, n))
-            .cloned()
-            .unwrap_or_default();
-        let max_tokens = arg(&args, "opts")
-            .and_then(|o| o.field("max_tokens"))
-            .and_then(|m| m.as_int())
-            .and_then(|m| u64::try_from(m).ok());
-        let model = model_of(&req.frame, &args);
-        let options = args
-            .into_iter()
-            .filter(|(n, _)| Some(&**n) != prompt_name)
-            .collect();
-        return Call::Model(ModelRequest {
-            builtin,
-            model,
-            prompt,
-            max_tokens,
-            options,
-            secret: false,
-        });
+        return model_call(req, builtin, args);
     }
     if let Some(tool) = tool_name(b, &args) {
         // `dispatch_all` runs as many tool calls as it is given.
@@ -313,4 +333,194 @@ pub(crate) fn classify(req: &EffectRequest) -> Call {
         args,
         secret: false,
     })
+}
+
+/// The `max_tokens` a call's options ask for (`opts.sampling.max_tokens`, or `opts.max_tokens`).
+fn max_tokens_of(args: &[(Arc<str>, Value)]) -> Option<u64> {
+    let opts = arg(args, "opts")?;
+    opts.field("sampling")
+        .and_then(|s| s.field("max_tokens"))
+        .or_else(|| opts.field("max_tokens"))
+        .and_then(|m| m.as_int())
+        .and_then(|m| u64::try_from(m).ok())
+}
+
+/// The host call a model built-in's effect makes. Every model call a `model.*` or `think.*`
+/// built-in makes carries its rendered request; one that does not (a built-in this stage does
+/// not carry yet) reaches no host.
+fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value)>) -> Call {
+    use crate::model::CallKind;
+    let model = model_of(&req.frame, &args);
+    if &*builtin == "model.embed" {
+        let texts = arg(&args, "texts")
+            .and_then(Value::elements)
+            .unwrap_or_default()
+            .iter()
+            .map(|t| Labelled::new(t.as_text().unwrap_or_default().to_owned(), t.quick()))
+            .collect();
+        let m = arg(&args, "model")
+            .and_then(model_name)
+            .map(|n| ModelRef(Arc::from(n)));
+        return Call::Embed(texts, m);
+    }
+    if &*builtin == "model.chat" {
+        let conv = arg(&args, "conv")
+            .and_then(Value::as_int)
+            .and_then(|c| u64::try_from(c).ok())
+            .unwrap_or(0);
+        let max_tokens = max_tokens_of(&args);
+        return Call::Chat(
+            super::ConvId(conv),
+            super::ChatRequest {
+                builtin,
+                model: Some(model),
+                max_tokens,
+                options: args,
+                secret: false,
+            },
+        );
+    }
+    let Some(spec) = &req.model else {
+        return Call::Unknown(builtin);
+    };
+    let max_tokens = max_tokens_of(&args);
+    // The inputs a built-in frames are in the rendered request; the rest are options.
+    let framed = [
+        "p",
+        "text",
+        "input",
+        "candidate",
+        "a",
+        "b",
+        "work",
+        "question",
+        "answer",
+        "goal",
+        "task",
+        "trace",
+        "claim",
+        "evidence",
+        "observations",
+        "answers",
+        "plan",
+        "step",
+        "reason",
+        "critique",
+        "items",
+        "context",
+        "instructions",
+    ];
+    let (dropped, mut options): (Vec<_>, Vec<_>) =
+        args.into_iter().partition(|(n, _)| framed.contains(&&**n));
+    // What the rendered request holds is not sent twice, but its labels always count.
+    let inputs = dropped
+        .iter()
+        .fold(crate::labels::Labels::NONE, |l, (_, v)| l | v.quick());
+    if !inputs.is_empty() {
+        options.push((Arc::from("~inputs"), Value::unit().with_labels(inputs)));
+    }
+    let m = ModelRequest {
+        builtin,
+        model,
+        rendered: Arc::clone(&spec.rendered),
+        max_tokens,
+        options,
+        schema: spec.schema.clone(),
+        attempt: spec.attempt,
+        temperature: spec.temperature,
+        logprobs: spec.logprobs,
+        raw: spec.raw,
+        secret: false,
+    };
+    match spec.kind {
+        CallKind::Generate => Call::Model(m),
+        CallKind::Stream => Call::Stream(m),
+        CallKind::StreamNext => Call::StreamNext,
+        CallKind::StreamCancel => Call::StreamCancel,
+    }
+}
+
+/// The value a model reply is given to the machine (and taped) as: its text, or, when it came
+/// with token log probabilities, `{ text, tokens: [{ token, logprob, top: [{ token, logprob }] }] }`.
+pub(crate) fn response_value(r: &super::ModelResponse) -> Value {
+    let text = Value::text(&r.text.value).with_labels(r.text.labels);
+    let Some(tokens) = &r.tokens else {
+        return text;
+    };
+    let tok = |t: &str, lp: f64| {
+        Value::record(vec![
+            ("logprob", Value::float(lp)),
+            ("token", Value::text(t).with_labels(r.text.labels)),
+        ])
+    };
+    let mut items = Vec::with_capacity(tokens.len());
+    for t in tokens {
+        let top: Vec<Value> = t
+            .top
+            .iter()
+            .filter_map(|(s, lp)| tok(s, *lp).ok())
+            .collect();
+        let Ok(top) = Value::list(top) else {
+            return text;
+        };
+        let Ok(rec) = Value::record(vec![
+            ("logprob", Value::float(t.logprob)),
+            ("token", Value::text(&t.token).with_labels(r.text.labels)),
+            ("top", top),
+        ]) else {
+            return text;
+        };
+        items.push(rec);
+    }
+    match Value::list(items)
+        .and_then(|l| Value::record(vec![("text", text.clone()), ("tokens", l)]))
+    {
+        Ok(v) => v,
+        Err(_) => text,
+    }
+}
+
+/// The reply a taped model answer holds ([`response_value`] read back).
+pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
+    let (text, tokens) = if let Some(t) = v.as_text() {
+        (Labelled::new(t.to_owned(), v.quick()), None)
+    } else {
+        let t = v.field("text").unwrap_or_default();
+        let tokens = v.field("tokens").and_then(|l| l.elements()).map(|items| {
+            items
+                .iter()
+                .map(|i| super::TokenLogprob {
+                    token: i
+                        .field("token")
+                        .and_then(|x| x.as_text().map(str::to_owned))
+                        .unwrap_or_default(),
+                    logprob: i.field("logprob").and_then(|x| x.as_float()).unwrap_or(0.0),
+                    top: i
+                        .field("top")
+                        .and_then(|x| x.elements())
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|e| {
+                            (
+                                e.field("token")
+                                    .and_then(|x| x.as_text().map(str::to_owned))
+                                    .unwrap_or_default(),
+                                e.field("logprob").and_then(|x| x.as_float()).unwrap_or(0.0),
+                            )
+                        })
+                        .collect(),
+                })
+                .collect()
+        });
+        (
+            Labelled::new(t.as_text().unwrap_or_default().to_owned(), v.quick()),
+            tokens,
+        )
+    };
+    super::ModelResponse {
+        text,
+        usage: super::Usage::default(),
+        tokens,
+        finish: super::Finish::Done,
+    }
 }

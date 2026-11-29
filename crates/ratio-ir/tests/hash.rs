@@ -77,18 +77,18 @@ harness helper(n: Int) -> Int {
 }
 "#;
 
-/// The IR hash of `PROGRAM` at `IR_VERSION` 1. It must be the same on every platform; it
+/// The IR hash of `PROGRAM` at `IR_VERSION` 2. It must be the same on every platform; it
 /// changes only when the canonical form does (which bumps `IR_VERSION`) or the program does.
-const SNAPSHOT: &str = "73e43aeee4222531754631aa73ddb8e322179a53356ec14e04bcc639ca8409b8";
+const SNAPSHOT: &str = "59737aeed9aaabeb268c8f0f83485bc290a39127c14707bfcced6d8e85ac01c4";
 
 #[test]
 fn the_hash_is_stable_across_platforms() {
-    assert_eq!(IR_VERSION, 1);
+    assert_eq!(IR_VERSION, 2);
     let p = lower(PROGRAM);
     assert_eq!(p.packages.len(), 1);
     let text = canon::canonical_text(&p, 0).expect("within the depth");
     assert!(
-        text.starts_with("ratio-ir 1\nstdlib 1\npackage \"user:app\"\nmodule \"main.ratio\"\n")
+        text.starts_with("ratio-ir 2\nstdlib 1\npackage \"user:app\"\nmodule \"main.ratio\"\n")
     );
     assert_eq!(ratio_check::sha256(text.as_bytes()), p.packages[0].hash);
     assert_eq!(

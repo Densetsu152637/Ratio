@@ -26,6 +26,7 @@ mod ecma;
 mod json;
 mod list;
 mod map;
+mod prompt;
 mod regex;
 mod text;
 mod util;
@@ -130,6 +131,11 @@ pub(crate) enum TaskStep {
     /// Debit these steps (a charge known only once the callbacks have run), then resume with
     /// [`Resume::Charged`].
     Charge(u64),
+    /// Make a model call, an effect of the built-in's own (stage 12), and resume with its
+    /// answer.
+    Model(Box<crate::model::Effect>),
+    /// Start a concurrent construct (stage 12) and resume with its result.
+    Fork(Box<crate::model::Fork>),
 }
 
 /// A built-in that calls back into the program: a small state machine the evaluator drives,
@@ -140,6 +146,8 @@ pub(crate) trait Task: Send + Debug {
     fn catches(&self) -> bool {
         false
     }
+    /// The call node it was made at (for the constructs and effects it starts).
+    fn bind(&mut self, _node: crate::prepare::NodeId, _site: u32) {}
 }
 
 type Args = [Option<Value>];
@@ -429,6 +437,20 @@ table! {
     "text.extract_json", Linear, A(s_first), OFFLOAD, Imp::Pure(t::extract_json);
     "text.code_blocks", Linear, A(s_two), OFFLOAD, Imp::Pure(t::code_blocks);
     "text.quote", Linear, A(s_two), OFFLOAD, Imp::Pure(t::quote);
+    "model.render", Linear, A(s_weight_first), NONE, Imp::Pure(prompt::render);
+    "model.prompt_hash", Linear, A(s_weight_first), NONE, Imp::Pure(prompt::prompt_hash);
+    "model.route", Const, A(s_none), NONE, Imp::Pure(prompt::route);
+    "think.vote", Const, A(s_none), NONE, Imp::Task(crate::model::vote);
+    "think.self_consistency", Const, A(s_none), NONE, Imp::Task(crate::model::self_consistency);
+    "think.best_of", Const, A(s_none), NONE, Imp::Task(crate::model::best_of);
+    "think.debate", Const, A(s_none), NONE, Imp::Task(crate::model::debate);
+    "think.refine", Const, A(s_none), NONE, Imp::Task(crate::model::refine);
+    "think.until", Const, A(s_none), NONE, Imp::Task(crate::model::until);
+    "think.check", Const, A(s_none), NONE, Imp::Task(crate::model::check);
+    "think.tree_search", Const, A(s_none), NONE, Imp::Task(crate::model::tree_search);
+    "think.beam_search", Const, A(s_none), NONE, Imp::Task(crate::model::beam_search);
+    "think.mcts", Const, A(s_none), NONE, Imp::Task(crate::model::mcts);
+    "think.uncertainty", Linear, A(s_weight_first), NONE, Imp::Pure(crate::model::uncertainty);
     "re.is_match", Product, R(regex::s_is_match), REGEX, Imp::Pure(regex::is_match);
     "re.find", Product, R(regex::s_find), REGEX, Imp::Pure(regex::find);
     "re.find_all", Product, R(regex::s_find), REGEX_ITER, Imp::Pure(regex::find_all);

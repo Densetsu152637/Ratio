@@ -1104,6 +1104,7 @@ impl Scheduler {
         order.extend([site, occ, u32::MAX]);
         t.order = order;
         t.inherited = self.deadline(p);
+        t.in_callback = self.tasks[p].stream.is_some() || self.tasks[p].in_callback;
         t.label = Arc::clone(&label);
         t.state = State::Idle;
         t.fold_step = true;
