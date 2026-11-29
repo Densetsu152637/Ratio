@@ -3,7 +3,10 @@
 Task DESIGN-LLM (user request: "make Ratio better for LLM work: finer control over detail, and
 better performance on specific tasks", with five directions the user approved: a test runner
 and scored evaluation, model routing and cascades, context budgeting, constrained decoding, and
-dynamic few-shot examples). Revision 2 applies the plan gate's twelve accepted findings
+dynamic few-shot examples). Revision 3 applies the delta review's five findings (the unmarked splice keeps marks; only the
+script built-ins are test-only, behind a test flag; per-sample scripted replies; one
+`TAPE_VERSION` bump per tape-changing slice; the overlay as `test` items) and two minor points.
+Revision 2 applies the plan gate's twelve accepted findings
 (rule 6 and `include`, the count route, the version plan, the DX record and labels, the test
 module, the test built-ins, the cascade's budget and outcomes, the label span, file confinement,
 citations, `ModelRequest`'s decoding field, and smaller points). Revision 1 was reviewed against
@@ -114,11 +117,13 @@ These are the acceptance bar; each proposal states how it meets them.
 
 **Versions.** One `HOST_API_VERSION` bump, 4, in slice D: the card's decoding capabilities, the
 request's `require_schema`, the reported mechanism, and a typed `count_tokens` (model, effect
-context, counting method; CB-3). One `TAPE_VERSION` bump, 4, taken by whichever of slice R (the
-cascade's `cap` event) and slice D (card fields on `admit` events, the mechanism on model
-entries, `count` entries) merges first; the later slices' records (C's `fit`, X's `select`) join
-version 4 when no release separates them from it, and take 5 otherwise. No `IR_VERSION` change. Each spec-bearing slice takes the next free draft at merge
-time (`main` is at 0.30).
+context, counting method; CB-3). **One `TAPE_VERSION` bump per tape-changing slice**, so a
+version never names more than one format: in the planned order, R takes 4 (the cascade's `cap`
+event), D takes 5 (card fields on `admit` events, the mechanism on model entries, `count`
+entries), C takes 6 (the `fit` event) and X takes 7 (the `select` event); a slice that lands in
+another order takes the next free number. T, E and S do not change the tape format. No
+`IR_VERSION` change. Each spec-bearing slice takes the next free draft at merge time (`main` is at
+0.30).
 
 ## TS: tests and scored evaluation
 
@@ -157,17 +162,22 @@ and `harnesses.check` with `test: true` call, so all three report the same resul
 
 **The test build: an overlay.** A `test` block sees the private items of the module it is
 written in, so a separate module that imports the package cannot hold it. Lowering with tests on
-lowers each module's `test "name" { … }` blocks as nullary functions **of that module**, kept in
-an **overlay**: a per-module table beside the module's functions that the canonical
-serialisation and the IR hash skip. Site ids are node indexes within the package; the overlay's
+lowers each module's `test "name" { … }` blocks as nullary functions **of that module**: the
+**overlay**. Overlay entries are items in the module's `items` (`crates/ratio-ir/src/ir.rs:74-82`),
+in the slots tests already occupy by source index (today `None`, "items with no run-time
+meaning"), filled as `Some(Item)` marked `test`. So `prepare` already walks them as it walks every
+item, with no change to `prepare.rs`; `canon.rs` skips items marked `test`, so the canonical
+serialisation and the IR hash are the build's without tests; and the closure hash
+(`crates/ratio-ir/src/closure.rs`), computed over IR hashes, versions and digests, skips them as
+well (asserted by a test, not by new code). Site ids are node indexes within the package; the overlay's
 nodes are numbered **after** every node of the package (from the package's last index plus one,
 module by module in module order, block by block in source order), so every package node keeps
 its index, and every site id, effect key and the package hash are those of the build without
 tests. Adding or editing a test therefore never changes a package hash or forces a re-selection.
 Tests in non-entry modules (imported by path) are collected the same way, each run with its own
 module's scope, and named `<module path>::<name>` in reports. The test build's own hash (the
-package hash and the overlay's digest) is written in each test tape's header. Preparing the
-overlay needs no change in `prepare.rs`: its entries are ordinary functions.
+package hash and the overlay's digest) is written in the report, beside each kept tape; the tape
+format is unchanged (its header already names the IR and the root).
 
 **Each test** runs as an entry frame of kind `test` at path `test@<index>`, with chapter 07's
 default limits, no budgets but those its `with` blocks set, `attended: false` (so
@@ -195,10 +205,19 @@ neither a model call nor a tool (`crates/ratio-eval/src/host/bridge.rs:338`), an
 runner's **testing host** (the scripted host plus the test script, the fixture reader and the
 golden store). So no task state, no new task step and no `machine.rs` change is needed (a task
 would need a task step for operations, which the protocol lacks,
-`crates/ratio-eval/src/builtins.rs:209-223`). `RatioHost`, and any host but the testing host,
-answers them with `Invalid`. Being effects, they are refused in constants, configuration and
-`state` (`C0016`), and they are taped as any input-bearing operation, so TS-3's replay sees the
-same script.
+`crates/ratio-eval/src/builtins.rs:209-223`). Being effects, they are refused in constants,
+configuration and `state` (`C0016`), and they are taped as any input-bearing operation, so TS-3's
+replay sees the same script.
+
+**Who refuses what.** Only `eval.script_model` and `eval.script_tool` are test-only. They are
+refused **twice**: the interpreter itself raises `Invalid` for either before any host is called
+unless the evaluation's settings carry the **test flag**, which only `ratio::test::run` sets (no
+host and no program can set it); and a host other than the testing host answers them with
+`Invalid` too (`RatioHost` included, asserted by a contract test). So no production host is ever
+the one that decides them. `eval.fixture` and `eval.golden` are **not** test-only: they keep their
+behaviour of `spec/06-stdlib/eval.md:32` and `:40` in headless runs and sessions (the task file's
+`ratio_fixtures.<name>`; recording the value as a metric attachment and returning `true`), and
+the testing host gives them the in-test behaviour below.
 
 **Ordering under concurrency.** A script call (`eval.script_model`, `eval.script_tool`) made in a
 concurrent branch (`par`, `race`, `par_map`, `par_map_settled`, `par_fold`, or a built-in's
@@ -212,10 +231,10 @@ replies as TS-2 says. So which branch gets which reply never depends on timing.
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
-| `eval.script_model` | `(replies: [ScriptedReply]) -> ()` | Appends to the test's script (TS-2) | `Invalid` (not under the testing host; in a concurrent branch) | `engine` |
+| `eval.script_model` | `(replies: [ScriptedReply]) -> ()` | Appends to the test's script (TS-2) | `Invalid` (no test flag; not under the testing host; in a concurrent branch) | `engine` |
 | `eval.script_tool` | `(name: Str, replies: [ScriptedToolReply]) -> ()` | Appends results for a tool. A call takes the first queued result whose `when` is contained in its arguments (every key of `when` present with an equal value); a tool call with no scripted result fails the test ("no scripted result for `<tool>`"); no tool ever runs live | `Invalid` (as `script_model`) | `engine` |
-| `eval.fixture` | `(name: Str) -> Json` | In tests: reads `<dir>/fixtures/<name>.json` for a package whose entry is `<dir>/main.ratio`, or `<stem>.fixtures/<name>.json` beside a one-file package `<stem>.ratio`, under the confinement rules below; at most 16 MiB and JSON nesting 128. The value is `Json`, so untrusted | `NotFound`, `Invalid` (name, path, size, nesting) | `engine` |
-| `eval.golden` | `(name: Str, value: Untrusted<Str>) -> Bool` | In tests: compares the text, line endings normalised to `\n`, with `<dir>/golden/<name>.txt` (or `<stem>.golden/`); a mismatch returns `false` and fails the test; `--update-golden` writes the file (below) and returns `true`. A labelled value is refused (it is a secrecy sink today) | `Denied { by: secrecy }`, `Invalid` (name, path) | `effect` |
+| `eval.fixture` | `(name: Str) -> Json` | In tests: reads `<dir>/fixtures/<name>.json` for a package whose entry is `<dir>/main.ratio`, or `<stem>.fixtures/<name>.json` beside a one-file package `<stem>.ratio`, under the confinement rules below; at most 16 MiB and JSON nesting 128. Elsewhere unchanged (`ratio_fixtures.<name>` of a headless task). The value is `Json`, so untrusted | `NotFound`, `Invalid` (name, path, size, nesting) | `engine` |
+| `eval.golden` | `(name: Str, value: Untrusted<Str>) -> Bool` | In tests: compares the text, line endings normalised to `\n`, with `<dir>/golden/<name>.txt` (or `<stem>.golden/`); a mismatch returns `false` and fails the test; `--update-golden` writes the file (below) and returns `true`. Elsewhere unchanged (a metric attachment, `true`). A labelled value is refused (it is a secrecy sink today) | `Denied { by: secrecy }`, `Invalid` (name, path) | `effect` |
 
 The folder names are an erratum: `spec/06-stdlib/eval.md:32` and `:40` name only the one-file
 form.
@@ -251,7 +270,7 @@ a test exercises the same taint as a live run. Tests never run in a session.
 
 **Host and Imperium.** No `Host` trait change: the test built-ins are `operate` operations.
 Imperium's `imperium harness test` and `harnesses.check` call `ratio::test::run` (which brings its
-own testing host) instead of a runner of their own. `RatioHost` answers the test operations with
+own testing host) instead of a runner of their own. `RatioHost` answers the script operations (`eval.script_model`, `eval.script_tool`) with
 `Invalid`; a contract test asserts it.
 
 ### TS-2 (adopt): a complete scripted host
@@ -273,12 +292,27 @@ type ScriptedReply = {
   tokens?: [TokenLogprob],      // log probabilities, for confidence (MR-1) and model.logprobs
   secret?: Bool,                // the reply comes labelled with the test label source
   finish?: Finish,
+  attempt?: Int,                // matches ModelRequest.attempt (samples, repairs)
+  sample?: Int,                 // matches the index of the innermost enclosing branch
 }
 type ScriptedUsage = { input: Int, output: Int, cost?: Money }
 ```
 
 `tokens` must concatenate to the reply text (checked when scripted; `Invalid` otherwise), so
 MR-1's span rule can be tested exactly.
+
+**Samples.** Sampling sends the same request text for every sample, so `when` alone cannot give
+each sample its own reply, and under the concurrency rule above identical matches that differ
+would fail the test. A reply with `attempt` matches only a request whose `ModelRequest.attempt`
+equals it (`crates/ratio-eval/src/host/mod.rs:398-399`): `model.generate_n` numbers its samples
+that way (each sample's ask is given its index as its attempt,
+`crates/ratio-eval/src/model/native.rs:38-45`), and repairs continue the count. Built-ins that
+sample through a callback (`think.self_consistency`, `think.best_of`) make each sample's calls in
+the sample's branch, at attempt 0, so for them a reply uses `sample`, matched against the index
+of the innermost enclosing branch of the call's effect key (the branch indexes of chapter 01,
+`spec/01-purpose-and-model.md:157-165`). `think.vote` makes no model call. Matching takes `when`,
+`attempt` and `sample` together (each, when given, must match); the concurrency rule then
+applies to what remains, so a scripted sample set is deterministic whatever the completion order.
 
 ### TS-3 (adopt): every test runs twice
 
@@ -375,9 +409,17 @@ digests, so the report is reproducible). It reports the numbers; it never prints
   the expectation lines `// expect: test-pass <n>` and `// expect: test-fail "<name>" <kind>`;
   cases: `when` order and the fallback; an unscripted tool fails the test; a golden mismatch and
   `--update-golden`; a fixture name with `..`, a separator or a link refused; a labelled value to
-  `eval.golden` refused; `eval.script_model` in a constant raises `Invalid`; `secret: true`
-  replies refused at a scripted hosted model; a test using `par` under jitter passes TS-3.
-- A hash snapshot: adding a test to a `std` package leaves its package hash unchanged.
+  `eval.golden` refused; `eval.script_model` in a constant is refused (`C0016`); `secret: true`
+  replies refused at a scripted hosted model; a test using `par` under jitter passes TS-3;
+  `model.generate_n` with `n: 3` and three replies with `attempt: 0`, `1` and `2` and different
+  texts returns them in sample order under every jitter seed, and `think.self_consistency` with
+  three `sample`-scripted replies votes on exactly those three.
+- Test flag: an evaluation without it (a scripted host that is not the testing host, and
+  `RatioHost` in the contract suite) raises `Invalid` for `eval.script_model` before any host is
+  called; `eval.fixture` in a headless run still returns `ratio_fixtures.<name>`, and
+  `eval.golden` outside tests still returns `true`.
+- Hash snapshots: adding a test to a `std` package leaves its package hash and its closure hash
+  unchanged; a test in a non-entry module sees that module's private items.
 - `conformance/suites/`: a scripted suite of three tasks and its expected report byte for byte
   (wall times excluded), and a baseline comparison with one regressed task.
 - **Acceptance:** `ratio test --std default` and every `conformance/tests/` file give their
@@ -414,7 +456,8 @@ the structured reply, and:
   (`crates/ratio-eval/src/model/ask.rs:428`) is given a span-reporting mode that returns, with
   the decoded value, the raw byte range of the string literal's contents (between its quotes,
   code fences and leading text included in the offsets); when the raw contents differ from the
-  decoded label (an escape such as `bug` or `\"`), or the reply is a bare word for a string
+  decoded label (an escape: the reply `"b\u0075g"` decodes to the label `bug` but its raw
+  contents are `b\u0075g`), or the reply is a bare word for a string
   schema whose raw text is not exactly the label, the confidence is `none`, since tokens of an
   escaped spelling are not the label's tokens;
 - the **label tokens** are the tokens whose byte range overlaps the span, offsets being the
@@ -512,7 +555,7 @@ return). A refusal by the frame's or an ancestor's cap propagates as `Budget` al
 made inside `accept` are charged to the frame, at their own sites, not to the node. **Tape.** The
 node is named by the cascade's effect key; its opening and caps are a `cap` event on the turn
 sequence, and its admissions name it, so replay rebuilds and checks it like a frame's node. This
-is a tape change: it takes `TAPE_VERSION` 4 if slice R merges before D, else it joins D's.
+is a tape change: slice R bumps `TAPE_VERSION` (to 4 in the planned order).
 
 **Labels.** The result's own labels are the prompt's, every reply's examined, and every `accept`
 result's (each decided which candidate is returned, as `list.find`'s predicate does); the value
@@ -595,7 +638,8 @@ any call. Slice D's `Card.logprobs` later lets a cascade skip asking a backend t
   `Unsupported` propagates; neither `accept` nor `min_confidence` is refused; `Σ
   attempts[].usage` equals the `budget` node's spend; record then replay gives identical
   `Cascaded` values, and a tape whose `cap` event changes a cap raises `Replay`.
-- MR-1 span: a label written with an escape (`"bug"`) gives `none`; a label after a code
+- MR-1 span: a label written with an escape (the reply `"b\u0075g"` for the variant `bug`)
+  gives `none`; a label after a code
   fence and leading prose gives the confidence of exactly its tokens.
 - `conformance/taint/`: an effect guarded by `c.accepted` warns `C0039`; a `trust` guarded by a
   confidence warns `C0053`; `c.value` is refused in a `system` section.
@@ -719,14 +763,20 @@ not record it, and replay forwards it to the live host (`crates/ratio-eval/src/t
 which is sound only because admission replays its recorded input instead; `model.count_tokens`
 has no evaluator. Two ways:
 
-- **(a), recommended:** a typed `count_tokens(self: Arc<Self>, frame, cx: EffectCtx, model:
-  ModelRef, what: Countable) -> HostFuture<Result<TokenCount, HostError>>`, with
+- **(a), recommended:** a typed `count_tokens(self: Arc<Self>, frame, cx: Option<EffectCtx>,
+  model: ModelRef, what: Countable) -> HostFuture<Result<TokenCount, HostError>>`, with
   `TokenCount { tokens, method: exact | calibrated | estimated }`, part of slice D's
   `HOST_API_VERSION` 4 (one bump, open question Q7). A count a program asks for (`model.fit`,
   and `model.count_tokens`, which gains its evaluator) is an input-bearing effect at its site:
   `TapeHost` records it as a `count` entry (`{"e":key,"q":digest of (model, what),"v":{tokens,
   method}}`) and replay answers it from the tape after checking the digest. Admission's own count
-  stays as it is (its input is recorded on the `admit` event). The model is explicit, so a
+  stays as it is (its input is recorded on the `admit` event). **How `TapeHost` tells them
+  apart:** `cx` is `Option<EffectCtx>`; a program's count is an effect and passes `Some(cx)`
+  with its effect key, which `TapeHost` records and replays by that key; the driver's admission
+  count passes `None` (it has no effect of its own: it belongs to the model call being admitted),
+  and `TapeHost` neither records it nor asks for it in replay, where admission takes the input
+  recorded on `admit` instead, as today (`crates/ratio-eval/src/tape/mod.rs:1739-1746`). A
+  `None` count reaching `TapeHost` in replay is a divergence (`Replay`). The model is explicit, so a
   cascade's or a fit's count uses the right tokenizer instead of the frame's.
 - **(b):** a taped `operate` operation `model.count_tokens`. No trait change, but the count
   goes through the untyped channel the stages are replacing (`spec/10-implementation.md:160-169`:
@@ -757,8 +807,8 @@ live view shows. Without it, a rule changed between library versions (a tape rep
 `ratio-lang` versions with equal `IR_VERSION`, `spec/10-implementation.md:289-293`) would surface
 only as a request digest mismatch at the next model call. **On load:** `units` at most 512, trim
 indexes strictly increasing and below `units`, `how` one of the three names, `tokens` within the
-counted total; any other shape is refused. It joins `TAPE_VERSION` 4 when no release
-separates C from that bump, and takes 5 otherwise.
+counted total; any other shape is refused. Slice C bumps `TAPE_VERSION` (to 6 in the planned
+order).
 
 ### Semantics (CB)
 
@@ -798,7 +848,9 @@ reservation; the fitted prompt's own later call is admitted as any call, with it
 - **Rule 6 holds.** With root's included mark, the only splice without it is the internal one
   lowering writes around a literal in the same prompt body; no program can name it or apply it to
   a prompt value from elsewhere, and what it splices is source the enclosing prompt's author wrote
-  there, so it renders with the trust it would have written directly.
+  there, so it renders with the trust it would have written directly. It adds no mark and keeps
+  every mark already set, so a prompt value reached through an `include` inside the literal
+  (`include x priority 3`) stays marked and reframed.
 - **No size side channel unlabelled.** Dropped labelled units keep labelling the prompt.
 - **Summaries carry injections.** Text that steered the summariser survives in the summary, as it
   does in `context.compact` today; it stays framed data. Residual risk unchanged.
@@ -843,7 +895,15 @@ read otherwise). Desugared in lowering: `S priority e` is
 renders exactly as written in place (CB-1, "Priorities and the included mark"). Slice S lands
 after root's rule-6 fix: before it, every `include` splices verbatim and the clause would not
 need the unmarked splice, after it the clause must have it; inside a prompt `if` or `for` section it applies to each section
-that the clause follows. On a required section it is a check error (`C0054`, "a `system` section
+that the clause follows.
+
+**The unmarked splice adds no mark and removes none.** It copies each section of its literal as
+it finds it: a section the literal wrote directly stays unmarked, and a section that already
+carries the included mark keeps it. This matters for `include x priority 3`: it lowers to
+`include model.prioritize_inline(prompt { include x }, 3)`, whose inner `include x` is an
+ordinary splice that marks `x`'s sections; the outer unmarked splice keeps those marks, so `x`'s
+untrusted `context` is still framed as data. Only sections written in the literal itself ever
+render unmarked. On a required section it is a check error (`C0054`, "a `system` section
 is never trimmed").
 
 ### Tests and acceptance (CB)
@@ -865,7 +925,9 @@ is never trimmed").
   from a secret labels the fitted prompt.
 - Slice S (after root's rule-6 fix): `context h priority 3` renders byte for byte as `context h`
   (prior turns, not data blocks), while `include model.prioritize(prompt { context h }, 3)`
-  reframes as rule 6 says;
+  reframes as rule 6 says; `include x priority 3`, where `x` is a prompt value holding an
+  untrusted `context`, still frames that context as data (the inner mark survives the unmarked
+  splice);
   `model.prioritize_inline` named in source is `C0052`; `system "x" priority 2` is `C0054`.
 
 ### Host and Imperium (CB)
@@ -874,7 +936,7 @@ Slice C makes no trait change of its own, but it **needs slice D's** typed `coun
 count route above, `HOST_API_VERSION` 4) and its `count` tape entries; the summary uses
 `generate`. Imperium implements the typed `count_tokens` per model (the tokenizer of the named
 model, with the method it used) and keeps it deterministic per text and model (a contract test:
-equal input, equal count). The `fit` event joins `TAPE_VERSION` 4, or takes 5 after a release. **Slice** C
+equal input, equal count). The `fit` event is slice C's `TAPE_VERSION` bump (6 in the planned order). **Slice** C
 (CB-1, CB-3 to CB-5, CB-7) and S (CB-2); files in [Sequencing](#sequencing-and-file-ownership).
 
 ## CD: constrained decoding
@@ -905,7 +967,7 @@ The host fills them per endpoint kind and model (OpenAI-compatible services that
 field and vLLM's guided JSON: `grammar`; otherwise `none`). Both are recorded with the admission's
 model card (new fields of the `admit` event's `model` record) and checked in replay like the other
 card fields. This changes a type crossing the trait (`HOST_API_VERSION` 4) and the tape's event
-encoding (`TAPE_VERSION` 4, slice D).
+encoding (slice D's `TAPE_VERSION` bump, 5 in the planned order).
 
 ### CD-2 (adopt): `GenOpts.decoding`
 
@@ -928,7 +990,7 @@ enum Decoding { auto, constrained, prompted }
 ### CD-3 (adopt): the host says what it did
 
 `ModelResponse` gains `constrained: Option<Mechanism>` (`native`, `grammar`), taped with the
-response (a new field of model entries, `TAPE_VERSION` 4) and returned in `Rated<T>` as
+response (a new field of model entries, in slice D's `TAPE_VERSION` bump) and returned in `Rated<T>` as
 `mechanism?`. **Checked in replay, not on load:** a tape entry holds the request digest, not the
 request, so a load-time check cannot know whether a schema was sent; replay does, since it
 rebuilds the request, and a recorded response that claims a mechanism for a request without a
@@ -1060,8 +1122,7 @@ is also a turn-sequence event,
 `{"seq":…,"ev":"select","key":…,"pool":"<digest>","n":<pool size>,"chosen":[i, …]}`, compared in
 replay with the recomputed indexes and pool size. **On load** (the event alone, since the pool is
 not on the tape): `n` from 1 to 10,000, at most 16 indexes, distinct, each `i < n`; any other
-shape is refused. It joins `TAPE_VERSION` 4 when no release separates X from that bump, and
-takes 5 otherwise (with C's `fit`, if C took 5).
+shape is refused. Slice X bumps `TAPE_VERSION` (to 7 in the planned order).
 
 ### DX-3 (adopt, slice S): an `examples` section
 
@@ -1108,7 +1169,7 @@ No `Host` trait change: pools and queries go through `Host::embed`
 (`crates/ratio-eval/src/host/mod.rs:931-938`). Imperium implements it, if `RatioHost` does not
 yet, through `POST /embeddings` with `memory.embedding_model` (`spec/06-stdlib/model.md:75`),
 returning vectors of one size per model. Embeddings need not be deterministic: they are taped.
-`TAPE_VERSION` 4 (or 5) for the `select` event. **Slice** X (DX-1, DX-2, DX-4, DX-5, DX-7) and S
+Slice X's `TAPE_VERSION` bump for the `select` event. **Slice** X (DX-1, DX-2, DX-4, DX-5, DX-7) and S
 (DX-3); files in [Sequencing](#sequencing-and-file-ownership).
 
 ### Security analysis (DX)
@@ -1153,7 +1214,7 @@ returning vectors of one size per model. Embeddings need not be deterministic: t
 
 | Slice | `Host` trait | Through `operate` or existing calls | What Imperium implements |
 | --- | --- | --- | --- |
-| T | None | The test built-ins are `operate` operations (family `Eval`) answered by the testing host; fixtures and goldens are the runner's | `imperium harness test` and `harnesses.check` call `ratio::test::run`; `RatioHost` answers the test operations with `Invalid` (a contract test) |
+| T | None | The test built-ins are `operate` operations (family `Eval`) answered by the testing host; fixtures and goldens are the runner's | `imperium harness test` and `harnesses.check` call `ratio::test::run`; `RatioHost` answers the script operations (`eval.script_model`, `eval.script_tool`) with `Invalid` (a contract test) |
 | E | None | Runs are ordinary headless runs | `imperium run --suite` with `--jobs` and `--baseline`, a host per run, the scoring ledger |
 | R | None (logprobs and tokens since version 3) | `generate` | `logprobs`/`top_logprobs` with structured requests where the backend accepts them |
 | D | `HOST_API_VERSION` 4: `Card.structured`, `Card.logprobs`, `ModelRequest.require_schema`, `ModelResponse.constrained`, and a typed `count_tokens(frame, cx, model, what) -> TokenCount` | — | Schema mapping per endpoint kind, card capabilities, the mechanism report, enforcing or refusing before sending under `require_schema`, and the typed count with its method |
@@ -1166,10 +1227,12 @@ bump fails Imperium's build until it adapts, and the bump bundles every trait ch
 design (Q7); the Harnesses session is told when R and X land, since `std:consul_escalation` and
 `std:self_consistency` (stage 23, now on `main`) may use cascades and examples.
 
-**Tape versions.** `TAPE_VERSION` 4 is taken by whichever of R (the cascade's `cap` event) and D
-(the card fields on `admit`, the mechanism on model entries, `count` entries) merges first; the
-other joins it when no release separates them. C's `fit` and X's `select` events join 4 under the
-same rule, and take 5 after a release. One bump per release, never two.
+**Tape versions (decided).** Every slice that changes the tape format bumps `TAPE_VERSION` in its
+own pull request, so a version number never names more than one format and a reader refuses a
+tape by its version rather than as malformed. In the planned order: R takes 4 (the cascade's
+`cap` event), D takes 5 (card fields on `admit`, the mechanism on model entries, `count`
+entries), C takes 6 (the `fit` event) and X takes 7 (the `select` event); a slice landing in
+another order takes the next free number. T, E and S leave the format unchanged.
 
 ## Proposed spec errata (by slice)
 
@@ -1185,15 +1248,15 @@ same rule, and take 5 after a release. One bump per release, never two.
 | R | `spec/06-stdlib/model.md` (Generation, Choosing models) | `generate_rated`, `cascade` with its outcomes and child cap |
 | R | `spec/06-stdlib/think.md:69` | `logprob`: the arithmetic mean of token probabilities |
 | R | `spec/03-semantics.md:229-240`, `spec/10-implementation.md` (codes) | `C0053` |
-| R | `spec/01-purpose-and-model.md:144-182` | The `cap` event |
+| R | `spec/01-purpose-and-model.md:144-182`, `spec/10-implementation.md:271-279` | The `cap` event; `TAPE_VERSION` 4 |
 | D | `spec/05-thinking.md:40`, `:163-181` | The `format` row (the schema always rendered); capabilities, `decoding`, `require_schema`, the mechanism checked in replay, bounds |
 | D | `spec/06-stdlib/README.md:104-110` | `ModelCard.structured`, `logprobs`; `GenOpts.decoding` |
 | D | `spec/06-stdlib/model.md:76` | `model.count_tokens` evaluated through the typed count, taped |
-| D | `spec/10-implementation.md:54-94`, `:160-169`, `:271-279` | The typed `count_tokens`; `HOST_API_VERSION` 4; `TAPE_VERSION` 4 |
+| D | `spec/10-implementation.md:54-94`, `:160-169`, `:271-279` | The typed `count_tokens`; `HOST_API_VERSION` 4; `TAPE_VERSION` 5 |
 | C | `spec/05-thinking.md` (new section *Fitting a prompt*) | CB-1, CB-3, CB-4, the default priorities, priorities and the included mark |
 | C | `spec/06-stdlib/model.md` (Embeddings and tokens) | `prioritize`, `fit` |
-| C | `spec/01-purpose-and-model.md:144-182` | The `fit` event |
-| X | `spec/05-thinking.md:39`, `spec/06-stdlib/model.md` | Pools, selection, framed examples, labels of examined examples; the `select` event |
+| C | `spec/01-purpose-and-model.md:144-182`, `spec/10-implementation.md:271-279` | The `fit` event; `TAPE_VERSION` 6 |
+| X | `spec/05-thinking.md:39`, `spec/06-stdlib/model.md`, `spec/10-implementation.md:271-279` | Pools, selection, framed examples, labels of examined examples; the `select` event; `TAPE_VERSION` 7 |
 | S | `spec/02-syntax.md:46`, `:371-383` | `priority` and `examples` in the section grammar; `C0054`; `C0052` extended to `model.prioritize_inline` |
 | all | `spec/07-security.md:396-414` | T1: trimming and selection never reach instruction positions; T8: cascades charge every attempt and their `budget` is enforced at admission; T13: `cap`, `count`, `fit` and `select` records are checked |
 
@@ -1212,12 +1275,12 @@ merges (0.31 at the earliest).
 
 | Slice | Content | Starts after | Owned files | In-flight overlap |
 | --- | --- | --- | --- | --- |
-| **T** tests | TS-1, TS-2, TS-3 | now (nothing it needs is in flight) | `crates/ratio-cli/src/{main.rs,test.rs}`, `crates/ratio-ir/src/{lower.rs,canon.rs}` (the overlay and its exclusion from the hash), `crates/ratio-eval/src/{scripted.rs,testing.rs,lib.rs}` (`testing.rs` new: the runner and the testing host), `crates/ratio/src/lib.rs`, `crates/ratio-check/src/builtins.rs` (the test built-ins become `engine`), `crates/ratio-check/src/std/prelude.ratio` (`ScriptedReply`), `crates/ratio/build.rs` (embedded fixtures and goldens), `spec/03-semantics.md`, `spec/06-stdlib/{eval.md,README.md}`, `spec/10-implementation.md`, `spec/README.md`, `conformance/tests/**`, `conformance/spec-map.txt` | None with P2b or the rule-6 fix: no `machine.rs`, `prepare.rs` or `render.rs`; may run beside both |
-| **R** confidence and cascades | MR-1 to MR-4, MR-7 | T merged (its scripted tokens test MR-1; both own the checker's `builtins.rs` and the prelude) | `crates/ratio-eval/src/model/{ask.rs,jobs.rs,mod.rs,cascade.rs}` (`cascade.rs` new), `crates/ratio-eval/src/frame/ledger.rs` and `crates/ratio-eval/src/driver.rs` (the `budget` node and its admissions), `crates/ratio-eval/src/tape/mod.rs` (the `cap` event), `crates/ratio-check/src/{builtins.rs,lint.rs}`, the prelude, `conformance/builtins.txt`, `conformance/{eval,taint}/**`, `spec/01-purpose-and-model.md`, `spec/05-thinking.md`, `spec/06-stdlib/{model.md,think.md}`, `spec/03-semantics.md`, `spec/10-implementation.md`, `spec/README.md` | None with P2b (no `machine.rs`); `first_json`'s span mode is in `model/ask.rs` |
-| **D** decoding and the typed count | CD-1 to CD-4, CD-6; the typed `count_tokens` and its `count` entries (CB-3's route) | R merged (both own `model/ask.rs`, `frame/ledger.rs`, `driver.rs` and `tape/mod.rs`); Imperium told of `HOST_API_VERSION` 4 | `crates/ratio-eval/src/host/{mod.rs,bridge.rs,guard.rs}`, `crates/ratio-eval/src/frame/ledger.rs`, `crates/ratio-eval/src/driver.rs` (counts), `crates/ratio-eval/src/tape/mod.rs` (card fields, mechanism, `count` entries), `crates/ratio-eval/src/model/{ask.rs,util.rs}`, `crates/ratio-eval/src/{scripted.rs,host_tests.rs}`, `crates/ratio/src/lib.rs`, the prelude, `spec/05-thinking.md`, `spec/06-stdlib/{README.md,model.md}`, `spec/10-implementation.md`, `spec/README.md` | None with P2b; one `HOST_API_VERSION` bump per release |
+| **T** tests | TS-1, TS-2, TS-3 | now (nothing it needs is in flight) | `crates/ratio-cli/src/{main.rs,test.rs}`, `crates/ratio-ir/src/{ir.rs,lower.rs,canon.rs}` (the `test` mark on items, the overlay, and its exclusion from the hash), `crates/ratio-eval/src/{scripted.rs,testing.rs,lib.rs}` (`testing.rs` new: the runner and the testing host), `crates/ratio/src/lib.rs`, `crates/ratio-check/src/builtins.rs` (the test built-ins become `engine`), `crates/ratio-check/src/std/prelude.ratio` (`ScriptedReply`), `crates/ratio/build.rs` (embedded fixtures and goldens), `spec/03-semantics.md`, `spec/06-stdlib/{eval.md,README.md}`, `spec/10-implementation.md`, `spec/README.md`, `conformance/tests/**`, `conformance/spec-map.txt` | None with P2b or the rule-6 fix: no `machine.rs`, `prepare.rs` or `render.rs`; may run beside both |
+| **R** confidence and cascades | MR-1 to MR-4, MR-7 | T merged (its scripted tokens test MR-1; both own the checker's `builtins.rs` and the prelude) | `crates/ratio-eval/src/model/{ask.rs,jobs.rs,mod.rs,cascade.rs}` (`cascade.rs` new), `crates/ratio-eval/src/frame/ledger.rs` and `crates/ratio-eval/src/driver.rs` (the `budget` node and its admissions), `crates/ratio-eval/src/tape/mod.rs` (the `cap` event; `TAPE_VERSION` 4), `crates/ratio-check/src/{builtins.rs,lint.rs}`, the prelude, `conformance/builtins.txt`, `conformance/{eval,taint}/**`, `spec/01-purpose-and-model.md`, `spec/05-thinking.md`, `spec/06-stdlib/{model.md,think.md}`, `spec/03-semantics.md`, `spec/10-implementation.md`, `spec/README.md` | None with P2b (no `machine.rs`); `first_json`'s span mode is in `model/ask.rs` |
+| **D** decoding and the typed count | CD-1 to CD-4, CD-6; the typed `count_tokens` and its `count` entries (CB-3's route) | R merged (both own `model/ask.rs`, `frame/ledger.rs`, `driver.rs` and `tape/mod.rs`); Imperium told of `HOST_API_VERSION` 4 | `crates/ratio-eval/src/host/{mod.rs,bridge.rs,guard.rs}`, `crates/ratio-eval/src/frame/ledger.rs`, `crates/ratio-eval/src/driver.rs` (counts), `crates/ratio-eval/src/tape/mod.rs` (card fields, mechanism, `count` entries; `TAPE_VERSION` 5), `crates/ratio-eval/src/model/{ask.rs,util.rs}`, `crates/ratio-eval/src/{scripted.rs,host_tests.rs}`, `crates/ratio/src/lib.rs`, the prelude, `spec/05-thinking.md`, `spec/06-stdlib/{README.md,model.md}`, `spec/10-implementation.md`, `spec/README.md` | None with P2b; one `HOST_API_VERSION` bump per release |
 | **E** suites | TS-4, TS-5 | T merged; any time after | `crates/ratio-eval/src/suite.rs` (new), `crates/ratio-cli/src/{main.rs,eval.rs}`, `crates/ratio/src/lib.rs`, the prelude (`RunRecord`), `spec/06-stdlib/eval.md`, `spec/08-imperium.md`, `spec/10-implementation.md`, `spec/README.md`, `conformance/suites/**`, `conformance/spec-map.txt` | None |
-| **C** context budgets | CB-1, CB-3 to CB-5, CB-7 | D merged (the typed count and `count` entries; both own `tape/mod.rs`); P2b merged and root's rule-6 fix merged (the count is a new task step handled in `machine.rs`, and the splice copies `Section.priority` in the same lines as the included mark) | `crates/ratio-eval/src/value.rs` (`Section.priority`), `crates/ratio-eval/src/prompt/{render.rs,fit.rs,mod.rs}` (`fit.rs` new), `crates/ratio-eval/src/model/jobs.rs`, `crates/ratio-eval/src/{machine.rs,driver.rs,builtins.rs}`, `crates/ratio-eval/src/tape/mod.rs` (the `fit` event), `crates/ratio-ir/src/prompts.rs` (`fit_summary`), `crates/ratio-check/src/builtins.rs`, the prelude, `conformance/builtins.txt`, `conformance/eval/**`, `conformance/spec-map.txt`, `spec/01-purpose-and-model.md`, `spec/05-thinking.md`, `spec/06-stdlib/model.md`, `spec/10-implementation.md`, `spec/README.md` | Waits for P2b and the rule-6 fix (`machine.rs`, `render.rs`) |
-| **X** examples | DX-1, DX-2, DX-4, DX-5, DX-7 | C merged (both own `tape/mod.rs` and `model/jobs.rs`) | `crates/ratio-eval/src/model/{examples.rs,jobs.rs}` (`examples.rs` new), `crates/ratio-eval/src/tape/mod.rs` (the `select` event), `crates/ratio-check/src/builtins.rs`, the prelude, `conformance/builtins.txt`, `conformance/{eval,taint}/**`, `conformance/spec-map.txt`, `spec/05-thinking.md`, `spec/06-stdlib/model.md`, `spec/07-security.md`, `spec/README.md` | None |
+| **C** context budgets | CB-1, CB-3 to CB-5, CB-7 | D merged (the typed count and `count` entries; both own `tape/mod.rs`); P2b merged and root's rule-6 fix merged (the count is a new task step handled in `machine.rs`, and the splice copies `Section.priority` in the same lines as the included mark) | `crates/ratio-eval/src/value.rs` (`Section.priority`), `crates/ratio-eval/src/prompt/{render.rs,fit.rs,mod.rs}` (`fit.rs` new), `crates/ratio-eval/src/model/jobs.rs`, `crates/ratio-eval/src/{machine.rs,driver.rs,builtins.rs}`, `crates/ratio-eval/src/tape/mod.rs` (the `fit` event; `TAPE_VERSION` 6), `crates/ratio-ir/src/prompts.rs` (`fit_summary`), `crates/ratio-check/src/builtins.rs`, the prelude, `conformance/builtins.txt`, `conformance/eval/**`, `conformance/spec-map.txt`, `spec/01-purpose-and-model.md`, `spec/05-thinking.md`, `spec/06-stdlib/model.md`, `spec/10-implementation.md`, `spec/README.md` | Waits for P2b and the rule-6 fix (`machine.rs`, `render.rs`) |
+| **X** examples | DX-1, DX-2, DX-4, DX-5, DX-7 | C merged (both own `tape/mod.rs` and `model/jobs.rs`) | `crates/ratio-eval/src/model/{examples.rs,jobs.rs}` (`examples.rs` new), `crates/ratio-eval/src/tape/mod.rs` (the `select` event; `TAPE_VERSION` 7), `crates/ratio-check/src/builtins.rs`, the prelude, `conformance/builtins.txt`, `conformance/{eval,taint}/**`, `conformance/spec-map.txt`, `spec/05-thinking.md`, `spec/06-stdlib/model.md`, `spec/07-security.md`, `spec/README.md` | None |
 | **S** syntax | CB-2, DX-3 | C and X merged (the desugarings call their built-ins); root's rule-6 fix merged (the unmarked splice); before stage L | `crates/ratio-syntax/**` (parser, printer), `crates/ratio-check/src/{expr.rs,body.rs}`, `crates/ratio-ir/src/lower.rs`, `spec/02-syntax.md`, `spec/05-thinking.md`, `conformance/{syntax,types}/**` | Overlaps T on `lower.rs` (T long merged by then) |
 
 Order: **T, R, D, E, C, X, S, then stage L.** T comes first because every later slice tests itself
@@ -1230,7 +1293,8 @@ the final grammar. A slice that bumps the draft is never open beside another tha
 
 ## Open questions
 
-Positions of the plan gate's critic are folded in as recommendations.
+Positions of the plan gate's critic are folded in as recommendations. Revision 3 applies the delta review's N1 to N5
+and two minor points; N4 (one `TAPE_VERSION` bump per tape-changing slice) is decided by root.
 
 - **Q1 (confidence by default).** Keep MR-1 opt-in through `opts.sampling.logprobs`
   (recommended: no existing request digest or tape changes), or ask for log probabilities on every
