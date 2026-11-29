@@ -1,0 +1,25 @@
+// builtin: list.zip_with
+// case main: value [[5, 7, 9], [11], []]
+// case method: value [5, 7, 9]
+// case shorter_second: value [3, 10]
+// case calls_in_order: error User
+// case steps: steps 29
+// labels zip_with_of(xs, ys): [1, 2, 3] | [4, 5, 6] ; inner 0 1
+// labels zip_with_len(xs, ys): [1, 2, 3] | [4, 5]
+// labels zip_with_inert(xs, k): [1, 2] | 7 ; inert 1
+fn main() -> ([Int], [Int], [Int]) {
+  let absent: [Int] = []
+  (list.zip_with([1, 2, 3], [4, 5, 6], |a, b| a + b), list.zip_with([5, 6], [6], |a, b| a + b), list.zip_with(absent, [1], |a, b| a + b))
+}
+fn method() -> [Int] { [1, 2, 3].zip_with([4, 5, 6], |a, b| a + b) }
+// Up to the shorter length.
+fn shorter_second() -> [Int] { list.zip_with([1, 2, 3], [3, 5], |a, b| a * b - 1 + 1) }
+fn calls_in_order() -> [Int] {
+  list.zip_with([1, 2, 3], [1, 2, 3], |a, b| if a == 2 { raise fail("boom", "at 2") } else if a == 3 { raise fail("past", "f ran after the error") } else { a })
+}
+fn steps() -> [Int] { list.zip_with([1, 2, 3], [4, 5, 6], |a, b| a + b) }
+fn zip_with_of(xs: [Int], ys: [Int]) -> [Int] { list.zip_with(xs, ys, |a, b| a + b) }
+// The length is the shorter of the two: both lists' own labels decided it, whichever is shorter.
+fn zip_with_len(xs: [Int], ys: [Int]) -> [Int] { list.zip_with(xs, ys, |a, b| 0) }
+// An argument `f` does not use as data does not reach the result unless it decided something.
+fn zip_with_inert(xs: [Int], k: Int) -> [Int] { list.zip_with(xs, xs, |a, b| 0) }

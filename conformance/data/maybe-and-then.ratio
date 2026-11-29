@@ -1,0 +1,29 @@
+// builtin: maybe.and_then
+// case main: value [4, null, null]
+// case method: value [4, null]
+// case not_called_on_none: value null
+// case raises: error User
+// labels and_then_some(xs, k): [1, 2] | 3
+// labels and_then_none(xs): [1, 2]
+fn main() -> [Int?] {
+  let absent: Int? = none
+  let nothing: Int? = none
+  [maybe.and_then(1, |v| v + 3), maybe.and_then(absent, |v| v + 3), maybe.and_then(1, |v| nothing)]
+}
+fn method() -> [Int?] {
+  let one: Int? = 1
+  let absent: Int? = none
+  [one.and_then(|v| v + 3), absent.and_then(|v| v + 3)]
+}
+fn not_called_on_none() -> Int? {
+  let absent: Int? = none
+  maybe.and_then(absent, |v| raise fail("called", "f ran on absent"))
+}
+fn raises() -> Int? {
+  let one: Int? = 1
+  maybe.and_then(one, |v| raise fail("boom", "in f"))
+}
+fn some_of(xs: [Int]) -> Int? { xs.first() }
+fn none_of(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
+fn and_then_some(xs: [Int], k: Int) -> Int? { maybe.and_then(some_of(xs), |v| v + k) }
+fn and_then_none(xs: [Int]) -> Int? { maybe.and_then(none_of(xs), |v| v + 1) }

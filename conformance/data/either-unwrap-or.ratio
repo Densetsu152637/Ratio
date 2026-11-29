@@ -1,0 +1,15 @@
+// builtin: either.unwrap_or
+// case main: value [5, 9]
+// case method: value [5, 9]
+// case const_steps: steps 14
+// labels unwrap_err(xs, d): [1, 2] | 9
+// labels unwrap_ok(xs, d): [1, 2] | 9 ; inert 1
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn main() -> [Int] { [either.unwrap_or(ok(5), 9), either.unwrap_or(bad(), 9)] }
+fn method() -> [Int] { [ok(5).unwrap_or(9), bad().unwrap_or(9)] }
+fn const_steps() -> Int { either.unwrap_or(ok(5), 9) }
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn unwrap_err(xs: [Int], d: Int) -> Int { either.unwrap_or(first_err(xs), d) }
+fn unwrap_ok(xs: [Int], d: Int) -> Int { either.unwrap_or(first_ok(xs), d) }

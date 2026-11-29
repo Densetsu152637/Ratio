@@ -1,0 +1,24 @@
+// builtin: maybe.ok_or
+// case main: value ["ok 1", "err missing"]
+// case method: value ["ok 1", "err missing"]
+// labels ok_or_some(xs): [1, 2]
+// labels ok_or_none(xs): [1, 2]
+fn describe(r: Result<Int>) -> Untrusted<Str> {
+  match r {
+    Ok { value } => "ok {value}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn main() -> [Untrusted<Str>] {
+  let absent: Int? = none
+  [describe(maybe.ok_or(1, fail("missing", "missing"))), describe(maybe.ok_or(absent, fail("missing", "missing")))]
+}
+fn method() -> [Untrusted<Str>] {
+  let one: Int? = 1
+  let absent: Int? = none
+  [describe(one.ok_or(fail("missing", "missing"))), describe(absent.ok_or(fail("missing", "missing")))]
+}
+fn some_of(xs: [Int]) -> Int? { xs.first() }
+fn none_of(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
+fn ok_or_some(xs: [Int]) -> Result<Int> { maybe.ok_or(some_of(xs), fail("missing", "missing")) }
+fn ok_or_none(xs: [Int]) -> Result<Int> { maybe.ok_or(none_of(xs), fail("missing", "missing")) }

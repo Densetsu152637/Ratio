@@ -1,0 +1,33 @@
+// arg: secret [1]
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +8
+// case loop: scan secret
+// case vec: scan secret
+// case loop_d: value {"kind":"ok","value":3}
+
+// Pair 16, E-7, with every step succeeding: the combinators (B), `result` around `or_raise`
+// (C) and the `match` (D) give `Ok 3`, and the combinators' labels contain the others'. When no
+// expression raises the values are equal, and the first failing step is the first bind, in
+// written order, whose source is an `Err` (16a).
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn f(xs: [Int]) -> Result<Int> { xs.map(|x| ok(x)).first() ?? ok(0) }
+fn g(a: Int) -> Result<Int> { ok(a + 1) }
+fn h(b: Int) -> Int { b + 1 }
+fn loop_d(xs: [Int]) -> Result<Int> {
+  match f(xs) {
+    Ok { value: a } => match g(a) {
+      Ok { value: b } => ok(h(b)),
+      Err { error } => Err { error },
+    },
+    Err { error } => Err { error },
+  }
+}
+fn loop_c(xs: [Int]) -> Result<Int> {
+  result(|| {
+    let a = either.or_raise(f(xs))
+    let b = either.or_raise(g(a))
+    h(b)
+  })
+}
+fn vec_b(xs: [Int]) -> Result<Int> { either.and_then(f(xs), |a| either.and_then(g(a), |b| ok(h(b)))) }

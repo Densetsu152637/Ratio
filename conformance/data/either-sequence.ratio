@@ -1,0 +1,44 @@
+// builtin: either.sequence
+// case main: value ["ok 1,2,3", "err boom", "ok "]
+// case first_by_index: value "err boom"
+// case calls_every_element: error User
+// case const_after_err: value "err boom"
+// labels seq_all(xs, ys): [1, 2] | [3, 4]
+// labels seq_stops(xs, ys): [1, 2] | [3, 4] ; inert 1
+// labels seq_list_own(xs): [1, 2, 3]
+// labels seq_before_err(xs): [1, 2]
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn bad2() -> Result<Int> { Err { error: fail("boom2", "boom2") } }
+fn describe(r: Result<[Int]>) -> Untrusted<Str> {
+  match r {
+    Ok { value } => "ok {text.join(value.map(|v| text.show(v)), sep: ",")}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn main() -> [Untrusted<Str>] {
+  let absent: [Result<Int>] = []
+  [
+    describe(either.sequence([ok(1), ok(2), ok(3)])),
+    describe(either.sequence([ok(1), bad(), ok(3)])),
+    describe(either.sequence(absent)),
+  ]
+}
+// The first `Err` by index, not the last.
+fn first_by_index() -> Untrusted<Str> { describe(either.sequence([ok(1), bad(), bad2()])) }
+// `sequence(list.map(xs, f))` calls `f` on every element, even past the first `Err`.
+fn calls_every_element() -> Result<[Int]> {
+  either.sequence(list.map([1, 2, 3], |x| if x == 3 { raise fail("past", "f ran on every element") } else { bad() }))
+}
+fn const_after_err() -> Untrusted<Str> { describe(either.sequence([bad(), ok(2)])) }
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+// Every element read adds its own labels.
+fn seq_all(xs: [Int], ys: [Int]) -> Result<[Int]> { either.sequence([first_ok(xs), first_ok(ys)]) }
+// An element past the first `Err` is not read, so its labels do not reach the result.
+fn seq_stops(xs: [Int], ys: [Int]) -> Result<[Int]> { either.sequence([first_err(xs), first_ok(ys)]) }
+// An `Err` at index 1 is chosen because the element before it was an `Ok`: that element's
+// labels are on the `Err` returned.
+fn seq_before_err(xs: [Int]) -> Result<[Int]> { either.sequence([first_ok(xs), bad()]) }
+// The list's own labels.
+fn seq_list_own(xs: [Int]) -> Result<[Int]> { either.sequence(xs.map(|x| ok(1))) }

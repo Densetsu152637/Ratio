@@ -1,0 +1,15 @@
+// arg: [0, 1, 2, 3]
+// case equiv: error User at 2
+
+// Pair 20, E-4: `par_fold` whose `step` unwraps each outcome with `or_raise` (what `r?` is)
+// turns an `Err` outcome into a failure of the fold, and `par_map` fails the same way: both
+// raise the same error kind at the same element when one element fails.
+fn f(x: Int) -> Int {
+  if x == 2 { raise fail("e", "at {x}") }
+  x
+}
+fn loop_par_fold(xs: [Int]) -> [Int] {
+  let start: [Int] = []
+  par_fold(xs, f, init: start, step: |acc: [Int], i: Int, r: Result<Int>| Fold.Next { acc: acc.push(either.or_raise(r)) }).value
+}
+fn vec_par_map(xs: [Int]) -> [Int] { par_map(xs, f) }

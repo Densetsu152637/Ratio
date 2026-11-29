@@ -1,0 +1,21 @@
+// arg: [1, 2, 3]
+// arg: [10, secret 20, 30, 40]
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +4
+// case loop: value [11, 22, 33]
+// case vec: value [11, 22, 33]
+
+// `list.zip_with` against an index loop up to the shorter list (E-1, E-3, E-5): the same
+// values, and the labelled element in the same position.
+fn loop_zip(xs: [Int], ys: [Int]) -> [Int] {
+  var out: [Int] = []
+  var i = 0
+  let n = if list.len(xs) < list.len(ys) { list.len(xs) } else { list.len(ys) }
+  while i < n {
+    out = out.push(xs[i] + ys[i])
+    i = i + 1
+  }
+  out
+}
+fn vec_zip(xs: [Int], ys: [Int]) -> [Int] { list.zip_with(xs, ys, |a, b| a + b) }

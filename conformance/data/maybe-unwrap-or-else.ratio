@@ -1,0 +1,25 @@
+// builtin: maybe.unwrap_or_else
+// case main: value [1, 7]
+// case method: value [1, 7]
+// case not_called_on_some: value 1
+// case raises: error User
+// labels unwrap_else_some(xs): [1, 2]
+// labels unwrap_else_none(xs): [1, 2]
+fn main() -> [Int] {
+  let absent: Int? = none
+  [maybe.unwrap_or_else(1, || 7), maybe.unwrap_or_else(absent, || 7)]
+}
+fn method() -> [Int] {
+  let one: Int? = 1
+  let absent: Int? = none
+  [one.unwrap_or_else(|| 7), absent.unwrap_or_else(|| 7)]
+}
+fn not_called_on_some() -> Int { maybe.unwrap_or_else(1, || raise fail("called", "f ran on a present value")) }
+fn raises() -> Int {
+  let absent: Int? = none
+  maybe.unwrap_or_else(absent, || raise fail("boom", "in f"))
+}
+fn some_of(xs: [Int]) -> Int? { xs.first() }
+fn none_of(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
+fn unwrap_else_some(xs: [Int]) -> Int { maybe.unwrap_or_else(some_of(xs), || 7) }
+fn unwrap_else_none(xs: [Int]) -> Int { maybe.unwrap_or_else(none_of(xs), || 7) }

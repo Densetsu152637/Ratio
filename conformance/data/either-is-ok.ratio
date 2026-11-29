@@ -1,0 +1,14 @@
+// builtin: either.is_ok, either.is_err
+// case main: value [true, false, false, true]
+// case method: value [true, false]
+// labels is_ok_of(xs): [1, 2]
+// labels is_err_of(xs): [1, 2]
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn main() -> [Bool] {
+  [either.is_ok(ok(1)), either.is_ok(bad()), either.is_err(ok(1)), either.is_err(bad())]
+}
+fn method() -> [Bool] { [ok(1).is_ok(), bad().is_ok()] }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn is_ok_of(xs: [Int]) -> Bool { either.is_ok(first_err(xs)) }
+fn is_err_of(xs: [Int]) -> Bool { either.is_err(first_err(xs)) }
