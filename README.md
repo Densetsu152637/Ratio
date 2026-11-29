@@ -107,6 +107,13 @@ library; `ratio check --std std/<name>` checks a built-in package's folder as `s
 modules (`math` to `codec`) are reported `C0034` until that stage lands.
 [crates/ratio-cli/README.md](crates/ratio-cli/README.md) has the details.
 
+## Testing harnesses with `ratio test` and `ratio eval`
+
+`ratio test <path>` runs a package's `test` blocks against the testing host (model calls from
+`eval.script_model`, tools from `eval.script_tool`, fixtures and goldens beside the package),
+each recorded and then replayed; `ratio eval <suite.json>` runs a scored suite of tasks and
+compares it with a baseline report. [docs/testing.md](docs/testing.md) describes both.
+
 ## Using Ratio from a host
 
 Depend on a release tag (the [releases](https://github.com/Densetsu152637/Ratio/releases) list
