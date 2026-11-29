@@ -462,6 +462,22 @@ impl List {
         out
     }
 
+    /// The leaves in order, each as a slice of its elements: a borrowing walk of the whole list
+    /// with no `Arc` clone per node and no call per element. Pure built-ins that read a whole
+    /// list use it; loops keep the owned [`Cursor`], which must outlive a step.
+    ///
+    /// Counts the work the cursor counts (one unit per element) as each leaf is reached.
+    pub(crate) fn leaves(&self) -> Leaves<'_> {
+        let mut stack = Vec::with_capacity(usize::from(self.height()) + 1);
+        stack.extend(self.root.as_deref());
+        Leaves { stack }
+    }
+
+    /// The elements in order, by reference (a flattening of [`List::leaves`]).
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Value> {
+        self.leaves().flatten()
+    }
+
     /// The elements as an iterator of owned values.
     pub(crate) fn cursor_values(&self) -> impl Iterator<Item = Value> {
         let mut c = self.cursor();
@@ -474,6 +490,32 @@ impl List {
             stack: self.root.iter().cloned().collect(),
             leaf: None,
         }
+    }
+}
+
+/// The leaves of a list in order, as slices of their elements (see [`List::leaves`]).
+#[derive(Debug)]
+pub(crate) struct Leaves<'a> {
+    stack: Vec<&'a Node>,
+}
+
+impl<'a> Iterator for Leaves<'a> {
+    type Item = &'a [Value];
+
+    fn next(&mut self) -> Option<&'a [Value]> {
+        while let Some(n) = self.stack.pop() {
+            match &n.kind {
+                Kind::Leaf(items) => {
+                    crate::work::add(items.len() as u64);
+                    return Some(items);
+                }
+                Kind::Branch(l, r) => {
+                    self.stack.push(r);
+                    self.stack.push(l);
+                }
+            }
+        }
+        None
     }
 }
 

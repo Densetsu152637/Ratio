@@ -10,6 +10,7 @@
     clippy::many_single_char_names,
     clippy::similar_names,
     clippy::too_many_lines,
+    clippy::unreadable_literal,
     reason = "tests build inputs by count, as tables, and name them briefly"
 )]
 
@@ -955,4 +956,589 @@ fn join(s: Str) -> Int { text.len(path.join([s, s, s, s, s, s, s, s, s, s, s, s,
         panic!("returned")
     };
     assert_eq!(e.budget(&p).as_deref(), Some("steps"));
+}
+
+// ---- leaf-slice walks and batched buffer charges (loops and vector ops, P1) ----
+
+/// One call of a built-in over the shared inputs: its parameters and the call.
+struct Same {
+    name: &'static str,
+    params: &'static str,
+    call: &'static str,
+    /// The call's buffer is charged to the heap up front (LV-4a), so its heap peak may differ
+    /// from the walk-and-grow it replaced; every other row keeps its heap peak exactly.
+    batched: bool,
+}
+
+const fn same(name: &'static str, params: &'static str, call: &'static str) -> Same {
+    Same {
+        name,
+        params,
+        call,
+        batched: false,
+    }
+}
+
+const fn batched(name: &'static str, params: &'static str, call: &'static str) -> Same {
+    Same {
+        name,
+        params,
+        call,
+        batched: true,
+    }
+}
+
+const FLOATS: usize = 3000;
+
+/// `n` floats, the one at `at` secret (when given): several leaves and levels of the tree.
+fn floats_with(n: usize, salt: f64, at: Option<usize>) -> Value {
+    Value::list(
+        (0..n)
+            .map(|i| {
+                let v = Value::float(((i * 7919) % 1000) as f64 / 10.0 + salt);
+                if Some(i) == at {
+                    v.with_labels(SECRET)
+                } else {
+                    v
+                }
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+/// `n` ints below `m`, the one at 1500 secret.
+fn ints_mod(n: usize, m: usize) -> Value {
+    Value::list(
+        (0..n)
+            .map(|i| {
+                let v = Value::int(((i * 31) % m) as i64);
+                if i == 1500 { v.with_labels(SECRET) } else { v }
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+/// `count` vectors of `dims` floats, component 55 of vector 7 secret.
+fn matrix(count: usize, dims: usize) -> Value {
+    Value::list(
+        (0..count)
+            .map(|i| {
+                Value::list(
+                    (0..dims)
+                        .map(|j| {
+                            let v = Value::float(((i * 31 + j * 17) % 97) as f64 / 7.0);
+                            if (i, j) == (7, 55) {
+                                v.with_labels(SECRET)
+                            } else {
+                                v
+                            }
+                        })
+                        .collect(),
+                )
+                .unwrap()
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+/// Lists of every length from 0 to 69 (empty, one leaf, several), one element secret.
+fn ragged() -> Value {
+    Value::list(
+        (0..70)
+            .map(|len: i64| {
+                Value::list(
+                    (0..len)
+                        .map(|j| {
+                            let v = Value::int(len * 100 + j);
+                            if len == 41 && j == 40 {
+                                v.with_labels(SECRET)
+                            } else {
+                                v
+                            }
+                        })
+                        .collect(),
+                )
+                .unwrap()
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+fn same_rows() -> Vec<Same> {
+    vec![
+        same("dot", "a: [Float], b: [Float]", "vec.dot(a, b)"),
+        same("add", "a: [Float], b: [Float]", "vec.add(a, b)"),
+        same("norm", "a: [Float]", "vec.norm(a)"),
+        same("cosine", "a: [Float], b: [Float]", "vec.cosine(a, b)"),
+        same("normalize", "a: [Float]", "vec.normalize(a)"),
+        same("vec_mean", "m: [[Float]]", "vec.mean(m)"),
+        same("top_k", "q: [Float], m: [[Float]]", "vec.top_k(q, m, 7)"),
+        same("mean", "a: [Float]", "math.mean(a)"),
+        same("mean_ints", "i: [Int]", "math.mean(i)"),
+        same("variance", "a: [Float]", "math.variance(a)"),
+        same("stdev", "a: [Float]", "math.stdev(a)"),
+        same("median", "a: [Float]", "math.median(a)"),
+        same("percentile", "a: [Float]", "math.percentile(a, 90.0)"),
+        same("softmax", "q: [Float]", "math.softmax(q)"),
+        same("entropy", "q: [Float]", "math.entropy(q)"),
+        same("argmax", "a: [Float]", "math.argmax(a)"),
+        same("argmin", "a: [Float]", "math.argmin(a)"),
+        same("mode", "i: [Int]", "math.mode(i)"),
+        same("sum", "a: [Float]", "list.sum(a)"),
+        same("reverse", "a: [Float]", "list.reverse(a)"),
+        same("min", "a: [Float]", "list.min(a)"),
+        same("max", "i: [Int]", "list.max(i)"),
+        same("index_of_miss", "a: [Float]", "list.index_of(a, -1.5)"),
+        same("index_of_hit", "i: [Int]", "list.index_of(i, 77)"),
+        same("contains", "i: [Int]", "list.contains(i, 77)"),
+        same("sort", "a: [Float]", "list.sort(a)"),
+        same("unique", "i: [Int]", "list.unique(i)"),
+        same("zip", "a: [Float], i: [Int]", "list.zip(a, i)"),
+        same(
+            "unzip",
+            "a: [Float], b: [Float]",
+            "list.unzip(list.zip(a, b))",
+        ),
+        same("enumerate", "a: [Float]", "list.enumerate(a)"),
+        same("flatten", "r: [[Int]]", "list.flatten(r)"),
+        same(
+            "sliced_reverse",
+            "i: [Int]",
+            "list.reverse(list.slice(list.flatten([i, list.take(i, 33), list.range(5, 9)]), 3, 2999))",
+        ),
+        same(
+            "built_sum",
+            "",
+            "list.sum(list.map(list.flatten([list.range(0, 70), list.range(0, 3), list.range(0, 100)]), |x| math.to_float(x) / 3.0))",
+        ),
+        batched(
+            "chunk_of_slice",
+            "i: [Int]",
+            "list.chunk(list.slice(i, 5, 2900), 11)",
+        ),
+        batched("chunk", "i: [Int]", "list.chunk(i, 7)"),
+        batched("chunk_big", "i: [Int]", "list.chunk(i, 5000)"),
+        batched("window", "i: [Int]", "list.window(list.take(i, 300), 40)"),
+        batched(
+            "window_none",
+            "i: [Int]",
+            "list.window(list.take(i, 30), 40)",
+        ),
+        batched(
+            "map_indexed",
+            "i: [Int]",
+            "list.map_indexed(i, |k, x| k + x)",
+        ),
+        batched("unique_by", "i: [Int]", "list.unique_by(i, |x| x % 10)"),
+        batched("group_by", "i: [Int]", "list.group_by(i, |x| x % 10)"),
+    ]
+}
+
+struct Seen {
+    steps: u64,
+    heap_peak: u64,
+    digest: u64,
+    labels: String,
+}
+
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// A digest as a Rust literal with separators, for pasting into [`GOLDEN`].
+fn underscored(digest: u64) -> String {
+    let hex = format!("{digest:016x}");
+    let groups: Vec<&str> = (0..4).map(|i| &hex[4 * i..4 * i + 4]).collect();
+    format!("0x{}", groups.join("_"))
+}
+
+fn seen_of(row: &Same) -> Seen {
+    let source = format!(
+        "fn main({}) -> Untrusted<Str> {{ text.show({}) }}\n",
+        row.params, row.call
+    );
+    let p = prepared(&source);
+    let a = floats_with(FLOATS, 0.5, Some(1777));
+    let b = floats_with(FLOATS, 1.25, None);
+    let q = floats_with(100, 0.0, Some(55));
+    let i = ints_mod(FLOATS, 97);
+    let m = matrix(30, 100);
+    let r = ragged();
+    let args = row
+        .params
+        .split(',')
+        .filter(|param| !param.trim().is_empty())
+        .map(|param| match param.trim().split(':').next().unwrap() {
+            "a" => a.clone(),
+            "b" => b.clone(),
+            "q" => q.clone(),
+            "i" => i.clone(),
+            "m" => m.clone(),
+            "r" => r.clone(),
+            other => panic!("no input {other}"),
+        })
+        .collect();
+    let f = run(&p, "main", args);
+    let Outcome::Returned(v) = f.outcome else {
+        panic!("{} raised", row.name)
+    };
+    Seen {
+        steps: f.steps,
+        heap_peak: f.heap_peak,
+        digest: fnv(&ratio_eval::to_json_text(&p, &v)),
+        labels: format!("{:?}/{:?}", v.labels(), v.quick()),
+    }
+}
+
+/// Reading lists by leaf slices and charging known-size buffers in one allocation change no
+/// value, label or step: each row gives what the cursor-and-push forms gave (captured on
+/// `main` before the change). The heap peak is the same too, except where a buffer is now
+/// paid for before the work (LV-4a), which may raise it by what the buffer holds.
+#[test]
+fn built_ins_charge_and_give_what_they_did_before_the_leaf_walks() {
+    let mut table = String::new();
+    let mut bad = Vec::new();
+    for row in same_rows() {
+        let got = seen_of(&row);
+        let line = format!(
+            "    (\"{}\", {}, {}, {}, \"{}\"),\n",
+            row.name,
+            got.steps,
+            got.heap_peak,
+            underscored(got.digest),
+            got.labels
+        );
+        table.push_str(&line);
+        match GOLDEN.iter().find(|g| g.0 == row.name) {
+            None => bad.push(format!("no golden row for {}", row.name)),
+            Some(&(_, steps, peak, digest, labels)) => {
+                if (steps, digest, labels) != (got.steps, got.digest, got.labels.as_str()) {
+                    bad.push(format!(
+                        "{}: steps, value or labels changed: {line}",
+                        row.name
+                    ));
+                }
+                // A buffer paid for first holds at most its slots (24 bytes each; two of
+                // 3,000 for the keyed forms) beyond what the old peak reached.
+                let slack = if row.batched {
+                    2 * 24 * FLOATS as u64
+                } else {
+                    0
+                };
+                if got.heap_peak < peak || got.heap_peak > peak + slack {
+                    bad.push(format!(
+                        "{}: heap peak {} against {peak} (slack {slack})",
+                        row.name, got.heap_peak
+                    ));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}\n{table}");
+}
+
+/// (name, steps, heap peak, digest of the value, labels and summary), from `main` at `e451ca0`.
+const GOLDEN: &[(&str, u64, u64, u64, &str)] = &[
+    (
+        "dot",
+        105,
+        144000,
+        0x3870_a1e3_8f86_8a31,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "add",
+        508,
+        371968,
+        0x7fdb_bbf8_3c9f_4f4d,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "norm",
+        56,
+        72000,
+        0xad55_2462_b737_9f94,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "cosine",
+        105,
+        144000,
+        0x8271_ac15_45f2_bc9c,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "normalize",
+        1127,
+        299968,
+        0xf265_d74c_fc3e_4e75,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "vec_mean",
+        87,
+        7648,
+        0x612b_3153_a6d5_024a,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "top_k",
+        602,
+        5520,
+        0xcf4e_7849_9374_fd08,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "mean",
+        56,
+        72000,
+        0x3546_b539_5e47_16ed,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "mean_ints",
+        56,
+        72000,
+        0xb398_15ce_58ad_cbd1,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "variance",
+        56,
+        144000,
+        0xbcb7_4e62_67e9_45ee,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "stdev",
+        56,
+        144000,
+        0x3a92_0042_149c_8f1a,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "median",
+        572,
+        144000,
+        0x3546_b539_5e47_16ed,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "percentile",
+        573,
+        144000,
+        0x7561_5f5e_106b_dd85,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "softmax",
+        49,
+        10048,
+        0x9b98_b9ff_b069_363a,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "entropy",
+        11,
+        4800,
+        0xa678_3426_d05b_55ad,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "argmax",
+        56,
+        35,
+        0x6c03_1a61_0fdf_8ee3,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "argmin",
+        56,
+        33,
+        0xd53a_2617_d8b0_eb57,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "mode",
+        572,
+        216000,
+        0xd53a_2617_d8b0_eb57,
+        "Labels(1)/Labels(1)",
+    ),
+    ("sum", 56, 40, 0xaab2_3927_5041_62ea, "Labels(1)/Labels(1)"),
+    (
+        "reverse",
+        380,
+        155968,
+        0x7d4c_61ae_a872_8cfe,
+        "Labels(1)/Labels(1)",
+    ),
+    ("min", 56, 35, 0xd985_c658_304f_bdf0, "Labels(1)/Labels(1)"),
+    ("max", 56, 34, 0x3fff_ac85_5782_a62c, "Labels(1)/Labels(1)"),
+    (
+        "index_of_miss",
+        58,
+        48,
+        0x8972_8989_e0b2_547b,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "index_of_hit",
+        57,
+        48,
+        0xf9d6_ee85_2f87_036b,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "contains",
+        57,
+        48,
+        0xfa68_3b64_1134_5ba5,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "sort",
+        849,
+        371968,
+        0xbe3e_de32_617c_29d4,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "unique",
+        577,
+        14416,
+        0x836c_030f_5e51_5a4c,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "zip",
+        752,
+        443968,
+        0x3b7b_9af5_ea02_57d9,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "unzip",
+        896,
+        611904,
+        0xc5a4_1b20_76dc_824e,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "enumerate",
+        784,
+        443968,
+        0x7dd7_1976_c252_d32c,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "flatten",
+        311,
+        125584,
+        0xea37_8176_ac99_2dda,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "sliced_reverse",
+        398,
+        239648,
+        0x10f8_5b7f_9d7f_2f3b,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "built_sum",
+        1256,
+        14128,
+        0x5884_dab2_1c3d_3fc0,
+        "Labels(0)/Labels(0)",
+    ),
+    (
+        "chunk_of_slice",
+        253,
+        102749,
+        0x5602_b495_8bbf_b01d,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "chunk",
+        266,
+        121776,
+        0x8bb3_4a38_b2eb_2198,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "chunk_big",
+        239,
+        155968,
+        0xddba_ae52_78a5_409c,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "window",
+        969,
+        285260,
+        0x51d2_1ef9_fa45_d1c7,
+        "Labels(0)/Labels(0)",
+    ),
+    (
+        "window_none",
+        15,
+        1344,
+        0x3ad9_6084_c33a_55a5,
+        "Labels(0)/Labels(0)",
+    ),
+    (
+        "map_indexed",
+        15369,
+        156016,
+        0x8f22_34e5_db59_c6d8,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "unique_by",
+        13136,
+        145704,
+        0x5b05_3346_7c72_704e,
+        "Labels(1)/Labels(1)",
+    ),
+    (
+        "group_by",
+        13319,
+        229872,
+        0xb9f3_b8d2_a8b5_8b73,
+        "Labels(1)/Labels(1)",
+    ),
+];
+
+/// A buffer whose size is known is paid for before the callbacks run (LV-4a): over the heap
+/// limit, `map_indexed` and the keyed forms raise `Budget { heap }` having run none of them
+/// (each callback would cost steps), and under a roomy limit they finish.
+#[test]
+fn a_known_size_buffer_is_refused_before_the_callbacks_run() {
+    let p = prepared(
+        "fn mi(xs: [Int]) -> Int { list.len(list.map_indexed(xs, |i, x| i + x)) }\nfn ub(xs: [Int]) -> Int { list.len(list.unique_by(xs, |x| x % 7)) }\nfn gb(xs: [Int]) -> Int { map.len(list.group_by(xs, |x| x % 7)) }",
+    );
+    let xs = ints_mod(20_000, 1000);
+    // 20,000 slots are 480,000 bytes (one buffer; the keyed forms hold two).
+    let tight = Limits {
+        heap: 400_000,
+        ..Limits::default()
+    };
+    for name in ["mi", "ub", "gb"] {
+        let f = run_with(&p, name, vec![xs.clone()], tight);
+        let Outcome::Raised(e) = f.outcome else {
+            panic!("{name} returned")
+        };
+        assert_eq!(e.budget(&p).as_deref(), Some("heap"), "{name}");
+        assert!(f.steps < 10_000, "{name} ran callbacks: {} steps", f.steps);
+        let ok = run(&p, name, vec![xs.clone()]);
+        assert!(matches!(ok.outcome, Outcome::Returned(_)), "{name}");
+        assert!(ok.steps > 20_000, "{name}: {} steps", ok.steps);
+    }
 }

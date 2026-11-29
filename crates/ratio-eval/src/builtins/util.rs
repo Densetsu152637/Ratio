@@ -148,6 +148,23 @@ impl Gather {
         Ok(())
     }
 
+    /// Adds `more` as if by [`Gather::push`] one at a time: the same limit, the same heap
+    /// charge in total, one ledger operation for the lot.
+    pub(super) fn extend_from_slice(&mut self, cx: &Cx<'_>, more: &[Value]) -> Result<(), RtError> {
+        let end = (self.items.len() as u64).saturating_add(more.len() as u64);
+        if end > self.limit {
+            return Err(too_many(cx, Labels::NONE));
+        }
+        if end > self.paid {
+            self.charge
+                .grow(cx.heap, cost::SLOT.saturating_mul(end - self.paid))
+                .map_err(|_| heap_error(cx))?;
+            self.paid = end;
+        }
+        self.items.extend_from_slice(more);
+        Ok(())
+    }
+
     /// Reverses the elements gathered.
     pub(super) fn reverse(&mut self) {
         self.items.reverse();
