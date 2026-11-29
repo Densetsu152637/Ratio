@@ -1,18 +1,19 @@
 //! Last-use moves and in-place updates (design `loops-and-vector-ops`, LV-8).
 //!
-//! In `xs = list.push(xs, x)` and `m = map.set(m, k, v)` the call is the last use of the value
-//! the local held: the statement overwrites the local with the call's result, and nothing is
-//! evaluated in between ([`crate::prepare::InPlace`]). Every operand is evaluated first, as in
-//! any call, and the call pays its charge; then, when it is safe, the local gives up its copy
-//! of the value, the argument is moved out of the call's arguments, and the update is made on
-//! it in place wherever no one else holds its nodes ([`List::push_in_place`],
-//! [`Map::insert_in_place`]).
+//! In `xs = list.push(xs, x)`, `m = map.set(m, k, v)`, `s = s + t` and `s += t` (on lists) the
+//! operation is the last use of the value the local held: the statement overwrites the local
+//! with its result, and nothing is evaluated in between ([`crate::prepare::InPlace`]). Every
+//! operand is evaluated first, as always, and the operation pays its charge; then, when it is
+//! safe, the local gives up its copy of the value (the move: the operand that read it is now its
+//! only holder), and the update is made on it in place wherever no one else holds its nodes
+//! ([`List::push_in_place`], [`Map::insert_in_place`], [`List::concat_in_place`]).
 //!
-//! Nothing observable changes. The value, labels and errors are the built-in's (`list_push`,
-//! `map_set`), computed from the same parts. The steps are the call's: the in-place update is
-//! made after the same charges, and makes none. The heap's charges are the copy's, in its
-//! order and at its points: the in-place update makes every charge the copy would, before
-//! changing anything, and what the old value held alone is not given back where it is
+//! Nothing observable changes. The value, labels and errors are the operation's (`list_push`,
+//! `map_set`, [`Machine::binary`]'s list `+`), computed from the same parts. The steps are its
+//! own: the in-place update is made after the same charges, and makes none. The heap's charges
+//! are the copy's: the in-place update makes every allocation the copy would, in its order,
+//! before changing anything (made as one when the ledger has room for the run, which gives the
+//! same live total and peak), and what the old value held alone is not given back where it is
 //! displaced but kept ([`Retired`]) until the assignment, where the general walk drops the old
 //! value. A value anything else holds (another local, a closure, a concurrent branch, a cache,
 //! the package state, the session store, a tape, the host) is never written: its nodes are
@@ -29,10 +30,9 @@
 //!
 //! [`List::push_in_place`]: crate::plist::List::push_in_place
 //! [`Map::insert_in_place`]: crate::pmap::Map::insert_in_place
+//! [`List::concat_in_place`]: crate::plist::List::concat_in_place
 
-use ratio_ir::Loc;
-
-use ratio_ir::BinOp;
+use ratio_ir::{BinOp, Loc};
 
 use super::{Machine, Ran, fault};
 use crate::builtins::{BUILTINS, CallArgs, Imp};
