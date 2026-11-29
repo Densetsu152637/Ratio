@@ -244,6 +244,12 @@ impl Scheduler {
         let Some(t) = &self.tape else {
             return;
         };
+        // A replay charges what the tape holds, or it diverges.
+        if let Err(msg) = t.check_stream_usage(&s.req.key().to_string(), charged) {
+            let loc = s.req.loc;
+            self.abort = Some(self.diverged(0, &msg, loc));
+            return;
+        }
         let Ok(v) = stream_record(&s.deltas, outcome, charged) else {
             return;
         };

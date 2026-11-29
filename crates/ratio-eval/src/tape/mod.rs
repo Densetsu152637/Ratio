@@ -1027,6 +1027,15 @@ pub trait Tape: Send + Sync {
     fn check_ended(&self, key: &EffectKey) -> Result<(), String>;
     /// A divergence found by the tape host itself.
     fn divergence(&self) -> Option<String>;
+    /// Checks that a replayed stream was charged the usage it was taped with (replay).
+    ///
+    /// # Errors
+    ///
+    /// When the charge differs.
+    fn check_stream_usage(&self, key: &str, charged: crate::host::Usage) -> Result<(), String> {
+        let _ = (key, charged);
+        Ok(())
+    }
     /// The digest of a host value as this tape names it: keyed when the value is labelled
     /// and the tape headless.
     fn value_digest(&self, v: &Value) -> String;
@@ -1232,6 +1241,9 @@ struct ReplayState {
     diverged: Option<String>,
     rng: u64,
     outputs_seen: Vec<String>,
+    /// The usage each replayed stream was taped with, by its effect key: what the replay must
+    /// charge it.
+    stream_usage: std::collections::HashMap<String, crate::host::Usage>,
 }
 
 enum Mode {
@@ -1300,6 +1312,7 @@ impl TapeHost {
                 diverged,
                 rng: opts.permute.unwrap_or(0) | 1,
                 outputs_seen: Vec::new(),
+                stream_usage: std::collections::HashMap::new(),
             }),
         })
     }
@@ -1637,15 +1650,20 @@ impl Host for TapeHost {
             None => Err(format!("the tape has no stream for `{}`", cx.key)),
         };
         match taped {
-            Ok((deltas, outcome, usage)) => Box::new(ReplayStream {
-                tape: Arc::clone(&self),
-                key: cx.key.to_string(),
-                deltas: deltas.into(),
-                outcome: Some(outcome),
-                usage,
-                cancel: cx.cancel,
-                polls: self.delay(),
-            }),
+            Ok((deltas, outcome, usage)) => {
+                lock(&self.rep)
+                    .stream_usage
+                    .insert(cx.key.to_string(), usage);
+                Box::new(ReplayStream {
+                    tape: Arc::clone(&self),
+                    key: cx.key.to_string(),
+                    deltas: deltas.into(),
+                    outcome: Some(outcome),
+                    usage,
+                    cancel: cx.cancel,
+                    polls: self.delay(),
+                })
+            }
             Err(msg) => {
                 self.diverge(msg);
                 Box::new(crate::host::Refused(Some(HostError::Invalid {
@@ -2209,6 +2227,24 @@ impl Tape for TapeHost {
 
     fn divergence(&self) -> Option<String> {
         lock(&self.rep).diverged.clone()
+    }
+
+    fn check_stream_usage(&self, key: &str, charged: crate::host::Usage) -> Result<(), String> {
+        if !self.replaying() {
+            return Ok(());
+        }
+        match lock(&self.rep).stream_usage.get(key) {
+            Some(taped) if *taped != charged => Err(format!(
+                "the stream at `{key}` was charged {}+{} tokens and {} cost, taped as {}+{} and {}",
+                charged.input_tokens,
+                charged.output_tokens,
+                charged.cost,
+                taped.input_tokens,
+                taped.output_tokens,
+                taped.cost
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn value_digest(&self, v: &Value) -> String {
