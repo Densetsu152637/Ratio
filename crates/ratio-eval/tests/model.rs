@@ -14,7 +14,7 @@ mod support;
 
 use std::sync::Arc;
 
-use ratio_eval::frame::{Card, FrameOrigin, Location, Prices, Scope};
+use ratio_eval::frame::{Card, FrameOrigin, Location, MainSystem, Prices, Scope};
 use ratio_eval::host::{Host, ModelCard, TokenLogprob, Usage};
 use ratio_eval::scripted::{ScriptedHost, StreamEnding};
 use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
@@ -1247,10 +1247,57 @@ harness entry() -> Untrusted<Str> with { context: main, system: prompt { system 
   model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
 }
 
+harness appended() -> Untrusted<Str> with { context: main, system_append: prompt { system "Answer in French." } } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
 harness plain() -> Untrusted<Str> with { context: main } {
   model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
 }
+
+harness secret_append(s: Str) -> Untrusted<Str> with { context: main, system_append: prompt { system s } } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
 "#;
+
+/// What the checker refuses (`C0046`), for the interpreter's own refusal of the same.
+const MISPLACED: &str = r#"
+harness both() -> Untrusted<Str> with { context: main, system: prompt { system "A." }, system_append: prompt { system "B." } } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness fresh_append() -> Untrusted<Str> with { system_append: prompt { system "B." } } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness in_block() -> Untrusted<Str> with { context: main } {
+  with { system_append: prompt { system "B." } } { model.generate(prompt { instruct "Hi" }, opts: { model: "m" }) }
+}
+
+harness inner() -> Untrusted<Str> {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness overridden() -> Untrusted<Str> with { context: main } {
+  inner() with { system_append: prompt { system "B." } }
+}
+"#;
+
+/// `source` lowered and prepared although the checker refuses it with `allowed` (dropped before
+/// lowering; any other error still fails), with the codes the checker reported.
+fn prepared_unchecked(source: &str, allowed: &str) -> (Arc<Prepared>, Vec<String>) {
+    let loaded = support::load_files(&[("main.ratio", source)]);
+    assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
+    let mut checked = ratio_check::check(&loaded);
+    let codes = checked
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str().to_owned())
+        .collect();
+    checked.diagnostics.retain(|d| d.code.as_str() != allowed);
+    let program = ratio_ir::lower(&loaded, &checked).expect("lowers");
+    (ratio_eval::prepare(&program).expect("prepares"), codes)
+}
 
 fn entry_host(p: &Arc<Prepared>, name: &str) -> Arc<ScriptedHost> {
     let h = host(&["hello"]);
@@ -1259,7 +1306,7 @@ fn entry_host(p: &Arc<Prepared>, name: &str) -> Arc<ScriptedHost> {
         .loaded()
         .harnesses
         .iter()
-        .find(|o| matches!(o, FrameOrigin::Harness { key, .. } if key.ends_with(name)))
+        .find(|o| matches!(o, FrameOrigin::Harness { key, .. } if key.ends_with(&format!("::{name}"))))
         .cloned()
         .expect("the harness");
     let FrameOrigin::Harness {
@@ -1278,74 +1325,234 @@ fn entry_host(p: &Arc<Prepared>, name: &str) -> Arc<ScriptedHost> {
     h
 }
 
-/// An entry with `context: main` passes its `system` to the host, which applies it before the
-/// turn's first model call; without `system` the host sees no replacement; a replay whose
-/// entry sets another system prompt diverges.
-#[test]
-fn an_entrys_system_prompt_replaces_the_main_conversations() {
-    let p = support::prepared(MAIN);
-    let h = entry_host(&p, "entry");
-    let f = run(&p, "entry", &h);
-    assert_eq!(shown(&p, &f), "\"hello\"");
-    assert_eq!(
-        h.main_systems()
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>(),
-        ["You are the house agent."]
-    );
-    let h = entry_host(&p, "plain");
-    assert_eq!(shown(&p, &run(&p, "plain", &h)), "\"hello\"");
-    assert!(
-        h.main_systems().is_empty(),
-        "no replacement without `system`"
-    );
-    // Record, then replay against a program whose entry sets another system prompt.
-    let inner = entry_host(&p, "entry");
+/// Runs the entry `name` recording a tape; the outcome and the tape's text.
+fn record_entry(p: &Arc<Prepared>, name: &str) -> (String, String) {
+    let inner = entry_host(p, name);
     let session = inner.session();
     let tape = Arc::new(TapeHost::record(
         Arc::clone(&inner) as Arc<dyn Host>,
         RecordOptions::new([7; 32]).expect("a key"),
     ));
     let eval = start(
-        &p,
-        "entry",
+        p,
+        name,
         Vec::new(),
         Arc::clone(&tape) as Arc<dyn Host>,
         &session,
     )
     .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
     let f = support::with_timeout(move || ratio_eval::block_on(eval));
-    assert_eq!(shown(&p, &f), "\"hello\"");
-    let text = tape.tape();
-    assert!(text.contains("\"system\":\""), "the digest is on the tape");
-    let digest = text
-        .split("\"system\":\"")
-        .nth(1)
-        .and_then(|r| r.get(..64))
-        .expect("a digest")
-        .to_owned();
-    let other = text.replace(&digest, &"0".repeat(64));
-    let inner2 = entry_host(&p, "entry");
-    let s2 = inner2.session();
+    (shown(p, &f), tape.tape())
+}
+
+/// Replays `text` for the entry `name`; the outcome's kind.
+fn replay_entry(p: &Arc<Prepared>, name: &str, text: &str) -> String {
+    let inner = entry_host(p, name);
+    let session = inner.session();
     let replay = Arc::new(
         TapeHost::replay(
-            Arc::clone(&inner2) as Arc<dyn Host>,
-            &other,
+            Arc::clone(&inner) as Arc<dyn Host>,
+            text,
             ReplayOptions::default(),
         )
         .expect("loads"),
     );
     let eval = start(
-        &p,
-        "entry",
+        p,
+        name,
         Vec::new(),
         Arc::clone(&replay) as Arc<dyn Host>,
-        &s2,
+        &session,
     )
     .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
     let r = support::with_timeout(move || ratio_eval::block_on(eval));
-    assert_eq!(kind(&p, &r), "Replay");
+    kind(p, &r)
+}
+
+/// An entry with `context: main` passes its `system` to the host as a replacement and its
+/// `system_append` as an addition to the host's own prompt, each with the rendered text;
+/// without either the host sees nothing.
+#[test]
+fn an_entrys_system_prompt_replaces_or_appends_to_the_main_conversations() {
+    let p = support::prepared(MAIN);
+    let h = entry_host(&p, "entry");
+    assert_eq!(shown(&p, &run(&p, "entry", &h)), "\"hello\"");
+    assert_eq!(
+        h.main_systems(),
+        [MainSystem::Replace(Arc::from("You are the house agent."))]
+    );
+    let h = entry_host(&p, "appended");
+    assert_eq!(shown(&p, &run(&p, "appended", &h)), "\"hello\"");
+    assert_eq!(
+        h.main_systems(),
+        [MainSystem::Append(Arc::from("Answer in French."))]
+    );
+    let h = entry_host(&p, "plain");
+    assert_eq!(shown(&p, &run(&p, "plain", &h)), "\"hello\"");
+    assert!(
+        h.main_systems().is_empty(),
+        "no change without `system` or `system_append`"
+    );
+}
+
+/// `system_append` beside `system`, on an entry without `context: main`, on a block or in a
+/// call override is refused by the checker (`C0046`, once each) and again by the interpreter
+/// when the frame opens; a dynamically secret one is refused as a secret `system` is. None
+/// reaches the host or a model.
+#[test]
+fn a_misplaced_or_labelled_system_append_is_refused_at_run_time() {
+    let (p, codes) = prepared_unchecked(MISPLACED, "C0046");
+    assert_eq!(codes, ["C0046"; 4], "{codes:?}");
+    let outside =
+        "raise Invalid `system_append` is only for an entry's own frame with `context: main`";
+    for (name, want) in [
+        (
+            "both",
+            "raise Invalid `system` and `system_append` on one frame",
+        ),
+        ("fresh_append", outside),
+        ("in_block", outside),
+        ("overridden", outside),
+    ] {
+        let h = entry_host(&p, name);
+        assert_eq!(shown(&p, &run(&p, name, &h)), want, "{name}");
+        assert!(h.main_systems().is_empty(), "{name}");
+        assert!(h.model_calls().is_empty(), "{name}");
+    }
+    let p = support::prepared(MAIN);
+    let h = entry_host(&p, "secret_append");
+    let f = run_args(
+        &p,
+        "secret_append",
+        vec![support::secret("the key is 42")],
+        &h,
+    );
+    assert_eq!(kind(&p, &f), "Denied", "{}", shown(&p, &f));
+    assert!(
+        h.main_systems().is_empty(),
+        "a secret append is not applied"
+    );
+    assert!(h.model_calls().is_empty(), "nor any model called");
+}
+
+/// A spread in a configuration record is refused by the checker (`C0047`) and, in IR that
+/// skipped it, raises `Invalid` instead of running with the spread's fields dropped: here a
+/// narrower budget, a `system`, a `system_append` and a `ToolSet`'s tools. Nothing reaches the
+/// host or a model.
+#[test]
+fn a_spread_in_a_configuration_is_refused_not_dropped() {
+    let src = r#"
+fn narrow() -> HarnessConfig { { budget: { model_calls: 0 }, system: prompt { system "A." } } }
+
+fn appended() -> HarnessConfig { { system_append: prompt { system "B." } } }
+
+harness declared() -> Untrusted<Str> with { ..narrow(), context: main } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness entry_append() -> Untrusted<Str> with { context: main, ..appended() } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness inner() -> Untrusted<Str> {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness overridden() -> Untrusted<Str> with { context: main } {
+  inner() with { ..narrow() }
+}
+
+harness in_block() -> Untrusted<Str> with { context: main } {
+  with { ..narrow() } { model.generate(prompt { instruct "Hi" }, opts: { model: "m" }) }
+}
+
+fn names() -> [ToolName] { ["read_file"] }
+
+harness tooled() -> Untrusted<Str> with { context: main, tools: { ..{ need: names() } } } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+"#;
+    let (p, codes) = prepared_unchecked(src, "C0047");
+    assert_eq!(codes, ["C0047"; 5], "{codes:?}");
+    for name in [
+        "declared",
+        "entry_append",
+        "overridden",
+        "in_block",
+        "tooled",
+    ] {
+        let h = entry_host(&p, name);
+        assert_eq!(
+            shown(&p, &run(&p, name, &h)),
+            if name == "tooled" {
+                "raise Invalid a spread in a `ToolSet` record (the checker refuses it)"
+            } else {
+                "raise Invalid a spread in a configuration record (the checker refuses it)"
+            },
+            "{name}"
+        );
+        assert!(h.main_systems().is_empty(), "{name}");
+        assert!(h.model_calls().is_empty(), "{name}");
+    }
+}
+
+/// The tape records how an entry's system prompt is applied and its digest; a replay whose
+/// entry applies it another way, or another text, diverges, and a malformed record is refused
+/// when the tape loads.
+#[test]
+fn a_replay_checks_the_main_system_prompts_kind_and_digest() {
+    let p = support::prepared(MAIN);
+    let (out, text) = record_entry(&p, "appended");
+    assert_eq!(out, "\"hello\"");
+    assert!(
+        text.contains("\"system\":{\"kind\":\"append\",\"digest\":\""),
+        "the kind and digest are on the tape: {text}"
+    );
+    assert_eq!(replay_entry(&p, "appended", &text), "returned \"hello\"");
+    let digest = text
+        .split("\"digest\":\"")
+        .nth(1)
+        .and_then(|r| r.get(..64))
+        .expect("a digest")
+        .to_owned();
+    // Another digest, and the same digest recorded as a replacement.
+    let other = text.replace(&digest, &"0".repeat(64));
+    assert_eq!(replay_entry(&p, "appended", &other), "Replay");
+    let replaced = text.replace("\"kind\":\"append\"", "\"kind\":\"replace\"");
+    assert_eq!(replay_entry(&p, "appended", &replaced), "Replay");
+    // A `system` entry recorded as one, replayed as such; and the record's shape is checked.
+    let (_, text) = record_entry(&p, "entry");
+    assert!(text.contains("\"system\":{\"kind\":\"replace\",\"digest\":\""));
+    assert_eq!(replay_entry(&p, "entry", &text), "returned \"hello\"");
+    let appended = text.replace("\"kind\":\"replace\"", "\"kind\":\"append\"");
+    assert_eq!(replay_entry(&p, "entry", &appended), "Replay");
+    let inner = entry_host(&p, "entry");
+    for bad in [
+        text.replace("\"kind\":\"replace\"", "\"kind\":\"prepend\""),
+        text.replace("\"kind\":\"replace\",", ""),
+        text.replace("\"kind\":\"replace\",", "\"kind\":\"replace\",\"extra\":1,"),
+        text.replace(
+            &format!(
+                "{{\"kind\":\"replace\",\"digest\":\"{}\"}}",
+                text.split("\"digest\":\"")
+                    .nth(1)
+                    .and_then(|r| r.get(..64))
+                    .expect("a digest")
+            ),
+            &format!("\"{}\"", "0".repeat(64)),
+        ),
+    ] {
+        assert_ne!(bad, text, "the edit applies");
+        assert!(
+            TapeHost::replay(
+                Arc::clone(&inner) as Arc<dyn Host>,
+                &bad,
+                ReplayOptions::default()
+            )
+            .is_err(),
+            "a malformed `system` record is refused: {bad}"
+        );
+    }
 }
 
 /// F7 (c): a callback the checker cannot see into (a function value passed in, a let-bound
@@ -1370,7 +1577,8 @@ fn go(stop: fn(Untrusted<Str>, Untrusted<Str>) -> Bool) -> Untrusted<Streamed> {
     );
 }
 
-/// The checker still refuses an untrusted or statically secret `system` setting.
+/// The checker still refuses an untrusted or statically secret `system` or `system_append`
+/// setting.
 #[test]
 fn a_labelled_or_untrusted_system_prompt_is_refused_by_the_checker() {
     for (src, code) in [
@@ -1381,6 +1589,18 @@ fn a_labelled_or_untrusted_system_prompt_is_refused_by_the_checker() {
         (
             r#"harness h(s: Secret<Str>) -> Int with { context: main, system: prompt { system s } } { 1 }"#,
             "C0037",
+        ),
+        (
+            r#"harness h(s: Untrusted<Str>) -> Int with { context: main, system_append: prompt { system s } } { 1 }"#,
+            "C0035",
+        ),
+        (
+            r#"harness h(s: Secret<Str>) -> Int with { context: main, system_append: prompt { system s } } { 1 }"#,
+            "C0037",
+        ),
+        (
+            r#"harness h(p: Prompt) -> Int with { context: main, system_append: p } { 1 }"#,
+            "C0035",
         ),
     ] {
         let loaded = support::load_files(&[("main.ratio", src)]);

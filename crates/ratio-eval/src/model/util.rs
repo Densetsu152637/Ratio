@@ -292,9 +292,10 @@ pub(crate) fn repair(
     r.finish()
 }
 
-/// The text an entry's `system` setting replaces the main conversation's system prompt with
-/// (chapter 04, `context: main`): a `Str`, or a trusted prompt's whole rendered text. A
-/// labelled one is refused (the checker refuses it too).
+/// The text an entry's `system` setting replaces the main conversation's system prompt with,
+/// or its `system_append` adds after the engine's own (chapter 04, `context: main`): a `Str`,
+/// or a trusted prompt's whole rendered text. A labelled or untrusted one is refused (the
+/// checker refuses it too).
 ///
 /// # Errors
 ///

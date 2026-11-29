@@ -161,7 +161,9 @@ place of `prompt`, and gains `schema`, `attempt`, `temperature`, `logprobs` and 
 `Cancelled`); `Countable::Prompt` becomes `Countable::Rendered`; the trait gains `stream`
 (returning a `ModelStream` of `StreamItem`s: `Delta`, `End(StreamEnd { usage, finish })` or
 `Failed(error, usage?)`, with a default that answers through `generate` in one delta); and
-`FrameCtx` gains `main_system`, an entry's `context: main` system prompt. It also ships
+`FrameCtx` gains `main_system: Option<MainSystem>` (`Replace` from `system`, `Append` from
+`system_append`), an entry's `context: main` system prompt, and `Settings` gains
+`system_append`. It also ships
 `TAPE_VERSION` 3 and `IR_VERSION` 2 (below).
 
 ## What it touches in Imperium
@@ -271,7 +273,8 @@ may change in any release.
   `TAPE_VERSION` 3 (stage 12) adds stream entries (marked `"t": "stream"`, holding
   `{ deltas, finish, usage[, message] }`, the usage being what the stream was charged, each
   field bounded and every stream entry checked on load) and the frame
-  event's `system` digest (an entry's `context: main` system prompt). It is separate from `IR_VERSION`: a
+  event's `system` record (`{ kind: replace | append, digest }`, an entry's `context: main` system
+  prompt; any other shape is refused on load, and replay checks both). It is separate from `IR_VERSION`: a
   tape is replayable only when both match, because its keys come from the IR and its encoding
   from the tape format.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
@@ -601,6 +604,8 @@ the limits; `C0031`, `C0032` and `C0039` are warnings):
 | `C0039` | Warning: a condition derived from model or tool output is the only guard on an effect that writes, runs a command, delegates, reaches the network or runs a model-chosen tool (lint `model_guard`) |
 | `C0040` | `state.set`, `state.update` or `state.reset` inside a branch of `par`, `race`, `par_map`, `par_map_settled` or `par_fold`, or inside `par_fold`'s `step`, directly or through a function or harness called there |
 | `C0041` | An effect in `model.stream`'s `until` (directly, or through a function or harness called there), or in its `on_text` other than `session.stream` and logging; or a callback whose effects cannot be checked (neither a closure written in place nor a named function, or one that calls a function value) |
+| `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (an entry's own frame), or beside `system` in it |
+| `C0047` | A `..` spread in a configuration record (a harness's declared `with { … }`, a call override `f(x) with { … }` or a `with { … } { … }` block) or in a record literal built as a `ToolSet` |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,

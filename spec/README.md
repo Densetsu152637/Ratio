@@ -1,12 +1,27 @@
 # The Ratio specification
 
-Version: draft 0.22 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.23 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.22.** Errata from design slice P0 (loops and built-ins). No grammar or
+**Changes in draft 0.23.** Errata from stage 12's review: an entry's addition to the main
+conversation's system prompt, and configuration records without spreads. No grammar change.
+
+- `system_append: TrustedPrompt` in the configuration record: only on an entry's own frame with
+  `context: main` and never beside `system` (`C0046`); the host keeps its own assembled prompt
+  (`context.system_default`) and appends the text after it as a trusted section before the
+  turn's first model call; never inherited; labelled or untrusted text is refused as for
+  `system` (chapter 04; chapter 06, `context` and shared types; chapter 08).
+- `FrameCtx::main_system` is `Option<MainSystem>` (`Replace` or `Append`) and the tape's frame
+  `system` record is `{ kind, digest }`, both changed within `HOST_API_VERSION` 3 and
+  `TAPE_VERSION` 3 (chapter 10).
+- A `..` spread is refused in a configuration record (declared, override, `with` block) and in a
+  record literal built as a `ToolSet` (`C0047`), since its fields would otherwise be dropped
+  (chapter 04; chapter 10's code table).
+
+**Changes in draft 0.22** (kept for reference). Errata from design slice P0 (loops and built-ins). No grammar or
 language change.
 
 - Chapter 06 `data` states the equivalence between a loop and its vectorised built-in: E-1
