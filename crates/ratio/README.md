@@ -91,6 +91,18 @@ Stage 21 (Ratio's part: authored and offered harnesses) adds:
 `TAPE_VERSION` 3 and `IR_VERSION` 2 (the canonical form is unchanged; the closure text has its
 own `ratio-closure 1` line). `STAGE` is 21.
 
+Stage 23 (Ratio's part) adds the built-in packages: `std/` at the root of the repository holds one
+folder per package (`std/<name>/main.ratio`, layout and manifest in [`std/README.md`](../../std/README.md)),
+and `build.rs` embeds every `.ratio` file with `include_str!`, so a change to any of them rebuilds
+the library. `ratio::std_packages()` lists them (`StdPackage`: name, `StdFile` path and source,
+`version()`), `ratio::StdRegistry::embedded()` is the `Registry` a `Loader` takes as its built-in
+registry (it answers only for `Source::Std`), and `ratio::std_manifest_problems` is the manifest
+rule `ratio check --std` applies. An empty `std/` gives an empty list. `tests/builtin.rs` tests
+the mechanism on a fixture tree (`tests/fixtures/std/`, never shipped) and loads and checks every
+embedded package; `tests/examples.rs` runs the `examples` conformance category
+(`conformance/examples/`, one folder per example of chapters 08 and 09, each equal to its
+specification block, checked as `std:<name>` or `user:<name>`).
+
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in
 `conformance/spec-map.txt`, chapters and headings that exist; `conformance/builtins.txt` must
