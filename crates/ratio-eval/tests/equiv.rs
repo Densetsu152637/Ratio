@@ -424,12 +424,21 @@ fn check_error(who: &str, want: &ErrorWant, ran: &Ran, why: &mut Vec<String>) {
         why.push(format!("{who} raised Budget {budget:?}, expected {b}"));
     }
     if let Some(at) = &want.at
-        && !message.contains(at.as_str())
+        && !says(message, at)
     {
         why.push(format!(
             "{who}: the message {message:?} does not say `{at}`"
         ));
     }
+}
+
+/// Whether `message` says `at` as whole words (`at 2` is not `at 20`).
+fn says(message: &str, at: &str) -> bool {
+    message.match_indices(at).any(|(i, _)| {
+        let before = message[..i].chars().next_back();
+        let after = message[i + at.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
 }
 
 /// One form alone against an assertion.
@@ -605,13 +614,26 @@ fn run_file(path: &Path, report: &mut Vec<String>) -> Vec<String> {
         ));
         runs.push((name.clone(), first));
     }
+    if case.asserts.is_empty() && case.relations.is_empty() {
+        why.push("asserts nothing: no `loop:`, `vec:` or `equiv:` directive".to_owned());
+    }
     for d in &case.asserts {
         let target = d.target.as_deref().unwrap_or("");
+        let mut matched = false;
         for (name, ran) in runs.iter().filter(|(n, _)| targets(target, n)) {
+            matched = true;
             check_alone(&p, name, &d.check, ran, &mut why);
+        }
+        if !matched {
+            why.push(format!("`{target}: {:?}` matches no form", d.check));
         }
     }
     for d in &case.relations {
+        if let Some(t) = &d.target
+            && !vecs.contains(t)
+        {
+            why.push(format!("`equiv({t})` names no `vec_` form"));
+        }
         for (lname, lran) in runs.iter().filter(|(n, _)| loops.contains(n)) {
             for (vname, vran) in runs.iter().filter(|(n, _)| vecs.contains(n)) {
                 if d.target.as_ref().is_none_or(|t| t == vname) {
