@@ -37,7 +37,8 @@ pub use version::{Op, Version, VersionReq};
 use ratio_syntax::ast::{StrPart, StringLit};
 
 /// The text of a string literal without interpolations, or `None` if it has any.
-fn plain_text(lit: &StringLit) -> Option<String> {
+#[must_use]
+pub fn plain_text(lit: &StringLit) -> Option<String> {
     let mut text = String::new();
     for part in &lit.parts {
         match part {
