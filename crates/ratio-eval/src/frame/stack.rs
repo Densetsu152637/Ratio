@@ -11,7 +11,7 @@ use ratio_ir::Loc;
 use super::config::Settings;
 use super::ledger::{Ledgers, NodeId};
 use super::scope::{
-    BudgetKind, FrameKind, Refusal, Request, Scope, attenuate, check_within, min_cap,
+    BudgetKind, FrameKind, Refusal, Request, Scope, SeesItem, attenuate, check_within, min_cap,
 };
 
 /// What the host grants an evaluation: the session's scope, and the name its frame paths
@@ -95,6 +95,19 @@ impl FrameOrigin {
             ) | (FrameOrigin::Block { .. }, FrameKind::Block)
                 | (FrameOrigin::Harness { .. }, FrameKind::Harness)
         )
+    }
+
+    /// Whether the frame enters a harness of an authored package (`authored:session/vote`),
+    /// whose name the loader gives from the package's source, never from its text. Such a
+    /// frame never holds secrets (chapter 07: an authored harness sees no secrets).
+    #[must_use]
+    pub fn is_authored(&self) -> bool {
+        match self {
+            FrameOrigin::Entry { package, .. } | FrameOrigin::Harness { package, .. } => {
+                package.starts_with("authored:")
+            }
+            FrameOrigin::Session | FrameOrigin::Block { .. } => false,
+        }
     }
 }
 
@@ -324,7 +337,20 @@ impl FrameStack {
             refusal,
             scope: depth_scope,
         };
-        let scope = attenuate(&parent_scope, &room, request, kind).map_err(refuse)?;
+        let mut scope = attenuate(&parent_scope, &room, request, kind).map_err(refuse)?;
+        // An authored harness never sees secrets, at either tier (chapter 07): asking for them
+        // is refused, and inheriting them (an entry, a `fork` frame) drops them. Its blocks
+        // and callees are attenuated from it, so they never regain them.
+        if origin.is_authored() {
+            if request.sees.set.has(SeesItem::Secrets) {
+                return Err(refuse(Refusal {
+                    depth: false,
+                    dimension: super::scope::Dimension::Sees,
+                    message: "an authored harness never sees `secrets`".to_owned(),
+                }));
+            }
+            scope.sees = scope.sees.without(SeesItem::Secrets);
+        }
         // Defence in depth: what attenuation computed must pass the host's own check.
         if let Err(d) = check_within(&parent_scope, &scope, kind) {
             return Err(refuse(Refusal {

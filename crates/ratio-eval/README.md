@@ -458,6 +458,23 @@ element named `with`. `meta.frame`, `meta.caller`, `meta.depth`, `meta.limits` a
 builds the `Question` error a callee raises to its caller, which propagates and is caught like
 any error (and is refused by `sees` like any other value).
 
+**Authored frames never see secrets (stage 21).** A frame entering a harness of an authored
+package (`FrameOrigin::is_authored`, from the package's source-qualified name, which the loader
+gives) is refused when it asks for `sees: { secrets: true }` (`Denied { by: attenuation }`), and
+otherwise opens without `secrets` even where it would inherit them (an entry, a `fork` frame),
+so a secret-labelled argument or result is refused (`Denied { by: sees }`) at either tier.
+Imperium's own record of such a frame should drop `secrets` too; the child is narrower than its
+parent, so `check_within` passes either way.
+
+**A model's `run_harness` arguments (stage 21).** [`src/args.rs`](src/args.rs):
+`args::offerable(&prepared, entry)` refuses a harness whose parameter types hold trusted text
+(failing closed; `Json` and `Image` count as untrusted), and `args::decode_arguments(&prepared,
+entry, json, labels, heap_limit)` reads the model's JSON object through each parameter's type
+(`json.decode`'s rules and violations), labels every value with the conversation's `labels`,
+charges a heap of `heap_limit` bytes while building, and returns the values in parameter order.
+Trailing parameters left out take their defaults; a defaulted parameter left out before a given
+one is refused (`Gap`), since a host passes values positionally.
+
 ## The host, the scheduler and the tape (stage 11a)
 
 **The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 3 since stage 12, which sends model requests rendered and adds streaming) is everything outside
