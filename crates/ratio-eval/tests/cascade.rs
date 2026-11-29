@@ -729,6 +729,14 @@ fn replay_is_exact_and_the_node_is_checked() {
     assert_ne!(in_frame, tape);
     let moved = shown(&p, &replay(&p, &in_frame).expect("loads"));
     assert!(moved.starts_with("raise Replay"), "{moved}");
+    // A rated entry whose recorded model is not what the replaying host resolves: diverges.
+    let other = tape.replace(
+        "\"model\":[\"s\",\"local:b\"]",
+        "\"model\":[\"s\",\"local:z\"]",
+    );
+    assert_ne!(other, tape);
+    let renamed = shown(&p, &replay(&p, &other).expect("loads"));
+    assert!(renamed.starts_with("raise Replay"), "{renamed}");
     // A cap tightened below what was admitted: refused when the tape loads.
     let tight = tape.replace("\"tokens\":5000", "\"tokens\":10");
     let e = refused(&p, replay(&p, &tight));

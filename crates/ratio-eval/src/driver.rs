@@ -1310,9 +1310,19 @@ impl Scheduler {
                         Err(_) => Arc::clone(&m.model.0),
                     }
                 });
+                // In replay, the resolved model must be the one the tape recorded.
+                let check = rated.as_ref().and_then(|_| {
+                    self.tape
+                        .clone()
+                        .filter(|t| t.replaying())
+                        .map(|t| (t, ecx.key.to_string()))
+                });
                 answer(host.generate(frame, ecx, m), move |r| {
                     let mut v = bridge::response_value(&r);
                     if let Some(model) = &rated {
+                        if let Some((t, k)) = &check {
+                            let _ = t.check_rated_model(k, model);
+                        }
                         v = rated_value(v, &r, model);
                     }
                     let actual = Amounts {

@@ -75,7 +75,8 @@ use crate::value::Value;
 /// its frame's like a frame's node, every admission naming it is checked against it and its
 /// ancestors, `"by":"cap"` against which node refused, and a node named twice, below an
 /// unknown frame, or with another cap is refused; in replay the program's `budget` must equal
-/// the event's caps, and each attempt's recorded admission must name the node. A rated model call's entry (a cascade's
+/// the event's caps, and each attempt's recorded admission must name the node; a rated entry's
+/// `model` must be the name the replaying host resolves. A rated model call's entry (a cascade's
 /// attempt, `model.generate_rated`) is `{ text, tokens?, usage: { input, output, cost },
 /// model }`; on load, a token list of more than 65,536 entries, or a log probability that is not
 /// finite or is above 0, is refused.
@@ -1150,6 +1151,11 @@ pub trait Tape: Send + Sync {
     /// The frame (or cascade node) the recorded admission or refusal of `key` names (replay).
     fn admitted_in(&self, _key: &str) -> Option<String> {
         None
+    }
+    /// Checks a rated call's resolved model against the `model` its entry recorded (replay):
+    /// a replaying host that resolves the model to another name diverges.
+    fn check_rated_model(&self, _key: &str, _model: &str) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -2457,6 +2463,38 @@ impl Tape for TapeHost {
 
     fn admitted_in(&self, key: &str) -> Option<String> {
         self.loaded()?.admitted_in.get(key).cloned()
+    }
+
+    fn check_rated_model(&self, key: &str, model: &str) -> Result<(), String> {
+        let Some(l) = self.loaded() else {
+            return Ok(());
+        };
+        let value = l.entries.get(key).and_then(|e| match &e.res {
+            Res::Value(j) => codec::decode(j).ok(),
+            Res::Blob { name, .. } => l
+                .blobs
+                .get(name)
+                .and_then(Option::as_ref)
+                .and_then(|t| json::parse(t).ok())
+                .and_then(|j| codec::decode(&j).ok()),
+            Res::Error(_) | Res::ErrorBlob { .. } => None,
+        });
+        // An error, or a body redacted from a headless tape, records no model.
+        let Some(v) = value else {
+            return Ok(());
+        };
+        let taped = v
+            .field("model")
+            .and_then(|m| m.as_text().map(str::to_owned));
+        if taped.as_deref() == Some(model) {
+            return Ok(());
+        }
+        let msg = format!(
+            "the model at `{key}` resolves to `{model}`, but the tape recorded {}",
+            taped.map_or_else(|| "none".to_owned(), |t| format!("`{t}`"))
+        );
+        self.diverge(msg.clone());
+        Err(msg)
     }
 
     fn state_read(&self, package: &str) -> Option<String> {
