@@ -199,6 +199,21 @@ fn adversarial(r: &mut Rng, pieces: usize) -> String {
         "</",
         "<\\",
         "<|",
+        "\u{FF1C}",
+        "\u{FE64}",
+        "\u{FF5C}",
+        "\u{FF0F}",
+        "\u{200C}",
+        "\u{2060}",
+        "\u{FEFF}",
+        "[",
+        "[/",
+        "INST]",
+        "<<SYS>>",
+        "s>",
+        "think>",
+        "start_of_turn>",
+        "    ",
         "|>",
         ">",
         "\"",
@@ -250,30 +265,82 @@ fn adversarial(r: &mut Rng, pieces: usize) -> String {
     s
 }
 
-/// Whether `s` holds a live harness tag or role marker: `<` (or `</`) directly followed by a
-/// harness tag name (any case) at a name boundary, or `<|`.
+const ZW: &[char] = &['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}'];
+const OPENERS: &[char] = &['<', '\u{FF1C}', '\u{FE64}', '['];
+
+/// The openers in `s` followed by `\`.
+fn defused_openers(s: &str) -> usize {
+    let v: Vec<char> = s.chars().collect();
+    v.windows(2)
+        .filter(|w| OPENERS.contains(&w[0]) && w[1] == '\\')
+        .count()
+}
+
+/// `s` with every `\` right after an opener dropped.
+fn strip_inserted(s: &str) -> String {
+    let mut out = String::new();
+    let mut prev = None;
+    for c in s.chars() {
+        if c == '\\' && prev.is_some_and(|p| OPENERS.contains(&p)) {
+            prev = Some(c);
+            continue;
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
+/// Whether `s` holds a live opener: a tag opener (`<`, `＜`, `﹤`) or `[` not followed by `\`
+/// that, read liberally (zero-width characters dropped, one slash, whitespace), starts a role
+/// bar, a listed name (harness tag, chat-template marker, `own`; `inst` after `[`), or a
+/// listed name cut at a zero-width character, or a gap longer than 16. An oracle written apart
+/// from the implementation.
 fn live_tag(s: &str, own: &str) -> Option<usize> {
-    let b = s.as_bytes();
-    for (i, _) in s.match_indices('<') {
-        let mut rest = &s[i + 1..];
-        if rest.starts_with('|') {
+    for (i, c) in s.char_indices() {
+        let tag = matches!(c, '<' | '\u{FF1C}' | '\u{FE64}');
+        if !(tag || c == '[') {
+            continue;
+        }
+        let after: String = s[i + c.len_utf8()..].chars().take(96).collect();
+        if after.starts_with('\\') {
+            continue;
+        }
+        let dropped: String = after.chars().filter(|c| !ZW.contains(c)).collect();
+        if tag && dropped.starts_with(['|', '\u{FF5C}']) {
             return Some(i);
         }
-        if let Some(r) = rest.strip_prefix('/') {
-            rest = r;
+        let mut gap = 0;
+        let body = after.trim_start_matches(|c| ZW.contains(&c));
+        let body = body.strip_prefix(['/', '\u{FF0F}']).unwrap_or(body);
+        let rest = body.trim_start_matches(|c: char| {
+            let skip = (c.is_whitespace() || ZW.contains(&c)) && gap <= 16;
+            gap += usize::from(skip);
+            skip
+        });
+        if gap > 16 {
+            return Some(i);
         }
-        let names = HARNESS_TAGS
-            .iter()
-            .copied()
-            .chain((!own.is_empty()).then_some(own));
-        for t in names {
-            if rest.len() >= t.len()
-                && rest.as_bytes()[..t.len()].eq_ignore_ascii_case(t.as_bytes())
-                && !rest[t.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-            {
-                let _ = b;
-                return Some(i);
-            }
+        let word = |t: &str| -> String {
+            t.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect::<String>()
+                .to_ascii_lowercase()
+        };
+        let whole = word(&rest.chars().filter(|c| !ZW.contains(c)).collect::<String>());
+        let cut = word(rest.split(ZW).next().unwrap_or(""));
+        let listed = |n: &str| {
+            !n.is_empty()
+                && if tag {
+                    HARNESS_TAGS.contains(&n)
+                        || ["s", "sys", "start_of_turn", "end_of_turn", "think"].contains(&n)
+                        || (!own.is_empty() && n == own)
+                } else {
+                    n == "inst"
+                }
+        };
+        if listed(&whole) || listed(&cut) {
+            return Some(i);
         }
     }
     None
@@ -314,7 +381,7 @@ fn framed_text_never_holds_a_live_tag_or_role_marker() {
             "{lab:?}"
         );
         // At most 200 characters of the label, and the backslashes defusing put in.
-        let inserted = lab.matches("<\\").count();
+        let inserted = defused_openers(lab);
         assert!(lab.chars().count() <= framing::MAX_LABEL_CHARS + inserted);
         assert_eq!(live_tag(lab, "data"), None, "label {lab:?}");
         let body = body
@@ -348,17 +415,16 @@ fn defusing_changes_nothing_but_what_could_open_a_tag() {
         let d = framing::defuse(&text, "");
         // Defusing only inserts a backslash right after a `<`: dropping every backslash that
         // follows a `<`, from both, gives the same text.
-        let strip = |x: &str| x.replace("<\\", "<");
-        let mut a = strip(&d);
-        let mut b = strip(&text);
-        while a.contains("<\\") || b.contains("<\\") {
-            a = strip(&a);
-            b = strip(&b);
+        let mut a = strip_inserted(&d);
+        let mut b = strip_inserted(&text);
+        while defused_openers(&a) > 0 || defused_openers(&b) > 0 {
+            a = strip_inserted(&a);
+            b = strip_inserted(&b);
         }
         assert_eq!(a, b, "{text:?} -> {d:?}");
         assert!(d.len() <= text.len() * 2 + 1);
-        // Text with no `<` is untouched.
-        let plain = text.replace('<', "");
+        // Text with no opener is untouched.
+        let plain: String = text.chars().filter(|c| !OPENERS.contains(c)).collect();
         assert_eq!(framing::defuse(&plain, ""), plain);
     }
 }

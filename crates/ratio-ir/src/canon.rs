@@ -251,7 +251,7 @@ impl Writer<'_> {
     /// uses none has no such line, so its hash is unchanged.
     fn prompt_texts(&mut self) {
         if self.used.iter().any(|b| crate::prompts::uses_framing(b)) {
-            let d = crate::prompts::digest(crate::prompts::FRAMING);
+            let d = crate::prompts::framing_digest();
             let _ = writeln!(self.out, "prompts \"framing\" {}", ratio_check::hex(&d));
         }
         for b in &self.used {

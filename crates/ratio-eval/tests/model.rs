@@ -249,10 +249,18 @@ fn built_in_prompt_texts_are_in_the_ir_hash() {
         text.contains(&format!("prompts \"model.judge\" {digest}")),
         "{text}"
     );
-    let framing = ratio_check::hex(&ratio_ir::prompts::digest(ratio_ir::prompts::FRAMING));
+    let framing = ratio_check::hex(&ratio_ir::prompts::framing_digest());
     assert!(
         text.contains(&format!("prompts \"framing\" {framing}")),
         "{text}"
+    );
+    // The framing rules are in that digest: another tag changes it, and so the hash of every
+    // package that frames.
+    let mut tags = ratio_ir::prompts::HARNESS_TAGS.to_vec();
+    tags.push("memo");
+    assert_ne!(
+        ratio_ir::prompts::framing_digest_with(&tags),
+        ratio_ir::prompts::framing_digest()
     );
     // A package that renders no prompt has no such line, so its hash is unchanged.
     let pure = support::program("fn main() -> Int { 1 }");

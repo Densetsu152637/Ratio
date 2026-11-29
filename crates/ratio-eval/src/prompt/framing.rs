@@ -2,99 +2,148 @@
 //! that it cannot pass for anything but data.
 //!
 //! These are the rules the shared framing vectors (`conformance/framing/`) pin, and that the
-//! engine's own helpers must match so the native loop and Ratio frame text identically:
+//! engine's own helpers must match so the native loop and Ratio frame text identically. The
+//! lists are [`ratio_ir::prompts`]'s, so the `framing` digest in every framing package's IR hash
+//! covers them.
 //!
-//! - **Defusing.** Inside framed text, an opening or closing tag of a name in
-//!   [`HARNESS_TAGS`] (or of the block's own tag) loses its power: `<name` becomes `<\name`
-//!   and `</name` becomes `<\/name`, ASCII case-insensitively, when the name is followed by
-//!   anything but a letter, digit or `_` (or by the end of the text). A chat-template marker
-//!   `<|` becomes `<\|`, so framed text cannot open a role either. Nothing else changes.
-//! - **Labels.** A label loses its control characters and its `"` quotes, is cut at
-//!   [`MAX_LABEL_CHARS`] characters, and is then defused.
-//! - **Blocks.** A `data` block is the line [`DATA_LINE`], then `<data label="…">`, the
-//!   defused text, and `</data>`, each on its own line; another agent's `task` is the line
-//!   [`TASK_LINE`], then `<task from="agent">`, the defused text, and `</task>`.
+//! **Defusing** inserts a `\` right after an **opener** that could start a tag or a marker, and
+//! changes nothing else. At each opener, the text after it is read as follows:
 //!
-//! So a framed block cannot close itself early or fake another block: every `<` that could
-//! start a harness tag or a role marker inside it is followed by `\`.
+//! 1. A **tag opener** is `<`, `＜` (U+FF1C) or `﹤` (U+FE64). Zero-width characters
+//!    ([`ZERO_WIDTH`]) right after it are skipped; if a role bar (`|` or `｜`, U+FF5C) follows,
+//!    the opener is defused (`<|im_start|>` becomes `<\|im_start|>`).
+//! 2. Otherwise zero-width characters and an optional slash (`/` or `／`, U+FF0F) are
+//!    skipped, then any whitespace and
+//!    zero-width characters; if more than [`MAX_GAP`] of these follow the opener, it is
+//!    defused whatever comes next.
+//! 3. Then the **name**: the longest run of ASCII letters, digits and `_` (at most 33), with
+//!    zero-width characters inside it skipped. The opener is defused when, ASCII
+//!    case-insensitively, the name, or its part before its first zero-width character, is one
+//!    of [`HARNESS_TAGS`], [`MARKER_NAMES`] or the block's own tag (a zero-width character can
+//!    neither split a name nor end one early).
+//! 4. A **bracket opener** `[` is read the same way (slash, gap, name) and defused when the name
+//!    (either way) is one of [`BRACKET_NAMES`] (`[INST]`, `[/INST]`).
+//!
+//! So `</data>` becomes `<\/data>`, `< data>` becomes `<\ data>`, `<da\u{200B}ta>` becomes
+//! `<\da\u{200B}ta>`, `<<SYS>>` becomes `<<\SYS>>`, `[INST]` becomes `[\INST]`; `<datax>`,
+//! `<b>` and `a < b` are left as they are.
+//!
+//! **Labels** lose their control characters and `"` quotes, are cut at [`MAX_LABEL_CHARS`]
+//! characters, and are then defused. **Blocks**: a `data` block is the line [`DATA_LINE`], then
+//! `<data label="…">`, the defused text, and `</data>`, each on its own line; another agent's
+//! `task` is the line [`TASK_LINE`], then `<task from="agent">`, the defused text, and
+//! `</task>`. So a framed block cannot close itself early, fake another block, or open a role:
+//! every opener that could start one inside it is followed by `\`.
 
-pub use ratio_ir::prompts::{DATA_LINE, TASK_FROM, TASK_LINE};
+pub use ratio_ir::prompts::{
+    BRACKET_NAMES, BRACKET_OPENERS, DATA_LINE, HARNESS_TAGS, MARKER_NAMES, MAX_GAP,
+    MAX_LABEL_CHARS, ROLE_BARS, SLASHES, TAG_OPENERS, TASK_FROM, TASK_LINE, ZERO_WIDTH,
+};
 
-/// The tag names framed text may not open or close: the harness's own block tags and the
-/// names of every section and role (chapter 05's `HARNESS_TAGS`).
-pub const HARNESS_TAGS: &[&str] = &[
-    "assistant",
-    "context",
-    "data",
-    "example",
-    "format",
-    "image",
-    "instruct",
-    "instructions",
-    "note",
-    "steps",
-    "system",
-    "task",
-    "tool",
-    "tool_call",
-    "tool_result",
-    "untrusted",
-    "user",
-];
+/// The longest name looked for (no listed name is longer).
+const MAX_NAME: usize = 32;
 
-/// The longest a label may be, in characters, after cleaning.
-pub const MAX_LABEL_CHARS: usize = 200;
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
 
-/// Whether `rest` (the text after a `<`, or after `</`) starts with a tag name of the list
-/// or `own`, followed by a boundary.
-fn tag_at(rest: &str, own: &str) -> bool {
-    let is = |tag: &str| {
-        rest.get(..tag.len())
-            .is_some_and(|n| n.eq_ignore_ascii_case(tag))
-            && !rest[tag.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+/// Whether the opener at the start of `rest` (its first character) must be defused.
+fn must_defuse(rest: &str, own: &str) -> bool {
+    let mut chars = rest.chars();
+    let Some(opener) = chars.next() else {
+        return false;
     };
-    HARNESS_TAGS.iter().any(|t| is(t)) || (!own.is_empty() && is(own))
-}
-
-/// The work [`defuse_into`] does on `text`: a unit per byte, and at each `<` a unit per byte
-/// of every name it may compare.
-#[must_use]
-pub fn defuse_work(text: &str) -> u64 {
-    let names: u64 = HARNESS_TAGS.iter().map(|t| t.len() as u64 + 1).sum();
-    let opens = text.bytes().filter(|b| *b == b'<').count() as u64;
-    (text.len() as u64).saturating_add(opens.saturating_mul(names))
-}
-
-/// Appends `text` to `out` with every harness tag and role marker defused (see the module
-/// documentation); `own` is the block's own tag (defused too). Stops, returning `false`, once
-/// `out` would pass `cap` bytes.
-pub fn defuse_into(text: &str, own: &str, out: &mut String, cap: usize) -> bool {
-    let mut rest = text;
-    loop {
-        let Some(at) = rest.find('<') else {
-            return push(out, rest, cap);
-        };
-        if !push(out, &rest[..=at], cap) {
-            return false;
+    let tag = TAG_OPENERS.contains(&opener);
+    let mut it = chars.peekable();
+    // A role bar, after any zero-width characters.
+    if tag {
+        let mut look = it.clone();
+        while look.peek().is_some_and(|c| ZERO_WIDTH.contains(c)) {
+            look.next();
         }
-        rest = &rest[at + 1..];
-        if rest.starts_with('|') {
-            if !push(out, "\\", cap) {
-                return false;
-            }
-            continue;
-        }
-        if let Some(name) = rest.strip_prefix('/') {
-            if tag_at(name, own) {
-                if !push(out, "\\/", cap) {
-                    return false;
-                }
-                rest = name;
-            }
-        } else if tag_at(rest, own) && !push(out, "\\", cap) {
-            return false;
+        if look.peek().is_some_and(|c| ROLE_BARS.contains(c)) {
+            return true;
         }
     }
+    while it.peek().is_some_and(|c| ZERO_WIDTH.contains(c)) {
+        it.next();
+    }
+    if it.peek().is_some_and(|c| SLASHES.contains(c)) {
+        it.next();
+    }
+    let mut gap = 0usize;
+    while it
+        .peek()
+        .is_some_and(|c| c.is_whitespace() || ZERO_WIDTH.contains(c))
+    {
+        it.next();
+        gap += 1;
+        if gap > MAX_GAP {
+            return true;
+        }
+    }
+    // The name read two ways, either of which defuses: with zero-width characters skipped
+    // (they cannot split a name), and up to the first one (nor can they end one early).
+    let mut name = String::new();
+    let mut first: Option<usize> = None;
+    while let Some(&c) = it.peek() {
+        if ZERO_WIDTH.contains(&c) {
+            first.get_or_insert(name.len());
+            it.next();
+            continue;
+        }
+        if !is_name_char(c) {
+            break;
+        }
+        name.push(c.to_ascii_lowercase());
+        it.next();
+        if name.len() > MAX_NAME {
+            break;
+        }
+    }
+    let listed = |n: &str| {
+        !n.is_empty()
+            && if tag {
+                HARNESS_TAGS.contains(&n)
+                    || MARKER_NAMES.contains(&n)
+                    || (!own.is_empty() && own.eq_ignore_ascii_case(n))
+            } else {
+                BRACKET_NAMES.contains(&n)
+            }
+    };
+    listed(&name) || first.is_some_and(|f| listed(&name[..f]))
+}
+
+/// The work [`defuse_into`] does on `text`: a unit per byte, and at each opener a unit per
+/// character it may look at.
+#[must_use]
+pub fn defuse_work(text: &str) -> u64 {
+    let look = (MAX_GAP + 2 * MAX_NAME + 4) as u64;
+    let opens = text
+        .chars()
+        .filter(|c| TAG_OPENERS.contains(c) || BRACKET_OPENERS.contains(c))
+        .count() as u64;
+    (text.len() as u64).saturating_add(opens.saturating_mul(look))
+}
+
+/// Appends `text` to `out` with every opener that could start a tag or marker defused (see the
+/// module documentation); `own` is the block's own tag. Stops, returning `false`, once `out`
+/// would pass `cap` bytes.
+pub fn defuse_into(text: &str, own: &str, out: &mut String, cap: usize) -> bool {
+    let mut last = 0;
+    for (i, c) in text.char_indices() {
+        if !(TAG_OPENERS.contains(&c) || BRACKET_OPENERS.contains(&c)) {
+            continue;
+        }
+        if must_defuse(&text[i..], own) {
+            let after = i + c.len_utf8();
+            if !push(out, &text[last..after], cap) || !push(out, "\\", cap) {
+                return false;
+            }
+            last = after;
+        }
+    }
+    push(out, &text[last..], cap)
 }
 
 fn push(out: &mut String, s: &str, cap: usize) -> bool {
@@ -105,7 +154,7 @@ fn push(out: &mut String, s: &str, cap: usize) -> bool {
     true
 }
 
-/// `text` with every harness tag and role marker defused.
+/// `text` with every opener that could start a tag or marker defused.
 #[must_use]
 pub fn defuse(text: &str, own: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -175,6 +224,22 @@ mod tests {
         assert_eq!(defuse("<", ""), "<");
         assert_eq!(defuse("<data", ""), "<\\data");
         assert_eq!(defuse("x<own>", "own"), "x<\\own>");
+        assert_eq!(defuse("</ data>", ""), "<\\/ data>");
+        assert_eq!(defuse("<da\u{200B}ta>", ""), "<\\da\u{200B}ta>");
+        assert_eq!(defuse("\u{FF1C}system>", ""), "\u{FF1C}\\system>");
+        assert_eq!(
+            defuse("<\u{FF5C}User\u{FF5C}>", ""),
+            "<\\\u{FF5C}User\u{FF5C}>"
+        );
+        assert_eq!(defuse("[INST] x [/INST]", ""), "[\\INST] x [\\/INST]");
+        assert_eq!(defuse("<<SYS>>x<</SYS>>", ""), "<<\\SYS>>x<<\\/SYS>>");
+        assert_eq!(defuse("<s>a</s><strong>", ""), "<\\s>a<\\/s><strong>");
+        assert_eq!(defuse("<think></think>", ""), "<\\think><\\/think>");
+        assert_eq!(defuse("[1] [link]", ""), "[1] [link]");
+        assert_eq!(
+            defuse(&format!("<{}x", " ".repeat(17)), ""),
+            format!("<\\{}x", " ".repeat(17))
+        );
     }
 
     #[test]

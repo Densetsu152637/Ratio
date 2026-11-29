@@ -29,7 +29,91 @@ pub const FORMAT_HEAD: &str =
 /// The start of a `note` section's line.
 pub const NOTE_PREFIX: &str = "Note: ";
 
-/// The framing texts, in a fixed order (their digest is the `framing` group).
+/// The tag names framed text may not open or close: the harness's own block tags and the
+/// names of every section and role (chapter 05's `HARNESS_TAGS`).
+pub const HARNESS_TAGS: &[&str] = &[
+    "assistant",
+    "context",
+    "data",
+    "example",
+    "format",
+    "image",
+    "instruct",
+    "instructions",
+    "note",
+    "steps",
+    "system",
+    "task",
+    "tool",
+    "tool_call",
+    "tool_result",
+    "untrusted",
+    "user",
+];
+
+/// The chat-template marker names framed text may not open or close after a tag opener
+/// (`<s>`, `</s>`, `<<SYS>>`, `<start_of_turn>`, `<end_of_turn>`, `<think>`, `</think>`).
+pub const MARKER_NAMES: &[&str] = &["end_of_turn", "s", "start_of_turn", "sys", "think"];
+
+/// The names framed text may not open or close after a `[` (`[INST]`, `[/INST]`).
+pub const BRACKET_NAMES: &[&str] = &["inst"];
+
+/// The characters that open a tag: `<`, and its fullwidth and small lookalikes.
+pub const TAG_OPENERS: &[char] = &['<', '\u{FF1C}', '\u{FE64}'];
+
+/// The characters that open a bracketed marker.
+pub const BRACKET_OPENERS: &[char] = &['['];
+
+/// The characters that, right after a tag opener, open a chat-template role (`<|`, `<｜`).
+pub const ROLE_BARS: &[char] = &['|', '\u{FF5C}'];
+
+/// The characters that close a tag name when they follow an opener: `/` and its fullwidth form.
+pub const SLASHES: &[char] = &['/', '\u{FF0F}'];
+
+/// Zero-width characters, skipped wherever a tag name is looked for (they cannot split one).
+pub const ZERO_WIDTH: &[char] = &['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}'];
+
+/// The most whitespace and zero-width characters looked through after an opener before a
+/// name; an opener followed by more is defused whatever follows (fail closed).
+pub const MAX_GAP: usize = 16;
+
+/// The longest a label may be, in characters, after cleaning (before defusing).
+pub const MAX_LABEL_CHARS: usize = 200;
+
+/// The digest of the framing group: the texts and every rule list, so a changed tag, marker
+/// or bound changes the hash of every package that frames.
+#[must_use]
+pub fn framing_digest() -> [u8; 32] {
+    framing_digest_with(HARNESS_TAGS)
+}
+
+/// [`framing_digest`] with another tag list (to show a list change changes it).
+#[must_use]
+pub fn framing_digest_with(tags: &[&str]) -> [u8; 32] {
+    let chars = |cs: &[char]| {
+        cs.iter()
+            .map(|c| format!("{:x}", u32::from(*c)))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let rules = [
+        ("harness_tags", tags.join(",")),
+        ("marker_names", MARKER_NAMES.join(",")),
+        ("bracket_names", BRACKET_NAMES.join(",")),
+        ("tag_openers", chars(TAG_OPENERS)),
+        ("bracket_openers", chars(BRACKET_OPENERS)),
+        ("role_bars", chars(ROLE_BARS)),
+        ("slashes", chars(SLASHES)),
+        ("zero_width", chars(ZERO_WIDTH)),
+        ("max_gap", MAX_GAP.to_string()),
+        ("max_label_chars", MAX_LABEL_CHARS.to_string()),
+    ];
+    let mut all: Vec<(&str, &str)> = FRAMING.to_vec();
+    all.extend(rules.iter().map(|(n, v)| (*n, v.as_str())));
+    digest(&all)
+}
+
+/// The framing texts, in a fixed order (with the rule lists, the `framing` group).
 pub const FRAMING: &[(&str, &str)] = &[
     ("data_line", DATA_LINE),
     ("task_line", TASK_LINE),
