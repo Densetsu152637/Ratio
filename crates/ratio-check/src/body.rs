@@ -74,6 +74,18 @@ impl FnCx {
     }
 }
 
+/// Whether the values dropped where something is being checked are a chain's business.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Chain {
+    /// Not in a chain block's own statements (outside one, or in a closure written in one).
+    Off,
+    /// In a chain block before its first bind, whose kind is not known yet: the values dropped
+    /// there, checked once the first bind gives the kind.
+    Pending(Vec<(TypeId, Span)>),
+    /// In a chain of this kind.
+    On(ChainKind),
+}
+
 /// What a chain block chains (design R-5): `Result` values or options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChainKind {
@@ -111,7 +123,7 @@ pub(crate) struct Body {
     pub(crate) stages: Vec<TypeId>,
     /// The kind of each enclosing chain block whose dropped values are checked, innermost last
     /// (`None` inside a closure written in one: its values are its own).
-    pub(crate) chains: Vec<Option<ChainKind>>,
+    pub(crate) chains: Vec<Chain>,
     /// How many `do` blocks enclose what is being checked (for the `<-` hint, `C0051`).
     pub(crate) in_do: u32,
     /// The parameter type a closure literal checked next takes when nothing else gives it (a
@@ -337,9 +349,14 @@ impl Checker<'_> {
 
     /// A value dropped inside a chain block: refused when it is of the chain's kind (`C0050`),
     /// so no `Err` is dropped silently.
-    pub(crate) fn dropped(&mut self, b: &Body, t: TypeId, span: Span) {
-        let Some(Some(kind)) = b.chains.last().copied() else {
-            return;
+    pub(crate) fn dropped(&mut self, b: &mut Body, t: TypeId, span: Span) {
+        let kind = match b.chains.last_mut() {
+            Some(Chain::On(kind)) => *kind,
+            Some(Chain::Pending(drops)) => {
+                drops.push((t, span));
+                return;
+            }
+            Some(Chain::Off) | None => return,
         };
         if self.chain_kind_of(t) == Some(kind) {
             self.report(
@@ -597,8 +614,8 @@ impl Checker<'_> {
     /// The `let`s of a `where` block (design FS-6), in the scope the body sees, after the
     /// parameters. They are evaluated eagerly, before the body, so they must be effect-free, as
     /// a constant is (`C0016`): an effect written there and a call of a function value are
-    /// refused here; a call of a function the call graph finds impure is refused with the
-    /// constants (through the item's configuration log).
+    /// refused here; a call of a function the call graph finds impure is refused once the call
+    /// graph is known (`where_calls`).
     fn where_bindings(&mut self, b: &mut Body, r: ItemRef, where_: Option<&ast::Block>) {
         let Some(block) = where_ else {
             return;
@@ -628,10 +645,9 @@ impl Checker<'_> {
                     .to_owned(),
             );
         }
-        self.config_logs
+        self.where_calls
             .entry(r)
             .or_default()
-            .calls
             .extend(log.calls.iter().copied());
         let into = &mut b.log;
         into.direct.extend(log.direct);

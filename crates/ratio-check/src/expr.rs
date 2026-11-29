@@ -11,7 +11,7 @@ use ratio_syntax::ast::{
     UnaryOp,
 };
 
-use crate::body::{Body, ChainKind, FnCx, LoopCx, Ret, Warn};
+use crate::body::{Body, Chain, ChainKind, FnCx, LoopCx, Ret, Warn};
 use crate::call::{Lambda, LambdaBody, SArg};
 use crate::check::Checker;
 use crate::diag::Code;
@@ -258,7 +258,12 @@ impl Checker<'_> {
                 TypeId::NEVER
             }
             ExprKind::Continue => {
-                if let Some(what) = b.fns.last().and_then(|f| f.sugar.clone()) {
+                if let Some(what) = b
+                    .fns
+                    .last()
+                    .filter(|f| f.loops.is_empty())
+                    .and_then(|f| f.sugar.clone())
+                {
                     self.report(
                         b.origin(),
                         Code::MisplacedJump,
@@ -323,7 +328,7 @@ impl Checker<'_> {
         let shape = param.map(|p| (p, None)).or(shape);
         b.push_scope();
         b.fns.push(FnCx::sugar("a `_` closure".to_owned()));
-        b.chains.push(None);
+        b.chains.push(Chain::Off);
         let ty = match shape.map(|(p, _)| self.types.resolve(p)) {
             Some(h) if !matches!(self.types.get(h), Ty::Var(_)) => h,
             _ => {
@@ -359,6 +364,22 @@ impl Checker<'_> {
     /// bind): checked as the closure literal it lowers to would be, with no `return`, `break`
     /// or `continue` leaving it. Returns the closure's type and the locals its pattern bound.
     pub(crate) fn lambda(
+        &mut self,
+        b: &mut Body,
+        lam: &Lambda<'_>,
+        expected: Option<TypeId>,
+        prev: &[(String, crate::tables::LocalId)],
+    ) -> (TypeId, Vec<(String, crate::tables::LocalId)>) {
+        // Each clause or bind nests one closure: counted as one level, as an expression is.
+        if !self.enter(b.origin(), lam.pattern.span) {
+            return (TypeId::ERROR, Vec::new());
+        }
+        let out = self.lambda_inner(b, lam, expected, prev);
+        self.leave();
+        out
+    }
+
+    fn lambda_inner(
         &mut self,
         b: &mut Body,
         lam: &Lambda<'_>,
@@ -415,13 +436,30 @@ impl Checker<'_> {
         let want = shape.map(|(_, r)| self.types.resolve(r));
         let got = match &lam.body {
             LambdaBody::Expr(e) => {
-                b.chains.push(None);
+                b.chains.push(Chain::Off);
                 let t = self.expr(b, e, want);
                 b.chains.pop();
                 t
             }
             LambdaBody::Conds(conds) => {
-                b.chains.push(None);
+                // The conditions join with `and` into a chain as deep as they are many: each
+                // counts a level, as each link of a written `and` chain does.
+                let mut entered = 0usize;
+                for c in conds {
+                    if !self.enter(b.origin(), c.span) {
+                        break;
+                    }
+                    entered += 1;
+                }
+                for _ in 0..entered {
+                    self.leave();
+                }
+                if entered < conds.len() {
+                    b.fns.pop();
+                    b.pop_scope();
+                    return (TypeId::ERROR, bound);
+                }
+                b.chains.push(Chain::Off);
                 let t = if let [one] = conds.as_slice() {
                     self.expr(b, one, want)
                 } else {
@@ -434,13 +472,13 @@ impl Checker<'_> {
                 t
             }
             LambdaBody::Comp { element, clauses } => {
-                b.chains.push(None);
+                b.chains.push(Chain::Off);
                 let t = self.comp_group(b, element, clauses, want);
                 b.chains.pop();
                 t
             }
             LambdaBody::Chain { stmts, kind, end } => {
-                b.chains.push(Some(*kind));
+                b.chains.push(Chain::On(*kind));
                 let t = self.chain_rest(b, stmts, Some(*kind), want, *end);
                 b.chains.pop();
                 t
@@ -629,7 +667,7 @@ impl Checker<'_> {
     ) -> TypeId {
         b.push_scope();
         b.fns.push(FnCx::sugar("a chain block".to_owned()));
-        b.chains.push(None);
+        b.chains.push(Chain::Pending(Vec::new()));
         let t = self.chain_rest(b, &block.stmts, None, expected, block.span);
         b.chains.pop();
         b.fns.pop();
@@ -681,6 +719,17 @@ impl Checker<'_> {
                             ),
                         );
                         return TypeId::ERROR;
+                    }
+                    // What was dropped before the first bind, once the chain's kind is known.
+                    if kind.is_none()
+                        && let Some(Chain::Pending(drops)) = b.chains.last_mut()
+                    {
+                        let drops = std::mem::take(drops);
+                        b.chains.push(Chain::On(chain));
+                        for (t, at) in drops {
+                            self.dropped(b, t, at);
+                        }
+                        b.chains.pop();
                     }
                     let module = match chain {
                         ChainKind::Result => "either",
@@ -1741,7 +1790,13 @@ impl Checker<'_> {
     }
 
     fn break_expr(&mut self, b: &mut Body, value: Option<&Expr>, span: Span) {
-        if let Some(what) = b.fns.last().and_then(|f| f.sugar.clone()) {
+        // A loop written inside the form's body may be left; only leaving the form is refused.
+        if let Some(what) = b
+            .fns
+            .last()
+            .filter(|f| f.loops.is_empty())
+            .and_then(|f| f.sugar.clone())
+        {
             if let Some(v) = value {
                 self.expr(b, v, None);
             }
@@ -1819,7 +1874,7 @@ impl Checker<'_> {
         let shape = shape.or_else(|| hint.map(|h| (vec![h], None)));
         b.push_scope();
         b.fns.push(FnCx::new(Ret::Infer(None)));
-        b.chains.push(None);
+        b.chains.push(Chain::Off);
         let mut param_types = Vec::with_capacity(params.len());
         for (i, p) in params.iter().enumerate() {
             let hinted = shape.as_ref().map(|(ps, _)| self.types.resolve(ps[i]));
@@ -1868,7 +1923,7 @@ impl Checker<'_> {
         b.push_scope();
         b.fns
             .push(FnCx::new(declared.map_or(Ret::Infer(None), Ret::Known)));
-        b.chains.push(None);
+        b.chains.push(Chain::Off);
         let mut param_types = Vec::with_capacity(params.len());
         for p in params {
             let ty = self.lower_type(b.origin(), &tparams, &p.ty);

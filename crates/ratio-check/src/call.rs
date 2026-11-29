@@ -781,8 +781,9 @@ impl Checker<'_> {
                             origin,
                             Code::InternalBuiltin,
                             span,
-                            "`maybe.unwrap_or` is not a built-in but `x ?? d` (lazy in `d`): call \
-                             it (`x.unwrap_or(d)`), it cannot be used as a value"
+                            "`maybe.unwrap_or` is not a built-in but `x ?? d` (lazy in `d`): write \
+                             `x.unwrap_or(d)` or `maybe.unwrap_or(x, d)` with positional \
+                             arguments; it is not a value or a pipe stage"
                                 .to_owned(),
                         );
                         TypeId::ERROR
@@ -1168,13 +1169,20 @@ impl Checker<'_> {
         other: &Expr,
     ) -> TypeId {
         let then = name.name == "then";
-        let o = if then && is_closure(other) {
-            b.closure_hint = Some(ret);
-            let t = self.expr(b, other, None);
-            b.closure_hint = None;
-            t
-        } else {
-            self.expr(b, other, None)
+        // `f.then(g)` gives `g`'s parameter type: `f`'s result (`parse.then(_.score)`).
+        let o = match &other.kind {
+            ExprKind::Implicit { hole, body } if then => {
+                let t = self.implicit(b, *hole, body, None, Some(ret));
+                self.record_type(b.module, other.span, t);
+                t
+            }
+            ExprKind::Closure { .. } if then => {
+                b.closure_hint = Some(ret);
+                let t = self.expr(b, other, None);
+                b.closure_hint = None;
+                t
+            }
+            _ => self.expr(b, other, None),
         };
         let o = self.types.resolve(o);
         let Ty::Fn(ops, oret) = self.types.get(o).clone() else {

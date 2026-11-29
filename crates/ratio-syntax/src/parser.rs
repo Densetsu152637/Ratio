@@ -244,6 +244,20 @@ fn as_path(mut expr: &Expr) -> Option<Vec<Ident>> {
     }
 }
 
+/// Whether `e` is (the start of) a method stage: its innermost object is the piped value.
+fn in_stage(mut e: &Expr) -> bool {
+    loop {
+        match &e.kind {
+            ExprKind::Receiver => return true,
+            ExprKind::Member { object, .. }
+            | ExprKind::Index { object, .. }
+            | ExprKind::Propagate(object) => e = object,
+            ExprKind::Call { callee, .. } => e = callee,
+            _ => return false,
+        }
+    }
+}
+
 /// A place: a name followed by `.name` and `[index]` steps.
 fn is_place(mut expr: &Expr) -> bool {
     loop {
@@ -1862,8 +1876,20 @@ impl Parser {
 
     /// A call whose arguments held a bare `_` (`add(_, 2)`) is the body of its implicit
     /// closure, with everything of the chain before it (`a.f(_)`).
+    /// In a method stage (`xs |> .map(_)`) the call is the stage, whose object is the piped
+    /// value, so it cannot be the closure: a bare `_` argument there is `P0012`.
     fn call_with_holes(&mut self, before: usize, bare: usize, call: Expr) -> Expr {
         if bare == 0 {
+            return call;
+        }
+        if in_stage(&call) {
+            let at = self.holes.get(before).copied().unwrap_or(call.span);
+            self.report(
+                Code::BarePlaceholder,
+                "a bare `_` argument in a method stage has no call to make a closure of (the                  stage's object is the piped value): write a closure (`|a| …`)",
+                at,
+            );
+            self.holes.truncate(before);
             return call;
         }
         self.wrap_holes(before, call)

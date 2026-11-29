@@ -196,10 +196,7 @@ impl Checker<'_> {
                         self.ex(st, d);
                     }
                 }
-                if let Some(w) = &decl.where_ {
-                    self.lint_block(st, w);
-                }
-                self.lint_block(st, &decl.body);
+                self.lint_body(st, &decl.body, decl.where_.as_ref());
             }
             ItemKind::Harness(decl) => {
                 if let Some(config) = &decl.config {
@@ -210,10 +207,7 @@ impl Checker<'_> {
                         self.ex(st, d);
                     }
                 }
-                if let Some(w) = &decl.where_ {
-                    self.lint_block(st, w);
-                }
-                self.lint_block(st, &decl.body);
+                self.lint_body(st, &decl.body, decl.where_.as_ref());
             }
             ItemKind::Const(decl) => {
                 self.ex(st, &decl.value);
@@ -259,13 +253,29 @@ impl Checker<'_> {
     /// A block. A bind of a chain block guards the statements after it by its source (the
     /// closure the rest becomes is the callback of `and_then`), and so does a `?` on a derived
     /// `Result` (design R-6).
+    /// An item's body with its `where` bindings first, as one list of statements (they are
+    /// lowered so): a `?` in a binding guards the body.
+    fn lint_body(&self, st: &mut St<'_>, body: &Block, where_: Option<&Block>) -> bool {
+        let stmts: Vec<&ast::Stmt> = where_
+            .map_or(&[][..], |w| &w.stmts[..])
+            .iter()
+            .chain(&body.stmts)
+            .collect();
+        self.lint_stmts(st, &stmts)
+    }
+
     fn lint_block(&self, st: &mut St<'_>, block: &Block) -> bool {
+        let stmts: Vec<&ast::Stmt> = block.stmts.iter().collect();
+        self.lint_stmts(st, &stmts)
+    }
+
+    fn lint_stmts(&self, st: &mut St<'_>, stmts: &[&ast::Stmt]) -> bool {
         let mut last = false;
         let mut pushed = 0usize;
         let outer = std::mem::take(&mut st.propagated);
         let mut any = false;
         let mut chain = false;
-        for (i, stmt) in block.stmts.iter().enumerate() {
+        for (i, stmt) in stmts.iter().enumerate() {
             st.propagated = false;
             let value = match &stmt.kind {
                 StmtKind::Bind { pattern, value } => {
@@ -321,7 +331,7 @@ impl Checker<'_> {
                 pushed += 1;
                 any = true;
             }
-            if i + 1 == block.stmts.len() {
+            if i + 1 == stmts.len() {
                 last = value;
             }
         }
@@ -332,6 +342,26 @@ impl Checker<'_> {
         // A chain block's value is decided by every bind (each `and_then` adds its receiver's
         // labels).
         last || chain
+    }
+
+    /// Expressions evaluated in order: after one holding a `?` on a derived `Result`, the rest
+    /// are guarded by it, as later statements are.
+    fn siblings<'e>(&self, st: &mut St<'_>, xs: impl Iterator<Item = &'e Expr>) -> bool {
+        let outer = std::mem::take(&mut st.propagated);
+        let mut d = false;
+        let mut pushed = false;
+        for x in xs {
+            d |= self.ex(st, x);
+            if st.propagated && !pushed {
+                st.guards.push((true, true));
+                pushed = true;
+            }
+        }
+        if pushed {
+            st.guards.pop();
+        }
+        st.propagated |= outer;
+        d
     }
 
     /// Whether `r` is a combinator that calls its callback on one branch only (design R-6):
@@ -601,7 +631,8 @@ impl Checker<'_> {
             }
             ExprKind::Break(x) => x.as_ref().is_some_and(|x| self.ex(st, x)),
             // Every part is walked (for its effects), so no short circuit.
-            ExprKind::Tuple(xs) | ExprKind::Par(xs) | ExprKind::Race(xs) => {
+            ExprKind::Tuple(xs) => self.siblings(st, xs.iter()),
+            ExprKind::Par(xs) | ExprKind::Race(xs) => {
                 let mut d = false;
                 for x in xs {
                     d |= self.ex(st, x);
@@ -645,6 +676,19 @@ impl Checker<'_> {
                     self.ex(st, rhs) || a
                 }
             },
+            ExprKind::Call { callee, args, .. }
+                if self.tables[st.module.0].sugar.get(&Key::from(e.span))
+                    == Some(&crate::tables::Sugar::UnwrapOr) =>
+            {
+                // `x.unwrap_or(d)` is `x ?? d`: `x` guards `d`.
+                let (x, d) = match (&callee.kind, args.as_slice()) {
+                    (_, [x, d]) => (&x.value, &d.value),
+                    (ExprKind::Member { object, .. }, [d]) => (&**object, &d.value),
+                    _ => return true,
+                };
+                let g = self.cond(st, x);
+                Self::guarded(st, g, |st| self.ex(st, d)) || g.0
+            }
             ExprKind::Call { callee, args, .. } => {
                 self.lint_call(st, e.span, Some(callee), args, (false, None))
             }
@@ -1007,6 +1051,8 @@ impl Checker<'_> {
         has_receiver: bool,
         mut from_receiver: bool,
     ) -> bool {
+        let outer = std::mem::take(&mut st.propagated);
+        let mut pushed = false;
         let mut d = false;
         for (k, a) in args.iter().enumerate() {
             let callback = branching && (k > 0 || has_receiver);
@@ -1021,7 +1067,16 @@ impl Checker<'_> {
                 from_receiver = x;
             }
             d |= x;
+            // An argument after one holding a `?` on a derived `Result` runs only if it held.
+            if st.propagated && !pushed {
+                st.guards.push((true, true));
+                pushed = true;
+            }
         }
+        if pushed {
+            st.guards.pop();
+        }
+        st.propagated |= outer;
         d
     }
 

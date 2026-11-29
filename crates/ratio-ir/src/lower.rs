@@ -742,6 +742,14 @@ impl Lowerer<'_> {
     /// them (see `ratio_check`'s comprehension rules): `list.map`, `list.comprehend`,
     /// `list.flat_map`, or `list.flatten` of `list.comprehend`.
     fn comp_group(&mut self, element: &ast::Expr, clauses: &[ast::CompClause]) -> Res_<Expr> {
+        // Each `for` clause nests a closure: one level, as the checker counts it.
+        self.enter()?;
+        let out = self.comp_group_inner(element, clauses);
+        self.leave();
+        out
+    }
+
+    fn comp_group_inner(&mut self, element: &ast::Expr, clauses: &[ast::CompClause]) -> Res_<Expr> {
         use ast::CompClauseKind as C;
         let Some((head, rest)) = clauses.split_first() else {
             return internal("a comprehension without a clause");
@@ -840,6 +848,14 @@ impl Lowerer<'_> {
 
     /// `either.and_then(source, |p| rest)` (or `maybe.and_then`) for the bind heading `stmts`.
     fn chain_from(&mut self, stmts: &[ast::Stmt]) -> Res_<Expr> {
+        // Each bind nests a closure: one level, as the checker counts it.
+        self.enter()?;
+        let out = self.chain_from_inner(stmts);
+        self.leave();
+        out
+    }
+
+    fn chain_from_inner(&mut self, stmts: &[ast::Stmt]) -> Res_<Expr> {
         let Some((bind, rest)) = stmts.split_first() else {
             return internal("an empty chain");
         };

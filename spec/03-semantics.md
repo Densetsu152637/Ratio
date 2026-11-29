@@ -456,6 +456,7 @@ with, and the effect rule (`C0016`) sees the desugared calls.
   ys …]))`. A map source is `map.entries(m)` (pairs in key order, as `for`); a range written
   `a..b` is `list.range(a, b)`, which raises `Invalid` past 1,000,000 elements before any element
   is made. A source of another type (a range held in a variable, `a..=b`) is a type error.
+  Its `for` patterns, like a `for` loop's, must be irrefutable (`C0010`).
   A comprehension has filter semantics: **its result carries the labels of every condition
   that decided which elements it kept**, as `list.filter` then `list.map` would. It does not
   short-circuit on `Result`s: `either.traverse(xs, f)` stops at the first `Err`, and
@@ -545,8 +546,8 @@ caught back into an `Err`. Only a `Result` takes it (`C0048`): an option has no 
 - It desugars to `either.and_then(e1, |p1| { s1…; either.and_then(e2, |p2| { s2…; Ok { value:
   e } }) })`, the statements before the first bind running first (`maybe.and_then` and a bare
   `e` for an option chain, where an option value passes through: `T??` is `T?`). A closure body
-  is a block only when statements stand between its bind and the next. A refutable pattern
-  that does not match raises `Invalid`, as in `for`.
+  is a block only when statements stand between its bind and the next. A bind's pattern, like
+  a `for` pattern and a closure parameter, must be irrefutable (`C0010`).
 - It ends with its value, an expression after its last bind (`C0049`). A `Result` chain's
   value that is itself a `Result`, and a value of the chain's kind dropped anywhere in it (a
   statement, a branch of an `if` without `else`, a loop body), are refused (`C0050`): bind it

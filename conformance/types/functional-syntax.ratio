@@ -50,3 +50,18 @@ fn stays_identifier() -> Int {
   let where = 3
   where
 }
+// A loop written wholly inside a form's body may be left with `break` and `continue`.
+fn chain_loop(s: Str, ys: [Int]) -> Result<Int> {
+  do {
+    a <- parse(s)
+    var t = 0
+    for y in ys { if y > a { break }; t = t + y }
+    t
+  }
+}
+fn comp_loop(xs: [Int]) -> [Int] {
+  [{ var t = 0; for y in xs { if y > x { continue }; t = t + y }; t } for x in xs]
+}
+fn hole_loop(xs: [Int]) -> [Int] { xs.map(add(_, loop { break 1 })) }
+// `f.then(_ …)`: the `_` takes `f`'s result.
+fn doubled(f: fn(Int) -> Int) -> fn(Int) -> Int { f.then(_ * 2) }

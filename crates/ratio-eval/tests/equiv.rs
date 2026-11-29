@@ -35,7 +35,7 @@
 //!
 //! Pairs 16, 17, 19 and 20 of the design run here with `either.or_raise` in place of `?` (and
 //! `either.and_then` in place of a chain block), and since slice F with `?` and the chain block
-//! themselves against those forms (`16d`, `16e`, `17b`, `19d`, `20b`: one IR, so equal value,
+//! themselves against those forms (`16g`, `16h`, `16i`, `17b`, `19d`, `20b`: one IR, so equal value,
 //! labels and steps); pair 18 (`unwrap_or` against `??`) likewise. Pair 21 (in-place fast
 //! paths) waits for the slice that adds them; pair 13 and the `par_map` pair run here because
 //! the forms exist.

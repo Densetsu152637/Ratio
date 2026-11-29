@@ -1,7 +1,11 @@
-// expect: check-warning C0039 at 16:57
-// expect: check-warning C0039 at 22:13
-// expect: check-warning C0039 at 29:13
-// expect: check-warning C0039 at 36:4
+// expect: check-warning C0039 at 20:57
+// expect: check-warning C0039 at 26:13
+// expect: check-warning C0039 at 33:13
+// expect: check-warning C0039 at 40:4
+// expect: check-warning C0039 at 54:23
+// expect: check-warning C0039 at 59:30
+// expect: check-warning C0039 at 64:11
+// expect: check-warning C0039 at 70:44
 
 // Design R-6: the new forms hide a branch inside a call, and the guarded-effect lint sees it.
 type Verdict = { pass: Bool, reasons: [Str] }
@@ -39,4 +43,29 @@ fn in_comprehension(p: Prompt, files: [Str]) -> [Int] {
 fn parse(s: Str) -> Result<Int> { if s == "" { Err { error: fail("e", "empty") } } else { Ok { value: 1 } } }
 fn trusted(s: Str, file: Str) -> Result<()> {
   parse(s).and_then(|n| result(|| { let _ = tools.write_file(file, "{n}") }))
+}
+// `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` are `x ?? d`: `x` guards `d`.
+fn pick(p: Prompt) -> Untrusted<Str>? {
+  let v = review(p)
+  if v.pass { v.reasons[0] } else { none }
+}
+fn via_unwrap_or(p: Prompt, file: Str) -> Int {
+  let o = pick(p)
+  let _ = o.unwrap_or(tools.write_file(file, "x").path)
+  1
+}
+fn via_maybe_unwrap_or(p: Prompt, file: Str) -> Int {
+  let o = pick(p)
+  let _ = maybe.unwrap_or(o, tools.write_file(file, "x").path)
+  1
+}
+// A `?` in a `where` binding guards the body; a `?` guards the expressions after it in a tuple.
+fn in_where(r: Result<Untrusted<Verdict>>, file: Str) -> Int {
+  let _ = tools.write_file(file, "x")
+  1
+} where {
+  let v = r?
+}
+fn in_tuple(p: Prompt, file: Str) -> Result<(Bool, Int)> {
+  result(|| ((result(|| review(p))?).pass, tools.write_file(file, "x").bytes))
 }

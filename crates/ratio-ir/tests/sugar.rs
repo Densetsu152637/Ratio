@@ -160,3 +160,93 @@ fn composition_evaluates_both_once() {
         "fn m(f: fn(Int) -> Int, g: fn(Int) -> Str) -> fn(Int) -> Str { { let b = g\n let a = f\n |x| b(a(x)) } }",
     );
 }
+
+/// Loads and checks `source`: whether it checks clean, and every diagnostic code.
+fn check_codes(source: &str) -> (bool, Vec<String>, Option<ratio_ir::LowerError>) {
+    let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+    let main = RelPath::parse("main.ratio").unwrap();
+    let mut registry = MemoryRegistry::new();
+    registry.set_entry(&package, main.clone());
+    registry.add_file(&package, main, source.as_bytes().to_vec());
+    let builtin = MemoryRegistry::new();
+    let loaded = Loader::new(&registry, &builtin).load(&QualifiedName::parse("user:app").unwrap());
+    assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
+    let checked = ratio_check::check(&loaded);
+    let codes = checked
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str().to_owned())
+        .collect();
+    let lowered = checked
+        .is_clean()
+        .then(|| ratio_ir::lower(&loaded, &checked).err())
+        .flatten();
+    (checked.is_clean(), codes, lowered)
+}
+
+fn binds(n: usize) -> String {
+    let mut s = String::from("fn f(x: Int?) -> Int? {\n  do {\n");
+    for _ in 0..n {
+        s.push_str("    a <- x\n");
+    }
+    s.push_str("    a\n  }\n}\n");
+    s
+}
+
+fn clauses(n: usize) -> String {
+    let mut s = String::from("fn f(xs: [Int]) -> [Int] { [1");
+    for _ in 0..n {
+        s.push_str(" for a in xs");
+    }
+    s.push_str("] }\n");
+    s
+}
+
+/// The longest form that checks clean lowers too; one more is `C0022`, and a very long one is
+/// `C0022` without exhausting the stack (each bind or clause nests a closure and counts as a
+/// level of nesting, in the checker and in lowering alike).
+fn depth_bound(make: fn(usize) -> String) {
+    let (mut lo, mut hi) = (1usize, 2000usize);
+    assert!(check_codes(&make(lo)).0);
+    assert!(!check_codes(&make(hi)).0);
+    while hi - lo > 1 {
+        let mid = usize::midpoint(lo, hi);
+        if check_codes(&make(mid)).0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let (clean, _, lowered) = check_codes(&make(lo));
+    assert!(clean && lowered.is_none(), "{lo}: {lowered:?}");
+    let (_, codes, _) = check_codes(&make(hi));
+    assert!(codes.iter().any(|c| c == "C0022"), "{hi}: {codes:?}");
+    let (clean, codes, _) = check_codes(&make(12_000));
+    assert!(!clean && codes.iter().any(|c| c == "C0022"), "{codes:?}");
+}
+
+#[test]
+fn long_chains_are_bounded() {
+    depth_bound(binds);
+    let (_, codes, _) = check_codes(&binds(600));
+    assert!(codes.iter().any(|c| c == "C0022"));
+}
+
+#[test]
+fn long_comprehensions_are_bounded() {
+    depth_bound(clauses);
+}
+
+fn conditions(n: usize) -> String {
+    let mut s = String::from("fn f(xs: [Int]) -> [Int] { [1 for a in xs");
+    for _ in 0..n {
+        s.push_str(" if true");
+    }
+    s.push_str("] }\n");
+    s
+}
+
+#[test]
+fn long_condition_lists_are_bounded() {
+    depth_bound(conditions);
+}
