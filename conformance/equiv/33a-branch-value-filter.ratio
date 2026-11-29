@@ -1,0 +1,19 @@
+// arg: [1, 2, secret 3, 4]
+// case equiv: value
+// case equiv: labels =
+// case loop: scan secret
+// case vec: scan secret
+
+// Implicit flows in values (chapter 03): pair 5 with the accumulator assigned the `if`'s value
+// instead of assigned inside it. The `if` value carries its condition's labels, so the loop's
+// list gets the label of the predicate result on `secret 3` as its own, as `list.filter` does,
+// and the labels are equal at every level. Pair 5 (the assignment inside the branch) stays an
+// implicit flow.
+fn loop_filter(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs {
+    out = if x % 2 == 0 { out.push(x) } else { out }
+  }
+  out
+}
+fn vec_filter(xs: [Int]) -> [Int] { list.filter(xs, |x| x % 2 == 0) }

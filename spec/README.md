@@ -1,13 +1,30 @@
 # The Ratio specification
 
-Version: draft 0.27 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.28 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.27.** `meta.setting` (slice S). No grammar change; one built-in added, 505 in
-all (chapter 06 README).
+**Changes in draft 0.28.** Implicit flows in values (slice Q2), adopted by the user as
+hardening, not a guarantee. No grammar change and no built-in added.
+
+- Chapter 03, *Implicit flows in values* (after *Propagation*): the value of an `if` carries its
+  condition's own labels; the value of an `if let`, a `while let` or a `match` carries the own
+  labels of every value node a tested pattern examined, in the arms tried up to and including
+  the chosen one, and the result of every guard evaluated, including `catch` arm guards. A
+  `while let` adds the tests of every iteration to its `()`. Nothing is charged for it.
+  Statements, a `var` assigned inside a branch, `break v`, an early `return`, a `while`
+  condition, a raise from inside a branch and the `try` or `catch` choice stay implicit flows,
+  so threat T11's residual risk is unchanged.
+- Chapter 06, `data`: E-3's case (a) is an implicit flow only when the loop decides by a
+  statement; a loop that assigns a branch value has the built-in's labels (corpus pairs 33a and
+  33b). E-7: the combinators' labels equal the `match` form's, which contain the `result`
+  form's (pair 16d; pair 16b's relation is reversed). E-8: `maybe.map` and the `if let` form
+  carry the same labels (pair 29b). Chapter 03's loop bullet says the same.
+
+**Changes in draft 0.27** (kept for reference). `meta.setting` (slice S).
+No grammar change; one built-in added, 505 in all (chapter 06 README).
 
 - `meta.setting(key: Str) -> Str?` (chapter 06, `meta`) reads `[harness.settings."<package>"]` of
   the user's and the environment's configuration, never a project's, so the value is trusted text

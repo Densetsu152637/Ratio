@@ -1,0 +1,20 @@
+// arg: [1, secret 2, 3, 4]
+// case equiv: value
+// case equiv: labels =
+// case loop: scan secret
+// case vec: scan secret
+
+// Implicit flows in values (chapter 03): pair 25b with the counter assigned a `match` value.
+// The literal patterns examine every predicate result, so the counter carries the label of the
+// one on `secret 2`, which decided nothing in pair 25b's loop, and equals `list.count`'s.
+fn loop_count(xs: [Int]) -> Int {
+  var n = 0
+  for x in xs {
+    n = match x > 2 {
+      true => n + 1,
+      false => n,
+    }
+  }
+  n
+}
+fn vec_count(xs: [Int]) -> Int { list.count(xs, |x| x > 2) }
