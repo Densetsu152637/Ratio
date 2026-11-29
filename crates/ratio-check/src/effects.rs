@@ -50,6 +50,9 @@ pub(crate) struct EffectLog {
     /// Functions, prompts and harnesses called or referred to inside a concurrent branch or
     /// `par_fold`'s `step`.
     pub(crate) in_branch: Vec<(ItemRef, Span)>,
+    /// Functions and harnesses called or referred to inside `model.stream`'s `until`, which may
+    /// make no effect.
+    pub(crate) in_until: Vec<(ItemRef, Span)>,
 }
 
 impl Checker<'_> {
@@ -112,6 +115,34 @@ impl Checker<'_> {
         }
         self.constant_cycles();
         self.branch_state_writes();
+        self.effectful_until(&impure);
+    }
+
+    /// Reports (`C0041`) every function or harness called or named inside `model.stream`'s
+    /// `until` that makes effects (the effects written there are reported where they are
+    /// checked).
+    fn effectful_until(&mut self, impure: &HashSet<ItemRef>) {
+        let mut found: Vec<(Origin, Span, String)> = Vec::new();
+        for (r, log) in &self.logs {
+            for (callee, span) in &log.in_until {
+                let harness = matches!(self.item(*callee).kind, ItemKind::Harness(_));
+                if harness || impure.contains(callee) {
+                    let name = crate::check::item_name(&self.item(*callee).kind)
+                        .map_or_else(String::new, |i| i.name.clone());
+                    found.push((r.origin, *span, name));
+                }
+            }
+        }
+        found.sort_by_key(|(_, s, _)| (s.start, s.end));
+        found.dedup_by_key(|(_, s, _)| (s.start, s.end));
+        for (origin, span, name) in found {
+            self.report(
+                origin,
+                Code::EffectfulCallback,
+                span,
+                format!("`{name}` makes effects, which `model.stream`'s callbacks may not do"),
+            );
+        }
     }
 
     /// Reports (`C0040`) every function, prompt or harness called or named inside a

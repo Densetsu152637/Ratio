@@ -2724,7 +2724,18 @@ impl Machine {
                         return;
                     }
                     Ok(None) => {}
-                    Err(e) => return self.fail(e),
+                    // The rendering a refused call did is paid for: at least its arguments'
+                    // weight, so a request refused as too long costs what rendering it did.
+                    Err(e) => {
+                        let w = args
+                            .iter()
+                            .flatten()
+                            .fold(0u64, |w, v| w.saturating_add(v.weight()));
+                        if let Err(b) = self.charge(steps_for(w), loc) {
+                            return self.fail(b);
+                        }
+                        return self.fail(e);
+                    }
                 }
                 let req = self.effect_request(Arc::clone(name), args, n.site, loc, None);
                 self.mode = Mode::Effect(req);

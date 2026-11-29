@@ -95,6 +95,51 @@ fn round(cx: &Cx<'_>, round: i64, score: Option<f64>) -> Result<Value, RtError> 
     .map_err(|f| fault(cx, f))
 }
 
+// ---- labels ----
+
+/// Gives a task's result (and its errors) the labels of everything its callbacks returned:
+/// what decided the result (a score, a key, a critique's pass, a goal test) labels it.
+#[derive(Debug)]
+struct Labelling<T> {
+    inner: T,
+    labels: Labels,
+}
+
+impl<T> Labelling<T> {
+    fn new(inner: T) -> Labelling<T> {
+        Labelling {
+            inner,
+            labels: Labels::NONE,
+        }
+    }
+}
+
+impl<T: Task> Task for Labelling<T> {
+    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+        match &input {
+            Resume::Value(v) => self.labels |= v.quick(),
+            Resume::Raised(e) => self.labels |= e.value.quick(),
+            _ => {}
+        }
+        match self.inner.resume(cx, input) {
+            Ok(TaskStep::Done(v)) => Ok(TaskStep::Done(v.with_labels(self.labels))),
+            Err(mut e) => {
+                e.value = e.value.with_labels(self.labels);
+                Err(e)
+            }
+            s => s,
+        }
+    }
+
+    fn catches(&self) -> bool {
+        self.inner.catches()
+    }
+
+    fn bind(&mut self, node: NodeId, site: u32) {
+        self.inner.bind(node, site);
+    }
+}
+
 // ---- think.vote, think.self_consistency ----
 
 /// A sample that returned: its index, key and value.
@@ -164,7 +209,7 @@ pub(crate) fn vote(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtErro
         return Err(bad(cx, "`think.vote` needs candidates", xs.quick()));
     }
     let own = xs.labels();
-    Ok(Box::new(Keyed {
+    Ok(Box::new(Labelling::new(Keyed {
         key: at(args, 1).unwrap_or_default(),
         pending: items
             .into_iter()
@@ -175,7 +220,8 @@ pub(crate) fn vote(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtErro
         current: None,
         failures: 0,
         first_error: None,
-    }))
+        charged: false,
+    })))
 }
 
 /// Calls `key` on each sample, then tallies.
@@ -187,6 +233,8 @@ struct Keyed {
     current: Option<(usize, Value)>,
     failures: i64,
     first_error: Option<Value>,
+    /// The grouping's comparisons were charged.
+    charged: bool,
 }
 
 impl Keyed {
@@ -200,6 +248,14 @@ impl Keyed {
                 Some(e) => reraise(e),
                 None => bad(cx, "a vote with no candidates", Labels::NONE),
             });
+        }
+        if !self.charged {
+            // Grouping compares each key with each group's: charged before it runs.
+            self.charged = true;
+            let w: u64 = self.done.iter().map(|s| s.key.weight()).sum();
+            return Ok(TaskStep::Charge(
+                w.saturating_mul(self.done.len() as u64).div_ceil(64),
+            ));
         }
         let samples = std::mem::take(&mut self.done);
         Ok(TaskStep::Done(tally(cx, samples, self.failures)?))
@@ -228,18 +284,13 @@ impl Task for Keyed {
 /// `think.self_consistency(n, sample, key, parallel, early_stop)`.
 pub(crate) fn self_consistency(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
     let n = int_arg(cx, args, 0, 1, 1, MAX_SAMPLES, "n")?;
-    Ok(Box::new(Sampling {
-        n: u32::try_from(n).unwrap_or(1),
-        sample: at(args, 1).unwrap_or_default(),
-        measure: at(args, 2).unwrap_or_default(),
-        parallel: bool_arg(args, 3, true),
-        early: bool_arg(args, 4, false),
-        good: None,
-        best: false,
-        node: 0,
-        stage: 0,
-        keyed: None,
-    }))
+    Ok(Box::new(Labelling::new(Sampling::new(
+        n,
+        args,
+        bool_arg(args, 4, false),
+        None,
+        false,
+    ))))
 }
 
 /// `think.best_of(n, sample, score, parallel, early_stop, good_enough)`.
@@ -256,158 +307,139 @@ pub(crate) fn best_of(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtE
             Labels::NONE,
         ));
     }
-    Ok(Box::new(Sampling {
-        n: u32::try_from(n).unwrap_or(1),
-        sample: at(args, 1).unwrap_or_default(),
-        measure: at(args, 2).unwrap_or_default(),
-        parallel: bool_arg(args, 3, true),
-        early,
-        good,
-        best: true,
-        node: 0,
-        stage: 0,
-        keyed: None,
-    }))
+    Ok(Box::new(Labelling::new(Sampling::new(
+        n, args, early, good, true,
+    ))))
 }
 
 /// Sampling `n` times, then a vote (`self_consistency`) or the best score (`best_of`).
+///
+/// The samples run in **batches**, each a `par_map_settled`-like construct of its own (so its
+/// branches are admitted, keyed and taped like a program's), and each sample is measured
+/// (`key` or `score`) in sample order once its batch has settled. Without `early_stop` there is
+/// one batch of `n` (or, without `parallel`, batches of one). With `early_stop`, batches of
+/// `n − m` for a vote (`m` the strict majority of `n`; at most `⌈n / 2⌉` for `best_of`), or of
+/// one without `parallel`; after each batch the stop rule is checked, so the samples after the
+/// stop never start and make no model call. The batches make the number of calls the same
+/// whatever the completion order, live and in replay.
 #[derive(Debug)]
 struct Sampling {
     n: u32,
     sample: Value,
     measure: Value,
-    parallel: bool,
+    batch: u32,
     early: bool,
     good: Option<f64>,
     best: bool,
     node: NodeId,
-    stage: u8,
-    /// Without early stopping: measuring the samples that returned.
-    keyed: Option<Box<dyn Task>>,
+    /// Samples started so far.
+    started: u32,
+    /// The current batch's returned samples, waiting to be measured (index, value).
+    to_measure: std::collections::VecDeque<(i64, Value)>,
+    measuring: Option<(i64, Value)>,
+    samples: Vec<Sample>,
+    failures: i64,
+    first_error: Option<Value>,
+    labels: Labels,
+    charging: bool,
 }
 
 impl Sampling {
-    fn fork(&self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
-        let thunks = vec![self.sample.clone(); self.n as usize];
-        if !self.early {
-            return Ok(TaskStep::Fork(Box::new(Fork {
-                node: self.node,
-                kind: ForkKind::Settled,
-                thunks,
-                limit: if self.parallel { None } else { Some(1) },
-                own: Labels::NONE,
-                fold: None,
-            })));
+    fn new(n: i64, args: &Args, early: bool, good: Option<f64>, best: bool) -> Sampling {
+        let n = u32::try_from(n).unwrap_or(1);
+        let parallel = bool_arg(args, 3, true);
+        let batch = match (parallel, early) {
+            (false, _) => 1,
+            (true, false) => n,
+            (true, true) if best => n.div_ceil(2),
+            (true, true) => n - (n / 2 + 1),
         }
-        let (kind, limit) = if self.best {
-            (
-                NativeKind::BestStep {
-                    good: self.good.unwrap_or(f64::INFINITY),
-                },
-                self.n.div_ceil(2),
-            )
-        } else {
-            // Majority m = ⌊n/2⌋ + 1: at most n − m run at once, so a majority among the
-            // first m can stop the fold before every sample starts.
-            (
-                NativeKind::VoteStep { n: self.n },
-                self.n - (self.n / 2 + 1),
-            )
-        };
-        let step = Value::new_native(cx.heap, kind, vec![self.measure.clone()])
-            .map_err(|f| fault(cx, f))?;
-        let limit = if self.parallel { limit.max(1) } else { 1 };
+        .max(1);
+        Sampling {
+            n,
+            sample: at(args, 1).unwrap_or_default(),
+            measure: at(args, 2).unwrap_or_default(),
+            batch,
+            early,
+            good,
+            best,
+            node: 0,
+            started: 0,
+            to_measure: std::collections::VecDeque::new(),
+            measuring: None,
+            samples: Vec::new(),
+            failures: 0,
+            first_error: None,
+            labels: Labels::NONE,
+            charging: false,
+        }
+    }
+
+    /// Starts the next batch, or ends.
+    fn next_batch(&mut self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
+        if self.started >= self.n || (self.early && self.stop()) {
+            return self.finish(cx);
+        }
+        let k = self.batch.min(self.n - self.started);
+        self.started += k;
         Ok(TaskStep::Fork(Box::new(Fork {
             node: self.node,
-            kind: ForkKind::Fold {
-                completion: self.parallel,
-            },
-            thunks,
-            limit: Some(limit),
+            kind: ForkKind::Settled,
+            thunks: vec![self.sample.clone(); k as usize],
+            limit: None,
             own: Labels::NONE,
-            fold: Some((step, Value::list(Vec::new()).map_err(|f| fault(cx, f))?)),
+            fold: None,
         })))
     }
 
-    /// The fold's accumulator: its entries `{ ok, index, key, score, value }`.
-    fn from_fold(&self, cx: &mut Cx<'_>, folded: &Value) -> Result<TaskStep, RtError> {
-        let acc = folded.field("value").unwrap_or_default();
-        let entries = acc.elements().unwrap_or_default();
-        let mut ok = Vec::new();
-        let mut failures = 0;
-        let mut first_error: Option<(i64, Value)> = None;
-        for e in &entries {
-            let index = e.field("index").and_then(|i| i.as_int()).unwrap_or(0);
-            if e.field("ok").and_then(|o| o.as_bool()) == Some(true) {
-                ok.push(Sample {
-                    index,
-                    key: if self.best {
-                        e.field("score").unwrap_or_default()
-                    } else {
-                        e.field("key").unwrap_or_default()
-                    },
-                    value: e.field("value").unwrap_or_default(),
-                });
-            } else {
-                failures += 1;
-                if first_error.as_ref().is_none_or(|(i, _)| index < *i) {
-                    first_error = Some((index, e.field("value").unwrap_or_default()));
-                }
-            }
+    /// Whether the stop rule holds over the samples measured so far.
+    fn stop(&self) -> bool {
+        if self.best {
+            let g = self.good.unwrap_or(f64::INFINITY);
+            return self
+                .samples
+                .iter()
+                .any(|s| float_of(&s.key).is_some_and(|x| x >= g));
         }
-        if ok.is_empty() {
-            return Err(match first_error {
-                Some((_, e)) => reraise(e),
+        self.samples.iter().any(|s| {
+            let same = self
+                .samples
+                .iter()
+                .filter(|o| crate::ops::eq(&o.key, &s.key))
+                .count() as u64;
+            same.saturating_mul(2) > u64::from(self.n)
+        })
+    }
+
+    /// Measures the next returned sample of the batch, or starts the next batch.
+    #[allow(clippy::unnecessary_wraps, reason = "the shape of every step")]
+    fn next_measure(&mut self, _cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
+        if let Some((i, v)) = self.to_measure.pop_front() {
+            self.measuring = Some((i, v.clone()));
+            return Ok(TaskStep::Call(self.measure.clone(), vec![v]));
+        }
+        // The stop rule compares every pair of keys: charged before it runs.
+        let w: u64 = self.samples.iter().map(|s| s.key.weight()).sum();
+        self.charging = true;
+        Ok(TaskStep::Charge(
+            w.saturating_mul(self.samples.len() as u64).div_ceil(64),
+        ))
+    }
+
+    fn finish(&mut self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
+        if self.samples.is_empty() {
+            return Err(match self.first_error.take() {
+                Some(e) => reraise(e),
                 None => bad(cx, "no samples", Labels::NONE),
             });
         }
-        let labels = acc.quick() | folded.quick();
-        if self.best {
-            Ok(TaskStep::Done(best(cx, ok)?.with_labels(labels)))
+        let samples = std::mem::take(&mut self.samples);
+        let v = if self.best {
+            best(cx, samples)?
         } else {
-            Ok(TaskStep::Done(tally(cx, ok, failures)?.with_labels(labels)))
-        }
-    }
-
-    /// The settled samples: measured one by one, then voted on or the best kept.
-    fn from_settled(&mut self, cx: &mut Cx<'_>, results: &Value) -> Result<TaskStep, RtError> {
-        let mut pending = std::collections::VecDeque::new();
-        let mut failures = 0;
-        let mut first_error = None;
-        for (i, r) in results.elements().unwrap_or_default().iter().enumerate() {
-            match result_of(cx.p, r) {
-                Ok(v) => pending.push_back((i, v)),
-                Err(e) => {
-                    failures += 1;
-                    if first_error.is_none() {
-                        first_error = Some(e);
-                    }
-                }
-            }
-        }
-        let mut task: Box<dyn Task> = if self.best {
-            Box::new(Scoring {
-                score: self.measure.clone(),
-                pending,
-                done: Vec::new(),
-                current: None,
-                first_error,
-            })
-        } else {
-            Box::new(Keyed {
-                key: self.measure.clone(),
-                pending,
-                done: Vec::new(),
-                current: None,
-                failures,
-                first_error,
-            })
+            tally(cx, samples, self.failures)?
         };
-        let step = task.resume(cx, Resume::Start)?;
-        if !matches!(step, TaskStep::Done(_)) {
-            self.keyed = Some(task);
-        }
-        Ok(step)
+        Ok(TaskStep::Done(v.with_labels(self.labels)))
     }
 }
 
@@ -443,71 +475,42 @@ impl Task for Sampling {
     }
 
     fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
-        if let Some(mut t) = self.keyed.take() {
-            // Measuring the settled samples.
-            let step = t.resume(cx, input)?;
-            if !matches!(step, TaskStep::Done(_)) {
-                self.keyed = Some(t);
-            }
-            return Ok(step);
-        }
-        match (self.stage, input) {
-            (0, Resume::Start) => {
-                self.stage = 1;
-                self.fork(cx)
-            }
-            (1, Resume::Value(v)) => {
-                self.stage = 2;
-                if self.early {
-                    self.from_fold(cx, &v)
-                } else {
-                    self.from_settled(cx, &v)
-                }
-            }
-            (_, Resume::Raised(e)) => Err(e),
-            _ => Err(bad(cx, "sampling resumed out of order", Labels::NONE)),
-        }
-    }
-}
-
-// The `Keyed` task tallies; `best_of` needs the best score instead, so it runs its own
-// measuring loop.
-/// Scores each sample, then keeps the best (`best_of` without early stopping).
-#[derive(Debug)]
-struct Scoring {
-    score: Value,
-    pending: std::collections::VecDeque<(usize, Value)>,
-    done: Vec<Sample>,
-    current: Option<(usize, Value)>,
-    first_error: Option<Value>,
-}
-
-impl Task for Scoring {
-    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
         match input {
-            Resume::Value(s) => {
-                if let Some((i, v)) = self.current.take() {
-                    self.done.push(Sample {
-                        index: i64::try_from(i).unwrap_or(0),
-                        key: s,
-                        value: v,
+            Resume::Start => self.next_batch(cx),
+            Resume::Value(v) => {
+                self.labels |= v.quick();
+                if let Some((i, s)) = self.measuring.take() {
+                    self.samples.push(Sample {
+                        index: i,
+                        key: v,
+                        value: s,
                     });
+                    return self.next_measure(cx);
                 }
+                // A batch settled: its samples that returned are measured in order.
+                let settled = v.elements().map_or(0, |e| e.len());
+                let first = i64::from(self.started) - i64::try_from(settled).unwrap_or(0);
+                for (k, r) in v.elements().unwrap_or_default().iter().enumerate() {
+                    let index = first + i64::try_from(k).unwrap_or(0);
+                    match result_of(cx.p, r) {
+                        Ok(x) => self.to_measure.push_back((index, x)),
+                        Err(e) => {
+                            self.failures += 1;
+                            if self.first_error.is_none() {
+                                self.first_error = Some(e);
+                            }
+                        }
+                    }
+                }
+                self.next_measure(cx)
             }
-            Resume::Raised(e) => return Err(e),
-            _ => {}
+            Resume::Raised(e) => Err(e),
+            Resume::Charged if self.charging => {
+                self.charging = false;
+                self.next_batch(cx)
+            }
+            Resume::Charged => Err(bad(cx, "sampling resumed out of order", Labels::NONE)),
         }
-        if let Some((i, v)) = self.pending.pop_front() {
-            self.current = Some((i, v.clone()));
-            return Ok(TaskStep::Call(self.score.clone(), vec![v]));
-        }
-        if self.done.is_empty() {
-            return Err(match self.first_error.take() {
-                Some(e) => reraise(e),
-                None => bad(cx, "no samples", Labels::NONE),
-            });
-        }
-        Ok(TaskStep::Done(best(cx, std::mem::take(&mut self.done))?))
     }
 }
 
@@ -525,7 +528,7 @@ pub(crate) fn debate(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtEr
         ));
     }
     let rounds = int_arg(cx, args, 3, 2, 1, MAX_DEBATE_ROUNDS, "rounds")?;
-    Ok(Box::new(Debate {
+    Ok(Box::new(Labelling::new(Debate {
         question: at(args, 0).unwrap_or_default(),
         sides: list,
         judge: at(args, 2).unwrap_or_default(),
@@ -534,7 +537,7 @@ pub(crate) fn debate(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtEr
         node: 0,
         judged: false,
         record_value: None,
-    }))
+    })))
 }
 
 #[derive(Debug)]
@@ -662,7 +665,7 @@ fn stopping(cx: &Cx<'_>, stop: Option<&Value>, default_max: i64) -> Result<Stopp
 /// `think.refine(draft, critique, revise, stop)`.
 pub(crate) fn refine(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
     let stop = stopping(cx, at(args, 3).as_ref(), 3)?;
-    Ok(Box::new(Refine {
+    Ok(Box::new(Labelling::new(Refine {
         value: at(args, 0).unwrap_or_default(),
         critique: at(args, 1).unwrap_or_default(),
         revise: at(args, 2).unwrap_or_default(),
@@ -670,7 +673,7 @@ pub(crate) fn refine(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtEr
         rounds: 0,
         history: Vec::new(),
         st: RefineSt::Critique,
-    }))
+    })))
 }
 
 #[derive(Debug)]
@@ -770,7 +773,7 @@ impl Task for Refine {
 /// `think.until(init, step, stop, score)`.
 pub(crate) fn until(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
     let stop = stopping(cx, at(args, 2).as_ref(), MAX_ROUNDS)?;
-    Ok(Box::new(Until {
+    Ok(Box::new(Labelling::new(Until {
         value: at(args, 0).unwrap_or_default(),
         step: at(args, 1).unwrap_or_default(),
         score: at(args, 3).filter(|s| !s.is_none()),
@@ -781,7 +784,7 @@ pub(crate) fn until(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtErr
         since_best: 0,
         st: 0,
         pending_score: None,
-    }))
+    })))
 }
 
 #[derive(Debug)]
@@ -903,23 +906,27 @@ impl Task for Until {
 // ---- think.check ----
 
 /// `think.check(value, checks)`: every check runs; one that raises fails with its error.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the shape of every task built-in's constructor"
+)]
 pub(crate) fn check(_cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
-    Ok(Box::new(Checks {
+    Ok(Box::new(Labelling::new(Checks {
         value: at(args, 0).unwrap_or_default(),
-        checks: at(args, 1)
+        todo: at(args, 1)
             .and_then(|c| c.elements())
             .unwrap_or_default()
             .into(),
         current: None,
         results: Vec::new(),
         passed: true,
-    }))
+    })))
 }
 
 #[derive(Debug)]
 struct Checks {
     value: Value,
-    checks: std::collections::VecDeque<Value>,
+    todo: std::collections::VecDeque<Value>,
     current: Option<Value>,
     results: Vec<Value>,
     passed: bool,
@@ -954,7 +961,7 @@ impl Task for Checks {
             Resume::Raised(e) => self.record(cx, false, e.value)?,
             Resume::Start | Resume::Charged => {}
         }
-        if let Some(c) = self.checks.pop_front() {
+        if let Some(c) = self.todo.pop_front() {
             let run = c.field("run").unwrap_or_default();
             self.current = Some(c);
             return Ok(TaskStep::Call(run, vec![self.value.clone()]));
@@ -988,19 +995,19 @@ pub(crate) fn beam_search(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>,
             Labels::NONE,
         ));
     }
-    Ok(Box::new(Beam {
+    Ok(Box::new(Labelling::new(Beam {
         expand: at(args, 1).unwrap_or_default(),
         score: at(args, 2).unwrap_or_default(),
         width: usize::try_from(width).unwrap_or(3),
         depth,
         level: 0,
-        beam: Vec::new(),
+        kept: Vec::new(),
         to_score: init.into(),
         scored: Vec::new(),
         current: None,
         node: 0,
         expanding: false,
-    }))
+    })))
 }
 
 #[derive(Debug)]
@@ -1010,7 +1017,7 @@ struct Beam {
     width: usize,
     depth: i64,
     level: i64,
-    beam: Vec<(f64, Value)>,
+    kept: Vec<(f64, Value)>,
     to_score: std::collections::VecDeque<Value>,
     scored: Vec<(f64, Value)>,
     current: Option<Value>,
@@ -1029,15 +1036,15 @@ impl Beam {
         all.sort_by(|a, b| b.0.total_cmp(&a.0));
         all.truncate(self.width);
         if !all.is_empty() {
-            self.beam = all;
+            self.kept = all;
         }
-        if self.level >= self.depth || self.beam.is_empty() {
+        if self.level >= self.depth || self.kept.is_empty() {
             return self.done(cx);
         }
         self.level += 1;
         self.expanding = true;
         let mut thunks = Vec::new();
-        for (_, n) in &self.beam {
+        for (_, n) in &self.kept {
             thunks.push(
                 Value::new_native(
                     cx.heap,
@@ -1059,7 +1066,7 @@ impl Beam {
 
     fn done(&self, cx: &Cx<'_>) -> Result<TaskStep, RtError> {
         let mut out = Vec::new();
-        for (s, n) in &self.beam {
+        for (s, n) in &self.kept {
             out.push(
                 rec(
                     cx.heap,
@@ -1125,7 +1132,7 @@ pub(crate) fn tree_search(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>,
     let max_nodes = int_arg(cx, args, 6, 64, 1, 100_000, "max_nodes")?;
     let max_depth = int_arg(cx, args, 7, 6, 0, 1_000, "max_depth")?;
     let root = at(args, 0).unwrap_or_default();
-    Ok(Box::new(Tree {
+    Ok(Box::new(Labelling::new(Tree {
         expand: at(args, 1).unwrap_or_default(),
         score: at(args, 2).unwrap_or_default(),
         is_goal: at(args, 3).unwrap_or_default(),
@@ -1145,7 +1152,7 @@ pub(crate) fn tree_search(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>,
         children: Vec::new(),
         child_scores: Vec::new(),
         expanding: 0,
-    }))
+    })))
 }
 
 #[derive(Debug)]
@@ -1339,7 +1346,7 @@ impl Task for Tree {
 pub(crate) fn mcts(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
     let iterations = int_arg(cx, args, 3, 32, 1, 100_000, "iterations")?;
     let exploration = at(args, 4).and_then(|e| float_of(&e)).unwrap_or(1.4);
-    Ok(Box::new(Mcts {
+    Ok(Box::new(Labelling::new(Mcts {
         expand: at(args, 1).unwrap_or_default(),
         rollout: at(args, 2).unwrap_or_default(),
         iterations,
@@ -1355,7 +1362,7 @@ pub(crate) fn mcts(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtErro
         expanded: 0,
         leaf: 0,
         expanding: false,
-    }))
+    })))
 }
 
 #[derive(Debug)]
@@ -1536,8 +1543,12 @@ pub(crate) fn uncertainty(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError
             -p * p.ln()
         })
         .sum();
-    let u = if items.len() < 2 {
+    // Grouping compared each key with each group's.
+    cx.debit = cx.debit.saturating_add(cx.work.div_ceil(64));
+    let u = if groups.len() < 2 {
         0.0
+    } else if groups.len() == items.len() {
+        1.0
     } else {
         (h / n.ln()).clamp(0.0, 1.0)
     };
@@ -1555,6 +1566,8 @@ pub(crate) struct Consensus {
     show: Value,
     method: String,
     heap: Heap,
+    /// The grouping's comparisons.
+    work: u64,
 }
 
 impl Consensus {
@@ -1574,6 +1587,7 @@ impl Consensus {
             show: arg(c, "show").unwrap_or_default(),
             method,
             heap,
+            work: 0,
         })
     }
 
@@ -1638,6 +1652,14 @@ impl Job for Consensus {
         self.after(c)
     }
 
+    fn decode(&self, _: &mut Cx<'_>, _: &Ctx, j: &Value) -> Result<Value, Vec<String>> {
+        Ok(j.clone())
+    }
+
+    fn extra_steps(&self) -> u64 {
+        self.work
+    }
+
     fn reply(&mut self, _: &mut Cx<'_>, c: &Ctx, r: Reply) -> Result<Next, RtError> {
         let n = self.answers.len();
         let i = super::jobs::json_int(&r.value)
@@ -1673,7 +1695,10 @@ impl Consensus {
             .map_err(|e| util::render_error(c, e, Labels::NONE))?;
             return Ok(Next::Ask(Req::json(r, schema, Decode::Custom)));
         }
-        // Group by shown text; the largest group (the first on ties).
+        // Group by shown text; the largest group (the first on ties). Each text is compared
+        // with every other.
+        let w: u64 = self.shown.iter().map(Value::weight).sum();
+        self.work = w.saturating_mul(n as u64).div_ceil(64);
         let mut best: (usize, usize) = (0, 0);
         for i in 0..n {
             let count = self
@@ -1696,10 +1721,6 @@ impl Consensus {
             best.1 * 2 > n
         };
         self.result(c, agreed.then_some(best.0), agreed, &members)
-    }
-
-    pub(crate) fn decode_any(j: &Value) -> Value {
-        j.clone()
     }
 }
 
@@ -1730,7 +1751,7 @@ impl Confidence {
             if !samples {
                 pr.data("answer", &a)?;
             }
-            Ok(pr.finish()?)
+            pr.finish()
         };
         let req = match method.as_str() {
             "samples" => {
@@ -1796,7 +1817,6 @@ impl Job for Confidence {
     }
 
     fn decode(&self, _: &mut Cx<'_>, _: &Ctx, j: &Value) -> Result<Value, Vec<String>> {
-        let _ = Consensus::decode_any;
         match super::jobs::json_num(j) {
             Some(x) if (0.0..=1.0).contains(&x) => Ok(Value::float(x).with_labels(j.quick())),
             _ => Err(vec!["/: a number from 0 to 1".to_owned()]),

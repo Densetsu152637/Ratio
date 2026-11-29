@@ -6,6 +6,7 @@
 //! suppressed in replay). A built-in the table does not know reaches no host at all.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -133,7 +134,7 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     }
     let mut flags = format!("a{}", m.attempt);
     if let Some(t) = m.temperature {
-        flags.push_str(&format!(" t{t}"));
+        let _ = write!(flags, " t{t}");
     }
     if m.logprobs {
         flags.push_str(" logprobs");
@@ -481,41 +482,40 @@ pub(crate) fn response_value(r: &super::ModelResponse) -> Value {
 
 /// The reply a taped model answer holds ([`response_value`] read back).
 pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
-    let (text, tokens) = match v.as_text() {
-        Some(t) => (Labelled::new(t.to_owned(), v.quick()), None),
-        None => {
-            let t = v.field("text").unwrap_or_default();
-            let tokens = v.field("tokens").and_then(|l| l.elements()).map(|items| {
-                items
-                    .iter()
-                    .map(|i| super::TokenLogprob {
-                        token: i
-                            .field("token")
-                            .and_then(|x| x.as_text().map(str::to_owned))
-                            .unwrap_or_default(),
-                        logprob: i.field("logprob").and_then(|x| x.as_float()).unwrap_or(0.0),
-                        top: i
-                            .field("top")
-                            .and_then(|x| x.elements())
-                            .unwrap_or_default()
-                            .iter()
-                            .map(|e| {
-                                (
-                                    e.field("token")
-                                        .and_then(|x| x.as_text().map(str::to_owned))
-                                        .unwrap_or_default(),
-                                    e.field("logprob").and_then(|x| x.as_float()).unwrap_or(0.0),
-                                )
-                            })
-                            .collect(),
-                    })
-                    .collect()
-            });
-            (
-                Labelled::new(t.as_text().unwrap_or_default().to_owned(), v.quick()),
-                tokens,
-            )
-        }
+    let (text, tokens) = if let Some(t) = v.as_text() {
+        (Labelled::new(t.to_owned(), v.quick()), None)
+    } else {
+        let t = v.field("text").unwrap_or_default();
+        let tokens = v.field("tokens").and_then(|l| l.elements()).map(|items| {
+            items
+                .iter()
+                .map(|i| super::TokenLogprob {
+                    token: i
+                        .field("token")
+                        .and_then(|x| x.as_text().map(str::to_owned))
+                        .unwrap_or_default(),
+                    logprob: i.field("logprob").and_then(|x| x.as_float()).unwrap_or(0.0),
+                    top: i
+                        .field("top")
+                        .and_then(|x| x.elements())
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|e| {
+                            (
+                                e.field("token")
+                                    .and_then(|x| x.as_text().map(str::to_owned))
+                                    .unwrap_or_default(),
+                                e.field("logprob").and_then(|x| x.as_float()).unwrap_or(0.0),
+                            )
+                        })
+                        .collect(),
+                })
+                .collect()
+        });
+        (
+            Labelled::new(t.as_text().unwrap_or_default().to_owned(), v.quick()),
+            tokens,
+        )
     };
     super::ModelResponse {
         text,

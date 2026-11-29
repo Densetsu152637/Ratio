@@ -21,7 +21,7 @@ use std::task::{Context, Poll};
 use ratio_ir::Loc;
 
 use super::{Scheduler, State, TaskId};
-use crate::frame::{Amounts, FrameCtx, Ledgers, Reservation};
+use crate::frame::{Amounts, Ledgers, Reservation};
 use crate::host::Host as _;
 use crate::host::bridge::Call;
 use crate::host::{
@@ -56,8 +56,9 @@ enum Closed {
 }
 
 impl Scheduler {
-    /// Opens a stream (live or replayed): admitted like any model call, then the host's stream.
-    pub(super) fn open_stream(
+    /// Opens a stream (live or replayed), once admitted like any model call: the host's
+    /// stream.
+    pub(super) fn start_stream(
         &mut self,
         id: TaskId,
         req: EffectRequest,
@@ -65,8 +66,8 @@ impl Scheduler {
         reservations: Vec<Reservation>,
         token: CancelToken,
         ecx: EffectCtx,
-        frame: FrameCtx,
     ) {
+        let frame = req.frame.clone();
         let stream = Arc::clone(&self.host).stream(frame, ecx, m);
         let ledgers = req.frame.ledgers.clone();
         self.tasks[id].stream = Some(Box::new(OpenStream {
@@ -239,7 +240,7 @@ impl Scheduler {
         };
         s.token.cancel();
         let grace = self.abort_grace;
-        let mut s = s;
+        let mut s = *s;
         s.cancelling = true;
         s.bound = Some(self.bound_timer(grace));
         self.abandoned.push(s);
@@ -281,20 +282,6 @@ impl Scheduler {
             progressed = true;
         }
         progressed
-    }
-
-    /// Starts a streamed call (from `start_call`): admitted, then opened.
-    pub(super) fn start_stream(
-        &mut self,
-        id: TaskId,
-        req: EffectRequest,
-        m: ModelRequest,
-        reservations: Vec<Reservation>,
-        token: CancelToken,
-        ecx: EffectCtx,
-    ) {
-        let frame = req.frame.clone();
-        self.open_stream(id, req, m, reservations, token, ecx, frame);
     }
 }
 
@@ -413,4 +400,67 @@ pub(crate) fn read_stream_record(v: &Value) -> Result<Taped, String> {
 /// cancellation; anything else abandons the stream.
 pub(super) fn allowed_while_open(call: &Call) -> bool {
     matches!(call, Call::StreamNext | Call::StreamCancel | Call::Event(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(deltas: Vec<Value>, finish: &str, usage: Vec<Value>) -> Value {
+        Value::record(vec![
+            ("deltas", Value::list(deltas).unwrap()),
+            ("finish", Value::text(finish)),
+            ("usage", Value::list(usage).unwrap()),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_taped_stream_is_bounded_and_checked_field_by_field() {
+        let ok = rec(
+            vec![Value::text("a"), Value::text("b")],
+            "cancelled",
+            vec![Value::int(1), Value::int(2), Value::int(0)],
+        );
+        let (d, end) = read_stream_record(&ok).expect("reads");
+        assert_eq!(d.len(), 2);
+        assert_eq!(end.unwrap().finish, Finish::Cancelled);
+        let usage = || vec![Value::int(0), Value::int(0), Value::int(0)];
+        let too_many = rec(
+            vec![Value::text("x"); MAX_STREAM_DELTAS + 1],
+            "done",
+            usage(),
+        );
+        assert!(read_stream_record(&too_many).is_err());
+        let not_text = rec(vec![Value::int(1)], "done", usage());
+        assert!(read_stream_record(&not_text).is_err());
+        let unknown = rec(Vec::new(), "maybe", usage());
+        assert!(read_stream_record(&unknown).is_err());
+        let negative = rec(
+            Vec::new(),
+            "done",
+            vec![Value::int(-1), Value::int(0), Value::int(0)],
+        );
+        assert!(read_stream_record(&negative).is_err());
+        let short = rec(Vec::new(), "done", vec![Value::int(0)]);
+        assert!(read_stream_record(&short).is_err());
+        let failed = rec(Vec::new(), "failed", usage());
+        assert!(
+            read_stream_record(&failed).is_err(),
+            "a failure needs its message"
+        );
+        // Round trip.
+        let deltas = vec![Labelled::plain("p".to_owned())];
+        let end = StreamEnd {
+            usage: crate::host::Usage {
+                input_tokens: 4,
+                output_tokens: 5,
+                cost: 6,
+            },
+            finish: Finish::Done,
+        };
+        let v = stream_record(&deltas, &Ok(end)).unwrap();
+        let (d, e) = read_stream_record(&v).unwrap();
+        assert_eq!((d, e.unwrap()), (deltas, end));
+    }
 }

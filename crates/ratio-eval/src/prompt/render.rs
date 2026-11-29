@@ -315,7 +315,7 @@ impl<'a> Renderer<'a> {
         self.work = self.work.saturating_add(framing::defuse_work(text));
         let mut s = String::new();
         if !framing::frame_data_into(label, text, &mut s, self.room()) {
-            return self.grow(usize::MAX).map(|()| ());
+            return self.grow(usize::MAX);
         }
         self.user(section, s, false, labels)
     }
@@ -323,28 +323,21 @@ impl<'a> Renderer<'a> {
     /// Adds a value as framed data: text as is, anything else as compact JSON.
     pub(crate) fn data_value(&mut self, label: &str, v: &Value) -> Result<(), RenderError> {
         let labels = v.quick();
-        match v.as_text() {
-            Some(t) => self.data(label, t, labels),
-            None => {
-                let mut j = String::new();
-                crate::json::write(self.p, v, &mut j);
-                if crate::json::full(&j) {
-                    return self.grow(usize::MAX);
-                }
-                self.work = self.work.saturating_add(j.len() as u64);
-                self.data(label, &j, labels)
-            }
+        if let Some(t) = v.as_text() {
+            return self.data(label, t, labels);
         }
+        let mut j = String::new();
+        crate::json::write(self.p, v, &mut j);
+        if crate::json::full(&j) {
+            return self.grow(usize::MAX);
+        }
+        self.work = self.work.saturating_add(j.len() as u64);
+        self.data(label, &j, labels)
     }
 
     /// Adds a `format` part for the schema text.
     pub(crate) fn format(&mut self, schema: &str) -> Result<(), RenderError> {
-        self.user(
-            "format",
-            format!("{FORMAT_HEAD}\n{schema}"),
-            true,
-            Labels::NONE,
-        )
+        self.user("format", format_text(schema), true, Labels::NONE)
     }
 
     /// Renders the sections of a prompt value.
@@ -422,30 +415,22 @@ impl<'a> Renderer<'a> {
                     ));
                 }
                 SectionKind::Example => {
-                    let t = format!(
-                        "{EXAMPLE_INPUT}\n{}\n{EXAMPLE_OUTPUT}\n{}",
-                        text(0).unwrap_or_default(),
-                        text(1).unwrap_or_default()
-                    );
+                    let t = example_text(text(0).unwrap_or_default(), text(1).unwrap_or_default());
                     self.user("example", t, true, labels)?;
                 }
                 SectionKind::Steps => {
-                    let mut t = String::from(STEPS_HEAD);
-                    for (i, step) in s
+                    let steps: Vec<String> = s
                         .values
                         .first()
                         .and_then(Value::elements)
                         .unwrap_or_default()
                         .iter()
-                        .enumerate()
-                    {
-                        let _ = write!(t, "\n{}. {}", i + 1, step.as_text().unwrap_or_default());
-                    }
-                    self.user("steps", t, true, labels)?;
+                        .map(|x| x.as_text().unwrap_or_default().to_owned())
+                        .collect();
+                    self.user("steps", steps_text(&steps), true, labels)?;
                 }
                 SectionKind::Note => {
-                    let t = format!("{NOTE_PREFIX}{}", text(0).unwrap_or_default());
-                    self.user("note", t, true, labels)?;
+                    self.user("note", note_text(text(0).unwrap_or_default()), true, labels)?;
                 }
                 SectionKind::Context => {
                     let x = s.values.first().cloned().unwrap_or_default();
@@ -477,8 +462,7 @@ impl<'a> Renderer<'a> {
             .out
             .messages
             .last()
-            .filter(|m| m.role == Role::User)
-            .is_some();
+            .is_some_and(|m| m.role == Role::User);
         let tail = if pending {
             self.out.messages.pop()
         } else {
@@ -535,6 +519,121 @@ impl<'a> Renderer<'a> {
         }
         Ok((self.out, self.work))
     }
+}
+
+/// An `example` section's text.
+#[must_use]
+pub fn example_text(input: &str, output: &str) -> String {
+    format!("{EXAMPLE_INPUT}\n{input}\n{EXAMPLE_OUTPUT}\n{output}")
+}
+
+/// A `steps` section's text: the heading and the numbered steps.
+#[must_use]
+pub fn steps_text(steps: &[String]) -> String {
+    let mut t = String::from(STEPS_HEAD);
+    for (i, step) in steps.iter().enumerate() {
+        let _ = write!(t, "\n{}. {step}", i + 1);
+    }
+    t
+}
+
+/// A `note` section's text.
+#[must_use]
+pub fn note_text(note: &str) -> String {
+    format!("{NOTE_PREFIX}{note}")
+}
+
+/// A `format` section's text: the heading and the schema.
+#[must_use]
+pub fn format_text(schema: &str) -> String {
+    format!("{FORMAT_HEAD}\n{schema}")
+}
+
+/// A section of text, for rendering without a program (the framing vectors, and an engine
+/// checking its own helpers against them).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plain {
+    System(String),
+    Instruct(String),
+    /// A `task` of `Str` or `UserText`: unframed.
+    Task(String),
+    /// A `task` that is a `Brief` from elsewhere: framed.
+    Brief(String),
+    Data {
+        label: String,
+        text: String,
+    },
+    Example(String, String),
+    Steps(Vec<String>),
+    Note(String),
+    /// A `format` section, by its schema text.
+    Format(String),
+    /// A prior message of a `context` section.
+    Context(Role, String),
+}
+
+/// Renders text sections by the rules [`Renderer`] follows (the same helpers, so the same
+/// text).
+///
+/// # Errors
+///
+/// `Invalid` with no user content, or over the size limit.
+pub fn render_plain(sections: &[Plain]) -> Result<Rendered, RenderError> {
+    let mut out = Rendered::default();
+    let mut size = 0usize;
+    let mut tail: Vec<Part> = Vec::new();
+    let mut prior: Vec<Message> = Vec::new();
+    let mut part = |section: &'static str, text: String, trusted: bool| {
+        size = size.saturating_add(text.len());
+        Part {
+            section,
+            text,
+            trusted,
+            labels: Labels::NONE,
+        }
+    };
+    for s in sections {
+        match s {
+            Plain::System(t) => out.system.push(part("system", t.clone(), true)),
+            Plain::Instruct(t) => tail.push(part("instruct", t.clone(), true)),
+            Plain::Task(t) => tail.push(part("task", t.clone(), true)),
+            Plain::Brief(t) => tail.push(part("task", framing::frame_task(t), false)),
+            Plain::Data { label, text } => {
+                tail.push(part("data", framing::frame_data(label, text), false));
+            }
+            Plain::Example(a, b) => tail.push(part("example", example_text(a, b), true)),
+            Plain::Steps(xs) => tail.push(part("steps", steps_text(xs), true)),
+            Plain::Note(t) => tail.push(part("note", note_text(t), true)),
+            Plain::Format(schema) => tail.push(part("format", format_text(schema), true)),
+            Plain::Context(role, t) => {
+                let p = part("context", t.clone(), false);
+                if *role == Role::System {
+                    out.system.push(p);
+                } else {
+                    prior.push(Message {
+                        role: *role,
+                        parts: vec![p],
+                    });
+                }
+            }
+        }
+    }
+    if size > MAX_RENDERED_BYTES {
+        return Err(RenderError::Invalid(format!(
+            "the rendered prompt is longer than {MAX_RENDERED_BYTES} bytes"
+        )));
+    }
+    if tail.is_empty() {
+        return Err(RenderError::Invalid(
+            "a prompt with no user-message content".to_owned(),
+        ));
+    }
+    out.messages = prior;
+    out.messages.push(Message {
+        role: Role::User,
+        parts: tail,
+    });
+    Ok(out)
 }
 
 /// A unit variant's name.

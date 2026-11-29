@@ -145,6 +145,10 @@ pub(crate) trait Job: Send + std::fmt::Debug {
     fn repairs(&self) -> u32 {
         0
     }
+    /// Steps for work the job did itself (comparisons), charged before its result is given.
+    fn extra_steps(&self) -> u64 {
+        0
+    }
 }
 
 #[derive(Debug)]
@@ -158,6 +162,8 @@ enum St {
     Parsing(Req, Value),
     /// A callback or construct runs.
     Calling,
+    /// The job's own work is being charged before the result is given.
+    Finishing(Value),
     Over,
 }
 
@@ -207,6 +213,11 @@ impl ModelTask {
                 Ok(TaskStep::Fork(Box::new(f)))
             }
             Next::Done(v) => {
+                let extra = self.job.extra_steps();
+                if extra > 0 {
+                    self.st = St::Finishing(v);
+                    return Ok(TaskStep::Charge(extra));
+                }
                 self.st = St::Over;
                 Ok(TaskStep::Done(v.with_labels(self.labels)))
             }
@@ -380,6 +391,7 @@ impl Task for ModelTask {
             (St::Charging(req), Resume::Charged) => self.send(cx, req),
             (St::Asking(req), Resume::Value(v)) => self.answered(cx, req, &v),
             (St::Parsing(req, text), Resume::Charged) => self.parsed(cx, req, text),
+            (St::Finishing(v), Resume::Charged) => Ok(TaskStep::Done(v.with_labels(self.labels))),
             (St::Calling, Resume::Value(v)) => {
                 self.labels |= v.quick();
                 let c = self.c.clone();
@@ -428,10 +440,10 @@ pub(crate) fn first_json(
         .map(|(i, _)| i)
         .take(CANDIDATES);
     for start in starts {
-        if let Some(end) = balanced(&t.as_bytes()[start..]) {
-            if let Ok(v) = crate::json::parse(cx.heap, &t[start..start + end], labels) {
-                return Ok(v);
-            }
+        if let Some(end) = balanced(&t.as_bytes()[start..])
+            && let Ok(v) = crate::json::parse(cx.heap, &t[start..start + end], labels)
+        {
+            return Ok(v);
         }
     }
     if bare {

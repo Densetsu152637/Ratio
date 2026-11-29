@@ -4,4 +4,6 @@
 pub mod framing;
 pub mod render;
 
-pub use render::{MAX_RENDERED_BYTES, Message, Part, RenderError, Rendered, Role};
+pub use render::{
+    MAX_RENDERED_BYTES, Message, Part, Plain, RenderError, Rendered, Role, render_plain,
+};

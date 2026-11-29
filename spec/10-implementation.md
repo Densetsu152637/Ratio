@@ -582,6 +582,7 @@ the limits; `C0031`, `C0032` and `C0039` are warnings):
 | `C0038` | A type that must be schema-able and is not, or a schema attribute that does not fit its field (including a `@pattern` outside the common regular-expression syntax) |
 | `C0039` | Warning: a condition derived from model or tool output is the only guard on an effect that writes, runs a command, delegates, reaches the network or runs a model-chosen tool (lint `model_guard`) |
 | `C0040` | `state.set`, `state.update` or `state.reset` inside a branch of `par`, `race`, `par_map`, `par_map_settled` or `par_fold`, or inside `par_fold`'s `step`, directly or through a function or harness called there |
+| `C0041` | An effect in `model.stream`'s `until` (directly, or through a function or harness called there), or in its `on_text` other than `session.stream` and logging |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,

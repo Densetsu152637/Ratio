@@ -63,6 +63,9 @@ pub(crate) struct Body {
     pub(crate) log: EffectLog,
     /// How many concurrent branches (and `par_fold` steps) enclose what is being checked.
     pub(crate) branch: u32,
+    /// Inside `model.stream`'s callbacks (stage 12): `until` may make no effect (2), and
+    /// `on_text` none but `session.stream` and logging (1); the innermost is in force.
+    pub(crate) callback: Vec<u8>,
 }
 
 impl Body {
@@ -79,6 +82,7 @@ impl Body {
             levels: HashMap::new(),
             log: EffectLog::default(),
             branch: 0,
+            callback: Vec::new(),
         }
     }
 

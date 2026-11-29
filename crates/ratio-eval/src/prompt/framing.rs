@@ -9,8 +9,8 @@
 //!   and `</name` becomes `<\/name`, ASCII case-insensitively, when the name is followed by
 //!   anything but a letter, digit or `_` (or by the end of the text). A chat-template marker
 //!   `<|` becomes `<\|`, so framed text cannot open a role either. Nothing else changes.
-//! - **Labels.** A label loses its control characters and its `"` quotes, is defused, and is
-//!   cut at [`MAX_LABEL_CHARS`] characters.
+//! - **Labels.** A label loses its control characters and its `"` quotes, is cut at
+//!   [`MAX_LABEL_CHARS`] characters, and is then defused.
 //! - **Blocks.** A `data` block is the line [`DATA_LINE`], then `<data label="…">`, the
 //!   defused text, and `</data>`, each on its own line; another agent's `task` is the line
 //!   [`TASK_LINE`], then `<task from="agent">`, the defused text, and `</task>`.
@@ -113,16 +113,17 @@ pub fn defuse(text: &str, own: &str) -> String {
     out
 }
 
-/// A label as a framed block's attribute writes it: control characters and `"` removed,
-/// defused, and cut at [`MAX_LABEL_CHARS`] characters.
+/// A label as a framed block's attribute writes it: control characters and `"` removed, cut
+/// at [`MAX_LABEL_CHARS`] characters, then defused (so a cut cannot leave a tag name the end of
+/// the attribute completes; defusing may lengthen it).
 #[must_use]
 pub fn clean_label(label: &str, own: &str) -> String {
     let kept: String = label
         .chars()
         .filter(|c| !c.is_control() && *c != '"')
-        .take(MAX_LABEL_CHARS.saturating_mul(4))
+        .take(MAX_LABEL_CHARS)
         .collect();
-    defuse(&kept, own).chars().take(MAX_LABEL_CHARS).collect()
+    defuse(&kept, own)
 }
 
 /// Appends a `data` block framing `text` under `label` to `out` (see the module
@@ -181,5 +182,8 @@ mod tests {
         assert_eq!(clean_label("a\"b\nc", "data"), "abc");
         assert_eq!(clean_label("<data>", "data"), "<\\data>");
         assert_eq!(clean_label(&"x".repeat(300), "data").chars().count(), 200);
+        // Cut first: a cut never leaves a tag name the closing quote completes.
+        let l = clean_label(&format!("{}<tool_x", "a".repeat(195)), "data");
+        assert_eq!(l, format!("{}<\\tool", "a".repeat(195)));
     }
 }

@@ -240,7 +240,7 @@ struct Scheduler {
     /// How long a cancelled `abort` call has to be acknowledged.
     abort_grace: Duration,
     /// Streams whose branch stopped waiting for them, kept until the host ends them.
-    abandoned: Vec<Box<stream::OpenStream>>,
+    abandoned: Vec<stream::OpenStream>,
     /// The branches started this turn, and their paths' segments in all.
     branches_started: usize,
     branch_segments: usize,
@@ -866,7 +866,7 @@ impl Scheduler {
                     // `on_text` may only stream and log, and `until` may make no effect.
                     if let Suspend::Effect(req) = &s {
                         let e = self.fatal(&format!(
-                            "`{}` in a callback of `model.stream`, which may make no effect but                              `session.stream` and logging",
+                            "`{}` in a callback of `model.stream`, which may make no effect but `session.stream` and logging",
                             req.builtin
                         ));
                         let mut e = e;
@@ -1161,14 +1161,20 @@ impl Scheduler {
                 self.start_stream(id, req, m, reservations, token, ecx);
                 return;
             }
-            Call::Embed(texts, model) => answer(host.embed(frame, ecx, texts, model), |vs| {
-                let v = embeddings_value(&vs);
-                let actual = Amounts {
-                    model_calls: 1,
-                    ..Amounts::default()
-                };
-                (v, actual)
-            }),
+            Call::Embed(texts, model) => {
+                // An embedding of a secret is secret.
+                let labels = texts
+                    .iter()
+                    .fold(crate::labels::Labels::NONE, |l, t| l | t.labels);
+                answer(host.embed(frame, ecx, texts, model), move |vs| {
+                    let v = embeddings_value(&vs).with_labels(labels);
+                    let actual = Amounts {
+                        model_calls: 1,
+                        ..Amounts::default()
+                    };
+                    (v, actual)
+                })
+            }
             Call::Chat(conv, c) => answer(host.chat(frame, ecx, conv, c), |r| {
                 let v = Value::text(&r.text.value).with_labels(r.text.labels);
                 let actual = Amounts {

@@ -1,5 +1,6 @@
 //! What each model-asking built-in asks, and what it makes of the replies.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::ask::{Ctx, Decode, Job, Next, Out, Reply, Req};
@@ -23,7 +24,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
     let job: Box<dyn Job> = match b {
         "model.generate" => {
             let p = prompt_arg(c, "p")?;
-            simple(c, Plain, 0, |pr| pr.from_value(&p), None)?
+            simple(c, Plain, 0, |r| r.prompt(&p), None)?
         }
         "model.generate_as" => {
             let p = prompt_arg(c, "p")?;
@@ -33,7 +34,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
                 c,
                 Plain,
                 repairs,
-                |pr| pr.from_value(&p),
+                |pr| pr.prompt(&p),
                 Some((t, Decode::At(t))),
             )?
         }
@@ -264,7 +265,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
             let method = arg(c, "method")
                 .and_then(|m| variant_of(&c.p, &m).map(|v| v.1))
                 .unwrap_or_else(|| "listwise".to_owned());
-            Box::new(Rank::new(c, items, &method, heap.clone())?)
+            Box::new(Rank::new(c, items, &method, heap.clone()))
         }
         "think.steps" => {
             let steps = arg(c, "steps")
@@ -281,13 +282,13 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
             let (answer_schema, w) = schema(c, a)?;
             let mut schema = String::from("{\"type\":\"object\",\"properties\":{");
             for i in 0..steps.len() {
-                schema.push_str(&format!("\"step_{}\":{{\"type\":\"string\"}},", i + 1));
+                let _ = write!(schema, "\"step_{}\":{{\"type\":\"string\"}},", i + 1);
             }
             schema.push_str("\"answer\":");
             schema.push_str(&answer_schema);
             schema.push_str("},\"required\":[");
             for i in 0..steps.len() {
-                schema.push_str(&format!("\"step_{}\",", i + 1));
+                let _ = write!(schema, "\"step_{}\",", i + 1);
             }
             schema.push_str("\"answer\"],\"additionalProperties\":false}");
             let p = prompt_arg(c, "p")?;
@@ -295,7 +296,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
             rerr(c, pr.part("instruct", &[], Labels::NONE))?;
             let mut list = String::from(ratio_ir::prompts::STEPS_HEAD);
             for (i, s) in steps.iter().enumerate() {
-                list.push_str(&format!("\n{}. {}", i + 1, text_of(&c.p, s)));
+                let _ = write!(list, "\n{}. {}", i + 1, text_of(&c.p, s));
             }
             let sl = steps.iter().fold(Labels::NONE, |l, s| l | s.quick());
             rerr(c, pr.trusted(list, sl))?;
@@ -304,7 +305,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
             req.work += w;
             Box::new(Steps {
                 req: Some(req),
-                steps: steps.iter().map(|s| text_of(&c.p, s)).collect(),
+                names: steps.iter().map(|s| text_of(&c.p, s)).collect(),
                 answer: a,
                 heap: heap.clone(),
                 repairs: util::repairs(c, 2)?,
@@ -506,17 +507,6 @@ fn set_bare(req: &mut Req) {
     }
 }
 
-/// What a `generate`-like request renders from.
-trait FromValue {
-    fn from_value(&mut self, v: &Value) -> Result<(), RenderError>;
-}
-
-impl FromValue for crate::prompt::render::Renderer<'_> {
-    fn from_value(&mut self, v: &Value) -> Result<(), RenderError> {
-        self.prompt(v)
-    }
-}
-
 /// A job over one request rendered from a prompt value (with the schema of `typed`'s type,
 /// when given).
 fn simple(
@@ -645,7 +635,7 @@ fn criteria_lines(p: &crate::prepare::Prepared, items: &[Value]) -> String {
         if !s.is_empty() {
             s.push('\n');
         }
-        s.push_str(&format!("- {name} (weight {w}): {desc}"));
+        let _ = write!(s, "- {name} (weight {w}): {desc}");
     }
     s
 }
@@ -721,6 +711,7 @@ impl Simple {
 }
 
 fn float(v: &Value, name: &str) -> Option<f64> {
+    #[allow(clippy::cast_precision_loss, reason = "a score")]
     v.field(name)
         .and_then(|x| x.as_float().or_else(|| x.as_int().map(|i| i as f64)))
 }
@@ -939,6 +930,10 @@ impl Job for Simple {
 }
 
 /// `rec` with field `name` replaced by `v` (the record's other fields kept).
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "callers build the value for it"
+)]
 pub(crate) fn replace(
     heap: &Heap,
     record: &Value,
@@ -953,7 +948,7 @@ pub(crate) fn replace(
         .names
         .iter()
         .zip(r.items.iter())
-        .map(|(n, x)| (&**n, if &**n == name { v.clone() } else { x.clone() }))
+        .map(|(n, x)| (&**n, if &**n == name { &v } else { x }.clone()))
         .collect();
     Ok(rec(heap, fields)?.with_labels(record.labels()))
 }
@@ -1124,9 +1119,10 @@ impl Job for Compare {
         };
         let labels = first.quick() | r.value.quick();
         let fault = |f| util::fault(c, f, labels);
-        let margin = (float(&first, "margin").unwrap_or(0.0)
-            + float(&r.value, "margin").unwrap_or(0.0))
-            / 2.0;
+        let margin = f64::midpoint(
+            float(&first, "margin").unwrap_or(0.0),
+            float(&r.value, "margin").unwrap_or(0.0),
+        );
         let mut v = replace(&self.heap, &first, "margin", Value::float(margin)).map_err(fault)?;
         if a != b {
             v = replace(
@@ -1196,7 +1192,7 @@ impl Job for GenerateN {
 #[derive(Debug)]
 struct Steps {
     req: Option<Req>,
-    steps: Vec<String>,
+    names: Vec<String>,
     answer: u32,
     heap: Heap,
     repairs: u32,
@@ -1216,8 +1212,8 @@ impl Job for Steps {
 
     fn decode(&self, cx: &mut Cx<'_>, _: &Ctx, j: &Value) -> Result<Value, Vec<String>> {
         let bad = |m: String| vec![m];
-        let mut trace = Vec::with_capacity(self.steps.len());
-        for (i, s) in self.steps.iter().enumerate() {
+        let mut trace = Vec::with_capacity(self.names.len());
+        for (i, s) in self.names.iter().enumerate() {
             let key = format!("step_{}", i + 1);
             let note = crate::json::get(j, &format!("/{key}"))
                 .ok()
@@ -1278,12 +1274,13 @@ struct Rank {
 }
 
 impl Rank {
-    fn new(c: &Ctx, items: Vec<Value>, method: &str, heap: Heap) -> Result<Rank, RtError> {
-        let mut method = method.to_owned();
-        if method == "listwise" && items.len() > 20 {
-            method = "pointwise".to_owned();
-        }
-        Ok(Rank {
+    fn new(c: &Ctx, items: Vec<Value>, method: &str, heap: Heap) -> Rank {
+        let method = if method == "listwise" && items.len() > 20 {
+            "pointwise".to_owned()
+        } else {
+            method.to_owned()
+        };
+        Rank {
             items,
             shown: Vec::new(),
             show: arg(c, "show").unwrap_or_default(),
@@ -1295,7 +1292,7 @@ impl Rank {
             inserting: 0,
             lo: 0,
             hi: 0,
-        })
+        }
     }
 
     fn crit_part(&self, c: &Ctx, pr: &mut Prompt<'_>) -> Result<(), RtError> {
@@ -1337,7 +1334,7 @@ impl Rank {
     }
 
     fn pair(&self, c: &Ctx) -> Result<Next, RtError> {
-        let mid = (self.lo + self.hi) / 2;
+        let mid = usize::midpoint(self.lo, self.hi);
         let other = self.sorted[mid];
         let schema = "{\"type\":\"object\",\"properties\":{\"winner\":{\"enum\":[\"a\",\"b\",\"tie\"]}},\"required\":[\"winner\"]}".to_owned();
         let mut pr = rerr(c, Prompt::new(&c.p, "model.compare"))?;
@@ -1451,7 +1448,7 @@ impl Job for Rank {
                     .ok()
                     .and_then(|w| json_str(&w))
                     .unwrap_or_default();
-                let mid = (self.lo + self.hi) / 2;
+                let mid = usize::midpoint(self.lo, self.hi);
                 // `a` is the item being inserted: better goes before.
                 if winner == "a" {
                     self.hi = mid;

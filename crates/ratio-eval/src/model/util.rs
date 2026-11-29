@@ -181,13 +181,12 @@ pub(crate) fn repairs(c: &Ctx, default: u32) -> Result<u32, RtError> {
 
 /// The text of a value (text as is, anything else as compact JSON).
 pub(crate) fn text_of(p: &Prepared, v: &Value) -> String {
-    match v.as_text() {
-        Some(t) => t.to_owned(),
-        None => {
-            let mut s = String::new();
-            crate::json::write(p, v, &mut s);
-            s
-        }
+    if let Some(t) = v.as_text() {
+        t.to_owned()
+    } else {
+        let mut s = String::new();
+        crate::json::write(p, v, &mut s);
+        s
     }
 }
 
@@ -294,7 +293,7 @@ pub(crate) fn repair(
 ///
 /// When it is labelled, or does not render.
 pub(crate) fn main_system(p: &Prepared, v: &Value) -> Result<Arc<str>, String> {
-    if !crate::sink::check(v).is_ok() {
+    if crate::sink::check(v).is_err() {
         return Err("a secret in the main conversation's system prompt".to_owned());
     }
     if let Some(t) = v.as_text() {

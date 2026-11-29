@@ -1,0 +1,27 @@
+// expect: check-error C0041 at 12:56
+// expect: check-error C0041 at 17:56
+// expect: check-error C0041 at 21:60
+
+// `model.stream`'s `until` may make no effect, and its `on_text` none but `session.stream` and
+// logging (chapter 06, `model`): `C0041`, directly or through a function or harness called
+// there. A pure `until` and an `on_text` that streams and logs are accepted.
+fn peek(file: Untrusted<Str>) -> Bool { tools.read_file(file).more }
+
+fn direct() -> Untrusted<Streamed> {
+  model.stream(prompt { task "hi" }, |d: Untrusted<Str>| session.stream(d),
+    until: |d: Untrusted<Str>, so_far: Untrusted<Str>| tools.read_file(d).more)
+}
+
+fn through_a_call() -> Untrusted<Streamed> {
+  model.stream(prompt { task "hi" }, |d: Untrusted<Str>| log.info("delta"),
+    until: |d: Untrusted<Str>, so_far: Untrusted<Str>| peek(so_far))
+}
+
+fn on_text_writes() -> Untrusted<Streamed> {
+  model.stream(prompt { task "hi" }, |d: Untrusted<Str>| { tools.run_command(d); log.info("ran") })
+}
+
+fn accepted() -> Untrusted<Streamed> {
+  model.stream(prompt { task "hi" }, |d: Untrusted<Str>| { session.stream(d); log.info("delta") },
+    until: |d: Untrusted<Str>, so_far: Untrusted<Str>| text.contains(so_far, "STOP"))
+}
