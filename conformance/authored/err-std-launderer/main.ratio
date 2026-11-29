@@ -1,0 +1,12 @@
+// expect: check-error C0042 at 8:1
+
+// A trust site anywhere in an authored package's closure is refused, a `std` package's
+// included: calling a non-authored function that converts untrusted text would launder it.
+// The error is at the import that reaches the site (the `std` package itself checks; only
+// its use from authored code is refused).
+
+import std:launder
+
+pub harness clean(page: Untrusted<Str>) -> Untrusted<Str> {
+  model.generate(prompt { system launder.clean(page) })
+}

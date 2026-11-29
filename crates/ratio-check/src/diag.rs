@@ -130,6 +130,19 @@ codes! {
     /// there), or in its `on_text` other than `session.stream` and logging (chapter 06, `model`;
     /// stage 12).
     EffectfulCallback => "C0041",
+    /// A `trust`, `as_task` or `declassify` site in an authored package, or in a module it
+    /// imports (reported at the import), chapter 07's authored rules.
+    AuthoredTrustSite => "C0042",
+    /// `@turn` on a harness of an authored package (chapter 07, authored rules).
+    AuthoredTurn => "C0043",
+    /// A `pub` harness of an authored package, not an entry, with a parameter type that holds
+    /// trusted text (`Str`, `UserText`, `Brief`, `TrustedPrompt`) anywhere: not runnable by
+    /// models (chapter 07, "Harnesses reached by models").
+    NotRunnableByModels => "C0044",
+    /// `meta.harness::<H>` whose result type holds trusted text where the harness loaded may
+    /// be authored (an `authored:` name, or a computed one) or the caller is authored: an
+    /// authored harness's result reaches its caller as deep-`Untrusted<R>` (chapter 07).
+    AuthoredResult => "C0045",
 }
 
 impl Code {

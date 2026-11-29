@@ -22,6 +22,7 @@
 //! a large stack with a depth bound. No input makes it panic.
 
 mod analysis;
+mod authored;
 mod body;
 mod builtins;
 mod call;
@@ -186,6 +187,7 @@ fn check_on(loaded: &Loaded, max_depth: usize, fuel: u64) -> Checked {
     checker.effects();
     checker.finish_tables();
     let results = checker.analyse();
+    checker.authored_rules(&results);
     checker.lint(&results);
     // A budget spent after the last report still refuses the package.
     if checker.types.fuel == 0

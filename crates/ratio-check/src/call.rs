@@ -1488,6 +1488,31 @@ impl Checker<'_> {
         }
         if traits.loads {
             let loaded = first_literal(args, &slots);
+            // An authored harness's result reaches every caller as deep-`Untrusted<R>`
+            // (chapter 07): where the load may be authored (an `authored:` name, a computed
+            // name) or the caller is authored (whatever it loads), `H`'s result must already
+            // be untrusted, so no route returns trusted text into or out of authored code.
+            let may_be_authored = self.is_authored(b.module)
+                || loaded
+                    .as_deref()
+                    .is_none_or(crate::authored::may_name_authored);
+            if may_be_authored
+                && let Some(&h) = targs.first()
+                && let Ty::Harness(_, ret) = self.types.get(h).clone()
+                && self.types.holds_trusted_text(ret)
+            {
+                let shown = self.types.display(ret);
+                self.report(
+                    origin,
+                    Code::AuthoredResult,
+                    span,
+                    format!(
+                        "`{name}` may load an authored harness here, whose result reaches the \
+                         caller untrusted: write the harness type's result as \
+                         `Untrusted<{shown}>`"
+                    ),
+                );
+            }
             self.records.loads.push((b.module, span, loaded));
             let not_harness = targs
                 .first()

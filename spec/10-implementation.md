@@ -601,6 +601,10 @@ the limits; `C0031`, `C0032` and `C0039` are warnings):
 | `C0039` | Warning: a condition derived from model or tool output is the only guard on an effect that writes, runs a command, delegates, reaches the network or runs a model-chosen tool (lint `model_guard`) |
 | `C0040` | `state.set`, `state.update` or `state.reset` inside a branch of `par`, `race`, `par_map`, `par_map_settled` or `par_fold`, or inside `par_fold`'s `step`, directly or through a function or harness called there |
 | `C0041` | An effect in `model.stream`'s `until` (directly, or through a function or harness called there), or in its `on_text` other than `session.stream` and logging; or a callback whose effects cannot be checked (neither a closure written in place nor a named function, or one that calls a function value) |
+| `C0042` | A `trust`, `as_task` or `declassify` site in an authored package, or in a module it imports (reported at the import that reaches it) |
+| `C0043` | `@turn` on a harness of an authored package |
+| `C0044` | A `pub` harness of an authored package that is not an entry, with a parameter type that holds trusted text (`Str`, `UserText`, `Brief`, `TrustedPrompt`, or a type whose contents cannot be seen) anywhere: not runnable by models |
+| `C0045` | `meta.harness::<H>` whose result type holds trusted text where the harness it loads may be authored (an `authored:` name, or a computed one) or the caller is an authored package |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,
