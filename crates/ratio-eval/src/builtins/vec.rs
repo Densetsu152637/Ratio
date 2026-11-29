@@ -51,14 +51,15 @@ fn floats(cx: &Cx<'_>, x: &Value) -> Result<Floats, RtError> {
     let charge = charged(cx, cost::SLOT.saturating_mul(l.len()))?;
     let mut v = Vec::with_capacity(usize::try_from(l.len()).unwrap_or(0));
     let mut bad = false;
-    let mut cur = l.cursor();
     let mut ticker = Ticker::default();
-    while let Some(e) = cur.next() {
-        match e.repr {
-            Repr::Float(f) => v.push(f),
-            _ => bad = true,
+    for leaf in l.leaves() {
+        for e in leaf {
+            match e.repr {
+                Repr::Float(f) => v.push(f),
+                _ => bad = true,
+            }
         }
-        ticker.tick(cx, 1)?;
+        ticker.tick(cx, leaf.len())?;
     }
     work::add(l.len());
     if bad {
@@ -240,20 +241,20 @@ pub(super) fn mean(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let mut acc = vec![0.0f64; usize::try_from(dims).unwrap_or(0)];
     let mut bad = None;
     let mut ticker = Ticker::default();
-    let mut cur = l.cursor();
-    while let Some(v) = cur.next() {
+    for v in l.iter() {
         match &v.repr {
             Repr::List(inner) if inner.len() == dims => {
                 let mut ok = true;
-                let mut inner_cur = inner.cursor();
                 let mut i = 0;
-                while let Some(e) = inner_cur.next() {
-                    match e.repr {
-                        Repr::Float(f) => acc[i] += f,
-                        _ => ok = false,
+                for leaf in inner.leaves() {
+                    for e in leaf {
+                        match e.repr {
+                            Repr::Float(f) => acc[i] += f,
+                            _ => ok = false,
+                        }
+                        i += 1;
                     }
-                    i += 1;
-                    ticker.tick(cx, 1)?;
+                    ticker.tick(cx, leaf.len())?;
                 }
                 poll(cx)?;
                 work::add(dims);
@@ -317,9 +318,8 @@ pub(super) fn top_k(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     // One (score, index) pair per vector.
     let _scores_charge = charged(cx, cost::SLOT.saturating_mul(l.len()))?;
     let mut scores: Vec<(f64, u32)> = Vec::with_capacity(usize::try_from(l.len()).unwrap_or(0));
-    let mut cur = l.cursor();
     let mut index = 0u32;
-    while let Some(v) = cur.next() {
+    for v in l.iter() {
         poll(cx)?;
         let Repr::List(inner) = &v.repr else {
             return Err(raise_invalid(cx, "expected a list of vectors", labels));
@@ -335,7 +335,7 @@ pub(super) fn top_k(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
                 labels,
             ));
         }
-        let x = floats(cx, &v)?;
+        let x = floats(cx, v)?;
         work::add(6 * x.v.len() as u64);
         scores.push((cosine_of(cx, &q.v, &x.v)?, index));
         index = index.saturating_add(1);
