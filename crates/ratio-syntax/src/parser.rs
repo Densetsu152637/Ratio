@@ -1886,7 +1886,8 @@ impl Parser {
             let at = self.holes.get(before).copied().unwrap_or(call.span);
             self.report(
                 Code::BarePlaceholder,
-                "a bare `_` argument in a method stage has no call to make a closure of (the                  stage's object is the piped value): write a closure (`|a| …`)",
+                "a bare `_` argument in a method stage has no call to make a closure of (the \
+                 stage's object is the piped value): write a closure (`|a| …`)",
                 at,
             );
             self.holes.truncate(before);
