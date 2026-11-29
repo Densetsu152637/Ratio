@@ -234,7 +234,12 @@ checker's **guarded-effect lint** (`C0039`) warns when a condition derived from 
 value (a model-derived scalar) is the only guard on an effect that writes, runs a command,
 delegates, reaches the network or runs a tool a model chose (`tools.call_tool`,
 `tools.dispatch`, `model.loop`), so a reviewer sees each such decision; the lint is silenced with
-`@allow(model_guard)` on the enclosing item (statements take no attributes, chapter 02).
+`@allow(model_guard)` on the enclosing item (statements take no attributes, chapter 02). By the
+same analysis, `C0053` warns when a trust site (`trust`, `as_task`, `declassify`) is guarded only
+by model-derived conditions, as in `if (c.confidence ?? 0.0) > 0.9 { trust(c.value, because:
+"confident") }`: the site is audited already, and the warning tells the reviewer that a model's
+own signal decided it. `@allow(model_guard)` silences it too. No built-in takes a confidence to
+widen anything.
 
 Rejected: dynamic taint tracking at run time only. It finds the mistake after a turn has spent
 tokens, and cannot be listed for review before a package is enabled. Rejected: no taint, framing

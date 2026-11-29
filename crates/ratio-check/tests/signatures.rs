@@ -13,11 +13,6 @@ use std::path::Path;
 /// The modules whose signatures later stages add, with the stage.
 const PENDING: &[(&str, &str)] = &[];
 
-/// Built-ins of an accepted design whose chapter 06 rows are a pending erratum (slice R,
-/// design MR-2 and MR-3); the spec change that adds them regenerates `conformance/builtins.txt`,
-/// and this list then goes.
-const SPEC_PENDING: &[&str] = &["model.generate_rated", "model.cascade"];
-
 /// A built-in's module: the part before the dot, or `control` for the unprefixed functions.
 fn module(name: &str) -> &str {
     name.split_once('.').map_or("control", |(m, _)| m)
@@ -80,7 +75,7 @@ fn every_owned_chapter_06_built_in_has_its_signature() {
             (f.next().unwrap(), f.next().expect("a signature column"))
         })
         .collect();
-    assert_eq!(spec.len(), 505, "chapter 06 lists 505 built-ins");
+    assert_eq!(spec.len(), 507, "chapter 06 lists 507 built-ins");
     let table: BTreeMap<String, Vec<(String, bool)>> = ratio_check::builtin_rules()
         .into_iter()
         .map(|b| (b.name, b.param_specs))
@@ -110,7 +105,7 @@ fn every_owned_chapter_06_built_in_has_its_signature() {
         }
     }
     for name in table.keys() {
-        if !spec.contains_key(name.as_str()) && !SPEC_PENDING.contains(&name.as_str()) {
+        if !spec.contains_key(name.as_str()) {
             problems.push(format!(
                 "{name}: in the checker's table but not in chapter 06"
             ));

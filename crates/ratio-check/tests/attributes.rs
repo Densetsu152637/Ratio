@@ -16,23 +16,6 @@ use std::path::Path;
 /// The modules whose table entries later stages complete (their Needs are all `pure`).
 const PENDING: &[&str] = &[];
 
-/// Built-ins of an accepted design whose chapter 06 rows are a pending erratum (slice R,
-/// design MR-2 and MR-3): `(name, signature, needs)` as the design writes them, checked as
-/// chapter 06's rows are. The spec change that adds the rows regenerates
-/// `conformance/builtins.txt`, and this list then goes.
-const SPEC_PENDING: &[(&str, &str, &str)] = &[
-    (
-        "model.generate_rated",
-        "<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T>",
-        "model ×1..1+repairs",
-    ),
-    (
-        "model.cascade",
-        "<T>(p: Prompt, tiers: [ModelRef], accept: fn(Rated<T>) -> Bool = none, min_confidence: Float? = none, carry: Bool = false, budget: Budget? = none, opts: GenOpts = {}) -> Cascaded<T>",
-        "model ×1..tiers × (1 + repairs)",
-    ),
-];
-
 /// Reviewed against `Traits::local`: nothing a program gives these reaches a model, the network,
 /// a command, another agent or persisted state. Most take no data at all (no argument, or only
 /// handles, numbers and enums); the rest take only trusted `Str` (which no generic value can
@@ -503,11 +486,6 @@ fn chapter() -> BTreeMap<String, (String, String)> {
             let f: Vec<&str> = l.split('\t').collect();
             (f[0].to_owned(), (f[1].to_owned(), f[2].to_owned()))
         })
-        .chain(
-            SPEC_PENDING
-                .iter()
-                .map(|(n, s, d)| ((*n).to_owned(), ((*s).to_owned(), (*d).to_owned()))),
-        )
         .collect()
 }
 

@@ -376,6 +376,7 @@ meta.ratio_version	() -> Str	pure	-
 meta.features	() -> [Str]	engine	-
 model.generate	(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 model.generate_as	<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T>	model ×1..1+repairs	-
+model.generate_rated	<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T>	model ×1..1+repairs	-
 model.generate_n	(p: Prompt, n: Int, opts: GenOpts = {}) -> [Untrusted<Str>]	model ×n	-
 model.complete	(text: Str, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 model.stream	(p: Prompt, on_text: fn(Untrusted<Str>) -> (), until: fn(Untrusted<Str>, Untrusted<Str>) -> Bool = none, opts: GenOpts = {}) -> Untrusted<Streamed>	model ×1	-
@@ -403,6 +404,7 @@ model.resolve	(m: ModelRef) -> ModelCard	engine	-
 model.list	(query: Str? = none, location: Location? = none, limit: Int = 20) -> [ModelCard]	tool:list_models	-
 model.current	() -> ModelCard	engine	-
 model.can_reason	(m: ModelRef? = none) -> Bool	engine	-
+model.cascade	<T>(p: Prompt, tiers: [ModelRef], accept: fn(Rated<T>) -> Bool = none, min_confidence: Float? = none, carry: Bool = false, budget: Budget? = none, opts: GenOpts = {}) -> Cascaded<T>	model ×1..tiers × (1 + repairs), plus accept's own	-
 session.ask	(questions: [Question]) -> [UserText]	user (recommendations when unattended)	-
 session.request_approval	(summary: Str, detail: Untrusted<Str>? = none) -> Bool	user	-
 session.notify	(text: Untrusted<Str>, level: NoticeLevel = info) -> ()	effect	-

@@ -1,12 +1,40 @@
 # The Ratio specification
 
-Version: draft 0.32 (2026-11-30). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.33 (2026-11-30). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.32.** Tests and scored suites (slice T; design `llm-control.md`, TS-1 to
+**Changes in draft 0.33.** Confidence, rated replies and cascades (slice R; design
+`llm-control.md`, MR-1 to MR-4 and MR-7). No grammar change; two built-ins, four shared types and
+one warning are added, and the tape format is version 4.
+
+- Chapter 06, `model`: `classify` and `choose` give a label confidence with
+  `opts.sampling.logprobs` (opt-in): `exp(Σ logprob)` over the tokens overlapping the label's raw
+  byte span, `none` for an escaped label and, with one warning per site, for missing or
+  inconsistent tokens; the tokens are charged `⌈t / 64⌉` steps. New `model.generate_rated`
+  (`Rated<T>`: `exp(mean logprob)` over the reply that validated, the resolved model, the usage of
+  every call) and `model.cascade` (tiers in order; `SchemaMismatch`, `ModelFailed` and the
+  attempt's own `Timeout` escalate, everything else propagates; the most recent candidate beats a
+  later failure; `budget` is a child ledger node enforced at admission, a call the frame would
+  refuse too being the frame's refusal; `carry`).
+- Chapter 06, shared types: `Rated`, `Cascaded`, `CascadeAttempt`, `CascadeStop`. Chapter 06,
+  `think`: `think.confidence`'s `logprob` is the arithmetic mean of token probabilities.
+- Chapter 03 and chapter 10: `C0053`, a warning for a trust site guarded only by model-derived
+  conditions; `C0012` also refuses a cascade with neither `accept` nor `min_confidence`.
+- Chapter 01 and chapter 10: the `cap` event, `"by":"cap"`, rated entries with their usage and
+  model, and their checks on load and in replay (`TAPE_VERSION` 4). Chapter 07: T8 and T13.
+- **Deviations from the design, accepted:** `accept` is asked only for a candidate past the
+  threshold; until the model card carries `logprobs` (slice D), a tier without log probabilities
+  is tried and its candidates fail the threshold; a label after leading prose and a code fence is
+  not found, since the reply parser's acceptance is unchanged (a fence after leading whitespace
+  is); `Usage.cached_tokens`, `reasoning_tokens` and `duration` are 0, `none` and 0 s.
+- **Compatibility.** `TAPE_VERSION` 4: a version 3 tape is refused by its version. No
+  `IR_VERSION` or `HOST_API_VERSION` change; package IR hashes do not change, but closure hashes
+  do (they cover the built-in tables and the prelude).
+
+**Changes in draft 0.32** (kept for reference). Tests and scored suites (slice T; design `llm-control.md`, TS-1 to
 TS-5). No grammar change; the `eval` built-ins gain run-time behaviour, and the script built-ins
 change class.
 

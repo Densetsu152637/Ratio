@@ -14,6 +14,7 @@ a hosted model without a configured price is refused under a cost cap.
 | --- | --- | --- | --- | --- |
 | `model.generate` | `(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str>` | Renders `p` (chapter 05) into a request of its own, without touching any conversation, and returns the reply text | `ModelFailed`, `Timeout`, `Invalid` (empty prompt) | `model ×1` |
 | `model.generate_as` | `<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T>` | Structured generation against `T`'s schema, using the strongest mechanism the backend has, then validation; repairs up to `opts.repairs` (default 2) | `SchemaMismatch`, `ModelFailed` | `model ×1..1+repairs` |
+| `model.generate_rated` | `<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T>` | `model.generate_as::<T>` with log probabilities asked: `{ value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int }`. `confidence` is the length-normalised probability `exp(mean logprob)` over the tokens of the reply that validated (repairs' tokens excluded); for a unit-only enum `T` it is the label confidence of `model.classify` (below); `none` when the reply has no usable tokens. `model` is the resolved model (from the user's model table, trusted); `usage` sums every call, repairs included (`cached_tokens` 0, `reasoning_tokens` none and `duration` 0 s, which the host does not report); `attempts` counts the calls | `SchemaMismatch`, `ModelFailed` | `model ×1..1+repairs` |
 | `model.generate_n` | `(p: Prompt, n: Int, opts: GenOpts = {}) -> [Untrusted<Str>]` | `n` independent samples (the backend's `n` when it supports it, else `n` calls run in parallel within the frame's width); results in sample order. Temperature defaults to 0.8 when the frame sets none | `ModelFailed` (any sample), `Invalid` (`n` < 1 or > 64) | `model ×n` |
 | `model.complete` | `(text: Str, opts: GenOpts = {}) -> Untrusted<Str>` | Raw text completion without a chat template, for endpoints with a completions route (local llama.cpp, vLLM). A raw completion has no channel separation, so its text is an instruction position: trusted text only | `Unsupported`, `ModelFailed` | `model ×1` |
 | `model.stream` | `(p: Prompt, on_text: fn(Untrusted<Str>) -> (), until: fn(Untrusted<Str>, Untrusted<Str>) -> Bool = none, opts: GenOpts = {}) -> Untrusted<Streamed>` | As `generate`, calling `on_text` with each text delta as it arrives (in order, on the frame's task). After each delta it calls `until` (when given) with the delta and the text so far; when `until` returns `true`, the request is cancelled (as an `abort`, chapter 03) and the call returns the text so far with `stopped: until`. Returns `{ text, stopped: done \| until \| max_tokens }` (below). `on_text` may not make effects other than `session.stream` and logging; `until` may make none, and both must be a closure written in place or a named function, so the checker can see their effects (`C0041` refuses an effectful callback and one whose effects cannot be checked: a parameter, a `let`-bound closure, or a call of a function value inside it) | `ModelFailed`, `Invalid` (effectful callback) | `model ×1` |
@@ -52,12 +53,28 @@ Each of these uses a built-in prompt (replaceable with `instructions:`) and a fi
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
-| `model.classify` | `<E>(input: Untrusted<Str>, opts: GenOpts = {}) -> Classified<Untrusted<E>>` | Constrains the reply to one variant of the unit-only enum `E` (`model.classify::<Kind>(x)`); returns `{ label: E, confidence? }`, where confidence is the label's probability when the backend gives logprobs. The label is a trusted scalar (`Untrusted<E>` is `E` for a unit-only enum; at any other type the checker keeps it untrusted, so `classify::<Str>` launders nothing) | `SchemaMismatch`, `ModelFailed`, `Invalid` (`E` not a unit-only enum) | `model ×1` |
-| `model.choose` | `(input: Untrusted<Str>, options: [Str], opts: GenOpts = {}) -> Chosen` | Constrains the reply to one of the strings; returns `{ index: Int, label: Untrusted<Str>, confidence? }`. The label is the model's output and stays untrusted; use `options[c.index]` for the trusted string | `SchemaMismatch`, `ModelFailed`, `Invalid` (empty or duplicate options) | `model ×1` |
+| `model.classify` | `<E>(input: Untrusted<Str>, opts: GenOpts = {}) -> Classified<Untrusted<E>>` | Constrains the reply to one variant of the unit-only enum `E` (`model.classify::<Kind>(x)`); returns `{ label: E, confidence? }`; with `opts.sampling.logprobs` (any value from 1) the confidence is the label's probability (below), else `none`. The label is a trusted scalar (`Untrusted<E>` is `E` for a unit-only enum; at any other type the checker keeps it untrusted, so `classify::<Str>` launders nothing) | `SchemaMismatch`, `ModelFailed`, `Invalid` (`E` not a unit-only enum) | `model ×1` |
+| `model.choose` | `(input: Untrusted<Str>, options: [Str], opts: GenOpts = {}) -> Chosen` | Constrains the reply to one of the strings; returns `{ index: Int, label: Untrusted<Str>, confidence? }`, the confidence as `classify`'s. The label is the model's output and stays untrusted; use `options[c.index]` for the trusted string | `SchemaMismatch`, `ModelFailed`, `Invalid` (empty or duplicate options) | `model ×1` |
 | `model.extract` | `<T>(input: Untrusted<Str>, what: Str? = none, opts: GenOpts = {}) -> Untrusted<T>` | Extracts a `T` from the input; `what` describes what to look for. Fields the input does not support must be absent (optional) rather than invented; the prompt says so | `SchemaMismatch`, `ModelFailed` | `model ×1..3` |
 | `model.summarize` | `(input: Untrusted<Str>, max_words: Int = 150, focus: Str? = none, opts: GenOpts = {}) -> Untrusted<Str>` | A summary within `max_words` (checked; one retry if over by more than 20 %); `focus` says what to keep | `ModelFailed` | `model ×1..2` |
 | `model.rewrite` | `(input: Untrusted<Str>, instruction: Str, opts: GenOpts = {}) -> Untrusted<Str>` | Rewrites the input as instructed (tone, length, format) | `ModelFailed` | `model ×1` |
 | `model.translate` | `(input: Untrusted<Str>, to: Str, opts: GenOpts = {}) -> Untrusted<Str>` | Translates into the language named by `to` (a name or BCP 47 tag) | `ModelFailed` | `model ×1` |
+
+**Label confidence** (`classify`, `choose`; opt-in, so a request without
+`opts.sampling.logprobs`, its digest and its tape are unchanged). The request asks for log
+probabilities and the reply keeps its tokens. The **label span** is a byte range of the raw reply
+text: the contents of the top-level JSON string between its quotes (code fences and leading text
+counting in the offsets), or the bare word for a string schema. The label's tokens are those whose
+byte range, the cumulative byte lengths of the reply's tokens, overlaps the span; the confidence
+is `exp(Σ logprob)` over them, summed in index order with plain binary64 additions and the
+deterministic `exp` of `math.exp`. It is `none` when the raw text of the span is not exactly the
+label (an escape: the reply `"b\u0075g"` decodes to `bug`, but its tokens are not the label's),
+and `none` with one `ratio_log` warning per call site in an evaluation when the tokens are
+missing, more than 65,536, have a log probability that is not finite or is above 0, or do not
+concatenate to the reply. The tokens are charged `⌈t / 64⌉` steps for `t` tokens, before the span
+is computed, on top of the parse. The confidence carries the reply's labels; it is a trusted
+`Float` but model-derived for `C0039` and `C0053`. Under constrained decoding the probabilities are
+the backend's, uncalibrated, and comparable only within one backend.
 
 ## Judging, comparing, ranking
 
@@ -87,3 +104,40 @@ Each of these uses a built-in prompt (replaceable with `instructions:`) and a fi
 | `model.list` | `(query: Str? = none, location: Location? = none, limit: Int = 20) -> [ModelCard]` | The models this frame may use, best match to `query` first, as `list_models` returns them (`docs/04-models-and-routing.md#model-awareness-and-model-cards-implemented`); card texts are untrusted | `Denied` | `tool:list_models` |
 | `model.current` | `() -> ModelCard` | The frame's model, resolved | — | `engine` |
 | `model.can_reason` | `(m: ModelRef? = none) -> Bool` | Whether effort is sent to this model (Imperium's four-step rule) | `NotFound` | `engine` |
+| `model.cascade` | `<T>(p: Prompt, tiers: [ModelRef], accept: fn(Rated<T>) -> Bool = none, min_confidence: Float? = none, carry: Bool = false, budget: Budget? = none, opts: GenOpts = {}) -> Cascaded<T>` | For each tier in order, one attempt: `model.generate_rated::<T>(p, opts` with `model` set to the tier`)`. A candidate (an attempt that produced a validated value) is **accepted** when its confidence is at least `min_confidence` (a candidate without one fails it) and `accept`, when given, returns `true`; `accept` is called only for a candidate that passed the threshold. Stops at the first accepted candidate. Outcomes, escalation and `budget` below | errors of `accept`; the last tier's error when no tier produced a candidate; `Budget` (below); `Invalid` (no tiers, more than 8, `min_confidence` outside 0..1, neither `accept` nor `min_confidence`, a `budget` cap other than `tokens`, `cost`, `model_calls`) | `model ×1..tiers × (1 + repairs)`, plus `accept`'s own |
+
+**Cascades.** `Cascaded<T>`, `CascadeAttempt` and `CascadeStop` are among the shared types
+(README). A call that leaves out both `accept` and `min_confidence` would accept its first tier
+always: it is refused by the checker (`C0012`) and, through a function value, when it runs
+(`Invalid`).
+
+- **Outcomes.** The first accepted candidate is returned (`accepted: true`, `stopped: accepted`).
+  Once every tier was tried, the most recent candidate is returned (`accepted: false`,
+  `stopped: exhausted`, its `tier` saying which), also when later tiers failed. With no
+  candidate at all, the last tier's error is raised, with the labels of everything examined.
+- **Escalation.** `SchemaMismatch` after the attempt's repairs, `ModelFailed`, and a `Timeout` of
+  the attempt's own call are recorded in `attempts[].error` and the cascade moves to the next
+  tier. Everything else propagates: `Timeout` of an enclosing scope, `Budget` of the frame or an
+  ancestor, `Cancelled`, `Replay`, `Denied` and `Unsupported`. A tier the data may not reach
+  (`Denied { by: secrecy }`, `Denied { by: attenuation }`) fails the call; it is never skipped.
+- **`budget`** is a child ledger node under the frame's, with the caps it gives, and every
+  generation of the cascade is admitted against that node and its ancestors by reservation, so
+  the cap is enforced by admission. A call that the frame or an ancestor would refuse as well is
+  the frame's refusal and propagates as its `Budget`. When the node alone refuses, the cascade
+  returns the most recent candidate with `stopped: budget`, or, with none, raises
+  `Budget { which }` for the node's cap, which the cascade's caller may catch. Model calls inside
+  `accept` are charged to the frame, at their own sites. The node's opening is the tape's `cap`
+  event (chapter 01).
+- **Missing confidence.** Under `min_confidence` a reply without a confidence fails the threshold
+  and escalates. (Once the model card says which backends give log probabilities, a tier that
+  gives none raises `Unsupported` before its call; until then it is tried.)
+- **`carry`.** With `carry: true`, a rejected candidate's reply is added to the next tier's prompt
+  as a `data` section labelled "an earlier attempt (rejected)". Off by default.
+- **Labels and taint.** The result carries the labels of the prompt, every reply examined and
+  every `accept` result; the value keeps its own. The value is `Untrusted<T>` at every confidence;
+  `accept`'s parameter, `accepted`, `confidence` and `tier` are model-derived for `C0039`.
+- **Charging and replay.** Every attempt is charged as `model.generate_rated` (rendering,
+  admission, parse), rejected ones in full, and appears in `attempts[].usage`. Every generation
+  is an effect at the cascade's site numbered by occurrence, with its attempt number continuing
+  across tiers; each decision follows from taped replies, callback results and recorded
+  admissions, so replay recomputes it.

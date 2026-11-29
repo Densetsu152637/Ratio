@@ -188,7 +188,10 @@ number from a single turn-global sequence, in the order the events happen:
 
 - **ledger events** (chapter 04): each budget admission with its reservation and the inputs of
   its arithmetic, each refusal, each completion with its actual charge, each `budget_left()` or
-  `spent()` reading, and each branch's step total when the branch ends or is cancelled;
+  `spent()` reading, each branch's step total when the branch ends or is cancelled, and the
+  opening of each `model.cascade` `budget` node (a `cap` event: its name, the frame it is under
+  and its caps; the cascade's admissions name the node, and a refusal the node itself gave says
+  so, all checked against the rebuilt ledgers);
 - **cancellation events** (chapter 03): each cancelled branch's cancellation point, each
   `aborted`, `abandoned`, `drained` and `withdrawn` call, and each re-parenting of an outstanding
   drain;
