@@ -21,5 +21,8 @@ critic = "<qualified harness name>"     # for example "user:consul.critic"
   - is refused by the trust rules.
 
   It never runs without a review.
+- **Read-only.** A configured critic runs in plan mode (`with { permissions: { mode: plan } }`), as the inline critic does. It reads untrusted work, so it gets no authority to act on it.
+- **Failure when called.** If the configured critic loads but then fails while reviewing (`Denied`, `ModelFailed`, `Budget`, or a refusal under the authored tiers), the error propagates and fails that task or turn. That is fail-closed: no result passes unreviewed.
 - **After a takeover**, the separate frontier critic reviews the results, whatever this setting says.
-- **Labels.** Every review records which critic ran: `inline`, `inline-fallback`, or the configured name.
+- **Labels.** Every review records which critic ran: `inline`, `inline-fallback`, the configured name, or `frontier` for the review after a takeover.
+- **The inline critic** is `pub harness consul`, as in spec example 7, so other packages can call it directly. It takes trusted `goals`, so models cannot run it through `run_harness`.
