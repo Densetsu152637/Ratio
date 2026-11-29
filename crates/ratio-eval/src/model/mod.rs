@@ -14,6 +14,7 @@
 //! with function values the interpreter makes itself ([`native`]).
 
 mod ask;
+mod cascade;
 mod jobs;
 mod native;
 mod spec;
@@ -25,7 +26,8 @@ use std::sync::Arc;
 
 use ratio_ir::Loc;
 
-pub(crate) use ask::Ctx;
+pub(crate) use ask::{Ctx, MAX_TOKENS};
+pub(crate) use cascade::CapNode;
 pub(crate) use native::{NativeKind, native_task};
 pub use spec::{CallKind, ModelSpec};
 pub(crate) use think::{
@@ -98,6 +100,9 @@ pub(crate) fn effect_task(
     };
     if &**builtin == "model.stream" {
         return stream::start(c, heap).map(Some);
+    }
+    if &**builtin == "model.cascade" {
+        return cascade::start(c, heap).map(Some);
     }
     match jobs::job_for(&c, heap)? {
         Some(job) => Ok(Some(Box::new(ask::ModelTask::new(c, job)))),

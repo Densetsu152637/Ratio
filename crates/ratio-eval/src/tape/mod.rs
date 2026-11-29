@@ -10,18 +10,20 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 3). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 4). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
 //!
 //! ```text
-//! {"tape":3,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
+//! {"tape":4,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
 //! {"blob":"<blake3 hex>","data":"<the encoded value>"}            a body above 1 KiB, once
 //! {"blob":"r:<redaction digest>","redacted":true}                  a labelled body, headless
 //! {"e":"<key>","q":"<request digest>","v":<value>}                 an entry (or "x": error,
 //!                                                                  or "b": blob name, "l": labels)
 //! {"seq":1,"ev":"admit","key":"…","frame":"turn","held":{…},"max":…,"model":{…}}
+//! {"seq":2,"ev":"cap","node":"<key>","frame":"turn","caps":{…}}   a cascade's budget node
+//! {"seq":3,"ev":"refuse","key":"…","frame":"<key>","which":"tokens","by":"cap"}
 //! {"out":"<key>","d":"<digest>"}                                   full mode: an output effect
 //! {"end":"<reply digest>"}
 //! ```
@@ -65,7 +67,18 @@ use crate::value::Value;
 /// Version 3 (stage 12) adds the `frame` event's `system` field (an entry's main-conversation
 /// system prompt: whether it replaces the host's or is appended to it, and its digest) and the entries of streamed model calls (`{ deltas, finish,
 /// usage }`, every delta with its boundaries, under the stream's key).
-pub const TAPE_VERSION: u32 = 3;
+///
+/// Version 4 (slice R, MR-3) adds the `cap` event, a cascade's `budget` node: its name (the key
+/// of the cascade's first model call), the frame it is opened under and its caps (`tokens`,
+/// `cost` and `model_calls` only). The cascade's admissions and refusals name the node as their
+/// `frame`; a refusal the node itself gave says `"by":"cap"`. On load the node is rebuilt under
+/// its frame's like a frame's node, every admission naming it is checked against it and its
+/// ancestors, `"by":"cap"` against which node refused, and a node named twice, below an
+/// unknown frame, or with another cap is refused. A rated model call's entry (a cascade's
+/// attempt, `model.generate_rated`) is `{ text, tokens?, usage: { input, output, cost },
+/// model }`; on load, a token list of more than 65,536 entries, or a log probability that is not
+/// finite or is above 0, is refused.
+pub const TAPE_VERSION: u32 = 4;
 
 /// The most a tape may hold (chapter 07: 64 MiB per turn by default); recording stops beyond.
 pub const MAX_TAPE_BYTES: usize = 64 * 1024 * 1024;
@@ -130,6 +143,7 @@ fn bounded(what: &str, s: &str) -> Result<(), String> {
 fn event_fields(ev: &Event) -> Vec<&str> {
     match ev {
         Event::Frame { path, parent, .. } => vec![path, parent],
+        Event::Cap { node, frame, .. } => vec![node, frame],
         Event::Admit { key, frame, .. } | Event::Refuse { key, frame, .. } => vec![key, frame],
         Event::Wait { key } | Event::Complete { key, .. } => vec![key],
         Event::Steps { branch, .. }
@@ -374,6 +388,13 @@ pub enum Event {
         max: Option<u64>,
         model: Option<ModelCall>,
     },
+    /// A cascade's `budget` node opened under `frame`'s, named `node` (the key of the
+    /// cascade's first call), with its caps (`tokens`, `cost`, `model_calls`).
+    Cap {
+        node: String,
+        frame: String,
+        caps: Caps,
+    },
     /// An admission that waited for the reply floor.
     Wait {
         key: String,
@@ -384,6 +405,8 @@ pub enum Event {
         frame: String,
         which: String,
         model: Option<ModelCall>,
+        /// The cascade node `frame` names refused it itself (not an ancestor).
+        by_cap: bool,
     },
     Complete {
         key: String,
@@ -505,20 +528,6 @@ pub enum Event {
 }
 
 impl Event {
-    pub(crate) fn admit(
-        key: &EffectKey,
-        r: &crate::frame::Reservation,
-        model: Option<ModelCall>,
-    ) -> Event {
-        Event::Admit {
-            key: key.to_string(),
-            frame: key.frame.to_string(),
-            held: r.held.into(),
-            max: r.max_tokens,
-            model,
-        }
-    }
-
     /// An admission recorded under `key` (an effect's key, or `key~i` for the `i`th tool
     /// call one effect makes) in the frame at `frame`.
     pub(crate) fn admit_named(
@@ -547,15 +556,7 @@ impl Event {
             frame: frame.to_owned(),
             which: which.name().to_owned(),
             model,
-        }
-    }
-
-    pub(crate) fn refuse(key: &EffectKey, which: BudgetKind, model: Option<ModelCall>) -> Event {
-        Event::Refuse {
-            key: key.to_string(),
-            frame: key.frame.to_string(),
-            which: which.name().to_owned(),
-            model,
+            by_cap: false,
         }
     }
 
@@ -563,6 +564,7 @@ impl Event {
         match self {
             Event::Frame { .. } => "frame",
             Event::Admit { .. } => "admit",
+            Event::Cap { .. } => "cap",
             Event::Wait { .. } => "wait",
             Event::Refuse { .. } => "refuse",
             Event::Complete { .. } => "complete",
@@ -627,18 +629,27 @@ impl Event {
                     put("model", model_j(c));
                 }
             }
+            Event::Cap { node, frame, caps } => {
+                put("node", s(node));
+                put("frame", s(frame));
+                put("caps", caps_j(caps));
+            }
             Event::Wait { key } => put("key", s(key)),
             Event::Refuse {
                 key,
                 frame,
                 which,
                 model,
+                by_cap,
             } => {
                 put("key", s(key));
                 put("frame", s(frame));
                 put("which", s(which));
                 if let Some(c) = model {
                     put("model", model_j(c));
+                }
+                if *by_cap {
+                    put("by", s("cap"));
                 }
             }
             Event::Complete { key, actual } => {
@@ -798,12 +809,29 @@ impl Event {
                 },
                 model: j.get("model").map(model_from).transpose()?,
             },
+            "cap" => {
+                let caps = j.get("caps").map(caps_from).ok_or_else(bad)??;
+                // A cascade's node caps `tokens`, `cost` and `model_calls` only.
+                if caps.steps.is_some() || caps.wall.is_some() || caps.tool_calls.is_some() {
+                    return Err(bad());
+                }
+                Event::Cap {
+                    node: s("node")?,
+                    frame: s("frame")?,
+                    caps,
+                }
+            }
             "wait" => Event::Wait { key: s("key")? },
             "refuse" => Event::Refuse {
                 key: s("key")?,
                 frame: s("frame")?,
                 which: s("which")?,
                 model: j.get("model").map(model_from).transpose()?,
+                by_cap: match j.get("by") {
+                    None => false,
+                    Some(J::Str(b)) if b == "cap" => true,
+                    Some(_) => return Err(bad()),
+                },
             },
             "complete" => Event::Complete {
                 key: s("key")?,
@@ -1110,6 +1138,14 @@ pub trait Tape: Send + Sync {
     fn reading(&self, key: &str) -> Option<Caps>;
     /// The recorded digest of a package's stored state at the start of the turn (replay).
     fn state_read(&self, package: &str) -> Option<String>;
+    /// A cascade node's recorded opening (replay): its frame and caps.
+    fn cap(&self, _node: &str) -> Option<(String, Caps)> {
+        None
+    }
+    /// Whether the recorded refusal of `key` was its cascade node's own (replay).
+    fn cap_refused(&self, _key: &str) -> bool {
+        false
+    }
 }
 
 /// A cache lookup's recorded decision.
@@ -1264,6 +1300,10 @@ struct Loaded {
     clocks: HashMap<String, (i64, i32)>,
     readings: HashMap<String, Caps>,
     states: HashMap<String, String>,
+    /// Cascade nodes by name: their frame and caps.
+    caps: HashMap<String, (String, Caps)>,
+    /// Refusals a cascade node gave itself, by key.
+    cap_refusals: HashSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -1653,6 +1693,26 @@ impl<T: Unpin> Future for Delayed<T> {
     }
 }
 
+/// A taped model answer as the reply it was, with a rated call's usage
+/// (`{ …, usage: { input, output, cost } }`; slice R).
+fn rated_response(v: &Value) -> ModelResponse {
+    let mut r = crate::host::bridge::value_response(v);
+    if let Some(u) = v.field("usage").filter(|u| !u.is_none()) {
+        let n = |k: &str| {
+            u.field(k)
+                .and_then(|x| x.as_int())
+                .and_then(|x| u64::try_from(x).ok())
+                .unwrap_or(0)
+        };
+        r.usage = crate::host::Usage {
+            input_tokens: n("input"),
+            output_tokens: n("output"),
+            cost: n("cost"),
+        };
+    }
+    r
+}
+
 fn not_recorded<T: Send + 'static>(what: &str) -> HostFuture<Result<T, HostError>> {
     let e = HostError::Invalid {
         message: format!("replay diverged: no entry for {what}"),
@@ -1670,7 +1730,7 @@ impl Host for TapeHost {
         if self.replaying() {
             let args = crate::host::bridge::model_digest_args(&req);
             return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
-                Some(r) => self.replayed(r.map(|v| crate::host::bridge::value_response(&v))),
+                Some(r) => self.replayed(r.map(|v| rated_response(&v))),
                 None if self.lenient() => Arc::clone(&self.inner).generate(frame, cx, req),
                 None => not_recorded(&req.builtin),
             };
@@ -2380,6 +2440,14 @@ impl Tape for TapeHost {
         self.loaded()?.readings.get(key).copied()
     }
 
+    fn cap(&self, node: &str) -> Option<(String, Caps)> {
+        self.loaded()?.caps.get(node).cloned()
+    }
+
+    fn cap_refused(&self, key: &str) -> bool {
+        self.loaded().is_some_and(|l| l.cap_refusals.contains(key))
+    }
+
     fn state_read(&self, package: &str) -> Option<String> {
         self.loaded()?.states.get(package).cloned()
     }
@@ -2581,6 +2649,19 @@ fn load(text: &str) -> Result<Loaded, String> {
             return Err(format!("the blob `{name}` is missing"));
         }
     }
+    for (key, e) in &l.entries {
+        let body = match &e.res {
+            Res::Value(j) => Some(j.clone()),
+            Res::Blob { name, .. } => match l.blobs.get(name) {
+                Some(Some(data)) => Some(json::parse(data)?),
+                _ => None,
+            },
+            Res::Error(_) | Res::ErrorBlob { .. } => None,
+        };
+        if let Some(j) = body {
+            check_tokens(&j).map_err(|m| format!("the entry `{key}`: {m}"))?;
+        }
+    }
     index(&mut l);
     if l.steps.len() > MAX_TURN_BRANCHES {
         return Err(format!(
@@ -2600,6 +2681,89 @@ fn load(text: &str) -> Result<Loaded, String> {
     Ok(l)
 }
 
+/// A tape value without its label wrapper (`["L", bits, inner]`).
+fn unlabelled(j: &J) -> &J {
+    match j {
+        J::Arr(v) if v.len() == 3 && matches!(&v[0], J::Str(t) if t == "L") => &v[2],
+        _ => j,
+    }
+}
+
+/// A tape value's record fields (`["r", {…}]`).
+fn record_j(j: &J) -> Option<&[(String, J)]> {
+    match unlabelled(j) {
+        J::Arr(v) if v.len() == 2 && matches!(&v[0], J::Str(t) if t == "r") => match &v[1] {
+            J::Obj(m) => Some(m),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A tape value's list items (`["l", […]]`).
+fn list_j(j: &J) -> Option<&[J]> {
+    match unlabelled(j) {
+        J::Arr(v) if v.len() == 2 && matches!(&v[0], J::Str(t) if t == "l") => match &v[1] {
+            J::Arr(xs) => Some(xs),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The bounds on a model reply's tokens (MR-1): at most [`crate::model::MAX_TOKENS`], and
+/// every log probability (the token's and its alternatives') finite and at most 0. Only an
+/// entry shaped as a model reply (a record with `text` and `tokens`) is checked.
+fn check_tokens(j: &J) -> Result<(), String> {
+    let Some(fields) = record_j(j) else {
+        return Ok(());
+    };
+    let get = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+    let (Some(_), Some(tokens)) = (get("text"), get("tokens")) else {
+        return Ok(());
+    };
+    let items = list_j(tokens).ok_or("a reply's tokens are not a list")?;
+    if items.len() > crate::model::MAX_TOKENS {
+        return Err(format!(
+            "{} tokens, more than {}",
+            items.len(),
+            crate::model::MAX_TOKENS
+        ));
+    }
+    let logprob = |t: &J| -> Result<(), String> {
+        let lp = record_j(t)
+            .and_then(|f| f.iter().find(|(n, _)| n == "logprob"))
+            .map(|(_, v)| unlabelled(v));
+        let bits = match lp {
+            Some(J::Arr(v)) if v.len() == 2 && matches!(&v[0], J::Str(t) if t == "f") => {
+                match &v[1] {
+                    J::Str(h) => u64::from_str_radix(h, 16).ok(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let x = bits
+            .map(f64::from_bits)
+            .ok_or("a token without a log probability")?;
+        if !x.is_finite() || x > 0.0 {
+            return Err(format!("a log probability of {x}, not finite or above 0"));
+        }
+        Ok(())
+    };
+    for t in items {
+        logprob(t)?;
+        let top = record_j(t)
+            .and_then(|f| f.iter().find(|(n, _)| n == "top"))
+            .and_then(|(_, v)| list_j(v))
+            .unwrap_or_default();
+        for x in top {
+            logprob(x)?;
+        }
+    }
+    Ok(())
+}
+
 /// Builds the lookup tables replay asks.
 fn index(l: &mut Loaded) {
     for ev in &l.events {
@@ -2617,10 +2781,18 @@ fn index(l: &mut Loaded) {
             Event::Admit { key, max, .. } => {
                 l.admissions.insert(key.clone(), Decision::Admit(*max));
             }
-            Event::Refuse { key, which, .. } => {
+            Event::Refuse {
+                key, which, by_cap, ..
+            } => {
                 if let Some(k) = BudgetKind::ALL.into_iter().find(|k| k.name() == which) {
                     l.admissions.insert(key.clone(), Decision::Refuse(k));
                 }
+                if *by_cap {
+                    l.cap_refusals.insert(key.clone());
+                }
+            }
+            Event::Cap { node, frame, caps } => {
+                l.caps.insert(node.clone(), (frame.clone(), *caps));
             }
             Event::Steps { branch, steps } => {
                 l.steps.insert(branch.clone(), *steps);
@@ -2746,6 +2918,9 @@ fn verify(l: &Loaded) -> Result<(), String> {
     let (ledgers, root) = Ledgers::new(l.root_caps, l.root_width.max(1));
     let mut nodes: HashMap<&str, NodeId> = HashMap::new();
     nodes.insert(&l.root, root);
+    // Cascade nodes (`cap` events), apart from frames: no frame opens below one, and only
+    // model admissions name one.
+    let mut cap_nodes: HashMap<&str, NodeId> = HashMap::new();
     let mut held: HashMap<&str, crate::frame::Reservation> = HashMap::new();
     let limit = l.root_caps.steps;
     let mut caches = crate::control::graph::Verifier::default();
@@ -2845,6 +3020,21 @@ fn verify(l: &Loaded) -> Result<(), String> {
                     .ok_or_else(|| format!("{}: a frame below a closed frame", at()))?;
                 nodes.insert(path, n);
             }
+            Event::Cap { node, frame, caps } => {
+                let p = *nodes
+                    .get(frame.as_str())
+                    .ok_or_else(|| format!("{}: a cascade node below an unknown frame", at()))?;
+                if nodes.contains_key(node.as_str()) || cap_nodes.contains_key(node.as_str()) {
+                    return Err(format!(
+                        "{}: the cascade node `{node}` is named twice",
+                        at()
+                    ));
+                }
+                let n = ledgers
+                    .open(p, *caps, 1)
+                    .ok_or_else(|| format!("{}: a cascade node below a closed frame", at()))?;
+                cap_nodes.insert(node, n);
+            }
             Event::Admit {
                 key,
                 frame,
@@ -2854,6 +3044,7 @@ fn verify(l: &Loaded) -> Result<(), String> {
             } => {
                 let n = *nodes
                     .get(frame.as_str())
+                    .or_else(|| model.and(cap_nodes.get(frame.as_str())))
                     .ok_or_else(|| format!("{}: an admission in an unknown frame", at()))?;
                 let r = match model {
                     None => ledgers
@@ -2879,11 +3070,15 @@ fn verify(l: &Loaded) -> Result<(), String> {
                 frame,
                 which,
                 model,
+                by_cap,
             } => {
                 // A refusal must have been one: the same admission is refused now, by the
-                // same budget.
-                let n = *nodes
+                // same budget, and (a cascade's) by the node the tape says.
+                let cap = model.and(cap_nodes.get(frame.as_str()).copied());
+                let n = nodes
                     .get(frame.as_str())
+                    .copied()
+                    .or(cap)
                     .ok_or_else(|| format!("{}: a refusal in an unknown frame", at()))?;
                 let refused = match model {
                     None => match ledgers.admit_tool(n) {
@@ -2891,21 +3086,30 @@ fn verify(l: &Loaded) -> Result<(), String> {
                             let _ = ledgers.cancel(&r);
                             None
                         }
-                        Err(r) => Some(r.which),
+                        Err(r) => Some(r),
                     },
                     Some(call) => match ledgers.admit_model(n, call) {
                         crate::frame::Admission::Admitted(r) => {
                             let _ = ledgers.cancel(&r);
                             None
                         }
-                        crate::frame::Admission::Refused(r) => Some(r.which),
+                        crate::frame::Admission::Refused(r) => Some(r),
                         crate::frame::Admission::Wait { .. } => None,
                     },
                 };
-                if refused.map(BudgetKind::name) != Some(which.as_str()) {
+                if refused.map(|r| r.which.name()) != Some(which.as_str()) {
                     return Err(format!(
                         "{}: `{key}` is recorded refused by `{which}`, which its inputs do not give",
                         at()
+                    ));
+                }
+                let by_node = cap.is_some() && refused.map(|r| r.node) == cap;
+                if *by_cap != by_node {
+                    return Err(format!(
+                        "{}: `{key}`'s refusal is recorded as {}its cascade node's own, which its \
+                         inputs do not give",
+                        at(),
+                        if *by_cap { "" } else { "not " }
                     ));
                 }
             }

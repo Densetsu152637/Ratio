@@ -425,7 +425,7 @@ pub(crate) fn output_size(v: &Value) -> u64 {
 mod codec;
 mod data3;
 mod diff;
-mod fmath;
+pub(crate) mod fmath;
 mod hash;
 mod math;
 mod path;

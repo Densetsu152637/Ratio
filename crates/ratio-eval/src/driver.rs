@@ -14,7 +14,10 @@
 //! - **Admission.** Every tool and model call is admitted by reservation on its frame's
 //!   ledgers before it starts (chapter 04); a model admission below the reply floor waits on
 //!   the ledger's release waker (never blocking the thread), and a refusal raises
-//!   `Budget { which }` in the branch.
+//!   `Budget { which }` in the branch. A cascade's attempt (slice R, MR-3) is admitted against
+//!   its `budget` node, a child of the frame's opened at its first call (the tape's `cap`
+//!   event); a refusal by that node itself is catchable by the cascade, and marked on the
+//!   node, while one by the frame or an ancestor stays the frame's `Budget`.
 //! - **Cancellation** reaches a branch at its next effect boundary or checkpoint. An `abort`
 //!   call in flight is stopped, and the branch waits for the host's acknowledgement; a `drain`
 //!   call is left running as an **outstanding drain**, re-parented to the nearest enclosing
@@ -29,7 +32,7 @@
 //!   turn sequence; in replay mode every decision (admissions, refusals, cancellation points,
 //!   race winners, failing branches, timeouts) is taken from the tape instead of from timing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
@@ -51,6 +54,7 @@ use crate::host::{
     HostFuture, MAX_DRAIN, ToolClass,
 };
 use crate::machine::{CancelToken, EffectRequest, Machine, Outcome, Suspend};
+use crate::model::CapNode;
 use crate::tape::{Decision, Event, Tape};
 use crate::value::Value;
 
@@ -257,6 +261,8 @@ struct Scheduler {
     /// Whether the stored package states the turn starts from have been recorded (or, in
     /// replay, checked).
     states_checked: bool,
+    /// The sites a once-per-site warning was made at (MR-1).
+    warned: HashSet<([u8; 32], u32)>,
 }
 
 /// An evaluation, as a future.
@@ -320,6 +326,7 @@ impl Evaluation {
                 store: None,
                 seed,
                 states_checked: false,
+                warned: HashSet::new(),
             },
         }
     }
@@ -410,6 +417,30 @@ impl Future for Evaluation {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Finished> {
         self.s.poll(cx)
     }
+}
+
+/// A rated call's answer (MR-2): the reply's text (and tokens), with its usage
+/// (`{ input, output, cost }`) and the model that answered.
+fn rated_value(v: Value, r: &crate::host::ModelResponse, model: &str) -> Value {
+    let int = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
+    let Ok(usage) = Value::record(vec![
+        ("cost", int(r.usage.cost)),
+        ("input", int(r.usage.input_tokens)),
+        ("output", int(r.usage.output_tokens)),
+    ]) else {
+        return v;
+    };
+    let text = if v.as_text().is_some() {
+        v.clone()
+    } else {
+        v.field("text").unwrap_or_default()
+    };
+    let mut fields = vec![("model", Value::text(model)), ("text", text)];
+    if let Some(t) = v.field("tokens") {
+        fields.push(("tokens", t));
+    }
+    fields.push(("usage", usage));
+    Value::record(fields).unwrap_or(v)
 }
 
 /// The model a model call names.
@@ -1040,6 +1071,11 @@ impl Scheduler {
             self.deliver_replay(id);
             return;
         }
+        // A once-per-site warning is made once per evaluation; a repeat answers `()`.
+        if req.model.as_ref().is_some_and(|m| m.once) && !self.warned.insert(req.site) {
+            self.resume(id, Ok(Value::unit()));
+            return;
+        }
         if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
@@ -1215,7 +1251,15 @@ impl Scheduler {
             }
             (_, input) => input,
         };
-        let reservations = match self.admission(id, &key, &frame, &mut call, input.unwrap_or(0)) {
+        let cap = req.model.as_ref().and_then(|m| m.cap.clone());
+        let reservations = match self.admission(
+            id,
+            &key,
+            &frame,
+            &mut call,
+            input.unwrap_or(0),
+            cap.as_deref(),
+        ) {
             Ok(r) => r,
             Err(Wait(epoch)) => {
                 self.record(Event::Wait {
@@ -1258,16 +1302,28 @@ impl Scheduler {
                     },
                 )
             }),
-            Call::Model(m) => answer(host.generate(frame, ecx, m), |r| {
-                let v = bridge::response_value(&r);
-                let actual = Amounts {
-                    tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
-                    cost: r.usage.cost,
-                    model_calls: 1,
-                    ..Amounts::default()
-                };
-                (v, actual)
-            }),
+            Call::Model(m) => {
+                // A rated call's answer carries its usage and resolved model (MR-2).
+                let rated = req.model.as_ref().is_some_and(|s| s.rated).then(|| {
+                    match self.host.resolve_model(&frame, &m.model) {
+                        Ok(card) => card.name,
+                        Err(_) => Arc::clone(&m.model.0),
+                    }
+                });
+                answer(host.generate(frame, ecx, m), move |r| {
+                    let mut v = bridge::response_value(&r);
+                    if let Some(model) = &rated {
+                        v = rated_value(v, &r, model);
+                    }
+                    let actual = Amounts {
+                        tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
+                        cost: r.usage.cost,
+                        model_calls: 1,
+                        ..Amounts::default()
+                    };
+                    (v, actual)
+                })
+            }
             Call::Stream(m) => {
                 self.start_stream(id, req, m, reservations, ecx, input.unwrap_or(0));
                 return;
@@ -1339,9 +1395,34 @@ impl Scheduler {
         frame: &FrameCtx,
         call: &mut Call,
         input: u64,
+        cap: Option<&CapNode>,
     ) -> Result<Vec<Reservation>, Blocked> {
         let loc = Loc::default();
+        // Only a model call (`generate`) is a cascade's attempt.
+        let cap = cap.filter(|_| matches!(call, Call::Model(_)));
         if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
+            // A cascade's node is opened by its first call: its recorded opening must be the
+            // one this program asks for.
+            if let Some(cap) = cap
+                && cap.name().is_none()
+            {
+                let name = key.to_string();
+                match t.cap(&name) {
+                    Some((f, caps)) if *f == *key.frame && caps == cap.caps() => {
+                        cap.opened(Arc::from(name), None);
+                    }
+                    _ => {
+                        return Err(Refusal(self.diverged(
+                            id,
+                            &format!(
+                                "the tape's `cap` event for `{name}` is missing or differs from \
+                                 the cascade's `budget`"
+                            ),
+                            loc,
+                        )));
+                    }
+                }
+            }
             let n = match call {
                 Call::Tool(_, n) => *n,
                 Call::Model(_) | Call::Stream(_) | Call::Chat(..) => 1,
@@ -1357,7 +1438,14 @@ impl Scheduler {
                         }
                     }
                     Some(Decision::Refuse(which)) => {
-                        return Err(Refusal(self.budget(id, which, frame.node, loc)));
+                        let mut e = self.budget(id, which, frame.node, loc);
+                        if let Some(cap) = cap
+                            && t.cap_refused(&k)
+                        {
+                            cap.set_refused();
+                            e.class = ErrClass::Catchable;
+                        }
+                        return Err(Refusal(e));
                     }
                     None => {
                         return Err(Refusal(self.diverged(
@@ -1457,18 +1545,38 @@ impl Scheduler {
                     card,
                     min_reply: MIN_REPLY_TOKENS,
                 };
-                match frame.ledgers.admit_model(frame.node, &mc) {
+                // A cascade's attempt is admitted against its node, named on the tape.
+                let (node, named) = match cap {
+                    Some(cap) => {
+                        let (n, name) = self.open_cap(id, key, frame, cap).map_err(Refusal)?;
+                        (n, Some(name))
+                    }
+                    None => (frame.node, None),
+                };
+                let k = key.to_string();
+                let at = named.as_deref().unwrap_or(&key.frame);
+                match frame.ledgers.admit_model(node, &mc) {
                     Admission::Admitted(r) => {
                         if let Some(slot) = model_max_tokens(call) {
                             *slot = r.max_tokens;
                         }
-                        self.record(Event::admit(key, &r, Some(mc)));
+                        self.record(Event::admit_named(&k, at, &r, Some(mc)));
                         Ok(vec![r])
                     }
                     Admission::Wait { epoch, .. } => Err(Wait(epoch)),
                     Admission::Refused(r) => {
-                        self.record(Event::refuse(key, r.which, Some(mc)));
-                        Err(Refusal(self.budget(id, r.which, r.node, loc)))
+                        let by_cap = named.is_some() && r.node == node;
+                        let mut ev = Event::refuse_named(&k, at, r.which, Some(mc));
+                        if let Event::Refuse { by_cap: b, .. } = &mut ev {
+                            *b = by_cap;
+                        }
+                        self.record(ev);
+                        let mut e = self.budget(id, r.which, r.node, loc);
+                        if let Some(cap) = cap.filter(|_| by_cap) {
+                            cap.set_refused();
+                            e.class = ErrClass::Catchable;
+                        }
+                        Err(Refusal(e))
                     }
                 }
             }
@@ -1479,6 +1587,31 @@ impl Scheduler {
             | Call::StreamNext
             | Call::StreamCancel => Ok(Vec::new()),
         }
+    }
+
+    /// A cascade's `budget` node (live): opened under the frame's at its first call, named by
+    /// that call's key, and recorded as the tape's `cap` event.
+    fn open_cap(
+        &self,
+        id: TaskId,
+        key: &EffectKey,
+        frame: &FrameCtx,
+        cap: &CapNode,
+    ) -> Result<(NodeId, Arc<str>), RtError> {
+        if let (Some(name), Some(node)) = (cap.name(), cap.node()) {
+            return Ok((node, name));
+        }
+        let Some(node) = frame.ledgers.open(frame.node, cap.caps(), 1) else {
+            return Err(self.budget(id, BudgetKind::ModelCalls, frame.node, Loc::default()));
+        };
+        let name: Arc<str> = Arc::from(key.to_string());
+        self.record(Event::Cap {
+            node: name.to_string(),
+            frame: key.frame.to_string(),
+            caps: cap.caps(),
+        });
+        cap.opened(Arc::clone(&name), Some((frame.ledgers.clone(), node)));
+        Ok((node, name))
     }
 
     fn guard(&self, frame: &FrameCtx, call: Call) -> Result<Call, HostError> {
