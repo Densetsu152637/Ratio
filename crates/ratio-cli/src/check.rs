@@ -278,7 +278,7 @@ fn register(
                 findings.push(std_finding(
                     t.given.clone(),
                     "std-layout",
-                    "a built-in package is a folder named for the package, with its entry in                      `main.ratio`"
+                    "a built-in package is a folder named for the package, with its entry in `main.ratio`"
                         .to_owned(),
                 ));
             }

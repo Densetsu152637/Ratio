@@ -171,6 +171,13 @@ fn the_generator_refuses_a_bad_name_a_missing_entry_and_names_files_by_path() {
     let err = embed::scan(&dir).unwrap_err();
     assert!(err.contains("not a package name"), "{err}");
     fs::remove_dir_all(dir.join("no-entry")).unwrap();
+    // A keyword and a device name are refused as `PackageName::parse` refuses them.
+    for bad in ["fn", "con"] {
+        fs::create_dir_all(dir.join(bad)).unwrap();
+        let err = embed::scan(&dir).unwrap_err();
+        assert!(err.contains("not a package name"), "{bad}: {err}");
+        fs::remove_dir_all(dir.join(bad)).unwrap();
+    }
     fs::create_dir_all(dir.join("lonely")).unwrap();
     let err = embed::scan(&dir).unwrap_err();
     assert!(err.contains("no main.ratio"), "{err}");

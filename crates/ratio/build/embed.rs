@@ -8,6 +8,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ratio_names::PackageName;
+
 /// The entry file every package has.
 pub const ENTRY: &str = "main.ratio";
 
@@ -52,11 +54,8 @@ pub fn scan(root: &Path) -> Result<Vec<Package>, String> {
     folders.sort();
     let mut packages = Vec::new();
     for (name, path) in folders {
-        if !is_package_name(&name) {
-            return Err(format!(
-                "{}: `{name}` is not a package name (ASCII identifiers joined by `.`)",
-                path.display()
-            ));
+        if let Err(why) = PackageName::parse(&name) {
+            return Err(format!("{}: not a package name: {why}", path.display()));
         }
         let mut files = Vec::new();
         collect(&path, "", &mut files)?;
@@ -94,18 +93,6 @@ fn collect(dir: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> Resu
         }
     }
     Ok(())
-}
-
-/// ASCII identifiers (letters, digits, `_`, not starting with a digit) joined by `.`.
-fn is_package_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split('.').all(|word| {
-            let mut bytes = word.bytes();
-            bytes
-                .next()
-                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-                && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
 }
 
 /// The Rust source of the table: `pub static <name>: &[StdPackage] = &[...]`, each file's text

@@ -251,8 +251,7 @@ PC-4 and PC-9 in 11b).
   TAPE and IR versions unchanged (3, 3, 2).
 - 23 (built-in packages): depends on 12 and 21. `std/` sources embedded by the facade; examples as
   conformance programs. Imperium's parity suite is theirs.
-  Status: Ratio part in review (branch `feat/wt-s23-std`, stacked on stage 21 until it merged as
-  c22d327). The user's scope: Ratio provides the embedding, the registry and the checks; the five
+  Status: Ratio part done (PR #25; draft 0.26; branched on stage 21's head, merged with c22d327). The user's scope: Ratio provides the embedding, the registry and the checks; the five
   package bodies are written by the Imperium Harnesses session. `build.rs` embeds `std/<name>/*.ratio`
   (`ratio::std_packages`, `ratio::StdRegistry`); `ratio check --std std/<name>` and
   `scripts/check-rust.sh` check every package as `std:<name>`; the examples of chapters 08 and 09
