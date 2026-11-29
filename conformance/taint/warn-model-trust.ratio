@@ -1,0 +1,61 @@
+// expect: check-warning C0053 at 19:12
+// expect: check-warning C0053 at 27:5
+// expect: check-warning C0053 at 29:5
+// expect: check-warning C0039 at 36:13
+
+// Design MR-4: a trust site (`trust`, `as_task`, `declassify`) guarded only by conditions
+// derived from model output warns `C0053`, by the analysis of `C0039`: a model's own signal
+// (its confidence, its cascade's `accepted`) decided the conversion. A trusted conjunct, or
+// `@allow(model_guard)` on the item, keeps it quiet; both arms of a model-derived `if` are
+// decided by it. A cascade's `accepted` guarding an effect warns `C0039` as any model-derived
+// guard does.
+
+type Patch = { file: Str, diff: Str }
+
+fn confident(p: Prompt) -> Patch? {
+  let c = model.cascade::<Patch>(p, tiers: ["local:small", "local:large"], min_confidence: 0.6)
+  if (c.confidence ?? 0.0) > 0.9 {
+    // The cascade's own confidence is the only guard: `C0053`.
+    return trust(c.value, because: "confident")
+  }
+  none
+}
+
+fn accepted_brief(p: Prompt) -> Brief {
+  let c = model.cascade::<Str>(p, tiers: ["local:small"], min_confidence: 0.5)
+  if c.accepted {
+    as_task(c.value, because: "the cascade accepted it")
+  } else {
+    as_task(text.quote("nothing"), because: "a fixed brief")
+  }
+}
+
+fn write_if_accepted(p: Prompt, file: Str) -> () {
+  let c = model.cascade::<Patch>(p, tiers: ["local:small"], accept: |r| text.len(r.value.diff) > 0)
+  if c.accepted {
+    let _ = tools.write_file(file, "patched")
+  }
+}
+
+fn reviewed(p: Prompt, approved: Bool) -> Patch? {
+  let c = model.cascade::<Patch>(p, tiers: ["local:small"], min_confidence: 0.6)
+  // A trusted conjunct: no warning.
+  if approved and c.accepted {
+    return trust(c.value, because: "approved")
+  }
+  none
+}
+
+@allow(model_guard)
+fn allowed(p: Prompt) -> Patch? {
+  let c = model.cascade::<Patch>(p, tiers: ["local:small"], min_confidence: 0.6)
+  if (c.confidence ?? 0.0) > 0.9 {
+    return trust(c.value, because: "reviewed by hand")
+  }
+  none
+}
+
+fn unguarded(p: Prompt) -> Patch {
+  // No guard at all: the site is audited, and no warning.
+  trust(model.cascade::<Patch>(p, tiers: ["local:small"], min_confidence: 0.6).value, because: "audited")
+}

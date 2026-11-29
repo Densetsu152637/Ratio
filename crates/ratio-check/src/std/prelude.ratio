@@ -192,6 +192,16 @@ enum RankMethod { pointwise, listwise, pairwise }
 type Vector = [Float]
 enum CountMethod { exact, calibrated, estimated }
 type TokenCount = { tokens: Int, method: CountMethod }
+// Slice R (MR-2, MR-3): a structured reply with its confidence, and a cascade's outcome.
+type Rated<T> = { value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int }
+type Cascaded<T> = {
+  value: Untrusted<T>, accepted: Bool, tier: Int, confidence?: Float,
+  attempts: [CascadeAttempt], stopped: CascadeStop,
+}
+type CascadeAttempt = {
+  tier: Int, model: Str, confidence?: Float, accepted: Bool, error?: ErrorKind, usage: Usage,
+}
+enum CascadeStop { accepted, exhausted, budget }
 
 // think
 type StepNote = { step: Str, note: Str }

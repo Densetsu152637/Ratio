@@ -169,6 +169,10 @@ codes! {
     /// An internal built-in named in source: `list.comprehend` (what comprehensions lower to),
     /// or `maybe.unwrap_or` other than called (it is `x ?? d`; design FS-1, R-2).
     InternalBuiltin => "C0052",
+    /// A warning: a trust site (`trust`, `as_task`, `declassify`) whose only guards are
+    /// conditions derived from model or tool output, such as a model's confidence (lint
+    /// `model_guard`, design MR-4).
+    ModelTrust => "C0053",
 }
 
 impl Code {
@@ -177,7 +181,11 @@ impl Code {
     pub const fn is_warning(self) -> bool {
         matches!(
             self,
-            Code::ShadowedBinding | Code::ShadowsModule | Code::ModelGuard | Code::BindNotAtTop
+            Code::ShadowedBinding
+                | Code::ShadowsModule
+                | Code::ModelGuard
+                | Code::BindNotAtTop
+                | Code::ModelTrust
         )
     }
 

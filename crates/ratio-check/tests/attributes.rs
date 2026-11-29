@@ -16,6 +16,12 @@ use std::path::Path;
 /// The modules whose table entries later stages complete (their Needs are all `pure`).
 const PENDING: &[&str] = &[];
 
+/// Built-ins of an accepted design whose chapter 06 rows are a pending erratum (slice R:
+/// `model.generate_rated` and `model.cascade`, design MR-2 and MR-3). They are checked against
+/// the reviewed lists here; the spec change that adds their rows regenerates
+/// `conformance/builtins.txt`, and this list then goes.
+const SPEC_PENDING: &[&str] = &["model.generate_rated", "model.cascade"];
+
 /// Reviewed against `Traits::local`: nothing a program gives these reaches a model, the network,
 /// a command, another agent or persisted state. Most take no data at all (no argument, or only
 /// handles, numbers and enums); the rest take only trusted `Str` (which no generic value can
@@ -233,6 +239,8 @@ const EFFECTS: &[(&str, &str)] = &[
     ("model.chat_as", "model secrecy_sink"),
     ("model.loop", "any_tool model secrecy_sink"),
     ("model.choose", "model secrecy_sink"),
+    ("model.generate_rated", "model secrecy_sink"),
+    ("model.cascade", "model secrecy_sink"),
     ("model.extract", "model secrecy_sink"),
     ("model.summarize", "model secrecy_sink"),
     ("model.rewrite", "model secrecy_sink"),
@@ -562,7 +570,9 @@ fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
             sinks.insert(b.name.as_str());
         }
         let Some((signature, needs)) = spec.get(&b.name) else {
-            problems.push(format!("{}: not in chapter 06", b.name));
+            if !SPEC_PENDING.contains(&b.name.as_str()) {
+                problems.push(format!("{}: not in chapter 06", b.name));
+            }
             continue;
         };
         let excepted = STORES.iter().chain(SCHEDULER).any(|n| *n == b.name);
