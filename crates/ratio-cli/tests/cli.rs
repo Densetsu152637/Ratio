@@ -112,7 +112,7 @@ fn version_and_help_describe_the_tool() {
     );
     let o = ratio(&["help"]);
     assert_eq!(o.status.code(), Some(0));
-    assert!(stdout(&o).contains("ratio check [--json] <path>..."));
+    assert!(stdout(&o).contains("ratio check [--json] [--std] <path>..."));
     assert!(stdout(&o).contains("ratio lint"));
     let o = ratio(&["help", "check"]);
     assert_eq!(o.status.code(), Some(0));
@@ -649,4 +649,65 @@ fn an_argument_that_is_not_utf8_is_a_usage_error() {
         assert!(stderr(&o).contains("not valid UTF-8"), "{}", stderr(&o));
         assert!(!hostile(&stderr(&o)), "{:?}", stderr(&o));
     }
+}
+
+/// Writes `<dir>/<name>/main.ratio` with `text`; returns the folder.
+fn std_folder(dir: &Path, name: &str, text: &str) -> String {
+    let folder = dir.join(name);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("main.ratio"), text).unwrap();
+    folder.to_string_lossy().into_owned()
+}
+
+const STD_ALPHA: &str = "meta { name: \"std:alpha\", version: \"1.0.0\", description: \"d\" }\n\
+                         pub fn one() -> Int { 1 }\n";
+
+#[test]
+fn std_checks_folders_as_built_in_packages_that_import_each_other() {
+    let dir = scratch("std-ok");
+    let alpha = std_folder(&dir, "alpha", STD_ALPHA);
+    let beta = std_folder(
+        &dir,
+        "beta",
+        "meta { name: \"std:beta\", version: \"0.1.0\", description: \"d\" }\n\
+         import std:alpha\npub fn two() -> Int { alpha.one() + alpha.one() }\n",
+    );
+    let o = ratio(&["check", "--std", &alpha, &beta]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    assert!(
+        stderr(&o).contains("2 packages: 0 errors"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
+fn std_refuses_a_wrong_manifest_a_user_import_and_a_file() {
+    let dir = scratch("std-bad");
+    let wrong = std_folder(
+        &dir,
+        "wrong",
+        "meta { name: \"std:other\", description: \"d\" }\n",
+    );
+    let o = ratio(&["check", "--std", "--json", &wrong]);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    let found = diags(&o);
+    assert_eq!(found.len(), 2, "{}", stdout(&o));
+    assert!(found.iter().all(|d| d.code == "std-manifest"), "{found:?}");
+    let user = std_folder(
+        &dir,
+        "imports",
+        "meta { name: \"std:imports\", version: \"1.0.0\", description: \"d\" }\n\
+         import user:thing\n",
+    );
+    let o = ratio(&["check", "--std", "--json", &user]);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    assert!(
+        diags(&o).iter().any(|d| d.code.starts_with('N')),
+        "{}",
+        stdout(&o)
+    );
+    let file = dir.join("alpha").join("main.ratio");
+    let o = ratio(&["check", "--std", "--json", &file.to_string_lossy()]);
+    assert_eq!(o.status.code(), Some(2), "{}", stdout(&o));
 }

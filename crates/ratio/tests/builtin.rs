@@ -24,9 +24,9 @@ fn repo() -> PathBuf {
 /// (errors only: a warning is the package author's to weigh).
 fn problems(registry: StdRegistry, name: &str) -> Vec<String> {
     let host = MemoryRegistry::new();
-    let loader = Loader::new(&host, &registry);
+    let packages = Loader::new(&host, &registry);
     let qualified = QualifiedName::parse(&format!("std:{name}")).expect("a std name");
-    let loaded = loader.load(&qualified);
+    let loaded = packages.load(&qualified);
     let mut found: Vec<String> = Vec::new();
     for module in &loaded.modules {
         for d in &module.syntax {
@@ -144,12 +144,12 @@ fn an_empty_table_works() {
     let dir = scratch("empty");
     fs::write(dir.join("README.md"), "not a package").unwrap();
     let none = embed::scan(&dir).unwrap();
-    assert!(none.is_empty());
+    assert_eq!(none.len(), 0);
     assert_eq!(
         embed::render("T", &none),
         "pub static T: &[StdPackage] = &[\n];\n"
     );
-    assert!(embed::scan(&dir.join("absent")).unwrap().is_empty());
+    assert_eq!(embed::scan(&dir.join("absent")).unwrap().len(), 0);
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -180,7 +180,10 @@ fn the_generator_refuses_a_bad_name_a_missing_entry_and_names_files_by_path() {
 #[test]
 fn the_manifest_rules_name_what_is_wrong() {
     let good = "meta { name: \"std:x\", version: \"1.0.0\", description: \"d\" }\n";
-    assert!(ratio::std_manifest_problems("x", good).is_empty());
+    assert_eq!(
+        ratio::std_manifest_problems("x", good),
+        Vec::<String>::new()
+    );
     let found = ratio::std_manifest_problems("y", good);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("std:y"), "{found:?}");
