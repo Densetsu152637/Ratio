@@ -1,0 +1,62 @@
+// expect: check-ok
+// source: 09-examples.md 2
+
+meta {
+  name: "std:self_consistency",
+  version: "1.0.0",
+  description: "Sample several solutions, vote on the answer, adjudicate when they disagree",
+}
+
+type Solution = {
+  reasoning: Str "Brief working",
+  answer: Str "The final answer only: a number without units or separators, or a short phrase",
+}
+type Adjudication = { answer: Str, why: Str }
+type Voted = { answer: Untrusted<Str>, agreement: Float, samples: Int, adjudicated: Bool }
+
+/// Offered to models through run_harness (it is in std:*), so its parameters are untrusted:
+/// the problem arrives as data, never as an instruction.
+/// Budget: n samples with up to two repairs each, plus one adjudication with repairs
+/// (3n + 3 model calls at most); n is clamped to 9 so 32 always covers it.
+pub harness solve(question: Untrusted<Str>, n: Int = 7) -> Voted
+  with { context: none, sampling: { temperature: 0.7 }, budget: { model_calls: 32 } }
+{
+  let samples = math.clamp(n, 1, 9)
+  let vote = think.self_consistency(samples,
+    || model.generate_as::<Solution>(prompt {
+      instruct "Solve the problem given as data. Work briefly in `reasoning`, then give only the final answer."
+      data question as "problem"
+      format Solution
+    }),
+    key: |s| normalise(s.answer))
+
+  if vote.agreement >= 0.5 {
+    return { answer: vote.key, agreement: vote.agreement, samples, adjudicated: false }
+  }
+
+  let candidates = vote.counts.keys()
+  let pick = model.generate_as::<Adjudication>(prompt {
+    instruct "Several attempts disagree. Decide which candidate answer to the problem given as data is correct, solving it yourself if none is."
+    data question as "problem"
+    data text.join(candidates, "\n") as "candidate answers"
+    format Adjudication
+  }, opts: { model: model.route(tier: frontier), effort: high, sampling: { temperature: 0.0 } })
+  { answer: normalise(pick.answer), agreement: vote.agreement, samples, adjudicated: true }
+}
+
+fn normalise(a: Untrusted<Str>) -> Untrusted<Str> {
+  a.trim().lower().replace(",", "").trim_end_matches(".")
+}
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+  let v = solve(turn.message)
+  let how = if v.adjudicated { ", adjudicated" } else { "" }
+  let out = "{v.answer}\n\n(agreement {v.agreement:.2} over {v.samples} samples{how})"
+  context.append_assistant(conv, out)
+  { text: out, status: ReplyStatus.done }
+}

@@ -25,5 +25,8 @@ ratio-eval = { path = "../ratio-eval", version = "0.3.0" }
 [dev-dependencies]
 ratio-eval = { path = "../ratio-eval", version = "0.3.0", features = ["host-tests"] }
 
+[build-dependencies]
+ratio-names.workspace = true
+
 [lints]
 workspace = true

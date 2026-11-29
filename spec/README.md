@@ -1,12 +1,26 @@
 # The Ratio specification
 
-Version: draft 0.25 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.26 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.25.** Errata from stage 21 (authored and offered harnesses, Ratio's
+**Changes in draft 0.26.** Errata from stage 23 (built-in packages, Ratio's part). No grammar
+change.
+
+- A built-in package is a folder `std/<name>/` with its entry `main.ratio`; its `meta.name` is
+  `std:<name>` and it has a `meta.version` (`MAJOR.MINOR.PATCH`) and a `meta.description`
+  (chapter 10, "Crates"; `std/README.md`).
+- The `examples` conformance category has one folder per example with its entry `main.ratio`; a
+  header `// source: <chapter> <block>` names the specification block the program equals, and the
+  corpus and chapters 08 and 09 are checked against each other (chapter 10, "The conformance
+  suite").
+- Chapter 09's examples are confirmed mechanically by the checker; the embedded `std/` is no
+  longer "to arrive" (chapters 09 and 10).
+- `ratio::STAGE` is 23.
+
+**Changes in draft 0.25** (kept for reference). Errata from stage 21 (authored and offered harnesses, Ratio's
 part) and its reviews. No grammar change.
 
 - Names a package's author chose are `Untrusted<Str>` for every source (an authored package's
