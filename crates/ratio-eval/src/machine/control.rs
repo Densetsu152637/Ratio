@@ -274,7 +274,7 @@ impl Machine {
         let p: &Prepared = &arc;
         let arg = |i: usize| args.get(i).cloned().flatten();
         let seed = self.shared.seed;
-        let invalid = |m: &str, l: Labels| raise(&p, Kind::Invalid, m, l, loc);
+        let invalid = |m: &str, l: Labels| raise(p, Kind::Invalid, m, l, loc);
         Ok(match which {
             Internal::RandInt => {
                 let (lo, hi) = (arg(0).unwrap_or_default(), arg(1).unwrap_or_default());
@@ -342,7 +342,7 @@ impl Machine {
                 let _slots = self
                     .heap
                     .alloc(n.saturating_mul(crate::heap::cost::SLOT))
-                    .map_err(|_| fault(&p, Fault::Heap, labels, loc))?;
+                    .map_err(|_| fault(p, Fault::Heap, labels, loc))?;
                 let mut items: Vec<Value> = Vec::with_capacity(usize::try_from(n).unwrap_or(0));
                 l.for_each(&mut |x| items.push(x.clone()));
                 // A partial Fisher–Yates shuffle: the first `k` places.
@@ -355,7 +355,7 @@ impl Machine {
                 }
                 items.truncate(k);
                 let list =
-                    List::from_vec(&self.heap, items).map_err(|f| fault(&p, f, labels, loc))?;
+                    List::from_vec(&self.heap, items).map_err(|f| fault(p, f, labels, loc))?;
                 Value::new_list(list).with_labels(labels)
             }
             Internal::RandUuid => {
@@ -1270,6 +1270,7 @@ impl Machine {
             crate::frame::stack::FOLD,
         ));
         m.ctl.clear();
+        m.credit.reset();
         Some(m)
     }
 
@@ -1303,6 +1304,7 @@ impl Machine {
         let p: &Prepared = &arc;
         self.outcome = None;
         self.ctl.clear();
+        self.credit.reset();
         self.ctl.push(K::BranchRoot);
         // Conversations made in one call of `step` are its own, not the next call's.
         self.convs.clear();

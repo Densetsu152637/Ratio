@@ -185,16 +185,16 @@ fn main() {
     case(&p, runs, "filter_loop", un, std::slice::from_ref(&xs));
     let m_n = 20_000u64;
     case(&p, runs, "build", m_n, &[Value::int(20_000)]);
-    let (m, _, _) = once(&p, "build", &[Value::int(20_000)]);
-    case(&p, runs, "for_map", m_n, std::slice::from_ref(&m));
-    case(&p, runs, "fold_keys", m_n, std::slice::from_ref(&m));
+    let (built, _, _) = once(&p, "build", &[Value::int(20_000)]);
+    case(&p, runs, "for_map", m_n, std::slice::from_ref(&built));
+    case(&p, runs, "fold_keys", m_n, std::slice::from_ref(&built));
     let f_n = 100_000;
-    let (a, b) = (floats(f_n), floats(f_n));
+    let (left, right) = (floats(f_n), floats(f_n));
     let uf = 100_000u64;
-    case(&p, runs, "loop_dot", uf, &[a.clone(), b.clone()]);
-    case(&p, runs, "loop_float_sum", uf, std::slice::from_ref(&a));
-    case(&p, runs, "sum_floats", uf, std::slice::from_ref(&a));
-    case(&p, runs, "dot", uf, &[a.clone(), b]);
-    case(&p, runs, "mean", uf, std::slice::from_ref(&a));
-    case(&p, runs, "loop_mean", uf, &[a]);
+    case(&p, runs, "loop_dot", uf, &[left.clone(), right.clone()]);
+    case(&p, runs, "loop_float_sum", uf, std::slice::from_ref(&left));
+    case(&p, runs, "sum_floats", uf, std::slice::from_ref(&left));
+    case(&p, runs, "dot", uf, &[left.clone(), right]);
+    case(&p, runs, "mean", uf, std::slice::from_ref(&left));
+    case(&p, runs, "loop_mean", uf, &[left]);
 }

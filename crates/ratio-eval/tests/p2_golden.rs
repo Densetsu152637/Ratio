@@ -9,7 +9,8 @@
 //! With the fast paths off (`RATIO_FAST_PATHS=off`, or [`Prepared::set_fast_paths`]) every
 //! column must be what it was. With them on, everything but the heap must be too; the heap
 //! peak and the least heap may be higher by at most the frame credit (LV-4b, 4 KiB per
-//! machine), never lower, and the yields and cancellation points do not move.
+//! machine, so per branch of a concurrent construct), never lower, and the yields and
+//! cancellation points do not move.
 //!
 //! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing.
 
@@ -719,6 +720,20 @@ struct Golden {
     sweep: u64,
     /// The least heap (0 when not searched).
     least: u64,
+    /// How many machines may hold a frame credit at once: one, or for a program with
+    /// concurrent constructs one per branch (at most [`BRANCHES`]).
+    machines: u64,
+}
+
+/// The most branches a corpus program runs at once.
+const BRANCHES: u64 = 16;
+
+fn machines_of(source: &str) -> u64 {
+    if source.contains("par") || source.contains("race") {
+        1 + BRANCHES
+    } else {
+        1
+    }
 }
 
 impl Golden {
@@ -739,6 +754,7 @@ impl Golden {
             digest: u64::from_str_radix(w.next()?, 16).ok()?,
             sweep: u64::from_str_radix(w.next()?, 16).ok()?,
             least: w.next()?.parse().ok()?,
+            machines: 1,
         })
     }
 }
@@ -816,6 +832,7 @@ fn own_row(r: &Row) -> Golden {
         digest: fnv(&s.text),
         sweep: fnv(&sweep),
         least,
+        machines: machines_of(r.source),
     }
 }
 
@@ -856,6 +873,7 @@ fn corpus_rows(out: &mut Vec<Golden>) {
                     digest: fnv(&s.text),
                     sweep: 0,
                     least: 0,
+                    machines: machines_of(&text),
                 });
             }
         }
@@ -896,9 +914,10 @@ fn every_program_behaves_as_before_the_hot_path_rewrite() {
         };
         let exact = (g.steps, g.yields, g.digest, g.sweep)
             == (want.steps, want.yields, want.digest, want.sweep);
+        let slack = CREDIT * g.machines;
         let heap_ok = if fast {
-            (want.peak..=want.peak + CREDIT).contains(&g.peak)
-                && (want.least..=want.least + CREDIT).contains(&g.least)
+            (want.peak..=want.peak + slack).contains(&g.peak)
+                && (want.least..=want.least + slack).contains(&g.least)
         } else {
             g.peak == want.peak && g.least == want.least
         };
