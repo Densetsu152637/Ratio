@@ -24,6 +24,17 @@ fn main() {
     ] {
         generate(&root, table, &out.join(file));
     }
+    // The built-in packages' test data (slice T): their fixtures and goldens, read-only.
+    let std = manifest.join("../../std");
+    let packages = embed::scan(&std).unwrap_or_else(|problem| {
+        eprintln!("error: {problem}");
+        std::process::exit(1);
+    });
+    let target = out.join("std_data.rs");
+    if let Err(e) = std::fs::write(&target, embed::render_data("STD_DATA", &packages)) {
+        eprintln!("error: {}: {e}", target.display());
+        std::process::exit(1);
+    }
 }
 
 /// Writes the table of the packages under `root` to `target`, and tells cargo what to watch.

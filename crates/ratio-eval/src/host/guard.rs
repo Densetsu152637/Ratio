@@ -162,6 +162,23 @@ pub(crate) fn redact(v: &Value) -> Value {
 /// The guard every evaluation wraps its host in.
 pub struct Guard {
     inner: Arc<dyn Host>,
+    /// The **test flag** (slice T): whether this evaluation may script its host
+    /// (`eval.script_model`, `eval.script_tool`). Only the test runner
+    /// ([`crate::testing::run`]) sets it, through [`crate::Evaluation`]; no host and no program
+    /// can.
+    test: std::sync::atomic::AtomicBool,
+}
+
+/// The built-ins only a test may call: they script the testing host.
+pub(crate) fn is_script(builtin: &str) -> bool {
+    matches!(builtin, "eval.script_model" | "eval.script_tool")
+}
+
+/// Whether an effect is made in a concurrent branch: its key has a branch path, or its frame's
+/// path has a branch element (`c<site>#<occurrence>.b<index>`, the only elements without an
+/// `@`) below the evaluation's root.
+pub(crate) fn in_branch(key: &super::EffectKey) -> bool {
+    !key.branch.is_empty() || key.frame.split('/').skip(1).any(|s| !s.contains('@'))
 }
 
 impl std::fmt::Debug for Guard {
@@ -173,7 +190,36 @@ impl std::fmt::Debug for Guard {
 impl Guard {
     #[must_use]
     pub fn new(inner: Arc<dyn Host>) -> Guard {
-        Guard { inner }
+        Guard {
+            inner,
+            test: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Sets the test flag (see [`Guard`]): only the test runner calls it.
+    pub(crate) fn allow_scripts(&self) {
+        self.test.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The interpreter's own refusal of a script call (slice T), before any host is asked:
+    /// `Invalid` without the test flag, and `Invalid` in a concurrent branch (a script's order
+    /// must be the program's, never a completion order's).
+    fn refuse_script(&self, builtin: &str, key: &super::EffectKey) -> Option<HostError> {
+        if !is_script(builtin) {
+            return None;
+        }
+        if !self.test.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some(HostError::Invalid {
+                message: format!(
+                    "`{builtin}` is available only in `test` blocks run by `ratio test`"
+                ),
+            });
+        }
+        in_branch(key).then(|| HostError::Invalid {
+            message: format!(
+                "`{builtin}` in a concurrent branch: write scripts at the test's top level"
+            ),
+        })
     }
 
     /// Checks a tool call and sets its secrecy flag.
@@ -417,6 +463,9 @@ impl Host for Guard {
         cx: EffectCtx,
         mut op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        if let Some(e) = self.refuse_script(&op.builtin, &cx.key) {
+            return refused(e);
+        }
         if let Err(e) = Guard::check_operation(&mut op) {
             return refused(e);
         }

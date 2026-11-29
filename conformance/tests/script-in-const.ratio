@@ -1,0 +1,8 @@
+// expect: check-error C0016 at 6:22
+
+// The script built-ins are engine effects (slice T), so a constant may not call them, as it
+// may call no effect.
+
+const SCRIPTED: () = eval.script_model([])
+
+test "never runs" { assert(true) }

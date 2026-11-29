@@ -954,6 +954,20 @@ kind and the digest. `ScriptedHost::main_systems` returns each applied `MainSyst
 (`Unsupported`). `think.clarify` and the engine reads (`model.count_tokens`, `window`,
 `resolve`, `list`, `current`, `can_reason`) are host operations.
 
+## The test runner and scored suites (slice T)
+
+[`src/testing.rs`](src/testing.rs) is `ratio test`'s library half: the **testing host** (a
+`ScriptedHost` with strict branches, instant timers and a reset clock, plus the script
+operations, the fixture reader and the golden store of [`src/testing/files.rs`](src/testing/files.rs),
+with its confinement) and the runner, which records each test of a program lowered with
+`ratio_ir::lower_tests` and replays it under a permuted completion order. The guard refuses
+`eval.script_model` and `eval.script_tool` unless the evaluation carries the test flag
+(`Evaluation::for_tests`, crate-private: only the runner sets it), and in concurrent branches;
+`ScriptedHost` answers them `Invalid`, as the contract suite's `scripts` case requires of every
+host. `ScriptedHost::script` queues `Scripted` replies matched by `when`, `attempt` and `sample`.
+[`src/suite.rs`](src/suite.rs) runs scored suites and compares reports (TS-4, TS-5).
+[docs/testing.md](../../docs/testing.md) has the rules; `tests/testing.rs` tests them.
+
 ## Tests
 
 `tests/data_ii.rs` runs the `json.*`, `list.*` and `map.*` files of `conformance/data/`, one file per `json`, `list` and `map` row (values,

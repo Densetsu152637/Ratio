@@ -31,6 +31,9 @@
 //! `meta.author`'s checks ([`authored`]) and the decoding of a model's `run_harness`
 //! arguments ([`decode_arguments`]). Stage 23 (Ratio's part), the built-in
 //! packages: the sources in `std/` embedded at build time ([`std_packages`], [`StdRegistry`]).
+//! Slice T, tests: [`test::run`] runs a package's `test` blocks against the testing host, each
+//! recorded and then replayed (what `ratio test`, `imperium harness test` and
+//! `harnesses.check` with `test: true` all call).
 
 pub use ratio_syntax::{
     BraceKind, Code, Contextual, Diagnostic, Keyword, LexOptions, Lexed, MAX_DIAGNOSTICS,
@@ -53,7 +56,7 @@ pub use ratio_check::{Checked, PackageCheck, check, harnesses_check};
 
 /// Stage 6: the Ratio Core IR, its lowering, canonical serialisation and IR hash.
 pub use ratio_ir as ir;
-pub use ratio_ir::{IR_VERSION, LowerError, lower};
+pub use ratio_ir::{IR_VERSION, LowerError, lower, lower_tests};
 
 /// Stage 6: the core interpreter (the prepared form, values with secrecy labels, the
 /// evaluator of the pure language).
@@ -102,6 +105,261 @@ pub use ratio_eval::control::SessionStore;
 pub mod builtin;
 pub use builtin::{StdFile, StdPackage, StdRegistry, std_manifest_problems, std_packages};
 
+/// Slice T: running a package's `test` blocks (TS-1 to TS-3).
+///
+/// A package is loaded as for a check, checked, and lowered with its tests
+/// ([`ir::lower_tests`]): each block becomes a nullary function of its module (the overlay),
+/// so the package's IR hash and closure hash are those of the build without tests. Each test
+/// then runs against the testing host ([`TestingHost`]), recorded and replayed
+/// ([`interp::testing`] has the rules).
+pub mod test {
+    use crate::builtin::StdFile;
+
+    pub use ratio_eval::testing::files::{MAX_FIXTURE_BYTES, valid_name};
+    pub use ratio_eval::testing::{
+        DIFF_LINES, TEST_LABEL, TestError, TestFiles, TestOptions, TestOutcome, TestReport,
+        TestResult, TestingHost,
+    };
+
+    /// A built-in package's test data, embedded read-only from `std/<name>/fixtures/*.json`
+    /// and `std/<name>/golden/*.txt` (by name, without the extension).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct StdData {
+        pub package: &'static str,
+        pub fixtures: &'static [StdFile],
+        pub goldens: &'static [StdFile],
+    }
+
+    include!(concat!(env!("OUT_DIR"), "/std_data.rs"));
+
+    /// The embedded test data of every built-in package, in name order.
+    #[must_use]
+    pub fn std_data() -> &'static [StdData] {
+        STD_DATA
+    }
+
+    /// The read-only fixtures and goldens of the embedded built-in package `name`.
+    #[must_use]
+    pub fn std_files(name: &str) -> TestFiles {
+        let copy = |files: &[StdFile]| {
+            files
+                .iter()
+                .map(|f| (f.path.to_owned(), f.source.to_owned()))
+                .collect()
+        };
+        STD_DATA.iter().find(|d| d.package == name).map_or(
+            TestFiles::Embedded {
+                fixtures: Vec::new(),
+                goldens: Vec::new(),
+            },
+            |d| TestFiles::Embedded {
+                fixtures: copy(d.fixtures),
+                goldens: copy(d.goldens),
+            },
+        )
+    }
+
+    /// Why a package's tests did not run.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum RunError {
+        /// The package did not load or check cleanly: the diagnostics, as text.
+        Diagnostics(Vec<String>),
+        /// Lowering failed (an internal error).
+        Lower(String),
+        /// The runner could not start.
+        Test(TestError),
+    }
+
+    impl std::fmt::Display for RunError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                RunError::Diagnostics(d) => write!(f, "the package has errors: {}", d.join("; ")),
+                RunError::Lower(m) => write!(f, "{m}"),
+                RunError::Test(e) => write!(f, "{e}"),
+            }
+        }
+    }
+
+    impl std::error::Error for RunError {}
+
+    /// Runs the tests of the package `loaded` loaded (its entry module's package).
+    ///
+    /// # Errors
+    ///
+    /// When the package does not load or check cleanly, or the runner cannot start.
+    pub fn run(loaded: &crate::Loaded, opts: &TestOptions) -> Result<TestReport, RunError> {
+        let mut problems: Vec<String> = loaded
+            .diagnostics
+            .iter()
+            .filter(|d| !d.code.is_warning())
+            .map(ToString::to_string)
+            .collect();
+        for m in &loaded.modules {
+            problems.extend(
+                m.syntax
+                    .iter()
+                    .map(|d| format!("{}: {}", m.path, d.message)),
+            );
+        }
+        let Some(entry) = loaded.entry.and_then(|e| loaded.module(e)) else {
+            problems.push("the package's entry was not found".to_owned());
+            return Err(RunError::Diagnostics(problems));
+        };
+        if !problems.is_empty() {
+            return Err(RunError::Diagnostics(problems));
+        }
+        let checked = crate::check(loaded);
+        if !checked.is_clean() {
+            return Err(RunError::Diagnostics(
+                checked
+                    .diagnostics
+                    .iter()
+                    .filter(|d| !d.code.is_warning())
+                    .map(ToString::to_string)
+                    .chain(checked.internal_errors().iter().cloned())
+                    .collect(),
+            ));
+        }
+        let program =
+            ratio_ir::lower_tests(loaded, &checked).map_err(|e| RunError::Lower(e.to_string()))?;
+        ratio_eval::testing::run(&program, &entry.package.to_string(), opts).map_err(RunError::Test)
+    }
+
+    /// Runs the tests of the embedded built-in package `std:<name>`, with its read-only
+    /// fixtures and goldens (`imperium harness test std:<name>`).
+    ///
+    /// # Errors
+    ///
+    /// As [`run`]; `--update-golden` is refused ("update goldens from the source folder").
+    pub fn run_std(name: &str, opts: &TestOptions) -> Result<TestReport, RunError> {
+        if opts.update_golden {
+            return Err(RunError::Diagnostics(vec![
+                "the goldens of an embedded package cannot be updated: update goldens from the source folder"
+                    .to_owned(),
+            ]));
+        }
+        let qualified = crate::QualifiedName::parse(&format!("std:{name}"))
+            .map_err(|e| RunError::Diagnostics(vec![e]))?;
+        let memory = crate::MemoryRegistry::new();
+        let registry = crate::StdRegistry::embedded();
+        let loaded = crate::Loader::new(&memory, &registry).load(&qualified);
+        let opts = TestOptions {
+            files: std_files(name),
+            ..opts.clone()
+        };
+        run(&loaded, &opts)
+    }
+}
+
+/// Slice T (TS-4, TS-5): scored suites and baseline comparisons ([`interp::suite`] has the
+/// rules). A host loads the package under test and the scorer's package as it loads any
+/// package; [`suite::prepare_loaded`] and [`suite::scorer`] make them runnable, and
+/// [`suite::run`] runs the suite with a host per run.
+pub mod suite {
+    use std::sync::Arc;
+
+    pub use ratio_eval::suite::{
+        Comparison, EntryKind, MAX_RUNS, RESAMPLES, RunHost, RunResult, Scorer, ScorerSpec, Suite,
+        SuiteReport, Summary, Task, TaskResult, compare, parse_tasks, run, sign_test, wilson,
+    };
+
+    use crate::test::RunError;
+
+    /// Checks, lowers and prepares the package `loaded` loaded: its program, its qualified
+    /// name and its IR hash.
+    ///
+    /// # Errors
+    ///
+    /// When it does not load or check cleanly.
+    pub fn prepare_loaded(
+        loaded: &crate::Loaded,
+    ) -> Result<(Arc<crate::Prepared>, String, [u8; 32]), RunError> {
+        let (program, name) = lowered(loaded)?;
+        let hash = program
+            .packages
+            .iter()
+            .find(|p| p.name == name)
+            .map_or([0; 32], |p| p.hash);
+        let prepared = crate::prepare(&program).map_err(|e| RunError::Lower(e.to_string()))?;
+        Ok((prepared, name, hash))
+    }
+
+    fn lowered(loaded: &crate::Loaded) -> Result<(crate::ir::Program, String), RunError> {
+        let Some(entry) = loaded.entry.and_then(|e| loaded.module(e)) else {
+            return Err(RunError::Diagnostics(vec![
+                "the package's entry was not found".to_owned(),
+            ]));
+        };
+        if !loaded.is_clean() {
+            return Err(RunError::Diagnostics(
+                loaded
+                    .diagnostics
+                    .iter()
+                    .filter(|d| !d.code.is_warning())
+                    .map(ToString::to_string)
+                    .collect(),
+            ));
+        }
+        let checked = crate::check(loaded);
+        if !checked.is_clean() {
+            return Err(RunError::Diagnostics(
+                checked
+                    .diagnostics
+                    .iter()
+                    .filter(|d| !d.code.is_warning())
+                    .map(ToString::to_string)
+                    .collect(),
+            ));
+        }
+        let program = crate::lower(loaded, &checked).map_err(|e| RunError::Lower(e.to_string()))?;
+        Ok((program, entry.package.to_string()))
+    }
+
+    /// The scorer `function` of the package `loaded` loaded (`path` as the suite names it): a
+    /// public function of its entry module, pinned by the package's closure hash.
+    ///
+    /// # Errors
+    ///
+    /// When the package does not check, or has no such public function.
+    pub fn scorer(loaded: &crate::Loaded, path: &str, function: &str) -> Result<Scorer, RunError> {
+        let (program, name) = lowered(loaded)?;
+        let entry_module = loaded
+            .entry
+            .and_then(|e| loaded.module(e))
+            .map(|m| m.path.to_string())
+            .unwrap_or_default();
+        let public = program
+            .modules
+            .iter()
+            .filter(|m| m.package == name && m.path == entry_module)
+            .flat_map(|m| m.items.iter().flatten())
+            .any(|i| {
+                i.name == function && i.public && matches!(i.kind, crate::ir::ItemKind::Fn(_))
+            });
+        if !public {
+            return Err(RunError::Diagnostics(vec![format!(
+                "the scorer package has no public function `{function}`"
+            )]));
+        }
+        let hash = program
+            .packages
+            .iter()
+            .find(|p| p.name == name)
+            .map_or([0; 32], |p| p.closure_hash);
+        let prepared = crate::prepare(&program).map_err(|e| RunError::Lower(e.to_string()))?;
+        let entry = prepared.find(&entry_module, function).ok_or_else(|| {
+            RunError::Diagnostics(vec![format!("no scorer function `{function}`")])
+        })?;
+        Ok(Scorer {
+            program: prepared,
+            entry,
+            path: path.to_owned(),
+            function: function.to_owned(),
+            hash,
+        })
+    }
+}
+
 /// Stage 21: authored harnesses (`meta.author`, `write_harness`, closure hashes) and a
 /// model's `run_harness` arguments decoded through the parameter schemas.
 pub mod authored;
@@ -112,7 +370,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.31";
+pub const SPEC_DRAFT: &str = "0.32";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
 /// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are

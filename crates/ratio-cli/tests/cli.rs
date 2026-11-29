@@ -711,3 +711,243 @@ fn std_refuses_a_wrong_manifest_a_user_import_and_a_file() {
     let o = ratio(&["check", "--std", "--json", &file.to_string_lossy()]);
     assert_eq!(o.status.code(), Some(2), "{}", stdout(&o));
 }
+
+// ---- `ratio test` (slice T) ----
+
+/// The tests of a `ratio test --json` report: `(name, outcome, kind)`.
+fn tests_of(report: &str) -> Vec<(String, String, Option<String>)> {
+    report
+        .split("{\"name\":")
+        .skip(1)
+        .map(|chunk| {
+            let line = format!("{{\"name\":{chunk}");
+            (
+                field(&line, "name").unwrap(),
+                field(&line, "outcome").unwrap(),
+                field(&line, "kind"),
+            )
+        })
+        .collect()
+}
+
+/// The expectations of a `conformance/tests/` package: how many tests pass, and each failing
+/// test with its kind.
+fn test_expectations(text: &str) -> (Option<usize>, Vec<(String, String)>) {
+    let mut pass = None;
+    let mut fails = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("// expect: ") else {
+            if line.starts_with("// ") {
+                continue;
+            }
+            break;
+        };
+        if let Some(n) = rest.strip_prefix("test-pass ") {
+            pass = Some(n.trim().parse().unwrap());
+        } else if let Some(f) = rest.strip_prefix("test-fail \"") {
+            let (name, kind) = f.split_once("\" ").unwrap();
+            fails.push((name.to_owned(), kind.trim().to_owned()));
+        }
+    }
+    (pass, fails)
+}
+
+#[test]
+fn the_cli_runs_the_tests_corpus_as_its_headers_expect() {
+    let root = repo().join("conformance/tests");
+    let mut entries: Vec<PathBuf> = fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "ratio")
+                || (p.is_dir() && p.join("main.ratio").is_file())
+        })
+        .collect();
+    entries.sort();
+    assert!(entries.len() >= 10, "{entries:?}");
+    for e in entries {
+        let name = e.file_name().unwrap().to_string_lossy().into_owned();
+        let main = if e.is_dir() {
+            e.join("main.ratio")
+        } else {
+            e.clone()
+        };
+        let text = fs::read_to_string(&main).unwrap();
+        let shown = format!("conformance/tests/{name}");
+        let (pass, fails) = test_expectations(&text);
+        let o = ratio(&["test", "--json", &shown]);
+        let Some(pass) = pass else {
+            // A package with check errors runs no test.
+            assert_eq!(o.status.code(), Some(1), "{name}: {}", stderr(&o));
+            assert!(stderr(&o).contains("no test ran"), "{name}: {}", stderr(&o));
+            continue;
+        };
+        let report = stdout(&o);
+        let tests = tests_of(&report);
+        let passed = tests.iter().filter(|(_, o, _)| o == "passed").count();
+        assert_eq!(passed, pass, "{name}: {report}");
+        assert_eq!(tests.len(), pass + fails.len(), "{name}: {report}");
+        for (test, kind) in &fails {
+            let found = tests.iter().find(|(n, _, _)| n == test);
+            assert!(
+                found.is_some_and(|(_, o, k)| o != "passed" && k.as_deref() == Some(kind.as_str())),
+                "{name}: `{test}` should fail with `{kind}`: {report}"
+            );
+        }
+        assert_eq!(
+            o.status.code(),
+            Some(i32::from(!fails.is_empty())),
+            "{name}: {}",
+            stderr(&o)
+        );
+        // The same report with four jobs.
+        let four = ratio(&["test", "--json", "--jobs", "4", &shown]);
+        assert_eq!(stdout(&four), report, "{name}: --jobs 4");
+    }
+}
+
+#[test]
+fn update_golden_writes_the_file_and_the_test_then_passes() {
+    let dir = scratch("update-golden");
+    let src = repo().join("conformance/tests");
+    fs::copy(src.join("golden.ratio"), dir.join("golden.ratio")).unwrap();
+    fs::create_dir_all(dir.join("golden.fixtures")).unwrap();
+    fs::copy(
+        src.join("golden.fixtures/input.json"),
+        dir.join("golden.fixtures/input.json"),
+    )
+    .unwrap();
+    let path = dir.join("golden.ratio").to_string_lossy().into_owned();
+    let o = ratio(&["test", &path]);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    assert!(stdout(&o).contains("no golden file"), "{}", stdout(&o));
+    let o = ratio(&["test", "--update-golden", &path]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(
+        fs::read_to_string(dir.join("golden.golden/report.txt")).unwrap(),
+        "items: 3\ntotal: 6\n"
+    );
+    let o = ratio(&["test", &path]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    // --keep-tapes writes each test's tape and the build's hash.
+    let tapes = dir.join("tapes");
+    let o = ratio(&[
+        "test",
+        "--keep-tapes",
+        &tapes.to_string_lossy(),
+        "--filter",
+        "fixture",
+        &path,
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(tapes.join("test@0.jsonl").is_file());
+    assert_eq!(
+        fs::read_to_string(tapes.join("build_hash"))
+            .unwrap()
+            .trim()
+            .len(),
+        64
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_usage_errors_and_the_embedded_std_packages() {
+    for args in [
+        &["test"][..],
+        &["test", "--frobnicate", "x.ratio"],
+        &["test", "--jobs", "0", "x.ratio"],
+        &["test", "a.ratio", "b.ratio"],
+        &["test", "--std", "no-such-package"],
+    ] {
+        let o = ratio(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+    }
+    let o = ratio(&["help", "test"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(stdout(&o).contains("--update-golden"));
+    // Every built-in package's tests pass, from the folder and from the embedded copies; an
+    // embedded package's goldens cannot be updated.
+    for p in ratio::std_packages() {
+        let o = ratio(&["test", "--std", &format!("std/{}", p.name)]);
+        assert_eq!(o.status.code(), Some(0), "std/{}: {}", p.name, stderr(&o));
+        let o = ratio(&["test", "--std", p.name]);
+        assert_eq!(o.status.code(), Some(0), "std:{}: {}", p.name, stderr(&o));
+        let o = ratio(&["test", "--std", p.name, "--update-golden"]);
+        assert_eq!(o.status.code(), Some(1), "std:{}", p.name);
+        assert!(stderr(&o).contains("update goldens from the source folder"));
+    }
+}
+
+// ---- `ratio eval` (slice T, TS-4 and TS-5) ----
+
+#[test]
+fn a_scripted_suite_gives_its_expected_report_and_comparison() {
+    let evals = "conformance/suites/harness/evals";
+    let expected = fs::read_to_string(repo().join(evals).join("expected.json")).unwrap();
+    let o = ratio(&[
+        "eval",
+        "--json",
+        "--no-wall",
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(stdout(&o).replace('\r', ""), expected.replace('\r', ""));
+    // With a baseline: one task regressed.
+    let want = fs::read_to_string(repo().join(evals).join("expected-comparison.json")).unwrap();
+    let o = ratio(&[
+        "eval",
+        "--json",
+        "--no-wall",
+        "--baseline",
+        &format!("{evals}/baseline.json"),
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let lines: Vec<String> = stdout(&o).lines().map(str::to_owned).collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(format!("{}\n", lines[1]), want.replace('\r', ""));
+    // Kept tapes replay to the same report.
+    let dir = scratch("suite-tapes");
+    let tapes = dir.to_string_lossy().into_owned();
+    let o = ratio(&[
+        "eval",
+        "--json",
+        "--no-wall",
+        "--keep-tapes",
+        &tapes,
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(dir.join("colour.1.jsonl").is_file());
+    let o = ratio(&[
+        "eval",
+        "--json",
+        "--no-wall",
+        "--replay",
+        &tapes,
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(stdout(&o).replace('\r', ""), expected.replace('\r', ""));
+    // A baseline that does not compare is refused, naming the field.
+    let other = dir.join("other.json");
+    fs::write(&other, expected.replace("\"runs\":2,", "\"runs\":3,")).unwrap();
+    let o = ratio(&[
+        "eval",
+        "--baseline",
+        &other.to_string_lossy(),
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("runs differ"), "{}", stderr(&o));
+    let _ = fs::remove_dir_all(&dir);
+    for args in [
+        &["eval"][..],
+        &["eval", "--host", "live", "x.json"],
+        &["eval", "no-such-suite.json"],
+    ] {
+        assert_eq!(ratio(args).status.code(), Some(2), "{args:?}");
+    }
+}

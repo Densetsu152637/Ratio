@@ -356,6 +356,14 @@ impl Evaluation {
         self
     }
 
+    /// Sets the **test flag** (slice T): the evaluation may call `eval.script_model` and
+    /// `eval.script_tool`, which every other evaluation refuses with `Invalid` before any host
+    /// is asked. Only the test runner ([`crate::testing`]) calls it.
+    pub(crate) fn for_tests(self) -> Evaluation {
+        self.s.host.allow_scripts();
+        self
+    }
+
     /// A shorter grace than [`ABORT_GRACE`] for a host to acknowledge a cancelled `abort`
     /// call (for tests).
     #[must_use]

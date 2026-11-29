@@ -330,9 +330,24 @@ type TestReport = {
   passed: Int, failed: Int, skipped: Int, ok: Bool, cases: [TestCase], exit_code: Int, raw: Str,
 }
 type EvalTask = { id: Str, text: Untrusted<Str>, raw: Json }
+// Slice T (TS-4): what a suite's scorer is given about one run.
+type RunRecord = {
+  reply: Untrusted<Str>, ok: Bool, error?: ErrorKind,
+  scores: Map<Str, Float>, expectations: Map<Str, Bool>, labels: Map<Str, Str>,
+  spent: Spent,
+}
 enum TapeMode { live, record, replay }
 type TapeInfo = { path?: Str, entries: Int, replayed: Int, diverged: Bool }
-type ScriptedReply = { when?: Str, text?: Str, json?: Json, tool_calls?: [ToolCall], error?: ErrorKind }
+// Slice T (TS-2): `usage` (default: input counted by the test tokenizer, output ceil(bytes / 4),
+// cost 0), `tokens` (they must concatenate to the reply's text), `secret` (the reply is labelled
+// with the test label source), `finish`, and `attempt` and `sample`, which a reply's call must
+// match (the request's attempt; the index of the innermost branch the call is made in).
+type ScriptedReply = {
+  when?: Str, text?: Str, json?: Json, tool_calls?: [ToolCall], error?: ErrorKind,
+  usage?: ScriptedUsage, tokens?: [TokenLogprob], secret?: Bool, finish?: Finish,
+  attempt?: Int, sample?: Int,
+}
+type ScriptedUsage = { input: Int, output: Int, cost?: Money }
 type ScriptedToolReply = { when?: Json, ok: Bool, text: Str, denied?: DeniedBy }
 
 // meta

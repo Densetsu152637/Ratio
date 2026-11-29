@@ -1,0 +1,26 @@
+// expect: test-pass 2
+
+// TS-3 and the concurrency rule: a call in a concurrent branch takes only a reply whose `when`
+// names it, so the record and its replay under a permuted completion order agree.
+test "par under jitter" {
+  eval.script_tool("read_file", [
+    { when: json.encode({ path: "a" }), ok: true, text: "A" },
+    { when: json.encode({ path: "b" }), ok: true, text: "B" },
+  ])
+  eval.script_model([
+    { when: "left", text: "L" },
+    { when: "right", text: "R" },
+  ])
+  let reads = par { tools.read_file("a"); tools.read_file("b") }
+  let (left, right) = par {
+    model.generate(prompt { task "the left one" });
+    model.generate(prompt { task "the right one" })
+  }
+  assert_eq(trust(left, "scripted"), "L")
+  assert_eq(trust(right, "scripted"), "R")
+}
+
+test "par over pure work" {
+  let (a, b) = par { 1 + 2; 3 + 4 }
+  assert_eq(a + b, 10)
+}

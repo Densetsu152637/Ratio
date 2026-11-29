@@ -14,11 +14,14 @@ use ratio_names::PackageName;
 pub const ENTRY: &str = "main.ratio";
 
 /// A package found on disk: its folder's name and its `.ratio` files, by path in the package
-/// (always `/`-separated), in byte order.
+/// (always `/`-separated), in byte order; and its test data (slice T): the `fixtures/*.json`
+/// and `golden/*.txt` files directly in those folders, by name without the extension.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Package {
     pub name: String,
     pub files: Vec<(String, PathBuf)>,
+    pub fixtures: Vec<(String, PathBuf)>,
+    pub goldens: Vec<(String, PathBuf)>,
 }
 
 /// The packages under `root`, in name order. A missing `root`, or one with no package folder
@@ -63,7 +66,14 @@ pub fn scan(root: &Path) -> Result<Vec<Package>, String> {
         if !files.iter().any(|(rel, _)| rel == ENTRY) {
             return Err(format!("{}: no {ENTRY}", path.display()));
         }
-        packages.push(Package { name, files });
+        let fixtures = data(&path.join("fixtures"), "json")?;
+        let goldens = data(&path.join("golden"), "txt")?;
+        packages.push(Package {
+            name,
+            files,
+            fixtures,
+            goldens,
+        });
     }
     Ok(packages)
 }
@@ -93,6 +103,97 @@ fn collect(dir: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> Resu
         }
     }
     Ok(())
+}
+
+/// Whether `name` may name a fixture or a golden: the rule `ratio test` reads them by
+/// (`[a-z0-9][a-z0-9_.-]{0,63}`, no `..`, no final `.`, no Windows device name as its stem).
+#[must_use]
+pub fn data_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    let stem = name.split('.').next().unwrap_or("");
+    let reserved = matches!(stem, "con" | "prn" | "aux" | "nul")
+        || ((stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.len() == 4
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    b.first()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && b.iter().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.' | b'-')
+        })
+        && b.len() <= 64
+        && !name.contains("..")
+        && !name.ends_with('.')
+        && !reserved
+}
+
+/// The `*.<ext>` files directly in `dir` (a package's `fixtures/` or `golden/`), by name
+/// without the extension, in byte order; none when `dir` does not exist.
+fn data(dir: &Path, ext: &str) -> Result<Vec<(String, PathBuf)>, String> {
+    match fs::symlink_metadata(dir) {
+        Err(_) => return Ok(Vec::new()),
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(format!("{}: a link, which std may not hold", dir.display()));
+        }
+        Ok(m) if !m.is_dir() => return Ok(Vec::new()),
+        Ok(_) => {}
+    }
+    let listing = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut found = Vec::new();
+    for entry in listing {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "{}: a link, which std may not hold",
+                path.display()
+            ));
+        }
+        let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
+            return Err(format!("{}: a name that is not UTF-8", path.display()));
+        };
+        let Some(name) = file.strip_suffix(&format!(".{ext}")) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if !data_name(name) {
+            return Err(format!(
+                "{}: `{name}` cannot name a fixture or a golden",
+                path.display()
+            ));
+        }
+        found.push((name.to_owned(), path));
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The Rust source of the test data table (slice T): `pub static <name>: &[StdData] = &[...]`,
+/// one entry per package with its fixtures and goldens embedded with `include_str!`, read-only.
+#[must_use]
+pub fn render_data(table: &str, packages: &[Package]) -> String {
+    let mut out = format!("pub static {table}: &[StdData] = &[\n");
+    let list = |out: &mut String, field: &str, files: &[(String, PathBuf)]| {
+        let _ = writeln!(out, "        {field}: &[");
+        for (name, path) in files {
+            let _ = writeln!(
+                out,
+                "            StdFile {{ path: {name:?}, source: include_str!({:?}) }},",
+                path.display().to_string()
+            );
+        }
+        out.push_str("        ],\n");
+    };
+    for package in packages {
+        let _ = writeln!(out, "    StdData {{\n        package: {:?},", package.name);
+        list(&mut out, "fixtures", &package.fixtures);
+        list(&mut out, "goldens", &package.goldens);
+        out.push_str("    },\n");
+    }
+    out.push_str("];\n");
+    out
 }
 
 /// The Rust source of the table: `pub static <name>: &[StdPackage] = &[...]`, each file's text

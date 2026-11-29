@@ -365,6 +365,9 @@ may change in any release.
     `Host` trait without Ratio's guard, so they test the host's own checks; a host that relied on
     the guard would fail them. The frame cases include the consistent forgery of a harness frame
     as a block, at a path where the host itself started a harness.
+  - **Script operations.** Every host but the testing host answers `eval.script_model` and
+    `eval.script_tool` with `Invalid` (the `scripts` case): only the test runner's testing host
+    decides them.
   - **What runs where.** The suite holds the cases a host can be driven through with its own
     tools: frames, sinks, and the host-level cancellation cases (abort, abandon, the drain
     bound, deadlines, withdrawal, session stop). The cases that need a program to cancel its own
@@ -660,6 +663,18 @@ the checker's diagnostics, in any order); the package must load cleanly. From st
 runner also checks `conformance/taint/`: one refused program per sink, one accepted program per
 allowed flow, trust sites, static secrets, schema-ability and the guarded-effect lint. Every `C`
 code has at least one file in the two directories.
+From slice T, `ratio test <path>` (the CLI over `ratio::test::run`; `--filter`, `--update-golden`,
+`--json`, `--keep-tapes`, `--strict-script`, `--jobs`, and `--std` with a folder or an embedded
+package's name; exit 0 when every selected test passed, 1 when one did not or the package has
+check errors, 2 for a usage error or an unreadable path) runs `conformance/tests/`: each file or
+folder is a package whose header says `// expect: test-pass <n>` and one
+`// expect: test-fail "<name>" <kind>` line per test that does not pass (`<kind>` an `ErrorKind`
+name, or `expectation`, `golden`, `script` or `nondeterministic`), or lists the `check-error`
+lines that keep its tests from running; the report is the same for `--jobs 1` and `--jobs 4`.
+`ratio eval <suite.json>` (over `ratio::suite`; `--host scripted`, `--replay <dir>`,
+`--keep-tapes <dir>`, `--baseline <report>`, `--json`, `--no-wall`) runs `conformance/suites/`:
+a scripted suite of three tasks gives its expected report byte for byte (wall times left out),
+and its comparison with a baseline has one regressed task.
 `conformance/spec-map.txt` names the chapters each directory tests (above). Three coverage checks
 keep the suite honest:
 

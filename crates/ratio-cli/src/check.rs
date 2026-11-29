@@ -444,3 +444,28 @@ fn display_file(root: &str, path: &str) -> String {
         format!("{root}/{path}")
     }
 }
+
+/// Loads one target as `ratio check` does (slice T: what `ratio test` runs): a `user:`
+/// package, or with `std` the built-in package of its folder over the embedded ones. `None`
+/// when a `--std` target is not a package folder (the check reports why).
+pub fn load(target: &Target, std: bool) -> Option<ratio::Loaded> {
+    let source = if std { Source::Std } else { Source::User };
+    let mut ignored = Vec::new();
+    let (registry, names, skipped) = register(std::slice::from_ref(target), std, &mut ignored);
+    if skipped[0] {
+        return None;
+    }
+    let qualified = QualifiedName::parse(&format!("{source}:{}", names[0].as_str())).ok()?;
+    let embedded = StdRegistry::embedded();
+    let memory = MemoryRegistry::new();
+    let loaded = if std {
+        let overlay = StdOverlay {
+            disk: registry.clone(),
+            embedded,
+        };
+        Loader::new(&memory, &overlay).load(&qualified)
+    } else {
+        Loader::new(&registry, &embedded).load(&qualified)
+    };
+    Some(loaded)
+}

@@ -26,7 +26,10 @@
 //!   MCP tool claiming to be read-only is `drain`; a never-ending `drain` call is failed at its
 //!   declared bound, whatever its token; an approval-pending call is withdrawn, never runs, and
 //!   a later answer changes nothing; an answer before the withdrawal starts the call; the host
-//!   bounds a call by its deadline; after a session stop, a cancelled call drains.
+//!   bounds a call by its deadline; after a session stop, a cancelled call drains;
+//! - **scripts** (slice T): the script operations (`eval.script_model`, `eval.script_tool`)
+//!   are the testing host's alone, so every other host answers them `Invalid`, unlabelled
+//!   arguments and all, and never as a script it would act on.
 //!
 //! The scheduler's own cancellation cases (`race` and the drain fence, re-parenting, `defer`)
 //! run in this crate's tests against [`crate::scripted::ScriptedHost`].
@@ -856,6 +859,52 @@ pub fn run_all(f: &dyn Fixture) {
     frames(f);
     sinks(f);
     cancellation(f);
+    scripts(f);
+}
+
+/// The script operations (slice T): every host but the testing host answers
+/// `eval.script_model` and `eval.script_tool` with `Invalid`, so no production host is ever the
+/// one that decides them (the interpreter refuses them first, unless the test runner set its
+/// test flag).
+///
+/// # Panics
+///
+/// When the host answers a script operation with anything but `Invalid`.
+pub fn scripts(f: &dyn Fixture) {
+    let scope = narrow_scope();
+    let host = f.host(&scope);
+    let frame = root(&scope);
+    let reply = Value::record(vec![("text", Value::text("scripted"))]).expect("a record");
+    let replies = Value::list(vec![reply]).expect("a list");
+    for (builtin, args) in [
+        (
+            "eval.script_model",
+            vec![(Arc::from("replies"), replies.clone())],
+        ),
+        (
+            "eval.script_tool",
+            vec![
+                (Arc::from("name"), Value::text("read_file")),
+                (Arc::from("replies"), replies.clone()),
+            ],
+        ),
+    ] {
+        let (cx, _) = effect(4, None);
+        let op = Operation {
+            family: OpFamily::Eval,
+            builtin: Arc::from(builtin),
+            args,
+            secret: false,
+        };
+        let r = run_for(
+            Arc::clone(&host).operate(frame.clone(), cx, op),
+            Duration::from_secs(10),
+        );
+        assert!(
+            matches!(r, Some(Err(HostError::Invalid { .. }))),
+            "`{builtin}` must be answered `Invalid` by every host but the testing host: {r:?}"
+        );
+    }
 }
 
 /// Fires `token` at `at` while polling `fut`.

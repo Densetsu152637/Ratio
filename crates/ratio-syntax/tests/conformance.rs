@@ -27,7 +27,8 @@
 //! ```
 //!
 //! Files whose expectations are `ok`, `value`, `check-error`, `runtime-error`, `steps` (stage 6),
-//! `labels` and `arg:` lines (stage 7, `conformance/data/`), `fixture` or, from
+//! `labels` and `arg:` lines (stage 7, `conformance/data/`), `test-pass` and `test-fail`
+//! (slice T, `conformance/tests/`, run by the CLI's runner), `fixture` or, from
 //! stage 3, `resolve-ok`, `resolve-error` and `resolve-warning` (run by `ratio-names`'s own
 //! runner) and, from stage 4, `check-ok` and `check-warning` (with `check-error`, run by
 //! `ratio-check`'s runner) belong to later stages; the runner skips their checks, but each must still parse without a diagnostic
@@ -107,7 +108,8 @@ fn parse(path: &Path, text: &str) -> Result<Case, String> {
                 }
                 [
                     "ok" | "value" | "check-ok" | "check-error" | "check-warning" | "runtime-error"
-                    | "resolve-ok" | "resolve-error" | "resolve-warning" | "steps" | "labels",
+                    | "resolve-ok" | "resolve-error" | "resolve-warning" | "steps" | "labels"
+                    | "test-pass" | "test-fail",
                     ..,
                 ] => case.other_stage = true,
                 _ => {
