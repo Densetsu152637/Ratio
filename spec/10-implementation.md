@@ -265,9 +265,12 @@ may change in any release.
   lines named by BLAKE3 digest, the end-of-turn reply digest, `full` mode's digest-only entries
   and labels stored with every value or blob reference. Compression (`.jsonl.zst`) is a property
   of the file, applied by the host that writes and reads it, not a format version.
-  `TAPE_VERSION` 2 (stage 11b) adds the wall-clock readings and the state digests;
-  `TAPE_VERSION` 3 (stage 12) adds stream entries (`{ deltas, finish, usage[, message] }`, the
-  usage being what the stream was charged, each field bounded and checked on load) and the frame
+  `TAPE_VERSION` 2 (stage 11b) adds the wall-clock readings, the budget readings, the state
+  digests, `par_fold`'s delivery order (fold events) and the single-flight cache events (miss,
+  wait, cycle, hit, done, promote and leave);
+  `TAPE_VERSION` 3 (stage 12) adds stream entries (marked `"t": "stream"`, holding
+  `{ deltas, finish, usage[, message] }`, the usage being what the stream was charged, each
+  field bounded and every stream entry checked on load) and the frame
   event's `system` digest (an entry's `context: main` system prompt). It is separate from `IR_VERSION`: a
   tape is replayable only when both match, because its keys come from the IR and its encoding
   from the tape format.

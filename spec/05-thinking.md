@@ -173,8 +173,8 @@ from `T` (chapter 03). The host uses the strongest mechanism the backend offers:
 3. **Validate and repair**: the schema is described in the prompt (the `format` section), the
    reply is parsed (the first JSON value in it, code fences tolerated), validated, and on failure
    the model is asked again with the violations as a `data` section, up to `repairs` times
-   (default 2 where chapter 06 says ×1..3, and 0 where it says ×1; at most 8, more is
-   `Invalid`). Each repair is a model call charged to the frame.
+   (default 2 where chapter 06 says ×1..3, 1 for `think.verify`'s ×1..2, and 0 where it says
+   ×1; at most 8, more is `Invalid`). Each repair is a model call charged to the frame.
 
 After all attempts, a reply that still does not validate raises `SchemaMismatch` with the
 violations. A constrained reply is validated too (grammars can drift on numeric ranges and
