@@ -4,8 +4,8 @@ Nine complete packages. Each is a whole `.ratio` file, re-checked by hand agains
 06 of draft 0.3 (argument order, turbofish type arguments, record and block disambiguation and
 parenthesised heads, semicolon insertion, constants, contextual variants, taint and `Brief`
 sinks, `sees`, secrecy, tool gating). They are
-also the first entries of the conformance suite (chapter 10), where the checker and the scripted
-host will confirm them mechanically.
+also the first entries of the conformance suite (chapter 10), where the checker confirms them
+mechanically (`conformance/examples/`; each file equals the block it names).
 
 **Which harnesses models can run.** `run_harness` reaches only public, non-entry harnesses whose
 parameters hold no trusted text (chapter 07). Example 3's `solve` is offered (it is in `std:*`),

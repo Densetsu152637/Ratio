@@ -185,6 +185,9 @@ struct State {
     replies: VecDeque<Result<Labelled<String>, String>>,
     cards: HashMap<String, ModelCard>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    /// `[harness.settings."<package>"]` of the user's and the environment's configuration, by
+    /// `(package, key)`: what `meta.setting` is answered from (a key not listed is unset).
+    settings: HashMap<(String, String), Value>,
     approvals: VecDeque<bool>,
     frames: HashMap<String, Vec<Record>>,
     secret_paths: Vec<String>,
@@ -357,6 +360,19 @@ impl ScriptedHost {
             .entry(builtin.to_owned())
             .or_default()
             .push_back(answer);
+        self
+    }
+
+    /// Sets `key` in `[harness.settings."<package>"]`, as the host would read it from the user's
+    /// or the environment's configuration. `meta.setting` is answered from these, by the
+    /// package of its call site and its key; a key not set (or set for another package) is
+    /// `none`. An answer queued with [`ScriptedHost::op`] for `meta.setting` comes first.
+    /// `value` is the host's answer as given, so a test can also set what no host should answer
+    /// (text over 4 KiB, a non-text value).
+    pub fn setting(&self, package: &str, key: &str, value: Value) -> &Self {
+        lock(&self.st)
+            .settings
+            .insert((package.to_owned(), key.to_owned()), value);
         self
     }
 
@@ -1363,7 +1379,22 @@ impl Host for ScriptedHost {
         let answer = {
             let mut st = lock(&self.st);
             st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
-            st.ops.get_mut(&*op.builtin).and_then(VecDeque::pop_front)
+            let queued = st.ops.get_mut(&*op.builtin).and_then(VecDeque::pop_front);
+            match queued {
+                None if &*op.builtin == "meta.setting" => {
+                    let text = |name: &str| {
+                        op.args
+                            .iter()
+                            .find(|(n, _)| &**n == name)
+                            .and_then(|(_, v)| v.as_text())
+                            .unwrap_or_default()
+                            .to_owned()
+                    };
+                    let set = st.settings.get(&(text("package"), text("key")));
+                    Some(Ok(set.cloned().unwrap_or_else(Value::none)))
+                }
+                queued => queued,
+            }
         };
         Box::pin(async move {
             if refuse {

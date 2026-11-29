@@ -42,7 +42,7 @@ mod tables;
 mod types;
 
 pub use analysis::{Effects, Load, MAX_SITE_WORK, Summary, TrustSite};
-pub use builtins::TrustKind;
+pub use builtins::{SETTING_KEY_MAX, SETTING_VALUE_MAX, TrustKind, is_setting_key};
 pub use diag::{Code, Diagnostic};
 pub use lint::MAX_ROUNDS;
 pub use report::{

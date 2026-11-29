@@ -1,0 +1,8 @@
+// expect: value ["trusted text",null]
+// fixture: settings
+
+// `meta.setting` is an engine reading: the host's answer (a trusted `Str`, or `none` for a key
+// that is not set) goes on the tape, and a replay takes it from the tape instead of asking.
+fn main() -> (Str?, Str?) {
+  (meta.setting("greeting"), meta.setting("unset_key"))
+}

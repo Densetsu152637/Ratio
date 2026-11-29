@@ -29,7 +29,8 @@
 //! authored and offered harnesses: the authored rules in the checker (`C0042` to `C0045`),
 //! closure hashes ([`ir::Package::closure_hash`], [`interp::LoadedProgram::closures`]),
 //! `meta.author`'s checks ([`authored`]) and the decoding of a model's `run_harness`
-//! arguments ([`decode_arguments`]).
+//! arguments ([`decode_arguments`]). Stage 23 (Ratio's part), the built-in
+//! packages: the sources in `std/` embedded at build time ([`std_packages`], [`StdRegistry`]).
 
 pub use ratio_syntax::{
     BraceKind, Code, Contextual, Diagnostic, Keyword, LexOptions, Lexed, MAX_DIAGNOSTICS,
@@ -96,6 +97,11 @@ pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 pub use ratio_eval::control;
 pub use ratio_eval::control::SessionStore;
 
+/// Stage 23 (Ratio's part): the built-in packages `std:<name>` embedded from `std/`, and the
+/// registry a loader takes for them.
+pub mod builtin;
+pub use builtin::{StdFile, StdPackage, StdRegistry, std_manifest_problems, std_packages};
+
 /// Stage 21: authored harnesses (`meta.author`, `write_harness`, closure hashes) and a
 /// model's `run_harness` arguments decoded through the parameter schemas.
 pub mod authored;
@@ -106,8 +112,9 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.25";
+pub const SPEC_DRAFT: &str = "0.27";
 
-/// The implementation stage reached (chapter 10's table): Ratio's part of stage 21 (authored
-/// and offered harnesses), on stages 1 to 12 and C (stages 13 to 20 are Imperium's).
-pub const STAGE: u32 = 21;
+/// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
+/// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are
+/// Imperium's).
+pub const STAGE: u32 = 23;

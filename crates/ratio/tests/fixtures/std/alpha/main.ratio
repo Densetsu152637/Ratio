@@ -1,0 +1,10 @@
+// Test fixture for the embedding mechanism; it is not a shipped package.
+meta {
+  name: "std:alpha",
+  version: "1.2.3",
+  description: "Fixture: a package with a file in a folder",
+}
+
+import "sub/helper.ratio" as helper
+
+pub fn answer() -> Int { helper.double(21) }

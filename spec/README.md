@@ -1,12 +1,42 @@
 # The Ratio specification
 
-Version: draft 0.25 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.27 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.25.** Errata from stage 21 (authored and offered harnesses, Ratio's
+**Changes in draft 0.27.** `meta.setting` (slice S). No grammar change; one built-in added, 505 in
+all (chapter 06 README).
+
+- `meta.setting(key: Str) -> Str?` (chapter 06, `meta`) reads `[harness.settings."<package>"]` of
+  the user's and the environment's configuration, never a project's, so the value is trusted text
+  like `harness.select`; `<package>` is the package that contains the call, not the calling
+  frame's. The key is an identifier (ASCII letters, digits and `_`, 1 to 64 characters), checked
+  when it is a literal and otherwise when the call runs (`Invalid`). The answer is at most 4 KiB
+  (`Invalid` when longer) and is recorded on the tape like other engine readings.
+- Model-written code cannot read a setting itself: an authored package always gets `none`,
+  without the host being asked. A package may pass its own setting on like any trusted value, so
+  settings must not hold secrets.
+- Chapter 08 gains the `[harness.settings."<package>"]` table and the host's duty to read it from
+  the user's and the environment's configuration only, and the `critic` setting of
+  `std:consul_escalation`.
+
+**Changes in draft 0.26** (kept for reference). Errata from stage 23 (built-in packages, Ratio's part). No grammar
+change.
+
+- A built-in package is a folder `std/<name>/` with its entry `main.ratio`; its `meta.name` is
+  `std:<name>` and it has a `meta.version` (`MAJOR.MINOR.PATCH`) and a `meta.description`
+  (chapter 10, "Crates"; `std/README.md`).
+- The `examples` conformance category has one folder per example with its entry `main.ratio`; a
+  header `// source: <chapter> <block>` names the specification block the program equals, and the
+  corpus and chapters 08 and 09 are checked against each other (chapter 10, "The conformance
+  suite").
+- Chapter 09's examples are confirmed mechanically by the checker; the embedded `std/` is no
+  longer "to arrive" (chapters 09 and 10).
+- `ratio::STAGE` is 23.
+
+**Changes in draft 0.25** (kept for reference). Errata from stage 21 (authored and offered harnesses, Ratio's
 part) and its reviews. No grammar change.
 
 - Names a package's author chose are `Untrusted<Str>` for every source (an authored package's
@@ -614,8 +644,8 @@ Each decision is argued, with the alternatives rejected, in the chapter named.
 | [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (17 submodules) | 238 |
 | [`agents`](06-stdlib/agents.md) | 20 | [`control`](06-stdlib/control.md) | 30 |
 | [`memory`](06-stdlib/memory.md) | 12 | [`eval`](06-stdlib/eval.md) | 14 |
-| [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 20 |
-| | | **Total** | **504** |
+| [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 21 |
+| | | **Total** | **505** |
 
 The counts are maintained by hand; chapter 10's conformance suite checks, from a `builtins.txt`
 generated from these tables, that every built-in has a test, that no implemented built-in is

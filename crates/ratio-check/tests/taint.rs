@@ -533,7 +533,7 @@ fn the_lint_and_the_analysis_stay_linear_on_hostile_bodies() {
 #[test]
 fn every_annotated_built_in_is_refused_as_a_value_or_covered() {
     // Rules enforced only at a direct call: the built-in must be refused as a value.
-    const CALL_ONLY: &[&str] = &["audited", "loads", "secret_answers", "state"];
+    const CALL_ONLY: &[&str] = &["audited", "loads", "secret_answers", "setting_key", "state"];
     // Rules that hold for values: effects, tools and purity count where a value is named;
     // `@user` and `@local` only relax the lint and the sink summary; `@schema(T)` is checked
     // at the type a value is named with; a secrecy sink without type parameters refuses
@@ -576,8 +576,8 @@ fn every_annotated_built_in_is_refused_as_a_value_or_covered() {
         }
     }
     assert_eq!(
-        refused, 11,
-        "trust, as_task, declassify, session.ask, meta.harness, the four state built-ins,          model.rank, think.consensus"
+        refused, 12,
+        "trust, as_task, declassify, session.ask, meta.harness, meta.setting, the four state          built-ins, model.rank, think.consensus"
     );
     // The `@schema(T)` rule at a value's type.
     let (_, checked) = check("fn f() -> Int {\n  let e: fn(Image) -> Json = json.encode\n  1\n}\n");
