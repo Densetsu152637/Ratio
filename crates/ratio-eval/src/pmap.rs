@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::heap::{Charge, Heap, cost};
 use crate::labels::Labels;
+use crate::plist::Retired;
 use crate::value::{Fault, MAX_ELEMS, Meta, Repr, Value};
 
 #[derive(Debug)]
@@ -23,7 +24,7 @@ pub(crate) struct MNode {
     height: u8,
     len: u64,
     meta: Meta,
-    _charge: Charge,
+    charge: Charge,
 }
 
 /// A persistent ordered map.
@@ -101,7 +102,7 @@ fn mk(
         value,
         left,
         right,
-        _charge: charge,
+        charge,
     }))
 }
 
@@ -213,6 +214,331 @@ fn insert(
         Ordering::Equal => {
             let key = key.with_labels(n.key.quick());
             mk(heap, key, value, n.left.clone(), n.right.clone())
+        }
+    }
+}
+
+/// Whether an update may reuse node `n` in place (LV-8): nothing else holds it, and its charge
+/// is to this run's ledger.
+fn held_alone(n: &Arc<MNode>, heap: &Heap) -> bool {
+    Arc::strong_count(n) == 1 && Arc::weak_count(n) == 0 && n.charge.is_of(heap)
+}
+
+/// The rotation `bal` makes at one node of an insertion's path: left-left, left-right,
+/// right-right or right-left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rot {
+    LeftLeft,
+    LeftRight,
+    RightRight,
+    RightLeft,
+}
+
+impl Rot {
+    /// The nodes `bal` makes for it.
+    fn nodes(self) -> usize {
+        match self {
+            Rot::LeftLeft | Rot::RightRight => 2,
+            Rot::LeftRight | Rot::RightLeft => 3,
+        }
+    }
+}
+
+/// An in-place insertion's plan: the side taken at each node of the path from the root (the
+/// last `Equal` when the key is there), and the one rotation `insert` makes on the way up, if
+/// any, at its level.
+struct Plan {
+    dirs: [Ordering; PATH],
+    len: usize,
+    found: bool,
+    rot: Option<(usize, Rot)>,
+}
+
+/// The longest path an in-place insertion follows (an AVL tree of a million entries is at most
+/// 29 deep); a longer one is copied.
+const PATH: usize = 48;
+
+impl Plan {
+    fn dirs(&self) -> &[Ordering] {
+        &self.dirs[..self.len]
+    }
+}
+
+/// The plan of inserting `key` below `root`, when every node on the path is held alone and the
+/// heights take the shape the plan can follow (at most one rotation, whose grandchild, if it
+/// uses one, is on the path); `None` otherwise (the caller copies).
+fn plan(root: &Arc<MNode>, heap: &Heap, key: &Value) -> Option<Plan> {
+    let mut dirs = [Ordering::Equal; PATH];
+    let mut nodes: [Option<&MNode>; PATH] = [None; PATH];
+    let mut s = 0;
+    let mut n = Some(root);
+    while let Some(a) = n {
+        if !held_alone(a, heap) || s == PATH {
+            return None;
+        }
+        let d = key_cmp(key, &a.key);
+        dirs[s] = d;
+        nodes[s] = Some(a);
+        s += 1;
+        n = match d {
+            Ordering::Less => a.left.as_ref(),
+            Ordering::Greater => a.right.as_ref(),
+            Ordering::Equal => None,
+        };
+    }
+    let found = s > 0 && dirs[s - 1] == Ordering::Equal;
+    // The heights of each path node's two sides after the insertion, bottom-up, as `bal` sees
+    // them; a new entry is a leaf (no sides).
+    let mut sides = [(0u8, 0u8); PATH];
+    let mut h_child = u8::from(!found);
+    let mut rot = None;
+    for i in (0..s).rev() {
+        let a = nodes[i]?;
+        let (hl, hr) = match dirs[i] {
+            Ordering::Less => (h_child, height(a.right.as_ref())),
+            Ordering::Greater => (height(a.left.as_ref()), h_child),
+            Ordering::Equal => (height(a.left.as_ref()), height(a.right.as_ref())),
+        };
+        let below = |j: usize| if j < s { sides[j] } else { (0, 0) };
+        let one = |l: u8, r: u8| l.max(r).saturating_add(1);
+        if hl > hr.saturating_add(1) || hr > hl.saturating_add(1) {
+            if rot.is_some() || found {
+                return None;
+            }
+            let (cl, cr) = below(i + 1);
+            let (kind, res) = if hl > hr.saturating_add(1) {
+                if cl >= cr {
+                    (Rot::LeftLeft, one(cl, one(cr, hr)))
+                } else {
+                    if i + 1 >= s || dirs[i + 1] != Ordering::Greater {
+                        return None;
+                    }
+                    let (gl, gr) = below(i + 2);
+                    (Rot::LeftRight, one(one(cl, gl), one(gr, hr)))
+                }
+            } else if cr >= cl {
+                (Rot::RightRight, one(one(hl, cl), cr))
+            } else {
+                if i + 1 >= s || dirs[i + 1] != Ordering::Less {
+                    return None;
+                }
+                let (gl, gr) = below(i + 2);
+                (Rot::RightLeft, one(one(hl, gl), one(gr, cr)))
+            };
+            rot = Some((i, kind));
+            h_child = res;
+        } else {
+            sides[i] = (hl, hr);
+            h_child = one(hl, hr);
+        }
+    }
+    Some(Plan {
+        dirs,
+        len: s,
+        found,
+        rot,
+    })
+}
+
+/// What a committed in-place insertion uses: the plan, a charge per path level (`None` for a
+/// node the rotation replaces, whose copy `insert` drops), the rotation's charges in `bal`'s
+/// order, and the entry. When the charges were made at once (`at_once`: the same bytes retired
+/// as one), every reused node keeps its own and only the new entry takes `leaf`.
+struct Commit<'a> {
+    plan: Plan,
+    at_once: bool,
+    leaf: Option<Charge>,
+    charges: Vec<Option<Charge>>,
+    extra: std::vec::IntoIter<Charge>,
+    key: &'a Value,
+    value: &'a Value,
+    old: &'a mut Retired,
+}
+
+/// Recomputes a reused node's height, length and meta from its entry and sides, as `mk` does.
+fn refresh(n: &mut MNode) {
+    crate::work::add(1);
+    let mut meta = Meta {
+        summary: Labels::NONE,
+        weight: 0,
+        depth: 1,
+    };
+    meta.add(&n.key);
+    meta.add(&n.value);
+    for side in [&n.left, &n.right].into_iter().flatten() {
+        meta = Meta::join(meta, side.meta);
+    }
+    debug_assert!(
+        meta.check().is_ok(),
+        "an in-place path deeper than its new entry"
+    );
+    n.height = height(n.left.as_ref())
+        .max(height(n.right.as_ref()))
+        .saturating_add(1);
+    n.len = 1 + n.left.as_ref().map_or(0, |x| x.len) + n.right.as_ref().map_or(0, |x| x.len);
+    n.meta = meta;
+}
+
+/// Gives `n` its new charge, the old one retired.
+fn recharge(n: &mut MNode, charge: Option<Charge>, old: &mut Retired) {
+    old.charges.push(std::mem::replace(
+        &mut n.charge,
+        charge.unwrap_or(Charge::none()),
+    ));
+}
+
+fn alone(n: &mut Arc<MNode>) -> &mut MNode {
+    Arc::get_mut(n).expect("planned as held alone")
+}
+
+/// Commits the plan at `n`, the path's node at level `i`: nothing here can fail.
+fn commit_insert(n: &mut Arc<MNode>, i: usize, cx: &mut Commit<'_>) {
+    let node = alone(n);
+    let dir = cx.plan.dirs()[i];
+    if dir == Ordering::Equal {
+        // The key keeps the labels of both writes.
+        let key = cx.key.clone().with_labels(node.key.quick());
+        cx.old.values.push(std::mem::replace(&mut node.key, key));
+        cx.old
+            .values
+            .push(std::mem::replace(&mut node.value, cx.value.clone()));
+        refresh(node);
+        if !cx.at_once {
+            recharge(node, cx.charges[i].take(), cx.old);
+        }
+        return;
+    }
+    let side = if dir == Ordering::Less {
+        &mut node.left
+    } else {
+        &mut node.right
+    };
+    if let Some(child) = side {
+        commit_insert(child, i + 1, cx);
+    } else {
+        // The new entry, charged at the bottom level.
+        let mut leaf = MNode {
+            key: cx.key.clone(),
+            value: cx.value.clone(),
+            left: None,
+            right: None,
+            height: 1,
+            len: 1,
+            meta: Meta::default(),
+            charge: if cx.at_once {
+                cx.leaf.take()
+            } else {
+                cx.charges[i + 1].take()
+            }
+            .unwrap_or(Charge::none()),
+        };
+        refresh(&mut leaf);
+        *side = Some(Arc::new(leaf));
+    }
+    match cx.plan.rot {
+        Some((at, kind)) if at == i => rotate(n, kind, cx),
+        _ => {
+            let node = alone(n);
+            refresh(node);
+            if !cx.at_once {
+                recharge(node, cx.charges[i].take(), cx.old);
+            }
+        }
+    }
+}
+
+/// `bal`'s rotation at `n`, reusing its nodes: each takes the charge of the node `bal` makes in
+/// its place, in `bal`'s order; `n`'s old charge is retired (the copies of the child and
+/// grandchild that `bal` drops were given back as it allocated). Charges made at once are not
+/// moved: every node keeps its own.
+fn rotate(n: &mut Arc<MNode>, kind: Rot, cx: &mut Commit<'_>) {
+    let at_once = cx.at_once;
+    let mut next = || (!at_once).then(|| cx.extra.next().unwrap_or(Charge::none()));
+    let top = alone(n);
+    match kind {
+        Rot::LeftLeft => {
+            let mut c = top.left.take().expect("the taller side");
+            let (a1, a2) = (next(), next());
+            let cn = alone(&mut c);
+            top.left = cn.right.take();
+            refresh(top);
+            if let Some(a) = a1 {
+                cx.old.charges.push(std::mem::replace(&mut top.charge, a));
+            }
+            let r = std::mem::replace(n, c);
+            let cn = alone(n);
+            cn.right = Some(r);
+            refresh(cn);
+            if let Some(a) = a2 {
+                cn.charge = a;
+            }
+        }
+        Rot::RightRight => {
+            let mut c = top.right.take().expect("the taller side");
+            let (a1, a2) = (next(), next());
+            let cn = alone(&mut c);
+            top.right = cn.left.take();
+            refresh(top);
+            if let Some(a) = a1 {
+                cx.old.charges.push(std::mem::replace(&mut top.charge, a));
+            }
+            let r = std::mem::replace(n, c);
+            let cn = alone(n);
+            cn.left = Some(r);
+            refresh(cn);
+            if let Some(a) = a2 {
+                cn.charge = a;
+            }
+        }
+        Rot::LeftRight => {
+            let mut c = top.left.take().expect("the taller side");
+            let (a1, a2, a3) = (next(), next(), next());
+            let cn = alone(&mut c);
+            let mut g = cn.right.take().expect("the taller grandchild");
+            let gn = alone(&mut g);
+            cn.right = gn.left.take();
+            refresh(cn);
+            if let Some(a) = a1 {
+                cn.charge = a;
+            }
+            top.left = gn.right.take();
+            refresh(top);
+            if let Some(a) = a2 {
+                cx.old.charges.push(std::mem::replace(&mut top.charge, a));
+            }
+            let r = std::mem::replace(n, g);
+            let gn = alone(n);
+            gn.left = Some(c);
+            gn.right = Some(r);
+            refresh(gn);
+            if let Some(a) = a3 {
+                gn.charge = a;
+            }
+        }
+        Rot::RightLeft => {
+            let mut c = top.right.take().expect("the taller side");
+            let (a1, a2, a3) = (next(), next(), next());
+            let cn = alone(&mut c);
+            let mut g = cn.left.take().expect("the taller grandchild");
+            let gn = alone(&mut g);
+            top.right = gn.left.take();
+            refresh(top);
+            if let Some(a) = a1 {
+                cx.old.charges.push(std::mem::replace(&mut top.charge, a));
+            }
+            cn.left = gn.right.take();
+            refresh(cn);
+            if let Some(a) = a2 {
+                cn.charge = a;
+            }
+            let r = std::mem::replace(n, g);
+            let gn = alone(n);
+            gn.left = Some(r);
+            gn.right = Some(c);
+            refresh(gn);
+            if let Some(a) = a3 {
+                gn.charge = a;
+            }
         }
     }
 }
@@ -332,6 +658,16 @@ impl Map {
         self.root
     }
 
+    /// Whether both are the same tree (the same root, or both empty): one value, whatever
+    /// else holds it.
+    pub(crate) fn same(&self, other: &Map) -> bool {
+        match (&self.root, &other.root) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub fn empty() -> Map {
         Map { root: None }
@@ -427,6 +763,141 @@ impl Map {
         })
     }
 
+    /// [`Map::insert`] on this map itself (LV-8), for a map the caller owns: when every node on
+    /// the key's path is held alone ([`held_alone`]) they are updated in place, a rotation
+    /// included; otherwise the map is copied as `insert` copies it. The result, its tree's shape,
+    /// its errors and every charge are `insert`'s, made in its order before anything changes (the
+    /// new or replaced entry's node, then one per node above it, bottom-up, a rotation's in
+    /// `bal`'s order, giving back the copies `bal` drops as it does); what the old map held alone
+    /// (its reused nodes' charges, a replaced entry, a copied tree) goes to `old`. All or
+    /// nothing: on an error the map is as it was and nothing is charged.
+    ///
+    /// # Errors
+    ///
+    /// As [`Map::insert`].
+    pub(crate) fn insert_in_place(
+        &mut self,
+        heap: &Heap,
+        key: &Value,
+        value: &Value,
+        old: &mut Retired,
+    ) -> Result<(), Fault> {
+        if self.len() >= MAX_ELEMS && self.get_entry(key).is_none() {
+            return Err(Fault::TooLarge("a map of more than 1,000,000 entries"));
+        }
+        let Some(root) = &mut self.root else {
+            self.root = Some(mk(heap, key.clone(), value.clone(), None, None)?);
+            return Ok(());
+        };
+        let Some(plan) = plan(root, heap, key) else {
+            let new = insert(heap, Some(root), key.clone(), value.clone())?;
+            old.mnodes.push(std::mem::replace(root, new));
+            return Ok(());
+        };
+        // The charges `insert` makes, in its order. First the bottom's: the replaced entry's
+        // node, or the new one's (a level below the path), with `mk`'s depth check after it.
+        let s = plan.len;
+        let bottom = if plan.found { s - 1 } else { s };
+        let mut meta = Meta {
+            summary: Labels::NONE,
+            weight: 0,
+            depth: 1,
+        };
+        if plan.found {
+            let mut n: &MNode = root;
+            for d in &plan.dirs()[..s - 1] {
+                let next = if *d == Ordering::Less {
+                    &n.left
+                } else {
+                    &n.right
+                };
+                n = next.as_deref().expect("the planned path");
+            }
+            meta.add(&key.clone().with_labels(n.key.quick()));
+            meta.add(value);
+            for side in [&n.left, &n.right].into_iter().flatten() {
+                meta = Meta::join(meta, side.meta);
+            }
+        } else {
+            meta.add(key);
+            meta.add(value);
+        }
+        crate::work::add(1);
+        // The run of allocations in nodes: its highest point and where it ends. When the depth
+        // check passes and the ledger has room for the highest point, they are made at once
+        // (the same live total and peak in one ledger operation) and the same bytes retired
+        // as one.
+        let (mut now, mut most) = (1u64, 1u64);
+        for level in (0..bottom).rev() {
+            match plan.rot {
+                Some((at, kind)) if at == level => {
+                    now += kind.nodes() as u64;
+                    most = most.max(now);
+                    now -= kind.nodes() as u64 - 1;
+                }
+                _ => {
+                    now += 1;
+                    most = most.max(now);
+                }
+            }
+        }
+        if meta.check().is_ok()
+            && let Ok(mut all) = heap.alloc(cost::MAP_NODE * most)
+        {
+            crate::work::add(most);
+            all.shrink_to(cost::MAP_NODE * now);
+            let leaf = (!plan.found).then(|| all.split(cost::MAP_NODE));
+            old.charges.push(all);
+            let mut cx = Commit {
+                plan,
+                at_once: true,
+                leaf,
+                charges: Vec::new(),
+                extra: Vec::new().into_iter(),
+                key,
+                value,
+                old,
+            };
+            commit_insert(root, 0, &mut cx);
+            return Ok(());
+        }
+        let mut charges: Vec<Option<Charge>> = (0..=bottom).map(|_| None).collect();
+        charges[bottom] = Some(heap.alloc(cost::MAP_NODE)?);
+        meta.check()?;
+        let mut extra = Vec::new();
+        for level in (0..bottom).rev() {
+            match plan.rot {
+                Some((at, kind)) if at == level => {
+                    for _ in 0..kind.nodes() {
+                        crate::work::add(1);
+                        extra.push(heap.alloc(cost::MAP_NODE)?);
+                    }
+                    // `bal` drops the copies of the child and grandchild it rotated.
+                    charges[level + 1] = None;
+                    if kind.nodes() == 3 {
+                        charges[level + 2] = None;
+                    }
+                }
+                _ => {
+                    crate::work::add(1);
+                    charges[level] = Some(heap.alloc(cost::MAP_NODE)?);
+                }
+            }
+        }
+        let mut cx = Commit {
+            plan,
+            at_once: false,
+            leaf: None,
+            charges,
+            extra: extra.into_iter(),
+            key,
+            value,
+            old,
+        };
+        commit_insert(root, 0, &mut cx);
+        Ok(())
+    }
+
     /// The map without `key` (the same map when absent).
     ///
     /// # Errors
@@ -509,5 +980,153 @@ impl MapCursor {
         let node = self.stack.pop()?;
         self.descend(node.right.clone());
         Some((node.key.clone(), node.value.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Map;
+    use crate::heap::Heap;
+    use crate::labels::Labels;
+    use crate::plist::Retired;
+    use crate::value::Value;
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+
+    fn ledger(h: &Heap) -> (u64, u64) {
+        h.ledger().map_or((0, 0), |l| (l.live(), l.peak()))
+    }
+
+    /// The entries with their own labels, and the map's meta and shape.
+    fn seen(m: &Map) -> (Vec<String>, crate::value::Meta, u8, u64) {
+        let mut out = Vec::new();
+        m.for_each(&mut |k, v| {
+            out.push(format!(
+                "{:?}/{:x} {:?}/{:x}",
+                k.repr,
+                k.labels().bits(),
+                v.repr,
+                v.labels().bits()
+            ));
+        });
+        let height = m.root.as_ref().map_or(0, |n| n.height);
+        (out, m.meta(), height, m.len())
+    }
+
+    /// `insert_in_place` gives `insert`'s map, shape, meta and errors, rotations included, with
+    /// the ledger's live total and peak equal at every point, whatever else holds parts of the
+    /// map; nothing held elsewhere changes.
+    #[test]
+    fn insert_in_place_is_insert() {
+        for seed in 1..=24u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+            let limit = if seed % 3 == 0 {
+                6_000 + seed * 977
+            } else {
+                1 << 40
+            };
+            let keys = [8, 64, 1000][usize::try_from(seed % 3).unwrap_or(0)];
+            let (hc, hi) = (Heap::with_limit(limit), Heap::with_limit(limit));
+            let (mut copy, mut inplace) = (Map::empty(), Map::empty());
+            let mut held: Vec<(Map, Map, Vec<String>)> = Vec::new();
+            let mut reused = 0usize;
+            for i in 0..500i64 {
+                match rng.below(29) {
+                    0..=1 => held.push((copy.clone(), inplace.clone(), seen(&copy).0)),
+                    2 if !held.is_empty() => {
+                        let k = usize::try_from(rng.below(held.len() as u64)).unwrap_or(0);
+                        held.swap_remove(k);
+                    }
+                    3 => {
+                        // A map sharing subtrees (one entry removed) is updated instead.
+                        let k = Value::int(i64::try_from(rng.below(keys)).unwrap_or(0));
+                        copy = copy.remove(&hc, &k).unwrap_or(copy);
+                        inplace = inplace.remove(&hi, &k).unwrap_or(inplace);
+                    }
+                    _ => {}
+                }
+                let mut k = Value::int(i64::try_from(rng.below(keys)).unwrap_or(0));
+                if rng.below(7) == 0 {
+                    k = k.with_labels(Labels::source(2));
+                }
+                let v = match rng.below(5) {
+                    0 => Value::int(-1).with_labels(Labels::source(3)),
+                    1 => Value::text("v"),
+                    _ => Value::int(i),
+                };
+                let mut retired = Retired::default();
+                let got = (
+                    copy.insert(&hc, k.clone(), v.clone()),
+                    inplace.insert_in_place(&hi, &k, &v, &mut retired),
+                );
+                assert_eq!(
+                    ledger(&hc),
+                    ledger(&hi),
+                    "seed {seed} step {i}: after the set"
+                );
+                match got {
+                    (Ok(new), Ok(())) => {
+                        reused +=
+                            usize::from(retired.mnodes.is_empty() && !retired.charges.is_empty());
+                        copy = new;
+                        retired.clear();
+                    }
+                    (Err(a), Err(b)) => {
+                        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+                        assert!(retired.is_empty(), "a failed set retired something");
+                    }
+                    (a, b) => panic!("seed {seed} step {i}: {:?} against {:?}", a.err(), b.err()),
+                }
+                assert_eq!(
+                    ledger(&hc),
+                    ledger(&hi),
+                    "seed {seed} step {i}: after the drop"
+                );
+                assert_eq!(seen(&copy), seen(&inplace), "seed {seed} step {i}");
+                assert!(inplace.well_formed());
+                for (c, x, was) in &held {
+                    assert_eq!(&seen(c).0, was);
+                    assert_eq!(&seen(x).0, was, "seed {seed} step {i}: a held map changed");
+                }
+            }
+            if limit > 1 << 30 {
+                assert!(reused > 60, "seed {seed}: few sets in place ({reused})");
+            }
+        }
+    }
+
+    /// Ascending and descending keys rotate at almost every insertion: each rotation is made in
+    /// place, with the copy's ledger.
+    #[test]
+    fn rotations_in_place_match_the_copy() {
+        for keys in [
+            (0..300).collect::<Vec<i64>>(),
+            (0..300).rev().collect(),
+            (0..300).map(|i| (i * 37) % 301).collect(),
+        ] {
+            let (hc, hi) = (Heap::with_limit(1 << 30), Heap::with_limit(1 << 30));
+            let (mut copy, mut inplace) = (Map::empty(), Map::empty());
+            let mut copied_trees = 0;
+            for k in keys {
+                let (k, v) = (Value::int(k), Value::int(k * 2));
+                let mut r = Retired::default();
+                copy = copy.insert(&hc, k.clone(), v.clone()).unwrap();
+                inplace.insert_in_place(&hi, &k, &v, &mut r).unwrap();
+                copied_trees += r.mnodes.len();
+                r.clear();
+                assert_eq!(ledger(&hc), ledger(&hi));
+                assert_eq!(seen(&copy), seen(&inplace));
+            }
+            assert_eq!(copied_trees, 0, "an unshared map was copied");
+        }
     }
 }

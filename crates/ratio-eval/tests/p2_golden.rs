@@ -17,7 +17,14 @@
 //! files in [`CHANGED_SINCE_BASE`] and nothing of the interpreter). Every row must match the
 //! second; every row of a file F did not change must also match the first.
 //!
-//! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing.
+//! Slice P2b (LV-8, last-use moves and in-place updates) adds its own rows ([`p2b_rows`]) and
+//! two more tables, captured on `main` at `6f03989` before it, one with the fast paths on
+//! (`golden/p2b-6f03989-on.txt`) and one with them off (`golden/p2b-6f03989-off.txt`). Every
+//! row must match the table of its setting exactly, the heap peak and least heap included:
+//! LV-8 changes no charge and no charge point, so it states no heap bound.
+//!
+//! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing;
+//! `P2_GOLDEN_WRITE=p2b` rewrites the `6f03989` table of this run's fast-path setting.
 
 mod support;
 
