@@ -1,12 +1,23 @@
 # The Ratio specification
 
-Version: draft 0.23 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.24 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.23.** Errata from stage 12's review: an entry's addition to the main
+**Changes in draft 0.24.** Design slice D4: built-ins for results, options and lists. No grammar
+change.
+
+- New `data` submodules `either` (13 built-ins on `Result<T>`) and `maybe` (9 on `T?`),
+  callable as methods on their receivers; a method of the receiver's module wins over a user
+  function of the same name. `either` and `maybe` are module names (chapter 06, `data`).
+- `list.scan` (one result per element, `init` excluded) and `list.zip_with`, `linear` callback
+  built-ins, and the internal `list.comprehend` that list comprehensions will lower to (slice F).
+- Equivalence rules E-7 to E-9 for results and options; `maybe.unwrap_or` and `x ?? d` wait
+  for slice F. 25 new built-ins, 504 in all (chapter 06 README).
+
+**Changes in draft 0.23** (kept for reference). Errata from stage 12's review: an entry's addition to the main
 conversation's system prompt, and configuration records without spreads. No grammar change.
 
 - `system_append: TrustedPrompt` in the configuration record: only on an entry's own frame with
@@ -575,11 +586,11 @@ Each decision is argued, with the alternatives rejected, in the chapter named.
 | --- | --- | --- | --- |
 | [`model`](06-stdlib/model.md) | 29 | [`session`](06-stdlib/session.md) | 22 |
 | [`think`](06-stdlib/think.md) | 30 | [`state`](06-stdlib/session.md#state-package-state) | 4 |
-| [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (15 submodules) | 213 |
+| [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (17 submodules) | 238 |
 | [`agents`](06-stdlib/agents.md) | 20 | [`control`](06-stdlib/control.md) | 30 |
 | [`memory`](06-stdlib/memory.md) | 12 | [`eval`](06-stdlib/eval.md) | 14 |
 | [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 20 |
-| | | **Total** | **479** |
+| | | **Total** | **504** |
 
 The counts are maintained by hand; chapter 10's conformance suite checks, from a `builtins.txt`
 generated from these tables, that every built-in has a test, that no implemented built-in is
