@@ -1,0 +1,18 @@
+// arg: [1, 2, secret 3, 4]
+// case equiv: value
+// case equiv: labels >=
+// case loop: value [2, 4]
+// case loop: scan none
+// case vec: scan secret
+
+// Pair 5. An `if` on a labelled element is an implicit flow the loop does not track, so the
+// loop's result [2, 4] is unlabelled while `list.filter` puts the predicate results' labels
+// on the list (E-3 case a). The built-in is the stronger form.
+fn loop_filter(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs {
+    if x % 2 == 0 { out = out.push(x) }
+  }
+  out
+}
+fn vec_filter(xs: [Int]) -> [Int] { list.filter(xs, |x| x % 2 == 0) }

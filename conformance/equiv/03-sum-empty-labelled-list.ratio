@@ -1,0 +1,15 @@
+// arg: secret []
+// case equiv: value
+// case equiv: labels >=
+// case loop: value 0
+// case loop: scan none
+// case vec: scan secret
+
+// Pair 3. The sum of an empty list that carries a label: the built-in's result carries the
+// list's own labels, the loop's 0 does not (E-3 case b; labels contain, not equal).
+fn loop_sum(xs: [Int]) -> Int {
+  var s = 0
+  for x in xs { s += x }
+  s
+}
+fn vec_sum(xs: [Int]) -> Int { list.sum(xs) }

@@ -1,0 +1,16 @@
+// arg: [1e16, 1.0, -1e16]
+// arg: [1.0, 1.0, 1.0]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps <= -1
+// case loop: bits 0x0
+// case vec: bits 0x0
+
+// Pair 10, `vec.dot`: summed in index order with plain `*` and `+`, so the bits are the
+// loop's (E-1), here over a cancelling vector where a compensated sum would differ.
+fn loop_dot(a: [Float], b: [Float]) -> Float {
+  var s = 0.0
+  for i in 0..list.len(a) { s += a[i] * b[i] }
+  s
+}
+fn vec_dot(a: [Float], b: [Float]) -> Float { vec.dot(a, b) }

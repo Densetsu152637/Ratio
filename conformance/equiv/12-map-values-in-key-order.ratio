@@ -1,0 +1,16 @@
+// arg: 1
+// arg: secret 2
+// case equiv: value
+// case equiv: labels =
+// case loop: value 3
+// case loop: scan secret
+
+// Pair 12. Iterating a map visits entries in key order, as `map.values` lists them, and the
+// labelled value's label reaches the sum in both (E-1, E-3).
+fn table(a: Int, b: Int) -> Map<Str, Int> { { a: a, b: b } }
+fn loop_sum(a: Int, b: Int) -> Int {
+  var s = 0
+  for (k, v) in table(a, b) { s += v }
+  s
+}
+fn vec_fold(a: Int, b: Int) -> Int { list.fold(map.values(table(a, b)), 0, |s, v| s + v) }

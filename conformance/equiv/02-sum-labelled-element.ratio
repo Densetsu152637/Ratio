@@ -1,0 +1,16 @@
+// arg: [1, secret 2, 3]
+// case equiv: value
+// case equiv: labels =
+// case loop: value 6
+// case loop: scan secret
+// case vec: scan secret
+
+// Pair 2. One labelled element: the sum carries its label in the loop and in the built-ins,
+// and the labels are equal in all three forms (E-3, labels equal).
+fn loop_sum(xs: [Int]) -> Int {
+  var s = 0
+  for x in xs { s += x }
+  s
+}
+fn vec_sum(xs: [Int]) -> Int { list.sum(xs) }
+fn vec_fold(xs: [Int]) -> Int { list.fold(xs, 0, |a, x| a + x) }

@@ -1,0 +1,15 @@
+// arg: 1
+// arg: 2
+// case equiv: value
+// case equiv: labels =
+// case loop: value ["a", "b"]
+
+// Pair 12, the keys: a loop over a map and `map.keys` give the keys in key order (E-1),
+// whatever order the entries were written in.
+fn table(a: Int, b: Int) -> Map<Str, Int> { { b: b, a: a } }
+fn loop_keys(a: Int, b: Int) -> [Str] {
+  var out: [Str] = []
+  for (k, v) in table(a, b) { out = out.push(k) }
+  out
+}
+fn vec_keys(a: Int, b: Int) -> [Str] { map.keys(table(a, b)) }

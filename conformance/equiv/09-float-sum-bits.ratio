@@ -1,0 +1,15 @@
+// arg: [0.1, 0.2, 0.3]
+// case equiv: value
+// case equiv: labels =
+// case loop: bits 0x3fe3333333333334
+// case vec: bits 0x3fe3333333333334
+
+// Pair 9. Float sums are in index order with plain binary64 addition, so the bits are the
+// loop's (E-1): 0.1 + 0.2 + 0.3 is 0x3fe3333333333334.
+fn loop_sum(xs: [Float]) -> Float {
+  var s = 0.0
+  for x in xs { s += x }
+  s
+}
+fn vec_sum(xs: [Float]) -> Float { list.sum(xs) }
+fn vec_fold(xs: [Float]) -> Float { list.fold(xs, 0.0, |a, x| a + x) }

@@ -1,0 +1,13 @@
+// arg: [1e16, 1.0, -1e16]
+// case loop: bits 0x0
+// case vec: bits 0x3fd5555555555555
+
+// Pair 10, `math.mean`: a documented difference (E-2). The sum is Neumaier-compensated, so
+// the mean of [1e16, 1.0, -1e16] is 1/3 (0x3fd5555555555555); the naive loop loses the 1.0
+// and gives 0.0 (0x0). Both are deterministic, so only the bits are asserted.
+fn loop_mean(xs: [Float]) -> Float {
+  var s = 0.0
+  for x in xs { s += x }
+  s / math.to_float(list.len(xs))
+}
+fn vec_mean(xs: [Float]) -> Float { math.mean(xs) ?? 0.0 }

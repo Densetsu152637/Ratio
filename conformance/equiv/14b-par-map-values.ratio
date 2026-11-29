@@ -1,0 +1,13 @@
+// arg: [1, secret 2, 3]
+// case equiv: value
+// case equiv: labels >=
+// case loop: value [2, 4, 6]
+
+// Pair 14, without a failure: `par_map` gives `list.map`'s value and labels (E-1, E-3).
+fn loop_map(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs { out = out.push(x * 2) }
+  out
+}
+fn vec_map(xs: [Int]) -> [Int] { list.map(xs, |x| x * 2) }
+fn vec_par_map(xs: [Int]) -> [Int] { par_map(xs, |x| x * 2) }

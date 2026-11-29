@@ -1,0 +1,15 @@
+// arg: secret [1, 2, 3]
+// case equiv: value
+// case equiv: labels >=
+// case loop: value [2, 4, 6]
+// case loop: scan secret
+// case vec: scan secret
+
+// Pair 4, with a labelled list: reading an element out of the list gives it the list's
+// labels (chapter 03), so the result is labelled element by element in both forms.
+fn loop_map(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs { out = out.push(x * 2) }
+  out
+}
+fn vec_map(xs: [Int]) -> [Int] { list.map(xs, |x| x * 2) }

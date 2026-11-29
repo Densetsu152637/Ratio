@@ -1,0 +1,16 @@
+// arg: [1, secret 2, 3, 4]
+// case equiv: value
+// case equiv: labels >=
+// case loop: scan none
+// case vec: scan secret
+
+// E-3 for `count` and `any` with a labelled element deciding: the built-in's result carries
+// the label of every callback result, the loop's counter only that of the elements it adds.
+fn loop_count(xs: [Int]) -> Int {
+  var n = 0
+  for x in xs {
+    if x > 2 { n += 1 }
+  }
+  n
+}
+fn vec_count(xs: [Int]) -> Int { list.count(xs, |x| x > 2) }
