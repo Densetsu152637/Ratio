@@ -27,7 +27,7 @@ mod source;
 mod version;
 
 pub use diag::{Code, Diagnostic};
-pub use loader::{Limits, Loaded, LoadedModule, Loader, ModuleId};
+pub use loader::{Limits, Loaded, LoadedModule, Loader, ModuleId, version_of};
 pub use path::{PathError, RelPath};
 pub use registry::{MemoryRegistry, Registry, RegistryError};
 pub use scope::{Binding, Resolution, Scope};

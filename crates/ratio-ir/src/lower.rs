@@ -25,7 +25,7 @@ use ratio_syntax::ast::{
 use crate::ir::{
     ArgFrom, Arm, AssignOp, BinOp, Callee, Catch, EnumDef, Expr, ExprKind, FieldType, Func, Item,
     ItemId, ItemKind, ListItem, Lit, Loc, Module, Package, Param, Pattern, PlaceStep, Program,
-    PromptPart, RecordPart, RecordPat, SectionKind, Stmt, Type, UnOp, VariantDef,
+    PromptPart, RecordPart, RecordPat, SectionKind, Signature, Stmt, Type, UnOp, VariantDef,
 };
 
 /// Why a program could not be lowered.
@@ -136,6 +136,8 @@ pub fn lower(loaded: &Loaded, checked: &Checked) -> Result<Program, LowerError> 
     let done = crate::stack::run(|max_depth| {
         let mut program = lower_on(loaded, checked, max_depth)?;
         crate::canon::finish(&mut program, max_depth).ok_or(LowerError::TooDeep)?;
+        crate::closure::finish(&mut program, loaded)
+            .ok_or_else(|| LowerError::Internal("a package's closure".to_owned()))?;
         Ok(program)
     });
     done.unwrap_or(Err(LowerError::TooDeep))
@@ -176,8 +178,11 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
             .table(ModuleId(i))
             .is_some_and(|t| !t.items.is_empty())
             || m.ast.items.is_empty();
-        for item in &m.ast.items {
+        for (index, item) in m.ast.items.iter().enumerate() {
             items.push(if has_table { l.item(item)? } else { None });
+            if has_table && let ast::ItemKind::Harness(decl) = &item.kind {
+                l.signature(i, index, decl)?;
+            }
         }
         l.prog.modules.push(Module {
             package: package.clone(),
@@ -191,6 +196,7 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
                 name: package,
                 modules: vec![index],
                 hash: [0; 32],
+                closure_hash: [0; 32],
             }),
         }
     }
@@ -503,6 +509,38 @@ impl Lowerer<'_> {
             attrs,
             kind,
         }))
+    }
+
+    /// Records the signature of harness `index` of module `module`.
+    fn signature(&mut self, module: usize, index: usize, decl: &ast::HarnessDecl) -> Res_<()> {
+        let Some(Some(ty)) = self
+            .checked
+            .table(ModuleId(module))
+            .map(|t| t.items.get(index).copied().flatten())
+        else {
+            return internal("a harness without a type");
+        };
+        let Ty::Harness(ps, ret) = self.checked.types.get(ty).clone() else {
+            return internal("a harness whose type is not a harness type");
+        };
+        let mut params = Vec::with_capacity(ps.len());
+        for (p, t) in decl.params.iter().zip(ps.iter()) {
+            params.push((
+                p.name.name.clone(),
+                self.type_index(*t)?,
+                p.default.is_some(),
+            ));
+        }
+        let returns = self.type_index(ret)?;
+        self.prog.signatures.push(Signature {
+            item: ItemId {
+                module: u32::try_from(module).unwrap_or(u32::MAX),
+                item: u32::try_from(index).unwrap_or(u32::MAX),
+            },
+            params,
+            returns,
+        });
+        Ok(())
     }
 
     fn params(&mut self, params: &[ast::Param]) -> Res_<Vec<Param>> {

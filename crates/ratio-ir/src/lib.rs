@@ -18,6 +18,7 @@
 )]
 
 pub mod canon;
+pub mod closure;
 mod ir;
 mod lower;
 pub mod prompts;
@@ -44,5 +45,11 @@ impl Package {
     #[must_use]
     pub fn hash_hex(&self) -> String {
         ratio_check::hex(&self.hash)
+    }
+
+    /// The closure hash in lower-case hexadecimal.
+    #[must_use]
+    pub fn closure_hash_hex(&self) -> String {
+        ratio_check::hex(&self.closure_hash)
     }
 }

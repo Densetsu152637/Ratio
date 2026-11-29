@@ -30,6 +30,21 @@ pub struct Program {
     pub types: Vec<Type>,
     /// One entry per package of the load, in the order its first module was loaded.
     pub packages: Vec<Package>,
+    /// Every harness's parameters and result, in module and source order: what a host decodes
+    /// a model's `run_harness` arguments through (chapter 07). Not part of the canonical form
+    /// (the items' declarations are), so it changes no hash.
+    pub signatures: Vec<Signature>,
+}
+
+/// A harness's signature as a host calls it.
+#[derive(Clone, Debug)]
+pub struct Signature {
+    pub item: ItemId,
+    /// Its parameters in order: name, type (an index into [`Program::types`]) and whether it
+    /// has a default.
+    pub params: Vec<(String, u32, bool)>,
+    /// Its result type.
+    pub returns: u32,
 }
 
 /// A package: its source-qualified name and the hash of its canonical IR.
@@ -41,6 +56,10 @@ pub struct Package {
     pub modules: Vec<u32>,
     /// `sha256` over the canonical serialisation (see [`crate::canon`]).
     pub hash: [u8; 32],
+    /// `sha256` over the package's closure text: its IR hash with those of every package it
+    /// imports, transitively, their versions, the framing digest and the format versions
+    /// (see [`crate::closure`]; chapter 07). Authored versions are pinned and approved by it.
+    pub closure_hash: [u8; 32],
 }
 
 /// One module.
