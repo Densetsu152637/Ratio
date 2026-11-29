@@ -648,3 +648,86 @@ fn a_labelled_value_never_reaches_a_golden_or_a_testing_hosts_model() {
     );
     assert!(got.starts_with("raised secrecy"), "{got}");
 }
+
+#[test]
+fn a_test_holds_a_labelled_value_and_only_a_local_model_takes_it() {
+    let r = run(r#"
+test "hosted" {
+  eval.script_model([{ text: "s3cret", secret: true }, { text: "never" }])
+  let s = model.generate(prompt { task "a secret" })
+  let _ = model.generate(prompt { data s as "secret" })
+}
+
+test "local" {
+  eval.script_model([{ text: "s3cret", secret: true }, { text: "kept" }])
+  let s = model.generate(prompt { task "a secret" })
+  let r = model.generate(prompt { data s as "secret" }, opts: { model: "local" })
+  assert_eq(trust(r, "scripted"), "kept")
+}
+"#);
+    let hosted = outcome(&r, "hosted");
+    assert_eq!(hosted.kind.as_deref(), Some("Denied"), "{}", r.to_json());
+    assert!(
+        hosted
+            .message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("secret"),
+        "{}",
+        r.to_json()
+    );
+    passes(&r, "local");
+}
+
+#[test]
+fn fixtures_are_bounded_per_test() {
+    let dir = scratch("fixture-total");
+    std::fs::create_dir_all(dir.join("fixtures")).unwrap();
+    // 15 MiB of JSON text, read five times: past the 64 MiB a test may read in all.
+    let big = format!("\"{}\"", "x".repeat(15 * 1024 * 1024));
+    std::fs::write(dir.join("fixtures/big.json"), big).unwrap();
+    let r = run_with(
+        &[(
+            "main.ratio",
+            "test \"many reads\" {\n  let a = eval.fixture(\"big\")\n  let b = eval.fixture(\"big\")\n  let c = eval.fixture(\"big\")\n  let d = eval.fixture(\"big\")\n  let e = eval.fixture(\"big\")\n}\n",
+        )],
+        &TestOptions {
+            files: TestFiles::folder(&dir),
+            ..TestOptions::default()
+        },
+    );
+    let t = outcome(&r, "many reads");
+    assert_eq!(t.kind.as_deref(), Some("Invalid"), "{}", r.to_json());
+    assert!(t.message.as_deref().unwrap_or_default().contains("in all"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_fixture_is_refused() {
+    let dir = scratch("hardlink");
+    let outside = scratch("hardlink-outside");
+    std::fs::write(outside.join("secret.json"), "{}").unwrap();
+    std::fs::create_dir_all(dir.join("fixtures")).unwrap();
+    std::fs::hard_link(outside.join("secret.json"), dir.join("fixtures/input.json")).unwrap();
+    let r = run_with(
+        &[(
+            "main.ratio",
+            "test \"linked\" { let _ = eval.fixture(\"input\") }\n",
+        )],
+        &TestOptions {
+            files: TestFiles::folder(&dir),
+            ..TestOptions::default()
+        },
+    );
+    let t = outcome(&r, "linked");
+    assert_eq!(t.kind.as_deref(), Some("Invalid"), "{}", r.to_json());
+    assert!(
+        t.message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("hard link")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
+}

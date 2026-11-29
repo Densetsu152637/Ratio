@@ -683,11 +683,13 @@ impl SuiteReport {
     }
 }
 
-/// The session a run starts in: the suite's budget, `sees` empty, unattended.
+/// The session a run starts in: the suite's budget, unattended, and `sees` only `secrets`, as
+/// a test's.
 fn run_scope(budget: Caps) -> Scope {
     let mut scope = Scope::session();
     scope.attended = false;
     scope.budget = budget;
+    scope.sees = Sees::NONE.with(crate::frame::SeesItem::Secrets);
     scope
 }
 

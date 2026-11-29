@@ -162,9 +162,79 @@ fn open_read(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-#[cfg(not(windows))]
+/// `O_NOFOLLOW`, whose value differs by platform (the standard library does not name it):
+/// an open of a symbolic link fails instead of following it.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const O_NOFOLLOW: i32 = 0x100;
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "powerpc",
+        target_arch = "powerpc64"
+    )
+))]
+const O_NOFOLLOW: i32 = 0o100_000;
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    not(any(
+        target_arch = "aarch64",
+        target_arch = "arm",
+        target_arch = "powerpc",
+        target_arch = "powerpc64"
+    ))
+))]
+const O_NOFOLLOW: i32 = 0o400_000;
+/// Another Unix: no flag; the walk's checks and the handle's recheck still refuse a link.
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
+        target_os = "linux",
+        target_os = "android"
+    ))
+))]
+const O_NOFOLLOW: i32 = 0;
+
+#[cfg(unix)]
+fn open_read(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn open_read(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().read(true).open(path)
+}
+
+/// Whether the opened file has another name (a hard link), which would let a fixture be a
+/// file outside the package. Unix only: the standard library cannot count links on Windows,
+/// where the walk refuses every reparse point instead.
+#[cfg(unix)]
+fn hard_linked(meta: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() > 1
+}
+
+#[cfg(not(unix))]
+fn hard_linked(_: &Metadata) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -178,8 +248,19 @@ fn create_exclusive(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-/// `O_CREAT | O_EXCL`: fails on any existing entry, a link included, and never follows one.
-#[cfg(not(windows))]
+/// `O_CREAT | O_EXCL | O_NOFOLLOW`: fails on any existing entry, a link included, and never
+/// follows one.
+#[cfg(unix)]
+fn create_exclusive(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn create_exclusive(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
@@ -207,6 +288,12 @@ fn read_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, HostError> {
     if !opened.is_file() || is_link(&opened) {
         return Err(invalid(format!(
             "`{}` changed into a link while it was read",
+            path.display()
+        )));
+    }
+    if hard_linked(&opened) {
+        return Err(invalid(format!(
+            "`{}` has another name (a hard link), which tests may not read",
             path.display()
         )));
     }
@@ -342,6 +429,15 @@ pub fn write_golden(files: &TestFiles, name: &str, text: &str) -> Result<(), Hos
         .write_all(text.as_bytes())
         .and_then(|()| file.sync_all());
     drop(file);
+    // The folder is checked again just before the rename: it must still be a folder and not a
+    // reparse point swapped in since it was first checked.
+    if written.is_ok() && !matches!(folder(&dir), Ok(true)) {
+        let _ = fs::remove_file(&temp);
+        return Err(invalid(format!(
+            "`{}` changed while the golden was written",
+            dir.display()
+        )));
+    }
     let done = written.and_then(|()| fs::rename(&temp, &target));
     if let Err(e) = done {
         let _ = fs::remove_file(&temp);

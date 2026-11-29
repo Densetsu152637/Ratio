@@ -9,7 +9,7 @@
 //! then source order, names a test of a module other than the package's entry
 //! `<module path>::<name>`, and runs each as the entry of a session at the path `test@<index>`:
 //! chapter 07's default limits, no budget but what its `with` blocks set, unattended (so
-//! `session.ask` and `think.clarify` raise `Question`), `sees` empty, and the seed
+//! `session.ask` and `think.clarify` raise `Question`), `sees` only `secrets`, and the seed
 //! `sha256("ratio-test" ‖ build hash ‖ name)`.
 //!
 //! **The testing host** ([`TestingHost`]) answers every effect from the test's own script: a
@@ -34,7 +34,7 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::frame::{Card, FrameCtx, Location, Scope, Sees, Session};
+use crate::frame::{Card, FrameCtx, Location, Scope, Sees, SeesItem, Session};
 use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
     EffectKey, Finish, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
@@ -130,7 +130,14 @@ pub struct TestingHost {
     output_tokens: AtomicU64,
     cost: AtomicU64,
     headless: Option<HeadlessTask>,
+    /// Fixture text read so far ([`MAX_FIXTURE_TOTAL`]).
+    fixture_bytes: AtomicU64,
 }
+
+/// The most fixture text one test (or suite run) reads in all: four fixtures of the largest
+/// size. A fixture's value is built before the machine's heap sees it, so this bounds the
+/// memory fixtures take to a constant factor of it, however often a test reads them.
+pub const MAX_FIXTURE_TOTAL: u64 = 64 * 1024 * 1024;
 
 impl std::fmt::Debug for TestingHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -167,6 +174,7 @@ impl TestingHost {
             output_tokens: AtomicU64::new(0),
             cost: AtomicU64::new(0),
             headless: None,
+            fixture_bytes: AtomicU64::new(0),
         }
     }
 
@@ -581,6 +589,15 @@ impl TestingHost {
             .and_then(Value::as_text)
             .unwrap_or_default();
         let text = files::fixture(&self.files, name)?;
+        let total = self
+            .fixture_bytes
+            .fetch_add(text.len() as u64, Ordering::SeqCst)
+            .saturating_add(text.len() as u64);
+        if total > MAX_FIXTURE_TOTAL {
+            return Err(invalid(format!(
+                "a test may read at most {MAX_FIXTURE_TOTAL} bytes of fixtures in all"
+            )));
+        }
         crate::json::parse(&crate::Heap::unmetered(), &text, Labels::NONE).map_err(|f| {
             invalid(format!(
                 "fixture `{name}` is not JSON within the limits: {}",
@@ -855,14 +872,20 @@ impl Host for TestingHost {
         Arc::clone(&self.inner).count_tokens(frame, what)
     }
 
-    /// The test's models: a card the script set, else a hosted model (so a secret never
-    /// reaches one) priced at zero (so a cost budget admits it; a scripted `usage.cost` is
-    /// what it is charged).
+    /// The test's models: a card the script set; else a model named `local` or `local:<name>`
+    /// is a local scripted model (a secret may reach it), and any other a hosted one (a secret
+    /// never reaches it); all priced at zero (so a cost budget admits them; a scripted
+    /// `usage.cost` is what a call is charged).
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
         self.inner.resolve_model(frame, model).or_else(|_| {
-            Ok(ModelCard {
+            let local = &*model.0 == "local" || model.0.starts_with("local:");
+            let card = ModelCard {
                 name: Arc::clone(&model.0),
-                location: Location::Cloud,
+                location: if local {
+                    Location::Local
+                } else {
+                    Location::Cloud
+                },
                 card: Card {
                     max_output: None,
                     window: None,
@@ -870,9 +893,13 @@ impl Host for TestingHost {
                         input: 0,
                         output: 0,
                     }),
-                    local: false,
+                    local,
                 },
-            })
+            };
+            // The scripted host underneath answers the call and enforces the engine's sink
+            // from its own cards: it is given the card it would not otherwise know.
+            self.inner.card(card.clone());
+            Ok(card)
         })
     }
 
@@ -1221,11 +1248,13 @@ pub fn run(
     })
 }
 
-/// The test's session scope: unattended, seeing nothing, no budget.
+/// The test's session scope: unattended, no budget, and `sees` only `secrets`, so a test can
+/// hold a labelled value (a reply scripted `secret: true`) and check where it may go. A test
+/// has no authority (every effect is the script's), so nothing is widened by it.
 fn test_scope() -> Scope {
     let mut scope = Scope::session();
     scope.attended = false;
-    scope.sees = Sees::NONE;
+    scope.sees = Sees::NONE.with(SeesItem::Secrets);
     scope
 }
 
