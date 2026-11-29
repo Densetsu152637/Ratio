@@ -258,14 +258,15 @@ fn gather(cx: &Cx<'_>, xs: &Value) -> Result<Nums, RtError> {
     let charge = charged(cx, cost::SLOT.saturating_mul(l.len()))?;
     let mut v = Vec::with_capacity(usize::try_from(l.len()).unwrap_or(0));
     let mut bad = false;
-    let mut cur = l.cursor();
     let mut ticker = Ticker::default();
-    while let Some(e) = cur.next() {
-        match num_f64(&e) {
-            Some(f) => v.push(f),
-            None => bad = true,
+    for leaf in l.leaves() {
+        for e in leaf {
+            match num_f64(e) {
+                Some(f) => v.push(f),
+                None => bad = true,
+            }
         }
-        ticker.tick(cx, 1)?;
+        ticker.tick(cx, leaf.len())?;
     }
     work::add(l.len());
     if bad {
@@ -430,11 +431,10 @@ pub(super) fn mode(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     // The elements and the index permutation are two buffers of `n` slots.
     let _charge = charged(cx, cost::SLOT.saturating_mul(n).saturating_mul(2))?;
     let mut items: Vec<Value> = Vec::with_capacity(usize::try_from(n).unwrap_or(0));
-    let mut cur = l.cursor();
     let mut copy_ticker = Ticker::default();
-    while let Some(v) = cur.next() {
-        items.push(v);
-        copy_ticker.tick(cx, 1)?;
+    for leaf in l.leaves() {
+        items.extend_from_slice(leaf);
+        copy_ticker.tick(cx, leaf.len())?;
     }
     let mut order: Vec<u32> = Vec::with_capacity(items.len());
     for chunk_start in (0..items.len()).step_by(CHUNK) {
@@ -516,24 +516,25 @@ fn arg_extreme(cx: &Cx<'_>, args: &Args, largest: bool) -> Result<Value, RtError
     let mut best: Option<(u64, Value)> = None;
     let mut i = 0u64;
     let mut bad = false;
-    let mut cur = l.cursor();
     let mut ticker = Ticker::default();
-    while let Some(v) = cur.next() {
-        match &v.repr {
-            Repr::Float(f) if f.is_nan() => {}
-            Repr::Int(_) | Repr::Float(_) | Repr::Duration(_) | Repr::Money(_) => {
-                let better = best.as_ref().is_none_or(|(_, b)| {
-                    let o = cmp_natural(&v, b);
-                    if largest { o.is_gt() } else { o.is_lt() }
-                });
-                if better {
-                    best = Some((i, v.clone()));
+    for leaf in l.leaves() {
+        for v in leaf {
+            match &v.repr {
+                Repr::Float(f) if f.is_nan() => {}
+                Repr::Int(_) | Repr::Float(_) | Repr::Duration(_) | Repr::Money(_) => {
+                    let better = best.as_ref().is_none_or(|(_, b)| {
+                        let o = cmp_natural(v, b);
+                        if largest { o.is_gt() } else { o.is_lt() }
+                    });
+                    if better {
+                        best = Some((i, v.clone()));
+                    }
                 }
+                _ => bad = true,
             }
-            _ => bad = true,
+            i += 1;
         }
-        i += 1;
-        ticker.tick(cx, 1)?;
+        ticker.tick(cx, leaf.len())?;
     }
     work::add(l.len());
     if bad {
