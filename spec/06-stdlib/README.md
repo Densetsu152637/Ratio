@@ -15,11 +15,11 @@ module has its own page.
 | `context` | [context.md](context.md) | Conversations, transcripts, pins, compaction, notices, token budgets, safe points, large inputs | 35 |
 | `session` | [session.md](session.md) | The user, approvals, notifications, plans, checkpoints, branches | 22 |
 | `state` | [session.md](session.md#state-package-state) | The package's declared state | 4 |
-| `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs (15 submodules) | 213 |
+| `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators (17 submodules) | 238 |
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
 | `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 20 |
-| **Total** | | | **479** |
+| **Total** | | | **504** |
 
 ## How entries are written
 
@@ -148,6 +148,7 @@ type DiffStats = { added: Int, removed: Int, unchanged: Int }
 type Url<T> = { scheme: T, host: T, port?: Int, path: T, query: Map<T, T>, fragment?: T }
 
 // Results and stopping
+// The combinators on `Result<T>` and on options `T?` are the `either` and `maybe` submodules of `data`.
 enum Result<T> { Ok { value: T }, Err { error: Error } }
 enum JsonType { null, bool, number, string, array, object }          // json.type_of
 type Violation = { pointer: Untrusted<Str>, message: Untrusted<Str> }   // json.validate: where, and why

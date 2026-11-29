@@ -204,6 +204,9 @@ list.take	<T>(xs: [T], n: Int) -> [T]	pure	log
 list.drop	<T>(xs: [T], n: Int) -> [T]	pure	log
 list.take_while	<T>(xs: [T], f: fn(T) -> Bool) -> [T]	pure	linear
 list.slice	<T>(xs: [T], start: Int, end: Int? = none) -> [T]	pure	log
+list.scan	<T, A>(xs: [T], init: A, f: fn(A, T) -> A) -> [A]	pure	linear
+list.zip_with	<A, B, C>(xs: [A], ys: [B], f: fn(A, B) -> C) -> [C]	pure	linear
+list.comprehend	<T, U>(xs: [T], keep: fn(T) -> Bool, f: fn(T) -> U) -> [U]	pure	linear
 map.from	<K, V>(pairs: [(K, V)]) -> Map<K, V>	pure	nlogn
 map.len	<K, V>(m: Map<K, V>) -> Int	pure	const
 map.is_empty	<K, V>(m: Map<K, V>) -> Bool	pure	const
@@ -302,6 +305,28 @@ codec.hex_encode	(s: S) -> S	pure	linear
 codec.hex_decode	(s: S) -> S?	pure	linear
 codec.csv_parse	(s: S, header: Bool = true, delimiter: Str = ",") -> [Map<S, S>]	pure	linear
 codec.csv_write	(rows: [Map<Str, S>], delimiter: Str = ",") -> S	pure	linear
+either.map	<T, U>(r: Result<T>, f: fn(T) -> U) -> Result<U>	pure	const
+either.and_then	<T, U>(r: Result<T>, f: fn(T) -> Result<U>) -> Result<U>	pure	const
+either.map_err	<T>(r: Result<T>, f: fn(Error) -> Error) -> Result<T>	pure	const
+either.or_else	<T>(r: Result<T>, f: fn(Error) -> Result<T>) -> Result<T>	pure	const
+either.unwrap_or	<T>(r: Result<T>, d: T) -> T	pure	const
+either.unwrap_or_else	<T>(r: Result<T>, f: fn(Error) -> T) -> T	pure	const
+either.or_raise	<T>(r: Result<T>) -> T	pure	const
+either.ok	<T>(r: Result<T>) -> T?	pure	const
+either.is_ok	<T>(r: Result<T>) -> Bool	pure	const
+either.is_err	<T>(r: Result<T>) -> Bool	pure	const
+either.zip	<A, B>(a: Result<A>, b: Result<B>) -> Result<(A, B)>	pure	const
+either.sequence	<T>(rs: [Result<T>]) -> Result<[T]>	pure	const
+either.traverse	<T, U>(xs: [T], f: fn(T) -> Result<U>) -> Result<[U]>	pure	const
+maybe.map	<T, U>(x: T?, f: fn(T) -> U) -> U?	pure	const
+maybe.and_then	<T, U>(x: T?, f: fn(T) -> U?) -> U?	pure	const
+maybe.or_else	<T>(x: T?, f: fn() -> T?) -> T?	pure	const
+maybe.unwrap_or_else	<T>(x: T?, f: fn() -> T) -> T	pure	const
+maybe.ok_or	<T>(x: T?, err: Error) -> Result<T>	pure	const
+maybe.filter	<T>(x: T?, p: fn(T) -> Bool) -> T?	pure	const
+maybe.zip	<A, B>(a: A?, b: B?) -> (A, B)?	pure	const
+maybe.is_some	<T>(x: T?) -> Bool	pure	const
+maybe.is_none	<T>(x: T?) -> Bool	pure	const
 eval.run_tests	(command: Str, format: TestFormat = auto, timeout: Duration = 600s) -> Untrusted<TestReport>	tool:run_command	-
 eval.metric	(name: Str, value: Float, tags: Map<Str, Str> = {}) -> ()	effect	-
 eval.score	(name: Str, value: Float, reason: Untrusted<Str>? = none) -> ()	effect	-
