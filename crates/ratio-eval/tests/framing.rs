@@ -437,9 +437,7 @@ fn live_tag(s: &str, _own: &str) -> Option<usize> {
             if k > 16 || odd {
                 return Some(i);
             }
-            if after.get(k).is_some_and(|&n| {
-                !n.is_ascii() || n.is_ascii_alphabetic() || matches!(n, '_' | '|' | '!')
-            }) {
+            if after.get(k).is_some_and(|&n| !live_after_tag_o(n)) {
                 return Some(i);
             }
             continue;
@@ -563,6 +561,50 @@ fn the_round_two_bypasses_are_defused() {
     ] {
         assert_eq!(framing::defuse(t, "data"), t);
     }
+}
+
+/// The oracle's live set, from its definition rather than the implementation's list: an ASCII
+/// digit, space, or ASCII punctuation other than `_`, `|` and `!`.
+fn live_after_tag_o(n: char) -> bool {
+    n.is_ascii_digit() || n == ' ' || (n.is_ascii_punctuation() && !matches!(n, '_' | '|' | '!'))
+}
+
+/// Every ASCII character after `<`: skipped (exactly tab, line feed, carriage return, space and
+/// `/`), keeping the opener live (exactly the live list), or defusing it (everything else, VT,
+/// FF and every other control included). The lists match the oracle's definition exactly.
+#[test]
+fn every_ascii_character_after_a_tag_opener_follows_the_lists() {
+    let skip: Vec<char> = (0u8..0x80)
+        .map(char::from)
+        .filter(|c| framing::TAG_SKIP.contains(c))
+        .collect();
+    assert_eq!(skip, ['\t', '\n', '\r', ' ']);
+    assert_eq!(framing::TAG_SKIP.len(), 4);
+    for u in 0u8..0x80 {
+        let c = char::from(u);
+        assert_eq!(
+            framing::TAG_LIVE.contains(&c),
+            live_after_tag_o(c),
+            "live list at {u:#04x}"
+        );
+        if skip.contains(&c) || c == '/' {
+            let t = format!("<{c}1");
+            assert_eq!(framing::defuse(&t, "data"), t, "{u:#04x}");
+            let t = format!("<{c}a");
+            assert_eq!(framing::defuse(&t, "data"), format!("<\\{c}a"), "{u:#04x}");
+        } else {
+            let t = format!("<{c}");
+            let want = if live_after_tag_o(c) {
+                t.clone()
+            } else {
+                format!("<\\{c}")
+            };
+            let d = framing::defuse(&t, "data");
+            assert_eq!(d, want, "{u:#04x}");
+            assert_eq!(live_tag(&d, "data"), None, "{u:#04x}");
+        }
+    }
+    assert_eq!(framing::TAG_LIVE.len(), 40);
 }
 
 /// The safe set: after a tag opener and any ASCII gap, every non-ASCII character defuses it,
