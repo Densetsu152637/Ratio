@@ -1,0 +1,25 @@
+// arg: secret [1]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps <= +8
+// case loop: scan secret
+// case vec: scan secret
+
+// Pair 16, E-7: form B (the combinators a chain block desugars to) against form D (explicit
+// `match`) on the arguments of pair 16a. Each `and_then` adds its receiver's own labels, and
+// each `match` the own labels of the variant its patterns examined (chapter 03, implicit flows
+// in values), so B and D carry the same labels at every level: D = B.
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn f(xs: [Int]) -> Result<Int> { xs.map(|x| ok(x)).first() ?? ok(0) }
+fn g(a: Int) -> Result<Int> { Err { error: fail("b", "b after {a}") } }
+fn h(b: Int) -> Int { b + 1 }
+fn loop_d(xs: [Int]) -> Result<Int> {
+  match f(xs) {
+    Ok { value: a } => match g(a) {
+      Ok { value: b } => ok(h(b)),
+      Err { error } => Err { error },
+    },
+    Err { error } => Err { error },
+  }
+}
+fn vec_b(xs: [Int]) -> Result<Int> { either.and_then(f(xs), |a| either.and_then(g(a), |b| ok(h(b)))) }

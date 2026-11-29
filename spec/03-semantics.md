@@ -273,9 +273,28 @@ labelled one.
 including scalars (`text.len(s)` of a secret `s` is secret), because one bit can be the bit that
 matters. `Json` carries labels on its leaves: `json.encode` and `json.stringify` of a labelled
 value give labelled JSON, and `json.decode` keeps them. `hash.*` of a labelled value is labelled
-too; only the redaction digest below is exempt. Branching on a secret `Bool` is allowed; that
-implicit flow is outside the guarantee, as for taint. The labels combine: a secret file's contents
-are secret and untrusted.
+too; only the redaction digest below is exempt. Branching on a secret `Bool` is allowed; its
+implicit flows are outside the guarantee, as for taint, except in the values below. The labels
+combine: a secret file's contents are secret and untrusted.
+
+**Implicit flows in values.** The value of a branching expression carries the labels of what
+chose it, as hardening rather than a guarantee. The value of an `if` carries its condition's own
+labels, whichever branch is taken, and the `()` of an `if` without `else` carries them too. The
+value of an `if let`, a `while let` or a `match` carries the own labels of every value node that
+a tested pattern **examined**, in the arms tried up to and including the chosen one: each node
+matched against a pattern other than `_`, a binding or `|` (whose alternatives examine it), as
+far as the match went, so the parts a failed pattern never reached, the parts under `_` or a
+binding, and the arms after the chosen one add nothing. An option tested by `if let` or
+`while let` is examined for presence (a present option is its value, so the value's own labels
+count). It also carries the result of every guard evaluated, including the guards of `catch`
+arms, whether the guard passed or failed. A `while let` adds the tests of every iteration to
+its final `()`. The labels are added to the value's own labels; a container keeps its summary
+(chapter 06, `data`). Adding them costs no steps or heap. Everything else stays an implicit flow
+the labels do not track: a branch used as a statement, a `var` assigned inside a branch,
+`break v`, an early `return`, a `while` condition, a raise from inside a branch, whether a
+`try` or its `catch` gave the value, a raise that no `catch` arm matched and the `Invalid` of a
+`match` with no matching arm. So `n = if secret { 1 } else { 2 }` labels `n`,
+but `if secret { n = 1 }` does not, and threat T11's residual risk is unchanged (chapter 07).
 
 **Conversations are labelled.** Labels attach to **messages**: a message appended with a
 labelled value (by `context.append_*`, a tool result from `tools.dispatch`) is labelled, and so is
@@ -434,7 +453,9 @@ Bindings are in scope in the first block only.
 - A loop and the vectorised built-in that does the same work (chapter 06, `data`, *Loops and
   built-ins*) give the same values and raise the same error kind at the same element; the
   built-in's labels include the loop's, and add those of every callback result that decided a
-  choice, an implicit flow the loop does not track.
+  choice where the loop decides by a statement, an implicit flow the loop does not track. A loop
+  that assigns the value of a branch tracks the labels that decided it (*Implicit flows in
+  values* above), and then its labels equal the built-in's.
 - `return` leaves the enclosing function or harness; inside a closure, it leaves the closure.
 
 ## Errors
