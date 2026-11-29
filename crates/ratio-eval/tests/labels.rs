@@ -555,7 +555,7 @@ fn branch_labels_cost_no_steps_or_heap() {
     }
 }
 
-const NON_GOALS: &str = r#"
+const NON_GOALS: &str = r"
 fn stmt_if(c: Bool) -> Int {
   var n = 0
   if c { n = 1 }
@@ -579,7 +579,7 @@ fn early_return(c: Bool) -> Int {
   if c { return 1 }
   2
 }
-"#;
+";
 
 /// Documentation: these stay implicit flows the labels do not track (chapter 03; T11's
 /// residual risk). A branch taken as a statement, a `var` assigned inside a branch, `break v`
