@@ -1,4 +1,5 @@
-// expect: check-error C0043 at 6:1
+// expect: check-error C0043 at 7:1
+// expect: check-error C0043 at 9:19
 
 // An authored package may not declare `@turn`: it can never become a session's root harness
 // (chapter 07, authored rules). `@task` is allowed.

@@ -96,19 +96,15 @@ impl FrameOrigin {
                 | (FrameOrigin::Harness { .. }, FrameKind::Harness)
         )
     }
+}
 
-    /// Whether the frame enters a harness of an authored package (`authored:session/vote`),
-    /// whose name the loader gives from the package's source, never from its text. Such a
-    /// frame never holds secrets (chapter 07: an authored harness sees no secrets).
-    #[must_use]
-    pub fn is_authored(&self) -> bool {
-        match self {
-            FrameOrigin::Entry { package, .. } | FrameOrigin::Harness { package, .. } => {
-                package.starts_with("authored:")
-            }
-            FrameOrigin::Session | FrameOrigin::Block { .. } => false,
-        }
-    }
+/// What the opening frame's harness is, for the authored rules (chapter 07; stage 21): whether
+/// its package is authored ([`crate::Prepared::is_authored`], from the package's source) and
+/// whether it is a declared `@task` entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AuthoredGate {
+    pub authored: bool,
+    pub task_entry: bool,
 }
 
 /// One element of a branch path: `c<construct site>#<occurrence>.b<branch index>`, or for the
@@ -315,6 +311,7 @@ impl FrameStack {
         site: u32,
         loc: Loc,
         origin: FrameOrigin,
+        gate: AuthoredGate,
     ) -> Result<(), OpenError> {
         if !origin.fits(kind) {
             return Err(OpenError {
@@ -341,7 +338,7 @@ impl FrameStack {
         // An authored harness never sees secrets, at either tier (chapter 07): asking for them
         // is refused, and inheriting them (an entry, a `fork` frame) drops them. Its blocks
         // and callees are attenuated from it, so they never regain them.
-        if origin.is_authored() {
+        if gate.authored {
             if request.sees.set.has(SeesItem::Secrets) {
                 return Err(refuse(Refusal {
                     depth: false,
@@ -350,6 +347,18 @@ impl FrameStack {
                 }));
             }
             scope.sees = scope.sees.without(SeesItem::Secrets);
+            // Only a declared `@task` entry may hold its own main conversation: any other
+            // authored frame there could replace the main system prompt or append to the
+            // user's conversation (the main system prompt and every main-conversation setting
+            // come with `context: main`, so refusing it refuses them).
+            if scope.context == super::scope::Context::Main && !gate.task_entry {
+                return Err(refuse(Refusal {
+                    depth: false,
+                    dimension: super::scope::Dimension::Context,
+                    message: "an authored harness that is not a `@task` entry may not use the                               main conversation"
+                        .to_owned(),
+                }));
+            }
         }
         // Defence in depth: what attenuation computed must pass the host's own check.
         if let Err(d) = check_within(&parent_scope, &scope, kind) {
@@ -534,6 +543,11 @@ impl FrameStack {
     }
 
     /// The frame below the top one (the caller of the top frame), if any.
+    /// The origins of every open frame, innermost first.
+    pub(crate) fn origins(&self) -> impl Iterator<Item = &FrameOrigin> {
+        self.frames.iter().rev().map(|f| &f.ctx.origin)
+    }
+
     pub(crate) fn below_top(&self) -> Option<&FrameCtx> {
         let n = self.frames.len();
         (n >= 2).then(|| &self.frames[n - 2].ctx)

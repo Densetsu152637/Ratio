@@ -1,0 +1,23 @@
+// expect: check-error C0043 at 9:57
+// expect: check-error C0043 at 14:19
+// expect: check-error C0043 at 18:51
+
+// An authored harness that is not a `@task` entry may not use the main conversation: it could
+// replace the main system prompt or append to the user's conversation (chapter 07). Its
+// declared `context` is written as `fresh`, `fork` or `none`; a spread base is refused too.
+
+harness takes(x: Untrusted<Str>) -> Int with { context: main } { 1 }
+
+const MODE: ContextMode = main
+
+harness named(x: Untrusted<Str>) -> Int
+  with { context: MODE }
+{ 1 }
+
+const BASE: HarnessConfig = { context: main }
+harness spread(x: Untrusted<Str>) -> Int with { ..BASE } { 1 }
+
+harness fresh(x: Untrusted<Str>) -> Int with { context: fresh } { 1 }
+
+@task
+pub harness task(t: TaskInput) -> Report with { context: main } { { text: "x", ok: true } }

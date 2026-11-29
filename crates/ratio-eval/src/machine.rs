@@ -3668,7 +3668,16 @@ impl Machine {
                         Signal::Raise(_) => FrameOutcome::Raised,
                         _ => FrameOutcome::Returned,
                     };
+                    // An error leaving an authored harness carries none of its text as
+                    // trusted (stage 21).
+                    let authored = self.p.is_authored(&self.frames.top().ctx.origin);
                     self.close_top(outcome);
+                    let s = match s {
+                        Signal::Raise(e) if authored => {
+                            Signal::Raise(crate::error::from_authored(&self.p, e))
+                        }
+                        s => s,
+                    };
                     return self.unwind_on(self.crossing(s, index));
                 }
                 K::PromptRoot => {
@@ -3775,8 +3784,12 @@ impl Machine {
             self.fail(e);
             return false;
         }
+        let gate = crate::frame::stack::AuthoredGate {
+            authored: self.p.is_authored(&origin),
+            task_entry: self.p.is_task_entry(&origin),
+        };
         match self.frames.open(
-            self.steps, kind, &request, settings, name, site, loc, origin,
+            self.steps, kind, &request, settings, name, site, loc, origin, gate,
         ) {
             Ok(()) => {
                 // An entry with `context: main` whose configuration sets `system` replaces

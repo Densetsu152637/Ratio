@@ -234,6 +234,27 @@ impl Machine {
             .map_or_else(|| Arc::from("?"), |(p, _)| Arc::clone(p))
     }
 
+    /// Whose cache entries and package state the code at `loc` reads and writes: its package,
+    /// or, while any open frame is an authored harness's, `<package>@<the innermost authored
+    /// package>` (stage 21), so authored code calling a trusted package's `cached`, `memo`,
+    /// `once` or `state` never writes where that package's trusted callers read.
+    fn namespace_of(&self, loc: Loc) -> Arc<str> {
+        let package = self.package_of(loc);
+        let authored = self.frames.origins().find_map(|o| match o {
+            crate::frame::FrameOrigin::Entry { package, .. }
+            | crate::frame::FrameOrigin::Harness { package, .. }
+                if self.p.authored.contains(package) =>
+            {
+                Some(Arc::clone(package))
+            }
+            _ => None,
+        });
+        match authored {
+            Some(a) if a != package => Arc::from(format!("{package}@{a}")),
+            _ => package,
+        }
+    }
+
     // ---- rand ----
 
     fn draw(
@@ -685,7 +706,7 @@ impl Machine {
             ));
         }
         let type_digest = type_digest.unwrap_or([0; 32]);
-        let package = self.package_of(loc);
+        let package = self.namespace_of(loc);
         let frame = Arc::clone(&self.frames.top().ctx.path);
         let mut input = Vec::with_capacity(text.len() + 128);
         for part in [
@@ -778,7 +799,7 @@ impl Machine {
             frame: Arc::clone(&self.frames.top().ctx.path),
             ttl: None,
             ty: None,
-            package: self.package_of(loc),
+            package: self.namespace_of(loc),
             type_hex: String::new(),
             f: m.f.clone(),
             arg: Some(arg),
@@ -924,10 +945,10 @@ impl Machine {
         type_args: &[u32],
         loc: Loc,
     ) {
-        let package = self.package_of(loc);
-        let Some(&item) = self.p.states.get(&package) else {
+        let Some(&item) = self.p.states.get(&self.package_of(loc)) else {
             return self.invalid("the package declares no `state`", Labels::NONE, loc);
         };
+        let package = self.namespace_of(loc);
         if which != Internal::StateGet {
             // Writes: `sees.state`, outside concurrent branches, in an entry's frame.
             if !self.frames.top().ctx.scope.sees.has(SeesItem::State) {

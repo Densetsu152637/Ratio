@@ -23,7 +23,7 @@ use std::collections::BTreeSet;
 
 use ratio_names::{ModuleId, QualifiedName, Source};
 use ratio_syntax::Span;
-use ratio_syntax::ast::ItemKind;
+use ratio_syntax::ast::{self, ItemKind};
 
 use crate::analysis::Results;
 use crate::check::Checker;
@@ -139,6 +139,38 @@ impl Checker<'_> {
         seen
     }
 
+    /// `C0043`: a harness of an authored package that is not a `@task` entry may not take the
+    /// main conversation, so its declared `context` must be written as `fresh`, `fork` or
+    /// `none` (a spread base could set it, so it is refused too). The interpreter refuses
+    /// `context: main` for such frames by every route, call overrides included.
+    fn authored_context(&mut self, m: ModuleId, harness: &str, config: &ast::RecordLit) {
+        for field in &config.fields {
+            let (span, ok) = match field {
+                ast::FieldInit::Field { name, value } if name.name == "context" => (
+                    value.span,
+                    match &value.kind {
+                        ast::ExprKind::Name(n) => matches!(n.name.as_str(), "fresh" | "fork"),
+                        ast::ExprKind::Lit(ast::Lit::None) => true,
+                        _ => false,
+                    },
+                ),
+                ast::FieldInit::Shorthand(name) if name.name == "context" => (name.span, false),
+                ast::FieldInit::Spread(e) => (e.span, false),
+                _ => continue,
+            };
+            if !ok {
+                self.report(
+                    Origin::Module(m),
+                    Code::AuthoredTurn,
+                    span,
+                    format!(
+                        "`{harness}` is an authored harness that is not a `@task` entry, so it                          may not use the main conversation (chapter 07): write `context` as                          `fresh`, `fork` or `none`"
+                    ),
+                );
+            }
+        }
+    }
+
     /// `C0043` and `C0044` on the harnesses of authored module `m`.
     fn authored_items(&mut self, m: ModuleId) {
         let loaded = self.loaded;
@@ -148,6 +180,10 @@ impl Checker<'_> {
                 continue;
             };
             let mut entry = false;
+            let task = item.attrs.iter().any(|a| a.name.name == "task");
+            if !task && let Some(config) = &decl.config {
+                self.authored_context(m, &decl.name.name, config);
+            }
             for attr in &item.attrs {
                 match attr.name.name.as_str() {
                     "turn" => {

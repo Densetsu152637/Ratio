@@ -323,6 +323,10 @@ pub struct Prepared {
     pub(crate) closures: Vec<LoadedPackage>,
     /// Each harness's signature, by its item index ([`Entry`]).
     pub(crate) signatures: HashMap<u32, ir::Signature>,
+    /// The authored packages of the program, by name (from their source, chapter 07).
+    pub(crate) authored: std::collections::HashSet<Arc<str>>,
+    /// Every harness declared `@task`, as its frames' origin names it: `(package, key)`.
+    pub(crate) task_entries: std::collections::HashSet<(Arc<str>, Arc<str>)>,
     pub(crate) rt: Runtime,
     by_name: HashMap<(String, String), u32>,
     /// Each package's `state` item, by package name.
@@ -407,6 +411,34 @@ impl Prepared {
             harnesses,
             blocks,
         }
+    }
+
+    /// Whether a frame of `origin` enters a harness of an authored package (chapter 07): from
+    /// the package's source as the registry gave it, never from its name or text.
+    #[must_use]
+    pub fn is_authored(&self, origin: &crate::frame::FrameOrigin) -> bool {
+        match origin {
+            crate::frame::FrameOrigin::Entry { package, .. }
+            | crate::frame::FrameOrigin::Harness { package, .. } => self.authored.contains(package),
+            crate::frame::FrameOrigin::Session | crate::frame::FrameOrigin::Block { .. } => false,
+        }
+    }
+
+    /// Whether `origin` enters a harness declared `@task` (an authored `@task` entry may use
+    /// its own main conversation, chapter 07).
+    pub(crate) fn is_task_entry(&self, origin: &crate::frame::FrameOrigin) -> bool {
+        let (crate::frame::FrameOrigin::Entry { key, .. }
+        | crate::frame::FrameOrigin::Harness { key, .. }) = origin
+        else {
+            return false;
+        };
+        let package = match origin {
+            crate::frame::FrameOrigin::Entry { package, .. }
+            | crate::frame::FrameOrigin::Harness { package, .. } => package,
+            _ => return false,
+        };
+        self.task_entries
+            .contains(&(Arc::clone(package), Arc::clone(key)))
     }
 
     /// The closure hash of the package named `package` (`authored:session/vote`), if the
@@ -579,6 +611,13 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
                 c
             },
             signatures: HashMap::new(),
+            authored: program
+                .packages
+                .iter()
+                .filter(|pk| pk.authored)
+                .map(|pk| Arc::from(pk.name.as_str()))
+                .collect(),
+            task_entries: std::collections::HashSet::new(),
             rt,
             by_name: HashMap::new(),
             states: HashMap::new(),
@@ -642,6 +681,16 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
     for sig in &program.signatures {
         if let Some(&index) = p.item_index.get(&sig.item) {
             p.out.signatures.insert(index, sig.clone());
+        }
+        let module = program.modules.get(sig.item.module as usize);
+        let item = module.and_then(|m| m.items.get(sig.item.item as usize)?.as_ref());
+        if let (Some(m), Some(item)) = (module, item)
+            && sig.entry.as_deref() == Some("task")
+        {
+            p.out.task_entries.insert((
+                Arc::from(m.package.as_str()),
+                Arc::from(format!("{}::{}", m.path, item.name)),
+            ));
         }
     }
     if p.too_deep {

@@ -40,6 +40,10 @@ pub struct Program {
 #[derive(Clone, Debug)]
 pub struct Signature {
     pub item: ItemId,
+    /// Whether the harness is `pub`.
+    pub public: bool,
+    /// `Some("turn")` or `Some("task")` for an entry.
+    pub entry: Option<String>,
     /// Its parameters in order: name, type (an index into [`Program::types`]) and whether it
     /// has a default.
     pub params: Vec<(String, u32, bool)>,
@@ -60,6 +64,9 @@ pub struct Package {
     /// imports, transitively, their versions, the framing digest and the format versions
     /// (see [`crate::closure`]; chapter 07). Authored versions are pinned and approved by it.
     pub closure_hash: [u8; 32],
+    /// Whether the registry holds the package in an authored area (its `Source`, never its
+    /// text): its frames are authored frames (chapter 07). Not part of the canonical form.
+    pub authored: bool,
 }
 
 /// One module.

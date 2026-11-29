@@ -458,9 +458,24 @@ element named `with`. `meta.frame`, `meta.caller`, `meta.depth`, `meta.limits` a
 builds the `Question` error a callee raises to its caller, which propagates and is caught like
 any error (and is refused by `sees` like any other value).
 
-**Authored frames never see secrets (stage 21).** A frame entering a harness of an authored
-package (`FrameOrigin::is_authored`, from the package's source-qualified name, which the loader
-gives) is refused when it asks for `sees: { secrets: true }` (`Denied { by: attenuation }`), and
+**Authored frames (stage 21).** A frame entering a harness of an authored package
+(`Prepared::is_authored(&origin)`, from `ir::Package::authored`, which lowering takes from the
+package's `Source`, never from its name or text) is held to four rules:
+
+- **Errors carry no authored text as trusted.** An error unwinding out of such a frame is
+  rewritten (`error::from_authored`): a `User` tag becomes the fixed `"authored"`, the original
+  tag moves into `data` as untrusted JSON (`{ "tag": …, "data": <the original data> }`, the tag
+  keeping its labels), and the site becomes blank (no file, line, column or frame path). An
+  error already rewritten passes unchanged, so nested authored frames and re-raises inside the
+  authored code rewrite it once.
+- **Only a declared `@task` entry may hold the main conversation**: any other authored frame
+  with `context: main` (which brings the main system prompt and every main-conversation
+  setting) is refused, `Denied { by: attenuation }`.
+- **Caches and state are its own.** While any open frame is an authored harness's, `cached`,
+  `memo`, `once` and package `state` key their entries by `<package>@<authored package>`, so
+  authored code calling a trusted package's cached or stateful function never writes where that
+  package's trusted callers read.
+- **No secrets.** It is refused when it asks for `sees: { secrets: true }` (`Denied { by: attenuation }`), and
 otherwise opens without `secrets` even where it would inherit them (an entry, a `fork` frame),
 so a secret-labelled argument or result is refused (`Denied { by: sees }`) at either tier.
 Imperium's own record of such a frame should drop `secrets` too; the child is narrower than its
@@ -473,7 +488,11 @@ entry, json, labels, heap_limit)` reads the model's JSON object through each par
 (`json.decode`'s rules and violations), labels every value with the conversation's `labels`,
 charges a heap of `heap_limit` bytes while building, and returns the values in parameter order.
 Trailing parameters left out take their defaults; a defaulted parameter left out before a given
-one is refused (`Gap`), since a host passes values positionally.
+one is refused (`Gap`), since a host passes values positionally. A repeated top-level key is
+refused (`Repeated`, or `Unknown` when it names no parameter), escaped spellings included.
+`offerable` also refuses private harnesses and entries (`NotReachable`, from
+`ir::Signature::public` and `entry`), and parameter types with no JSON form a model could write
+(`Image`, prompts, handles, tasks, functions, ranges, tool names and sets, secrets).
 
 ## The host, the scheduler and the tape (stage 11a)
 

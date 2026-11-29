@@ -181,7 +181,7 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
         for (index, item) in m.ast.items.iter().enumerate() {
             items.push(if has_table { l.item(item)? } else { None });
             if has_table && let ast::ItemKind::Harness(decl) = &item.kind {
-                l.signature(i, index, decl)?;
+                l.signature(i, index, item, decl)?;
             }
         }
         l.prog.modules.push(Module {
@@ -197,6 +197,7 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize) -> Res_<Progra
                 modules: vec![index],
                 hash: [0; 32],
                 closure_hash: [0; 32],
+                authored: matches!(m.package.source, ratio_names::Source::Authored(_)),
             }),
         }
     }
@@ -512,7 +513,13 @@ impl Lowerer<'_> {
     }
 
     /// Records the signature of harness `index` of module `module`.
-    fn signature(&mut self, module: usize, index: usize, decl: &ast::HarnessDecl) -> Res_<()> {
+    fn signature(
+        &mut self,
+        module: usize,
+        index: usize,
+        item: &ast::Item,
+        decl: &ast::HarnessDecl,
+    ) -> Res_<()> {
         let Some(Some(ty)) = self
             .checked
             .table(ModuleId(module))
@@ -537,6 +544,13 @@ impl Lowerer<'_> {
                 module: u32::try_from(module).unwrap_or(u32::MAX),
                 item: u32::try_from(index).unwrap_or(u32::MAX),
             },
+            public: item.public,
+            entry: item
+                .attrs
+                .iter()
+                .map(|a| a.name.name.as_str())
+                .find(|a| matches!(*a, "turn" | "task"))
+                .map(str::to_owned),
             params,
             returns,
         });
