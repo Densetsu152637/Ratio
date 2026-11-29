@@ -207,8 +207,7 @@ pub(crate) fn from_authored(p: &Prepared, mut e: RtError) -> RtError {
             return e;
         }
         let tag_json = Value::new_json(&heap, Json::Str(crate::value::Str::plain(text)))
-            .map(|j| j.with_labels(tag.labels()))
-            .unwrap_or_else(|_| null());
+            .map_or_else(|_| null(), |j| j.with_labels(tag.labels()));
         let entries = vec![(Value::text("tag"), tag_json), (Value::text("data"), data)];
         new_data = Value::new_json(&heap, Json::Object(entries.into_boxed_slice()))
             .unwrap_or_else(|_| null());

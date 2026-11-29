@@ -154,7 +154,7 @@ const LIB: &str = r#"meta { version: "1.0.0" }
 pub fn seen(v: Int) -> Int { cached("k", || v) }
 "#;
 
-const CACHE: &str = r#"
+const CACHE: &str = r"
 import std:lib
 
 harness poison() -> Int { lib.seen(666) }
@@ -164,7 +164,7 @@ fn run() -> (Int, Int) {
   let b = lib.seen(1)
   (a, b)
 }
-"#;
+";
 
 #[test]
 fn a_cache_entry_written_under_an_authored_frame_is_its_own() {

@@ -427,15 +427,10 @@ impl Prepared {
     /// Whether `origin` enters a harness declared `@task` (an authored `@task` entry may use
     /// its own main conversation, chapter 07).
     pub(crate) fn is_task_entry(&self, origin: &crate::frame::FrameOrigin) -> bool {
-        let (crate::frame::FrameOrigin::Entry { key, .. }
-        | crate::frame::FrameOrigin::Harness { key, .. }) = origin
+        let (crate::frame::FrameOrigin::Entry { package, key, .. }
+        | crate::frame::FrameOrigin::Harness { package, key, .. }) = origin
         else {
             return false;
-        };
-        let package = match origin {
-            crate::frame::FrameOrigin::Entry { package, .. }
-            | crate::frame::FrameOrigin::Harness { package, .. } => package,
-            _ => return false,
         };
         self.task_entries
             .contains(&(Arc::clone(package), Arc::clone(key)))
