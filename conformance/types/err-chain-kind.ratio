@@ -1,0 +1,24 @@
+// expect: check-error C0049 at 10:10
+// expect: check-error C0049 at 17:10
+// expect: check-error C0049 at 23:8
+
+fn parse(s: Str) -> Result<Int> { Ok { value: 1 } }
+// Every bind is of the first bind's kind (design R-5).
+fn mixed(s: Str, x: Int?) -> Result<Int> {
+  do {
+    a <- parse(s)
+    b <- x
+    a + b
+  }
+}
+// A bind's source is a `Result` or an option.
+fn plain(n: Int) -> Result<Int> {
+  do {
+    a <- n
+    a
+  }
+}
+// A chain block ends with its value.
+fn no_value(s: Str) {
+  do { a <- parse(s) }
+}

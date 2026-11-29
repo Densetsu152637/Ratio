@@ -1,0 +1,26 @@
+// arg: secret [1]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps =
+// case vec: scan secret
+
+// Pair 16, E-7: form C written with `?` against 16a's form C written with `either.or_raise`,
+// which is what `?` desugars to (design R-4): one IR, so the same value, labels and steps.
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn f(xs: [Int]) -> Result<Int> { xs.map(|x| ok(x)).first() ?? ok(0) }
+fn g(a: Int) -> Result<Int> { Err { error: fail("b", "b after {a}") } }
+fn h(b: Int) -> Int { b + 1 }
+fn loop_or_raise(xs: [Int]) -> Result<Int> {
+  result(|| {
+    let a = either.or_raise(f(xs))
+    let b = either.or_raise(g(a))
+    h(b)
+  })
+}
+fn vec_question(xs: [Int]) -> Result<Int> {
+  result(|| {
+    let a = f(xs)?
+    let b = g(a)?
+    h(b)
+  })
+}

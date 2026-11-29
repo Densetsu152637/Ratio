@@ -155,6 +155,20 @@ codes! {
     /// bring in, a narrower `budget` or `sees` or the tools, is not part of the record built,
     /// so it is refused rather than dropped (chapter 04, "The configuration record").
     ConfigSpread => "C0047",
+    /// `e?` where `e` is not a `Result` (on an option: `x ?? d` or `x.ok_or(err)?`; design R-4).
+    PropagateNotResult => "C0048",
+    /// A bind of a chain block whose source is not a `Result` or an option, or not of the kind
+    /// of the first bind, or a chain block without a final value (design R-5).
+    ChainKind => "C0049",
+    /// A value of a chain block's kind dropped (a `Result` in a `Result` chain, an option in an
+    /// option chain), or a `Result` chain's final value that is itself a `Result` (design R-5).
+    ChainValueDropped => "C0050",
+    /// A warning: `x<-y` (a comparison) in a block nested in a `do` block, where it cannot bind
+    /// (design R-5, Q6).
+    BindNotAtTop => "C0051",
+    /// An internal built-in named in source: `list.comprehend` (what comprehensions lower to),
+    /// or `maybe.unwrap_or` other than called (it is `x ?? d`; design FS-1, R-2).
+    InternalBuiltin => "C0052",
 }
 
 impl Code {
@@ -163,7 +177,7 @@ impl Code {
     pub const fn is_warning(self) -> bool {
         matches!(
             self,
-            Code::ShadowedBinding | Code::ShadowsModule | Code::ModelGuard
+            Code::ShadowedBinding | Code::ShadowsModule | Code::ModelGuard | Code::BindNotAtTop
         )
     }
 

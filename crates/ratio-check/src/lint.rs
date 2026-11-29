@@ -88,6 +88,11 @@ struct St<'r> {
     fn_derived: HashMap<LocalId, bool>,
     /// For each enclosing closure body, whether a `return` in it gave a derived value.
     returned: Vec<bool>,
+    /// Whether the statement being walked holds a `?` on a derived `Result` (design R-6: the
+    /// statements after it are guarded by it).
+    propagated: bool,
+    /// Whether the piped value of each enclosing method stage is derived.
+    stages: Vec<bool>,
 }
 
 impl Checker<'_> {
@@ -133,6 +138,8 @@ impl Checker<'_> {
                     closure_derived: HashMap::new(),
                     fn_derived: HashMap::new(),
                     returned: Vec::new(),
+                    propagated: false,
+                    stages: Vec::new(),
                 };
                 let mut settled = false;
                 for _ in 0..MAX_ROUNDS {
@@ -189,7 +196,7 @@ impl Checker<'_> {
                         self.ex(st, d);
                     }
                 }
-                self.lint_block(st, &decl.body);
+                self.lint_body(st, &decl.body, decl.where_.as_ref());
             }
             ItemKind::Harness(decl) => {
                 if let Some(config) = &decl.config {
@@ -200,7 +207,7 @@ impl Checker<'_> {
                         self.ex(st, d);
                     }
                 }
-                self.lint_block(st, &decl.body);
+                self.lint_body(st, &decl.body, decl.where_.as_ref());
             }
             ItemKind::Const(decl) => {
                 self.ex(st, &decl.value);
@@ -243,10 +250,43 @@ impl Checker<'_> {
             })
     }
 
+    /// A block. A bind of a chain block guards the statements after it by its source (the
+    /// closure the rest becomes is the callback of `and_then`), and so does a `?` on a derived
+    /// `Result` (design R-6).
+    /// An item's body with its `where` bindings first, as one list of statements (they are
+    /// lowered so): a `?` in a binding guards the body.
+    fn lint_body(&self, st: &mut St<'_>, body: &Block, where_: Option<&Block>) -> bool {
+        let stmts: Vec<&ast::Stmt> = where_
+            .map_or(&[][..], |w| &w.stmts[..])
+            .iter()
+            .chain(&body.stmts)
+            .collect();
+        self.lint_stmts(st, &stmts)
+    }
+
     fn lint_block(&self, st: &mut St<'_>, block: &Block) -> bool {
+        let stmts: Vec<&ast::Stmt> = block.stmts.iter().collect();
+        self.lint_stmts(st, &stmts)
+    }
+
+    fn lint_stmts(&self, st: &mut St<'_>, stmts: &[&ast::Stmt]) -> bool {
         let mut last = false;
-        for (i, stmt) in block.stmts.iter().enumerate() {
+        let mut pushed = 0usize;
+        let outer = std::mem::take(&mut st.propagated);
+        let mut any = false;
+        let mut chain = false;
+        for (i, stmt) in stmts.iter().enumerate() {
+            st.propagated = false;
             let value = match &stmt.kind {
+                StmtKind::Bind { pattern, value } => {
+                    let d = self.ex(st, value);
+                    chain |= d;
+                    // A closure's parameter, as every bound value of a chain.
+                    Self::bind(st, pattern.span);
+                    st.guards.push((d, d));
+                    pushed += 1;
+                    false
+                }
                 StmtKind::Let { pattern, value, .. } => {
                     if self.ex(st, value) {
                         Self::bind(st, pattern.span);
@@ -286,11 +326,94 @@ impl Checker<'_> {
                 }
                 StmtKind::Expr(e) => self.ex(st, e),
             };
-            if i + 1 == block.stmts.len() {
+            if st.propagated {
+                st.guards.push((true, true));
+                pushed += 1;
+                any = true;
+            }
+            if i + 1 == stmts.len() {
                 last = value;
             }
         }
-        last
+        for _ in 0..pushed {
+            st.guards.pop();
+        }
+        st.propagated = outer || any;
+        // A chain block's value is decided by every bind (each `and_then` adds its receiver's
+        // labels).
+        last || chain
+    }
+
+    /// Expressions evaluated in order: after one holding a `?` on a derived `Result`, the rest
+    /// are guarded by it, as later statements are.
+    fn siblings<'e>(&self, st: &mut St<'_>, xs: impl Iterator<Item = &'e Expr>) -> bool {
+        let outer = std::mem::take(&mut st.propagated);
+        let mut d = false;
+        let mut pushed = false;
+        for x in xs {
+            d |= self.ex(st, x);
+            if st.propagated && !pushed {
+                st.guards.push((true, true));
+                pushed = true;
+            }
+        }
+        if pushed {
+            st.guards.pop();
+        }
+        st.propagated |= outer;
+        d
+    }
+
+    /// Whether `r` is a combinator that calls its callback on one branch only (design R-6):
+    /// the callback is guarded by the receiver.
+    fn branching(&self, r: crate::tables::ItemRef) -> bool {
+        let Origin::Std(s) = r.origin else {
+            return false;
+        };
+        let module = self.std[s].name;
+        let name = crate::check::item_name(&self.item(r).kind).map(|i| i.name.as_str());
+        matches!(
+            (module, name),
+            (
+                "either",
+                Some("map" | "and_then" | "map_err" | "or_else" | "unwrap_or_else")
+            ) | (
+                "maybe",
+                Some("map" | "and_then" | "or_else" | "unwrap_or_else" | "filter")
+            )
+        )
+    }
+
+    /// A comprehension: the `for` patterns bind as closure parameters do (derived), and each
+    /// `if` clause guards the element and every later clause (design R-6). Its value is
+    /// derived when its source, element or any condition is (filter semantics).
+    fn lint_comprehension(
+        &self,
+        st: &mut St<'_>,
+        element: &Expr,
+        clauses: &[ast::CompClause],
+    ) -> bool {
+        let mut d = false;
+        let mut pushed = 0usize;
+        for clause in clauses {
+            match &clause.kind {
+                ast::CompClauseKind::For { pattern, iter } => {
+                    d |= self.ex(st, iter);
+                    Self::bind(st, pattern.span);
+                }
+                ast::CompClauseKind::If(c) => {
+                    let g = self.cond(st, c);
+                    d |= g.0;
+                    st.guards.push(g);
+                    pushed += 1;
+                }
+            }
+        }
+        d |= self.ex(st, element);
+        for _ in 0..pushed {
+            st.guards.pop();
+        }
+        d
     }
 
     /// Whether `e` is derived.
@@ -469,7 +592,32 @@ impl Checker<'_> {
                 d
             }
             ExprKind::Lit(_) | ExprKind::Error | ExprKind::Continue => false,
-            ExprKind::Name(_) => matches!(
+            ExprKind::Receiver => st.stages.last().copied().unwrap_or(true),
+            ExprKind::Comprehension { element, clauses } => {
+                self.lint_comprehension(st, element, clauses)
+            }
+            ExprKind::Propagate(x) => {
+                let d = self.ex(st, x);
+                if d {
+                    st.propagated = true;
+                }
+                d
+            }
+            ExprKind::Implicit { hole, body } => {
+                Self::bind(st, *hole);
+                st.acc.push(Effects::NONE);
+                st.returned.push(false);
+                let outer = std::mem::take(&mut st.propagated);
+                let gives = self.ex(st, body);
+                st.propagated = outer;
+                let returned = st.returned.pop().unwrap_or(true);
+                let made = st.acc.pop().unwrap_or(Effects::ALL);
+                st.closures.insert((e.span.start, e.span.end), made);
+                st.closure_derived
+                    .insert((e.span.start, e.span.end), gives || returned);
+                false
+            }
+            ExprKind::Placeholder | ExprKind::Name(_) => matches!(
                 self.tables[st.module.0].res.get(&Key::from(e.span)),
                 Some(Res::Local(l)) if st.derived.contains(l)
             ),
@@ -483,7 +631,8 @@ impl Checker<'_> {
             }
             ExprKind::Break(x) => x.as_ref().is_some_and(|x| self.ex(st, x)),
             // Every part is walked (for its effects), so no short circuit.
-            ExprKind::Tuple(xs) | ExprKind::Par(xs) | ExprKind::Race(xs) => {
+            ExprKind::Tuple(xs) => self.siblings(st, xs.iter()),
+            ExprKind::Par(xs) | ExprKind::Race(xs) => {
                 let mut d = false;
                 for x in xs {
                     d |= self.ex(st, x);
@@ -505,6 +654,12 @@ impl Checker<'_> {
             ExprKind::Binary { op, lhs, rhs } => match op {
                 BinaryOp::Pipe => {
                     let left = self.ex(st, lhs);
+                    if crate::call::stage_receiver(rhs) {
+                        st.stages.push(left);
+                        let d = self.ex(st, rhs);
+                        st.stages.pop();
+                        return d;
+                    }
                     match &rhs.kind {
                         ExprKind::Call { callee, args, .. } => {
                             self.lint_call(st, e.span, Some(callee), args, (left, Some(lhs.span)))
@@ -521,6 +676,19 @@ impl Checker<'_> {
                     self.ex(st, rhs) || a
                 }
             },
+            ExprKind::Call { callee, args, .. }
+                if self.tables[st.module.0].sugar.get(&Key::from(e.span))
+                    == Some(&crate::tables::Sugar::UnwrapOr) =>
+            {
+                // `x.unwrap_or(d)` is `x ?? d`: `x` guards `d`.
+                let (x, d) = match (&callee.kind, args.as_slice()) {
+                    (_, [x, d]) => (&x.value, &d.value),
+                    (ExprKind::Member { object, .. }, [d]) => (&**object, &d.value),
+                    _ => return true,
+                };
+                let g = self.cond(st, x);
+                Self::guarded(st, g, |st| self.ex(st, d)) || g.0
+            }
             ExprKind::Call { callee, args, .. } => {
                 self.lint_call(st, e.span, Some(callee), args, (false, None))
             }
@@ -626,7 +794,9 @@ impl Checker<'_> {
                 }
                 st.acc.push(Effects::NONE);
                 st.returned.push(false);
+                let outer = std::mem::take(&mut st.propagated);
                 let gives = self.ex(st, body);
+                st.propagated = outer;
                 let returned = st.returned.pop().unwrap_or(true);
                 let made = st.acc.pop().unwrap_or(Effects::ALL);
                 st.closures.insert((e.span.start, e.span.end), made);
@@ -710,12 +880,14 @@ impl Checker<'_> {
         };
         match &e.kind {
             ExprKind::Paren(inner) => self.held_fn_effects(st, inner, closures),
-            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } => closures.then(|| {
-                st.closures
-                    .get(&(e.span.start, e.span.end))
-                    .copied()
-                    .unwrap_or(Effects::ALL)
-            }),
+            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } | ExprKind::Implicit { .. } => {
+                closures.then(|| {
+                    st.closures
+                        .get(&(e.span.start, e.span.end))
+                        .copied()
+                        .unwrap_or(Effects::ALL)
+                })
+            }
             ExprKind::Tuple(items) => items.iter().fold(None, |acc, i| {
                 join(acc, self.held_fn_effects(st, i, closures))
             }),
@@ -820,7 +992,7 @@ impl Checker<'_> {
     fn held_fn_derived(&self, st: &St<'_>, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Paren(inner) => self.held_fn_derived(st, inner),
-            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } => st
+            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } | ExprKind::Implicit { .. } => st
                 .closure_derived
                 .get(&(e.span.start, e.span.end))
                 .copied()
@@ -868,6 +1040,46 @@ impl Checker<'_> {
         }
     }
 
+    /// Walks a call's arguments; whether one is derived. A branching combinator's callback runs
+    /// on one branch of its receiver: it is guarded by it, a model-only guard when the receiver
+    /// is derived (design R-6).
+    fn walk_args(
+        &self,
+        st: &mut St<'_>,
+        args: &[ast::Arg],
+        branching: bool,
+        has_receiver: bool,
+        mut from_receiver: bool,
+    ) -> bool {
+        let outer = std::mem::take(&mut st.propagated);
+        let mut pushed = false;
+        let mut d = false;
+        for (k, a) in args.iter().enumerate() {
+            let callback = branching && (k > 0 || has_receiver);
+            let x = if callback {
+                Self::guarded(st, (from_receiver, from_receiver), |st| {
+                    self.ex(st, &a.value)
+                })
+            } else {
+                self.ex(st, &a.value)
+            };
+            if branching && k == 0 && !has_receiver {
+                from_receiver = x;
+            }
+            d |= x;
+            // An argument after one holding a `?` on a derived `Result` runs only if it held.
+            if st.propagated && !pushed {
+                st.guards.push((true, true));
+                pushed = true;
+            }
+        }
+        if pushed {
+            st.guards.pop();
+        }
+        st.propagated |= outer;
+        d
+    }
+
     /// A call: walks its parts, reports it if it is a watched effect under model-only guards,
     /// and says whether its result is derived.
     fn lint_call(
@@ -879,8 +1091,14 @@ impl Checker<'_> {
         (receiver, lhs): (bool, Option<Span>),
     ) -> bool {
         let mut d = receiver;
+        let info = self.tables[st.module.0].calls.get(&Key::from(span));
+        let has_receiver = info.is_some_and(|i| i.args.contains(&ArgSource::Receiver));
+        let branching = info
+            .and_then(|i| i.callee)
+            .is_some_and(|r| self.branching(r));
+        let mut from_receiver = receiver;
         if let Some(c) = callee {
-            d |= match &c.kind {
+            let dc = match &c.kind {
                 ExprKind::Member { object, .. } => {
                     let module = matches!(
                         self.tables[st.module.0].res.get(&Key::from(object.span)),
@@ -891,11 +1109,12 @@ impl Checker<'_> {
                 ExprKind::Name(_) => self.ex_inner(st, c),
                 _ => self.ex(st, c),
             };
+            if has_receiver {
+                from_receiver |= dc;
+            }
+            d |= dc;
         }
-        for a in args {
-            d |= self.ex(st, &a.value);
-        }
-        let info = self.tables[st.module.0].calls.get(&Key::from(span));
+        d |= self.walk_args(st, args, branching, has_receiver, from_receiver);
         let (effects, derived) = if let Some(r) = info.and_then(|i| i.callee) {
             match (r.origin, self.sig(r)) {
                 (Origin::Std(_), ItemSig::Fn(sig)) => {
