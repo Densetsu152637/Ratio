@@ -38,6 +38,12 @@ pub const IR_VERSION: u32 = 2;
 
 /// The version of the built-in functions' semantics that the hash covers ("plus the standard
 /// library's version", chapter 01): bumped whenever a built-in changes what it computes.
+///
+/// Stage 21 does not bump it: every built-in computes the same for a program that is not
+/// authored; the prelude's changed types (untrusted names) already show in the IR hash of
+/// every package that uses them; and the run-time rules for authored frames (the error
+/// rewrite, the cache and state namespace, the main-conversation and `secrets` refusals) are
+/// covered by a closure hash's `authored-rules` line (`ratio_check::AUTHORED_RULES_VERSION`).
 pub const STDLIB_VERSION: u32 = 1;
 
 impl Package {
