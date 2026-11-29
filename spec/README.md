@@ -1,12 +1,37 @@
 # The Ratio specification
 
-Version: draft 0.24 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.25 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.24.** Design slice D4: built-ins for results, options and lists. No grammar
+**Changes in draft 0.25.** Errata from stage 21 (authored and offered harnesses, Ratio's
+part) and its reviews. No grammar change.
+
+- Names a package's author chose are `Untrusted<Str>` for every source (an authored package's
+  are a model's): `HarnessInfo.name` and `version`, `Signature`'s names and kinds,
+  `PackageInfo.name`, `version` and `path`, `Site.file` and `frame` (so every error's site),
+  `FrameInfo.name`, `title` and `path`, and `CallerInfo.name` (chapter 06, `meta`; chapter 03).
+- `meta.harness` and `meta.has_harness` take an `Untrusted<Str>` name: looking a harness up is a
+  lookup, not a sink (chapter 03, "Sinks"). A computed or `authored:` name types the load for an
+  untrusted result (`C0045`). Accepted risk: a model's output can now choose which registered
+  harness trusted code loads, bounded by that untrusted result, the registry's trust rules and
+  the loaded harness's own frame and tier (chapter 07).
+- The authored rules in the checker: no trust site anywhere in the import closure (`C0042`), no
+  `@turn`, no `context` but `fresh`, `fork` or `none` and no `context.main()` outside a `@task`
+  entry (`C0043`), untrusted parameters on every harness a model can run (`C0044`), and results
+  forced untrusted at `meta.harness` (`C0045`) (chapter 07; chapter 10's code table).
+- The run-time rules of authored frames: errors leaving them (their bodies, defaults and declared
+  configuration) are rewritten; caches and package state are keyed by `<package>@<authored
+  package>`; only a `@task` entry may hold the main conversation, set its system prompt or
+  reach its handle; no `secrets` at either tier (chapter 07).
+- The closure hash's text, with its built-in tables' digest and authored rules' version lines;
+  `meta.harness` loads are outside it (chapter 07).
+- `run_harness` refuses private harnesses, entries, parameters with no JSON form and repeated
+  keys; Ratio provides the decoding (chapter 07).
+
+**Changes in draft 0.24** (kept for reference). Design slice D4: built-ins for results, options and lists. No grammar
 change.
 
 - New `data` submodules `either` (13 built-ins on `Result<T>`) and `maybe` (9 on `T?`),

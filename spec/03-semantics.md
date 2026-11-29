@@ -194,7 +194,9 @@ never launder untrusted text into a `Str`, whatever it is instantiated with.
 - the `system` field of a harness or call configuration (type `TrustedPrompt`);
 - `model.complete`'s text;
 - the `summary` of `session.request_approval` and the text of `context.notice`;
-- harness and package names given to `meta.harness`, `agents.spawn(package: …)` and imports;
+- package names given to `agents.spawn(package: …)` and imports (a name given to
+  `meta.harness` or `meta.has_harness` is a lookup, not a sink: it may be untrusted, and a
+  computed one types the load for an untrusted result, chapter 07);
 - the `because` of `trust`, `as_task` and `declassify`.
 
 `task` sections accept `Brief` (and its subtypes `Str` and `UserText`) only. Everywhere else
@@ -449,7 +451,7 @@ type Error = {
   kind: ErrorKind,
   message: Untrusted<Str>,     // may quote tool or model output
   data: Json,                  // kind-specific details, documented per kind
-  site: Site,                  // file, line, column, frame path
+  site: Site,                  // file, line, column, frame path (untrusted names)
 }
 ```
 

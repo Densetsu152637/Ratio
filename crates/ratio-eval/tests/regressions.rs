@@ -86,7 +86,7 @@ fn denied_sees() -> (String, Option<String>) {
 fn p2_secrets_in_settings_are_refused_like_arguments() {
     let p = support::prepared(
         r#"
-harness child() -> Str { meta.frame().title }
+harness child() -> Untrusted<Str> { meta.frame().title }
 harness reads() -> Int { let x = tools.read_file("a"); 1 }
 harness declared(s: Str) -> Str with { title: s } { "x" }
 harness inherits() -> Str { "x" }
@@ -98,16 +98,18 @@ harness system_holder(s: Str) -> Str
 harness title_holder(s: Str) -> Str with { sees: { secrets: true }, title: s } {
   with { sees: { secrets: false } } { "in" }
 }
-harness secret_ok(s: Str) -> Str with { sees: { secrets: true }, title: s } { meta.frame().title }
+harness secret_ok(s: Str) -> Untrusted<Str> with { sees: { secrets: true }, title: s } {
+  meta.frame().title
+}
 
-fn title_override(s: Str) -> Str { child() with { title: s } }
+fn title_override(s: Str) -> Untrusted<Str> { child() with { title: s } }
 fn title_to_host(s: Str) -> Int { reads() with { title: s } }
-fn system_override(s: Str) -> Str { child() with { system: prompt { instruct "${s}" } } }
+fn system_override(s: Str) -> Untrusted<Str> { child() with { system: prompt { instruct "${s}" } } }
 fn title_declared(s: Str) -> Str { declared(s) }
 fn system_inherited(s: Str) -> Str { system_holder(s) }
 fn title_inherited_by_block(s: Str) -> Str { title_holder(s) }
-fn allowed(s: Str) -> Str { secret_ok(s) }
-fn tools_override(s: Str) -> Str { child() with { permissions: { deny: [s] } } }
+fn allowed(s: Str) -> Untrusted<Str> { secret_ok(s) }
+fn tools_override(s: Str) -> Untrusted<Str> { child() with { permissions: { deny: [s] } } }
 "#,
     );
     for name in [

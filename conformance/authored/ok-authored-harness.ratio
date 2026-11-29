@@ -1,0 +1,55 @@
+// expect: check-ok
+
+// What an authored package may do (chapter 07, authored rules): pub harnesses whose
+// parameters are untrusted (scalars and unit-only enums are trusted and allowed), a `@task`
+// entry, private harnesses and functions with trusted parameters (no model reaches them),
+// its own literals in instruction positions, the engine's `context.system_default()` (gated by
+// `sees`, never derived from untrusted data), untrusted data framed in `data` sections, and
+// `meta.harness` loads typed for untrusted results.
+
+enum Mode { quick, careful }
+type Ballot = { choice: Untrusted<Str>, weight: Int }
+
+pub harness vote(question: Untrusted<Str>, ballots: [Ballot], mode: Mode = quick, n: Int = 3) -> Untrusted<Str>
+  with { context: none, budget: { model_calls: 2 } }
+{
+  let framed = prompt {
+    system "Count the ballots."
+    instruct "Answer with the winning choice only."
+    data question as "question"
+  }
+  model.generate(framed)
+}
+
+pub harness tagged(payload: Json, notes: Map<Untrusted<Str>, Untrusted<Str>>?) -> Int {
+  3
+}
+
+harness helper(rules: Str) -> Untrusted<Str> {
+  model.generate(prompt {
+    system rules
+    instruct "Go."
+  })
+}
+
+pub fn wording(s: Str) -> Str {
+  s + "."
+}
+
+pub harness uses_defaults(x: Untrusted<Str>) -> Untrusted<Str> {
+  let base = context.system_default(role: subagent)
+  helper(wording("Be brief"))
+}
+
+pub harness loads(x: Untrusted<Str>) -> Untrusted<Str> {
+  let critic = meta.harness::<harness(Untrusted<Str>) -> Untrusted<Str>>("std:critics.strict")
+  critic(x)
+}
+
+@task
+pub harness run(t: TaskInput) -> Report {
+  let p = prompt {
+    task t.brief
+  }
+  { text: model.generate(p), ok: true }
+}

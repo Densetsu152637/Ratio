@@ -1,0 +1,28 @@
+// expect: check-error C0035 at 11:12
+// expect: check-error C0035 at 16:18
+// expect: check-error C0035 at 27:38
+
+// The ordinary sinks hold in authored code: an argument (untrusted, as `run_harness` gives
+// it), a task's `Brief` and an untrusted prompt never reach an instruction position, through
+// prompt construction, a harness's configuration or a call override (chapter 03, "Sinks").
+
+pub harness from_argument(page: Untrusted<Str>) -> Untrusted<Str> {
+  model.generate(prompt {
+    system page
+  })
+}
+
+pub harness from_config(page: Untrusted<Str>) -> Untrusted<Str>
+  with { system: framed(page) }
+{
+  model.generate(framed(page))
+}
+
+prompt framed(page: Untrusted<Str>) {
+  instruct "Answer."
+  data page as "page"
+}
+
+pub harness from_override(page: Untrusted<Str>) -> Untrusted<Str> {
+  from_argument(page) with { system: framed(page) }
+}

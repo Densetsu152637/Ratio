@@ -1,10 +1,11 @@
 // expect: ok
 
 // Frame paths name each frame from the entry: harness name, call site and occurrence, each
-// preceded by the branch path the call was made in.
-harness leaf() -> Str { meta.frame().path }
+// preceded by the branch path the call was made in. A path names harnesses, so it is
+// untrusted text (stage 21: an authored package's names are a model's).
+harness leaf() -> Untrusted<Str> { meta.frame().path }
 
-harness fan() -> (Str, Str, Str) {
+harness fan() -> (Untrusted<Str>, Untrusted<Str>, Untrusted<Str>) {
   let (a, b) = par { leaf(); leaf() }
   (a, b, leaf())
 }

@@ -596,8 +596,10 @@ fn import_span(module: &Module, item: usize) -> Span {
     }
 }
 
-/// The `version` of a module's `meta`, when it is a plain string holding a version.
-fn version_of(module: &Module) -> Option<Version> {
+/// The `version` of a module's `meta`, when it is a plain string holding a version (what an
+/// import's range is checked against, and what a closure hash names, chapter 07).
+#[must_use]
+pub fn version_of(module: &Module) -> Option<Version> {
     module
         .meta
         .as_ref()?

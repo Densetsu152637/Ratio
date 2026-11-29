@@ -985,7 +985,10 @@ impl Types {
     /// Whether a value of type `t` may hold trusted text (`Str`, `UserText`, `Brief` or a
     /// `TrustedPrompt`) anywhere, inside records, lists, options, maps, tuples and enum
     /// payloads included (chapter 07: a harness with such a parameter is not offerable to
-    /// models). Out of budget, `true`.
+    /// models). It fails closed: out of budget, and for every type whose contents it cannot
+    /// see or that a model's JSON cannot give (a prompt, a type parameter, an unbound
+    /// inference variable, an error, a handle, a task, a function or harness, a transcript, a
+    /// tool name or set), `true`. `Untrusted<T>` holds none, whatever `T` is.
     pub fn holds_trusted_text(&mut self, t: TypeId) -> bool {
         let mut seen: HashSet<TypeId> = HashSet::new();
         let mut work = vec![t];
@@ -997,7 +1000,26 @@ impl Types {
                 return true;
             }
             match self.get(x).clone() {
-                Ty::Str | Ty::UserText | Ty::Brief | Ty::TrustedPrompt => return true,
+                // Trusted text, then what the walk cannot see into or a model cannot give.
+                Ty::Str
+                | Ty::UserText
+                | Ty::Brief
+                | Ty::TrustedPrompt
+                | Ty::Prompt
+                | Ty::Error
+                | Ty::Param(_)
+                | Ty::Handle(_)
+                | Ty::Task(_)
+                | Ty::Fn(..)
+                | Ty::Harness(..)
+                | Ty::Transcript
+                | Ty::ToolName
+                | Ty::ToolSet => return true,
+                Ty::Var(v) => match self.vars[v.0 as usize].binding {
+                    Some(b) => work.push(b),
+                    None => return true,
+                },
+                Ty::Untrusted(inner) if !matches!(self.get(inner), Ty::Enum(..)) => {}
                 Ty::Enum(id, _) => {
                     for i in 0..self.enum_def(id).variants.len() {
                         if let Some(p) = self.payload(x, i) {

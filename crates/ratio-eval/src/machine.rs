@@ -2712,6 +2712,9 @@ impl Machine {
                 if let Some(e) = self.outside_conversation(name, &args, loc) {
                     return self.fail(e);
                 }
+                if let Some(e) = self.authored_main(name, &args, loc) {
+                    return self.fail(e);
+                }
                 // A `model` or `think` built-in that asks a model runs as a task (stage 12).
                 let secrets = self.frames.top().ctx.scope.sees.has(SeesItem::Secrets);
                 match crate::model::effect_task(
@@ -3497,7 +3500,7 @@ impl Machine {
     // ---- unwinding ----
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
-    fn unwind(&mut self, s: Signal) {
+    fn unwind(&mut self, mut s: Signal) {
         loop {
             let Some(k) = self.ctl.pop() else {
                 match s {
@@ -3672,13 +3675,35 @@ impl Machine {
                         Signal::Raise(_) => FrameOutcome::Raised,
                         _ => FrameOutcome::Returned,
                     };
+                    // An error leaving an authored harness carries none of its text as
+                    // trusted (stage 21).
+                    let authored = self.p.is_authored(&self.frames.top().ctx.origin);
                     self.close_top(outcome);
+                    let s = match s {
+                        Signal::Raise(e) if authored => {
+                            Signal::Raise(crate::error::from_authored(&self.p, e))
+                        }
+                        s => s,
+                    };
                     return self.unwind_on(self.crossing(s, index));
                 }
                 K::PromptRoot => {
                     self.prompts.pop();
                 }
-                K::Open(_) => self.opening = self.opening.saturating_sub(1),
+                K::Open(o) => {
+                    self.opening = self.opening.saturating_sub(1);
+                    // An error raised while an authored harness's defaults or declared
+                    // configuration are evaluated, before its frame opens, is rewritten as
+                    // one leaving its frame would be (stage 21).
+                    if self.p.is_authored(&self.p.harness_origin(o.func)) {
+                        s = match s {
+                            Signal::Raise(e) => {
+                                Signal::Raise(crate::error::from_authored(&self.p, e))
+                            }
+                            other => other,
+                        };
+                    }
+                }
                 _ => {}
             }
         }
@@ -3780,8 +3805,12 @@ impl Machine {
             self.fail(e);
             return false;
         }
+        let gate = crate::frame::stack::AuthoredGate {
+            authored: self.p.is_authored(&origin),
+            task_entry: self.p.is_task_entry(&origin),
+        };
         match self.frames.open(
-            self.steps, kind, &request, settings, name, site, loc, origin,
+            self.steps, kind, &request, settings, name, site, loc, origin, gate,
         ) {
             Ok(()) => {
                 // An entry with `context: main` whose configuration sets `system` replaces
@@ -3854,6 +3883,20 @@ impl Machine {
         let entry_main =
             kind == FrameKind::Entry && top.scope.context == crate::frame::Context::Main;
         let s = &top.settings;
+        // An authored frame that is not a `@task` entry never touches the main system prompt
+        // (stage 21; `FrameStack::open` already refuses it `context: main`, so this holds
+        // whatever reaches here).
+        if (s.system_append.is_some() || (entry_main && s.system.is_some()))
+            && self.p.is_authored(&top.origin)
+            && !self.p.is_task_entry(&top.origin)
+        {
+            return Err((
+                Kind::Denied("attenuation"),
+                "an authored harness that is not a `@task` entry may not set the main \
+                 conversation's system prompt"
+                    .to_owned(),
+            ));
+        }
         let (v, append) = match (&s.system, &s.system_append) {
             (_, Some(_)) if !entry_main => {
                 return Err((
