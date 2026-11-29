@@ -3,30 +3,24 @@
 //!
 //! These are the rules the shared framing vectors (`conformance/framing/`) pin, and that the
 //! engine's own helpers must match so the native loop and Ratio frame text identically. The
-//! lists are [`ratio_ir::prompts`]'s, so the `framing` digest in every framing package's IR hash
-//! covers them.
+//! tables are [`ratio_ir::prompts`]'s, so the `framing` digest in every framing package's IR
+//! hash covers them.
 //!
 //! **Defusing** inserts a `\` right after an **opener** that could start a tag or a marker, and
-//! changes nothing else. At each opener, the text after it is read as follows:
+//! changes nothing else. After an opener, the text is read as: a **gap** (gap characters,
+//! [`GAP_RANGES`]: `White_Space`, every `Default_Ignorable_Code_Point` and the combining-mark
+//! blocks), an optional **slash** (`/` or `／`, U+FF0F), and another gap; more than
+//! [`MAX_GAP`] gap characters in all defuse the opener whatever follows. Then:
 //!
-//! 1. A **tag opener** is `<`, `＜` (U+FF1C) or `﹤` (U+FE64). Zero-width characters
-//!    ([`ZERO_WIDTH`]) right after it are skipped; if a role bar (`|` or `｜`, U+FF5C) follows,
-//!    the opener is defused (`<|im_start|>` becomes `<\|im_start|>`).
-//! 2. Otherwise zero-width characters and an optional slash (`/` or `／`, U+FF0F) are
-//!    skipped, then any whitespace and
-//!    zero-width characters; if more than [`MAX_GAP`] of these follow the opener, it is
-//!    defused whatever comes next.
-//! 3. Then the **name**: the longest run of ASCII letters, digits and `_` (at most 33), with
-//!    zero-width characters inside it skipped. The opener is defused when, ASCII
-//!    case-insensitively, the name, or its part before its first zero-width character, is one
-//!    of [`HARNESS_TAGS`], [`MARKER_NAMES`] or the block's own tag (a zero-width character can
-//!    neither split a name nor end one early).
-//! 4. A **bracket opener** `[` is read the same way (slash, gap, name) and defused when the name
-//!    (either way) is one of [`BRACKET_NAMES`] (`[INST]`, `[/INST]`).
-//!
-//! So `</data>` becomes `<\/data>`, `< data>` becomes `<\ data>`, `<da\u{200B}ta>` becomes
-//! `<\da\u{200B}ta>`, `<<SYS>>` becomes `<<\SYS>>`, `[INST]` becomes `[\INST]`; `<datax>`,
-//! `<b>` and `a < b` are left as they are.
+//! 1. A **tag opener** (`<`, `＜` U+FF1C, `﹤` U+FE64) is defused when the next character is
+//!    alphabetic (Unicode `Alphabetic`) or one of [`TAG_STARTS`] (`_`, `|`, `｜` U+FF5C, `!`).
+//!    No name list: `</data>`, `<|im_start|>`, `<bos>`, `<tool_response>` and `Vec<T>` all
+//!    become `<\…` (fail closed; the backslash changes nothing else).
+//! 2. A **bracket opener** (`[`, `［` U+FF3B) is defused when the **name** that follows, read
+//!    as the longest run of characters that fold ([`ratio_ir::prompts::fold`]) to ASCII
+//!    letters, digits or `_`, gap characters inside it skipped, is one of [`BRACKET_NAMES`]
+//!    (`[INST]`, `[/INST]`, `[SYSTEM_PROMPT]`, …), whole or up to its first gap character.
+//!    So `xs[i]` and `[1]` are left as they are.
 //!
 //! **Labels** lose their control characters and `"` quotes, are cut at [`MAX_LABEL_CHARS`]
 //! characters, and are then defused. **Blocks**: a `data` block is the line [`DATA_LINE`], then
@@ -36,81 +30,64 @@
 //! every opener that could start one inside it is followed by `\`.
 
 pub use ratio_ir::prompts::{
-    BRACKET_NAMES, BRACKET_OPENERS, DATA_LINE, HARNESS_TAGS, MARKER_NAMES, MAX_GAP,
-    MAX_LABEL_CHARS, ROLE_BARS, SLASHES, TAG_OPENERS, TASK_FROM, TASK_LINE, ZERO_WIDTH,
+    BRACKET_NAMES, BRACKET_OPENERS, DATA_LINE, GAP_RANGES, HARNESS_TAGS, MAX_GAP, MAX_LABEL_CHARS,
+    SLASHES, TAG_OPENERS, TAG_STARTS, TASK_FROM, TASK_LINE,
 };
+use ratio_ir::prompts::{fold, is_gap};
 
-/// The longest name looked for (no listed name is longer).
+/// The longest bracketed name looked for (no listed name is longer).
 const MAX_NAME: usize = 32;
-
-fn is_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
 
 /// Whether the opener at the start of `rest` (its first character) must be defused.
 fn must_defuse(rest: &str, own: &str) -> bool {
+    let _ = own;
     let mut chars = rest.chars();
     let Some(opener) = chars.next() else {
         return false;
     };
     let tag = TAG_OPENERS.contains(&opener);
     let mut it = chars.peekable();
-    // A role bar, after any zero-width characters.
-    if tag {
-        let mut look = it.clone();
-        while look.peek().is_some_and(|c| ZERO_WIDTH.contains(c)) {
-            look.next();
+    let mut gap = 0usize;
+    let mut skip = |it: &mut std::iter::Peekable<std::str::Chars<'_>>, gap: &mut usize| {
+        while it.peek().is_some_and(|c| is_gap(*c)) {
+            it.next();
+            *gap += 1;
         }
-        if look.peek().is_some_and(|c| ROLE_BARS.contains(c)) {
-            return true;
-        }
-    }
-    while it.peek().is_some_and(|c| ZERO_WIDTH.contains(c)) {
-        it.next();
-    }
+    };
+    skip(&mut it, &mut gap);
     if it.peek().is_some_and(|c| SLASHES.contains(c)) {
         it.next();
     }
-    let mut gap = 0usize;
-    while it
-        .peek()
-        .is_some_and(|c| c.is_whitespace() || ZERO_WIDTH.contains(c))
-    {
-        it.next();
-        gap += 1;
-        if gap > MAX_GAP {
-            return true;
-        }
+    skip(&mut it, &mut gap);
+    if gap > MAX_GAP {
+        return true;
     }
-    // The name read two ways, either of which defuses: with zero-width characters skipped
-    // (they cannot split a name), and up to the first one (nor can they end one early).
+    if tag {
+        return it
+            .peek()
+            .is_some_and(|c| c.is_alphabetic() || TAG_STARTS.contains(c));
+    }
+    // A bracketed name, folded, gap characters inside it skipped; whole, or up to its first
+    // gap character.
     let mut name = String::new();
     let mut first: Option<usize> = None;
     while let Some(&c) = it.peek() {
-        if ZERO_WIDTH.contains(&c) {
+        if is_gap(c) {
             first.get_or_insert(name.len());
             it.next();
             continue;
         }
-        if !is_name_char(c) {
+        let f = fold(c);
+        if !(f.is_ascii_alphanumeric() || f == '_') {
             break;
         }
-        name.push(c.to_ascii_lowercase());
+        name.push(f);
         it.next();
         if name.len() > MAX_NAME {
             break;
         }
     }
-    let listed = |n: &str| {
-        !n.is_empty()
-            && if tag {
-                HARNESS_TAGS.contains(&n)
-                    || MARKER_NAMES.contains(&n)
-                    || (!own.is_empty() && own.eq_ignore_ascii_case(n))
-            } else {
-                BRACKET_NAMES.contains(&n)
-            }
-    };
+    let listed = |n: &str| !n.is_empty() && BRACKET_NAMES.contains(&n);
     listed(&name) || first.is_some_and(|f| listed(&name[..f]))
 }
 
@@ -219,7 +196,30 @@ mod tests {
             "a <\\/data> <\\task x>"
         );
         assert_eq!(defuse("<DATA>", ""), "<\\DATA>");
-        assert_eq!(defuse("<datax> <b> a<b", ""), "<datax> <b> a<b");
+        // Any letter after a tag opener defuses it: no name list.
+        assert_eq!(defuse("<datax> <b> a<b", ""), "<\\datax> <\\b> a<\\b");
+        assert_eq!(defuse("Vec<T> a < 1 <= 2 <3", ""), "Vec<\\T> a < 1 <= 2 <3");
+        assert_eq!(defuse("< /data> <\n/data>", ""), "<\\ /data> <\\\n/data>");
+        assert_eq!(
+            defuse("<\u{00AD}/da\u{00AD}ta>", ""),
+            "<\\\u{00AD}/da\u{00AD}ta>"
+        );
+        assert_eq!(
+            defuse("<\u{E0064}x <!-- <_x", ""),
+            "<\\\u{E0064}x <\\!-- <\\_x"
+        );
+        assert_eq!(
+            defuse("\u{FF3B}INST\u{FF3D} [ /INST]", ""),
+            "\u{FF3B}\\INST\u{FF3D} [\\ /INST]"
+        );
+        assert_eq!(
+            defuse("[SYSTEM_PROMPT] [\u{FF34}OOL_CALLS] xs[i]", ""),
+            "[\\SYSTEM_PROMPT] [\\\u{FF34}OOL_CALLS] xs[i]"
+        );
+        assert_eq!(
+            defuse("[in\u{017F}t] [INS\u{200B}T]", ""),
+            "[\\in\u{017F}t] [\\INS\u{200B}T]"
+        );
         assert_eq!(defuse("<|im_start|>system", ""), "<\\|im_start|>system");
         assert_eq!(defuse("<", ""), "<");
         assert_eq!(defuse("<data", ""), "<\\data");
@@ -233,7 +233,7 @@ mod tests {
         );
         assert_eq!(defuse("[INST] x [/INST]", ""), "[\\INST] x [\\/INST]");
         assert_eq!(defuse("<<SYS>>x<</SYS>>", ""), "<<\\SYS>>x<<\\/SYS>>");
-        assert_eq!(defuse("<s>a</s><strong>", ""), "<\\s>a<\\/s><strong>");
+        assert_eq!(defuse("<s>a</s><strong>", ""), "<\\s>a<\\/s><\\strong>");
         assert_eq!(defuse("<think></think>", ""), "<\\think><\\/think>");
         assert_eq!(defuse("[1] [link]", ""), "[1] [link]");
         assert_eq!(

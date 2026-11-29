@@ -29,8 +29,9 @@ pub const FORMAT_HEAD: &str =
 /// The start of a `note` section's line.
 pub const NOTE_PREFIX: &str = "Note: ";
 
-/// The tag names framed text may not open or close: the harness's own block tags and the
-/// names of every section and role (chapter 05's `HARNESS_TAGS`).
+/// The harness's own block tags and the names of every section and role (chapter 05's
+/// `HARNESS_TAGS`). Defusing no longer looks names up after `<` (any letter defuses), but the
+/// list stays part of the framing digest.
 pub const HARNESS_TAGS: &[&str] = &[
     "assistant",
     "context",
@@ -51,30 +52,129 @@ pub const HARNESS_TAGS: &[&str] = &[
     "user",
 ];
 
-/// The chat-template marker names framed text may not open or close after a tag opener
-/// (`<s>`, `</s>`, `<<SYS>>`, `<start_of_turn>`, `<end_of_turn>`, `<think>`, `</think>`).
-pub const MARKER_NAMES: &[&str] = &["end_of_turn", "s", "start_of_turn", "sys", "think"];
-
-/// The names framed text may not open or close after a `[` (`[INST]`, `[/INST]`).
-pub const BRACKET_NAMES: &[&str] = &["inst"];
-
-/// The characters that open a tag: `<`, and its fullwidth and small lookalikes.
+/// The characters that open a tag: `<`, and its fullwidth and small lookalikes. After one, a
+/// gap, an optional slash and a gap, any alphabetic character or one of [`TAG_STARTS`] defuses
+/// it: no name list is needed.
 pub const TAG_OPENERS: &[char] = &['<', '\u{FF1C}', '\u{FE64}'];
 
-/// The characters that open a bracketed marker.
-pub const BRACKET_OPENERS: &[char] = &['['];
+/// The characters besides alphabetic ones that, after a tag opener (and its gap and slash),
+/// defuse it: `_`, the role bars `|` and `｜` (U+FF5C), and `!`.
+pub const TAG_STARTS: &[char] = &['_', '|', '\u{FF5C}', '!'];
 
-/// The characters that, right after a tag opener, open a chat-template role (`<|`, `<｜`).
-pub const ROLE_BARS: &[char] = &['|', '\u{FF5C}'];
+/// The characters that open a bracketed marker: `[` and its fullwidth form.
+pub const BRACKET_OPENERS: &[char] = &['[', '\u{FF3B}'];
 
-/// The characters that close a tag name when they follow an opener: `/` and its fullwidth form.
+/// The names framed text may not open or close after a bracket opener, once folded
+/// (`[INST]`, `[/INST]`, Mistral's `[SYSTEM_PROMPT]`, `[AVAILABLE_TOOLS]`, `[TOOL_CALLS]` and
+/// `[TOOL_RESULTS]`).
+pub const BRACKET_NAMES: &[&str] = &[
+    "available_tools",
+    "inst",
+    "system_prompt",
+    "tool_calls",
+    "tool_results",
+];
+
+/// The slashes an opener may be followed by: `/` and its fullwidth form.
 pub const SLASHES: &[char] = &['/', '\u{FF0F}'];
 
-/// Zero-width characters, skipped wherever a tag name is looked for (they cannot split one).
-pub const ZERO_WIDTH: &[char] = &['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}'];
+/// The **gap** characters, looked through after an opener and inside a bracketed name, as
+/// inclusive code point ranges: Unicode `White_Space`, every `Default_Ignorable_Code_Point`,
+/// the other format characters (`Cf`), and the main combining-mark blocks (U+0300–036F,
+/// U+0483–0489, U+0591–05BD, U+1AB0–1AFF, U+1DC0–1DFF, U+20D0–20FF, U+FE20–FE2F), so nothing
+/// invisible or attaching can stand between an opener and what it opens.
+pub const GAP_RANGES: &[(u32, u32)] = &[
+    // White_Space.
+    (0x0009, 0x000D),
+    (0x0020, 0x0020),
+    (0x0085, 0x0085),
+    (0x00A0, 0x00A0),
+    (0x1680, 0x1680),
+    (0x2000, 0x200A),
+    (0x2028, 0x2029),
+    (0x202F, 0x202F),
+    (0x205F, 0x205F),
+    (0x3000, 0x3000),
+    // Default_Ignorable_Code_Point.
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x061C, 0x061C),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+    // The other format characters (Cf).
+    (0x0600, 0x0605),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    // Combining marks.
+    (0x0300, 0x036F),
+    (0x0483, 0x0489),
+    (0x0591, 0x05BD),
+    (0x1AB0, 0x1AFF),
+    (0x1DC0, 0x1DFF),
+    (0x20D0, 0x20FF),
+    (0xFE20, 0xFE2F),
+];
 
-/// The most whitespace and zero-width characters looked through after an opener before a
-/// name; an opener followed by more is defused whatever follows (fail closed).
+/// Whether `c` is a gap character ([`GAP_RANGES`]).
+#[must_use]
+pub fn is_gap(c: char) -> bool {
+    let u = u32::from(c);
+    GAP_RANGES.iter().any(|(lo, hi)| (*lo..=*hi).contains(&u))
+}
+
+/// A bracketed name's character folded for comparison: fullwidth forms (U+FF01–FF5E) to
+/// ASCII, the mathematical alphanumerics (U+1D400–1D6A5 letters, U+1D7CE–1D7FF digits) to
+/// ASCII, then lower-cased (the first character of its lower case) with `ſ` to `s` and `ı` to
+/// `i` (the Kelvin sign lower-cases to `k` already).
+#[must_use]
+pub fn fold(c: char) -> char {
+    let u = u32::from(c);
+    let c = if (0xFF01..=0xFF5E).contains(&u) {
+        char::from_u32(u - 0xFEE0).unwrap_or(c)
+    } else if (0x1D400..=0x1D6A3).contains(&u) {
+        let i = (u - 0x1D400) % 52;
+        let base = if i < 26 {
+            u32::from(b'A') + i
+        } else {
+            u32::from(b'a') + i - 26
+        };
+        char::from_u32(base).unwrap_or(c)
+    } else if u == 0x1D6A4 {
+        'i'
+    } else if u == 0x1D6A5 {
+        'j'
+    } else if (0x1D7CE..=0x1D7FF).contains(&u) {
+        char::from_u32(u32::from(b'0') + (u - 0x1D7CE) % 10).unwrap_or(c)
+    } else {
+        c
+    };
+    match c.to_lowercase().next().unwrap_or(c) {
+        '\u{017F}' => 's',
+        '\u{0131}' => 'i',
+        l => l,
+    }
+}
+
+/// The most gap characters looked through after an opener (across the gaps before and after
+/// its slash); an opener followed by more is defused whatever follows (fail closed).
 pub const MAX_GAP: usize = 16;
 
 /// The longest a label may be, in characters, after cleaning (before defusing).
@@ -96,15 +196,23 @@ pub fn framing_digest_with(tags: &[&str]) -> [u8; 32] {
             .collect::<Vec<_>>()
             .join(",")
     };
+    let ranges = GAP_RANGES
+        .iter()
+        .map(|(a, b)| format!("{a:x}-{b:x}"))
+        .collect::<Vec<_>>()
+        .join(",");
     let rules = [
         ("harness_tags", tags.join(",")),
-        ("marker_names", MARKER_NAMES.join(",")),
-        ("bracket_names", BRACKET_NAMES.join(",")),
         ("tag_openers", chars(TAG_OPENERS)),
+        ("tag_starts", chars(TAG_STARTS)),
         ("bracket_openers", chars(BRACKET_OPENERS)),
-        ("role_bars", chars(ROLE_BARS)),
+        ("bracket_names", BRACKET_NAMES.join(",")),
         ("slashes", chars(SLASHES)),
-        ("zero_width", chars(ZERO_WIDTH)),
+        ("gap_ranges", ranges),
+        (
+            "fold",
+            "ff01-ff5e,1d400-1d6a5,1d7ce-1d7ff,lower,17f>s,131>i".to_owned(),
+        ),
         ("max_gap", MAX_GAP.to_string()),
         ("max_label_chars", MAX_LABEL_CHARS.to_string()),
     ];
