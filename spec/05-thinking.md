@@ -41,7 +41,7 @@ prompt fix_request(issue: UserText, failing: Untrusted<Str>, files: [Untrusted<F
 | `steps` | trusted `[Str]` | A numbered list of thinking steps to follow (see below) | Structured thinking |
 | `context` | `Transcript` or `Conversation` | The messages, as prior turns of the request, each with its own trust (untrusted texts stay framed as they are in the transcript) | Supplying history |
 | `note` | trusted `Str` | A short line after the instruction | Reminders, constraints |
-| `include` | `Prompt` | The other prompt's sections, in place; including an untrusted prompt makes the result a `Prompt` | Composition |
+| `include` | `Prompt` | The other prompt's sections, in place; including an untrusted prompt makes the result a `Prompt`. Its `context` sections, however deeply included, are not prior turns: each message is framed as data in place (rule 6) | Composition |
 
 **Framing** uses the engine's own helpers, so Ratio and the native loop frame data identically.
 **Defusing** inserts `\` right after an **opener** that could start a tag or a marker, and
@@ -73,9 +73,16 @@ changes nothing else:
    no run of skippable characters makes an opener look further.
 5. **Labels** have their control characters and `"` removed, are cut at 200 characters, and are
    then defused (cutting after defusing could rebuild what defusing removed).
-6. **Transcript system messages.** A `context` transcript's system message becomes a prior user
-   turn holding it framed as data; in an included prompt, every untrusted `context` part is
-   framed as data. A system section never holds untrusted text.
+6. **Transcript system messages and included prompts.** A `context` transcript's system message
+   becomes a prior user turn holding it framed as data. In an **included** prompt (one reached
+   through an `include` section, at any depth, or passed as a built-in's `context: Prompt`
+   argument) no `context` message is a prior turn: each, whatever its role, is a `data` block
+   labelled with its role's name (`system`, `user`, `assistant`, `tool`), framed once, in place
+   in the final user message, in written order. The included prompt's other parts keep their
+   trust and labels: trusted text stays trusted, framed data stays as it was framed. An
+   included section stays included when its prompt is included again, and a prompt with an
+   included section is not equal to the same prompt with the section written directly. A system
+   section never holds untrusted text.
 7. **Hash.** These lists, the fold, the bound, the harness tag names (`HARNESS_TAGS`) and the
    framing texts are part of the `framing` digest in every framing package's IR hash.
 

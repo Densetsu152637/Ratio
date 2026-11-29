@@ -23,7 +23,7 @@ harness answer(question: Str) -> Str {
 
 ## Status
 
-Specification draft 0.30. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
+Specification draft 0.31. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
 are built: the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR with the core interpreter (the pure language, with run-time secrecy labels;
 effects arrive with stage 11's host), and the first data built-ins (`text`, and `re` on a
@@ -122,7 +122,7 @@ the names, is deferred until the user's account is set up for it.
 
 ```toml
 [dependencies]
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.5.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.5.1" }
 ```
 
 ```rust

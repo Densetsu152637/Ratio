@@ -278,6 +278,9 @@ pub(crate) struct Section {
     /// For `format`: the type as written, and the program's type it resolves to.
     pub format: Option<(Arc<str>, Option<u32>)>,
     pub values: Box<[Value]>,
+    /// The section came from an `include` (at any depth): a `context` section of one renders
+    /// framed as data, not as prior turns (chapter 05, framing rule 6).
+    pub included: bool,
     /// Each section is charged to the heap as it is built, before the prompt that holds it.
     _charge: Charge,
 }
@@ -295,8 +298,16 @@ impl Section {
             kind,
             format,
             values,
+            included: false,
             _charge: charge,
         })
+    }
+
+    /// The same section, marked as having come from an `include`.
+    #[must_use]
+    pub(crate) fn into_included(mut self) -> Section {
+        self.included = true;
+        self
     }
 }
 
@@ -870,7 +881,9 @@ impl Value {
                         .map(|v| f(v, heap))
                         .collect::<Result<Vec<_>, _>>()?
                         .into_boxed_slice();
-                    sections.push(Section::new(heap, s.kind, s.format.clone(), values)?);
+                    let mut section = Section::new(heap, s.kind, s.format.clone(), values)?;
+                    section.included = s.included;
+                    sections.push(section);
                 }
                 Value::new_prompt(heap, sections)?
             }

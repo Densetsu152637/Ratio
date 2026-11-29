@@ -168,6 +168,17 @@ place of `prompt`, and gains `schema`, `attempt`, `temperature`, `logprobs` and 
 `system_append`. It also ships
 `TAPE_VERSION` 3 and `IR_VERSION` 2 (below).
 
+**No host renders a `Prompt`.** This is binding on every host: the interpreter renders every
+`Prompt` value by chapter 05's rules, framing rule 6 included, before it crosses the `Host` trait,
+and a host sends, counts and appends only what it is given rendered (a `Rendered`, each part with
+its trust and labels). A host never reads a `Prompt` value's sections or renders one with its own
+code, since it could not apply rules the interpreter keeps on the value (which sections an
+`include` brought, for one). Where a `Prompt` value still crosses the trait as an argument in
+`HOST_API_VERSION` 3, `model.chat_as`'s `instructions` above all, it moves to a `Rendered` in
+`HOST_API_VERSION` 4, as do the other `Prompt` arguments of engine built-ins
+(`context.append_user`'s `content`, `context.new`'s `system`, `context.fits`'s `extra`); until
+then a host refuses such a call rather than render the value.
+
 ## What it touches in Imperium
 
 Everything in this section is Imperium-side work: it lives in the Imperium repository and is done
@@ -392,7 +403,7 @@ review.
 | Source loading: imports without escape or links, source size limits | Owns: the loader, given source roots | Decides which roots exist and their trust |
 | Authored harnesses | Owns the authored rules in the checker (no trust sites, untrusted parameters, forced taint), the run-time rules of authored frames (error rewrite, cache and state namespace, the main conversation and `secrets` refusals), closure hashes and the decoding of `run_harness` arguments | Owns storage, `write_harness` and `run_harness`, the contained tier, and approvals keyed by closure hash |
 | Plugins, project sources, the safety floor on harness folders | — | Owns |
-| Prompt framing | Owns the rules (chapter 05) and the vectors | Runs the vectors against the engine's helpers |
+| Prompt framing | Owns the rules (chapter 05) and the vectors, and renders every `Prompt` before it crosses the trait | Runs the vectors against the engine's helpers; never renders a `Prompt` value itself |
 | The security review (stage 24) | Reviews this repository | Reviews the engine bindings, gates, clients and redaction |
 
 ## Stages
