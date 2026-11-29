@@ -1,0 +1,17 @@
+// builtin: either.unwrap_or_else
+// case main: value [5, 11]
+// case method: value [5, 11]
+// case raises: error User
+// case not_called_on_ok: value 5
+// labels unwrap_else_err(xs): [1, 2]
+// labels unwrap_else_ok(xs): [1, 2]
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn main() -> [Int] { [either.unwrap_or_else(ok(5), |e| 0), either.unwrap_or_else(bad(), |e| 11)] }
+fn method() -> [Int] { [ok(5).unwrap_or_else(|e| 0), bad().unwrap_or_else(|e| 11)] }
+fn raises() -> Int { either.unwrap_or_else(bad(), |e| raise fail("again", "in f")) }
+fn not_called_on_ok() -> Int { either.unwrap_or_else(ok(5), |e| raise fail("called", "f ran on an Ok")) }
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn unwrap_else_err(xs: [Int]) -> Int { either.unwrap_or_else(first_err(xs), |e| 11) }
+fn unwrap_else_ok(xs: [Int]) -> Int { either.unwrap_or_else(first_ok(xs), |e| 11) }

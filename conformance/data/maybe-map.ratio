@@ -1,0 +1,47 @@
+// builtin: maybe.map
+// case main: value [4, null]
+// case method: value [4, null]
+// case collapses: value [null, 5]
+// case not_called_on_none: value null
+// case precedence: value 2
+// case raises: error User
+// case const_steps: steps 12
+// labels map_of(xs, k): [1, 2] | 3
+// labels map_none(xs): [1, 2]
+fn main() -> [Int?] {
+  let absent: Int? = none
+  [maybe.map(1, |v| v + 3), maybe.map(absent, |v| v + 3)]
+}
+fn method() -> [Int?] {
+  let absent: Int? = none
+  let one: Int? = 1
+  [one.map(|v| v + 3), absent.map(|v| v + 3)]
+}
+// A `U` that is itself an option collapses: `T??` is `T?`.
+fn collapses() -> [Int?] {
+  let one: Int? = 1
+  [maybe.map(one, |v| { let n: Int? = none; n }), maybe.map(one, |v| { let s: Int? = 5; s })]
+}
+fn not_called_on_none() -> Int? {
+  let absent: Int? = none
+  maybe.map(absent, |v| raise fail("called", "f ran on absent"))
+}
+// A method of the receiver's module wins over a user function of the same name.
+fn map(x: Int?, f: fn(Int) -> Int) -> Int { 999 }
+fn precedence() -> Int? {
+  let one: Int? = 1
+  one.map(|v| v + 1)
+}
+fn raises() -> Int? {
+  let one: Int? = 1
+  maybe.map(one, |v| raise fail("boom", "in f"))
+}
+fn const_steps() -> Int? {
+  let one: Int? = 1
+  maybe.map(one, |v| v)
+}
+// The receiver's labels: a present value labelled by its list, or a `none` the list decided.
+fn some_of(xs: [Int]) -> Int? { xs.first() }
+fn none_of(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
+fn map_of(xs: [Int], k: Int) -> Int? { maybe.map(some_of(xs), |v| v + k) }
+fn map_none(xs: [Int]) -> Int? { maybe.map(none_of(xs), |v| v + 1) }

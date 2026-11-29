@@ -1,0 +1,28 @@
+// builtin: either.map_err
+// case main: value ["err wrapped: boom", "ok 1"]
+// case method: value ["err wrapped: boom"]
+// case not_called_on_ok: value "ok 1"
+// case raises: error User
+// labels map_err_of(xs): [1, 2]
+// labels map_err_ok(xs): [1, 2]
+fn describe(r: Result<Int>) -> Untrusted<Str> {
+  match r {
+    Ok { value } => "ok {value}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn wrap(e: Error) -> Error { fail("wrapped", "wrapped: {e.message}") }
+fn main() -> [Untrusted<Str>] {
+  [describe(either.map_err(bad(), wrap)), describe(either.map_err(ok(1), wrap))]
+}
+fn method() -> [Untrusted<Str>] { [describe(bad().map_err(wrap))] }
+fn not_called_on_ok() -> Untrusted<Str> {
+  describe(either.map_err(ok(1), |e| raise fail("called", "f ran on an Ok")))
+}
+fn raises() -> Result<Int> { either.map_err(bad(), |e| raise fail("again", "in f")) }
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn map_err_of(xs: [Int]) -> Result<Int> { either.map_err(first_err(xs), wrap) }
+fn map_err_ok(xs: [Int]) -> Result<Int> { either.map_err(first_ok(xs), wrap) }

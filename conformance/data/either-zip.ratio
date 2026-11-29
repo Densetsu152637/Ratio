@@ -1,0 +1,30 @@
+// builtin: either.zip
+// case main: value ["ok 1,2", "err boom", "err boom", "err boom2"]
+// case method: value ["ok 1,2"]
+// labels zip_ok(xs, ys): [1, 2] | [3, 4]
+// labels zip_first_err(xs, ys): [1, 2] | [3, 4]
+// labels zip_second_err(xs, ys): [1, 2] | [3, 4]
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn bad2() -> Result<Int> { Err { error: fail("boom2", "boom2") } }
+fn describe(r: Result<(Int, Int)>) -> Untrusted<Str> {
+  match r {
+    Ok { value: (a, b) } => "ok {a},{b}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn main() -> [Untrusted<Str>] {
+  [
+    describe(either.zip(ok(1), ok(2))),
+    describe(either.zip(bad(), ok(2))),
+    // the first `Err` in argument order
+    describe(either.zip(bad(), bad2())),
+    describe(either.zip(ok(1), bad2())),
+  ]
+}
+fn method() -> [Untrusted<Str>] { [describe(ok(1).zip(ok(2)))] }
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn zip_ok(xs: [Int], ys: [Int]) -> Result<(Int, Int)> { either.zip(first_ok(xs), first_ok(ys)) }
+fn zip_first_err(xs: [Int], ys: [Int]) -> Result<(Int, Int)> { either.zip(first_err(xs), first_ok(ys)) }
+fn zip_second_err(xs: [Int], ys: [Int]) -> Result<(Int, Int)> { either.zip(first_ok(xs), first_err(ys)) }

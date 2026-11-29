@@ -1,0 +1,17 @@
+// builtin: maybe.is_some, maybe.is_none
+// case main: value [true, false, false, true]
+// case method: value [true, false]
+// labels is_some_of(xs): [1, 2]
+// labels is_none_of(xs): [1, 2]
+fn main() -> [Bool] {
+  let absent: Int? = none
+  [maybe.is_some(1), maybe.is_some(absent), maybe.is_none(1), maybe.is_none(absent)]
+}
+fn method() -> [Bool] {
+  let one: Int? = 1
+  let absent: Int? = none
+  [one.is_some(), absent.is_some()]
+}
+fn none_of(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
+fn is_some_of(xs: [Int]) -> Bool { maybe.is_some(none_of(xs)) }
+fn is_none_of(xs: [Int]) -> Bool { maybe.is_none(none_of(xs)) }

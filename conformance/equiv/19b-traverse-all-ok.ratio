@@ -1,0 +1,21 @@
+// arg: [1, 2, 3]
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +6
+// case loop: value {"kind":"ok","value":[2,4,6]}
+// case vec: value {"kind":"ok","value":[2,4,6]}
+
+// E-9 when every call succeeds: the loop, `result` around a `list.map`, `either.traverse` and
+// `either.sequence(list.map(xs, f))` agree on the value. (They differ only when `f` fails
+// part-way: `sequence` of a `map` has already called `f` on every element, pair 19c.)
+fn f(x: Int) -> Result<Int> { Ok { value: x * 2 } }
+fn loop_push(xs: [Int]) -> Result<[Int]> {
+  result(|| {
+    var out: [Int] = []
+    for x in xs { out = out.push(either.or_raise(f(x))) }
+    out
+  })
+}
+fn loop_map(xs: [Int]) -> Result<[Int]> { result(|| list.map(xs, |x| either.or_raise(f(x)))) }
+fn vec_traverse(xs: [Int]) -> Result<[Int]> { either.traverse(xs, f) }
+fn vec_sequence_map(xs: [Int]) -> Result<[Int]> { either.sequence(list.map(xs, f)) }
