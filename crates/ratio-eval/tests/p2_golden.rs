@@ -17,7 +17,14 @@
 //! files in [`CHANGED_SINCE_BASE`] and nothing of the interpreter). Every row must match the
 //! second; every row of a file F did not change must also match the first.
 //!
-//! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing.
+//! Slice P2b (LV-8, last-use moves and in-place updates) adds its own rows ([`p2b_rows`]) and
+//! two more tables, captured on `main` at `6f03989` before it, one with the fast paths on
+//! (`golden/p2b-6f03989-on.txt`) and one with them off (`golden/p2b-6f03989-off.txt`). Every
+//! row must match the table of its setting exactly, the heap peak and least heap included:
+//! LV-8 changes no charge and no charge point, so it states no heap bound.
+//!
+//! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing;
+//! `P2_GOLDEN_WRITE=p2b` rewrites the `6f03989` table of this run's fast-path setting.
 
 mod support;
 
@@ -32,6 +39,8 @@ use support::SECRET;
 
 const GOLDEN: &str = include_str!("golden/p2.txt");
 const GOLDEN_MAIN: &str = include_str!("golden/p2-449f70e.txt");
+const GOLDEN_P2B_ON: &str = include_str!("golden/p2b-6f03989-on.txt");
+const GOLDEN_P2B_OFF: &str = include_str!("golden/p2b-6f03989-off.txt");
 
 /// The corpus files slice F changed or added between `8bca680` and `449f70e`.
 const CHANGED_SINCE_BASE: &[&str] = &[
@@ -664,6 +673,164 @@ fn rows() -> Vec<Row> {
             c_xs,
         ),
     ]
+    .into_iter()
+    .chain(p2b_rows())
+    .collect()
+}
+
+/// Slice P2b's rows (LV-8, last-use moves and in-place updates): push and `map.set` loops, and
+/// every way the list or map being updated can be seen from elsewhere (another variable, a
+/// closure, a returned value, a concurrent branch, a `defer`, a condition's labels), with
+/// failures in the middle of the loop. Captured on `main` at `6f03989` (see [`compare_p2b`]).
+#[allow(clippy::too_many_lines, reason = "one entry per program")]
+fn p2b_rows() -> Vec<Row> {
+    vec![
+        heapy(row(
+            "lv8_push_while",
+            "fn main(n: Int) -> [Int] {\n  var out: [Int] = []\n  var i = 0\n  while i < n {\n    out = list.push(out, i * 3)\n    i += 1\n  }\n  out\n}\n",
+            n_plain,
+        )),
+        row(
+            "lv8_push_method_forms",
+            "fn main(xs: [Int]) -> ([Int], [Int]) {\n  var a: [Int] = []\n  var b: [Int] = []\n  for x in xs {\n    a = a.push(x)\n    b = list.push(b, x * 2)\n  }\n  (a, b)\n}\n",
+            xs,
+        ),
+        heapy(row(
+            "lv8_set_build",
+            "fn main(n: Int) -> Map<Str, Int> {\n  var m: Map<Str, Int> = {}\n  for i in 0..n { m = map.set(m, \"k{i}\", i) }\n  m\n}\n",
+            n_secret,
+        )),
+        row(
+            "lv8_set_replace",
+            "fn main(n: Int) -> (Map<Str, Int>, Map<Int, Int>) {\n  var m: Map<Str, Int> = {}\n  var c: Map<Int, Int> = map.from([])\n  for i in 0..n {\n    m = map.set(m, \"k{i % 37}\", i)\n    c = map.set(c, i % 11, i * 2)\n  }\n  (m, c)\n}\n",
+            n_secret,
+        ),
+        row(
+            "lv8_set_labelled_keys",
+            "fn main(k: Int, xs: [Int]) -> (Map<Int, Int>, Int?) {\n  var m: Map<Int, Int> = map.from([])\n  for x in xs { m = map.set(m, x % 13, x) }\n  m = map.set(m, k, 1)\n  m = map.set(m, 3, 2)\n  (m, map.get(m, 3))\n}\n",
+            k_xs,
+        ),
+        row(
+            "lv8_alias_var",
+            "fn main(xs: [Int]) -> ([Int], [Int], [Int]) {\n  var out: [Int] = []\n  var snap: [Int] = []\n  var mid: [Int] = []\n  for x in xs {\n    out = list.push(out, x)\n    if x == 41 { snap = out }\n    if x == 13 { mid = out }\n  }\n  out = list.push(out, 1)\n  (out, snap, mid)\n}\n",
+            small,
+        ),
+        row(
+            "lv8_alias_capture",
+            "fn main(xs: [Int]) -> ([Int], Int, [Int]) {\n  var out: [Int] = []\n  for x in xs { out = list.push(out, x) }\n  let f = || out\n  let g = || list.len(out)\n  for x in xs { out = list.push(out, x * 10) }\n  (f(), g(), out)\n}\n",
+            small,
+        ),
+        row(
+            "lv8_alias_return",
+            "fn grow(xs: [Int], x: Int) -> [Int] {\n  var ys = xs\n  ys = list.push(ys, x)\n  ys = list.push(ys, x + 1)\n  ys\n}\nfn main(xs: [Int]) -> ([Int], [Int], [Int], [Int]) {\n  var base: [Int] = []\n  for x in xs { base = list.push(base, x) }\n  let a = grow(base, 1)\n  let b = grow(base, 2)\n  var c = grow(a, 3)\n  c = list.push(c, 4)\n  (base, a, b, c)\n}\n",
+            small,
+        ),
+        row(
+            "lv8_alias_branch",
+            "fn main(xs: [Int]) -> ([Int], [Int], ([Int], [Int]), [Int]) {\n  var base: [Int] = []\n  for x in xs { base = list.push(base, x) }\n  let lens = par_map(xs, |x| {\n    var acc = base\n    acc = list.push(acc, x)\n    var own: [Int] = []\n    own = list.push(own, x)\n    list.len(acc) + acc[0] + list.len(own)\n  })\n  let pair = par { list.push(base, 1); list.push(base, 2) }\n  base = list.push(base, 3)\n  (lens, base, pair, list.map(xs, |x| x))\n}\n",
+            small,
+        ),
+        row(
+            "lv8_alias_branch_map",
+            "fn main(xs: [Int]) -> ([Int], Map<Int, Int>) {\n  var m: Map<Int, Int> = map.from([])\n  for x in xs { m = map.set(m, x, x) }\n  let sizes = par_map(xs, |x| {\n    var mine = m\n    mine = map.set(mine, x + 1000, x)\n    map.len(mine)\n  })\n  m = map.set(m, 5000, 1)\n  (sizes, m)\n}\n",
+            small,
+        ),
+        row(
+            "lv8_alias_map_var",
+            "fn main(n: Int) -> (Map<Str, Int>, Map<Str, Int>, Int) {\n  var m: Map<Str, Int> = {}\n  var snap: Map<Str, Int> = {}\n  for i in 0..n {\n    m = map.set(m, \"{i}\", i)\n    if i == 40 { snap = m }\n  }\n  let f = || map.len(m)\n  m = map.set(m, \"40\", -1)\n  m = map.set(m, \"x\", 0)\n  (m, snap, f())\n}\n",
+            n_secret,
+        ),
+        row(
+            "lv8_labelled_elements",
+            "fn main(k: Int, xs: [Int]) -> ([Int], Int) {\n  var out: [Int] = []\n  for x in xs {\n    if x > 50 { out = list.push(out, x + k) } else { out = list.push(out, x) }\n  }\n  (out, list.sum(out))\n}\n",
+            k_xs,
+        ),
+        row(
+            "lv8_owned_labels",
+            "fn main(xs: [Int]) -> ([Int], [Int]) {\n  var out = xs\n  for x in [1, 2, 3] { out = list.push(out, x) }\n  var fresh: [Int] = []\n  for x in xs { fresh = list.push(fresh, x) }\n  (out, fresh)\n}\n",
+            xs_owned_secret,
+        ),
+        row(
+            "lv8_q2_condition",
+            "fn main(c: Bool, xs: [Int]) -> ([Int], [Int], [Int]) {\n  var out: [Int] = []\n  for x in xs { out = list.push(out, x) }\n  let ys = if c { out } else { [] }\n  out = list.push(out, 7)\n  var zs: [Int] = []\n  if c { zs = list.push(zs, 1) }\n  zs = list.push(zs, 2)\n  (ys, out, zs)\n}\n",
+            c_xs,
+        ),
+        row(
+            "lv8_failure_mid_loop",
+            "fn main(xs: [Int]) -> ([Int], Map<Int, Int>, Int) {\n  var out: [Int] = []\n  var m: Map<Int, Int> = map.from([])\n  let r = try {\n    for x in xs {\n      out = list.push(out, 100 / x)\n      m = map.set(m, x, 100 / x)\n    }\n    0\n  } catch e { 1 }\n  (out, m, r)\n}\n",
+            xs_with_zero,
+        ),
+        row(
+            "lv8_failure_map_value",
+            "fn main(xs: [Int]) -> (Map<Int, Int>, [Int]) {\n  var m: Map<Int, Int> = map.from([])\n  var out: [Int] = []\n  for x in xs {\n    let r = try { m = map.set(m, x % 7, 100 / x); 0 } catch e { 1 }\n    out = list.push(out, r)\n  }\n  (m, out)\n}\n",
+            xs_with_zero,
+        ),
+        row(
+            "lv8_defer_observes",
+            "fn main(xs: [Int]) -> ([Int], Int, Int) {\n  var out: [Int] = []\n  var seen = 0\n  let r = try {\n    defer { seen = list.len(out) }\n    for x in xs { out = list.push(out, 100 / x) }\n    0\n  } catch e { 1 }\n  (out, seen, r)\n}\n",
+            xs_with_zero,
+        ),
+        row(
+            "lv8_overflow_mid_loop",
+            "fn main(xs: [Int]) -> [Int] {\n  var out: [Int] = []\n  for x in xs { out = list.push(out, x + 1) }\n  out\n}\n",
+            xs_with_max,
+        ),
+        row(
+            "lv8_nested_elements",
+            "fn main(xs: [Int]) -> ([[Int]], Map<Int, [Int]>) {\n  var out: [[Int]] = []\n  var m: Map<Int, [Int]> = map.from([])\n  for x in xs {\n    out = list.push(out, [x, x * 2])\n    m = map.set(m, x % 5, list.push(map.get(m, x % 5) ?? [], x))\n  }\n  (out, m)\n}\n",
+            small,
+        ),
+        row(
+            "lv8_other_slots",
+            "fn main(xs: [Int]) -> ([Int], [Int], [Int]) {\n  var out: [Int] = []\n  var ys: [Int] = []\n  for x in xs {\n    out = list.push(out, list.len(out))\n    ys = list.push(out, x)\n  }\n  var zs: [Int] = []\n  for x in xs { zs = list.push(zs, { let t = zs; list.len(t) + x }) }\n  (out, ys, zs)\n}\n",
+            small,
+        ),
+        row(
+            "lv8_concat_forms",
+            "fn main(xs: [Int]) -> ([Int], [Int], [Int]) {\n  var a: [Int] = []\n  var b: [Int] = []\n  for x in xs {\n    a = a + [x]\n    b += [x, x]\n  }\n  var c = a\n  c[0] = 99\n  (a, b, c)\n}\n",
+            small,
+        ),
+        row(
+            "lv8_in_callback",
+            "fn main(xs: [Int]) -> ([Int], Map<Int, Int>) {
+  let e: [Int] = []
+  let l = list.fold(xs, e, |acc: [Int], x: Int| {
+    var a = acc
+    a = list.push(a, x)
+    a
+  })
+  let m0: Map<Int, Int> = map.from([])
+  let m = list.fold(xs, m0, |acc: Map<Int, Int>, x: Int| {
+    var a = acc
+    a = map.set(a, x % 9, x)
+    a
+  })
+  (l, m)
+}
+",
+            small,
+        ),
+        limited(
+            heapy(row(
+                "lv8_heap_out",
+                "fn main(n: Int) -> Int {\n  var out: [Int] = []\n  var m: Map<Int, Int> = map.from([])\n  var i = 0\n  while i < n {\n    out = list.push(out, i)\n    m = map.set(m, i, i)\n    i += 1\n  }\n  list.len(out) + map.len(m)\n}\n",
+                n_plain,
+            )),
+            5_000_000,
+            96 * 1024,
+            512,
+        ),
+        limited(
+            row(
+                "lv8_steps_out",
+                "fn main(xs: [Int]) -> [Int] {\n  var out: [Int] = []\n  for x in xs { out = list.push(out, x) }\n  out\n}\n",
+                xs,
+            ),
+            7_777,
+            64 << 20,
+            512,
+        ),
+    ]
 }
 
 // ---- the corpus files ----
@@ -960,10 +1127,67 @@ fn compare(
     }
 }
 
+/// The file of the table captured at `6f03989` for this run's fast-path setting.
+fn p2b_file() -> &'static str {
+    if fast_paths_on() {
+        "tests/golden/p2b-6f03989-on.txt"
+    } else {
+        "tests/golden/p2b-6f03989-off.txt"
+    }
+}
+
+/// Compares every row with the table captured on `main` at `6f03989`, before slice P2b
+/// (LV-8), for this run's fast-path setting: exactly the same steps, yields, outcome, step
+/// sweep, cancellation points, heap peak and least heap. LV-8 states no heap bound: its
+/// in-place updates are charged as the copies were, at the same points.
+fn compare_p2b(got: &[Golden], bad: &mut Vec<String>) {
+    let text = if fast_paths_on() {
+        GOLDEN_P2B_ON
+    } else {
+        GOLDEN_P2B_OFF
+    };
+    let want: Vec<Golden> = text.lines().filter_map(Golden::parse).collect();
+    assert!(want.len() > 500, "the 6f03989 table is missing or short");
+    for g in got {
+        match want.iter().find(|w| w.name == g.name) {
+            Some(w) if w.line() == g.line() => {}
+            Some(w) => bad.push(format!(
+                "6f03989: {}: got {}  want {}",
+                g.name,
+                g.line().trim_end(),
+                w.line().trim_end()
+            )),
+            None => bad.push(format!("6f03989: no golden row for {}", g.name)),
+        }
+    }
+    for w in &want {
+        if !got.iter().any(|g| g.name == w.name) {
+            bad.push(format!("6f03989: {} is no longer run", w.name));
+        }
+    }
+}
+
 /// Every program gives what it gave on `main` before slice P2 (see the module comment).
 #[test]
 fn every_program_behaves_as_before_the_hot_path_rewrite() {
-    let got = table();
+    let all = table();
+    if std::env::var("P2_GOLDEN_WRITE").is_ok_and(|v| v == "p2b") {
+        let text: String = all.iter().map(Golden::line).collect();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(p2b_file());
+        std::fs::write(path, text).expect("writes the golden table");
+        return;
+    }
+    let mut bad = Vec::new();
+    compare_p2b(&all, &mut bad);
+    // Slice P2b's rows are newer than the two earlier tables.
+    let added: Vec<String> = p2b_rows()
+        .iter()
+        .map(|r| format!("own:{}", r.name))
+        .collect();
+    let got: Vec<Golden> = all
+        .into_iter()
+        .filter(|g| !added.contains(&g.name))
+        .collect();
     if std::env::var("P2_GOLDEN_WRITE").is_ok_and(|v| v == "1") {
         let text: String = got.iter().map(Golden::line).collect();
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/p2.txt");
@@ -981,7 +1205,6 @@ fn every_program_behaves_as_before_the_hot_path_rewrite() {
             .iter()
             .any(|f| name.split(':').next() == Some(*f))
     };
-    let mut bad = Vec::new();
     for (table, which, skip_changed) in [(&base, "8bca680", true), (&main, "449f70e", false)] {
         compare(&got, table, which, skip_changed, &changed, &mut bad);
     }
