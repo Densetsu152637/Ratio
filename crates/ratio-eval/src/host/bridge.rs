@@ -63,6 +63,13 @@ pub(crate) fn from_user(builtin: &str) -> bool {
     traits(builtin).is_some_and(|t| t.user)
 }
 
+/// The name of an argument the engine adds to a request after the program's own: `meta.setting`
+/// carries the call site's package as `package` (chapter 06; the host reads
+/// `[harness.settings."<package>"]`).
+fn injected(builtin: &str, index: usize) -> Option<Arc<str>> {
+    (builtin == "meta.setting" && index == 1).then(|| Arc::from("package"))
+}
+
 /// The arguments given (defaults left out), by parameter name.
 pub(crate) fn named_args(req: &EffectRequest) -> Vec<(Arc<str>, Value)> {
     let names = traits(&req.builtin).map(|t| &t.params);
@@ -73,6 +80,7 @@ pub(crate) fn named_args(req: &EffectRequest) -> Vec<(Arc<str>, Value)> {
             let v = a.clone()?;
             let name = names
                 .and_then(|n| n.get(i).cloned())
+                .or_else(|| injected(&req.builtin, i))
                 .unwrap_or_else(|| Arc::from(format!("arg{i}")));
             Some((name, v))
         })

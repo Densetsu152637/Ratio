@@ -1023,13 +1023,16 @@ impl Scheduler {
 
     // ---- effects ----
 
-    fn effect(&mut self, id: TaskId, req: EffectRequest, cx: &mut Context<'_>) {
+    fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
         if self.replay_due(id).is_some() {
             // In replay a call cancelled at this point never starts. If it had started when
             // recorded, its outcome is on the tape, verified against the entries when the
             // tape was loaded; if it had not (it waited behind the fence), there is none.
             self.deliver_replay(id);
+            return;
+        }
+        if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
         let call = bridge::classify(&req);
@@ -1057,6 +1060,67 @@ impl Scheduler {
             return;
         }
         self.start_call(id, req, call, class, cx, None);
+    }
+
+    /// Prepares a `meta.setting` request (chapter 06, `meta`): the key is checked, the call
+    /// site's package is added as the operation's `package` argument, and an authored package
+    /// is answered `none` here, so the host is never asked and no trusted text from a setting
+    /// reaches code a model wrote. Returns whether the request goes on to the host; when it
+    /// does not, the branch has been resumed with the answer or the error.
+    fn setting_request(&mut self, id: TaskId, req: &mut EffectRequest) -> bool {
+        let loc = req.loc;
+        let valid = req
+            .args
+            .first()
+            .and_then(Option::as_ref)
+            .and_then(Value::as_text)
+            .is_some_and(ratio_check::is_setting_key);
+        if !valid {
+            let e = HostError::Invalid {
+                message: format!(
+                    "`meta.setting`'s key must be an identifier of ASCII letters, digits and `_`, 1 to {} characters",
+                    ratio_check::SETTING_KEY_MAX
+                ),
+            };
+            let e = self.rt(id, e, loc);
+            self.resume(id, Err(e));
+            return false;
+        }
+        // A call site in no module of the program, or in an authored one, reads nothing.
+        let package = self.machine_of(0).prepared().call_site_package(loc);
+        if let Some((package, false)) = package {
+            req.args.truncate(1);
+            req.args.push(Some(Value::text(&package)));
+            true
+        } else {
+            self.resume(id, Ok(Value::none()));
+            false
+        }
+    }
+
+    /// A host's answer to `meta.setting`, bounded (chapter 06): `none` or text of at most
+    /// [`ratio_check::SETTING_VALUE_MAX`] bytes. Applied to a live answer and to one taken from
+    /// a tape, before either is recorded or used, so no host and no crafted tape can hand the
+    /// program anything else, or more.
+    fn bounded_setting(r: Result<Value, HostError>) -> Result<Value, HostError> {
+        let v = r?;
+        if v.is_none() {
+            return Ok(v);
+        }
+        match v.as_text() {
+            Some(t) if t.len() <= ratio_check::SETTING_VALUE_MAX => Ok(v),
+            Some(t) => Err(HostError::Invalid {
+                message: format!(
+                    "a setting of {} bytes is longer than the {} the engine accepts",
+                    t.len(),
+                    ratio_check::SETTING_VALUE_MAX
+                ),
+            }),
+            None => Err(HostError::Invalid {
+                message: "a host answered `meta.setting` with something other than text or none"
+                    .to_owned(),
+            }),
+        }
     }
 
     /// Admits and starts a host call. Every call goes through the guard's `Host`
@@ -1525,14 +1589,19 @@ impl Scheduler {
             }
             return;
         }
+        let result = if &*f.req.builtin == "meta.setting" {
+            Self::bounded_setting(a.result)
+        } else {
+            a.result
+        };
         if f.input_bearing
             && let Some(t) = &self.tape
-            && let Err(msg) = t.answered(&f.req, &a.result)
+            && let Err(msg) = t.answered(&f.req, &result)
         {
             self.abort = Some(self.diverged(id, &msg, loc));
             return;
         }
-        let r = a.result.map_err(|e| self.rt(id, e, loc));
+        let r = result.map_err(|e| self.rt(id, e, loc));
         self.resume(id, r);
     }
 
