@@ -23,6 +23,10 @@ use crate::plist::List;
 use crate::prepare::{NodeId, PItemKind};
 use crate::value::{Fault, Layout, Repr, Value};
 
+/// The most main-conversation handles a turn records (stage 21). Past it, every conversation
+/// handle counts as the main one for an authored frame that is not a `@task` entry.
+pub(crate) const MAX_MAIN_CONVS: usize = 64;
+
 /// What a `state` built-in does once the package's state is loaded.
 #[derive(Debug)]
 pub(super) enum StateOp {
@@ -1328,7 +1332,8 @@ impl Machine {
         &self.shared
     }
 
-    /// Records conversations an effect made in this branch (or call of `step`): the only ones
+    /// Records conversations an effect made in this branch (or call of `step`), and the main
+    /// conversation's handles (at most [`MAX_MAIN_CONVS`]): the only ones
     /// a branch may append to or run a model on (chapter 03, branch restrictions).
     pub(super) fn note_conversation(&mut self, builtin: &str, answer: &Value) {
         if builtin == "context.main" {
@@ -1337,7 +1342,7 @@ impl Machine {
                 .main_convs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if mains.len() < 64 && !mains.iter().any(|c| crate::ops::eq(c, answer)) {
+            if mains.len() < MAX_MAIN_CONVS && !mains.iter().any(|c| crate::ops::eq(c, answer)) {
                 mains.push(answer.clone());
             }
         }
@@ -1370,12 +1375,14 @@ impl Machine {
             || crate::host::bridge::traits(builtin)
                 .is_some_and(|t| t.params.first().map(|p| &**p) == Some("conv"))
                 && args.first().cloned().flatten().is_some_and(|conv| {
-                    self.shared
+                    let mains = self
+                        .shared
                         .main_convs
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .iter()
-                        .any(|c| crate::ops::eq(c, &conv))
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // Once the record is full, every handle counts as the main one (fails
+                    // closed: a handle it could not record is never let through).
+                    mains.len() >= MAX_MAIN_CONVS || mains.iter().any(|c| crate::ops::eq(c, &conv))
                 });
         reaches.then(|| {
             raise(

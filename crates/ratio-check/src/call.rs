@@ -1508,16 +1508,23 @@ impl Checker<'_> {
                 && self.types.holds_trusted_text(ret)
             {
                 let shown = self.types.display(ret);
-                self.report(
-                    origin,
-                    Code::AuthoredResult,
-                    span,
+                // `Untrusted<…>` of a function, harness, handle or task is the type itself,
+                // still refused: such results cannot cross the authored boundary at all.
+                let mapped = self.types.untrusted(ret);
+                let message = if self.types.holds_trusted_text(mapped) {
+                    format!(
+                        "`{name}` may load an authored harness here, and its result `{shown}` \
+                         holds a function, harness, handle, task or other value that cannot \
+                         cross the authored boundary: return data (untrusted) instead"
+                    )
+                } else {
                     format!(
                         "`{name}` may load an authored harness here, whose result reaches the \
                          caller untrusted: write the harness type's result as \
                          `Untrusted<{shown}>`"
-                    ),
-                );
+                    )
+                };
+                self.report(origin, Code::AuthoredResult, span, message);
             }
             self.records.loads.push((b.module, span, loaded));
             let not_harness = targs

@@ -348,3 +348,98 @@ fn an_authored_non_task_entry_never_sets_the_main_system_prompt() {
         }
     }
 }
+
+const TASK_AS_PLAIN: &str = r#"
+@task
+pub harness task(t: TaskInput) -> Report {
+  let c = context.main()
+  { text: "x", ok: true }
+}
+
+fn as_plain() -> Bool {
+  let r = task({ brief: "b", title: "t", access: read, follow_up: false })
+  r.ok
+}
+"#;
+
+#[test]
+fn a_task_harness_called_as_a_plain_harness_is_an_ordinary_authored_frame() {
+    // Only as the evaluation's entry is a `@task` harness a task; called by name (or through
+    // `meta.harness`) it is refused the main conversation like any authored harness.
+    let mut program = prepared(&Source::User, TASK_AS_PLAIN, &[]);
+    let user = ratio_eval::prepare(&program).unwrap();
+    assert!(matches!(hosted(&user, "as_plain"), Outcome::Returned(_)));
+    program.packages[0].authored = true;
+    let p = ratio_eval::prepare(&program).unwrap();
+    match hosted(&p, "as_plain") {
+        Outcome::Raised(e) => {
+            assert_eq!(e.kind(&p), "Denied");
+            assert_eq!(e.denied_by(&p).as_deref(), Some("attenuation"));
+        }
+        Outcome::Returned(_) => panic!("a @task called as a plain harness reached main"),
+    }
+}
+
+const MANY_MAINS: &str = r#"
+harness fresh() -> Int {
+  let c = context.new()
+  context.notice(c, "a notice on a conversation of its own")
+  1
+}
+
+fn after(n: Int) -> Int {
+  for i in 0..n {
+    let c = context.main()
+  }
+  fresh()
+}
+
+fn below() -> Int { after(63) }
+fn full() -> Int { after(64) }
+"#;
+
+fn hosted_mains(p: &Arc<Prepared>, name: &str, mains: i64) -> Outcome {
+    let h = Arc::new(ratio_eval::scripted::ScriptedHost::new(
+        "turn",
+        ratio_eval::frame::Scope::session(),
+    ));
+    for i in 0..mains {
+        h.op("context.main", Ok(ratio_eval::Value::int(i)));
+    }
+    h.op("context.new", Ok(ratio_eval::Value::int(1000)))
+        .op("context.notice", Ok(ratio_eval::Value::unit()));
+    h.load(p);
+    let session = h.session();
+    let entry = p.find("main.ratio", name).unwrap();
+    let eval = ratio_eval::evaluate_with(
+        Arc::clone(p),
+        entry,
+        Vec::new(),
+        Limits::default(),
+        CancelToken::new(),
+        &session,
+        h as Arc<dyn ratio_eval::host::Host>,
+    )
+    .unwrap();
+    ratio_eval::block_on(eval).outcome
+}
+
+#[test]
+fn a_full_record_of_main_handles_fails_closed() {
+    let mut program = prepared(&Source::User, MANY_MAINS, &[]);
+    program.packages[0].authored = true;
+    let p = ratio_eval::prepare(&program).unwrap();
+    // Below the bound, a conversation of the harness's own passes.
+    assert!(matches!(
+        hosted_mains(&p, "below", 63),
+        Outcome::Returned(_)
+    ));
+    // At the bound, every handle counts as the main one.
+    match hosted_mains(&p, "full", 64) {
+        Outcome::Raised(e) => {
+            assert_eq!(e.kind(&p), "Denied");
+            assert_eq!(e.denied_by(&p).as_deref(), Some("attenuation"));
+        }
+        Outcome::Returned(_) => panic!("a full record let a handle through"),
+    }
+}

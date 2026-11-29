@@ -430,9 +430,9 @@ impl Prepared {
     /// Whether `origin` enters a harness declared `@task` (an authored `@task` entry may use
     /// its own main conversation, chapter 07).
     pub(crate) fn is_task_entry(&self, origin: &crate::frame::FrameOrigin) -> bool {
-        let (crate::frame::FrameOrigin::Entry { package, key, .. }
-        | crate::frame::FrameOrigin::Harness { package, key, .. }) = origin
-        else {
+        // Only as the evaluation's entry: a `@task` harness called as a plain harness (through
+        // `meta.harness` or by name) is an ordinary authored frame.
+        let crate::frame::FrameOrigin::Entry { package, key, .. } = origin else {
             return false;
         };
         self.task_entries

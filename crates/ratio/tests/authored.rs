@@ -393,3 +393,34 @@ pub harness generic_bad(x: Result<Int>) -> Int { 1 }
     }
     assert_eq!(summary.harnesses.len(), 8);
 }
+
+#[test]
+fn a_function_result_is_refused_at_the_authored_boundary_with_its_own_message() {
+    let src = r#"
+fn load(name: Untrusted<Str>) -> harness() -> fn() -> Int {
+  meta.harness::<harness() -> fn() -> Int>(name)
+}
+
+fn data(name: Untrusted<Str>) -> harness() -> Str {
+  meta.harness::<harness() -> Str>(name)
+}
+"#;
+    let r = registry(&[(Source::User, "app", "main.ratio", src)]);
+    let builtin = MemoryRegistry::new();
+    let loaded = ratio::Loader::new(&r, &builtin).load(&QualifiedName::parse("user:app").unwrap());
+    let checked = ratio::check(&loaded);
+    let messages: Vec<String> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "C0045")
+        .map(|d| d.message.clone())
+        .collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[0].contains("cannot cross the authored boundary"),
+        "{}",
+        messages[0]
+    );
+    assert!(!messages[0].contains("Untrusted<"), "{}", messages[0]);
+    assert!(messages[1].contains("`Untrusted<Str>`"), "{}", messages[1]);
+}
