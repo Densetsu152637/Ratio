@@ -7,6 +7,7 @@
 //! no dependency beyond the `ratio` library.
 
 mod check;
+mod eval;
 mod fsreg;
 mod render;
 mod test;
@@ -29,6 +30,8 @@ Usage:
                                   Check .ratio packages: parse, names, types and taint
   ratio test [options] <path> | --std <folder or name>
                                   Run a package's `test` blocks against the testing host
+  ratio eval [options] <suite.json>
+                                  Run a scored suite against scripted replies or tapes
   ratio help [<command>]          Show this help, or a command's
   ratio --version                 Show the ratio-lang version, spec draft and stage
 
@@ -91,6 +94,7 @@ fn run(args: &[String]) -> u8 {
     match first.as_str() {
         "check" => check_command(&args[1..]),
         "test" => test::command(&args[1..]),
+        "eval" => eval::command(&args[1..]),
         "help" | "--help" | "-h" => help(args.get(1).map(String::as_str)),
         "--version" | "-V" | "version" => {
             say(&format!(
@@ -123,6 +127,10 @@ fn help(topic: Option<&str>) -> u8 {
         }
         Some("test") => {
             say(test::TEST_TEXT);
+            CLEAN
+        }
+        Some("eval") => {
+            say(eval::EVAL_TEXT);
             CLEAN
         }
         Some(cmd @ ("lint" | "run")) => {

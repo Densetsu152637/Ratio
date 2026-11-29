@@ -88,6 +88,32 @@ struct Record {
     mismatches: Vec<(String, String)>,
     /// Calls the script could not answer.
     failures: Vec<String>,
+    /// `eval.score` and `eval.label` records, in order.
+    scores: Vec<(String, f64)>,
+    labels: Vec<(String, String)>,
+}
+
+/// A headless task a suite run answers from (TS-4): `eval.task`, `eval.is_headless`, and
+/// `eval.fixture` from the task's `ratio_fixtures`; `eval.golden` records and returns `true`.
+#[derive(Clone, Debug)]
+pub struct HeadlessTask {
+    pub id: String,
+    pub text: String,
+    /// The task's line, as JSON text (`EvalTask.raw`).
+    pub raw: String,
+    /// `ratio_fixtures`: each fixture's name and JSON text.
+    pub fixtures: Vec<(String, String)>,
+}
+
+/// What a run used, as the testing host counted it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counted {
+    pub model_calls: u64,
+    pub tool_calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Micro-units of money.
+    pub cost: u64,
 }
 
 /// The host a test runs against (see the module documentation).
@@ -100,6 +126,10 @@ pub struct TestingHost {
     model_calls: AtomicU64,
     tool_calls: AtomicU64,
     tokens: AtomicU64,
+    input_tokens: AtomicU64,
+    output_tokens: AtomicU64,
+    cost: AtomicU64,
+    headless: Option<HeadlessTask>,
 }
 
 impl std::fmt::Debug for TestingHost {
@@ -133,7 +163,55 @@ impl TestingHost {
             model_calls: AtomicU64::new(0),
             tool_calls: AtomicU64::new(0),
             tokens: AtomicU64::new(0),
+            input_tokens: AtomicU64::new(0),
+            output_tokens: AtomicU64::new(0),
+            cost: AtomicU64::new(0),
+            headless: None,
         }
+    }
+
+    /// The host answering a headless suite run of `task` (TS-4) instead of a test.
+    #[must_use]
+    pub fn headless(mut self, task: HeadlessTask) -> TestingHost {
+        self.headless = Some(task);
+        self
+    }
+
+    /// What the run used so far.
+    #[must_use]
+    pub fn counted(&self) -> Counted {
+        Counted {
+            model_calls: self.model_calls.load(Ordering::SeqCst),
+            tool_calls: self.tool_calls.load(Ordering::SeqCst),
+            input_tokens: self.input_tokens.load(Ordering::SeqCst),
+            output_tokens: self.output_tokens.load(Ordering::SeqCst),
+            cost: self.cost.load(Ordering::SeqCst),
+        }
+    }
+
+    /// The run's `eval.score`s, `eval.label`s and `eval.expect`s, in order, and the calls its
+    /// script could not answer.
+    #[must_use]
+    pub fn recorded(&self) -> RunNotes {
+        let r = self.report();
+        RunNotes {
+            scores: r.scores,
+            labels: r.labels,
+            expectations: r.expectations,
+            failures: r.failures,
+        }
+    }
+
+    fn count(&self, usage: Usage) {
+        self.tokens.fetch_add(
+            usage.input_tokens.saturating_add(usage.output_tokens),
+            Ordering::SeqCst,
+        );
+        self.input_tokens
+            .fetch_add(usage.input_tokens, Ordering::SeqCst);
+        self.output_tokens
+            .fetch_add(usage.output_tokens, Ordering::SeqCst);
+        self.cost.fetch_add(usage.cost, Ordering::SeqCst);
     }
 
     /// The session the test runs in.
@@ -159,6 +237,8 @@ impl TestingHost {
         let (e, i, payload) = match &v.repr {
             Repr::Variant(e, i, _) => (*e, *i, None),
             Repr::VariantP(d) => (d.enum_, d.index, Some(d.payload.clone())),
+            // A reply scripted in JSON (a suite task's `ratio_fixtures.model`) names it.
+            Repr::Str(s) => return Some((s.as_str().to_owned(), None)),
             _ => return None,
         };
         let name = self
@@ -260,7 +340,8 @@ impl TestingHost {
                 };
                 let cost = match u.field("cost").filter(|c| !c.is_none()).map(|c| c.repr) {
                     None => 0,
-                    Some(Repr::Money(m)) => u64::try_from(m)
+                    // Micro-units, in JSON.
+                    Some(Repr::Money(m) | Repr::Int(m)) => u64::try_from(m)
                         .map_err(|_| invalid("a scripted usage's `cost` must be 0 or more"))?,
                     Some(_) => return Err(invalid("a scripted usage's `cost` must be Money")),
                 };
@@ -332,6 +413,28 @@ impl TestingHost {
             tokens,
             finish,
         })
+    }
+
+    /// Scripts the model from JSON: a list of `ScriptedReply` objects (a suite task's
+    /// `ratio_fixtures.model`; `error` and `finish` by name, `usage.cost` in micro-units).
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for text that is not such a list.
+    pub fn script_json(&self, replies: &str) -> Result<(), HostError> {
+        let v = crate::json::parse(&crate::Heap::unmetered(), replies, Labels::NONE)
+            .map_err(|_| invalid("scripted replies must be a JSON list"))?;
+        let items = v
+            .elements()
+            .ok_or_else(|| invalid("scripted replies must be a JSON list"))?;
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in &items {
+            parsed.push(self.scripted_reply(&json_record(item)?)?);
+        }
+        for r in parsed {
+            self.inner.script(r);
+        }
+        Ok(())
     }
 
     /// `eval.script_model(replies)`.
@@ -523,8 +626,49 @@ impl TestingHost {
         Ok(Value::bool(matched))
     }
 
+    /// The headless task's answers (TS-4); `None` for what a test answers.
+    fn headless_operation(&self, op: &Operation) -> Option<Result<Value, HostError>> {
+        let task = self.headless.as_ref()?;
+        let args = &op.args;
+        let json = |text: &str| {
+            crate::json::parse(&crate::Heap::unmetered(), text, Labels::NONE)
+                .map_err(|_| invalid("a task's JSON could not be read"))
+        };
+        Some(match &*op.builtin {
+            "eval.is_headless" => Ok(Value::bool(true)),
+            "eval.task" => json(&task.raw).and_then(|raw| {
+                Value::record(vec![
+                    ("id", Value::text(&task.id)),
+                    ("raw", raw),
+                    ("text", Value::text(&task.text)),
+                ])
+                .map_err(|_| invalid("the task could not be built"))
+            }),
+            "eval.fixture" => {
+                let name = arg(args, "name")
+                    .and_then(Value::as_text)
+                    .unwrap_or_default();
+                match task.fixtures.iter().find(|(n, _)| n == name) {
+                    Some((_, text)) => json(text),
+                    None => Err(HostError::NotFound {
+                        message: format!("no fixture `{name}` in the task"),
+                    }),
+                }
+            }
+            "eval.golden" => Ok(Value::bool(true)),
+            "eval.script_model" | "eval.script_tool" => Err(invalid(format!(
+                "`{}` is available only in `test` blocks",
+                op.builtin
+            ))),
+            _ => return None,
+        })
+    }
+
     /// The engine operations a test answers itself; `None` for the rest.
     fn own_operation(&self, op: &Operation) -> Option<Result<Value, HostError>> {
+        if let Some(r) = self.headless_operation(op) {
+            return Some(r);
+        }
         let args = &op.args;
         Some(match &*op.builtin {
             "eval.script_model" => self.script_model(args),
@@ -545,10 +689,26 @@ impl TestingHost {
                 _ => Ok(Value::unit()),
             },
             "eval.score" => match arg(args, "value").and_then(Value::as_float) {
-                Some(v) if (0.0..=1.0).contains(&v) => Ok(Value::unit()),
+                Some(v) if (0.0..=1.0).contains(&v) => {
+                    let name = arg(args, "name")
+                        .and_then(Value::as_text)
+                        .unwrap_or_default()
+                        .to_owned();
+                    lock(&self.rec).scores.push((name, v));
+                    Ok(Value::unit())
+                }
                 _ => Err(invalid("`eval.score` takes a value in 0..1")),
             },
-            "eval.label" => Ok(Value::unit()),
+            "eval.label" => {
+                let text = |n: &str| {
+                    arg(args, n)
+                        .and_then(Value::as_text)
+                        .unwrap_or_default()
+                        .to_owned()
+                };
+                lock(&self.rec).labels.push((text("key"), text("value")));
+                Ok(Value::unit())
+            }
             // The audited conversions: a test's own trust sites, recorded on its tape as any
             // engine records them, and answered with the value itself (its labels kept).
             "trust" | "as_task" => Ok(arg(args, "x").cloned().unwrap_or_else(Value::unit)),
@@ -567,6 +727,8 @@ impl TestingHost {
             expectations: rec.expectations.clone(),
             mismatches: rec.mismatches.clone(),
             failures,
+            scores: rec.scores.clone(),
+            labels: rec.labels.clone(),
         }
     }
 
@@ -574,6 +736,55 @@ impl TestingHost {
         self.inner.unconsumed_replies()
             + lock(&self.rec).tools.values().map(Vec::len).sum::<usize>()
     }
+}
+
+/// A JSON object as a record of the same fields, its values converted alike, except `json`,
+/// which stays JSON (what a `ScriptedReply` holds there).
+fn json_record(v: &Value) -> Result<Value, HostError> {
+    let bad = || invalid("a scripted reply in JSON could not be read");
+    let Repr::Json(j) = &v.repr else {
+        return Ok(v.clone());
+    };
+    Ok(match &j.node {
+        crate::value::Json::Object(entries) => {
+            let mut fields = Vec::with_capacity(entries.len());
+            let keys: Vec<String> = entries
+                .iter()
+                .map(|(k, _)| k.as_text().unwrap_or_default().to_owned())
+                .collect();
+            for ((_, value), key) in entries.iter().zip(&keys) {
+                let converted = if key == "json" {
+                    value.clone()
+                } else {
+                    json_record(value)?
+                };
+                fields.push((key.as_str(), converted));
+            }
+            Value::record(fields).map_err(|_| bad())?
+        }
+        crate::value::Json::Array(_) => {
+            let items = v.elements().unwrap_or_default();
+            let converted = items
+                .iter()
+                .map(json_record)
+                .collect::<Result<Vec<_>, _>>()?;
+            Value::list(converted).map_err(|_| bad())?
+        }
+        crate::value::Json::Null => Value::none(),
+        crate::value::Json::Bool(b) => Value::bool(*b),
+        crate::value::Json::Int(i) => Value::int(*i),
+        crate::value::Json::Float(f) => Value::float(*f),
+        crate::value::Json::Str(s) => Value::text(s.as_str()),
+    })
+}
+
+/// What a run recorded through the `eval` built-ins ([`TestingHost::recorded`]).
+#[derive(Clone, Debug, Default)]
+pub struct RunNotes {
+    pub scores: Vec<(String, f64)>,
+    pub labels: Vec<(String, String)>,
+    pub expectations: Vec<(String, bool)>,
+    pub failures: Vec<String>,
 }
 
 fn arg<'a>(args: &'a [(Arc<str>, Value)], name: &str) -> Option<&'a Value> {
@@ -609,12 +820,7 @@ impl Host for TestingHost {
         Box::pin(async move {
             let r = fut.await;
             if let Ok(resp) = &r {
-                self.tokens.fetch_add(
-                    resp.usage
-                        .input_tokens
-                        .saturating_add(resp.usage.output_tokens),
-                    Ordering::SeqCst,
-                );
+                self.count(resp.usage);
             }
             r
         })
@@ -649,8 +855,9 @@ impl Host for TestingHost {
         Arc::clone(&self.inner).count_tokens(frame, what)
     }
 
-    /// The test's models: a card the script set, else a hosted model with no prices (so a
-    /// secret never reaches one).
+    /// The test's models: a card the script set, else a hosted model (so a secret never
+    /// reaches one) priced at zero (so a cost budget admits it; a scripted `usage.cost` is
+    /// what it is charged).
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
         self.inner.resolve_model(frame, model).or_else(|_| {
             Ok(ModelCard {
@@ -659,7 +866,10 @@ impl Host for TestingHost {
                 card: Card {
                     max_output: None,
                     window: None,
-                    prices: None,
+                    prices: Some(crate::frame::Prices {
+                        input: 0,
+                        output: 0,
+                    }),
                     local: false,
                 },
             })

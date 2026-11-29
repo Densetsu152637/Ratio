@@ -67,6 +67,7 @@ mod schema;
 pub mod scripted;
 pub mod sink;
 mod stack;
+pub mod suite;
 pub mod tape;
 pub mod testing;
 mod value;

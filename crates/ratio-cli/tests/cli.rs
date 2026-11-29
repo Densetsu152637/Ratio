@@ -879,3 +879,75 @@ fn test_usage_errors_and_the_embedded_std_packages() {
         assert!(stderr(&o).contains("update goldens from the source folder"));
     }
 }
+
+// ---- `ratio eval` (slice T, TS-4 and TS-5) ----
+
+#[test]
+fn a_scripted_suite_gives_its_expected_report_and_comparison() {
+    let evals = "conformance/suites/harness/evals";
+    let expected = fs::read_to_string(repo().join(evals).join("expected.json")).unwrap();
+    let o = ratio(&[
+        "eval",
+        "--json",
+        "--no-wall",
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(stdout(&o).replace('\r', ""), expected.replace('\r', ""));
+    // With a baseline: one task regressed.
+    let want = fs::read_to_string(repo().join(evals).join("expected-comparison.json")).unwrap();
+    let o = ratio(&[
+        "eval",
+        "--json",
+        "--no-wall",
+        "--baseline",
+        &format!("{evals}/baseline.json"),
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let lines: Vec<String> = stdout(&o).lines().map(str::to_owned).collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(format!("{}\n", lines[1]), want.replace('\r', ""));
+    // Kept tapes replay to the same report.
+    let dir = scratch("suite-tapes");
+    let tapes = dir.to_string_lossy().into_owned();
+    let o = ratio(&[
+        "eval",
+        "--json",
+        "--no-wall",
+        "--keep-tapes",
+        &tapes,
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(dir.join("colour.1.jsonl").is_file());
+    let o = ratio(&[
+        "eval",
+        "--json",
+        "--no-wall",
+        "--replay",
+        &tapes,
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(stdout(&o).replace('\r', ""), expected.replace('\r', ""));
+    // A baseline that does not compare is refused, naming the field.
+    let other = dir.join("other.json");
+    fs::write(&other, expected.replace("\"runs\":2,", "\"runs\":3,")).unwrap();
+    let o = ratio(&[
+        "eval",
+        "--baseline",
+        &other.to_string_lossy(),
+        &format!("{evals}/smoke.json"),
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("runs differ"), "{}", stderr(&o));
+    let _ = fs::remove_dir_all(&dir);
+    for args in [
+        &["eval"][..],
+        &["eval", "--host", "live", "x.json"],
+        &["eval", "no-such-suite.json"],
+    ] {
+        assert_eq!(ratio(args).status.code(), Some(2), "{args:?}");
+    }
+}
