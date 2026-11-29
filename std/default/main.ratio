@@ -1,0 +1,59 @@
+meta {
+  name: "std:default",
+  version: "1.0.0",
+  description: "Imperium's standard agent loop: call the model, run its tools, repeat",
+}
+
+/// The root agent: one call per user turn.
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  // The user message the native loop builds: workflow manifest, recalled memories, the harness
+  // aids' state, plan and hint blocks, attachments, payloads, then the user's own text.
+  context.append_turn(conv, turn)
+  let r = run(conv, session.info().max_steps)
+  let status = if r.stopped is max_steps { ReplyStatus.step_limit } else { ReplyStatus.done }
+  { text: r.text, status: status }
+}
+
+/// A subagent: one call per turn of its task (the brief, then any follow-up).
+@task
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  let r = run(conv, session.info().max_steps)
+  { text: r.text, ok: not (r.stopped is max_steps) }
+}
+
+type LoopEnd = { text: Untrusted<Str>, stopped: LoopStop }
+enum LoopStop { done, max_steps }
+
+fn run(conv: Conversation, max_steps: Int) -> LoopEnd {
+  var steps = 0
+  var last: Untrusted<Str> = ""
+  loop {
+    if steps >= max_steps {
+      break { text: last, stopped: LoopStop.max_steps }
+    }
+    // model.chat runs a safe point first: steering messages and background notices join here,
+    // and mid-turn compaction runs when the next request would pass context.auto_compact_at.
+    let reply = model.chat(conv)
+    steps += 1
+    last = reply.text
+    if reply.tool_calls.is_empty() {
+      // A steering message that arrived while the model wrote its final answer keeps the turn
+      // going for one more call (docs/03-agent-engine.md#queueing-and-steering).
+      if context.pending(conv).any(|p| p.kind is steering) {
+        continue
+      }
+      break { text: reply.text, stopped: LoopStop.done }
+    }
+    // Every call goes through dispatch: rules, floor, mode, hooks, approval, events; independent
+    // calls run concurrently where the engine allows; results are appended in call order.
+    tools.dispatch_all(conv, reply.tool_calls)
+  }
+}

@@ -1,0 +1,99 @@
+meta {
+  name: "std:plan_execute_verify",
+  version: "1.0.0",
+  description: "Plan with read-only tools, execute step by step, check each step, verify, answer",
+}
+
+const MAX_REPLANS = 2
+const STEP_BUDGET = 20
+
+/// Plans in its own frame: may read and search, never change anything.
+harness planner(request: UserText, recent: Transcript) -> Untrusted<Plan>
+  with {
+    tools: [read_file, grep, glob, list_dir],
+    permissions: { mode: plan },
+    effort: high,
+    budget: { tokens: 60k },
+  }
+{
+  let conv = context.current()
+  context.append_user(conv, prompt {
+    instruct "Investigate what you need to, then stop. A plan will be asked for next."
+    task request
+    context recent
+  })
+  model.loop(conv, max_steps: 12)
+  think.plan(request, context: prompt { context context.snapshot(conv) }, max_steps: 8)
+}
+
+/// Checks one step's acceptance criterion against the files, in a fresh read-only frame.
+harness accept(step: Untrusted<PlanStep>, work: Transcript) -> Untrusted<Judgement>
+  with { tools: [read_file, grep, glob], permissions: { mode: plan }, budget: { tokens: 30k } }
+{
+  let conv = context.current()
+  context.append_user(conv, prompt {
+    instruct "Check whether the acceptance criterion holds now. Look at the files; do not trust the transcript's claims."
+    data step.acceptance ?? step.title as "acceptance criterion"
+    data text.show(work) as "what was done"
+  })
+  model.loop(conv, max_steps: 8)
+  model.judge(text.show(context.snapshot(conv)), rubric: "Pass only if the files show the criterion holds.")
+}
+
+/// The loop runs the steps a model-written plan lists: that decision is meant to be the model's.
+@turn @allow(model_guard)
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+
+  var plan = planner(turn.message, context.excerpt(conv, last_turns: 3))
+  session.update_plan(plan)
+
+  var replans = 0
+  var i = 0
+  while i < plan.steps.len() {
+    let step = plan.steps[i]
+    if step.status is done or step.status is skipped {
+      i += 1
+      continue
+    }
+    plan = mark(plan, i, StepStatus.in_progress)
+    session.update_plan(plan)
+
+    let start = context.mark(conv)
+    context.append_user(conv, prompt {
+      instruct "Carry out this step of the plan, and only this step. Say when it is done."
+      task as_task(step.title, because: "a step of the plan this harness's planner wrote")
+    })
+    model.loop(conv, max_steps: STEP_BUDGET)
+    let verdict = accept(step, context.excerpt(conv, from: start))
+
+    if verdict.verdict is pass {
+      plan = mark(plan, i, StepStatus.done)
+      session.update_plan(plan)
+      i += 1
+    } else if replans < MAX_REPLANS {
+      replans += 1
+      plan = think.replan(plan, step.title, verdict.reasons)
+      session.update_plan(plan)
+    } else {
+      plan = mark(plan, i, StepStatus.blocked)
+      session.update_plan(plan)
+      break
+    }
+  }
+
+  let done = plan.steps.count(|s| s.status is done)
+  eval.metric("steps_done", math.to_float(done))
+  eval.metric("replans", math.to_float(replans))
+  context.notice(conv, "Plan finished: {done} of {plan.steps.len()} steps done. Report to the user now: what was done, what was not, and what was not verified.",
+    data: text.show(plan))
+  let final = model.chat(conv, tools: [])
+  { text: final.text, status: ReplyStatus.done }
+}
+
+fn mark(p: Untrusted<Plan>, i: Int, status: StepStatus) -> Untrusted<Plan> {
+  { ..p, steps: p.steps.map_indexed(|j, s| if j == i { { ..s, status: status } } else { s }) }
+}
