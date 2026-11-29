@@ -435,7 +435,7 @@ impl Sampling {
         }
         let samples = std::mem::take(&mut self.samples);
         let v = if self.best {
-            best(cx, samples)?
+            best(cx, samples, self.failures)?
         } else {
             tally(cx, samples, self.failures)?
         };
@@ -443,8 +443,9 @@ impl Sampling {
     }
 }
 
-/// `Scored { value, score, reasons }` of the highest-scoring sample (the first on ties).
-fn best(cx: &Cx<'_>, mut samples: Vec<Sample>) -> Result<Value, RtError> {
+/// `Scored { value, score, reasons, samples }` of the highest-scoring sample (the first on
+/// ties); `samples` is the number taken, failures included.
+fn best(cx: &Cx<'_>, mut samples: Vec<Sample>, failures: i64) -> Result<Value, RtError> {
     samples.sort_by_key(|s| s.index);
     let mut top: Option<(f64, &Sample)> = None;
     for s in &samples {
@@ -463,6 +464,14 @@ fn best(cx: &Cx<'_>, mut samples: Vec<Sample>) -> Result<Value, RtError> {
             ("value", s.value.clone().with_labels(labels)),
             ("score", Value::float(score).with_labels(labels)),
             ("reasons", Value::none()),
+            (
+                "samples",
+                Value::int(
+                    i64::try_from(samples.len())
+                        .unwrap_or(i64::MAX)
+                        .saturating_add(failures),
+                ),
+            ),
         ],
     )
     .map(|v| v.with_labels(labels))

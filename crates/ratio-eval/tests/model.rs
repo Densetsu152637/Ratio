@@ -871,12 +871,12 @@ fn refused() -> Scored<Untrusted<Str>> { think.best_of(3, sample, score, early_s
     let h = host(&["a", "abcd", "ab"]);
     assert_eq!(
         shown(&p, &run(&p, "all", &h)),
-        r#"{"reasons":null,"score":4.0,"value":"abcd"}"#
+        r#"{"reasons":null,"samples":3,"score":4.0,"value":"abcd"}"#
     );
     let h = host(&["a", "abc", "abcdef", "x", "y"]);
     assert_eq!(
         shown(&p, &run(&p, "early", &h)),
-        r#"{"reasons":null,"score":3.0,"value":"abc"}"#
+        r#"{"reasons":null,"samples":2,"score":3.0,"value":"abc"}"#
     );
     assert_eq!(h.model_calls().len(), 2);
     assert_eq!(kind(&p, &run(&p, "refused", &host(&[]))), "Invalid");
