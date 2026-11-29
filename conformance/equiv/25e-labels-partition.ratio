@@ -1,0 +1,17 @@
+// arg: [1, 2, secret 3, 4]
+// case equiv: value
+// case equiv: labels >=
+// case loop: value [[1, 2], [3, 4]]
+// case vec: scan secret
+
+// E-3 for `partition`: which side each element lands on is decided by a callback result, so
+// both lists carry the labels of the results (the loop labels only the element it moves).
+fn loop_partition(xs: [Int]) -> ([Int], [Int]) {
+  var yes: [Int] = []
+  var no: [Int] = []
+  for x in xs {
+    if x < 3 { yes = yes.push(x) } else { no = no.push(x) }
+  }
+  (yes, no)
+}
+fn vec_partition(xs: [Int]) -> ([Int], [Int]) { list.partition(xs, |x| x < 3) }

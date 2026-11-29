@@ -1,0 +1,17 @@
+// arg: [1, 2, secret 3, 0]
+// case equiv: value
+// case equiv: labels >=
+// case loop: value [1, 2]
+// case loop: scan none
+// case vec: scan secret
+
+// E-3 for `take_while`: the labelled element ends the prefix, so the built-in labels the
+// result with the callback result that decided where the scan stopped; the loop does not.
+fn loop_take_while(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs {
+    if x < 3 { out = out.push(x) } else { break }
+  }
+  out
+}
+fn vec_take_while(xs: [Int]) -> [Int] { list.take_while(xs, |x| x < 3) }

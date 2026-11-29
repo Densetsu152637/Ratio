@@ -1,0 +1,18 @@
+// arg: 1
+// arg: secret 2
+// arg: 3
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +3
+// case loop: value {"a": 10, "b": 20, "c": 30}
+
+// `map.map_values` against a loop that sets each key (E-1, E-3, E-5).
+fn table(a: Int, b: Int, c: Int) -> Map<Str, Int> { { c: c, a: a, b: b } }
+fn loop_map_values(a: Int, b: Int, c: Int) -> Map<Str, Int> {
+  var out: Map<Str, Int> = {}
+  for (k, v) in table(a, b, c) { out = map.set(out, k, v * 10) }
+  out
+}
+fn vec_map_values(a: Int, b: Int, c: Int) -> Map<Str, Int> {
+  map.map_values(table(a, b, c), |v| v * 10)
+}

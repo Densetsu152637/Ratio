@@ -1,0 +1,21 @@
+// arg: 1
+// arg: secret 2
+// arg: 3
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +3
+// case loop: value {"a": 1, "c": 3}
+
+// `map.filter` against a loop that keeps the odd values (E-1, E-3, E-5); the label of the
+// decision on `b` reaches the built-in's result and not the loop's.
+fn table(a: Int, b: Int, c: Int) -> Map<Str, Int> { { c: c, a: a, b: b } }
+fn loop_filter(a: Int, b: Int, c: Int) -> Map<Str, Int> {
+  var out: Map<Str, Int> = {}
+  for (k, v) in table(a, b, c) {
+    if v % 2 == 1 { out = map.set(out, k, v) }
+  }
+  out
+}
+fn vec_filter(a: Int, b: Int, c: Int) -> Map<Str, Int> {
+  map.filter(table(a, b, c), |k, v| v % 2 == 1)
+}
