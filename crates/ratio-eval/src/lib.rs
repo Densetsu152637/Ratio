@@ -49,6 +49,7 @@ mod json;
 mod jsonedit;
 mod labels;
 mod machine;
+pub mod model;
 #[cfg(test)]
 mod offload_tests;
 mod ops;
@@ -56,6 +57,7 @@ mod plist;
 mod pmap;
 mod pool;
 mod prepare;
+pub mod prompt;
 #[cfg(test)]
 mod properties;
 mod re;

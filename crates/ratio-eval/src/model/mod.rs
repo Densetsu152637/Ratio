@@ -1,0 +1,106 @@
+//! The `model` and `think` built-ins (chapter 06; stage 12): the machine's side.
+//!
+//! A built-in that asks a model something is a task ([`crate::builtins::Task`]) the machine
+//! drives ([`ask::ModelTask`]): it renders its request (chapter 05), makes each model call as an
+//! effect of its own (so every call is admitted, charged and taped like any other, with its own
+//! key), decodes and validates a structured reply, repairs it within the bounds, and shapes the
+//! result. The labels of every input and every reply are on the result (and on its errors), so
+//! a model output derived from a secret is secret; a request holding a secret is refused in a
+//! frame whose `sees` lacks `secrets` (`Denied { by: sees }`) before any call, and the guard
+//! refuses it to a hosted model (`Denied { by: secrecy }`).
+//!
+//! Built-ins that call back into the program (`think.refine`, `think.debate`, …) are tasks
+//! too ([`think`]), and those that fan out start the scheduler's constructs (`par`, `par_fold`)
+//! with function values the interpreter makes itself ([`native`]).
+
+mod ask;
+mod jobs;
+mod native;
+mod spec;
+mod stream;
+mod think;
+mod util;
+
+use std::sync::Arc;
+
+use ratio_ir::Loc;
+
+pub(crate) use ask::Ctx;
+pub(crate) use native::{NativeKind, native_task};
+pub use spec::{CallKind, ModelSpec};
+pub(crate) use think::{
+    beam_search, best_of, check, debate, mcts, refine, self_consistency, tree_search, uncertainty,
+    until, vote,
+};
+pub(crate) use util::{
+    main_system, rec as util_rec, unit as util_unit, with_payload as util_payload,
+};
+
+use crate::builtins::Task;
+use crate::error::RtError;
+use crate::fork::ForkKind;
+use crate::heap::Heap;
+use crate::labels::Labels;
+use crate::prepare::{NodeId, Prepared};
+use crate::value::Value;
+
+/// The most repairs a structured call may make (`opts.repairs`; chapter 05's default is 2).
+pub const MAX_REPAIRS: i64 = 8;
+
+/// A model call a task makes.
+#[derive(Debug)]
+pub(crate) struct Effect {
+    pub builtin: Arc<str>,
+    pub args: Vec<Option<Value>>,
+    pub site: u32,
+    pub spec: Arc<ModelSpec>,
+}
+
+/// A construct a task starts: `thunks` called without arguments, as `kind` says.
+#[derive(Debug)]
+pub(crate) struct Fork {
+    pub node: NodeId,
+    pub kind: ForkKind,
+    pub thunks: Vec<Value>,
+    pub limit: Option<u32>,
+    pub own: Labels,
+    /// A `par_fold`'s step and initial accumulator.
+    pub fold: Option<(Value, Value)>,
+}
+
+/// The task an effectful `model` or `think` built-in runs as, or `None` for one that is a
+/// plain host call (`model.chat`, `model.embed`, the engine reads).
+///
+/// # Errors
+///
+/// A malformed call (`Invalid`), raised before any model call.
+#[allow(clippy::too_many_arguments, reason = "a call's parts")]
+pub(crate) fn effect_task(
+    p: &Arc<Prepared>,
+    heap: &Heap,
+    builtin: &Arc<str>,
+    args: &[Option<Value>],
+    type_args: &[u32],
+    node: NodeId,
+    site: u32,
+    secrets: bool,
+    loc: Loc,
+) -> Result<Option<Box<dyn Task>>, RtError> {
+    let c = Ctx {
+        p: Arc::clone(p),
+        builtin: Arc::clone(builtin),
+        args: args.to_vec(),
+        type_args: type_args.to_vec(),
+        site,
+        node,
+        loc,
+        secrets,
+    };
+    if &**builtin == "model.stream" {
+        return stream::start(c, heap).map(Some);
+    }
+    match jobs::job_for(&c, heap)? {
+        Some(job) => Ok(Some(Box::new(ask::ModelTask::new(c, job)))),
+        None => Ok(None),
+    }
+}

@@ -60,7 +60,7 @@ are given below.
 | `limits` | `Limits` | `depth`, `width`, `heap` (a frame's `heap` is attenuated and reported; the run's own heap limit is what is enforced) |
 | `context` | `ContextMode` | `fresh` (default), `fork`, `none`, or `main` (entries only); `none` is the variant, not an absent value (chapter 02, rule 10) |
 | `sees` | `Sees` | What the frame may read of the session besides its arguments (below); default empty for `fresh` and `none` frames |
-| `system` | `TrustedPrompt` | The system prompt of the frame's conversation; trusted text only |
+| `system` | `TrustedPrompt` | The system prompt of the frame's conversation; trusted text only. On an entry with `context: main`, it replaces the main conversation's system prompt for the turn (the host applies it before the turn's first model call; its digest is on the tape) |
 | `title` | `Str` | Shown on the frame's events, in the transcript and in the Agents panel; defaults to the harness name |
 | `attended` | `Bool` | `false` makes the frame treat the session as unattended (no questions to the user); `true` is refused if the caller is unattended (with `Denied { by: attenuation }`) |
 
@@ -154,7 +154,7 @@ assignment or an assignment into part of it (a plain `x = v` does not read `x`).
 | `fresh` | New and empty, with the frame's `system` prompt; created on first use | The default |
 | `fork` | A copy of the caller's conversation as it is at the call; the callee appends to its copy, which is discarded at return | Continuing someone else's work, or reusing a local model's cached prefix |
 | `none` | No conversation; `model.chat` and `context.current()` raise `Invalid`; single-shot `model.generate*` calls still work | Pure transformations and judges |
-| `main` | The agent's main conversation: the session's root conversation for a `@turn` entry, the subagent's kept conversation for a `@task` entry | Only an entry's own frame; refused elsewhere with `Denied { by: attenuation }` |
+| `main` | The agent's main conversation: the session's root conversation for a `@turn` entry, the subagent's kept conversation for a `@task` entry. An entry's `system`, when it has one, replaces that conversation's system prompt; without one the engine's own (`context.system_default`) stays | Only an entry's own frame; refused elsewhere with `Denied { by: attenuation }` |
 
 Explicit passing is the other way to share context: `context.excerpt(conv, last_turns: 4)` gives
 a `Transcript` value (an immutable snapshot of messages) that a callee takes as an argument and

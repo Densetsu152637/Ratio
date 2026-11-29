@@ -4,7 +4,8 @@ Ratio's core interpreter: the second half of stage 6 of the
 [implementation plan](../../spec/10-implementation.md), stage 7's data built-ins (`text`,
 `re`), cost classes and offload pool, the `json`, `list` and `map` built-ins of stage 8
 ([below](#stage-8-json-list-and-map)), and stage 11b's `control`, `rand`, `time` and `state`
-([below](#control-rand-time-and-state-stage-11b)). Hosts reach it through the
+([below](#control-rand-time-and-state-stage-11b)), and stage 12's `model` and `think`
+([below](#model-and-think-stage-12)). Hosts reach it through the
 [`ratio` facade](../ratio/README.md) (`ratio::prepare`, `ratio::evaluate`, `ratio::interp`).
 
 ```rust
@@ -119,8 +120,8 @@ any, charging the list's slots before they are filled; `text.lower` and `upper` 
 result's size before building it; `text.parse_float` accepts surrounding whitespace, as
 `parse_int` does, and refuses `inf`, `NaN` and out-of-range values; `text.extract_json` tries
 at most the first 32 `{` or `[` positions (so it stays linear); `text.code_blocks` follows
-CommonMark fences (an unclosed block runs to the end); `text.quote` frames with a provisional
-`HARNESS_TAGS` list and preamble line until stage 12's shared framing vectors fix them.
+CommonMark fences (an unclosed block runs to the end); `text.quote` frames as a `data` section
+does (stage 12, [below](#model-and-think-stage-12)).
 
 The `re` built-ins (`src/builtins/regex.rs`) run on a linear-time engine (`src/re/`): a parser
 for Rust `regex` syntax, a Thompson NFA and a Pike VM. Nothing backtracks. Supported: literals
@@ -351,6 +352,17 @@ The natural order compares an `Int` with a `Float` through `f64`, so beyond 2^53
 `json.keys` and `json.stringify` give an object's keys in the order the IR keeps (a record's
 fields are in name order). `json.stringify` returns `Untrusted<Str>`, as `text.show` does.
 
+**Reading lists inside built-ins (loops and vector ops, P1).** A built-in that reads a whole list
+walks `List::leaves()`, the leaves as `&[Value]` slices, instead of the owned cursor (an `Arc`
+clone per node and a `Value` clone per element); loops keep the cursor, which must outlive a step.
+Buffers whose final size the arguments fix (`list.map_indexed`, the keyed forms' keys and
+elements, `chunk`, `window`) are charged to the heap in one allocation before the work. Nothing
+else changes: values (floats are still summed in index order), labels, steps and class charges
+are those of the cursor-and-push forms. Two differences are visible: a `Budget { heap }` for such
+a buffer is raised before the first callback instead of part way through, and cancellation is
+checked at leaf boundaries, at most 31 elements from where the per-element forms checked. `built_ins_charge_and_give_what_they_did_before_the_leaf_walks` pins steps, values,
+labels and heap peaks to what the earlier forms gave.
+
 ## Frames
 
 Stage 10 (chapter 04). The frame model lives in [`src/frame/`](src/frame/mod.rs), inside this
@@ -448,7 +460,7 @@ any error (and is refused by `sees` like any other value).
 
 ## The host, the scheduler and the tape (stage 11a)
 
-**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 2 since stage 11b, which added `wall_clock`) is everything outside
+**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 3 since stage 12, which sends model requests rendered and adds streaming) is everything outside
 the interpreter: model calls (`generate`, `embed`, `count_tokens`, `resolve_model`), tool calls
 (`call_tool`, `tool_class`, `is_secret_path`, `source_labels`), conversations (`conversation`,
 `conversation_digest`, `conversation_labels`, `chat`), frames (`open_frame`, `close_frame`), the engine's operations
@@ -561,7 +573,7 @@ first runs the call, a session stop drains). A host supplies a `Fixture`; `Scrip
 `ScriptedHost`'s. The scheduler's own cancellation cases (race and the fence, re-parenting,
 `defer`, a command killed by its timeout but not by a race) are `tests/scheduler.rs`.
 
-**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 2 since stage 11b, which added its events) is a JSON Lines file
+**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 3 since stage 12, which added streamed entries and the entry's system digest) is a JSON Lines file
 (uncompressed: `.jsonl.zst` compression is the host's, applied to the file): a header (tape and
 IR versions, the library version, the mode, the turn's seed, the session frame's caps and
 width), blob lines (a body above 1 KiB, once, named by its BLAKE3 digest; in a headless tape a
@@ -734,6 +746,105 @@ branch's cancellation has been delivered; `budget_left()` and `spent()` read the
 each a `reading` event that verification checks against the rebuilt ledgers (tokens, cost, model
 and tool calls) and a replay answers from. `rate_limit` and `trace.span` are not run yet (open
 items).
+
+## `model` and `think` (stage 12)
+
+**Prompt rendering** ([`src/prompt/`](src/prompt/mod.rs)) turns a `Prompt` value into the
+messages a request sends, by the rules of chapter 05: `system` sections go to the system
+message, joined with blank lines; the other sections render in written order into the final
+user message, joined with blank lines; `context` sections become prior messages (a
+transcript's system message a prior user turn holding it framed as data; a `context: Prompt`
+argument's sections are rendered in place, each keeping its trust). Every
+rendered part keeps whether it is the program's own trusted text or framed data (and the labels
+of the values it came from), so a host sends each in the channel it belongs to.
+[`prompt::framing`](src/prompt/framing.rs) holds the helpers the engine must match. Defusing
+inserts `\` right after an opener that could start a tag or a marker, structurally. A tag
+opener (`<`, `＜`, `﹤`) is read past tab, line feed, carriage return and space, a run of
+slashes (`/`, `／`) and those four again, and stays live only before the end of the text, an
+ASCII digit, or one of ``"#$%&'()*+,-.:;<=>?@[\]^`{}~``, `/` and space: a safe set
+(`TAG_SKIP`, `TAG_LIVE`), so every other character, each control (vertical tab and form feed
+included), letter, `_`, `|`, `!` and non-ASCII one, defuses it (`Vec<T>` becomes `Vec<\T>` and `a < b` becomes `a <\ b`, fail closed;
+`a < 1`, `<=` and `<>` stay). A bracket opener (`[`, `［`) is read past a gap, an optional slash
+and a gap, then defused before a folded name among `inst`, `system_prompt`, `available_tools`,
+`tool_calls`, `tool_results`, `tool_content` and `think`; its gap characters are `White_Space`,
+every `Default_Ignorable_Code_Point`, the other `Cf` characters and the main combining-mark
+blocks. More than 16 characters skipped after either opener defuse it. A label loses its control characters and quotes, is cut
+at 200 characters, then defused. The tables are `ratio_ir::prompts`'s and are part of the
+`framing` digest; `conformance/framing/gen.py` is the separate reference that writes the
+vectors. A `data` block is the data line, `<data label="…">`, the defused text
+and `</data>`; a `task` whose value is a `Brief` from elsewhere (the lowering marks it from its
+static type) is the task line, `<task from="agent">`, the text and `</task>`; non-text data is
+compact JSON; `format T` renders `T`'s JSON Schema. A prompt with no user content is `Invalid`;
+an `image` section is `Unsupported` (no card here takes images). `Rendered::canonical` is the
+text `model.prompt_hash` hashes (`sha256:`). `text.quote` frames exactly as a `data` section.
+`render_plain` renders text sections without a program, for the shared framing vectors
+(`conformance/framing/`, run by `tests/framing.rs` with adversarial property tests) and for an
+engine checking its own helpers.
+
+**Built-in prompt texts** are in `ratio_ir::prompts`: the framing lines and headings, and each
+built-in's instructions. A package's canonical IR form ends with a `prompts` line for each group
+of texts it uses (with their `sha256`), so changing a text changes the hash of every package
+that relies on it and of no other.
+
+**Model calls** ([`src/model/`](src/model/mod.rs)). Every `model.*` and `think.*` built-in that
+asks a model is a task the machine drives: it renders its request and makes each model call as
+an effect of its own, with its own key (the built-in's site and the next occurrence, or a
+branch's path for a sample), so every call is admitted by reservation, charged and taped like any
+other. The host receives the rendered request (`ModelRequest::rendered`; `HOST_API_VERSION` 3),
+with the JSON Schema of a structured call, the attempt number, a default temperature
+(`generate_n`'s 0.8) and the `logprobs` and `raw` switches. **Structured generation** takes the
+first JSON value of the reply (code fences tolerated; a bare word for a string schema), decodes
+it at the call's type (the lowering appends the result type of every decoding built-in to its
+type arguments) and runs the built-in's own checks (a critique that passes with a blocker, a
+plan step that depends on a later one, a replan that drops a done step, scores outside 0..1, a
+citation of no evidence, a list of the wrong length); a violation asks again with the reply and
+the violations as framed data, at most `opts.repairs` times (default 2 where chapter 06 says
+`×1..3`, else 0; at most 8), and then raises `SchemaMismatch` with the violations.
+
+**Secrecy.** The labels of every argument and every reply are on the result and on every
+error the task raises, so a model output derived from a secret is secret. A request that holds
+a secret is refused in a frame whose `sees` lacks `secrets` (`Denied { by: sees }`) before it is
+made, and the guard refuses it to a hosted model (`Denied { by: secrecy }`). An embedding of a
+secret is labelled too. An embedding is admitted as `⌈n / 16⌉` model calls, each for its share
+of the input the host's tokenizer counts.
+
+**`model.stream`** is one model call, admitted once. The scheduler keeps the host's stream
+([`Host::stream`], whose default answers through `generate`) open between deltas: the opening
+effect is answered with the first item, and the task asks for each next item, or cancels the
+request when `until` holds, with control effects of its own (`src/driver/stream.rs`). The
+stream's tape entry is written when it closes, under the opening key: every delta, how it ended
+and what it used, so replay delivers the same deltas, the callbacks run as they did, and the
+replaying stream checks it is stopped where it was (`Replay` otherwise). A cancelled request is
+charged what the host reports, one the host does not end within the abort grace all it held, an
+overrun what the host reports, and a failure without a report the text it delivered (a token per
+four bytes); the entry holds that charge, and a replay charges the same. At most 65,536 deltas and
+16 MiB. While a stream is open its branch runs only its callbacks' pure work (checkpoints,
+built-ins on the pool, constructs whose branches are held to the same rule, cache lookups and
+readings), `session.stream` and logging; any other effect abandons the stream and raises
+`Invalid`. The checker refuses such a callback first (`C0041`), and refuses any callback it
+cannot see into (a function value passed in or bound with `let`, a call of a function value
+inside one), so the run-time check is defence in depth.
+
+**`think`.** The callback built-ins are tasks too: `vote`, `self_consistency` and `best_of`
+(sampling in batches, each a settled construct of its own: one batch of `n`, or with
+`early_stop` batches of `n − m` for a vote and `⌈n / 2⌉` for `best_of`, one at a time without
+`parallel`, so the samples after the stop never start, the same number live and in replay),
+`debate` (each round's sides in parallel, through bound calls), `refine`, `until`, `check`,
+`tree_search`, `beam_search` (each level's expansions in parallel) and `mcts`; a task's result
+carries the labels of everything its callbacks returned. `consensus`, `confidence` and the
+structured built-ins ask through the model task.
+
+**The main conversation's system prompt.** An entry's own frame with `context: main` whose
+configuration sets `system` carries that trusted prompt's rendered text in
+`FrameCtx::main_system`; the host applies it before the turn's first model call on the main
+conversation (it grants no authority). The tape's `frame` event records its digest
+(`TAPE_VERSION` 3), and replay verifies it.
+
+**Not in this stage** (they need the engine's conversations, stage 13): `model.chat_as` and
+`model.loop` raise `Unsupported`; `model.chat` reaches `Host::chat` and returns the reply text.
+`think.scratchpad`, `think.note` and `think.notes` arrive with a later stage
+(`Unsupported`). `think.clarify` and the engine reads (`model.count_tokens`, `window`,
+`resolve`, `list`, `current`, `can_reason`) are host operations.
 
 ## Tests
 

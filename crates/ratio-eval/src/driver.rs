@@ -55,6 +55,9 @@ use crate::tape::{Decision, Event, Tape};
 use crate::value::Value;
 
 mod control;
+mod stream;
+
+pub(crate) use stream::read_stream_record;
 
 use control::{Caches, FoldRun, Resumption};
 
@@ -129,6 +132,8 @@ enum State {
     /// A `par_fold`'s step machine between calls of `step` (no slot).
     Idle,
     Effect(Box<InFlight>),
+    /// Waiting for the next item of its open stream.
+    Streaming,
     Waiting(Box<Pending>),
     Pool(crate::pool::Waiter),
     /// A frame close the fence holds.
@@ -185,6 +190,11 @@ struct Task {
     replay_cancel: Option<(u64, u64)>,
     /// A `par_fold`'s step machine (not one of its construct's branches).
     fold_step: bool,
+    /// The `model.stream` it has open (stage 12).
+    stream: Option<Box<stream::OpenStream>>,
+    /// Started inside an open stream's callback: may make no effect but `session.stream`
+    /// and logging.
+    in_callback: bool,
 }
 
 impl Task {
@@ -206,6 +216,8 @@ impl Task {
             pending_steps: 0,
             replay_cancel: None,
             fold_step: false,
+            stream: None,
+            in_callback: false,
         }
     }
 }
@@ -231,6 +243,8 @@ struct Scheduler {
     peak_running: usize,
     /// How long a cancelled `abort` call has to be acknowledged.
     abort_grace: Duration,
+    /// Streams whose branch stopped waiting for them, kept until the host ends them.
+    abandoned: Vec<stream::OpenStream>,
     /// The branches started this turn, and their paths' segments in all.
     branches_started: usize,
     branch_segments: usize,
@@ -299,6 +313,7 @@ impl Evaluation {
                 abort: None,
                 peak_running: 0,
                 abort_grace: ABORT_GRACE,
+                abandoned: Vec::new(),
                 branches_started: 0,
                 branch_segments: 0,
                 caches: Caches::default(),
@@ -387,6 +402,57 @@ impl Future for Evaluation {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Finished> {
         self.s.poll(cx)
     }
+}
+
+/// The model a model call names.
+fn model_ref(call: &Call) -> crate::host::ModelRef {
+    match call {
+        Call::Model(m) | Call::Stream(m) => m.model.clone(),
+        Call::Embed(_, Some(m)) => m.clone(),
+        Call::Chat(_, c) => c
+            .model
+            .clone()
+            .unwrap_or_else(|| crate::host::ModelRef(Arc::from("default"))),
+        _ => crate::host::ModelRef(Arc::from("default")),
+    }
+}
+
+/// A model call's `max_tokens`, which admission sets (an embedding sends none, but reserves
+/// one token so its admission is a model admission like any other).
+fn model_max_tokens(call: &mut Call) -> Option<&mut Option<u64>> {
+    match call {
+        Call::Model(m) | Call::Stream(m) => Some(&mut m.max_tokens),
+        Call::Chat(_, c) => Some(&mut c.max_tokens),
+        _ => None,
+    }
+}
+
+/// The model calls an embedding of `n` texts makes: one per batch of 16.
+fn embed_calls(n: usize) -> u64 {
+    (n as u64).div_ceil(16).max(1)
+}
+
+/// An embedding's input, as one text to count.
+fn embed_input(texts: &[crate::host::Labelled<String>]) -> crate::host::Labelled<String> {
+    let mut s = String::new();
+    let mut labels = crate::labels::Labels::NONE;
+    for t in texts {
+        s.push_str(&t.value);
+        s.push('\n');
+        labels |= t.labels;
+    }
+    crate::host::Labelled::new(s, labels)
+}
+
+/// `model.embed`'s answer: a list of vectors.
+fn embeddings_value(vs: &[Vec<f32>]) -> Value {
+    let lists: Vec<Value> = vs
+        .iter()
+        .map(|v| {
+            Value::list(v.iter().map(|x| Value::float(f64::from(*x))).collect()).unwrap_or_default()
+        })
+        .collect();
+    Value::list(lists).unwrap_or_default()
 }
 
 /// Converts a host future's result into an [`Answer`].
@@ -495,6 +561,7 @@ impl Scheduler {
     fn stalled(&self) -> bool {
         if self.finished.is_some()
             || !self.drains.is_empty()
+            || !self.abandoned.is_empty()
             || matches!(self.tasks[0].state, State::Done(_))
         {
             return false;
@@ -504,6 +571,7 @@ impl Scheduler {
                 t.state,
                 State::Ready
                     | State::Effect(_)
+                    | State::Streaming
                     | State::Waiting(_)
                     | State::Pool(_)
                     | State::Sleep(_)
@@ -556,7 +624,7 @@ impl Scheduler {
     // ---- waiting: effects, timers, pool jobs, admissions, the fence ----
 
     fn poll_waits(&mut self, cx: &mut Context<'_>) -> bool {
-        let mut progressed = false;
+        let mut progressed = self.poll_abandoned(cx);
         let mut i = 0;
         while i < self.drains.len() {
             if let Poll::Ready(a) = self.drains[i].call.fut.as_mut().poll(cx) {
@@ -581,6 +649,11 @@ impl Scheduler {
             progressed |= self.poll_timers(id, cx);
             let state = std::mem::replace(&mut self.tasks[id].state, State::Ready);
             let state = match state {
+                State::Streaming => {
+                    self.tasks[id].state = State::Streaming;
+                    progressed |= self.poll_stream(id, cx);
+                    continue;
+                }
                 State::Effect(mut f) => match f.fut.as_mut().poll(cx) {
                     Poll::Ready(a) => {
                         self.effect_done(id, &f, a);
@@ -801,6 +874,40 @@ impl Scheduler {
             self.tasks[id].machine = Some(m);
             self.sync_scopes(id);
             self.drain_notes(id);
+            // An open stream's branch may only run its callbacks (which stream and log) and ask
+            // for the next item or the cancellation; anything else abandons the stream.
+            // A branch with an open stream runs its callbacks: they may run pure work (a
+            // checkpoint, a built-in on the pool, a construct whose branches are held to the
+            // same rule, a cache lookup or reading) and stream and log, and nothing else. A
+            // disallowed effect, the end or a frame's fence abandons the stream.
+            let open = self.tasks[id].stream.is_some();
+            if open || self.tasks[id].in_callback {
+                let keep = match &s {
+                    Suspend::Yield
+                    | Suspend::Wait(_)
+                    | Suspend::Branches(_)
+                    | Suspend::Control(_) => true,
+                    Suspend::Effect(req) => stream::allowed_while_open(&bridge::classify(req)),
+                    Suspend::Done(_) => !open,
+                    Suspend::Fence(_) => false,
+                };
+                if !keep {
+                    if open {
+                        self.abandon_stream(id);
+                    }
+                    // `on_text` may only stream and log, and `until` may make no effect.
+                    if let Suspend::Effect(req) = &s {
+                        let e = self.fatal(&format!(
+                            "`{}` in a callback of `model.stream`, which may make no effect but `session.stream` and logging",
+                            req.builtin
+                        ));
+                        let mut e = e;
+                        e.class = ErrClass::Catchable;
+                        self.resume(id, Err(e));
+                        continue;
+                    }
+                }
+            }
             match s {
                 Suspend::Yield => {
                     if self.replay_due(id).is_some() {
@@ -890,6 +997,9 @@ impl Scheduler {
     /// Delivers a recorded cancellation (replay): the task is at a suspension, its effect (if
     /// any) not started.
     fn deliver_replay(&mut self, id: TaskId) {
+        if self.replay_due(id).is_some() {
+            self.abandon_stream(id);
+        }
         match self.replay_due(id) {
             Some(0) => {
                 self.tasks[id].cancelled = true;
@@ -923,6 +1033,10 @@ impl Scheduler {
             return;
         }
         let call = bridge::classify(&req);
+        if matches!(call, Call::StreamNext | Call::StreamCancel) {
+            self.stream_control(id, &call, req.loc);
+            return;
+        }
         let class = bridge::class_of(&*self.host, &req.frame, &call);
         // A later drain-class call waits behind the fence before it starts (except in
         // `defer` blocks, and `tools.command_stop`).
@@ -997,9 +1111,16 @@ impl Scheduler {
         // A live model call's input is counted first (the host's tokenizer may be async); a
         // replay takes the recorded admission instead.
         let input = match (&call, input) {
-            (Call::Model(m), None) if !self.replaying() => {
-                let mut count = Arc::clone(&self.host)
-                    .count_tokens(frame.clone(), Countable::Prompt(m.prompt.clone()));
+            (Call::Model(_) | Call::Stream(_) | Call::Embed(..), None) if !self.replaying() => {
+                let what = match &call {
+                    Call::Model(m) | Call::Stream(m) => {
+                        Countable::Rendered(Arc::clone(&m.rendered))
+                    }
+                    // An embedding's input is its texts.
+                    Call::Embed(texts, _) => Countable::Text(embed_input(texts)),
+                    _ => Countable::Text(crate::host::Labelled::plain(String::new())),
+                };
+                let mut count = Arc::clone(&self.host).count_tokens(frame.clone(), what);
                 match count.as_mut().poll(cx) {
                     Poll::Ready(Ok(n)) => Some(n),
                     Poll::Ready(Err(e)) => {
@@ -1066,6 +1187,37 @@ impl Scheduler {
                 )
             }),
             Call::Model(m) => answer(host.generate(frame, ecx, m), |r| {
+                let v = bridge::response_value(&r);
+                let actual = Amounts {
+                    tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
+                    cost: r.usage.cost,
+                    model_calls: 1,
+                    ..Amounts::default()
+                };
+                (v, actual)
+            }),
+            Call::Stream(m) => {
+                self.start_stream(id, req, m, reservations, ecx, input.unwrap_or(0));
+                return;
+            }
+            Call::Embed(texts, model) => {
+                // An embedding of a secret is secret.
+                let labels = texts
+                    .iter()
+                    .fold(crate::labels::Labels::NONE, |l, t| l | t.labels);
+                // Each of its calls is charged its share of the counted input.
+                let share = input.unwrap_or(0).div_ceil(embed_calls(texts.len()));
+                answer(host.embed(frame, ecx, texts, model), move |vs| {
+                    let v = embeddings_value(&vs).with_labels(labels);
+                    let actual = Amounts {
+                        tokens: share,
+                        model_calls: 1,
+                        ..Amounts::default()
+                    };
+                    (v, actual)
+                })
+            }
+            Call::Chat(conv, c) => answer(host.chat(frame, ecx, conv, c), |r| {
                 let v = Value::text(&r.text.value).with_labels(r.text.labels);
                 let actual = Amounts {
                     tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
@@ -1079,7 +1231,7 @@ impl Scheduler {
                 (Value::bool(b), Amounts::default())
             }),
             Call::Op(o) => answer(host.operate(frame, ecx, o), |v| (v, Amounts::default())),
-            Call::Event(_) | Call::Unknown(_) => return,
+            Call::Event(_) | Call::Unknown(_) | Call::StreamNext | Call::StreamCancel => return,
         };
         // A drain call is bound by the scheduler too: failed at its declared bound.
         let bound = (class.class == CancelClass::Drain).then(|| {
@@ -1120,15 +1272,16 @@ impl Scheduler {
         if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
             let n = match call {
                 Call::Tool(_, n) => *n,
-                Call::Model(_) => 1,
+                Call::Model(_) | Call::Stream(_) | Call::Chat(..) => 1,
+                Call::Embed(texts, _) => embed_calls(texts.len()),
                 _ => return Ok(Vec::new()),
             };
             for i in 0..n {
                 let k = sub_key(key, i);
                 match t.admission_named(&k) {
                     Some(Decision::Admit(max)) => {
-                        if let Call::Model(m) = call {
-                            m.max_tokens = max;
+                        if let Some(slot) = model_max_tokens(call) {
+                            *slot = max;
                         }
                     }
                     Some(Decision::Refuse(which)) => {
@@ -1170,21 +1323,73 @@ impl Scheduler {
                 }
                 Ok(held)
             }
-            Call::Model(m) => {
+            // An embedding is ⌈n / 16⌉ model calls (chapter 06, `model.embed`), each admitted
+            // for its share of the input and one output token.
+            Call::Embed(texts, model) => {
+                let name = model
+                    .clone()
+                    .unwrap_or_else(|| crate::host::ModelRef(Arc::from("default")));
                 let card = self
                     .host
-                    .resolve_model(frame, &m.model)
+                    .resolve_model(frame, &name)
                     .map_err(|e| Refusal(self.rt(id, e, loc)))?
                     .card;
+                let calls = embed_calls(texts.len());
+                let mut held: Vec<Reservation> = Vec::new();
+                let release = |s: &Self, held: &[Reservation]| {
+                    for (j, h) in held.iter().enumerate() {
+                        let _ = frame.ledgers.cancel(h);
+                        s.record(Event::Complete {
+                            key: sub_key(key, j as u64),
+                            actual: Amounts::default().into(),
+                        });
+                    }
+                };
+                for i in 0..calls {
+                    let k = sub_key(key, i);
+                    let mc = ModelCall {
+                        input: input.div_ceil(calls),
+                        max_tokens: Some(1),
+                        card,
+                        min_reply: MIN_REPLY_TOKENS,
+                    };
+                    match frame.ledgers.admit_model(frame.node, &mc) {
+                        Admission::Admitted(r) => {
+                            self.record(Event::admit_named(&k, &key.frame, &r, Some(mc)));
+                            held.push(r);
+                        }
+                        Admission::Wait { epoch, .. } => {
+                            release(self, &held);
+                            return Err(Wait(epoch));
+                        }
+                        Admission::Refused(r) => {
+                            self.record(Event::refuse_named(&k, &key.frame, r.which, Some(mc)));
+                            release(self, &held);
+                            return Err(Refusal(self.budget(id, r.which, r.node, loc)));
+                        }
+                    }
+                }
+                Ok(held)
+            }
+            Call::Model(_) | Call::Stream(_) | Call::Chat(..) => {
+                let name = model_ref(call);
+                let card = self
+                    .host
+                    .resolve_model(frame, &name)
+                    .map_err(|e| Refusal(self.rt(id, e, loc)))?
+                    .card;
+                let max = model_max_tokens(call).and_then(|m| *m);
                 let mc = ModelCall {
                     input,
-                    max_tokens: m.max_tokens,
+                    max_tokens: max,
                     card,
                     min_reply: MIN_REPLY_TOKENS,
                 };
                 match frame.ledgers.admit_model(frame.node, &mc) {
                     Admission::Admitted(r) => {
-                        m.max_tokens = r.max_tokens;
+                        if let Some(slot) = model_max_tokens(call) {
+                            *slot = r.max_tokens;
+                        }
                         self.record(Event::admit(key, &r, Some(mc)));
                         Ok(vec![r])
                     }
@@ -1195,7 +1400,12 @@ impl Scheduler {
                     }
                 }
             }
-            Call::Approve(_) | Call::Op(_) | Call::Event(_) | Call::Unknown(_) => Ok(Vec::new()),
+            Call::Approve(_)
+            | Call::Op(_)
+            | Call::Event(_)
+            | Call::Unknown(_)
+            | Call::StreamNext
+            | Call::StreamCancel => Ok(Vec::new()),
         }
     }
 
@@ -1208,6 +1418,10 @@ impl Scheduler {
             Call::Model(mut m) => {
                 self.host.check_model(frame, &mut m)?;
                 Call::Model(m)
+            }
+            Call::Stream(mut m) => {
+                self.host.check_model(frame, &mut m)?;
+                Call::Stream(m)
             }
             Call::Op(mut o) => {
                 Guard::check_operation(&mut o)?;
@@ -1438,6 +1652,8 @@ impl Scheduler {
             let mut t = Task::new(None, Some(p), idx, node);
             t.order.clone_from(&order);
             t.inherited = inherited;
+            // A branch started by a stream's callback is held to the callback's rule.
+            t.in_callback = self.tasks[p].stream.is_some() || self.tasks[p].in_callback;
             self.tasks.push(t);
             if let Some(f) = &mut self.tasks[p].fork {
                 f.children[idx as usize] = Some(id);
@@ -1757,6 +1973,12 @@ impl Scheduler {
         let state = std::mem::replace(&mut self.tasks[id].state, State::Ready);
         match state {
             State::Effect(f) => self.cancel_effect(id, f, 0),
+            State::Streaming => {
+                self.abandon_stream(id);
+                if let Some(m) = &mut self.tasks[id].machine {
+                    m.cancel_branch(0);
+                }
+            }
             State::Parked => {
                 self.tasks[id].state = State::Parked;
                 self.cancel_children(id);
@@ -1974,6 +2196,12 @@ impl Scheduler {
         let state = std::mem::replace(&mut self.tasks[id].state, State::Ready);
         match state {
             State::Effect(f) => self.cancel_effect(id, f, scope.id),
+            State::Streaming => {
+                self.abandon_stream(id);
+                if let Some(m) = &mut self.tasks[id].machine {
+                    m.cancel_branch(scope.id);
+                }
+            }
             State::Parked => {
                 self.tasks[id].state = State::Parked;
                 self.tasks[id].scope_cancel = Some(scope.id);
@@ -2020,7 +2248,7 @@ impl Scheduler {
         let State::Done(o) = &self.tasks[0].state else {
             return false;
         };
-        if !self.drains.is_empty() {
+        if !self.drains.is_empty() || !self.abandoned.is_empty() {
             return false;
         }
         let mut outcome = o.clone();

@@ -16,16 +16,21 @@ a hosted model without a configured price is refused under a cost cap.
 | `model.generate_as` | `<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T>` | Structured generation against `T`'s schema, using the strongest mechanism the backend has, then validation; repairs up to `opts.repairs` (default 2) | `SchemaMismatch`, `ModelFailed` | `model ×1..1+repairs` |
 | `model.generate_n` | `(p: Prompt, n: Int, opts: GenOpts = {}) -> [Untrusted<Str>]` | `n` independent samples (the backend's `n` when it supports it, else `n` calls run in parallel within the frame's width); results in sample order. Temperature defaults to 0.8 when the frame sets none | `ModelFailed` (any sample), `Invalid` (`n` < 1 or > 64) | `model ×n` |
 | `model.complete` | `(text: Str, opts: GenOpts = {}) -> Untrusted<Str>` | Raw text completion without a chat template, for endpoints with a completions route (local llama.cpp, vLLM). A raw completion has no channel separation, so its text is an instruction position: trusted text only | `Unsupported`, `ModelFailed` | `model ×1` |
-| `model.stream` | `(p: Prompt, on_text: fn(Untrusted<Str>) -> (), until: fn(Untrusted<Str>, Untrusted<Str>) -> Bool = none, opts: GenOpts = {}) -> Untrusted<Streamed>` | As `generate`, calling `on_text` with each text delta as it arrives (in order, on the frame's task). After each delta it calls `until` (when given) with the delta and the text so far; when `until` returns `true`, the request is cancelled (as an `abort`, chapter 03) and the call returns the text so far with `stopped: until`. Returns `{ text, stopped: done \| until \| max_tokens }` (below). `on_text` may not make effects other than `session.stream` and logging; `until` may make none | `ModelFailed`, `Invalid` (effectful callback) | `model ×1` |
+| `model.stream` | `(p: Prompt, on_text: fn(Untrusted<Str>) -> (), until: fn(Untrusted<Str>, Untrusted<Str>) -> Bool = none, opts: GenOpts = {}) -> Untrusted<Streamed>` | As `generate`, calling `on_text` with each text delta as it arrives (in order, on the frame's task). After each delta it calls `until` (when given) with the delta and the text so far; when `until` returns `true`, the request is cancelled (as an `abort`, chapter 03) and the call returns the text so far with `stopped: until`. Returns `{ text, stopped: done \| until \| max_tokens }` (below). `on_text` may not make effects other than `session.stream` and logging; `until` may make none, and both must be a closure written in place or a named function, so the checker can see their effects (`C0041` refuses an effectful callback and one whose effects cannot be checked: a parameter, a `let`-bound closure, or a call of a function value inside it) | `ModelFailed`, `Invalid` (effectful callback) | `model ×1` |
 | `model.logprobs` | `(p: Prompt, opts: GenOpts = {}) -> Untrusted<TokenText>` | Generates with token log probabilities: `{ text, tokens: [{ token, logprob, top: [{ token, logprob }] }] }` | `Unsupported` (no logprobs on this backend) | `model ×1` |
 
 **Streaming with `until`.** `until` receives the new delta first, so a predicate can test only what
-arrived; the text so far is a prefix view of one shared append-only buffer, built in O(1) per
-delta, so neither the interpreter nor a delta-only predicate does quadratic work over a long reply.
+arrived; the text so far is meant to be a prefix view of one shared append-only buffer, built in
+O(1) per delta. Until a text representation for that view exists (stage 12 builds it as a new
+string per `until` call), the interpreter charges the work of building the text so far before
+each call, so a long reply stays within its budgets.
 A streamed response is taped with its delta boundaries, and its text is the text up to the stop, so
 replay delivers the same deltas and `on_text` and `until` see what they saw live. Tokens are
 charged as the provider reports them for the cancelled request or, when it reports nothing, as
-the host counts the received text; the charge is recorded. `model.chat` has no `until`: an
+the host counts the received text. The tape entry holds the usage actually charged, and replay
+charges it: what the host reported; everything the request held, when a cancelled stream runs
+past its abort grace; and, for a failure without a report, its counted input and the delivered
+text at one token per four bytes. At most 65,536 deltas and 16 MiB are taken. `model.chat` has no `until`: an
 assistant message cut in the middle of a tool call would break the pairing of calls and results.
 `Streamed` and `StreamStop` are among the shared types (README).
 
@@ -38,7 +43,8 @@ assistant message cut in the middle of a tool call would break the pairing of ca
 | `model.loop` | `(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult` | The tool-using agent loop: `model.chat`; if the reply has no tool calls, stop; else `tools.dispatch_all` the calls (concurrently when `concurrent` and the engine allows) and repeat; stop early when `until` is given and holds after a step. Returns `{ text, steps, stopped: done \| max_steps \| until, last: ModelReply }` | `ModelFailed` | `model ×1..max_steps`, plus each dispatched tool's own permission |
 
 `model.loop` is the native loop's body in one built-in; `std:default` (chapter 08) shows it
-written out in Ratio, which is how a harness changes one part of it.
+written out in Ratio, which is how a harness changes one part of it. `model.chat_as` and
+`model.loop` arrive with stage 13 (conversations); until then they raise `Unsupported`.
 
 ## Language tasks
 
@@ -66,7 +72,7 @@ Each of these uses a built-in prompt (replaceable with `instructions:`) and a fi
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
-| `model.embed` | `(texts: [Untrusted<Str>], model: ModelRef? = none) -> [Vector]` | Embeds each text with `model`, else `memory.embedding_model` (`docs/17-memory.md#configuration`), in batches of 16 through `POST /embeddings`. `Vector` is `[Float]` normalised to unit length | `Unsupported` (no embedding model), `ModelFailed` | `model ×⌈n/16⌉` |
+| `model.embed` | `(texts: [Untrusted<Str>], model: ModelRef? = none) -> [Vector]` | Embeds each text with `model`, else `memory.embedding_model` (`docs/17-memory.md#configuration`), in batches of 16 through `POST /embeddings`, each batch admitted as one model call for its share of the counted input and one output token. `Vector` is `[Float]` normalised to unit length; the vectors of a labelled text carry its labels | `Unsupported` (no embedding model), `ModelFailed` | `model ×⌈n/16⌉` |
 | `model.count_tokens` | `(x: Countable, model: ModelRef? = none) -> TokenCount` | Counts a `Str`, `Prompt` or `Conversation` for a model: `{ tokens, method: exact \| calibrated \| estimated }`, by the same machinery as context breakdowns (`docs/03-agent-engine.md#context-management`). Never loads a model | — | `engine` |
 | `model.window` | `(model: ModelRef? = none) -> Int?` | The model's context window as Imperium knows it (the server's, the model table's, or a local model's planned window); `none` when unknown | — | `engine` |
 | `model.render` | `(p: Prompt, model: ModelRef? = none) -> Transcript` | The messages a prompt would send, after framing, without sending them | `Invalid` | `pure` |

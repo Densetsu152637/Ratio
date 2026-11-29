@@ -274,6 +274,9 @@ pub enum SectionKind {
     System,
     Instruct,
     Task,
+    /// A `task` section whose value is a `Brief` from elsewhere (its static type is not `Str`
+    /// or `UserText`): framed as another agent's task (chapter 05).
+    TaskBrief,
     Data,
     Image,
     Example,
@@ -290,6 +293,7 @@ impl SectionKind {
             SectionKind::System => "system",
             SectionKind::Instruct => "instruct",
             SectionKind::Task => "task",
+            SectionKind::TaskBrief => "task-brief",
             SectionKind::Data => "data",
             SectionKind::Image => "image",
             SectionKind::Example => "example",
@@ -305,9 +309,9 @@ impl SectionKind {
 pub enum PromptPart {
     /// A section with its values (a `data` section's label, an `example`'s output).
     Section(SectionKind, Vec<Expr>),
-    /// `format T`: the type as written (canonically spaced); stage 12 resolves it for
-    /// structured generation.
-    Format(String),
+    /// `format T`: the type as written (canonically spaced), and the type it resolves to (its
+    /// schema is what the section renders; the canonical form writes the text only).
+    Format(String, Option<u32>),
     If {
         cond: Expr,
         then: Vec<PromptPart>,

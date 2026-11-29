@@ -115,7 +115,7 @@ enum StepStatus { pending, in_progress, done, blocked, skipped }
 
 // Results and errors (chapter 03). Site's fields are provisional.
 enum Result<T> { Ok { value: T }, Err { error: Error } }
-type Scored<T> = { value: T, score: Float, reasons?: Untrusted<Str> }
+type Scored<T> = { value: T, score: Float, reasons?: Untrusted<Str>, samples?: Int }
 type Error = { kind: ErrorKind, message: Untrusted<Str>, data: Json, site: Site }
 type Site = { file: Str, line: Int, column: Int, frame: [Str] }
 enum ErrorKind {

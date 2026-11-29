@@ -50,6 +50,11 @@ pub struct FrameCtx {
     /// What opened the frame, from the program's IR, for the host to verify against what it
     /// loaded: the kind alone is Ratio's assertion, the origin is checkable.
     pub origin: FrameOrigin,
+    /// On an entry's own frame with `context: main` whose configuration sets `system`: that
+    /// trusted prompt's rendered text, which replaces the main conversation's whole system
+    /// prompt (the host applies it before the turn's first model call on the main
+    /// conversation; it grants no authority). `None` everywhere else: the engine keeps its own.
+    pub main_system: Option<Arc<str>>,
 }
 
 /// What opened a frame (consistent with [`FrameCtx::kind`]; the interpreter refuses to open a
@@ -180,6 +185,7 @@ impl FrameStack {
             node,
             settings: Arc::new(Settings::default()),
             origin: FrameOrigin::Session,
+            main_system: None,
         };
         let mut s = FrameStack {
             frames: vec![Frame {
@@ -202,6 +208,11 @@ impl FrameStack {
     pub(crate) fn top(&self) -> &Frame {
         // The session's frame is never popped.
         &self.frames[self.frames.len() - 1]
+    }
+
+    /// Sets the top frame's main-conversation system prompt (an entry's, stage 12).
+    pub(crate) fn set_main_system(&mut self, system: Arc<str>) {
+        self.top_mut().ctx.main_system = Some(system);
     }
 
     fn top_mut(&mut self) -> &mut Frame {
@@ -375,6 +386,7 @@ impl FrameStack {
                 node,
                 settings: Arc::new(settings),
                 origin,
+                main_system: None,
             },
             branch: Vec::new(),
             occ: HashMap::new(),

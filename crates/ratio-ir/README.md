@@ -44,9 +44,15 @@ positions are left out, so layout and comments do not change the hash.
 
 Writing the form numbers the package's expressions in pre-order (`Expr::id`): with the package
 hash, an expression's number is its **site id**. `Package::hash` is `sha256` over the form, which
-starts with `ratio-ir <IR_VERSION>` and `stdlib <STDLIB_VERSION>`; built-in prompt texts join it
-in stage 12. The interpreter's prepared form (`ratio-eval`) is built from the IR and never
-hashed, so `IR_VERSION` does not cover it.
+starts with `ratio-ir <IR_VERSION>` and `stdlib <STDLIB_VERSION>` and ends with a `prompts` line
+for each group of built-in prompt texts the package uses (`ratio_ir::prompts`, stage 12), so a
+changed text changes the hash of the packages that use it and of no other. The lowering marks a
+`task` section whose value is a `Brief` (`SectionKind::TaskBrief`), resolves a `format`
+section's type, and appends the result type of every model built-in that decodes its reply to
+its type arguments. The interpreter's prepared form (`ratio-eval`) is built from the IR and never
+hashed, so `IR_VERSION` does not cover it. `IR_VERSION` is 2 since stage 12, whose `prompts`
+lines, `task-brief` section kind and result-typed model effects changed the form (every hash of
+version 1 differs).
 
 `tests/hash.rs` holds a hash snapshot that CI checks on Linux, Windows and macOS, and checks that
 layout does not change the hash, that meaning does, and that every expression has its own site.

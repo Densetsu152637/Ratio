@@ -690,7 +690,7 @@ fn a_replayed_error_gets_the_source_labels_of_the_replaying_session() {
 fn crafted_tapes_never_crash_or_hang_the_replayer() {
     let p = support::prepared(OUTPUT);
     let setup: Setup = |_| {};
-    let header = "{\"tape\":2,\"ratio\":\"0.1.0\",\"ir\":1,\"mode\":\"default\",\"headless\":false,\"seed\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"root\":\"turn\",\"caps\":{},\"width\":16}";
+    let header = "{\"tape\":3,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"root\":\"turn\",\"caps\":{},\"width\":16}";
     let deep = format!("{header}\n{}{}", "[".repeat(100_000), "]".repeat(100_000));
     let long_number = format!("{header}\n{{\"seq\":{}}}", "9".repeat(10_000));
     let unterminated = format!("{header}\n{{\"e\":\"k\",\"q\":\"x");

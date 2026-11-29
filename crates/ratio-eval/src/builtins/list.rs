@@ -105,10 +105,9 @@ fn invalid(cx: &Cx<'_>, message: &str, labels: Labels) -> RtError {
 fn collect(cx: &Cx<'_>, l: &List, labels: Labels) -> Result<Gather, RtError> {
     let mut g = Gather::with_capacity(cx, l.len(), labels)?;
     let mut pace = Pace::new();
-    let mut c = l.cursor();
-    while let Some(v) = c.next() {
-        pace.tick(cx, 1)?;
-        g.push(cx, v)?;
+    for leaf in l.leaves() {
+        pace.tick(cx, leaf.len() as u64)?;
+        g.extend_from_slice(cx, leaf)?;
     }
     Ok(g)
 }
@@ -215,14 +214,12 @@ pub(super) fn flatten(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let mut labels = xss.labels;
     let mut out = Gather::new();
     let mut pace = Pace::new();
-    let mut cursor = outer.cursor();
-    while let Some(inner) = cursor.next() {
+    for inner in outer.iter() {
         pace.tick(cx, 1)?;
         labels |= inner.labels;
-        let mut c = xs_of(cx, &inner)?.cursor();
-        while let Some(v) = c.next() {
-            pace.tick(cx, 1)?;
-            out.push(cx, v)?;
+        for leaf in xs_of(cx, inner)?.leaves() {
+            pace.tick(cx, leaf.len() as u64)?;
+            out.extend_from_slice(cx, leaf)?;
         }
     }
     out.finish(cx, labels)
@@ -288,15 +285,23 @@ pub(super) fn chunk(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let Some(size) = u64::try_from(size).ok().filter(|s| *s >= 1) else {
         return Err(invalid(cx, "`list.chunk`: the size is less than 1", labels));
     };
-    let mut outer = Gather::new();
-    let mut cur = Gather::new();
+    let l = xs_of(cx, xs)?;
+    // The sizes are fixed by the length and `size`: the outer buffer, and each chunk's.
+    let n = l.len();
+    let chunk_buf = |taken: u64| match n - taken {
+        0 => Ok(Gather::new()),
+        left => Gather::with_capacity(cx, size.min(left), labels),
+    };
+    let mut outer = Gather::with_capacity(cx, n.div_ceil(size), labels)?;
+    let mut cur = chunk_buf(0)?;
+    let mut taken = 0u64;
     let mut pace = Pace::new();
-    let mut c = xs_of(cx, xs)?.cursor();
-    while let Some(v) = c.next() {
+    for v in l.iter() {
         pace.tick(cx, 1)?;
-        cur.push(cx, v)?;
+        cur.push(cx, v.clone())?;
+        taken += 1;
         if cur.len() as u64 == size {
-            let done = std::mem::replace(&mut cur, Gather::new());
+            let done = std::mem::replace(&mut cur, chunk_buf(taken)?);
             outer.push(cx, done.finish(cx, labels)?)?;
         }
     }
@@ -319,7 +324,8 @@ pub(super) fn window(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     };
     let l = xs_of(cx, xs)?;
     let len = l.len();
-    let mut out = Gather::new();
+    let windows = if size <= len { len - size + 1 } else { 0 };
+    let mut out = Gather::with_capacity(cx, windows, labels)?;
     let mut pace = Pace::new();
     if size <= len {
         for i in 0..=(len - size) {
@@ -339,11 +345,11 @@ pub(super) fn zip(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let labels = xs.labels | ys.labels;
     let (lx, ly) = (xs_of(cx, xs)?, xs_of(cx, ys)?);
     let mut out = Gather::with_capacity(cx, lx.len().min(ly.len()), labels)?;
-    let (mut a, mut b) = (lx.cursor(), ly.cursor());
     let mut pace = Pace::new();
-    while let (Some(x), Some(y)) = (a.next(), b.next()) {
+    for (x, y) in lx.iter().zip(ly.iter()) {
         pace.tick(cx, 1)?;
-        let pair = Value::new_tuple(cx.heap, vec![x, y]).map_err(|f| cx.fault(f, labels))?;
+        let pair = Value::new_tuple(cx.heap, vec![x.clone(), y.clone()])
+            .map_err(|f| cx.fault(f, labels))?;
         out.push(cx, pair)?;
     }
     out.finish(cx, labels)
@@ -355,8 +361,7 @@ pub(super) fn unzip(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let mut firsts = Gather::with_capacity(cx, l.len(), ps.labels)?;
     let mut seconds = Gather::with_capacity(cx, l.len(), ps.labels)?;
     let mut pace = Pace::new();
-    let mut c = l.cursor();
-    while let Some(pair) = c.next() {
+    for pair in l.iter() {
         pace.tick(cx, 1)?;
         let Repr::Tuple(t) = &pair.repr else {
             return Err(invalid(cx, "`list.unzip` expects pairs", ps.labels));
@@ -380,14 +385,12 @@ pub(super) fn enumerate(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> 
     let l = xs_of(cx, xs)?;
     let mut out = Gather::with_capacity(cx, l.len(), xs.labels)?;
     let mut pace = Pace::new();
-    let mut c = l.cursor();
-    let mut i = 0i64;
-    while let Some(v) = c.next() {
+    for (i, v) in l.iter().enumerate() {
         pace.tick(cx, 1)?;
-        let pair = Value::new_tuple(cx.heap, vec![Value::int(i), v])
+        let at = i64::try_from(i).unwrap_or(i64::MAX);
+        let pair = Value::new_tuple(cx.heap, vec![Value::int(at), v.clone()])
             .map_err(|f| cx.fault(f, xs.labels))?;
         out.push(cx, pair)?;
-        i += 1;
     }
     out.finish(cx, xs.labels)
 }
@@ -399,14 +402,12 @@ pub(super) fn index_of(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     // Which index (or none) depends on every element compared.
     let labels = xs.quick() | x.quick();
     let mut pace = Pace::new();
-    let mut c = xs_of(cx, xs)?.cursor();
-    let mut i = 0i64;
-    while let Some(v) = c.next() {
+    for (i, v) in xs_of(cx, xs)?.iter().enumerate() {
         pace.tick(cx, v.weight().min(x.weight()))?;
-        if eq(&v, x) {
-            return Ok(Value::int(i).with_labels(labels));
+        if eq(v, x) {
+            let at = i64::try_from(i).unwrap_or(i64::MAX);
+            return Ok(Value::int(at).with_labels(labels));
         }
-        i += 1;
     }
     Ok(Value::none().with_labels(labels))
 }
@@ -415,13 +416,12 @@ fn extreme(cx: &Cx<'_>, args: &Args, max: bool) -> Result<Value, RtError> {
     let xs = arg(cx, args, 0)?;
     let mut best: Option<Value> = None;
     let mut pace = Pace::new();
-    let mut c = xs_of(cx, xs)?.cursor();
-    while let Some(v) = c.next() {
+    for v in xs_of(cx, xs)?.iter() {
         pace.tick(cx, v.weight())?;
         let better = match &best {
             None => true,
             Some(b) => {
-                let o = cmp_natural(&v, b);
+                let o = cmp_natural(v, b);
                 if max {
                     o == Ordering::Greater
                 } else {
@@ -430,7 +430,7 @@ fn extreme(cx: &Cx<'_>, args: &Args, max: bool) -> Result<Value, RtError> {
             }
         };
         if better {
-            best = Some(v);
+            best = Some(v.clone());
         }
     }
     // The choice depends on every element.
@@ -468,17 +468,16 @@ pub(super) fn unique(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let mut seen = Map::empty();
     let mut out = Gather::new();
     let mut pace = Pace::new();
-    let mut c = xs_of(cx, xs)?.cursor();
-    while let Some(v) = c.next() {
+    for v in xs_of(cx, xs)?.iter() {
         pace.tick(
             cx,
             v.weight().saturating_mul(crate::ops::log_work(seen.len())),
         )?;
-        if seen.get_entry(&v).is_none() {
+        if seen.get_entry(v).is_none() {
             seen = seen
                 .insert(cx.heap, v.clone(), Value::unit())
                 .map_err(|f| cx.fault(f, xs.labels))?;
-            out.push(cx, v)?;
+            out.push(cx, v.clone())?;
         }
     }
     // Which elements survive depends on every element.
@@ -530,13 +529,20 @@ impl Each {
         } else {
             None
         };
+        // `map_indexed` makes one result per element: its buffer is paid for up front.
+        let out = if mode == Mode::MapIndexed {
+            let n = xs_of(cx, arg(cx, args, 0)?)?.len();
+            Gather::with_capacity(cx, n, walk.own)?
+        } else {
+            Gather::new()
+        };
         Ok(Box::new(Each {
             walk,
             mode,
             called: 0,
             current: None,
             decided: Labels::NONE,
-            out: Gather::new(),
+            out,
             rest: Gather::new(),
             acc,
             count: 0,
@@ -826,11 +832,14 @@ impl KeyedTask {
 
 /// The task for a `Keyed` built-in over `[T]` and a key function.
 pub(super) fn keyed(cx: &Cx<'_>, args: &Args, mode: Keyed) -> Result<Box<dyn Task>, RtError> {
+    let walk = Walk::new(cx, args)?;
+    // One key and one element per element of the list: both buffers are paid for up front.
+    let n = xs_of(cx, arg(cx, args, 0)?)?.len();
     Ok(Box::new(KeyedTask {
-        walk: Walk::new(cx, args)?,
+        keys: Gather::with_capacity(cx, n, walk.own)?,
+        items: Gather::with_capacity(cx, n, walk.own)?,
+        walk,
         mode,
-        keys: Gather::new(),
-        items: Gather::new(),
         charged: false,
     }))
 }
