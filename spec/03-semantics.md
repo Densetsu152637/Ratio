@@ -429,6 +429,10 @@ Bindings are in scope in the first block only.
   value. `repeat n { … }` runs the block `n` times.
 - Every loop iteration costs steps (chapter 07), so an unbounded loop ends with a `Budget` error
   rather than hanging the session.
+- A loop and the vectorised built-in that does the same work (chapter 06, `data`, *Loops and
+  built-ins*) give the same values and raise the same error kind at the same element; the
+  built-in's labels include the loop's, and add those of every callback result that decided a
+  choice, an implicit flow the loop does not track.
 - `return` leaves the enclosing function or harness; inside a closure, it leaves the closure.
 
 ## Errors

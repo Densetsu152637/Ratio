@@ -63,6 +63,60 @@ limits"), not their element count.
 value in place, but uniqueness depends on how long sibling branches hold references, which is
 timing; charges depend only on sizes, so they are deterministic (chapter 07).
 
+**Loops and built-ins.** A **canonical loop** of a vectorised form is the loop this chapter
+would write for it: index order, one call of the callback per element, the accumulator updated
+with the same operator, stopping where the built-in stops (`any`, `all`, `find`, `take_while`).
+A built-in is compared with its canonical loop on the same arguments, and an implementation must
+keep these relations (the equivalence corpus, `conformance/equiv/`, tests them):
+
+- **Values (E-1).** The results are structurally equal for `list.map`, `map_indexed`, `filter`,
+  `filter_map`, `flat_map`, `fold`, `reduce`, `find`, `find_index`, `any`, `all`, `count`,
+  `partition`, `take_while`, `contains`, `index_of`, `sum`, `min`, `max`, `min_by`, `max_by`,
+  `zip`, `enumerate`, `flatten`, `reverse`, `unique`, `unique_by` and `group_by`; `map.keys`,
+  `values`, `entries`, `map_values`, `filter` and `count_by`; and `vec.dot` and `vec.add`. (The
+  sorts, slices and constructors have no canonical loop.) `Float` results are bit-identical,
+  because both sum in index order with plain IEEE 754 binary64 operations and no fused
+  multiply-add. A built-in whose row names a summation method gives the bits of that method in
+  index order (`math.mean`, `variance`, `stdev`, `softmax`, `entropy`, `vec.norm`, `normalize`,
+  `cosine`, `vec.mean` and `vec.top_k`; see `math` and `vec` below); every other `Float`
+  aggregate gives the bits of the naive index-order loop. Those methods differ from a naive loop
+  but are still deterministic: a fixed order of plain binary64 operations, the same bits on
+  every machine and in replay (E-2).
+- **Labels (E-3).** The built-in's labels contain the loop's, at every level: the result's own
+  labels, each element's, and the summary. They are equal when the loop takes no decision on a
+  labelled value (no `if`, `match`, `while` condition, `break` or `continue` decided by a
+  labelled value) and the container has no labels of its own. The built-in carries more in
+  exactly two cases, both implicit flows the loop does not track: (a) the labels of callback
+  results that decided a choice (`filter`, `find`, `any`, `all`, `count`, `partition`,
+  `take_while`, the sort keys); (b) the container's own labels on an empty or length-dependent
+  result (`list.sum([])` carries the list's own labels; the loop's `0` does not). A pure
+  aggregate's result carries `xs.quick()`, which equals the union of what the loop's accumulator
+  collects for a non-empty list.
+- **Errors (E-4).** The same error **kind** is raised at the same **element**: the first, in
+  index order, whose callback or operation fails, and nothing after it runs. Messages and
+  sites may differ. Three budgets are exempt, because the forms are charged differently:
+  `Budget { which: steps }` (a built-in debits its class charge before its first callback, so
+  it can raise earlier when the charge does not fit, or later when its per-element steps are
+  fewer, and effects made before the raise may differ); `Budget { which: heap }` (the forms
+  allocate differently, so the point of exhaustion may differ); and `Budget { which:
+  call_depth }` (a built-in may count its own call, so a callback may run one call deeper than
+  a loop body and raise where the loop does not; a built-in never exhausts the depth later than
+  the loop). `par_map` and `par_fold` raise the first failure in the turn sequence (recorded,
+  chapter 04), which equals `list.map`'s when at most one element fails; `par_map_settled`
+  returns every outcome by index.
+- **Steps (E-5).** For a pure built-in with canonical loop `L` over `n ≥ 1` elements and charge
+  weight `w`, the steps are `1 + ⌈w/64⌉` (plus `⌈m/64⌉` for a `linear` output of `m`), at most
+  the loop's, since the loop pays `n + 1` iteration steps and at least a pattern and a body node
+  per element. For a callback built-in the steps are at most the loop's plus
+  `1 + ⌈n/64⌉ + ⌈m/64⌉`: the callback's nodes replace the loop body's, and its parameter
+  patterns cost what the loop's pattern and iteration step cost. Both stay within the work bound
+  of chapter 07.
+- **Determinism (E-6).** Every form's value, labels, steps and heap peak depend only on the
+  program, its data and the engine version. Offloading and implementation optimisations change
+  no value, label or step; they may change heap peaks within stated bounds, so a `Budget {
+  which: heap }` point on a tape is valid for the engine version that recorded it. `par_map` and
+  `par_fold` record what depends on timing (chapter 04).
+
 **Representations.** The charges rest on these, which every implementation must provide, with its
 work per built-in within a constant factor of the built-in's class:
 
@@ -212,7 +266,7 @@ is built, one unit per element and per character.
 | `list.any` | `<T>(xs: [T], f: fn(T) -> Bool) -> Bool` | Whether `f` holds for some element (stops early) | Errors of `f` |
 | `list.all` | `<T>(xs: [T], f: fn(T) -> Bool) -> Bool` | Whether it holds for all (stops early) | Errors of `f` |
 | `list.count` | `<T>(xs: [T], f: fn(T) -> Bool) -> Int` | How many satisfy `f` | Errors of `f` |
-| `list.sum` | `(xs: [Num]) -> Num` | Sum of `Int`, `Float`, `Duration` or `Money` | `Invalid` (overflow) |
+| `list.sum` | `(xs: [Num]) -> Num` | Sum of `Int`, `Float`, `Duration` or `Money`, in index order with plain `+` (the bits of the loop) | `Invalid` (overflow) |
 | `list.min` | `<T>(xs: [T]) -> T?` | Smallest by natural order | — |
 | `list.max` | `<T>(xs: [T]) -> T?` | Largest by natural order | — |
 | `list.min_by` | `<T, K>(xs: [T], key: fn(T) -> K) -> T?` | Smallest by key (first on ties) | Errors of `key` |
@@ -260,6 +314,10 @@ literal `{}` is an empty map where a map is expected.
 ## `math`
 
 IEEE 754 binary64 throughout, no fused operations, so results are identical on every machine.
+Sums inside `mean`, `variance`, `stdev`, `softmax` and `entropy` are Neumaier-compensated, in
+index order, falling back to the plain sum once a partial sum is infinite; `mean` of `[Int]`
+converts each element to `Float` first (so it cannot overflow, and is inexact past 2^53). Their
+bits are fixed but differ from a naive loop's (see *Loops and built-ins* above).
 
 | Built-in | Signature | Semantics | Fails with |
 | --- | --- | --- | --- |
@@ -404,7 +462,11 @@ value is" cannot be written there, and the sound reading is taken. A walk that d
 
 ## `vec`
 
-`Vector` is `[Float]`. Mismatched dimensions raise `Invalid`.
+`Vector` is `[Float]`. Mismatched dimensions raise `Invalid`. `dot` and `add` sum in index order
+with plain operations (the bits of the loop). `norm`, `normalize` and `cosine` rescale by the
+largest component when the plain sum of squares is not finite or is below 1e-290; `cosine` is
+clamped to `[-1, 1]` and is 0.0 for a zero vector. `mean` and `top_k` sum as `math.mean` and
+`cosine` do, per component.
 
 | Built-in | Signature | Semantics | Fails with |
 | --- | --- | --- | --- |
