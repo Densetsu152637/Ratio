@@ -30,6 +30,9 @@ select = "native"                 # the default harness for new sessions: "nativ
 offered = ["std:*"]               # packages a model may name in spawn_agent's harness or run_harness
 # dereference, state, hints, clarify, tool_loading, ... : the harness aids, unchanged
 
+[harness.settings."std:consul_escalation"]
+critic = "user:critics.consul"    # a package's own settings, read with meta.setting (below)
+
 [ratio]
 enabled = false                   # false: only "native" can be selected (until the security review)
 trust = "ask"                     # allow | ask | deny: packages with trust sites (chapter 03)
@@ -45,6 +48,17 @@ authored = { enabled = true, contained_budget = { tokens = 50000, model_calls = 
 `harness.select`, `harness.offered` and every `ratio.*` key are read from the user's configuration
 and an environment's settings only, never from a project's files, so a repository cannot choose
 or widen the harness that runs it.
+
+**Package settings.** A `[harness.settings."<package>"]` table (the key is the package's qualified
+name) holds that package's own settings: string values, keys that are identifiers (ASCII letters,
+digits and `_`, 1 to 64 characters). A package reads its own with `meta.setting(key)` (chapter 06)
+and no other's: the host looks the table up by the package that contains the call, not by the
+calling frame's package. **The host reads these tables from the user's configuration and an
+environment's settings only, never from a project's files** (like `harness.select`), so a project
+cannot feed trusted text to a package; it answers `none` for an unset key and at most 4 KiB for
+a value. Ratio never asks the host for an authored package's settings (an authored package always
+gets `none`). Settings are trusted text that a package may pass on like any trusted value, so
+they must not hold secrets.
 
 **Offered harnesses.** `harness.offered` lists, by pattern, the packages models may name.
 Enabling an approved plugin adds its harnesses to the offered set (`plugin:<plugin>/*`), so models
@@ -200,6 +214,8 @@ illustrative; it is the Harnesses session's).
 | Hands back when finished, or when unsure with a question for whoever dispatched the work | The entry returns its report; when the working model ends with a question, the entry raises `Question`, which reaches the dispatcher (chapter 04, questions) |
 | Consul critiques work by any model | Before takeover, the `consul` harness reviews the subagent's results. After takeover Consul does the work, so a different critic (a frontier route, a model separate from the one doing the work) reviews its results; no one grades their own work |
 | In particular Emperor's planning | The `@turn` entry (Emperor) calls `consul` on the root's plan. **Before execution only when `update_plan` arrives alone** in a reply: the plan is dispatched, critiqued, and the critique is in the conversation before the model's next call can act on it. When `update_plan` arrives together with other tool calls, those calls run in the same dispatch, so the critique necessarily comes after them |
+
+**Setting `critic`.** `std:consul_escalation` reviews subagent results, and the root's plans, with an inline critic shaped after Consul. To use another critic, set `[harness.settings."std:consul_escalation"] critic = "<qualified harness name>"` in the user or environment configuration (never a project's). The harness must have the type `harness(Untrusted<Str>, Untrusted<Str>, Str) -> Untrusted<Critique>` (the work, the goals, and the review kind, `"result"` or `"plan"`). Its result is treated as untrusted data. **Fails closed:** if the named harness is missing, has another signature, or is refused by the trust rules, the package logs a warning, records `eval.label("consul_critic", "inline-fallback")`, and uses the inline critic. It never runs without a review.
 
 The rejection counting and the handover are app work in item 64; with Ratio they are this package,
 and the app work reduces to the harness switch and per-subagent selection of item 58.

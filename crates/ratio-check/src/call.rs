@@ -1492,6 +1492,20 @@ impl Checker<'_> {
         {
             self.records.main_calls.push((b.module, span));
         }
+        if traits.setting_key
+            && let Some(key) = first_literal(args, &slots)
+            && !crate::builtins::is_setting_key(&key)
+        {
+            self.report(
+                origin,
+                Code::Arguments,
+                span,
+                format!(
+                    "`{name}`'s key must be an identifier of ASCII letters, digits and `_`, 1 to {} characters",
+                    crate::builtins::SETTING_KEY_MAX
+                ),
+            );
+        }
         if traits.loads {
             let loaded = first_literal(args, &slots);
             // An authored harness's result reaches every caller as deep-`Untrusted<R>`
