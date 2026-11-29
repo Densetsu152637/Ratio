@@ -186,18 +186,22 @@ impl Checker<'_> {
                     );
                 }
                 let wants = self.tuple_expectation(expected, items.len());
+                b.branch += 1;
                 let ts = items
                     .iter()
                     .zip(wants)
                     .map(|(x, want)| self.expr(b, x, want))
                     .collect();
+                b.branch -= 1;
                 self.types.tuple(ts)
             }
             ExprKind::Race(items) => {
+                b.branch += 1;
                 let found: Vec<(TypeId, Span)> = items
                     .iter()
                     .map(|x| (self.expr(b, x, expected), x.span))
                     .collect();
+                b.branch -= 1;
                 self.join_all(b, &found, expected, e.span)
             }
             ExprKind::WithTimeout {

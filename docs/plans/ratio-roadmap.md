@@ -171,8 +171,8 @@ Related docs: `spec/10-implementation.md` (authoritative stage definitions), `CO
 - Depends on: 6 (7, then 8, then 9). Owned paths: built-in modules, `conformance/data/**`.
 - Acceptance checks: one conformance test per built-in with each row's failures and label
   propagation; stage 9 adds float determinism with fixed bit patterns.
-- Status: 7 done (PR #9, 4837678); 8 done (PR #12, dfb3d8f; spec draft 0.16); 9 in review
-  (draft 0.19; security review converged in 3 rounds, branch feat/wt-s9-data3)
+- Status: 7 done (PR #9, 4837678); 8 done (PR #12, dfb3d8f; spec draft 0.16); 9 done
+  (PR #16, 3f3cc2d; draft 0.19)
 
 ## Stage 10: Frames (security review)
 
@@ -233,7 +233,7 @@ PC-4 and PC-9 in 11b).
   on a raise; single-flight caches (one producer, promotion, no deadlock, verified waits in
   replay); labels kept by session caches and the `sees` refusal of labelled hits; per-branch `rand`
   draws identical under permuted orders with no tape entries.
-- Status: pending.
+- Status: done (PR #17; draft 0.20). HOST_API_VERSION 2 and TAPE_VERSION 2.
 
 ## Stage 12: Model and think (security review)
 

@@ -59,7 +59,7 @@ context.breakdown	(conv: Conversation) -> Breakdown?	engine	-
 context.store	(text: Untrusted<Str>, name: Str? = none) -> Artefact	engine	-
 context.read_artefact	(a: Artefact, offset: Int = 0, limit: Int = 32000) -> Untrusted<Str>	engine	-
 context.chunks	(a: Artefact, chunk_tokens: Int) -> [Untrusted<Str>]	engine	-
-retry	<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.exponential { start: 1s, factor: 2.0, max: 30s }, on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T	as f, plus effect	-
+retry	<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.Exponential { start: 1s, factor: 2.0, max: 30s }, on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T	as f, plus effect	-
 timeout	<T>(d: Duration, f: fn() -> T) -> T	as f	-
 race	<T>(fs: [fn() -> T]) -> T	as fs	-
 fallback	<T>(fs: [fn() -> T], on: [ErrorKind] = [ModelFailed, RateLimited, Timeout, SchemaMismatch, Unsupported]) -> T	as fs	-

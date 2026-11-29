@@ -316,12 +316,15 @@ fn open(
                 out.push(cx, '{')
             }
         },
-        Repr::Range(_) | Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) | Repr::Prompt(_) => {
-            Err(refuse(
-                cx,
-                "a function, range or prompt has no canonical JSON",
-            ))
-        }
+        Repr::Range(_)
+        | Repr::Item(_)
+        | Repr::Builtin(_)
+        | Repr::Closure(_)
+        | Repr::Memo(_)
+        | Repr::Prompt(_) => Err(refuse(
+            cx,
+            "a function, range or prompt has no canonical JSON",
+        )),
     }
 }
 

@@ -37,6 +37,7 @@
 )]
 
 pub mod builtins;
+pub mod control;
 mod driver;
 mod drop;
 mod error;

@@ -221,6 +221,16 @@ pub(crate) struct ClosureData {
     _charge: Charge,
 }
 
+/// A function made by `memo`: its id (from the frame, branch, site and occurrence of the
+/// `memo` call) and the function it remembers.
+#[derive(Debug)]
+pub(crate) struct MemoData {
+    pub id: [u8; 32],
+    pub f: Value,
+    pub meta: Meta,
+    _charge: Charge,
+}
+
 #[derive(Debug)]
 pub(crate) struct RangeData {
     pub start: i64,
@@ -310,6 +320,9 @@ pub(crate) enum Repr {
     /// A built-in function, by its index in the table.
     Builtin(u16),
     Closure(Arc<ClosureData>),
+    /// A function `memo` made (chapter 06, `control`): it calls `f` through the turn's
+    /// single-flight cache, keyed by its id and the argument's `hash.stable`.
+    Memo(Arc<MemoData>),
     Json(Arc<JsonData>),
     Prompt(Arc<PromptData>),
     /// A tool name.
@@ -502,6 +515,17 @@ impl Value {
         }))))
     }
 
+    pub(crate) fn new_memo(heap: &Heap, id: [u8; 32], f: Value) -> Result<Value, Fault> {
+        let meta = Meta::of([&f]).check()?;
+        let charge = heap.alloc(cost::AGG + 32)?;
+        Ok(plain(Repr::Memo(Arc::new(MemoData {
+            id,
+            f,
+            meta,
+            _charge: charge,
+        }))))
+    }
+
     pub(crate) fn new_range(
         heap: &Heap,
         start: i64,
@@ -635,6 +659,7 @@ impl Value {
             }),
             Repr::VariantP(v) => f(&v.payload),
             Repr::Closure(c) => c.captured.iter().for_each(|(_, v)| f(v)),
+            Repr::Memo(m) => f(&m.f),
             Repr::Json(j) => match &j.node {
                 Json::Array(l) => l.for_each(f),
                 Json::Object(e) => e.iter().for_each(|(k, v)| {
@@ -659,6 +684,7 @@ impl Value {
             Repr::Map(m) => m.meta(),
             Repr::VariantP(v) => v.meta,
             Repr::Closure(c) => c.meta,
+            Repr::Memo(m) => m.meta,
             Repr::Json(j) => j.meta,
             Repr::Prompt(p) => p.meta,
             _ => return None,
@@ -764,6 +790,7 @@ impl Value {
                     .collect::<Result<_, Fault>>()?;
                 Value::new_closure(heap, c.func, captured)?
             }
+            Repr::Memo(m) => Value::new_memo(heap, m.id, f(&m.f, heap)?)?,
             Repr::Json(j) => {
                 let node = match &j.node {
                     Json::Array(l) => {
@@ -934,7 +961,7 @@ impl Value {
             Repr::List(_) => "list",
             Repr::Map(_) => "map",
             Repr::Variant(..) | Repr::VariantP(_) => "variant",
-            Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) => "function",
+            Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) | Repr::Memo(_) => "function",
             Repr::Json(_) => "Json",
             Repr::Prompt(_) => "Prompt",
             Repr::Tool(_) => "ToolName",

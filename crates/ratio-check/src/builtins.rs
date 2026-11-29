@@ -57,7 +57,7 @@ pub(crate) const MODULES: &[(&str, &str)] = &[
 @audited(trust) @local fn trust<T>(x: Untrusted<T>, because: Str) -> T {}
 @audited(as_task) @local fn as_task(x: Untrusted<Str>, because: Str) -> Brief {}
 @audited(declassify) @user @local fn declassify<T>(x: Secret<T>, because: Str) -> T {}
-@local fn retry<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.exponential(1s, 2.0, 30s), on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T {}
+@local fn retry<T>(f: fn() -> T, attempts: Int = 3, backoff: Backoff = Backoff.Exponential(1s, 2.0, 30s), on: [ErrorKind] = [ModelFailed, RateLimited, Timeout]) -> T {}
 @pure fn fallback<T>(fs: [fn() -> T], on: [ErrorKind] = [ModelFailed, RateLimited, Timeout, SchemaMismatch, Unsupported]) -> T {}
 @pure fn par_fold<T, U, A>(xs: [T], f: fn(T) -> U, init: A, step: fn(A, Int, Result<U>) -> Fold<A>, limit: Int = 4, order: FoldOrder = index) -> Folded<A> {}
 fn rate_limit(key: Str, n: Int, per: Duration) -> () {}

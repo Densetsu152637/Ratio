@@ -1,0 +1,13 @@
+// expect: value [[11, 21, 31], [12, 22, 32], [13, 23, 33]]
+
+// Single-flight caches at width 2 (chapter 06, `control`, "Caching"; chapter 03, "Width and
+// admission"): every inner branch looks up one of three keys, and a branch that finds its key
+// being computed waits parked, giving its slot back, so the producers find slots and the
+// nested fan-out completes (a deadlock would hang here).
+fn main() -> [[Int]] {
+  with { limits: { width: 2 } } {
+    par_map([1, 2, 3], |i: Int| par_map([1, 2, 3], |j: Int| {
+      cached("k{j}", || { time.sleep(1ms); j * 10 }) + i
+    }, limit: 3), limit: 3)
+  }
+}

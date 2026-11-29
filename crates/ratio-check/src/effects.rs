@@ -42,6 +42,14 @@ pub(crate) struct EffectLog {
     /// configuration and parameter defaults may not make them: there the value can be an
     /// argument from the caller, whose effects would run before the frame opens.
     pub(crate) values: Vec<Span>,
+    /// Writes of package state (`state.set`, `update`, `reset`) made directly.
+    pub(crate) state_writes: Vec<Span>,
+    /// Harnesses called or referred to (they are effects, not `calls`): for the state-write
+    /// rule, which follows harnesses too.
+    pub(crate) harnesses: Vec<ItemRef>,
+    /// Functions, prompts and harnesses called or referred to inside a concurrent branch or
+    /// `par_fold`'s `step`.
+    pub(crate) in_branch: Vec<(ItemRef, Span)>,
 }
 
 impl Checker<'_> {
@@ -103,6 +111,54 @@ impl Checker<'_> {
             }
         }
         self.constant_cycles();
+        self.branch_state_writes();
+    }
+
+    /// Reports (`C0040`) every function, prompt or harness called or named inside a
+    /// concurrent branch or `par_fold`'s `step` that writes package state, directly or through
+    /// what it calls (the writes made in the branch itself are reported where they are
+    /// checked). Linear in the call graph.
+    fn branch_state_writes(&mut self) {
+        let mut callers: HashMap<ItemRef, Vec<ItemRef>> = HashMap::new();
+        let mut writers: HashSet<ItemRef> = HashSet::new();
+        let mut work = Vec::new();
+        for (r, log) in &self.logs {
+            for callee in log.calls.iter().map(|(c, _)| c).chain(&log.harnesses) {
+                callers.entry(*callee).or_default().push(*r);
+            }
+            if !log.state_writes.is_empty() && writers.insert(*r) {
+                work.push(*r);
+            }
+        }
+        while let Some(r) = work.pop() {
+            for caller in callers.get(&r).into_iter().flatten() {
+                if writers.insert(*caller) {
+                    work.push(*caller);
+                }
+            }
+        }
+        let mut found: Vec<(Origin, Span, String)> = Vec::new();
+        for (r, log) in &self.logs {
+            for (callee, span) in &log.in_branch {
+                if writers.contains(callee) {
+                    let name = crate::check::item_name(&self.item(*callee).kind)
+                        .map_or_else(String::new, |i| i.name.clone());
+                    found.push((r.origin, *span, name));
+                }
+            }
+        }
+        found.sort_by_key(|(_, s, _)| (s.start, s.end));
+        for (origin, span, name) in found {
+            self.report(
+                origin,
+                Code::BranchStateWrite,
+                span,
+                format!(
+                    "`{name}` writes package state, which a concurrent branch or `par_fold`'s \
+                     `step` may not do"
+                ),
+            );
+        }
     }
 
     /// The user functions and prompts that are not pure.

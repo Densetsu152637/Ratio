@@ -419,6 +419,10 @@ impl Host for Guard {
         self.inner.now()
     }
 
+    fn wall_clock(&self) -> super::WallClock {
+        self.inner.wall_clock()
+    }
+
     fn seed(&self) -> [u8; 32] {
         self.inner.seed()
     }

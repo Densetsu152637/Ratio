@@ -66,9 +66,14 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 1);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 2);
 /// ```
-pub const HOST_API_VERSION: u32 = 1;
+///
+/// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
+/// gives its host, `Suspend::Control`, `Finished::notices` and the session store
+/// (`Evaluation::with_store`, whose journal the host must take: see
+/// [`crate::control::SessionStore::take_journal`]).
+pub const HOST_API_VERSION: u32 = 2;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -700,6 +705,14 @@ pub trait Host: Send + Sync + 'static {
     /// The monotonic clock deadlines are measured on.
     fn now(&self) -> Instant;
 
+    /// The wall clock (`time.now`, `time.since`, `time.today`; stage 11b): UTC microseconds
+    /// since the Unix epoch and the local zone's offset. Every reading is recorded on the tape
+    /// and a replay takes the recorded one, so it carries no authority. The default reads the
+    /// system clock, in UTC.
+    fn wall_clock(&self) -> WallClock {
+        WallClock::system()
+    }
+
     /// The turn's random seed, drawn once per turn and recorded.
     fn seed(&self) -> [u8; 32];
 
@@ -713,6 +726,30 @@ pub trait Host: Send + Sync + 'static {
     ///
     /// `Denied { by: secrecy }` for a secret at a sink.
     fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError>;
+}
+
+/// A reading of the wall clock ([`Host::wall_clock`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WallClock {
+    /// Microseconds since 1970-01-01T00:00:00Z.
+    pub utc_micros: i64,
+    /// The local zone's offset from UTC, in minutes (`time.today()`'s `local`).
+    pub offset_minutes: i32,
+}
+
+impl WallClock {
+    /// The system clock, with the local zone taken as UTC (the standard library knows no
+    /// zones; a host that does passes its own offset).
+    #[must_use]
+    pub fn system() -> WallClock {
+        let micros = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_micros()).unwrap_or(i64::MAX));
+        WallClock {
+            utc_micros: micros,
+            offset_minutes: 0,
+        }
+    }
 }
 
 /// A host that answers every effect with `Unsupported`: what [`crate::evaluate`] runs a pure
