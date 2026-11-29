@@ -73,12 +73,12 @@ keep these relations (the equivalence corpus, `conformance/equiv/`, tests them):
   `filter_map`, `flat_map`, `fold`, `reduce`, `find`, `find_index`, `any`, `all`, `count`,
   `partition`, `take_while`, `contains`, `index_of`, `sum`, `min`, `max`, `min_by`, `max_by`,
   `zip`, `enumerate`, `flatten`, `reverse`, `unique`, `unique_by` and `group_by`; `map.keys`,
-  `values`, `entries`, `map_values`, `filter` and `count_by`; and `vec.dot` and `vec.add`. (The
+  `values`, `entries`, `map_values`, `filter` and `count_by`; and `vec.dot`, `vec.add` and `vec.mean`. (The
   sorts, slices and constructors have no canonical loop.) `Float` results are bit-identical,
   because both sum in index order with plain IEEE 754 binary64 operations and no fused
   multiply-add. A built-in whose row names a summation method gives the bits of that method in
   index order (`math.mean`, `variance`, `stdev`, `softmax`, `entropy`, `vec.norm`, `normalize`,
-  `cosine`, `vec.mean` and `vec.top_k`; see `math` and `vec` below); every other `Float`
+  `cosine` and `vec.top_k`; see `math` and `vec` below); every other `Float`
   aggregate gives the bits of the naive index-order loop. Those methods differ from a naive loop
   but are still deterministic: a fixed order of plain binary64 operations, the same bits on
   every machine and in replay (E-2).
@@ -315,9 +315,10 @@ literal `{}` is an empty map where a map is expected.
 
 IEEE 754 binary64 throughout, no fused operations, so results are identical on every machine.
 Sums inside `mean`, `variance`, `stdev`, `softmax` and `entropy` are Neumaier-compensated, in
-index order, falling back to the plain sum once a partial sum is infinite; `mean` of `[Int]`
-converts each element to `Float` first (so it cannot overflow, and is inexact past 2^53). Their
-bits are fixed but differ from a naive loop's (see *Loops and built-ins* above).
+index order, falling back to the plain sum once a partial sum is infinite; `mean`, when the total overflows
+although every element is finite, sums each element divided by the count instead; `mean` of
+`[Int]` converts each element to `Float` first (so it cannot overflow, and is inexact past
+2^53). Their bits are fixed but differ from a naive loop's (see *Loops and built-ins* above).
 
 | Built-in | Signature | Semantics | Fails with |
 | --- | --- | --- | --- |
@@ -463,10 +464,12 @@ value is" cannot be written there, and the sound reading is taken. A walk that d
 ## `vec`
 
 `Vector` is `[Float]`. Mismatched dimensions raise `Invalid`. `dot` and `add` sum in index order
-with plain operations (the bits of the loop). `norm`, `normalize` and `cosine` rescale by the
-largest component when the plain sum of squares is not finite or is below 1e-290; `cosine` is
-clamped to `[-1, 1]` and is 0.0 for a zero vector. `mean` and `top_k` sum as `math.mean` and
-`cosine` do, per component.
+with plain operations (the bits of the loop). `mean` sums each component in index order with
+plain `+`, then divides by the count (the bits of the loop). `norm` and `normalize` rescale by
+the largest component when the plain sum of squares is not finite or is below 1e-290; `cosine`
+rescales when the dot product, or the product of the two sums of squares, is not finite or is
+below 1e-290; it is clamped to `[-1, 1]` and is 0.0 for a zero vector. `top_k` scores as
+`cosine` does.
 
 | Built-in | Signature | Semantics | Fails with |
 | --- | --- | --- | --- |
