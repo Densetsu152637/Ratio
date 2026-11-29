@@ -1,0 +1,27 @@
+// builtin: either.or_else
+// case main: value ["ok 7", "ok 1", "err second"]
+// case method: value ["ok 7"]
+// case raises: error User
+// labels or_else_err(xs): [1, 2]
+// labels or_else_ok(xs): [1, 2]
+fn describe(r: Result<Int>) -> Untrusted<Str> {
+  match r {
+    Ok { value } => "ok {value}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn main() -> [Untrusted<Str>] {
+  [
+    describe(either.or_else(bad(), |e| ok(7))),
+    describe(either.or_else(ok(1), |e| raise fail("called", "f ran on an Ok"))),
+    describe(either.or_else(bad(), |e| Err { error: fail("second", "second") })),
+  ]
+}
+fn method() -> [Untrusted<Str>] { [describe(bad().or_else(|e| ok(7)))] }
+fn raises() -> Result<Int> { either.or_else(bad(), |e| raise fail("again", "in f")) }
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn or_else_err(xs: [Int]) -> Result<Int> { either.or_else(first_err(xs), |e| ok(7)) }
+fn or_else_ok(xs: [Int]) -> Result<Int> { either.or_else(first_ok(xs), |e| ok(7)) }

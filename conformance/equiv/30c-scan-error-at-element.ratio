@@ -1,0 +1,19 @@
+// arg: [1, 2, 3, 4]
+// case equiv: error User at 3
+
+// E-4 for `scan`: the callback fails at the third element and, after it, would fail at the
+// fourth: both forms raise the error of element 3 and nothing after it runs.
+fn step(a: Int, x: Int) -> Int {
+  if x >= 3 { raise fail("e", "at {x}") }
+  a + x
+}
+fn loop_scan(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  var acc = 0
+  for x in xs {
+    acc = step(acc, x)
+    out = out.push(acc)
+  }
+  out
+}
+fn vec_scan(xs: [Int]) -> [Int] { list.scan(xs, 0, step) }

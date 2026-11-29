@@ -1,0 +1,31 @@
+// builtin: either.map
+// case main: value ["ok 4", "err boom"]
+// case method: value ["ok 4", "err boom"]
+// case not_called_on_err: value "err boom"
+// case raises: error User
+// case const_steps: steps 16
+// labels map_of(xs, k): [1, 2] | 3
+// labels map_err_branch(xs): [1, 2]
+fn describe(r: Result<Int>) -> Untrusted<Str> {
+  match r {
+    Ok { value } => "ok {value}",
+    Err { error } => "err {error.message}",
+  }
+}
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn bad() -> Result<Int> { Err { error: fail("boom", "boom") } }
+fn main() -> [Untrusted<Str>] {
+  [describe(either.map(ok(1), |v| v + 3)), describe(either.map(bad(), |v| v + 3))]
+}
+fn method() -> [Untrusted<Str>] { [describe(ok(1).map(|v| v + 3)), describe(bad().map(|v| v + 3))] }
+fn not_called_on_err() -> Untrusted<Str> {
+  describe(either.map(bad(), |v| raise fail("called", "f ran on an Err")))
+}
+fn raises() -> Result<Int> { either.map(ok(1), |v| raise fail("boom", "in f")) }
+fn const_steps() -> Result<Int> { either.map(ok(1), |v| v) }
+// A receiver that is an `Ok` (or an `Err`) because of a labelled list: its own labels reach
+// the result on either branch.
+fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
+fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }
+fn map_of(xs: [Int], k: Int) -> Result<Int> { either.map(first_ok(xs), |v| v + k) }
+fn map_err_branch(xs: [Int]) -> Result<Int> { either.map(first_err(xs), |v| v + 1) }

@@ -23,9 +23,11 @@ use std::fmt::Debug;
 // The BLAKE3 hash (tape blob names, digests); the same file as stage 9's `hash` module uses.
 pub(crate) mod blake3;
 mod ecma;
+mod either;
 mod json;
 mod list;
 mod map;
+mod maybe;
 mod prompt;
 mod regex;
 mod text;
@@ -328,6 +330,11 @@ const SIMILARITY_CELL_BYTES: u64 = 4 + 2 * 8;
 pub(crate) fn output_size(v: &Value) -> u64 {
     match &v.repr {
         Repr::Tuple(_) | Repr::Json(_) => v.weight(),
+        // A `Result<[T]>` (`either.sequence`, `traverse`) is as big as the list it holds.
+        Repr::VariantP(vd) => match &vd.payload.repr {
+            Repr::Record(r) => r.items.first().map_or(1, size),
+            _ => 1,
+        },
         _ => size(v),
     }
 }
@@ -593,6 +600,33 @@ table! {
     "codec.hex_decode", Linear, A(s_first), OFFLOAD, Imp::Pure(codec::hex_decode);
     "codec.csv_parse", Linear, A(s_first), OFFLOAD, Imp::Pure(codec::csv_parse);
     "codec.csv_write", Linear, A(s_weight_first), OFFLOAD, Imp::Pure(codec::csv_write);
+    // ---- slice D4: `either`, `maybe`, `list.scan`, `list.zip_with`, the internal `list.comprehend` ----
+    "either.map", Const, A(s_none), NONE, Imp::Task(either::map);
+    "either.and_then", Const, A(s_none), NONE, Imp::Task(either::and_then);
+    "either.map_err", Const, A(s_none), NONE, Imp::Task(either::map_err);
+    "either.or_else", Const, A(s_none), NONE, Imp::Task(either::or_else);
+    "either.unwrap_or", Const, A(s_none), NONE, Imp::Pure(either::unwrap_or);
+    "either.unwrap_or_else", Const, A(s_none), NONE, Imp::Task(either::unwrap_or_else);
+    "either.or_raise", Const, A(s_none), NONE, Imp::Pure(either::or_raise);
+    "either.ok", Const, A(s_none), NONE, Imp::Pure(either::ok);
+    "either.is_ok", Const, A(s_none), NONE, Imp::Pure(either::is_ok);
+    "either.is_err", Const, A(s_none), NONE, Imp::Pure(either::is_err);
+    "either.zip", Const, A(s_none), NONE, Imp::Pure(either::zip);
+    "either.sequence", Linear, A(s_first), OFFLOAD, Imp::Pure(either::sequence);
+    "either.traverse", Linear, A(s_first), NONE, Imp::Task(either::traverse);
+    "maybe.map", Const, A(s_none), NONE, Imp::Task(maybe::map);
+    "maybe.and_then", Const, A(s_none), NONE, Imp::Task(maybe::and_then);
+    "maybe.or_else", Const, A(s_none), NONE, Imp::Task(maybe::or_else);
+    "maybe.unwrap_or_else", Const, A(s_none), NONE, Imp::Task(maybe::unwrap_or_else);
+    "maybe.ok_or", Const, A(s_none), NONE, Imp::Pure(maybe::ok_or);
+    "maybe.filter", Const, A(s_none), NONE, Imp::Task(maybe::filter);
+    "maybe.zip", Const, A(s_none), NONE, Imp::Pure(maybe::zip);
+    "maybe.is_some", Const, A(s_none), NONE, Imp::Pure(maybe::is_some);
+    "maybe.is_none", Const, A(s_none), NONE, Imp::Pure(maybe::is_none);
+    "list.scan", Linear, A(s_first), NONE, Imp::Task(list::scan);
+    "list.zip_with", Linear, A(s_two), NONE, Imp::Task(list::zip_with);
+    "list.comprehend", Linear, A(s_first), NONE, Imp::Task(list::comprehend);
+    // ---- end of slice D4 ----
     // ---- frames (stage 10) ----
     "question", Const, A(s_none), NONE, Imp::Pure(crate::frame::meta::question);
 }

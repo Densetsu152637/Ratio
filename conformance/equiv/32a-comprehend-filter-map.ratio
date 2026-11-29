@@ -1,0 +1,21 @@
+// arg: [1, secret 2, 3, 4]
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +4
+// case loop: value [4, 6, 8]
+// case vec: value [4, 6, 8]
+
+// FS-1 pairs 4 and 5: the internal `list.comprehend` is `list.filter` then `list.map` in one
+// pass, which is what `[x * 2 for x in xs if x > 1]` lowers to. It equals the loop with an `if`
+// in value and steps, and its labels contain the loop's (E-3): the `if` is decided by the
+// labelled element, which the loop does not track, and the built-in puts on the result
+// list.
+fn loop_comprehension(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs {
+    if x > 1 { out = out.push(x * 2) }
+  }
+  out
+}
+fn vec_comprehend(xs: [Int]) -> [Int] { list.comprehend(xs, |x| x > 1, |x| x * 2) }
+fn vec_filter_map(xs: [Int]) -> [Int] { list.map(list.filter(xs, |x| x > 1), |x| x * 2) }

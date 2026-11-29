@@ -1,0 +1,17 @@
+// arg: [1, 2, 3]
+// case vec_sequence_map: error User
+// case vec_traverse: value {"kind":"err","error":{"data":null,"kind":{"kind":"user","tag":"second"},"message":"failed at 2","site":{"column":28,"file":"main.ratio","frame":[],"line":13}}}
+// case loop_map: value {"kind":"err","error":{"data":null,"kind":{"kind":"user","tag":"second"},"message":"failed at 2","site":{"column":28,"file":"main.ratio","frame":[],"line":13}}}
+
+// E-9: `either.sequence(list.map(xs, f))` agrees with `either.traverse(xs, f)` on the value only
+// when `f` never raises. Here `f` fails (an `Err`) at 2 and raises at 3: `sequence` of a
+// `map` has called `f` on every element, so it raises; `traverse` stopped at the `Err` and
+// returns it. A loop that pushes `f(x)?` inside `result` stops at the `Err` too, so it
+// returns the `Err`.
+fn f(x: Int) -> Result<Int> {
+  if x == 3 { raise fail("past", "f ran after the first Err") }
+  if x == 2 { Err { error: fail("second", "failed at {x}") } } else { Ok { value: x } }
+}
+fn loop_map(xs: [Int]) -> Result<[Int]> { result(|| list.map(xs, |x| either.or_raise(f(x)))) }
+fn vec_traverse(xs: [Int]) -> Result<[Int]> { either.traverse(xs, f) }
+fn vec_sequence_map(xs: [Int]) -> Result<[Int]> { either.sequence(list.map(xs, f)) }

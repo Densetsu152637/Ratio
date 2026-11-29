@@ -3,7 +3,8 @@
 The data modules are pure unless a row says otherwise: they cost interpreter steps, by the cost
 class below, and nothing else. They are in scope
 by their short names (`text.trim(s)`, `list.map(xs, f)`), and every function whose first
-parameter is a value of the module's type can be called as a method (`s.trim()`, `xs.map(f)`).
+parameter is a value of the module's type can be called as a method (`s.trim()`, `xs.map(f)`);
+a method of the receiver's module wins over a user function of the same name.
 
 **Taint in signatures.** `S` stands for `Str` or `Untrusted<Str>`: a function given untrusted
 text returns untrusted text (chapter 03), and a function returning only scalars returns trusted
@@ -18,7 +19,7 @@ rejects, say, `Money * Money`).
 | [`text`](#text) | Strings | 45 |
 | [`re`](#re) | Regular expressions | 9 |
 | [`json`](#json) | JSON, schemas, pointers, patches | 14 |
-| [`list`](#list) | Lists | 47 |
+| [`list`](#list) | Lists | 50 |
 | [`map`](#map) | Ordered maps | 15 |
 | [`math`](#math) | Numbers and statistics | 27 |
 | [`rand`](#rand) | Seeded, recorded randomness | 7 |
@@ -30,6 +31,8 @@ rejects, say, `Money * Money`).
 | [`path`](#path) | Path strings | 8 |
 | [`url`](#url) | URLs | 5 |
 | [`codec`](#codec) | Base64, hex, CSV | 6 |
+| [`either`](#either) | Combinators on `Result<T>` | 13 |
+| [`maybe`](#maybe) | Combinators on options `T?` | 9 |
 
 ## Cost classes and representations
 
@@ -40,12 +43,12 @@ does.
 
 | Class | Work `w` | Built-ins |
 | --- | --- | --- |
-| `const` | 1 | `text.len`, `text.is_empty`, `list.len`, `list.is_empty`, `list.first`, `list.last`, `map.len`, `map.is_empty`, `json.type_of`; every `math` built-in on scalars (`abs`, `sign`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `trunc`, `to_float`, `sqrt`, `pow`, `exp`, `ln`, `log2`, `log10`, `is_nan`); `time.add`, `time.diff`, `time.date`, `time.duration`, `time.seconds`, `time.show` |
+| `const` | 1 | `text.len`, `text.is_empty`, `list.len`, `list.is_empty`, `list.first`, `list.last`, `map.len`, `map.is_empty`, `json.type_of`; every `math` built-in on scalars (`abs`, `sign`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `trunc`, `to_float`, `sqrt`, `pow`, `exp`, `ln`, `log2`, `log10`, `is_nan`); `time.add`, `time.diff`, `time.date`, `time.duration`, `time.seconds`, `time.show`; every `either` and `maybe` built-in but the two that walk a list, which are `linear` (`either.map`, `either.and_then`, `either.map_err`, `either.or_else`, `either.unwrap_or`, `either.unwrap_or_else`, `either.or_raise`, `either.ok`, `either.is_ok`, `either.is_err`, `either.zip`, `maybe.map`, `maybe.and_then`, `maybe.or_else`, `maybe.unwrap_or_else`, `maybe.ok_or`, `maybe.filter`, `maybe.zip`, `maybe.is_some`, `maybe.is_none`), whose callbacks charge their own steps |
 | `log` | ⌈log2(n + 1)⌉; for a map built-in, times the key's size \|k\|, since every comparison walks the key (so are `m[k]`, `k in m` and `m[k] = v`) | `list.push`, `list.get`, `list.insert`, `list.remove_at`, `list.slice`, `list.take`, `list.drop`, `list.concat`, `map.get`, `map.has`, `map.set`, `map.remove`, `map.update` |
 | `nlogn` | n · ⌈log2(n + 1)⌉; where a built-in compares whole elements (`list.sort`, `list.unique`, `map.from`) n is their total weight W, since every comparison walks the values; `list.sort_by`, `list.unique_by`, `list.group_by` and `map.count_by` add W · ⌈log2(n + 1)⌉ for keys of total weight W | `list.sort`, `list.sort_by`, `list.unique`, `list.unique_by`, `list.group_by`, `map.from`, `map.count_by`, `math.median`, `math.percentile`, `math.mode`, `vec.top_k` |
 | `product` | n₁ · n₂ + c₁ + c₂: the product of the sizes of its two inputs (lines for `diff.lines` and `diff.unified`, words for `diff.words`, nodes for `json.diff` and `json.validate` (the instance's and the schema's), and for `json.patch` the document plus the operations against the operations, since each operation may copy a path through the document; characters for `text.similarity`; for a `re` built-in, the text's characters plus one and the compiled pattern's size, under [`re`](#re), where an iteration's later work and the output are debited as they are done) plus the character counts c₁ and c₂ of both inputs, all debited before running | `text.similarity`, `diff.lines`, `diff.words`, `diff.unified`, `json.diff`, `json.validate`, `json.patch`, `re.is_match`, `re.find`, `re.find_all`, `re.captures`, `re.captures_all`, `re.replace`, `re.replace_all`, `re.split` |
 | `output` | m; for `text.pad_start` and `text.pad_end`, plus the fill's characters | `list.range`, `list.repeat`, `text.repeat`, `text.pad_start`, `text.pad_end` |
-| `linear` | n + m | Every other pure built-in of this page (for example `list.map`, `list.filter`, `text.split`, `text.contains`, `text.replace`, `json.parse`, `hash.stable`, `template.render`) |
+| `linear` | n + m | Every other pure built-in of this page (for example `list.map`, `list.scan`, `list.filter`, `text.split`, `text.contains`, `text.replace`, `json.parse`, `hash.stable`, `template.render`) |
 
 **Charged before running.** The part of a charge that follows from the arguments (the class's
 work over the input sizes, and for `output` built-ins the output size the arguments fix) is debited
@@ -72,7 +75,7 @@ keep these relations (the equivalence corpus, `conformance/equiv/`, tests them):
 - **Values (E-1).** The results are structurally equal for `list.map`, `map_indexed`, `filter`,
   `filter_map`, `flat_map`, `fold`, `reduce`, `find`, `find_index`, `any`, `all`, `count`,
   `partition`, `take_while`, `contains`, `index_of`, `sum`, `min`, `max`, `min_by`, `max_by`,
-  `zip`, `enumerate`, `flatten`, `reverse`, `unique`, `unique_by` and `group_by`; `map.keys`,
+  `scan`, `zip_with`, `zip`, `enumerate`, `flatten`, `reverse`, `unique`, `unique_by` and `group_by`; `map.keys`,
   `values`, `entries`, `map_values`, `filter` and `count_by`; and `vec.dot`, `vec.add` and `vec.mean`. (The
   sorts, slices and constructors have no canonical loop.) `Float` results are bit-identical,
   because both sum in index order with plain IEEE 754 binary64 operations and no fused
@@ -116,6 +119,21 @@ keep these relations (the equivalence corpus, `conformance/equiv/`, tests them):
   no value, label or step; they may change heap peaks within stated bounds, so a `Budget {
   which: heap }` point on a tape is valid for the engine version that recorded it. `par_map` and
   `par_fold` record what depends on timing (chapter 04).
+- **Chains (E-7).** `either.and_then(f(x), |a| either.and_then(g(a), |b| Ok { value: h(b) }))`,
+  `result(|| { let a = f(x)?; let b = g(a)?; h(b) })` and explicit `match`es compute the same
+  value when no expression raises, and the first failing step, in written order, returns its
+  `Error` unchanged (kind, message, data and site). The combinator form's labels contain the
+  `result` form's, which contain the `match` form's; they are equal when the final value
+  depends on every bound value. When an expression raises, the combinators and the `match`es
+  propagate the raise and `result` returns it as an `Err`.
+- **Options (E-8).** Once `maybe.unwrap_or` lands (it is pending the functional-syntax slice),
+  `x.unwrap_or(d)` is `x ?? d`: lazy in `d`, and the same in value, labels
+  and steps. `maybe.map(x, f)` equals `if let v = x { f(v) } else { none }` in value; its labels
+  contain it, since the `if let` drops the labels of a `none`.
+- **Lists of results (E-9).** `either.traverse(xs, f)`, `result(|| list.map(xs, |x| either.or_raise(f(x))))`
+  and the loop that pushes `f(x)?` inside `result` agree on the value and on the first failing
+  index, and none calls `f` after it. `either.sequence(list.map(xs, f))` agrees on the value
+  but calls `f` on every element.
 
 **Representations.** The charges rest on these, which every implementation must provide, with its
 work per built-in within a constant factor of the built-in's class:
@@ -287,6 +305,15 @@ is built, one unit per element and per character.
 | `list.drop` | `<T>(xs: [T], n: Int) -> [T]` | All but the first `n` | — |
 | `list.take_while` | `<T>(xs: [T], f: fn(T) -> Bool) -> [T]` | Longest prefix satisfying `f` | Errors of `f` |
 | `list.slice` | `<T>(xs: [T], start: Int, end: Int? = none) -> [T]` | Elements `start..end`, negative from the end, clamped | — |
+| `list.scan` | `<T, A>(xs: [T], init: A, f: fn(A, T) -> A) -> [A]` | The running accumulator after each element: `fold` that keeps every step, one result per element (`init` itself is not in the result) | Errors of `f` |
+| `list.zip_with` | `<A, B, C>(xs: [A], ys: [B], f: fn(A, B) -> C) -> [C]` | `f` on the pairs, up to the shorter length | Errors of `f` |
+| `list.comprehend` | `<T, U>(xs: [T], keep: fn(T) -> Bool, f: fn(T) -> U) -> [U]` | **Internal**: what a comprehension with `if` clauses lowers to; programs do not name it. For each element in order, `keep`, and `f` only when `keep` returned `true` (the order of a loop's condition and element) | Errors of `keep` and `f` |
+
+`scan` and `zip_with` are `linear` callback built-ins that call `f` once per element or pair in
+index order and stop at the first error. `comprehend` has `filter` semantics: its result's own
+labels are the list's and those of every `keep` result, so it is labelled as `filter` then `map`
+would be (the pattern of a comprehension that does not match raises `Invalid`, as in `for`).
+*Loops and built-ins* above gives the labels and steps of all three.
 
 ## `map`
 
@@ -535,3 +562,68 @@ record), a repeated header name, an unterminated or misplaced quote and a lone `
 `Invalid` with the line; an empty line is a record of one empty field. `csv_write` writes `\r\n`
 after each record, takes its header from the first row's keys in key order and ignores keys a
 later row has beyond them.
+
+## `either`
+
+Combinators on `Result<T>` (chapter 03, "Errors"; the shared type is in the
+[README](README.md)), after Haskell's `Data.Either`. The receiver is the first
+parameter, so every row is also a method: `r.map(f).and_then(g).unwrap_or(d)`. `Result` keeps
+the fixed `Error`: there is no `Result<T, E>`.
+
+| Built-in | Signature | Semantics | Fails with |
+| --- | --- | --- | --- |
+| `either.map` | `<T, U>(r: Result<T>, f: fn(T) -> U) -> Result<U>` | `Ok { f(v) }` for an `Ok { v }`, else `r` | Errors of `f` |
+| `either.and_then` | `<T, U>(r: Result<T>, f: fn(T) -> Result<U>) -> Result<U>` | `f(v)` for an `Ok { v }`, else `r` | Errors of `f` |
+| `either.map_err` | `<T>(r: Result<T>, f: fn(Error) -> Error) -> Result<T>` | `Err { f(e) }` for an `Err { e }`, else `r` | Errors of `f` |
+| `either.or_else` | `<T>(r: Result<T>, f: fn(Error) -> Result<T>) -> Result<T>` | `f(e)` for an `Err { e }`, else `r` | Errors of `f` |
+| `either.unwrap_or` | `<T>(r: Result<T>, d: T) -> T` | The `Ok` value, else `d` (evaluated by the call, as any argument) | — |
+| `either.unwrap_or_else` | `<T>(r: Result<T>, f: fn(Error) -> T) -> T` | The `Ok` value, else `f(e)` | Errors of `f` |
+| `either.or_raise` | `<T>(r: Result<T>) -> T` | The `Ok` value, else `raise e`: exactly the error the `Err` holds | The error in the `Err` |
+| `either.ok` | `<T>(r: Result<T>) -> T?` | The `Ok` value, else `none` | — |
+| `either.is_ok` | `<T>(r: Result<T>) -> Bool` | Whether it is an `Ok` | — |
+| `either.is_err` | `<T>(r: Result<T>) -> Bool` | Whether it is an `Err` | — |
+| `either.zip` | `<A, B>(a: Result<A>, b: Result<B>) -> Result<(A, B)>` | The first `Err` in argument order, else `Ok { (x, y) }` | — |
+| `either.sequence` | `<T>(rs: [Result<T>]) -> Result<[T]>` | The first `Err` by index, else `Ok` of the values; reads no element past the `Err` | — |
+| `either.traverse` | `<T, U>(xs: [T], f: fn(T) -> Result<U>) -> Result<[U]>` | `either.sequence` of `f` on each element, calling `f` in index order and **not** after the first `Err` | Errors of `f` |
+
+**Labels.** Every result carries the labels of everything that decided it. `Lr`, the receiver's
+own labels (which variant it is), is added to whatever a row returns on either branch, and a
+value read out of the receiver takes `Lr` as a value read out of any container does; a `Result`
+a row returns as it is (the `Err` that `map` passes on) keeps its labels. `or_raise` adds `Lr` to
+the raised error value's own labels, so its kind, message and data read as labelled. `zip`
+carries both receivers' labels. `sequence` and `traverse` carry the list's own labels and the
+own labels of every element or callback result read, up to and including the first `Err`
+(which index failed first depends on each one before it).
+
+**Steps.** Every row but `sequence` and `traverse` is `const`; a callback charges its own
+steps as any code does. `sequence` and `traverse` are `linear` and stop early as `list.any`
+does; the output part of an `Ok` is its list's length. `either.sequence(par_map_settled(xs, f))`
+is `par_map` without cancellation, whose error is the first by index.
+
+## `maybe`
+
+Combinators on options `T?`, after Haskell's `Data.Maybe`. The receiver is the first parameter,
+so every row is also a method (`x.map(f)` on an option is `maybe.map`; `x?.map(f)` keeps its
+meaning of optional chaining and is `list.map` on a present list, say).
+
+| Built-in | Signature | Semantics | Fails with |
+| --- | --- | --- | --- |
+| `maybe.map` | `<T, U>(x: T?, f: fn(T) -> U) -> U?` | `f(v)` for a present `v`, else `none` (a `U` that is itself an option collapses: `T??` is `T?`) | Errors of `f` |
+| `maybe.and_then` | `<T, U>(x: T?, f: fn(T) -> U?) -> U?` | `f(v)` for a present `v`, else `none` | Errors of `f` |
+| `maybe.or_else` | `<T>(x: T?, f: fn() -> T?) -> T?` | `x` if present, else `f()` | Errors of `f` |
+| `maybe.unwrap_or_else` | `<T>(x: T?, f: fn() -> T) -> T` | The present value, else `f()` | Errors of `f` |
+| `maybe.ok_or` | `<T>(x: T?, err: Error) -> Result<T>` | `Ok { v }` for a present `v`, else `Err { err }` | — |
+| `maybe.filter` | `<T>(x: T?, p: fn(T) -> Bool) -> T?` | `x` if it is present and `p` holds for it, else `none` | Errors of `p` |
+| `maybe.zip` | `<A, B>(a: A?, b: B?) -> (A, B)?` | `(x, y)` when both are present, else `none` | — |
+| `maybe.is_some` | `<T>(x: T?) -> Bool` | Whether it is present | — |
+| `maybe.is_none` | `<T>(x: T?) -> Bool` | Whether it is `none` | — |
+
+`unwrap_or` is not a built-in, and is **pending the functional-syntax slice** (until it lands,
+`x.unwrap_or(d)` has no method to resolve to): the checker will resolve the method `x.unwrap_or(d)` and the call
+`maybe.unwrap_or(x, d)` to `x ?? d`, so that `d` is evaluated only when `x` is `none` (naming it
+as a function value is a check error).
+
+**Labels.** The receiver's labels `Lx` (the present value's own labels, or those of the `none`)
+are added to every result. `filter` adds the labels of `p`'s result too, since it decided what
+was kept. A value that passes through keeps its own labels. **Steps.** Every row is `const`;
+a callback charges its own steps as any code does.

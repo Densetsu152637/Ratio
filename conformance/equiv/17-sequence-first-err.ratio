@@ -1,0 +1,17 @@
+// arg: [1, 2, 3]
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +4
+// case loop: value {"kind":"err","error":{"data":null,"kind":{"kind":"user","tag":"a"},"message":"a at 2","site":{"column":64,"file":"main.ratio","frame":[],"line":11}}}
+
+// Pair 17, E-9: `result(|| list.map(rs, |r| r?))` (`?` is `or_raise`) against `either.sequence(rs)`
+// for `[Ok 1, Err a, Err b]`: both give `Err a`, the first by index. Elements 2 and 3 fail;
+// the error is element 2's, as in pair 7.
+fn rs(xs: [Int]) -> [Result<Int>] {
+  xs.map(|x| if x == 1 { Ok { value: x } } else { Err { error: fail(if x == 2 { "a" } else { "b" }, "{if x == 2 { "a" } else { "b" }} at {x}") } })
+}
+fn loop_result_map(xs: [Int]) -> Result<[Int]> {
+  let rs = rs(xs)
+  result(|| list.map(rs, |r| either.or_raise(r)))
+}
+fn vec_sequence(xs: [Int]) -> Result<[Int]> { either.sequence(rs(xs)) }

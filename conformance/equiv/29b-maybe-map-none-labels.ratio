@@ -1,0 +1,14 @@
+// arg: secret [1, 2]
+// case equiv: value
+// case equiv: labels >=
+// case loop: scan none
+// case vec: scan secret
+
+// E-8, the implicit flow: the option is `none` because a secret list had no element past 99.
+// `if let` takes the `else` branch and its value carries nothing of the list; `maybe.map`
+// returns the `none` with the receiver's labels (E-3).
+fn missing(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
+fn loop_if_let(xs: [Int]) -> Int? {
+  if let v = missing(xs) { v + 1 } else { none }
+}
+fn vec_map(xs: [Int]) -> Int? { maybe.map(missing(xs), |v| v + 1) }

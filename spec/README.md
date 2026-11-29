@@ -31,6 +31,17 @@ part) and its reviews. No grammar change.
 - `run_harness` refuses private harnesses, entries, parameters with no JSON form and repeated
   keys; Ratio provides the decoding (chapter 07).
 
+**Changes in draft 0.24** (kept for reference). Design slice D4: built-ins for results, options and lists. No grammar
+change.
+
+- New `data` submodules `either` (13 built-ins on `Result<T>`) and `maybe` (9 on `T?`),
+  callable as methods on their receivers; a method of the receiver's module wins over a user
+  function of the same name. `either` and `maybe` are module names (chapter 06, `data`).
+- `list.scan` (one result per element, `init` excluded) and `list.zip_with`, `linear` callback
+  built-ins, and the internal `list.comprehend` that list comprehensions will lower to (slice F).
+- Equivalence rules E-7 to E-9 for results and options; `maybe.unwrap_or` and `x ?? d` wait
+  for slice F. 25 new built-ins, 504 in all (chapter 06 README).
+
 **Changes in draft 0.23** (kept for reference). Errata from stage 12's review: an entry's addition to the main
 conversation's system prompt, and configuration records without spreads. No grammar change.
 
@@ -600,11 +611,11 @@ Each decision is argued, with the alternatives rejected, in the chapter named.
 | --- | --- | --- | --- |
 | [`model`](06-stdlib/model.md) | 29 | [`session`](06-stdlib/session.md) | 22 |
 | [`think`](06-stdlib/think.md) | 30 | [`state`](06-stdlib/session.md#state-package-state) | 4 |
-| [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (15 submodules) | 213 |
+| [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (17 submodules) | 238 |
 | [`agents`](06-stdlib/agents.md) | 20 | [`control`](06-stdlib/control.md) | 30 |
 | [`memory`](06-stdlib/memory.md) | 12 | [`eval`](06-stdlib/eval.md) | 14 |
 | [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 20 |
-| | | **Total** | **479** |
+| | | **Total** | **504** |
 
 The counts are maintained by hand; chapter 10's conformance suite checks, from a `builtins.txt`
 generated from these tables, that every built-in has a test, that no implemented built-in is

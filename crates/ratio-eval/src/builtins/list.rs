@@ -14,7 +14,7 @@ use crate::error::{Kind, RtError, raise};
 use crate::labels::Labels;
 use crate::machine::Cx;
 use crate::ops::{cmp_natural, eq, log_work};
-use crate::plist::List;
+use crate::plist::{Cursor, List};
 use crate::pmap::Map;
 use crate::value::{MAX_ELEMS, Repr, Value};
 
@@ -728,6 +728,168 @@ each_task! {
     partition => Partition;
     min_by => MinBy;
     max_by => MaxBy;
+}
+
+// ---- callbacks that build ----
+
+/// `scan`: the running accumulator after each element, one result per element, so the buffer
+/// is paid for up front.
+#[derive(Debug)]
+struct Scan {
+    items: Cursor,
+    own: Labels,
+    f: Value,
+    acc: Option<Value>,
+    out: Gather,
+}
+
+impl Task for Scan {
+    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+        if let Resume::Value(v) = input {
+            crate::work::add(1);
+            self.out.push(cx, v.clone())?;
+            self.acc = Some(v);
+        }
+        match self.items.next() {
+            Some(x) => {
+                let acc = self.acc.take().unwrap_or_else(Value::unit);
+                Ok(TaskStep::Call(
+                    self.f.clone(),
+                    vec![acc, x.with_labels(self.own)],
+                ))
+            }
+            // How many results there are depends on the list's own labels.
+            None => Ok(TaskStep::Done(
+                std::mem::replace(&mut self.out, Gather::new()).finish(cx, self.own)?,
+            )),
+        }
+    }
+}
+
+pub(super) fn scan(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
+    let xs = arg(cx, args, 0)?;
+    let l = xs_of(cx, xs)?;
+    Ok(Box::new(Scan {
+        out: Gather::with_capacity(cx, l.len(), xs.labels)?,
+        items: l.cursor(),
+        own: xs.labels,
+        acc: Some(arg(cx, args, 1)?.clone()),
+        f: arg(cx, args, 2)?.clone(),
+    }))
+}
+
+/// `zip_with`: `f` on the pairs up to the shorter length, so one result per pair and the
+/// buffer is paid for up front.
+#[derive(Debug)]
+struct ZipWith {
+    xs: Cursor,
+    ys: Cursor,
+    own_x: Labels,
+    own_y: Labels,
+    f: Value,
+    out: Gather,
+}
+
+impl Task for ZipWith {
+    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+        if let Resume::Value(v) = input {
+            crate::work::add(1);
+            self.out.push(cx, v)?;
+        }
+        match (self.xs.next(), self.ys.next()) {
+            (Some(x), Some(y)) => Ok(TaskStep::Call(
+                self.f.clone(),
+                vec![x.with_labels(self.own_x), y.with_labels(self.own_y)],
+            )),
+            // The length is the shorter of the two: both lists' own labels decided it.
+            _ => Ok(TaskStep::Done(
+                std::mem::replace(&mut self.out, Gather::new())
+                    .finish(cx, self.own_x | self.own_y)?,
+            )),
+        }
+    }
+}
+
+pub(super) fn zip_with(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
+    let (xs, ys) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
+    let (lx, ly) = (xs_of(cx, xs)?, xs_of(cx, ys)?);
+    Ok(Box::new(ZipWith {
+        out: Gather::with_capacity(cx, lx.len().min(ly.len()), xs.labels | ys.labels)?,
+        xs: lx.cursor(),
+        ys: ly.cursor(),
+        own_x: xs.labels,
+        own_y: ys.labels,
+        f: arg(cx, args, 2)?.clone(),
+    }))
+}
+
+/// `comprehend` (internal; lowering emits it for a comprehension with `if` clauses): for each
+/// element in order, `keep`, and `f` only when `keep` held, so the order of evaluation is the
+/// loop's. It has filter semantics: the result's own labels are the list's and those of every
+/// `keep` result.
+#[derive(Debug)]
+struct Comprehend {
+    items: Cursor,
+    own: Labels,
+    keep: Value,
+    f: Value,
+    /// The element whose `keep` is in flight, and whether `f` is now running on it.
+    current: Option<Value>,
+    mapping: bool,
+    decided: Labels,
+    out: Gather,
+}
+
+impl Comprehend {
+    fn next_element(&mut self, cx: &Cx<'_>) -> Result<TaskStep, RtError> {
+        match self.items.next() {
+            Some(x) => {
+                let x = x.with_labels(self.own);
+                self.current = Some(x.clone());
+                self.mapping = false;
+                Ok(TaskStep::Call(self.keep.clone(), vec![x]))
+            }
+            None => Ok(TaskStep::Done(
+                std::mem::replace(&mut self.out, Gather::new())
+                    .finish(cx, self.own | self.decided)?,
+            )),
+        }
+    }
+}
+
+impl Task for Comprehend {
+    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+        let Resume::Value(v) = input else {
+            return self.next_element(cx);
+        };
+        crate::work::add(1);
+        if self.mapping {
+            self.out.push(cx, v)?;
+            return self.next_element(cx);
+        }
+        self.decided |= v.quick();
+        match self.current.take() {
+            Some(x) if v.as_bool() == Some(true) => {
+                self.mapping = true;
+                Ok(TaskStep::Call(self.f.clone(), vec![x]))
+            }
+            _ => self.next_element(cx),
+        }
+    }
+}
+
+pub(super) fn comprehend(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
+    let xs = arg(cx, args, 0)?;
+    Ok(Box::new(Comprehend {
+        items: xs_of(cx, xs)?.cursor(),
+        own: xs.labels,
+        keep: arg(cx, args, 1)?.clone(),
+        f: arg(cx, args, 2)?.clone(),
+        current: None,
+        mapping: false,
+        decided: Labels::NONE,
+        out: Gather::new(),
+    }))
 }
 
 // ---- callbacks that key ----

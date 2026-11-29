@@ -180,10 +180,11 @@ whatever the checker saw:
   `context.main()` or pass a main-conversation handle to a built-in; anything else is
   `Denied { by: attenuation }`, by every route (an override, a handle a trusted caller passed
   in, a `@task` harness called as a plain harness).
-- **Caches and state are its own.** While any authored frame is open, `cached`, `memo`, `once`
+- **Caches and state are its own.** While any authored frame is open, `cached`, `once`
   and package `state` key their entries by `<package>@<authored package>`, so authored code
   calling a trusted package's cached or stateful function never writes where that package's
-  trusted callers read.
+  trusted callers read; `memo` entries are already per call (their identity includes the frame
+  path), so they never cross frames.
 - **No secrets.** The frame never holds `secrets`: asking for them is refused, and inherited
   `sees` (an entry, a `fork` frame) drops them, so a secret-labelled argument or result is
   refused. The engine's own record of the frame drops them too.

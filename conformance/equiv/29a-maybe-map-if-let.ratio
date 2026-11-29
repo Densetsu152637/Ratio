@@ -1,0 +1,15 @@
+// arg: secret [1, 2]
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +8
+// case loop: scan secret
+// case vec: scan secret
+
+// E-8: `maybe.map(x, f)` equals `if let v = x { f(v) } else { none }` in value; its labels
+// contain the `if let`'s, which drops the labels of a `none` (an implicit flow). Here the
+// option is the first element of a secret list, so the present value is secret in both.
+fn first(xs: [Int]) -> Int? { xs.first() }
+fn loop_if_let(xs: [Int]) -> Int? {
+  if let v = first(xs) { v + 1 } else { none }
+}
+fn vec_map(xs: [Int]) -> Int? { maybe.map(first(xs), |v| v + 1) }

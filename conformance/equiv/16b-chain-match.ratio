@@ -1,0 +1,32 @@
+// arg: secret [1]
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +8
+// case loop: scan secret
+// case vec: scan secret
+
+// Pair 16, E-7: form D (explicit `match`) against form C (`result` around `or_raise`) on the
+// arguments of pair 16a. A `match` that rebuilds `Err { error }` carries no label of the
+// variant it took apart, and `result` carries no more than the error it caught: the labels
+// of C contain D's (equal here, since the final value depends on the bound value only
+// through the message). Form B contains both (16a).
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn f(xs: [Int]) -> Result<Int> { xs.map(|x| ok(x)).first() ?? ok(0) }
+fn g(a: Int) -> Result<Int> { Err { error: fail("b", "b after {a}") } }
+fn h(b: Int) -> Int { b + 1 }
+fn loop_d(xs: [Int]) -> Result<Int> {
+  match f(xs) {
+    Ok { value: a } => match g(a) {
+      Ok { value: b } => ok(h(b)),
+      Err { error } => Err { error },
+    },
+    Err { error } => Err { error },
+  }
+}
+fn vec_c(xs: [Int]) -> Result<Int> {
+  result(|| {
+    let a = either.or_raise(f(xs))
+    let b = either.or_raise(g(a))
+    h(b)
+  })
+}

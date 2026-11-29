@@ -1,0 +1,17 @@
+// arg: [1, secret 2, 3, 4]
+// case equiv: value
+// case equiv: labels >=
+// case loop: scan none
+// case vec: scan secret
+
+// The labelled element is dropped by the condition (`x > 2`, false for it): the loop's result
+// carries nothing of it, an implicit flow it does not track; `list.comprehend` has filter
+// semantics, so the result's own labels carry the condition's.
+fn loop_comprehension(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs {
+    if x > 2 { out = out.push(x) }
+  }
+  out
+}
+fn vec_comprehend(xs: [Int]) -> [Int] { list.comprehend(xs, |x| x > 2, |x| x) }

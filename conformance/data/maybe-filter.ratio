@@ -1,0 +1,32 @@
+// builtin: maybe.filter
+// case main: value [4, null, null]
+// case method: value [4, null]
+// case not_called_on_none: value null
+// case raises: error User
+// labels filter_some(xs, t): [1, 2] | 0
+// labels filter_none(xs): [1, 2]
+// labels filter_decided(xs, t): [5, 6] | 3 ; inner 0
+fn main() -> [Int?] {
+  let absent: Int? = none
+  [maybe.filter(4, |v| v > 1), maybe.filter(4, |v| v > 9), maybe.filter(absent, |v| v > 1)]
+}
+fn method() -> [Int?] {
+  let four: Int? = 4
+  let absent: Int? = none
+  [four.filter(|v| v > 1), absent.filter(|v| v > 1)]
+}
+fn not_called_on_none() -> Int? {
+  let absent: Int? = none
+  maybe.filter(absent, |v| raise fail("called", "p ran on absent"))
+}
+fn raises() -> Int? {
+  let one: Int? = 1
+  maybe.filter(one, |v| raise fail("boom", "in p"))
+}
+fn some_of(xs: [Int]) -> Int? { xs.first() }
+fn none_of(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
+fn filter_some(xs: [Int], t: Int) -> Int? { maybe.filter(some_of(xs), |v| v > t) }
+fn filter_none(xs: [Int]) -> Int? { maybe.filter(none_of(xs), |v| v > 1) }
+// Whether the value was kept depended on the predicate's result: the threshold reaches the
+// result even when the value is dropped (the labels of `p`'s result).
+fn filter_decided(xs: [Int], t: Int) -> Int? { maybe.filter(xs.first(), |v| v > t) }

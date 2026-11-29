@@ -121,6 +121,10 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @pure fn drop<T>(xs: [T], n: Int) -> [T] {}
 @pure fn take_while<T>(xs: [T], f: fn(T) -> Bool) -> [T] {}
 @pure fn slice<T>(xs: [T], start: Int, end: Int? = none) -> [T] {}
+// slice D4: running accumulators, zipping with a function, and the internal comprehension
+@pure fn scan<T, A>(xs: [T], init: A, f: fn(A, T) -> A) -> [A] {}
+@pure fn zip_with<A, B, C>(xs: [A], ys: [B], f: fn(A, B) -> C) -> [C] {}
+@pure fn comprehend<T, U>(xs: [T], keep: fn(T) -> Bool, f: fn(T) -> U) -> [U] {}
 ",
     ),
     (
@@ -332,6 +336,38 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @pure fn csv_parse<S>(s: S, header: Bool = true, delimiter: Str = ",") -> [Map<S, S>] {}
 @pure fn csv_write<S>(rows: [Map<Str, S>], delimiter: Str = ",") -> S {}
 "#,
+    ),
+    (
+        "either",
+        r"
+@pure fn map<T, U>(r: Result<T>, f: fn(T) -> U) -> Result<U> {}
+@pure fn and_then<T, U>(r: Result<T>, f: fn(T) -> Result<U>) -> Result<U> {}
+@pure fn map_err<T>(r: Result<T>, f: fn(Error) -> Error) -> Result<T> {}
+@pure fn or_else<T>(r: Result<T>, f: fn(Error) -> Result<T>) -> Result<T> {}
+@pure fn unwrap_or<T>(r: Result<T>, d: T) -> T {}
+@pure fn unwrap_or_else<T>(r: Result<T>, f: fn(Error) -> T) -> T {}
+@pure fn or_raise<T>(r: Result<T>) -> T {}
+@pure fn ok<T>(r: Result<T>) -> T? {}
+@pure fn is_ok<T>(r: Result<T>) -> Bool {}
+@pure fn is_err<T>(r: Result<T>) -> Bool {}
+@pure fn zip<A, B>(a: Result<A>, b: Result<B>) -> Result<(A, B)> {}
+@pure fn sequence<T>(rs: [Result<T>]) -> Result<[T]> {}
+@pure fn traverse<T, U>(xs: [T], f: fn(T) -> Result<U>) -> Result<[U]> {}
+",
+    ),
+    (
+        "maybe",
+        r"
+@pure fn map<T, U>(x: T?, f: fn(T) -> U) -> U? {}
+@pure fn and_then<T, U>(x: T?, f: fn(T) -> U?) -> U? {}
+@pure fn or_else<T>(x: T?, f: fn() -> T?) -> T? {}
+@pure fn unwrap_or_else<T>(x: T?, f: fn() -> T) -> T {}
+@pure fn ok_or<T>(x: T?, err: Error) -> Result<T> {}
+@pure fn filter<T>(x: T?, p: fn(T) -> Bool) -> T? {}
+@pure fn zip<A, B>(a: A?, b: B?) -> (A, B)? {}
+@pure fn is_some<T>(x: T?) -> Bool {}
+@pure fn is_none<T>(x: T?) -> Bool {}
+",
     ),
     // End of stage 9's modules.
     (
@@ -839,6 +875,13 @@ pub(crate) fn method_module(types: &crate::types::Types, t: TypeId) -> Option<&'
         Ty::Map(..) => Some("map"),
         Ty::Json => Some("json"),
         Ty::Int | Ty::Float | Ty::Duration | Ty::Money => Some("math"),
+        // `x.map(f)` on an option is `maybe.map`; `x?.map(f)` keeps its optional-chaining
+        // meaning (its receiver is the present value).
+        Ty::Option(_) => Some("maybe"),
+        // A `Result<T>` (the prelude's generic enum; programs cannot declare one).
+        Ty::Enum(id, args) if args.len() == 1 && types.enum_def(*id).name == "Result" => {
+            Some("either")
+        }
         _ => None,
     }
 }

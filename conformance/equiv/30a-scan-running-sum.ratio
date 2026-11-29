@@ -1,0 +1,20 @@
+// arg: [1, secret 2, 3, 4]
+// case equiv: value
+// case equiv: labels >=
+// case equiv: steps <= +3
+// case loop: value [1, 3, 6, 10]
+// case vec: value [1, 3, 6, 10]
+
+// `list.scan` against the loop that pushes the accumulator after each element (E-1, E-3,
+// E-5): the same values, one per element, the labelled element in the running sums that follow
+// it in both forms.
+fn loop_scan(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  var acc = 0
+  for x in xs {
+    acc = acc + x
+    out = out.push(acc)
+  }
+  out
+}
+fn vec_scan(xs: [Int]) -> [Int] { list.scan(xs, 0, |a, x| a + x) }

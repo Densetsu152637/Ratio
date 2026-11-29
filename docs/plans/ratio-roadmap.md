@@ -274,7 +274,8 @@ draft when it merges, one at a time, and the files each slice owns are listed in
   rule in the design; adopted by the user as hardening, not a guarantee): after 11a; never open
   beside P2.
 - Status: design accepted (critic converged after four revisions). P1 done (PR #18, fec3d7d);
-  P0 done (PR #20; draft 0.22); D4, F, P2/P2b and Q2 pending.
+  P0 done (PR #20; draft 0.22); D4 done (PR #23; draft 0.24); F, P2/P2b and Q2
+  pending.
 
 ## Stage L: `.ratio` text linter
 
