@@ -281,7 +281,7 @@ draft when it merges, one at a time, and the files each slice owns are listed in
   beside P2.
 - Status: design accepted (critic converged after four revisions). P1 done (PR #18, fec3d7d);
   P0 done (PR #20; draft 0.22); D4 done (PR #23; draft 0.24); Q2 done (PR #28; draft 0.28);
-  F done (PR #29; draft 0.29); P2 done (PR #31; draft 0.30); P2b pending.
+  F done (PR #29; draft 0.29); P2 done (PR #31; draft 0.30); P2b done (PR #37; no spec change).
 
 ## Model control: tests, routing, context, decoding and examples (design accepted)
 
