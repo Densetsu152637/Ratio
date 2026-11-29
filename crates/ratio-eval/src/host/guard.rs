@@ -109,7 +109,9 @@ pub(crate) struct Refused(pub(crate) Option<HostError>);
 impl super::ModelStream for Refused {
     fn poll_next(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<super::StreamItem> {
         match self.0.take() {
-            Some(e) => std::task::Poll::Ready(super::StreamItem::Failed(e)),
+            Some(e) => {
+                std::task::Poll::Ready(super::StreamItem::Failed(e, Some(super::Usage::default())))
+            }
             None => std::task::Poll::Pending,
         }
     }

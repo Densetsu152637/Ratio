@@ -495,8 +495,9 @@ pub enum StreamItem {
     Delta(Labelled<String>),
     /// The end: after the last delta, or once the request's token fired (`Cancelled`).
     End(StreamEnd),
-    /// The request failed.
-    Failed(HostError),
+    /// The request failed, with what it used when the host knows (else the scheduler counts
+    /// the text delivered).
+    Failed(HostError, Option<Usage>),
 }
 
 /// A streamed model reply ([`Host::stream`]). Once the request's cancellation token fires, the
@@ -532,7 +533,7 @@ impl ModelStream for Whole {
                         });
                         StreamItem::Delta(resp.text)
                     }
-                    Err(e) => StreamItem::Failed(e),
+                    Err(e) => StreamItem::Failed(e, None),
                 })
             }
         }

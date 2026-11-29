@@ -318,9 +318,11 @@ impl ModelTask {
             Out::Json { .. } => {
                 let len = text.as_text().map_or(0, str::len) as u64;
                 self.st = St::Parsing(req, text);
-                // Each candidate position may be scanned to its end.
+                // The worst case, paid before it runs: the whole reply parsed (and, for a bare
+                // reply, quoted and parsed again), then at each candidate position a balanced
+                // scan to the end and a parse of what it found.
                 Ok(TaskStep::Charge(steps_for(
-                    len.saturating_mul(CANDIDATES as u64 + 2),
+                    len.saturating_mul(2 * CANDIDATES as u64 + 3),
                 )))
             }
         }

@@ -115,18 +115,24 @@ impl Scheduler {
             .as_mut()
             .is_some_and(|b| b.as_mut().poll(cx).is_ready())
         {
-            // The cancelled request was not ended within the grace: charged all it held.
+            // The cancelled request was not ended within the grace: charged all it held, and
+            // taped so (a replay charges the same).
             let s = self.tasks[id].stream.take().expect("open");
-            for (i, r) in s.reservations.iter().enumerate() {
-                let _ = s.ledgers.complete(r, r.held);
-                self.record_complete(&s.req, i, r.held);
-            }
-            let end = StreamEnd {
-                usage: crate::host::Usage::default(),
-                finish: Finish::Cancelled,
+            let usage = self.close_held(&s);
+            let outcome = if s.overrun {
+                Err(overrun())
+            } else {
+                Ok(Finish::Cancelled)
             };
-            self.stream_entry(&s, &Ok(end));
-            self.answer_end(id, &s, Closed::End(end));
+            self.stream_entry(&s, &outcome, usage);
+            let c = match outcome {
+                Ok(_) => Closed::End(StreamEnd {
+                    usage,
+                    finish: Finish::Cancelled,
+                }),
+                Err(e) => Closed::Failed(e),
+            };
+            self.answer_end(id, &s, c);
             return true;
         }
         let Poll::Ready(item) = s.stream.poll_next(cx) else {
@@ -163,23 +169,21 @@ impl Scheduler {
                 let s = self.tasks[id].stream.take().expect("open");
                 self.close_stream(&s, end.usage);
                 if s.overrun {
-                    let e = HostError::ModelFailed {
-                        message: Labelled::plain(format!(
-                            "the stream passed {MAX_STREAM_DELTAS} deltas or {MAX_STREAM_BYTES} \
-                             bytes"
-                        )),
-                    };
-                    self.stream_entry(&s, &Err(e.clone()));
+                    let e = overrun();
+                    self.stream_entry(&s, &Err(e.clone()), end.usage);
                     self.answer_end(id, &s, Closed::Failed(e));
                 } else {
-                    self.stream_entry(&s, &Ok(end));
+                    self.stream_entry(&s, &Ok(end.finish), end.usage);
                     self.answer_end(id, &s, Closed::End(end));
                 }
             }
-            StreamItem::Failed(e) => {
+            StreamItem::Failed(e, usage) => {
+                // A failure is charged what the host reports, or the text it delivered.
                 let s = self.tasks[id].stream.take().expect("open");
-                self.close_stream(&s, crate::host::Usage::default());
-                self.stream_entry(&s, &Err(e.clone()));
+                let usage = usage.unwrap_or_else(|| delivered(&s));
+                self.close_stream(&s, usage);
+                let e = if s.overrun { overrun() } else { e };
+                self.stream_entry(&s, &Err(e.clone()), usage);
                 self.answer_end(id, &s, Closed::Failed(e));
             }
         }
@@ -200,6 +204,19 @@ impl Scheduler {
         }
     }
 
+    /// Completes a stream's reservations with all they held (a request not ended within the
+    /// grace); what that is as usage, for the tape.
+    fn close_held(&self, s: &OpenStream) -> crate::host::Usage {
+        let mut usage = crate::host::Usage::default();
+        for (i, r) in s.reservations.iter().enumerate() {
+            let _ = s.ledgers.complete(r, r.held);
+            self.record_complete(&s.req, i, r.held);
+            usage.input_tokens = usage.input_tokens.saturating_add(r.held.tokens);
+            usage.cost = usage.cost.saturating_add(r.held.cost);
+        }
+        usage
+    }
+
     fn record_complete(&self, req: &EffectRequest, i: usize, a: Amounts) {
         self.record(crate::tape::Event::Complete {
             key: super::sub_key(&req.key(), i as u64),
@@ -208,11 +225,16 @@ impl Scheduler {
     }
 
     /// The stream's tape entry (record mode), or the replay's check that it ended as taped.
-    fn stream_entry(&mut self, s: &OpenStream, end: &Result<StreamEnd, HostError>) {
+    fn stream_entry(
+        &mut self,
+        s: &OpenStream,
+        outcome: &Result<Finish, HostError>,
+        charged: crate::host::Usage,
+    ) {
         let Some(t) = &self.tape else {
             return;
         };
-        let Ok(v) = stream_record(&s.deltas, end) else {
+        let Ok(v) = stream_record(&s.deltas, outcome, charged) else {
             return;
         };
         if let Err(msg) = t.answered(&s.req, &Ok(v)) {
@@ -258,7 +280,9 @@ impl Scheduler {
                 .is_some_and(|b| b.as_mut().poll(cx).is_ready());
             let ended = match s.stream.poll_next(cx) {
                 Poll::Ready(StreamItem::End(end)) => Some(end.usage),
-                Poll::Ready(StreamItem::Failed(_)) => Some(crate::host::Usage::default()),
+                Poll::Ready(StreamItem::Failed(_, usage)) => {
+                    Some(usage.unwrap_or_else(|| delivered(s)))
+                }
                 Poll::Ready(StreamItem::Delta(_)) => {
                     cx.waker().wake_by_ref();
                     None
@@ -274,36 +298,50 @@ impl Scheduler {
                 self.close_stream(&s, usage);
                 usage
             } else {
-                for (j, r) in s.reservations.iter().enumerate() {
-                    let _ = s.ledgers.complete(r, r.held);
-                    self.record_complete(&s.req, j, r.held);
-                }
-                crate::host::Usage::default()
+                self.close_held(&s)
             };
-            // Taped with the deltas its branch saw, so a replay stops it at the same delta.
-            let end = StreamEnd {
-                usage,
-                finish: Finish::Cancelled,
-            };
-            self.stream_entry(&s, &Ok(end));
+            // Taped with the deltas its branch saw and what it was charged, so a replay stops
+            // it at the same delta and charges the same.
+            self.stream_entry(&s, &Ok(Finish::Cancelled), usage);
             progressed = true;
         }
         progressed
     }
 }
 
-/// The value a closed stream's tape entry holds: `{ deltas, finish, usage: [in, out, cost] }`,
-/// and for a failed stream `finish: "failed"` with the failure's `message`.
+/// The failure of a stream past its bounds.
+fn overrun() -> HostError {
+    HostError::ModelFailed {
+        message: Labelled::plain(format!(
+            "the stream passed {MAX_STREAM_DELTAS} deltas or {MAX_STREAM_BYTES} bytes"
+        )),
+    }
+}
+
+/// What a stream that failed without a report used: the text it delivered, counted as the
+/// host would (a token per four bytes).
+fn delivered(s: &OpenStream) -> crate::host::Usage {
+    crate::host::Usage {
+        input_tokens: 0,
+        output_tokens: (s.bytes as u64).div_ceil(4),
+        cost: 0,
+    }
+}
+
+/// The value a closed stream's tape entry holds: `{ deltas, finish, usage: [in, out, cost] }`
+/// with the usage it was charged, and for a failed stream `finish: "failed"` with the
+/// failure's `message`.
 pub(crate) fn stream_record(
     deltas: &[Labelled<String>],
-    end: &Result<StreamEnd, HostError>,
+    outcome: &Result<Finish, HostError>,
+    usage: crate::host::Usage,
 ) -> Result<Value, crate::value::Fault> {
     let ds: Vec<Value> = deltas
         .iter()
         .map(|d| Value::text(&d.value).with_labels(d.labels))
         .collect();
-    let (finish, usage, message) = match end {
-        Ok(e) => (e.finish.name(), e.usage, None),
+    let (finish, message) = match outcome {
+        Ok(f) => (f.name(), None),
         Err(e) => {
             let m = match e {
                 HostError::ModelFailed { message } => {
@@ -311,7 +349,7 @@ pub(crate) fn stream_record(
                 }
                 other => Value::text(&format!("{other:?}")),
             };
-            ("failed", crate::host::Usage::default(), Some(m))
+            ("failed", Some(m))
         }
     };
     let usage = Value::list(vec![
@@ -337,10 +375,14 @@ fn end_value(end: StreamEnd) -> Result<Value, HostError> {
     })
 }
 
-/// A stream's tape entry read back: its deltas and end, or why it is malformed (every field
-/// bounded: at most [`MAX_STREAM_DELTAS`] deltas of at most [`MAX_STREAM_BYTES`] in all, a
-/// known finish, and three non-negative usage counts).
-pub(crate) type Taped = (Vec<Labelled<String>>, Result<StreamEnd, HostError>);
+/// A stream's tape entry read back: its deltas, how it ended and the usage it was charged
+/// (every field bounded: at most [`MAX_STREAM_DELTAS`] deltas of at most [`MAX_STREAM_BYTES`]
+/// in all, a known finish, a failure's message, and three non-negative usage counts).
+pub(crate) type Taped = (
+    Vec<Labelled<String>>,
+    Result<Finish, HostError>,
+    crate::host::Usage,
+);
 
 pub(crate) fn read_stream_record(v: &Value) -> Result<Taped, String> {
     let bad = |what: &str| format!("a malformed stream entry: {what}");
@@ -361,6 +403,22 @@ pub(crate) fn read_stream_record(v: &Value) -> Result<Taped, String> {
         }
         out.push(Labelled::new(t.to_owned(), d.quick()));
     }
+    let usage = v
+        .field("usage")
+        .and_then(|u| u.elements())
+        .filter(|u| u.len() == 3)
+        .ok_or_else(|| bad("no usage"))?;
+    let n = |i: usize| {
+        usage[i]
+            .as_int()
+            .and_then(|x| u64::try_from(x).ok())
+            .ok_or_else(|| bad("a usage count that is not a non-negative integer"))
+    };
+    let usage = crate::host::Usage {
+        input_tokens: n(0)?,
+        output_tokens: n(1)?,
+        cost: n(2)?,
+    };
     let finish = v
         .field("finish")
         .and_then(|f| f.as_text().map(str::to_owned))
@@ -375,31 +433,10 @@ pub(crate) fn read_stream_record(v: &Value) -> Result<Taped, String> {
                 .to_owned(),
             m.quick(),
         );
-        return Ok((out, Err(HostError::ModelFailed { message })));
+        return Ok((out, Err(HostError::ModelFailed { message }), usage));
     }
     let finish = Finish::named(&finish).ok_or_else(|| bad("an unknown finish"))?;
-    let usage = v
-        .field("usage")
-        .and_then(|u| u.elements())
-        .filter(|u| u.len() == 3)
-        .ok_or_else(|| bad("no usage"))?;
-    let n = |i: usize| {
-        usage[i]
-            .as_int()
-            .and_then(|x| u64::try_from(x).ok())
-            .ok_or_else(|| bad("a usage count that is not a non-negative integer"))
-    };
-    Ok((
-        out,
-        Ok(StreamEnd {
-            usage: crate::host::Usage {
-                input_tokens: n(0)?,
-                output_tokens: n(1)?,
-                cost: n(2)?,
-            },
-            finish,
-        }),
-    ))
+    Ok((out, Ok(finish), usage))
 }
 
 /// Whether a suspension may happen while the branch's stream is open: its callbacks may only
@@ -429,9 +466,10 @@ mod tests {
             "cancelled",
             vec![Value::int(1), Value::int(2), Value::int(0)],
         );
-        let (d, end) = read_stream_record(&ok).expect("reads");
+        let (d, end, usage) = read_stream_record(&ok).expect("reads");
         assert_eq!(d.len(), 2);
-        assert_eq!(end.unwrap().finish, Finish::Cancelled);
+        assert_eq!(end.unwrap(), Finish::Cancelled);
+        assert_eq!(usage.output_tokens, 2);
         let usage = || vec![Value::int(0), Value::int(0), Value::int(0)];
         let too_many = rec(
             vec![Value::text("x"); MAX_STREAM_DELTAS + 1],
@@ -458,16 +496,21 @@ mod tests {
         );
         // Round trip.
         let deltas = vec![Labelled::plain("p".to_owned())];
-        let end = StreamEnd {
-            usage: crate::host::Usage {
-                input_tokens: 4,
-                output_tokens: 5,
-                cost: 6,
-            },
-            finish: Finish::Done,
+        let usage = crate::host::Usage {
+            input_tokens: 4,
+            output_tokens: 5,
+            cost: 6,
         };
-        let v = stream_record(&deltas, &Ok(end)).unwrap();
-        let (d, e) = read_stream_record(&v).unwrap();
-        assert_eq!((d, e.unwrap()), (deltas, end));
+        let v = stream_record(&deltas, &Ok(Finish::Done), usage).unwrap();
+        let (d, e, u) = read_stream_record(&v).unwrap();
+        assert_eq!((d, e.unwrap(), u), (deltas.clone(), Finish::Done, usage));
+        // A failure keeps the usage it was charged.
+        let failed = HostError::ModelFailed {
+            message: Labelled::plain("broke".to_owned()),
+        };
+        let v = stream_record(&deltas, &Err(failed), usage).unwrap();
+        let (_, e, u) = read_stream_record(&v).unwrap();
+        assert!(e.is_err());
+        assert_eq!(u, usage);
     }
 }

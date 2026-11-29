@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use ratio_eval::frame::{Card, FrameOrigin, Location, Prices, Scope};
 use ratio_eval::host::{Host, ModelCard, TokenLogprob, Usage};
-use ratio_eval::scripted::ScriptedHost;
+use ratio_eval::scripted::{ScriptedHost, StreamEnding};
 use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio_eval::{CancelToken, Finished, Labels, Limits, Outcome, Prepared, Value};
 
@@ -1496,4 +1496,119 @@ fn tokens() -> [Vector] { with { budget: { tokens: 50 } } { model.embed(texts(2,
     let got = shown(&p, &run(&p, "one_batch", &host(&[])));
     assert!(got.starts_with("[[2.0]"), "{got}");
     assert_eq!(kind(&p, &run(&p, "tokens", &host(&[]))), "Budget");
+}
+
+const CHARGED: &str = r#"
+fn until_first() -> (Bool, Int) {
+  let r = result(|| model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| log.info("d"),
+    until: |d: Untrusted<Str>, so_far: Untrusted<Str>| true, opts: { model: "m" }))
+  (r is Ok, spent().tokens)
+}
+
+fn whole() -> (Bool, Int) {
+  let r = result(|| model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| log.info("d"), opts: { model: "m" }))
+  (r is Ok, spent().tokens)
+}
+"#;
+
+/// Records `name` with the host `setup` gives, replays it, and returns both results: a replay
+/// whose ledgers differ from the recording's fails its `spent()` reading (`Replay`).
+fn record_and_replay(
+    p: &Arc<Prepared>,
+    name: &str,
+    setup: &dyn Fn(&ScriptedHost),
+) -> (String, String, Arc<ScriptedHost>) {
+    let inner = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    inner.card(card("m", Location::Local));
+    setup(&inner);
+    inner.load(p);
+    let session = inner.session();
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&inner) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = start(
+        p,
+        name,
+        Vec::new(),
+        Arc::clone(&tape) as Arc<dyn Host>,
+        &session,
+    )
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>)
+    .abort_grace(std::time::Duration::from_millis(50));
+    let f = support::with_timeout(move || ratio_eval::block_on(eval));
+    let text = tape.tape();
+    let inner2 = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    inner2.card(card("m", Location::Local));
+    inner2.load(p);
+    let s2 = inner2.session();
+    let replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&inner2) as Arc<dyn Host>,
+            &text,
+            ReplayOptions::default(),
+        )
+        .expect("loads"),
+    );
+    let eval = start(
+        p,
+        name,
+        Vec::new(),
+        Arc::clone(&replay) as Arc<dyn Host>,
+        &s2,
+    )
+    .with_tape(Arc::clone(&replay) as Arc<dyn Tape>)
+    .abort_grace(std::time::Duration::from_millis(50));
+    let r = support::with_timeout(move || ratio_eval::block_on(eval));
+    (shown(p, &f), shown(p, &r), inner)
+}
+
+fn tokens_of(shown: &str) -> i64 {
+    shown
+        .trim_matches(['[', ']'])
+        .split(',')
+        .nth(1)
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(-1)
+}
+
+/// F4: a cancelled request the host never acknowledges is charged all it held; the tape holds
+/// that charge, and a replay charges the same (its `spent()` reading verifies).
+#[test]
+fn a_stream_past_its_grace_is_charged_the_same_in_replay() {
+    let p = support::prepared(CHARGED);
+    let (live, replayed, h) = record_and_replay(&p, "until_first", &|h| {
+        h.stream_script(&["1 ", "2 "], None, StreamEnding::IgnoresCancel);
+    });
+    assert!(live.starts_with("[true,"), "{live}");
+    assert!(tokens_of(&live) >= 200, "all it held: {live}");
+    assert_eq!(live, replayed);
+    assert!(h.streamed().is_empty(), "the host never ended it");
+}
+
+/// F4: a stream past its bounds fails and is charged what the host reported for the
+/// cancelled request; replay charges the same.
+#[test]
+fn an_overrun_stream_is_charged_the_same_in_replay() {
+    let p = support::prepared(CHARGED);
+    let big = "x".repeat(9 * 1024 * 1024);
+    let (live, replayed, _) = record_and_replay(&p, "whole", &|h| {
+        h.stream_reply(&[big.as_str(), big.as_str()], None);
+    });
+    assert!(live.starts_with("[false,"), "{live}");
+    assert!(tokens_of(&live) > 2_000_000, "{live}");
+    assert_eq!(live, replayed);
+}
+
+/// F7 (d): a stream that fails after some deltas is charged the text it delivered, and the
+/// tape holds that charge.
+#[test]
+fn a_failed_stream_is_charged_what_it_delivered() {
+    let p = support::prepared(CHARGED);
+    let (live, replayed, _) = record_and_replay(&p, "whole", &|h| {
+        h.stream_script(&["abcdefgh", "ijkl"], None, StreamEnding::FailsAtEnd);
+    });
+    assert!(live.starts_with("[false,"), "{live}");
+    assert!(tokens_of(&live) >= 3, "the 12 bytes delivered: {live}");
+    assert_eq!(live, replayed);
 }

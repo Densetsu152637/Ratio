@@ -210,7 +210,7 @@ struct State {
     model_calls: Vec<ModelRequest>,
     /// Scripted streams, one per `model.stream` call, in call order: the deltas, and the
     /// usage reported if the stream is cancelled (`None`: the host counts the text received).
-    streams: VecDeque<(Vec<String>, Option<Usage>)>,
+    streams: VecDeque<(Vec<String>, Option<Usage>, StreamEnding)>,
     /// How each stream ended: the deltas delivered and whether it was cancelled.
     streamed: Vec<(usize, bool)>,
     /// Token log probabilities given with the next replies, in order.
@@ -304,9 +304,20 @@ impl ScriptedHost {
     /// request reports it used (`None`: the host counts the text it sent, as an engine does when
     /// the provider reports nothing).
     pub fn stream_reply(&self, deltas: &[&str], cancelled_usage: Option<Usage>) -> &Self {
+        self.stream_script(deltas, cancelled_usage, StreamEnding::Normally)
+    }
+
+    /// Queues a streamed reply that ends as `ending` says.
+    pub fn stream_script(
+        &self,
+        deltas: &[&str],
+        cancelled_usage: Option<Usage>,
+        ending: StreamEnding,
+    ) -> &Self {
         lock(&self.st).streams.push_back((
             deltas.iter().map(|d| (*d).to_owned()).collect(),
             cancelled_usage,
+            ending,
         ));
         self
     }
@@ -910,9 +921,22 @@ impl ScriptedHost {
     }
 }
 
+/// How a scripted stream ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StreamEnding {
+    /// After its last delta, or at its cancellation, reporting what it used.
+    #[default]
+    Normally,
+    /// It never acknowledges a cancellation (the scheduler's grace ends it).
+    IgnoresCancel,
+    /// It fails after its last delta, reporting nothing.
+    FailsAtEnd,
+}
+
 /// A scripted stream: its deltas one by one (after the host's jitter), ending at the last or
 /// at the request's cancellation, which it reports with the usage of what it sent.
 struct ScriptedStream {
+    ending: StreamEnding,
     host: Arc<ScriptedHost>,
     deltas: VecDeque<String>,
     sent: usize,
@@ -932,9 +956,12 @@ impl crate::host::ModelStream for ScriptedStream {
         }
         if let Some(e) = self.failed.take() {
             self.done = true;
-            return Poll::Ready(StreamItem::Failed(e));
+            return Poll::Ready(StreamItem::Failed(e, None));
         }
         let output = self.bytes.div_ceil(4);
+        if self.cancel.is_cancelled() && self.ending == StreamEnding::IgnoresCancel {
+            return Poll::Pending;
+        }
         if self.cancel.is_cancelled() {
             self.done = true;
             lock(&self.host.st).streamed.push((self.sent, true));
@@ -961,6 +988,14 @@ impl crate::host::ModelStream for ScriptedStream {
         }
         self.done = true;
         lock(&self.host.st).streamed.push((self.sent, false));
+        if self.ending == StreamEnding::FailsAtEnd {
+            return Poll::Ready(StreamItem::Failed(
+                HostError::ModelFailed {
+                    message: Labelled::plain("the stream broke".to_owned()),
+                },
+                None,
+            ));
+        }
         Poll::Ready(StreamItem::End(StreamEnd {
             usage: Usage {
                 input_tokens: 0,
@@ -994,7 +1029,7 @@ impl Host for ScriptedHost {
             st.model_calls.push(req);
             st.streams.pop_front()
         };
-        let (deltas, cancelled_usage) = script.unwrap_or_default();
+        let (deltas, cancelled_usage, ending) = script.unwrap_or_default();
         if failed.is_none() && deltas.is_empty() && cancelled_usage.is_none() {
             failed = Some(HostError::ModelFailed {
                 message: Labelled::plain("no scripted stream left".to_owned()),
@@ -1002,6 +1037,7 @@ impl Host for ScriptedHost {
         }
         let wait = self.polls();
         Box::new(ScriptedStream {
+            ending,
             host: self,
             deltas: deltas.into(),
             sent: 0,

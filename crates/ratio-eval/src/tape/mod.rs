@@ -1632,16 +1632,17 @@ impl Host for TapeHost {
         let args = crate::host::bridge::model_digest_args(&req);
         let taped = match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
             Some(Ok(v)) => crate::driver::read_stream_record(&v),
-            Some(Err(e)) => Ok((Vec::new(), Err(e))),
+            Some(Err(e)) => Ok((Vec::new(), Err(e), crate::host::Usage::default())),
             None if self.lenient() => return Arc::clone(&self.inner).stream(frame, cx, req),
             None => Err(format!("the tape has no stream for `{}`", cx.key)),
         };
         match taped {
-            Ok((deltas, end)) => Box::new(ReplayStream {
+            Ok((deltas, outcome, usage)) => Box::new(ReplayStream {
                 tape: Arc::clone(&self),
                 key: cx.key.to_string(),
                 deltas: deltas.into(),
-                end: Some(end),
+                outcome: Some(outcome),
+                usage,
                 cancel: cx.cancel,
                 polls: self.delay(),
             }),
@@ -1886,42 +1887,43 @@ struct ReplayStream {
     tape: Arc<TapeHost>,
     key: String,
     deltas: std::collections::VecDeque<Labelled<String>>,
-    end: Option<Result<crate::host::StreamEnd, HostError>>,
+    /// How the stream ended, and what it was charged (a replay charges the same).
+    outcome: Option<Result<crate::host::Finish, HostError>>,
+    usage: crate::host::Usage,
     cancel: crate::machine::CancelToken,
     polls: u32,
 }
 
 impl crate::host::ModelStream for ReplayStream {
     fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<crate::host::StreamItem> {
-        use crate::host::{Finish, StreamItem};
+        use crate::host::{Finish, StreamEnd, StreamItem};
         if self.polls > 0 {
             self.polls -= 1;
             cx.waker().wake_by_ref();
             return Poll::Pending;
         }
         self.polls = self.tape.delay();
-        let Some(end) = self.end.as_ref() else {
+        let Some(outcome) = self.outcome.as_ref() else {
             return Poll::Pending;
         };
-        let taped_cancel = matches!(end, Ok(e) if e.finish == Finish::Cancelled);
+        let taped_cancel = matches!(outcome, Ok(Finish::Cancelled));
+        let usage = self.usage;
+        let end = |o: Result<Finish, HostError>| match o {
+            Ok(finish) => StreamItem::End(StreamEnd { usage, finish }),
+            Err(e) => StreamItem::Failed(e, Some(usage)),
+        };
         if self.cancel.is_cancelled() {
-            if !(self.deltas.is_empty() && taped_cancel) {
+            // Stopped where the recording was: after its last delta, cancelled (or failed past
+            // its bounds, which cancels too).
+            let stopped_there = self.deltas.is_empty() && (taped_cancel || outcome.is_err());
+            if !stopped_there {
                 self.tape.diverge(format!(
                     "the stream at `{}` was stopped at another delta than on the tape",
                     self.key
                 ));
             }
-            let end = self
-                .end
-                .take()
-                .unwrap_or(Ok(crate::host::StreamEnd::default()));
-            return Poll::Ready(match end {
-                Ok(mut e) => {
-                    e.finish = Finish::Cancelled;
-                    StreamItem::End(e)
-                }
-                Err(e) => StreamItem::Failed(e),
-            });
+            let o = self.outcome.take().unwrap_or(Ok(Finish::Cancelled));
+            return Poll::Ready(end(o.map(|_| Finish::Cancelled)));
         }
         if let Some(d) = self.deltas.pop_front() {
             return Poll::Ready(StreamItem::Delta(d));
@@ -1929,20 +1931,21 @@ impl crate::host::ModelStream for ReplayStream {
         if taped_cancel {
             // The recording was stopped here; this run asks for more.
             self.tape.diverge(format!(
-                "the stream at `{}` was stopped after its last delta on the tape, and this run \
-                 asks for more",
+                "the stream at `{}` was stopped after its last delta on the tape, and this run asks for more",
                 self.key
             ));
-            self.end = None;
-            return Poll::Ready(StreamItem::Failed(HostError::Invalid {
-                message: "replay diverged".to_owned(),
-            }));
+            self.outcome = None;
+            return Poll::Ready(StreamItem::Failed(
+                HostError::Invalid {
+                    message: "replay diverged".to_owned(),
+                },
+                Some(usage),
+            ));
         }
-        Poll::Ready(match self.end.take() {
-            Some(Ok(e)) => StreamItem::End(e),
-            Some(Err(e)) => StreamItem::Failed(e),
-            None => return Poll::Pending,
-        })
+        match self.outcome.take() {
+            Some(o) => Poll::Ready(end(o)),
+            None => Poll::Pending,
+        }
     }
 }
 
