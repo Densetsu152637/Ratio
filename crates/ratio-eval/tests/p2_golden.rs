@@ -12,6 +12,11 @@
 //! machine, so per branch of a concurrent construct), never lower, and the yields and
 //! cancellation points do not move.
 //!
+//! Two tables are kept: `golden/p2.txt`, captured at `8bca680`, and `golden/p2-449f70e.txt`,
+//! captured the same way on `main` at `449f70e` (slice F, which changed or added the corpus
+//! files in [`CHANGED_SINCE_BASE`] and nothing of the interpreter). Every row must match the
+//! second; every row of a file F did not change must also match the first.
+//!
 //! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing.
 
 mod support;
@@ -26,6 +31,23 @@ use ratio_eval::{CancelToken, Limits, Outcome, Prepared, Value, to_json_text};
 use support::SECRET;
 
 const GOLDEN: &str = include_str!("golden/p2.txt");
+const GOLDEN_MAIN: &str = include_str!("golden/p2-449f70e.txt");
+
+/// The corpus files slice F changed or added between `8bca680` and `449f70e`.
+const CHANGED_SINCE_BASE: &[&str] = &[
+    "data/list.comprehend.ratio",
+    "equiv/16a-chain-combinators.ratio",
+    "equiv/16g-chain-block.ratio",
+    "equiv/16h-question-mark.ratio",
+    "equiv/16i-chain-all-ok.ratio",
+    "equiv/17b-sequence-question.ratio",
+    "equiv/18-unwrap-or.ratio",
+    "equiv/19d-traverse-question.ratio",
+    "equiv/20b-par-fold-question.ratio",
+    "equiv/32a-comprehend-filter-map.ratio",
+    "equiv/32b-comprehend-implicit-flow.ratio",
+    "equiv/32c-comprehend-error-order.ratio",
+];
 
 /// The frame credit's bound (LV-4b): how far a machine's live heap may run ahead of the walk's.
 const CREDIT: u64 = 4096;
@@ -893,23 +915,23 @@ fn table() -> Vec<Golden> {
     out
 }
 
-/// Every program gives what it gave on `main` before slice P2 (see the module comment).
-#[test]
-fn every_program_behaves_as_before_the_hot_path_rewrite() {
-    let got = table();
-    if std::env::var("P2_GOLDEN_WRITE").is_ok_and(|v| v == "1") {
-        let text: String = got.iter().map(Golden::line).collect();
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/p2.txt");
-        std::fs::write(path, text).expect("writes the golden table");
-        return;
-    }
-    let golden: Vec<Golden> = GOLDEN.lines().filter_map(Golden::parse).collect();
-    assert!(golden.len() > 500, "the golden table is missing or short");
+/// Compares the rows `got` with the golden `table` captured at `which` (leaving out, when
+/// `skip_changed`, the files changed since `8bca680`).
+fn compare(
+    got: &[Golden],
+    table: &[Golden],
+    which: &str,
+    skip_changed: bool,
+    changed: &dyn Fn(&str) -> bool,
+    bad: &mut Vec<String>,
+) {
     let fast = fast_paths_on();
-    let mut bad = Vec::new();
-    for g in &got {
-        let Some(want) = golden.iter().find(|w| w.name == g.name) else {
-            bad.push(format!("no golden row for {}", g.name));
+    for g in got {
+        if skip_changed && changed(&g.name) {
+            continue;
+        }
+        let Some(want) = table.iter().find(|w| w.name == g.name) else {
+            bad.push(format!("{which}: no golden row for {}", g.name));
             continue;
         };
         let exact = (g.steps, g.yields, g.digest, g.sweep)
@@ -923,17 +945,45 @@ fn every_program_behaves_as_before_the_hot_path_rewrite() {
         };
         if !exact || !heap_ok {
             bad.push(format!(
-                "{}: got {}  want {}",
+                "{which}: {}: got {}  want {}",
                 g.name,
                 g.line().trim_end(),
                 want.line().trim_end()
             ));
         }
     }
-    for w in &golden {
-        if !got.iter().any(|g| g.name == w.name) {
-            bad.push(format!("{} is no longer run", w.name));
+    for w in table {
+        let left_out = skip_changed && changed(&w.name);
+        if !left_out && !got.iter().any(|g| g.name == w.name) {
+            bad.push(format!("{which}: {} is no longer run", w.name));
         }
+    }
+}
+
+/// Every program gives what it gave on `main` before slice P2 (see the module comment).
+#[test]
+fn every_program_behaves_as_before_the_hot_path_rewrite() {
+    let got = table();
+    if std::env::var("P2_GOLDEN_WRITE").is_ok_and(|v| v == "1") {
+        let text: String = got.iter().map(Golden::line).collect();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/p2.txt");
+        std::fs::write(path, text).expect("writes the golden table");
+        return;
+    }
+    let base: Vec<Golden> = GOLDEN.lines().filter_map(Golden::parse).collect();
+    let main: Vec<Golden> = GOLDEN_MAIN.lines().filter_map(Golden::parse).collect();
+    assert!(
+        base.len() > 500 && main.len() > 500,
+        "a golden table is missing or short"
+    );
+    let changed = |name: &str| {
+        CHANGED_SINCE_BASE
+            .iter()
+            .any(|f| name.split(':').next() == Some(*f))
+    };
+    let mut bad = Vec::new();
+    for (table, which, skip_changed) in [(&base, "8bca680", true), (&main, "449f70e", false)] {
+        compare(&got, table, which, skip_changed, &changed, &mut bad);
     }
     assert!(
         bad.is_empty(),
