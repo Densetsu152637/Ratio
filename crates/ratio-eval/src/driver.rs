@@ -1197,7 +1197,7 @@ impl Scheduler {
                 (v, actual)
             }),
             Call::Stream(m) => {
-                self.start_stream(id, req, m, reservations, token, ecx);
+                self.start_stream(id, req, m, reservations, token, ecx, input.unwrap_or(0));
                 return;
             }
             Call::Embed(texts, model) => {

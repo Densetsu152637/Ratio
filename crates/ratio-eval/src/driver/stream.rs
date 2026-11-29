@@ -39,6 +39,8 @@ pub(super) struct OpenStream {
     token: CancelToken,
     ledgers: Ledgers,
     reservations: Vec<Reservation>,
+    /// The input its admission counted (a failure without a report is charged it).
+    input: u64,
     deltas: Vec<Labelled<String>>,
     bytes: usize,
     /// `until` held: waiting for the host to end the cancelled request.
@@ -66,6 +68,7 @@ impl Scheduler {
         reservations: Vec<Reservation>,
         token: CancelToken,
         ecx: EffectCtx,
+        input: u64,
     ) {
         let frame = req.frame.clone();
         let stream = Arc::clone(&self.host).stream(frame, ecx, m);
@@ -76,6 +79,7 @@ impl Scheduler {
             token,
             ledgers,
             reservations,
+            input,
             deltas: Vec::new(),
             bytes: 0,
             cancelling: false,
@@ -318,11 +322,11 @@ fn overrun() -> HostError {
     }
 }
 
-/// What a stream that failed without a report used: the text it delivered, counted as the
-/// host would (a token per four bytes).
+/// What a stream that failed without a report used: the input its admission counted, and the
+/// text it delivered, counted as the host would (a token per four bytes).
 fn delivered(s: &OpenStream) -> crate::host::Usage {
     crate::host::Usage {
-        input_tokens: 0,
+        input_tokens: s.input,
         output_tokens: (s.bytes as u64).div_ceil(4),
         cost: 0,
     }

@@ -48,7 +48,7 @@ fn must_defuse(rest: &str, own: &str) -> bool {
     let tag = TAG_OPENERS.contains(&opener);
     let mut it = chars.peekable();
     let mut gap = 0usize;
-    let mut skip = |it: &mut std::iter::Peekable<std::str::Chars<'_>>, gap: &mut usize| {
+    let skip = |it: &mut std::iter::Peekable<std::str::Chars<'_>>, gap: &mut usize| {
         while it.peek().is_some_and(|c| is_gap(*c)) {
             it.next();
             *gap += 1;

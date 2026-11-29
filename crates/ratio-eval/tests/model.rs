@@ -1614,6 +1614,7 @@ fn a_failed_stream_is_charged_what_it_delivered() {
         h.stream_script(&["abcdefgh", "ijkl"], None, StreamEnding::FailsAtEnd);
     });
     assert!(live.starts_with("[false,"), "{live}");
-    assert!(tokens_of(&live) >= 3, "the 12 bytes delivered: {live}");
+    // Its admitted input ("Count.", 2 tokens) and the 12 bytes delivered (3 tokens).
+    assert_eq!(tokens_of(&live), 5, "{live}");
     assert_eq!(live, replayed);
 }
