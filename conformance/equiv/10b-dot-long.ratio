@@ -1,0 +1,13 @@
+// arg: [0.1 * 100000]
+// arg: [0.3 * 100000]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps <= -1
+
+// Pair 10, `vec.dot` over 100,000 components: the bits are the loop's (E-1).
+fn loop_dot(a: [Float], b: [Float]) -> Float {
+  var s = 0.0
+  for i in 0..list.len(a) { s += a[i] * b[i] }
+  s
+}
+fn vec_dot(a: [Float], b: [Float]) -> Float { vec.dot(a, b) }

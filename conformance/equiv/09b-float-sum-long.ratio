@@ -1,0 +1,14 @@
+// arg: [0.1 * 100000]
+// case equiv: value
+// case equiv: labels =
+// case equiv(vec_sum): steps <= -1
+
+// Pair 9, over 100,000 elements whose partial sums round at nearly every step: the bits are
+// still the loop's (E-1).
+fn loop_sum(xs: [Float]) -> Float {
+  var s = 0.0
+  for x in xs { s += x }
+  s
+}
+fn vec_sum(xs: [Float]) -> Float { list.sum(xs) }
+fn vec_fold(xs: [Float]) -> Float { list.fold(xs, 0.0, |a, x| a + x) }

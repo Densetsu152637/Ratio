@@ -1,0 +1,12 @@
+// arg: [9223372036854775807, 1]
+// case equiv: error Invalid
+// case loop: error Invalid
+// case vec: error Invalid
+
+// Pair 8. Overflow raises `Invalid` in the loop and in `list.sum` (E-4).
+fn loop_sum(xs: [Int]) -> Int {
+  var s = 0
+  for x in xs { s += x }
+  s
+}
+fn vec_sum(xs: [Int]) -> Int { list.sum(xs) }
