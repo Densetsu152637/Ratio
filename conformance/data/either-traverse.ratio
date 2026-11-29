@@ -6,7 +6,7 @@
 // case raises: error User
 // case ordered: value "err boom 2"
 // labels traverse_of(xs, k): [1, 2, 3] | 10
-// labels traverse_err(xs, k): [1, 2, 3] | 10 ; inert 1
+// labels traverse_err(xs, k): [1, 2, 3] | 10
 // labels traverse_result_labels(xs, ys): [1, 2] | [3, 4]
 // labels traverse_before_err(xs): [1, 2]
 fn ok(x: Int) -> Result<Int> { Ok { value: x } }
@@ -39,7 +39,8 @@ fn steps_all_ok() -> Result<[Int]> { either.traverse([1, 2, 3], |x| ok(x)) }
 fn steps_early_err() -> Result<[Int]> { either.traverse([1, 2, 3], |x| if x == 1 { Err { error: fail("e", "e") } } else { ok(x) }) }
 fn raises() -> Result<[Int]> { either.traverse([1], |x| raise fail("boom", "in f")) }
 fn traverse_of(xs: [Int], k: Int) -> Result<[Int]> { either.traverse(xs, |x| ok(x + k)) }
-// Which index failed first depends on the elements the callback saw.
+// Which index failed first depends on the elements the callback saw, and on `k`: the `if`'s
+// value carries its condition's labels (chapter 03, implicit flows in values).
 fn traverse_err(xs: [Int], k: Int) -> Result<[Int]> {
   either.traverse(xs, |x| if x > k { Err { error: fail("big", "big {x}") } } else { ok(x) })
 }

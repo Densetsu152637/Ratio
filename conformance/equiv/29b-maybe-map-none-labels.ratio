@@ -1,12 +1,13 @@
 // arg: secret [1, 2]
 // case equiv: value
 // case equiv: labels >=
-// case loop: scan none
+// case loop: scan secret
 // case vec: scan secret
 
-// E-8, the implicit flow: the option is `none` because a secret list had no element past 99.
-// `if let` takes the `else` branch and its value carries nothing of the list; `maybe.map`
-// returns the `none` with the receiver's labels (E-3).
+// E-8: the option is `none` because a secret list had no element past 99. `if let` examined
+// whether the option was present, so its `else` value carries the option's own labels
+// (chapter 03, implicit flows in values); `maybe.map` returns the `none` with the receiver's
+// labels (E-3). Before that rule the loop form's `none` was unlabelled.
 fn missing(xs: [Int]) -> Int? { xs.filter(|x| x > 99).first() }
 fn loop_if_let(xs: [Int]) -> Int? {
   if let v = missing(xs) { v + 1 } else { none }
