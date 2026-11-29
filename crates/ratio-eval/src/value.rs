@@ -231,6 +231,17 @@ pub(crate) struct MemoData {
     _charge: Charge,
 }
 
+/// A function the interpreter makes itself (stage 12): what a `model` or `think` built-in
+/// passes to a construct it starts (a bound side of a debate, a fold's step), with the values
+/// it holds. Programs never see one: it is not a value they can name or return.
+#[derive(Debug)]
+pub(crate) struct NativeData {
+    pub kind: crate::model::NativeKind,
+    pub captured: Box<[Value]>,
+    pub meta: Meta,
+    _charge: Charge,
+}
+
 #[derive(Debug)]
 pub(crate) struct RangeData {
     pub start: i64,
@@ -264,8 +275,8 @@ pub(crate) struct JsonData {
 #[derive(Debug)]
 pub(crate) struct Section {
     pub kind: ratio_ir::SectionKind,
-    /// For `format`: the type as written.
-    pub format: Option<Arc<str>>,
+    /// For `format`: the type as written, and the program's type it resolves to.
+    pub format: Option<(Arc<str>, Option<u32>)>,
     pub values: Box<[Value]>,
     /// Each section is charged to the heap as it is built, before the prompt that holds it.
     _charge: Charge,
@@ -276,7 +287,7 @@ impl Section {
     pub(crate) fn new(
         heap: &Heap,
         kind: ratio_ir::SectionKind,
-        format: Option<Arc<str>>,
+        format: Option<(Arc<str>, Option<u32>)>,
         values: Box<[Value]>,
     ) -> Result<Section, Fault> {
         let charge = heap.alloc(cost::SLOT.saturating_mul(1 + values.len() as u64))?;
@@ -323,6 +334,8 @@ pub(crate) enum Repr {
     /// A function `memo` made (chapter 06, `control`): it calls `f` through the turn's
     /// single-flight cache, keyed by its id and the argument's `hash.stable`.
     Memo(Arc<MemoData>),
+    /// A function the interpreter made ([`NativeData`]).
+    Native(Arc<NativeData>),
     Json(Arc<JsonData>),
     Prompt(Arc<PromptData>),
     /// A tool name.
@@ -647,6 +660,21 @@ impl Value {
         ok && self.summary().contains(inner)
     }
 
+    pub(crate) fn new_native(
+        heap: &Heap,
+        kind: crate::model::NativeKind,
+        captured: Vec<Value>,
+    ) -> Result<Value, Fault> {
+        let meta = Meta::of(captured.iter()).check()?;
+        let charge = heap.alloc(cost::AGG + cost::SLOT * captured.len() as u64)?;
+        Ok(plain(Repr::Native(Arc::new(NativeData {
+            kind,
+            captured: captured.into_boxed_slice(),
+            meta,
+            _charge: charge,
+        }))))
+    }
+
     /// Calls `f` on each direct part of the value.
     pub(crate) fn for_each_child(&self, f: &mut dyn FnMut(&Value)) {
         match &self.repr {
@@ -660,6 +688,7 @@ impl Value {
             Repr::VariantP(v) => f(&v.payload),
             Repr::Closure(c) => c.captured.iter().for_each(|(_, v)| f(v)),
             Repr::Memo(m) => f(&m.f),
+            Repr::Native(n) => n.captured.iter().for_each(f),
             Repr::Json(j) => match &j.node {
                 Json::Array(l) => l.for_each(f),
                 Json::Object(e) => e.iter().for_each(|(k, v)| {
@@ -685,6 +714,7 @@ impl Value {
             Repr::VariantP(v) => v.meta,
             Repr::Closure(c) => c.meta,
             Repr::Memo(m) => m.meta,
+            Repr::Native(n) => n.meta,
             Repr::Json(j) => j.meta,
             Repr::Prompt(p) => p.meta,
             _ => return None,
@@ -791,6 +821,14 @@ impl Value {
                 Value::new_closure(heap, c.func, captured)?
             }
             Repr::Memo(m) => Value::new_memo(heap, m.id, f(&m.f, heap)?)?,
+            Repr::Native(n) => {
+                let captured = n
+                    .captured
+                    .iter()
+                    .map(|v| f(v, heap))
+                    .collect::<Result<_, Fault>>()?;
+                Value::new_native(heap, n.kind.clone(), captured)?
+            }
             Repr::Json(j) => {
                 let node = match &j.node {
                     Json::Array(l) => {
@@ -961,7 +999,11 @@ impl Value {
             Repr::List(_) => "list",
             Repr::Map(_) => "map",
             Repr::Variant(..) | Repr::VariantP(_) => "variant",
-            Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) | Repr::Memo(_) => "function",
+            Repr::Item(_)
+            | Repr::Builtin(_)
+            | Repr::Closure(_)
+            | Repr::Memo(_)
+            | Repr::Native(_) => "function",
             Repr::Json(_) => "Json",
             Repr::Prompt(_) => "Prompt",
             Repr::Tool(_) => "ToolName",

@@ -20,6 +20,7 @@
 pub mod canon;
 mod ir;
 mod lower;
+pub mod prompts;
 mod stack;
 
 pub use ir::*;
@@ -28,7 +29,11 @@ pub use lower::{FRAME_ENUMS, LowerError, RUNTIME_ENUMS, lower};
 /// The version of the canonical IR serialisation, the IR hash and the effect keys (chapter 10,
 /// "Versions"). Hashes from another version are not comparable. The prepared form is not
 /// covered: it is never serialised or hashed.
-pub const IR_VERSION: u32 = 1;
+///
+/// Version 2 (stage 12) adds the `prompts` lines (the digests of the built-in prompt texts and
+/// framing rules a package uses), the `task-brief` section kind, and the result type a decoding
+/// model built-in's effect carries last among its type arguments.
+pub const IR_VERSION: u32 = 2;
 
 /// The version of the built-in functions' semantics that the hash covers ("plus the standard
 /// library's version", chapter 01): bumped whenever a built-in changes what it computes.

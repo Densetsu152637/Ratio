@@ -103,6 +103,20 @@ fn refused<T: Send + 'static>(e: HostError) -> HostFuture<Result<T, HostError>> 
     Box::pin(async move { Err(e) })
 }
 
+/// A stream the guard refused: it fails at once.
+pub(crate) struct Refused(pub(crate) Option<HostError>);
+
+impl super::ModelStream for Refused {
+    fn poll_next(&mut self, _: &mut std::task::Context<'_>) -> std::task::Poll<super::StreamItem> {
+        match self.0.take() {
+            Some(e) => {
+                std::task::Poll::Ready(super::StreamItem::Failed(e, Some(super::Usage::default())))
+            }
+            None => std::task::Poll::Pending,
+        }
+    }
+}
+
 /// The placeholder a labelled part of an approval's text is shown as.
 fn placeholder(labels: Labels) -> String {
     let sources: Vec<String> = (0..32)
@@ -236,8 +250,7 @@ impl Guard {
     ///
     /// `Denied { by: secrecy }` for a secret sent to a hosted model.
     pub fn check_model(&self, frame: &FrameCtx, req: &mut ModelRequest) -> Result<(), HostError> {
-        let labels =
-            labels_of(std::iter::once(&req.prompt).chain(req.options.iter().map(|(_, v)| v)));
+        let labels = req.rendered.labels() | labels_of(req.options.iter().map(|(_, v)| v));
         req.secret = !labels.is_empty();
         if req.secret && !self.is_local(frame, Some(&req.model)) {
             return Err(refusal(&format!("the hosted model `{}`", req.model.0)));
@@ -270,6 +283,18 @@ impl Host for Guard {
             return refused(e);
         }
         Arc::clone(&self.inner).generate(frame, cx, req)
+    }
+
+    fn stream(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        mut req: ModelRequest,
+    ) -> Box<dyn super::ModelStream> {
+        if let Err(e) = self.check_model(&frame, &mut req) {
+            return Box::new(Refused(Some(e)));
+        }
+        Arc::clone(&self.inner).stream(frame, cx, req)
     }
 
     fn embed(

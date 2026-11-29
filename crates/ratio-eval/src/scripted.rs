@@ -208,6 +208,15 @@ struct State {
     conversation_labels: HashMap<u64, Labels>,
     denied: HashSet<String>,
     model_calls: Vec<ModelRequest>,
+    /// Scripted streams, one per `model.stream` call, in call order: the deltas, and the
+    /// usage reported if the stream is cancelled (`None`: the host counts the text received).
+    streams: VecDeque<(Vec<String>, Option<Usage>, StreamEnding)>,
+    /// How each stream ended: the deltas delivered and whether it was cancelled.
+    streamed: Vec<(usize, bool)>,
+    /// Token log probabilities given with the next replies, in order.
+    tokens: VecDeque<Vec<crate::host::TokenLogprob>>,
+    /// The main-conversation system prompts the entry frames applied, in order.
+    main_systems: Vec<Arc<str>>,
 }
 
 /// A host answering from scripts (see the module documentation).
@@ -221,6 +230,7 @@ pub struct ScriptedHost {
     jitter: AtomicU64,
     rogue: AtomicBool,
     frozen: AtomicBool,
+    instant: AtomicBool,
     count_fails: AtomicBool,
     /// The wall clock: UTC microseconds, advanced a millisecond at every reading.
     wall: std::sync::atomic::AtomicI64,
@@ -255,6 +265,7 @@ impl ScriptedHost {
             jitter: AtomicU64::new(0),
             rogue: AtomicBool::new(false),
             frozen: AtomicBool::new(false),
+            instant: AtomicBool::new(false),
             count_fails: AtomicBool::new(false),
             // 2026-01-01T00:00:00Z.
             wall: std::sync::atomic::AtomicI64::new(1_767_225_600_000_000),
@@ -289,6 +300,46 @@ impl ScriptedHost {
             .replies
             .push_back(Ok(Labelled::new(text.to_owned(), labels)));
         self
+    }
+
+    /// Queues a streamed reply for the next `model.stream`: its deltas, and what a cancelled
+    /// request reports it used (`None`: the host counts the text it sent, as an engine does when
+    /// the provider reports nothing).
+    pub fn stream_reply(&self, deltas: &[&str], cancelled_usage: Option<Usage>) -> &Self {
+        self.stream_script(deltas, cancelled_usage, StreamEnding::Normally)
+    }
+
+    /// Queues a streamed reply that ends as `ending` says.
+    pub fn stream_script(
+        &self,
+        deltas: &[&str],
+        cancelled_usage: Option<Usage>,
+        ending: StreamEnding,
+    ) -> &Self {
+        lock(&self.st).streams.push_back((
+            deltas.iter().map(|d| (*d).to_owned()).collect(),
+            cancelled_usage,
+            ending,
+        ));
+        self
+    }
+
+    /// Queues token log probabilities for the next reply that asks for them.
+    pub fn reply_tokens(&self, tokens: Vec<crate::host::TokenLogprob>) -> &Self {
+        lock(&self.st).tokens.push_back(tokens);
+        self
+    }
+
+    /// How each stream ended: the deltas it delivered and whether it was cancelled.
+    #[must_use]
+    pub fn streamed(&self) -> Vec<(usize, bool)> {
+        lock(&self.st).streamed.clone()
+    }
+
+    /// The main-conversation system prompts applied (one per entry frame that set one).
+    #[must_use]
+    pub fn main_systems(&self) -> Vec<Arc<str>> {
+        lock(&self.st).main_systems.clone()
     }
 
     /// Adds a model card.
@@ -382,6 +433,12 @@ impl ScriptedHost {
     /// A host whose timer never fires.
     pub fn frozen_timer(&self) -> &Self {
         self.frozen.store(true, Ordering::SeqCst);
+        self
+    }
+
+    /// A host whose timer fires at once, whatever the deadline.
+    pub fn instant_timer(&self) -> &Self {
+        self.instant.store(true, Ordering::SeqCst);
         self
     }
 
@@ -872,7 +929,135 @@ impl ScriptedHost {
     }
 }
 
+/// How a scripted stream ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StreamEnding {
+    /// After its last delta, or at its cancellation, reporting what it used.
+    #[default]
+    Normally,
+    /// It never acknowledges a cancellation (the scheduler's grace ends it).
+    IgnoresCancel,
+    /// It fails after its last delta, reporting nothing.
+    FailsAtEnd,
+}
+
+/// A scripted stream: its deltas one by one (after the host's jitter), ending at the last or
+/// at the request's cancellation, which it reports with the usage of what it sent.
+struct ScriptedStream {
+    ending: StreamEnding,
+    host: Arc<ScriptedHost>,
+    deltas: VecDeque<String>,
+    sent: usize,
+    bytes: u64,
+    cancelled_usage: Option<Usage>,
+    cancel: crate::machine::CancelToken,
+    wait: u32,
+    done: bool,
+    failed: Option<HostError>,
+}
+
+impl crate::host::ModelStream for ScriptedStream {
+    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<crate::host::StreamItem> {
+        use crate::host::{Finish, StreamEnd, StreamItem};
+        if self.done {
+            return Poll::Pending;
+        }
+        if let Some(e) = self.failed.take() {
+            self.done = true;
+            return Poll::Ready(StreamItem::Failed(e, None));
+        }
+        let output = self.bytes.div_ceil(4);
+        if self.cancel.is_cancelled() && self.ending == StreamEnding::IgnoresCancel {
+            return Poll::Pending;
+        }
+        if self.cancel.is_cancelled() {
+            self.done = true;
+            lock(&self.host.st).streamed.push((self.sent, true));
+            let usage = self.cancelled_usage.unwrap_or(Usage {
+                input_tokens: 0,
+                output_tokens: output,
+                cost: 0,
+            });
+            return Poll::Ready(StreamItem::End(StreamEnd {
+                usage,
+                finish: Finish::Cancelled,
+            }));
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        self.wait = self.host.polls();
+        if let Some(d) = self.deltas.pop_front() {
+            self.sent += 1;
+            self.bytes += d.len() as u64;
+            return Poll::Ready(StreamItem::Delta(Labelled::plain(d)));
+        }
+        self.done = true;
+        lock(&self.host.st).streamed.push((self.sent, false));
+        if self.ending == StreamEnding::FailsAtEnd {
+            return Poll::Ready(StreamItem::Failed(
+                HostError::ModelFailed {
+                    message: Labelled::plain("the stream broke".to_owned()),
+                },
+                None,
+            ));
+        }
+        Poll::Ready(StreamItem::End(StreamEnd {
+            usage: Usage {
+                input_tokens: 0,
+                output_tokens: output,
+                cost: 0,
+            },
+            finish: Finish::Done,
+        }))
+    }
+}
+
 impl Host for ScriptedHost {
+    fn stream(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn crate::host::ModelStream> {
+        let mut failed = None;
+        if req.secret
+            && !self
+                .resolve_model(&frame, &req.model)
+                .is_ok_and(|c| c.location == Location::Local)
+        {
+            failed = Some(HostError::secrecy(
+                "the engine refuses a secret to a hosted model",
+            ));
+        }
+        let script = {
+            let mut st = lock(&self.st);
+            st.model_calls.push(req);
+            st.streams.pop_front()
+        };
+        let (deltas, cancelled_usage, ending) = script.unwrap_or_default();
+        if failed.is_none() && deltas.is_empty() && cancelled_usage.is_none() {
+            failed = Some(HostError::ModelFailed {
+                message: Labelled::plain("no scripted stream left".to_owned()),
+            });
+        }
+        let wait = self.polls();
+        Box::new(ScriptedStream {
+            ending,
+            host: self,
+            deltas: deltas.into(),
+            sent: 0,
+            bytes: 0,
+            cancelled_usage,
+            cancel: cx.cancel,
+            wait,
+            done: false,
+            failed,
+        })
+    }
+
     fn generate(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -903,6 +1088,11 @@ impl Host for ScriptedHost {
             match r {
                 Some(Ok(text)) => {
                     let output = (text.value.len() as u64).div_ceil(4);
+                    let tokens = if req.logprobs {
+                        lock(&self.st).tokens.pop_front()
+                    } else {
+                        None
+                    };
                     Ok(ModelResponse {
                         text,
                         usage: Usage {
@@ -910,6 +1100,8 @@ impl Host for ScriptedHost {
                             output_tokens: output,
                             cost: 0,
                         },
+                        tokens,
+                        finish: crate::host::Finish::Done,
                     })
                 }
                 Some(Err(m)) => Err(HostError::ModelFailed {
@@ -941,7 +1133,7 @@ impl Host for ScriptedHost {
     ) -> HostFuture<Result<u64, HostError>> {
         let n = match &what {
             Countable::Text(t) => (t.value.len() as u64).div_ceil(4),
-            Countable::Prompt(v) => v.weight().div_ceil(4),
+            Countable::Rendered(r) => (r.len() as u64).div_ceil(4),
         };
         let polls = self.polls();
         let fail = self.count_fails.load(Ordering::SeqCst);
@@ -1028,9 +1220,14 @@ impl Host for ScriptedHost {
         let m = ModelRequest {
             builtin: req.builtin,
             model: req.model.unwrap_or_else(|| ModelRef(Arc::from("default"))),
-            prompt: Value::unit(),
+            rendered: Arc::default(),
             max_tokens: req.max_tokens,
             options: req.options,
+            schema: None,
+            attempt: 0,
+            temperature: None,
+            logprobs: false,
+            raw: false,
             secret: req.secret,
         };
         self.generate(frame, cx, m)
@@ -1127,6 +1324,13 @@ impl Host for ScriptedHost {
                 created: true,
             });
         st.opened.push(child.path.to_string());
+        // An entry's replacement of the main conversation's system prompt, applied before the
+        // turn's first model call (only an entry's own frame may carry one).
+        if let Some(sys) = &child.main_system
+            && matches!(child.origin, FrameOrigin::Entry { .. })
+        {
+            st.main_systems.push(Arc::clone(sys));
+        }
         Ok(())
     }
 
@@ -1213,6 +1417,9 @@ impl Host for ScriptedHost {
     fn timer(&self, at: Instant) -> HostFuture<()> {
         if self.frozen.load(Ordering::SeqCst) {
             return Box::pin(Never);
+        }
+        if self.instant.load(Ordering::SeqCst) {
+            return Box::pin(std::future::ready(()));
         }
         Box::pin(crate::host::sleep::Sleep::until(at))
     }

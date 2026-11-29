@@ -43,10 +43,46 @@ prompt fix_request(issue: UserText, failing: Untrusted<Str>, files: [Untrusted<F
 | `note` | trusted `Str` | A short line after the instruction | Reminders, constraints |
 | `include` | `Prompt` | The other prompt's sections, in place; including an untrusted prompt makes the result a `Prompt` | Composition |
 
-**Framing** uses the engine's own helpers, so Ratio and the native loop frame data identically:
-the harness tag names (`HARNESS_TAGS`) and the section's own tag are defused inside framed text
-(`<tag` becomes `<\tag`), control characters are removed from labels, and a label longer than
-200 characters is cut. A framed block cannot close itself early or fake another block.
+**Framing** uses the engine's own helpers, so Ratio and the native loop frame data identically.
+**Defusing** inserts `\` right after an **opener** that could start a tag or a marker, and
+changes nothing else:
+
+1. **Tag openers** (`<`, U+FF1C, U+FE64). After one, exactly U+0009, U+000A, U+000D and U+0020
+   (`TAG_SKIP`) are skipped, then a run of slashes (`/` or U+FF0F), then `TAG_SKIP` again. The
+   opener stays live only at the end of the text or before a character of `TAG_LIVE`: the ASCII
+   digits `0` to `9`, ``"#$%&'()*+,-.:;<=>?@[\]^`{}~``, `/` and space. Every other character
+   defuses it: every other control (vertical tab, form feed and U+007F included), every letter,
+   `_`, `|`, `!` and every non-ASCII character. No name list gates this, so `</data>`,
+   `<|im_start|>`, `<bos>` and `Vec<T>` all become `<\…`, and `a < b` becomes `a <\ b`, while
+   `a < 1`, `<=` and `<>` stay.
+2. **Gap characters** (for bracket openers): Unicode `White_Space`; every
+   `Default_Ignorable_Code_Point` (U+00AD, 034F, 061C, 115F–1160, 17B4–17B5, 180B–180F,
+   200B–200F, 202A–202E, 2060–206F, 3164, FE00–FE0F, FEFF, FFA0, FFF0–FFF8, 1BCA0–1BCA3,
+   1D173–1D17A, E0000–E0FFF); the other format characters (U+0600–0605, 06DD, 070F, 0890–0891,
+   08E2, FFF9–FFFB, 110BD, 110CD, 13430–1343F); and the combining marks U+0300–036F, 0483–0489,
+   0591–05BD, 1AB0–1AFF, 1DC0–1DFF, 20D0–20FF, FE20–FE2F.
+3. **Bracket openers** (`[`, U+FF3B). After one, a gap, an optional slash and a gap are read;
+   then the longest run of characters that fold to ASCII letters, digits or `_`, gap characters
+   inside it skipped. The fold maps U+FF01–FF5E to ASCII and the mathematical alphanumerics
+   (U+1D400–1D6A5 letters, U+1D7CE–1D7FF digits) to ASCII, then takes the first character of
+   the lower case, with U+017F to `s` and U+0131 to `i`. The opener is defused when the run, or
+   its part before its first gap character, is `inst`, `system_prompt`, `available_tools`,
+   `tool_calls`, `tool_results`, `tool_content` or `think`. So `xs[i]` and `[1]` stay.
+4. **Bound.** More than 16 characters skipped after an opener defuse it whatever follows, and so
+   do more than 16 gap characters inside a bracketed name; the lookahead stops at the bound, so
+   no run of skippable characters makes an opener look further.
+5. **Labels** have their control characters and `"` removed, are cut at 200 characters, and are
+   then defused (cutting after defusing could rebuild what defusing removed).
+6. **Transcript system messages.** A `context` transcript's system message becomes a prior user
+   turn holding it framed as data; in an included prompt, every untrusted `context` part is
+   framed as data. A system section never holds untrusted text.
+7. **Hash.** These lists, the fold, the bound, the harness tag names (`HARNESS_TAGS`) and the
+   framing texts are part of the `framing` digest in every framing package's IR hash.
+
+A `data` block is the data line, `<data label="…">`, the defused text and `</data>`, each on its
+own line; another agent's `task` is the task line, `<task from="agent">` (a `Brief` carries no
+origin at run time), the defused text and `</task>`. A framed block cannot close itself early,
+fake another block or open a role. The shared vectors are in `conformance/framing/`.
 
 **Order.** Sections render in written order, except that `system` sections always go to the
 system message and `context` sections always become prior messages before the final user message.
@@ -137,7 +173,8 @@ from `T` (chapter 03). The host uses the strongest mechanism the backend offers:
 3. **Validate and repair**: the schema is described in the prompt (the `format` section), the
    reply is parsed (the first JSON value in it, code fences tolerated), validated, and on failure
    the model is asked again with the violations as a `data` section, up to `repairs` times
-   (default 2). Each repair is a model call charged to the frame.
+   (default 2 where chapter 06 says ×1..3, 1 for `think.verify`'s ×1..2, and 0 where it says
+   ×1; at most 8, more is `Invalid`). Each repair is a model call charged to the frame.
 
 After all attempts, a reply that still does not validate raises `SchemaMismatch` with the
 violations. A constrained reply is validated too (grammars can drift on numeric ranges and

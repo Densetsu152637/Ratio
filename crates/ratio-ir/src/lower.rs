@@ -59,13 +59,22 @@ fn internal<T>(what: impl Into<String>) -> Res_<T> {
 }
 
 /// The prelude enums the interpreter builds values of itself (errors and results).
-pub const RUNTIME_ENUMS: [&str; 6] = [
+pub const RUNTIME_ENUMS: [&str; 14] = [
     "ErrorKind",
     "BudgetKind",
     "DeniedBy",
     "Result",
     "JsonType",
     "DiffOp",
+    // Stage 12's `model` and `think` built-ins build these.
+    "Fold",
+    "StopReason",
+    "StreamStop",
+    "Role",
+    "Winner",
+    "VerificationStatus",
+    "SearchStop",
+    "ConfidenceMethod",
 ];
 
 /// The prelude enums the frame readers (`meta.frame`, `meta.permissions`) build values of
@@ -1255,7 +1264,7 @@ impl Lowerer<'_> {
                 ArgSource::Default => ArgFrom::Default,
             })
             .collect();
-        let type_args = self.type_list(type_args)?;
+        let mut type_args = self.type_list(type_args)?;
         let kind = match self.item_ref(r)? {
             ExprKind::Item(id) => ExprKind::Call {
                 callee: Callee::Item(id),
@@ -1273,6 +1282,14 @@ impl Lowerer<'_> {
                         type_args,
                     }
                 } else {
+                    // A model built-in that decodes its reply gets its result type last
+                    // (stage 12): the interpreter decodes and validates at it.
+                    if crate::prompts::typed_result(&name) {
+                        let Some(t) = self.type_at(span) else {
+                            return internal("a typed model call without a type");
+                        };
+                        type_args.push(self.type_index(t)?);
+                    }
                     ExprKind::Effect {
                         builtin: name,
                         args: written,
@@ -1417,7 +1434,21 @@ impl Lowerer<'_> {
             out.push(match &s.kind {
                 S::System(x) => PromptPart::Section(SectionKind::System, vec![self.expr(x)?]),
                 S::Instruct(x) => PromptPart::Section(SectionKind::Instruct, vec![self.expr(x)?]),
-                S::Task(x) => PromptPart::Section(SectionKind::Task, vec![self.expr(x)?]),
+                S::Task(x) => {
+                    // Only a `Brief` from elsewhere is framed; `Str` and `UserText` are not.
+                    let brief = self.type_at(x.span).is_some_and(|t| {
+                        matches!(
+                            self.checked.types.get(t),
+                            Ty::Brief | Ty::UntrustedStr | Ty::Param(_)
+                        )
+                    });
+                    let kind = if brief {
+                        SectionKind::TaskBrief
+                    } else {
+                        SectionKind::Task
+                    };
+                    PromptPart::Section(kind, vec![self.expr(x)?])
+                }
                 S::Steps(x) => PromptPart::Section(SectionKind::Steps, vec![self.expr(x)?]),
                 S::Context(x) => PromptPart::Section(SectionKind::Context, vec![self.expr(x)?]),
                 S::Note(x) => PromptPart::Section(SectionKind::Note, vec![self.expr(x)?]),
@@ -1438,7 +1469,13 @@ impl Lowerer<'_> {
                     SectionKind::Example,
                     vec![self.expr(input)?, self.expr(output)?],
                 ),
-                S::Format(t) => PromptPart::Format(type_text(t)),
+                S::Format(t) => {
+                    let ty = match self.type_at(t.span) {
+                        Some(id) => Some(self.type_index(id)?),
+                        None => None,
+                    };
+                    PromptPart::Format(type_text(t), ty)
+                }
                 S::If { cond, then, else_ } => PromptPart::If {
                     cond: self.expr(cond)?,
                     then: self.prompt_parts(then)?,

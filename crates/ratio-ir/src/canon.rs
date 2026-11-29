@@ -14,8 +14,9 @@
 //! with the package hash, a node's number is its site id.
 //!
 //! The hash is `sha256` over the form, which starts with `ratio-ir <IR_VERSION>` and
-//! `stdlib <STDLIB_VERSION>` lines. The built-in prompt texts a package uses will be added to
-//! the form by stage 12; there are none before it.
+//! `stdlib <STDLIB_VERSION>` lines, and ends with a `prompts` line for each group of built-in
+//! prompt texts the package uses ([`crate::prompts`], stage 12): changing a text changes the
+//! hash of every package that relies on it, and of no other.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -119,6 +120,7 @@ fn write_package(program: &mut Program, package: usize, max_depth: usize) -> Opt
         depth: 0,
         max_depth,
         too_deep: false,
+        used: std::collections::BTreeSet::new(),
     };
     let _ = writeln!(w.out, "ratio-ir {IR_VERSION}");
     let _ = writeln!(w.out, "stdlib {STDLIB_VERSION}");
@@ -169,6 +171,7 @@ fn write_package(program: &mut Program, package: usize, max_depth: usize) -> Opt
         }
     }
     w.defs();
+    w.prompt_texts();
     let (out, too_deep) = (w.out, w.too_deep);
     program.enums = enums;
     program.types = types;
@@ -188,6 +191,8 @@ struct Writer<'a> {
     depth: usize,
     max_depth: usize,
     too_deep: bool,
+    /// The built-ins the package names, for its prompt-text lines.
+    used: std::collections::BTreeSet<String>,
 }
 
 impl Writer<'_> {
@@ -240,6 +245,23 @@ impl Writer<'_> {
     }
 
     /// The `defs` section: every type and enum referenced, in order of first reference.
+    /// The built-in prompt texts the package uses (stage 12): a `framing` line when any
+    /// built-in it names renders a prompt, then one line per built-in with texts of its own,
+    /// in name order, each with the `sha256` of its texts ([`crate::prompts`]). A package that
+    /// uses none has no such line, so its hash is unchanged.
+    fn prompt_texts(&mut self) {
+        if self.used.iter().any(|b| crate::prompts::uses_framing(b)) {
+            let d = crate::prompts::framing_digest();
+            let _ = writeln!(self.out, "prompts \"framing\" {}", ratio_check::hex(&d));
+        }
+        for b in &self.used {
+            if let Some(p) = crate::prompts::of(b) {
+                let d = crate::prompts::digest(p.texts);
+                let _ = writeln!(self.out, "prompts {} {}", quote(b), ratio_check::hex(&d));
+            }
+        }
+    }
+
     fn defs(&mut self) {
         self.out.push_str("defs\n");
         let (mut ti, mut ei) = (0, 0);
@@ -490,6 +512,7 @@ impl Writer<'_> {
                 );
             }
             ExprKind::Builtin(n) => {
+                self.used.insert(n.clone());
                 let _ = write!(self.out, "(builtin {})", quote(n));
             }
             ExprKind::Concat(xs) => {
@@ -617,6 +640,7 @@ impl Writer<'_> {
                         );
                     }
                     Callee::Builtin(n) => {
+                        self.used.insert(n.clone());
                         let _ = write!(self.out, "(builtin {})", quote(n));
                     }
                     Callee::Value(f) => {
@@ -634,6 +658,7 @@ impl Writer<'_> {
                 order,
                 type_args,
             } => {
+                self.used.insert(builtin.clone());
                 let _ = write!(self.out, "(effect {}", quote(builtin));
                 self.args(args, order, type_args);
                 self.out.push(')');
@@ -850,7 +875,7 @@ impl Writer<'_> {
                     self.exprs(xs);
                     self.out.push(')');
                 }
-                PromptPart::Format(t) => {
+                PromptPart::Format(t, _) => {
                     let _ = write!(self.out, " (format {})", quote(t));
                 }
                 PromptPart::If { cond, then, else_ } => {
