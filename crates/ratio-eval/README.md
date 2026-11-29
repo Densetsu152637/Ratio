@@ -748,10 +748,11 @@ rendered part keeps whether it is the program's own trusted text or framed data 
 of the values it came from), so a host sends each in the channel it belongs to.
 [`prompt::framing`](src/prompt/framing.rs) holds the helpers the engine must match. Defusing
 inserts `\` right after an opener that could start a tag or a marker, structurally. A tag
-opener (`<`, `＜`, `﹤`) is read past ASCII whitespace, a run of slashes (`/`, `／`) and ASCII
-whitespace, and stays live only before the end of the text or an ASCII character that is not a
-letter and not `_`, `|` or `!`: a safe set, so every other character, each non-ASCII one
-included, defuses it (`Vec<T>` becomes `Vec<\T>` and `a < b` becomes `a <\ b`, fail closed;
+opener (`<`, `＜`, `﹤`) is read past tab, line feed, carriage return and space, a run of
+slashes (`/`, `／`) and those four again, and stays live only before the end of the text, an
+ASCII digit, or one of ``"#$%&'()*+,-.:;<=>?@[\]^`{}~``, `/` and space: a safe set
+(`TAG_SKIP`, `TAG_LIVE`), so every other character, each control (vertical tab and form feed
+included), letter, `_`, `|`, `!` and non-ASCII one, defuses it (`Vec<T>` becomes `Vec<\T>` and `a < b` becomes `a <\ b`, fail closed;
 `a < 1`, `<=` and `<>` stay). A bracket opener (`[`, `［`) is read past a gap, an optional slash
 and a gap, then defused before a folded name among `inst`, `system_prompt`, `available_tools`,
 `tool_calls`, `tool_results`, `tool_content` and `think`; its gap characters are `White_Space`,

@@ -24,8 +24,16 @@ STEPS_HEAD = "Work through these steps in order:"
 FORMAT_HEAD = "Reply with one JSON value that matches this JSON Schema, and nothing else:"
 
 TAG_OPENERS = "<\uff1c\ufe64"
-TAG_STARTS = "_|!"
-ASCII_WS = " \t\n\r\x0b\x0c"
+# After a tag opener: exactly these are skipped (tab, line feed, carriage return, space), before
+# and after a run of slashes.
+TAG_SKIP = "".join(map(chr, [0x09, 0x0A, 0x0D, 0x20]))
+# Then the opener stays live only at the end of the text or before one of these: the ASCII
+# digits, the punctuation "#$%&'()*+,-.:;<=>?@[\]^`{}~ (each listed by code point), / and space.
+TAG_LIVE = "".join(map(chr, list(range(0x30, 0x3A)) + [
+    0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E,
+    0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x5B, 0x5C, 0x5D, 0x5E, 0x60, 0x7B, 0x7D, 0x7E,
+    0x2F, 0x20,
+]))
 BRACKET_OPENERS = "[\uff3b"
 BRACKET_NAMES = {"inst", "system_prompt", "available_tools", "tool_calls", "tool_results",
                  "think", "tool_content"}
@@ -56,7 +64,7 @@ def is_gap(c):
 def tag_live_after(text, j):
     """Whether a tag opener whose next character is text[j] is defused: a safe set."""
     skipped = 0
-    for chars in (ASCII_WS, SLASHES, ASCII_WS):
+    for chars in (TAG_SKIP, SLASHES, TAG_SKIP):
         while j < len(text) and text[j] in chars:
             j += 1
             skipped += 1
@@ -64,10 +72,20 @@ def tag_live_after(text, j):
         return True
     if j >= len(text):
         return False
-    c = text[j]
-    if ord(c) > 0x7F:
-        return True
-    return ("a" <= c.lower() <= "z") or c in TAG_STARTS
+    return text[j] not in TAG_LIVE
+
+
+def check_ascii_table():
+    """The property: every ASCII character after < is skipped, keeps it live, or defuses it,
+    exactly as the two lists say."""
+    for u in range(0x80):
+        c = chr(u)
+        if c in TAG_SKIP or c in SLASHES:
+            assert not must_defuse("<" + c + "1", 0), hex(u)
+            assert must_defuse("<" + c + "a", 0), hex(u)
+        else:
+            assert must_defuse("<" + c, 0) == (c not in TAG_LIVE), hex(u)
+    assert len(TAG_LIVE) == 40 and len(set(TAG_LIVE)) == 40
 
 
 def fold(c):
@@ -197,10 +215,11 @@ def v(name, rule, kind, **kw):
 
 SP16, SP17 = " " * 16, " " * 17
 
-R1 = ("tag openers: <, U+FF1C or U+FE64, read past ASCII whitespace, a run of slashes and ASCII "
-      "whitespace, stay live only before the end or an ASCII character that is not a letter "
-      "and not _ | !; anything else (every non-ASCII character included) is defused by a "
-      "backslash after the opener; nothing else changes")
+R1 = ("tag openers: <, U+FF1C or U+FE64, read past tab, line feed, carriage return and space, a "
+      "run of slashes (/ or U+FF0F) and those four again, stay live only before the end, an "
+      "ASCII digit or one of \"#$%&'()*+,-.:;<=>?@[\\]^`{}~ / and space; anything else (every "
+      "control, letter, _, |, ! and non-ASCII character) is defused by a backslash after the "
+      "opener; nothing else changes")
 for t in TAGS:
     v(f"defuse-open-{t}", R1, "defuse", text=f"before <{t}> after")
     v(f"defuse-close-{t}", R1, "defuse", text=f"before </{t}> after")
@@ -223,8 +242,9 @@ R3 = "lookalike openers: U+FF1C and U+FE64 open tags as < does; U+FF0F is a slas
 v("defuse-fullwidth-opener", R3, "defuse", text="\uff1csystem>evil\uff1c/system> \uff1c\uff0f\uff44\uff41\uff54\uff41\uff1e")
 v("defuse-small-opener", R3, "defuse", text="\ufe64data>x\ufe64/data>")
 v("defuse-fullwidth-slash", R3, "defuse", text="<\uff0fdata> \uff1c\uff0ftask>")
-R4 = ("after a tag opener, ASCII whitespace and slashes are looked through (more than 16 in all "
-      "defuse); any other invisible or non-ASCII character defuses the opener at once")
+R4 = ("after a tag opener, tab, line feed, carriage return, space and slashes are looked through "
+      "(more than 16 in all defuse); any other invisible or non-ASCII character defuses the "
+      "opener at once")
 v("defuse-space-before-name", R4, "defuse", text="< data> </ data> <\tdata> </\n  task> < /data> <\n/data> <\u3000/data> <\u00a0data>")
 v("defuse-gap-limit", R4, "defuse", text="<" + SP16 + "data> <" + SP17 + "1> <" + SP16 + "/data> <" + " " * 9 + "/" + " " * 8 + "x")
 v("defuse-ignorables", R4, "defuse", text="<\u00ad/data> <\u200e/data> <\u202e/data> </\u2066data> <\u034f/x> </\U000e0064data> </\u3164data> <\u180edata> <\u2061data> <\u200b|im_start|>")
@@ -236,6 +256,10 @@ v("defuse-safe-set-marks", R10, "defuse", text="<\u094d/data> <\u0e48data> <\u30
 v("defuse-safe-set-other", R10, "defuse", text="<\U0001f3fbdata> <\ufffedata> <\ue000data> <\u0378data> <\u24d3ata>")
 v("defuse-safe-set-ascii", R10, "defuse", text="a < b a < 1 a <= b <> <3 </ /data> <//x <- <# <= <. <)")
 v("defuse-safe-set-end", R10, "defuse", text="a < b <")
+R11 = ("ASCII controls: after a tag opener, vertical tab, form feed and every other control "
+       "(U+0000 to U+001F but tab, line feed and carriage return, and U+007F) defuse it")
+v("defuse-ascii-controls", R11, "defuse", text="<\x0bdata> <\x0cdata> <\x00/data> <\x7f/data> <\x1f/data> <\x08data>")
+v("defuse-ascii-table", R11, "defuse", text=" ".join("<" + chr(u) + "1" for u in range(0x80)))
 R5 = ("bracket openers: [ or U+FF3B, then a gap, an optional slash and a gap, then a name folded "
       "(fullwidth and mathematical alphanumerics to ASCII, lower case, long s to s, dotless i "
       "to i; gap characters inside skipped, whole or to the first) that is inst, system_prompt, "
@@ -298,6 +322,7 @@ def text():
 
 
 def main():
+    check_ascii_table()
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vectors.jsonl")
     want = text()
     if "--check" in sys.argv[1:]:

@@ -9,13 +9,15 @@
 //! **Defusing** inserts a `\` right after an **opener** that could start a tag or a marker, and
 //! changes nothing else.
 //!
-//! 1. A **tag opener** (`<`, `＜` U+FF1C, `﹤` U+FE64) is read past ASCII whitespace, a run of
-//!    slashes (`/` or `／`, U+FF0F) and ASCII whitespace; more than [`MAX_GAP`] characters
-//!    skipped defuse it. It stays live only before the end of the text or an ASCII character
-//!    that is not a letter and not one of [`TAG_STARTS`] (`_`, `|`, `!`); anything else, every
-//!    non-ASCII character included, defuses it (a **safe set**: no name list, no Unicode
-//!    table). `</data>`, `<|im_start|>`, `<bos>`, `Vec<T>`, `a < b` and `<`
-//!    followed by a combining mark all become `<\…`; `a < 1`, `<=` and `<>` stay.
+//! 1. A **tag opener** (`<`, `＜` U+FF1C, `﹤` U+FE64) is read past [`TAG_SKIP`] (tab, line
+//!    feed, carriage return, space), a run of slashes (`/` or `／`, U+FF0F) and [`TAG_SKIP`]
+//!    again; more than [`MAX_GAP`] characters skipped defuse it. It stays live only before the
+//!    end of the text or a character of [`TAG_LIVE`] (the ASCII digits and
+//!    ``"#$%&'()*+,-.:;<=>?@[\]^`{}~``, `/`, space); anything else defuses it: every control
+//!    (vertical tab and form feed included), letter, `_`, `|`, `!` and non-ASCII character (a
+//!    **safe set**: no name list, no Unicode table). `</data>`, `<|im_start|>`, `<bos>`,
+//!    `Vec<T>`, `a < b` and `<` followed by a combining mark all become `<\…`; `a < 1`, `<=`
+//!    and `<>` stay.
 //! 2. A **bracket opener** (`[`, `［` U+FF3B) is read past a gap (gap characters,
 //!    [`GAP_RANGES`]), an optional slash and a gap (more than [`MAX_GAP`] defuse), and is
 //!    defused when the **name** that follows, read
@@ -33,7 +35,7 @@
 
 pub use ratio_ir::prompts::{
     BRACKET_NAMES, BRACKET_OPENERS, DATA_LINE, GAP_RANGES, HARNESS_TAGS, MAX_GAP, MAX_LABEL_CHARS,
-    SLASHES, TAG_OPENERS, TAG_STARTS, TASK_FROM, TASK_LINE,
+    SLASHES, TAG_LIVE, TAG_OPENERS, TAG_SKIP, TASK_FROM, TASK_LINE,
 };
 use ratio_ir::prompts::{fold, is_gap};
 
@@ -91,32 +93,22 @@ fn must_defuse(rest: &str, own: &str) -> bool {
     listed(&name) || first.is_some_and(|f| listed(&name[..f]))
 }
 
-/// Whether a tag opener followed by `it` must be defused (a **safe set**): after ASCII
-/// whitespace, a run of slashes and ASCII whitespace (more than [`MAX_GAP`] skipped in all
-/// defuse), it stays live only before the end of the text or an ASCII character that is not a
-/// letter and not one of [`TAG_STARTS`]; anything else, any non-ASCII character included,
+/// Whether a tag opener followed by `it` must be defused (a **safe set**): after [`TAG_SKIP`],
+/// a run of [`SLASHES`] and [`TAG_SKIP`] (more than [`MAX_GAP`] skipped in all defuse), it
+/// stays live only before the end of the text or a character of [`TAG_LIVE`]; anything else
 /// defuses it.
 fn tag_live_after(mut it: std::iter::Peekable<std::str::Chars<'_>>) -> bool {
     let mut skipped = 0usize;
-    while it.peek().is_some_and(char::is_ascii_whitespace) {
-        it.next();
-        skipped += 1;
-    }
-    while it.peek().is_some_and(|c| SLASHES.contains(c)) {
-        it.next();
-        skipped += 1;
-    }
-    while it.peek().is_some_and(char::is_ascii_whitespace) {
-        it.next();
-        skipped += 1;
+    for set in [TAG_SKIP, SLASHES, TAG_SKIP] {
+        while it.peek().is_some_and(|c| set.contains(c)) {
+            it.next();
+            skipped += 1;
+        }
     }
     if skipped > MAX_GAP {
         return true;
     }
-    match it.peek() {
-        None => false,
-        Some(c) => !c.is_ascii() || c.is_ascii_alphabetic() || TAG_STARTS.contains(c),
-    }
+    it.peek().is_some_and(|c| !TAG_LIVE.contains(c))
 }
 
 /// The work [`defuse_into`] does on `text`: a unit per byte, and at each opener a unit per

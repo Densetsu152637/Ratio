@@ -52,15 +52,26 @@ pub const HARNESS_TAGS: &[&str] = &[
     "user",
 ];
 
-/// The characters that open a tag: `<`, and its fullwidth and small lookalikes. After one,
-/// ASCII whitespace, a run of slashes and ASCII whitespace, it stays live only before the end
-/// of the text or an ASCII character that is not a letter and not one of [`TAG_STARTS`]; any
-/// other character (every non-ASCII one included) defuses it. No name list, no Unicode table.
+/// The characters that open a tag: `<`, and its fullwidth and small lookalikes. After one, the
+/// characters of [`TAG_SKIP`], a run of [`SLASHES`] and [`TAG_SKIP`] again are read past; it
+/// stays live only before the end of the text or a character of [`TAG_LIVE`], and every other
+/// character defuses it. No name list, no Unicode table.
 pub const TAG_OPENERS: &[char] = &['<', '\u{FF1C}', '\u{FE64}'];
 
-/// The ASCII characters besides letters that, after a tag opener (and its ASCII whitespace and
-/// slashes), defuse it: `_`, `|` and `!`. Every non-ASCII character defuses it too.
-pub const TAG_STARTS: &[char] = &['_', '|', '!'];
+/// The whitespace read past after a tag opener, before and after its slashes: exactly tab,
+/// line feed, carriage return and space (U+0009, U+000A, U+000D, U+0020). Vertical tab, form
+/// feed and every other control are not skipped, so they defuse the opener.
+pub const TAG_SKIP: &[char] = &['\t', '\n', '\r', ' '];
+
+/// The characters before which a tag opener (after its skipped whitespace and slashes) stays
+/// live: the ASCII digits and the punctuation ``"#$%&'()*+,-.:;<=>?@[\]^`{}~``, `/` and space.
+/// Every other character defuses it: all controls (U+0000 to U+001F, U+007F), letters, `_`,
+/// `|`, `!` and every non-ASCII character.
+pub const TAG_LIVE: &[char] = &[
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '"', '#', '$', '%', '&', '\'', '(', ')', '*',
+    '+', ',', '-', '.', ':', ';', '<', '=', '>', '?', '@', '[', '\\', ']', '^', '`', '{', '}', '~',
+    '/', ' ',
+];
 
 /// The characters that open a bracketed marker: `[` and its fullwidth form.
 pub const BRACKET_OPENERS: &[char] = &['[', '\u{FF3B}'];
@@ -209,10 +220,14 @@ pub fn framing_digest_with(tags: &[&str]) -> [u8; 32] {
         ("tag_openers", chars(TAG_OPENERS)),
         (
             "tag_rule",
-            "ascii-whitespace,slash-run,ascii-whitespace;live:end|ascii-non-letter-not-starts"
-                .to_owned(),
+            format!(
+                "skip:{};slashes:{};skip:{};live:end,{}",
+                chars(TAG_SKIP),
+                chars(SLASHES),
+                chars(TAG_SKIP),
+                chars(TAG_LIVE)
+            ),
         ),
-        ("tag_starts", chars(TAG_STARTS)),
         ("bracket_openers", chars(BRACKET_OPENERS)),
         ("bracket_names", BRACKET_NAMES.join(",")),
         ("slashes", chars(SLASHES)),

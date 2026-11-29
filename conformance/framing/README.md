@@ -22,10 +22,13 @@ digest in the IR hash covers them):
 
 - Defusing inserts `\` right after an opener that could start a tag or a marker, and changes
   nothing else. More than 16 characters skipped after an opener defuse it whatever follows.
-- A tag opener (`<`, `＜` U+FF1C, `﹤` U+FE64) is read past ASCII whitespace, a run of slashes
-  (`/` or `／`, U+FF0F) and ASCII whitespace. It stays live only before the end of the text or
-  an ASCII character that is not a letter and not `_`, `|` or `!`; anything else, every
-  non-ASCII character included, defuses it (a safe set: no name list and no Unicode table).
+- A tag opener (`<`, `＜` U+FF1C, `﹤` U+FE64) is read past exactly tab, line feed, carriage
+  return and space (U+0009, U+000A, U+000D, U+0020), a run of slashes (`/` or `／`, U+FF0F) and
+  those four again. It stays live only before the end of the text, an ASCII digit, or one of
+  ``"#$%&'()*+,-.:;<=>?@[\]^`{}~``, `/` and space; anything else defuses it: every control
+  (vertical tab, form feed and U+007F included), letter, `_`, `|`, `!` and non-ASCII character
+  (a safe set: no name list and no Unicode table; both lists are spelled out by code point in
+  the `framing` digest).
   `</data>`, `<|im_start|>`, `<bos>`, `<tool_response>`, `Vec<T>`, `a < b` (to `a <\ b`) and
   `<` before a combining mark all become `<\…`; `a < 1`, `<=`, `<>` and `</ /data>` stay.
 - A bracket opener (`[`, `［` U+FF3B) is read past a gap (Unicode `White_Space`, every
