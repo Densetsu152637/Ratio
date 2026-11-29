@@ -1,0 +1,25 @@
+// arg: secret [3]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps =
+// case loop: value {"kind": "ok", "value": 8}
+
+// Pair 16 when every step succeeds: the chain block (with a `let` between its binds) and the
+// combinators it desugars to give `Ok` of the final value, with the same labels and steps.
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn f(xs: [Int]) -> Result<Int> { xs.map(|x| ok(x)).first() ?? ok(0) }
+fn g(a: Int) -> Result<Int> { ok(a * 2) }
+fn loop_b(xs: [Int]) -> Result<Int> {
+  either.and_then(f(xs), |a| {
+    let c = a + 1
+    either.and_then(g(c), |b| Ok { value: b })
+  })
+}
+fn vec_a(xs: [Int]) -> Result<Int> {
+  do {
+    a <- f(xs)
+    let c = a + 1
+    b <- g(c)
+    b
+  }
+}

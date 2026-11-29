@@ -996,6 +996,35 @@ impl Checker<'_> {
         }
     }
 
+    /// Walks a call's arguments; whether one is derived. A branching combinator's callback runs
+    /// on one branch of its receiver: it is guarded by it, a model-only guard when the receiver
+    /// is derived (design R-6).
+    fn walk_args(
+        &self,
+        st: &mut St<'_>,
+        args: &[ast::Arg],
+        branching: bool,
+        has_receiver: bool,
+        mut from_receiver: bool,
+    ) -> bool {
+        let mut d = false;
+        for (k, a) in args.iter().enumerate() {
+            let callback = branching && (k > 0 || has_receiver);
+            let x = if callback {
+                Self::guarded(st, (from_receiver, from_receiver), |st| {
+                    self.ex(st, &a.value)
+                })
+            } else {
+                self.ex(st, &a.value)
+            };
+            if branching && k == 0 && !has_receiver {
+                from_receiver = x;
+            }
+            d |= x;
+        }
+        d
+    }
+
     /// A call: walks its parts, reports it if it is a watched effect under model-only guards,
     /// and says whether its result is derived.
     fn lint_call(
@@ -1030,22 +1059,7 @@ impl Checker<'_> {
             }
             d |= dc;
         }
-        for (k, a) in args.iter().enumerate() {
-            // A branching combinator's callback runs on one branch of its receiver: guarded
-            // by it, a model-only guard when the receiver is derived (design R-6).
-            let callback = branching && (k > 0 || has_receiver);
-            let x = if callback {
-                Self::guarded(st, (from_receiver, from_receiver), |st| {
-                    self.ex(st, &a.value)
-                })
-            } else {
-                self.ex(st, &a.value)
-            };
-            if branching && k == 0 && !has_receiver {
-                from_receiver = x;
-            }
-            d |= x;
-        }
+        d |= self.walk_args(st, args, branching, has_receiver, from_receiver);
         let (effects, derived) = if let Some(r) = info.and_then(|i| i.callee) {
             match (r.origin, self.sig(r)) {
                 (Origin::Std(_), ItemSig::Fn(sig)) => {

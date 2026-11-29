@@ -49,9 +49,9 @@ pub(crate) struct LoopCx {
 pub(crate) struct FnCx {
     pub(crate) ret: Ret,
     pub(crate) loops: Vec<LoopCx>,
-    /// The functional syntax whose body this closure is (`a comprehension`, `a \`_\`
-    /// closure`, `the bind at 4:3`): no `return`, `break` or `continue` may leave it, and it
-    /// may not assign a `var` declared outside it (design FS-1, FS-2, R-5).
+    /// The functional syntax whose body this closure is ("a comprehension", "a `_` closure",
+    /// "the bind at 4:3"): no `return`, `break` or `continue` may leave it, and it may not
+    /// assign a `var` declared outside it (design FS-1, FS-2, R-5).
     pub(crate) sugar: Option<String>,
 }
 

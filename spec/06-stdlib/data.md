@@ -126,9 +126,8 @@ keep these relations (the equivalence corpus, `conformance/equiv/`, tests them):
   `result` form's, which contain the `match` form's; they are equal when the final value
   depends on every bound value. When an expression raises, the combinators and the `match`es
   propagate the raise and `result` returns it as an `Err`.
-- **Options (E-8).** Once `maybe.unwrap_or` lands (it is pending the functional-syntax slice),
-  `x.unwrap_or(d)` is `x ?? d`: lazy in `d`, and the same in value, labels
-  and steps. `maybe.map(x, f)` equals `if let v = x { f(v) } else { none }` in value; its labels
+- **Options (E-8).** `x.unwrap_or(d)` is `x ?? d`: lazy in `d`, and the same in value, labels
+  and steps (one IR). `maybe.map(x, f)` equals `if let v = x { f(v) } else { none }` in value; its labels
   contain it, since the `if let` drops the labels of a `none`.
 - **Lists of results (E-9).** `either.traverse(xs, f)`, `result(|| list.map(xs, |x| either.or_raise(f(x))))`
   and the loop that pushes `f(x)?` inside `result` agree on the value and on the first failing
@@ -307,7 +306,7 @@ is built, one unit per element and per character.
 | `list.slice` | `<T>(xs: [T], start: Int, end: Int? = none) -> [T]` | Elements `start..end`, negative from the end, clamped | — |
 | `list.scan` | `<T, A>(xs: [T], init: A, f: fn(A, T) -> A) -> [A]` | The running accumulator after each element: `fold` that keeps every step, one result per element (`init` itself is not in the result) | Errors of `f` |
 | `list.zip_with` | `<A, B, C>(xs: [A], ys: [B], f: fn(A, B) -> C) -> [C]` | `f` on the pairs, up to the shorter length | Errors of `f` |
-| `list.comprehend` | `<T, U>(xs: [T], keep: fn(T) -> Bool, f: fn(T) -> U) -> [U]` | **Internal**: what a comprehension with `if` clauses lowers to; programs do not name it. For each element in order, `keep`, and `f` only when `keep` returned `true` (the order of a loop's condition and element) | Errors of `keep` and `f` |
+| `list.comprehend` | `<T, U>(xs: [T], keep: fn(T) -> Bool, f: fn(T) -> U) -> [U]` | **Internal**: what a comprehension with `if` clauses lowers to; programs do not name it (`C0052`). For each element in order, `keep`, and `f` only when `keep` returned `true` (the order of a loop's condition and element) | Errors of `keep` and `f` |
 
 `scan` and `zip_with` are `linear` callback built-ins that call `f` once per element or pair in
 index order and stop at the first error. `comprehend` has `filter` semantics: its result's own
@@ -618,10 +617,9 @@ meaning of optional chaining and is `list.map` on a present list, say).
 | `maybe.is_some` | `<T>(x: T?) -> Bool` | Whether it is present | — |
 | `maybe.is_none` | `<T>(x: T?) -> Bool` | Whether it is `none` | — |
 
-`unwrap_or` is not a built-in, and is **pending the functional-syntax slice** (until it lands,
-`x.unwrap_or(d)` has no method to resolve to): the checker will resolve the method `x.unwrap_or(d)` and the call
+`unwrap_or` is not a built-in: the checker resolves the method `x.unwrap_or(d)` and the call
 `maybe.unwrap_or(x, d)` to `x ?? d`, so that `d` is evaluated only when `x` is `none` (naming it
-as a function value is a check error).
+as a function value is a check error, `C0052`).
 
 **Labels.** The receiver's labels `Lx` (the present value's own labels, or those of the `none`)
 are added to every result. `filter` adds the labels of `p`'s result too, since it decided what

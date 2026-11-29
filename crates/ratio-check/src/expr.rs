@@ -283,12 +283,11 @@ impl Checker<'_> {
             ExprKind::Comprehension { element, clauses } => {
                 self.comprehension(b, element, clauses, expected)
             }
-            ExprKind::Placeholder => match b.holes.last().copied() {
-                Some(id) => {
+            ExprKind::Placeholder => {
+                if let Some(id) = b.holes.last().copied() {
                     self.res(b, e.span, crate::tables::Res::Local(id));
                     self.local_info(b, id).ty
-                }
-                None => {
+                } else {
                     self.report(
                         b.origin(),
                         Code::UnknownName,
@@ -297,7 +296,7 @@ impl Checker<'_> {
                     );
                     TypeId::ERROR
                 }
-            },
+            }
             ExprKind::Implicit { hole, body } => self.implicit(b, *hole, body, expected, None),
             ExprKind::Receiver => b.stages.last().copied().unwrap_or(TypeId::ERROR),
             ExprKind::Propagate(inner) => self.propagate(b, e.span, inner, expected),
@@ -527,7 +526,7 @@ impl Checker<'_> {
                 b,
                 head.span,
                 ("list", name),
-                vec![source, SArg::Lambda(body(false))],
+                &[source, SArg::Lambda(body(false))],
                 expected,
             );
         }
@@ -543,7 +542,7 @@ impl Checker<'_> {
             b,
             head.span,
             ("list", "comprehend"),
-            vec![source, SArg::Lambda(keep), SArg::Lambda(body(true))],
+            &[source, SArg::Lambda(keep), SArg::Lambda(body(true))],
             want,
         );
         if !flatten {
@@ -554,7 +553,7 @@ impl Checker<'_> {
             b,
             at,
             ("list", "flatten"),
-            vec![SArg::Typed(t, head.span)],
+            &[SArg::Typed(t, head.span)],
             expected,
         )
     }
@@ -578,7 +577,7 @@ impl Checker<'_> {
                 b,
                 pattern.span,
                 ("list", "range"),
-                vec![SArg::Expr(lhs), SArg::Expr(rhs)],
+                &[SArg::Expr(lhs), SArg::Expr(rhs)],
                 None,
             );
             self.record_type(b.module, iter.span, TypeId::RANGE);
@@ -593,7 +592,7 @@ impl Checker<'_> {
                     b,
                     pattern.span,
                     ("map", "entries"),
-                    vec![SArg::Typed(t, iter.span)],
+                    &[SArg::Typed(t, iter.span)],
                     None,
                 );
                 Some(SArg::Typed(t, iter.span))
@@ -692,7 +691,7 @@ impl Checker<'_> {
                         b,
                         stmt.span,
                         (module, "and_then"),
-                        vec![
+                        &[
                             SArg::Typed(t, value.span),
                             SArg::Lambda(Lambda {
                                 pattern,
@@ -791,7 +790,7 @@ impl Checker<'_> {
                 b,
                 span,
                 ("either", "or_raise"),
-                vec![SArg::Typed(t, inner.span)],
+                &[SArg::Typed(t, inner.span)],
                 expected,
             ),
             found => {

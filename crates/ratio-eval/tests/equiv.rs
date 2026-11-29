@@ -16,6 +16,7 @@
 //! // case equiv: labels =                   ... with equal labels at every level (E-3)
 //! // case equiv: labels >=                  ... with labels containing the loop's (E-3)
 //! // case equiv: steps <= +2                ... charged at most the loop's steps plus 2 (E-5)
+//! // case equiv: steps =                    ... charged exactly the loop's steps (one IR)
 //! // case equiv: error User at 2            both raise `User`, the message saying `at 2` (E-4)
 //! // case equiv: error Budget steps         both raise `Budget { which: steps }`
 //! // case equiv: error Invalid              both raise `Invalid`
@@ -33,9 +34,11 @@
 //! its own and `[1, secret 2]` has one labelled element. Plain values carry no label.
 //!
 //! Pairs 16, 17, 19 and 20 of the design run here with `either.or_raise` in place of `?` (and
-//! `either.and_then` in place of a chain block). Pair 18 (`unwrap_or`) and the chain block and
-//! `?` themselves wait for the functional-syntax slice, pair 21 (in-place fast paths) for the
-//! slice that adds them; pair 13 and the `par_map` pair run here because the forms exist.
+//! `either.and_then` in place of a chain block), and since slice F with `?` and the chain block
+//! themselves against those forms (`16d`, `16e`, `17b`, `19d`, `20b`: one IR, so equal value,
+//! labels and steps); pair 18 (`unwrap_or` against `??`) likewise. Pair 21 (in-place fast
+//! paths) waits for the slice that adds them; pair 13 and the `par_map` pair run here because
+//! the forms exist.
 
 mod support;
 
@@ -165,6 +168,9 @@ enum Check {
     SameValue,
     Labels(bool),
     Steps(i64),
+    /// Exactly the loop's steps: the two forms are one IR (slice F's sugar against what it
+    /// desugars to).
+    StepsEqual,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -225,6 +231,7 @@ fn check_of(text: &str, relation: bool) -> Result<Check, String> {
         (["ok-or-error", rest @ ..], false) => Check::OkOrError(error_want(rest)?),
         (["labels", "="], true) => Check::Labels(true),
         (["labels", ">="], true) => Check::Labels(false),
+        (["steps", "="], true) => Check::StepsEqual,
         (["steps", "<=", k], true) => {
             Check::Steps(k.parse().map_err(|_| format!("bad step slack `{k}`"))?)
         }
@@ -517,6 +524,14 @@ fn check_relation(
                 && v > l + k
             {
                 why.push(format!("{who}: {v} steps, over the loop's {l} + {k}"));
+            }
+        }
+        Check::StepsEqual => {
+            if vp.steps != lp.steps {
+                why.push(format!(
+                    "{who}: {} steps, the loop's are {} (expected equal)",
+                    vp.steps, lp.steps
+                ));
             }
         }
         Check::SameValue | Check::Labels(_) => {

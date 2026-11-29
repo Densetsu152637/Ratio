@@ -1235,7 +1235,7 @@ impl Checker<'_> {
         b: &mut Body,
         key: Span,
         (module, name): (&'static str, &'static str),
-        args: Vec<SArg<'_>>,
+        args: &[SArg<'_>],
         expected: Option<TypeId>,
     ) -> TypeId {
         let r = match self.std_module(module) {

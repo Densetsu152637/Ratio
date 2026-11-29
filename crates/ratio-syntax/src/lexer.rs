@@ -724,6 +724,11 @@ impl<'a> Lexer<'a> {
         self.pendings.push(Pending { kind, depth });
     }
 
+    /// The head of a `fn`, `harness` or `prompt` (an `item`'s body may take `where`).
+    fn add_head(&mut self, prompt: bool, item: bool) {
+        self.add_pending(PendKind::Head { prompt, item });
+    }
+
     fn add_pat(&mut self, end: PatEnd) {
         if self.pats.len() < HINT_CAP {
             let depth = self.stack.len();
@@ -1092,27 +1097,18 @@ impl<'a> Lexer<'a> {
                 };
                 if head {
                     let item = self.stack.is_empty() && next.starts_with(is_ident_start);
-                    self.add_pending(PendKind::Head {
-                        prompt: false,
-                        item,
-                    });
+                    self.add_head(false, item);
                 }
             }
             Keyword::Harness => {
                 if next.starts_with(is_ident_start) {
                     let item = self.stack.is_empty();
-                    self.add_pending(PendKind::Head {
-                        prompt: false,
-                        item,
-                    });
+                    self.add_head(false, item);
                 }
             }
             Keyword::Prompt => {
                 if next.starts_with(is_ident_start) {
-                    self.add_pending(PendKind::Head {
-                        prompt: true,
-                        item: false,
-                    });
+                    self.add_head(true, false);
                 } else if next.starts_with('{') {
                     self.add_pending(PendKind::PromptBlock);
                 }

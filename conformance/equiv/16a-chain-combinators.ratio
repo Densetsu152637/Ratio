@@ -10,7 +10,7 @@
 // came out of a secret list), `g` an `Err` of kind `User` tag `b`. Both return the same `Err`
 // (kind, message, data and site: `g`'s `fail` is the site), and B's labels contain C's: each
 // `and_then` adds its receiver's own labels, where `or_raise` hands the error back with only
-// the labels it already had. The chain block itself (form A, equal to B) waits for stage F.
+// the labels it already had. The chain block itself (form A) is B exactly (16d).
 fn ok(x: Int) -> Result<Int> { Ok { value: x } }
 fn f(xs: [Int]) -> Result<Int> { xs.map(|x| ok(x)).first() ?? ok(0) }
 fn g(a: Int) -> Result<Int> { Err { error: fail("b", "b after {a}") } }
