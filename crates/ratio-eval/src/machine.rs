@@ -25,8 +25,8 @@ use std::task::Waker;
 use ratio_ir::{ArgFrom, AssignOp, BinOp, Loc, UnOp};
 
 use crate::builtins::{
-    BUILTINS, Builtin, Class, Compiled, Imp, PureFn, ReCache, Resume, Task, TaskStep, output_size,
-    pre_work,
+    BUILTINS, Builtin, CallArgs, Class, Compiled, Imp, PureFn, ReCache, Resume, Task, TaskStep,
+    output_size, pre_work,
 };
 use crate::error::{Class as ErrClass, Kind, RtError, raise, raise_with};
 use crate::fork::{Fence, ForkInfo, ForkKind, Joined, TimeoutScope};
@@ -309,11 +309,6 @@ impl Default for Value {
 }
 
 #[derive(Debug)]
-struct Env {
-    slots: Vec<Slot>,
-}
-
-#[derive(Debug)]
 enum Signal {
     Raise(RtError),
     Break(Value),
@@ -435,7 +430,7 @@ enum K {
     Entry {
         func: u32,
         next: u32,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
     },
     Task {
         task: Box<dyn Task>,
@@ -489,7 +484,7 @@ enum K {
     Override {
         node: NodeId,
         f: Option<Value>,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
     },
     /// A cache lookup waits for the scheduler ([`Machine::cache_answer`]).
     CacheWait(Box<crate::control::Lookup>),
@@ -682,7 +677,12 @@ fn large(v: &Value, t: crate::pool::Thresholds) -> bool {
 pub struct Machine {
     p: Arc<Prepared>,
     ctl: Vec<K>,
-    envs: Vec<Env>,
+    /// The locals of every call in progress, one stack for the machine (a branch has its own):
+    /// the current call's slots are `slots[base..]` (LV-2).
+    slots: Vec<Slot>,
+    /// The bases of the calls below the current one.
+    bases: Vec<usize>,
+    base: usize,
     mode: Mode,
     consts: Vec<Option<Value>>,
     prompts: Vec<Vec<Section>>,
@@ -726,7 +726,7 @@ pub struct Machine {
     /// In replay: the step count this branch stops at (its recorded total).
     step_cap: Option<u64>,
     /// The entry and its arguments, entered on the first `run`.
-    start: Option<(u32, Vec<Option<Value>>)>,
+    start: Option<(u32, CallArgs)>,
     /// What the evaluation's machines share (package state, the session store, the seed).
     shared: Arc<crate::control::Shared>,
     /// What this machine tells the scheduler as it runs (cache producers, closed frames).
@@ -805,7 +805,9 @@ impl Machine {
         let mut m = Machine {
             p,
             ctl: Vec::new(),
-            envs: Vec::new(),
+            slots: Vec::new(),
+            bases: Vec::new(),
+            base: 0,
             mode: Mode::Done,
             consts,
             prompts: Vec::new(),
@@ -844,7 +846,7 @@ impl Machine {
         given.resize(m.p.funcs[func as usize].params.len(), None);
         // The entry is entered on the first `run`, once the host frames open through is set:
         // an entry harness's frame is opened through the host like any other.
-        m.start = Some((func, given));
+        m.start = Some((func, given.into()));
         Ok(m)
     }
 
@@ -1119,22 +1121,58 @@ impl Machine {
     // ---- locals ----
 
     fn get(&self, slot: u32) -> Option<Value> {
-        self.envs
-            .last()?
-            .slots
-            .get(slot as usize)
-            .map(|s| s.value.clone())
+        self.local(slot).map(|s| s.value.clone())
+    }
+
+    /// The current call's slot `slot`, if it has one.
+    fn local(&self, slot: u32) -> Option<&Slot> {
+        if self.bases.is_empty() {
+            return None;
+        }
+        self.slots.get(self.base.checked_add(slot as usize)?)
     }
 
     fn set(&mut self, slot: u32, value: Value) {
         let level = self.level;
+        if self.bases.is_empty() {
+            return;
+        }
         if let Some(s) = self
-            .envs
-            .last_mut()
-            .and_then(|e| e.slots.get_mut(slot as usize))
+            .base
+            .checked_add(slot as usize)
+            .and_then(|i| self.slots.get_mut(i))
         {
             *s = Slot { value, level };
         }
+    }
+
+    /// Opens the locals of a call: `n` slots, each holding `()` bound at `level`.
+    fn push_env(&mut self, n: u32, level: u32) {
+        self.bases.push(self.base);
+        self.base = self.slots.len();
+        self.slots.resize(
+            self.base + n as usize,
+            Slot {
+                value: Value::unit(),
+                level,
+            },
+        );
+    }
+
+    /// Closes the current call's locals.
+    fn pop_env(&mut self) {
+        if let Some(below) = self.bases.pop() {
+            self.slots.truncate(self.base);
+            self.base = below;
+        }
+    }
+
+    /// The current call's slots.
+    fn env_slots(&self) -> &[Slot] {
+        if self.bases.is_empty() {
+            return &[];
+        }
+        self.slots.get(self.base..).unwrap_or(&[])
     }
 
     // ---- patterns ----
@@ -1294,7 +1332,7 @@ impl Machine {
         &mut self,
         p: &Prepared,
         func: u32,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
         captured: &[(u32, Value)],
         loc: Loc,
     ) {
@@ -1306,7 +1344,7 @@ impl Machine {
         &mut self,
         p: &Prepared,
         func: u32,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
         captured: &[(u32, Value)],
         loc: Loc,
         kind: FrameKind,
@@ -1325,19 +1363,12 @@ impl Machine {
             return;
         }
         self.depth += 1;
-        let mut slots = vec![
-            Slot {
-                value: Value::unit(),
-                level: self.level
-            };
-            f.slots as usize
-        ];
+        self.push_env(f.slots, self.level);
         for (s, v) in captured {
-            if let Some(slot) = slots.get_mut(*s as usize) {
+            if let Some(slot) = self.slots.get_mut(self.base + *s as usize) {
                 slot.value = v.clone();
             }
         }
-        self.envs.push(Env { slots });
         self.ctl.push(K::CallRet);
         if f.kind == FuncKind::Harness {
             // From here until the frame opens, the defaults and the declared configuration
@@ -1361,7 +1392,7 @@ impl Machine {
         p: &Prepared,
         func: u32,
         mut next: u32,
-        mut args: Vec<Option<Value>>,
+        mut args: CallArgs,
         loc: Loc,
     ) {
         let f = &p.funcs[func as usize];
@@ -1417,14 +1448,7 @@ impl Machine {
     }
 
     /// Calls a function value with its arguments in parameter order.
-    fn invoke(
-        &mut self,
-        p: &Prepared,
-        f: &Value,
-        args: Vec<Option<Value>>,
-        type_args: &[u32],
-        loc: Loc,
-    ) {
+    fn invoke(&mut self, p: &Prepared, f: &Value, args: CallArgs, type_args: &[u32], loc: Loc) {
         if !f.labels.is_empty() {
             self.ctl.push(K::AddLabels(f.labels));
         }
@@ -1437,7 +1461,6 @@ impl Machine {
                 _ => self.invalid("this item is not a function", Labels::NONE, loc),
             },
             Repr::Closure(c) => {
-                let c = Arc::clone(c);
                 self.enter(p, c.func, args, &c.captured, loc);
             }
             Repr::Builtin(b) => self.call_builtin(p, *b, &args, type_args, loc),
@@ -1717,7 +1740,16 @@ impl Machine {
                         n,
                         loc,
                     });
-                    return self.invoke(p, &f, args.into_iter().map(Some).collect(), &[], loc);
+                    return self.invoke(p, &f, CallArgs::from(args), &[], loc);
+                }
+                Ok(TaskStep::Invoke(f, args)) => {
+                    self.ctl.push(K::Task {
+                        task,
+                        class,
+                        n,
+                        loc,
+                    });
+                    return self.invoke(p, &f, args, &[], loc);
                 }
                 Ok(TaskStep::Charge(steps)) => {
                     if let Err(e) = self.charge(steps, loc) {
@@ -1847,9 +1879,7 @@ impl Machine {
                     if let Some(v) = &self.consts[*i as usize] {
                         self.mode = Mode::Ret(v.clone());
                     } else {
-                        self.envs.push(Env {
-                            slots: vec![Slot::default(); *slots as usize],
-                        });
+                        self.push_env(*slots, 0);
                         self.ctl.push(K::Const(*i));
                         self.mode = Mode::Eval(*c);
                     }
@@ -2172,11 +2202,7 @@ impl Machine {
         };
         // The branch restriction (chapter 03): a `var` declared outside a concurrent branch
         // cannot be assigned inside it.
-        let declared = self
-            .envs
-            .last()
-            .and_then(|e| e.slots.get(*slot as usize))
-            .map(|s| s.level);
+        let declared = self.local(*slot).map(|s| s.level);
         if declared != Some(self.level) {
             let mut e = raise(
                 &self.p,
@@ -2727,7 +2753,7 @@ impl Machine {
                 type_args,
                 ..
             } => {
-                let args = arrange(order, vals);
+                let args = arrange(order, vals).into_vec();
                 if self.opening > 0 {
                     let e = raise(
                         &p,
@@ -2857,10 +2883,14 @@ impl Machine {
         &mut self,
         p: &Prepared,
         n: &Arc<crate::value::NativeData>,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
         loc: Loc,
     ) {
-        let args: Vec<Value> = args.into_iter().map(Option::unwrap_or_default).collect();
+        let args: Vec<Value> = args
+            .into_vec()
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect();
         let task = crate::model::native_task(n, args);
         self.ctl.push(K::Task {
             task,
@@ -2873,7 +2903,7 @@ impl Machine {
 
     /// Makes the call `node` describes, with its callee value (for a call of a value) and its
     /// arguments in parameter order.
-    fn dispatch(&mut self, p: &Prepared, node: NodeId, f: Option<Value>, args: Vec<Option<Value>>) {
+    fn dispatch(&mut self, p: &Prepared, node: NodeId, f: Option<Value>, args: CallArgs) {
         let n = p.node(node);
         let loc = n.loc;
         let PKind::Call {
@@ -3176,7 +3206,7 @@ impl Machine {
                 }
             }
             K::CallRet => {
-                self.envs.pop();
+                self.pop_env();
                 self.depth = self.depth.saturating_sub(1);
                 self.mode = Mode::Ret(v);
             }
@@ -3256,7 +3286,7 @@ impl Machine {
             K::TimeoutDur(node) => self.enter_timeout(p, node, &v),
             K::TimeoutScope { .. } => self.mode = Mode::Ret(v),
             K::Const(i) => {
-                self.envs.pop();
+                self.pop_env();
                 self.consts[i as usize] = Some(v.clone());
                 self.mode = Mode::Ret(v);
             }
@@ -3664,7 +3694,7 @@ impl Machine {
                     other => return self.unwind_on(other),
                 },
                 K::CallRet => {
-                    self.envs.pop();
+                    self.pop_env();
                     self.depth = self.depth.saturating_sub(1);
                     match s {
                         Signal::Return(v) => {
@@ -3685,7 +3715,7 @@ impl Machine {
                     }
                 }
                 K::Const(_) => {
-                    self.envs.pop();
+                    self.pop_env();
                 }
                 K::Task {
                     task,
@@ -3762,7 +3792,7 @@ impl Machine {
                     }
                 }
                 K::StateInit { .. } => {
-                    self.envs.pop();
+                    self.pop_env();
                 }
                 K::TimeoutScope { node, scope } => {
                     if let Signal::Raise(e) = &s
@@ -3856,9 +3886,9 @@ impl Machine {
             .any(|v| self.refuses_secret(v));
         let from_params = params
             && self
-                .envs
-                .last()
-                .is_some_and(|e| e.slots.iter().any(|slot| self.refuses_secret(&slot.value)));
+                .env_slots()
+                .iter()
+                .any(|slot| self.refuses_secret(&slot.value));
         from_settings || from_params || values.iter().flatten().any(|v| self.refuses_secret(v))
     }
 
@@ -4184,7 +4214,7 @@ impl Machine {
                 };
                 let f = arg(1).unwrap_or_default();
                 self.push_timeout(node, us);
-                self.invoke(p, &f, Vec::new(), &[], loc);
+                self.invoke(p, &f, CallArgs::none(), &[], loc);
             }
             Control::Par | Control::Race => {
                 let fs = arg(0).unwrap_or_default();
@@ -4323,25 +4353,20 @@ impl Machine {
         let p: &Prepared = &self.p;
         match &fs.branches {
             Branches::Nodes(xs) => m.mode = Mode::Eval(*xs.get(i)?),
-            Branches::Thunks(fs) => m.invoke(p, fs.get(i)?, Vec::new(), &[], loc),
-            Branches::Map { f, xs } => m.invoke(p, f, vec![Some(xs.get(i)?.clone())], &[], loc),
+            Branches::Thunks(fs) => m.invoke(p, fs.get(i)?, CallArgs::none(), &[], loc),
+            Branches::Map { f, xs } => m.invoke(p, f, CallArgs::one(xs.get(i)?.clone()), &[], loc),
         }
         Some(m)
     }
 
     /// A machine for a branch (or a fold's step) with these frames.
     fn spawn_with(&self, frames: FrameStack) -> Machine {
-        let env = Env {
-            slots: self
-                .envs
-                .last()
-                .map(|e| e.slots.clone())
-                .unwrap_or_default(),
-        };
         Machine {
             p: Arc::clone(&self.p),
             ctl: vec![K::BranchRoot],
-            envs: vec![env],
+            slots: self.env_slots().to_vec(),
+            bases: vec![0],
+            base: 0,
             mode: Mode::Done,
             consts: self.consts.clone(),
             prompts: Vec::new(),
@@ -4662,14 +4687,26 @@ fn arm_of(p: &Prepared, node: NodeId, arm: u32, catch: bool) -> Option<&crate::p
     }
 }
 
-/// The arguments in parameter order (`None` for a default) from those written.
-fn arrange(order: &[ArgFrom], written: Vec<Value>) -> Vec<Option<Value>> {
+/// The arguments in parameter order (`None` for a default) from those written: up to three
+/// inline.
+fn arrange(order: &[ArgFrom], written: Vec<Value>) -> CallArgs {
     let mut written: Vec<Option<Value>> = written.into_iter().map(Some).collect();
-    order
-        .iter()
-        .map(|o| match o {
-            ArgFrom::Written(i) => written.get_mut(*i as usize).and_then(Option::take),
-            ArgFrom::Default => None,
-        })
-        .collect()
+    let mut take = |o: &ArgFrom| match o {
+        ArgFrom::Written(i) => written.get_mut(*i as usize).and_then(Option::take),
+        ArgFrom::Default => None,
+    };
+    match order {
+        [] => CallArgs::none(),
+        [a] => CallArgs::Inline([take(a), None, None], 1),
+        [a, b] => {
+            let a = take(a);
+            CallArgs::Inline([a, take(b), None], 2)
+        }
+        [a, b, c] => {
+            let a = take(a);
+            let b = take(b);
+            CallArgs::Inline([a, b, take(c)], 3)
+        }
+        _ => CallArgs::Spilled(order.iter().map(take).collect()),
+    }
 }

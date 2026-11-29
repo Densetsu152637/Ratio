@@ -19,7 +19,7 @@ use crate::pmap::Map;
 use crate::value::{MAX_ELEMS, Repr, Value};
 
 use super::util::{Gather, Pace, clamp_index, merge_sort};
-use super::{Args, Resume, Sizes, Task, TaskStep, Walk, arg, int, list as xs_of, opt};
+use super::{Args, CallArgs, Resume, Sizes, Task, TaskStep, Walk, arg, int, list as xs_of, opt};
 
 // ---- sizing ----
 
@@ -559,15 +559,15 @@ impl Each {
         self.walk.own | self.decided
     }
 
-    fn call_args(&mut self, x: Value) -> Vec<Value> {
+    fn call_args(&mut self, x: Value) -> CallArgs {
         let at = self.called;
         self.called += 1;
         match self.mode {
-            Mode::MapIndexed => vec![Value::int(at).with_labels(self.walk.own), x],
-            Mode::Reduce => vec![self.acc.take().unwrap_or_else(Value::unit), x],
+            Mode::MapIndexed => CallArgs::two(Value::int(at).with_labels(self.walk.own), x),
+            Mode::Reduce => CallArgs::two(self.acc.take().unwrap_or_else(Value::unit), x),
             _ => {
                 self.current = Some((x.clone(), at));
-                vec![x]
+                CallArgs::one(x)
             }
         }
     }
@@ -698,7 +698,7 @@ impl Task for Each {
         match self.walk.next() {
             Some(x) => {
                 let args = self.call_args(x);
-                Ok(TaskStep::Call(self.walk.f.clone(), args))
+                Ok(TaskStep::Invoke(self.walk.f.clone(), args))
             }
             None => Ok(TaskStep::Done(self.finish(cx)?)),
         }
@@ -753,9 +753,9 @@ impl Task for Scan {
         match self.items.next() {
             Some(x) => {
                 let acc = self.acc.take().unwrap_or_else(Value::unit);
-                Ok(TaskStep::Call(
+                Ok(TaskStep::Invoke(
                     self.f.clone(),
-                    vec![acc, x.with_labels(self.own)],
+                    CallArgs::two(acc, x.with_labels(self.own)),
                 ))
             }
             // How many results there are depends on the list's own labels.
@@ -797,9 +797,9 @@ impl Task for ZipWith {
             self.out.push(cx, v)?;
         }
         match (self.xs.next(), self.ys.next()) {
-            (Some(x), Some(y)) => Ok(TaskStep::Call(
+            (Some(x), Some(y)) => Ok(TaskStep::Invoke(
                 self.f.clone(),
-                vec![x.with_labels(self.own_x), y.with_labels(self.own_y)],
+                CallArgs::two(x.with_labels(self.own_x), y.with_labels(self.own_y)),
             )),
             // The length is the shorter of the two: both lists' own labels decided it.
             _ => Ok(TaskStep::Done(
@@ -847,7 +847,7 @@ impl Comprehend {
                 let x = x.with_labels(self.own);
                 self.current = Some(x.clone());
                 self.mapping = false;
-                Ok(TaskStep::Call(self.keep.clone(), vec![x]))
+                Ok(TaskStep::Invoke(self.keep.clone(), CallArgs::one(x)))
             }
             None => Ok(TaskStep::Done(
                 std::mem::replace(&mut self.out, Gather::new())
@@ -871,7 +871,7 @@ impl Task for Comprehend {
         match self.current.take() {
             Some(x) if v.as_bool() == Some(true) => {
                 self.mapping = true;
-                Ok(TaskStep::Call(self.f.clone(), vec![x]))
+                Ok(TaskStep::Invoke(self.f.clone(), CallArgs::one(x)))
             }
             _ => self.next_element(cx),
         }
@@ -921,7 +921,7 @@ impl Task for KeyedTask {
         }
         if let Some(x) = self.walk.next() {
             self.items.push(cx, x.clone())?;
-            return Ok(TaskStep::Call(self.walk.f.clone(), vec![x]));
+            return Ok(TaskStep::Invoke(self.walk.f.clone(), CallArgs::one(x)));
         }
         if !self.charged {
             self.charged = true;

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ratio_ir::Loc;
 
 use super::{K, Machine, Mode, fault};
+use crate::builtins::CallArgs;
 use crate::control::{
     CacheAnswer, Changed, ClockKind, ControlReq, Internal, Lookup, LookupKind, Note, ReadingKind,
     Scope, StateSlot, digest,
@@ -192,7 +193,7 @@ impl Machine {
                 Ok(r) => {
                     let f = r.f.clone();
                     self.ctl.push(K::Retry(Box::new(r)));
-                    self.invoke(p, &f, Vec::new(), &[], loc);
+                    self.invoke(p, &f, CallArgs::none(), &[], loc);
                 }
                 Err(e) => self.fail(e),
             },
@@ -455,7 +456,7 @@ impl Machine {
                 let f = r.f.clone();
                 let loc = r.loc;
                 self.ctl.push(K::Retry(r));
-                self.invoke(p, &f, Vec::new(), &[], loc);
+                self.invoke(p, &f, CallArgs::none(), &[], loc);
             }
             _ => self.invalid("no wait is awaited", Labels::NONE, Loc::default()),
         }
@@ -766,10 +767,15 @@ impl Machine {
         &mut self,
         p: &Prepared,
         memo: &Value,
-        args: Vec<Option<Value>>,
+        args: crate::builtins::CallArgs,
         loc: Loc,
     ) {
-        let arg = args.into_iter().next().flatten().unwrap_or_default();
+        let arg = args
+            .into_vec()
+            .into_iter()
+            .next()
+            .flatten()
+            .unwrap_or_default();
         let Some(stable) = crate::builtins::lookup("hash.stable") else {
             return self.invalid("`hash.stable` is missing", Labels::NONE, loc);
         };
@@ -850,7 +856,7 @@ impl Machine {
                     lookup: l,
                     registered,
                 });
-                self.invoke(p, &f, args, &[], loc);
+                self.invoke(p, &f, args.into(), &[], loc);
             }
             CacheAnswer::Fail(e) => self.fail(e),
         }
@@ -1093,9 +1099,7 @@ impl Machine {
         else {
             return self.invalid("the package's `state` is missing", Labels::NONE, loc);
         };
-        self.envs.push(super::Env {
-            slots: vec![super::Slot::default(); *slots as usize],
-        });
+        self.push_env(*slots, 0);
         self.ctl.push(K::StateInit {
             package,
             op: Box::new(op),
@@ -1112,7 +1116,7 @@ impl Machine {
         v: Value,
         loc: Loc,
     ) {
-        self.envs.pop();
+        self.pop_env();
         let reset = matches!(op, StateOp::Reset);
         self.shared
             .state
@@ -1140,7 +1144,7 @@ impl Machine {
                     ty,
                     loc,
                 });
-                self.invoke(p, &f, vec![Some(current)], &[], loc);
+                self.invoke(p, &f, CallArgs::one(current), &[], loc);
             }
         }
     }
@@ -1309,7 +1313,7 @@ impl Machine {
         match crate::builtins::result_variant(&self.p, &self.heap, ok, v, loc) {
             Ok(r) => {
                 let args = vec![Some(acc), Some(Value::int(i64::from(index))), Some(r)];
-                self.invoke(p, step, args, &[], loc);
+                self.invoke(p, step, args.into(), &[], loc);
             }
             Err(e) => self.fail(e),
         }

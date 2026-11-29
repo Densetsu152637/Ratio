@@ -124,11 +124,93 @@ pub(crate) enum Resume {
     Charged,
 }
 
+/// A call's arguments in parameter order (`None` for a default): up to three held inline, so a
+/// callback's or a short call's arguments need no allocation, and more in a vector.
+#[derive(Debug)]
+pub(crate) enum CallArgs {
+    Inline([Option<Value>; 3], u8),
+    Spilled(Vec<Option<Value>>),
+}
+
+impl CallArgs {
+    /// No arguments.
+    pub(crate) const fn none() -> CallArgs {
+        CallArgs::Inline([None, None, None], 0)
+    }
+
+    pub(crate) fn one(a: Value) -> CallArgs {
+        CallArgs::Inline([Some(a), None, None], 1)
+    }
+
+    pub(crate) fn two(a: Value, b: Value) -> CallArgs {
+        CallArgs::Inline([Some(a), Some(b), None], 2)
+    }
+
+    /// The arguments as a vector (for an effect's request).
+    pub(crate) fn into_vec(self) -> Vec<Option<Value>> {
+        match self {
+            CallArgs::Inline(vals, n) => vals.into_iter().take(usize::from(n)).collect(),
+            CallArgs::Spilled(v) => v,
+        }
+    }
+}
+
+impl From<Vec<Option<Value>>> for CallArgs {
+    fn from(v: Vec<Option<Value>>) -> CallArgs {
+        if v.len() > 3 {
+            return CallArgs::Spilled(v);
+        }
+        let n = u8::try_from(v.len()).unwrap_or(3);
+        let mut it = v.into_iter();
+        CallArgs::Inline(
+            [
+                it.next().flatten(),
+                it.next().flatten(),
+                it.next().flatten(),
+            ],
+            n,
+        )
+    }
+}
+
+impl From<Vec<Value>> for CallArgs {
+    fn from(v: Vec<Value>) -> CallArgs {
+        if v.len() > 3 {
+            return CallArgs::Spilled(v.into_iter().map(Some).collect());
+        }
+        let n = u8::try_from(v.len()).unwrap_or(3);
+        let mut it = v.into_iter();
+        CallArgs::Inline([it.next(), it.next(), it.next()], n)
+    }
+}
+
+impl std::ops::Deref for CallArgs {
+    type Target = [Option<Value>];
+
+    fn deref(&self) -> &[Option<Value>] {
+        match self {
+            CallArgs::Inline(vals, n) => &vals[..usize::from(*n)],
+            CallArgs::Spilled(v) => v,
+        }
+    }
+}
+
+impl std::ops::DerefMut for CallArgs {
+    fn deref_mut(&mut self) -> &mut [Option<Value>] {
+        match self {
+            CallArgs::Inline(vals, n) => &mut vals[..usize::from(*n)],
+            CallArgs::Spilled(v) => v,
+        }
+    }
+}
+
 /// What a callback-taking built-in asks for next.
 #[derive(Debug)]
 pub(crate) enum TaskStep {
     /// Call a function value with these arguments and resume with its result.
     Call(Value, Vec<Value>),
+    /// [`TaskStep::Call`] with the arguments inline (the walks of `list` and `map`).
+    Invoke(Value, CallArgs),
     Done(Value),
     /// Debit these steps (a charge known only once the callbacks have run), then resume with
     /// [`Resume::Charged`].
@@ -790,7 +872,7 @@ struct ResultTask {
 impl Task for ResultTask {
     fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
         match input {
-            Resume::Start => Ok(TaskStep::Call(self.f.clone(), Vec::new())),
+            Resume::Start => Ok(TaskStep::Invoke(self.f.clone(), CallArgs::none())),
             Resume::Value(v) => Ok(TaskStep::Done(result_value(cx, true, v)?)),
             Resume::Raised(e) => Ok(TaskStep::Done(result_value(cx, false, e.value)?)),
             Resume::Charged => Err(raise(
@@ -895,7 +977,7 @@ impl FallbackTask {
             ));
         };
         self.next += 1;
-        Ok(TaskStep::Call(f, Vec::new()))
+        Ok(TaskStep::Invoke(f, CallArgs::none()))
     }
 }
 
@@ -1103,7 +1185,7 @@ impl Task for MapTask {
             self.out.push(cx, v)?;
         }
         match self.walk.next() {
-            Some(x) => Ok(TaskStep::Call(self.walk.f.clone(), vec![x])),
+            Some(x) => Ok(TaskStep::Invoke(self.walk.f.clone(), CallArgs::one(x))),
             None => Ok(TaskStep::Done(new_list(
                 cx,
                 self.out.take(),
@@ -1149,7 +1231,7 @@ impl Task for FilterTask {
         match self.walk.next() {
             Some(x) => {
                 self.current = Some(x.clone());
-                Ok(TaskStep::Call(self.walk.f.clone(), vec![x]))
+                Ok(TaskStep::Invoke(self.walk.f.clone(), CallArgs::one(x)))
             }
             None => Ok(TaskStep::Done(new_list(
                 cx,
@@ -1195,9 +1277,9 @@ impl Task for FoldTask {
         }
         let acc = self.acc.take().unwrap_or_else(Value::unit);
         match self.items.next() {
-            Some(x) => Ok(TaskStep::Call(
+            Some(x) => Ok(TaskStep::Invoke(
                 self.f.clone(),
-                vec![acc, x.with_labels(self.own)],
+                CallArgs::two(acc, x.with_labels(self.own)),
             )),
             // How many steps were folded depends on the list's own labels.
             None => Ok(TaskStep::Done(acc.with_labels(self.own))),
@@ -1234,7 +1316,7 @@ impl Task for SortTask {
             self.keys.push(cx, k)?;
         }
         if let Some(x) = self.items.get(self.keys.items.len()) {
-            return Ok(TaskStep::Call(self.f.clone(), vec![x.clone()]));
+            return Ok(TaskStep::Invoke(self.f.clone(), CallArgs::one(x.clone())));
         }
         if !self.charged {
             // Comparing keys walks them: on top of the class's `n * log2(n + 1)`, the keys'
