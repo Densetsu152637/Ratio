@@ -25,8 +25,8 @@ use std::task::Waker;
 use ratio_ir::{ArgFrom, AssignOp, BinOp, Loc, UnOp};
 
 use crate::builtins::{
-    BUILTINS, Builtin, Class, Compiled, Imp, PureFn, ReCache, Resume, Task, TaskStep, output_size,
-    pre_work,
+    BUILTINS, Builtin, CallArgs, Class, Compiled, Imp, PureFn, ReCache, Resume, Task, TaskStep,
+    output_size, pre_work,
 };
 use crate::error::{Class as ErrClass, Kind, RtError, raise, raise_with};
 use crate::fork::{Fence, ForkInfo, ForkKind, Joined, TimeoutScope};
@@ -46,9 +46,11 @@ use crate::prepare::{
 use crate::value::{Fault, Repr, Section, Value};
 
 mod control;
+mod fast;
 
 use control::{FoldState, Retry, StateOp};
 pub(crate) use control::{Reading, record};
+use fast::{FastEnd, FastState};
 
 /// The interpreter's limits (chapter 07, "Resource limits").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,11 +311,6 @@ impl Default for Value {
 }
 
 #[derive(Debug)]
-struct Env {
-    slots: Vec<Slot>,
-}
-
-#[derive(Debug)]
 enum Signal {
     Raise(RtError),
     Break(Value),
@@ -349,26 +346,22 @@ enum Phase {
     Body,
 }
 
-/// The values a frame has gathered so far (a node's children, `par` results, a section's
-/// values, an assignment's indexes), charged to the heap a slot each as they arrive and given
-/// back when the frame is done: a program's own nesting cannot hold memory the ledger does not
-/// see.
+/// The values a frame has gathered so far (a node's children, a section's values, an
+/// assignment's indexes), charged to the heap a slot each as they arrive (from the machine's
+/// [`Credit`]) and given back when the frame is done: a program's own nesting cannot hold
+/// memory the ledger does not see.
 #[derive(Debug)]
 struct Held {
     vals: Vec<Value>,
-    charge: Charge,
 }
 
 impl Held {
     fn new() -> Held {
-        Held {
-            vals: Vec::new(),
-            charge: Charge::none(),
-        }
+        Held { vals: Vec::new() }
     }
 
-    fn push(&mut self, heap: &Heap, v: Value) -> Result<(), Fault> {
-        self.charge.grow(heap, crate::heap::cost::SLOT)?;
+    fn push(&mut self, credit: &mut Credit, heap: &Heap, v: Value) -> Result<(), Fault> {
+        credit.take(heap, crate::heap::cost::SLOT)?;
         self.vals.push(v);
         Ok(())
     }
@@ -377,8 +370,98 @@ impl Held {
         self.vals.len()
     }
 
-    fn into_vals(self) -> Vec<Value> {
+    /// The values, their slots given back.
+    fn into_vals(self, credit: &mut Credit) -> Vec<Value> {
+        credit.give(slots_of(self.vals.len()));
         self.vals
+    }
+
+    /// Drops the values, giving their slots back.
+    fn release(self, credit: &mut Credit) {
+        credit.give(slots_of(self.vals.len()));
+    }
+}
+
+/// The heap charge of `n` gathered values.
+fn slots_of(n: usize) -> u64 {
+    crate::heap::cost::SLOT.saturating_mul(n as u64)
+}
+
+/// The bytes a frame credit draws from the ledger at a time (LV-4b).
+const CREDIT_CHUNK: u64 = 2048;
+
+/// The most a frame credit holds beyond what is in use (LV-4b): how far the ledger's live
+/// total may run ahead of the walk's.
+pub(crate) const CREDIT_SLACK: u64 = 4096;
+
+/// The heap the values frames gather are charged from (LV-4b): drawn from the ledger ahead of
+/// use, [`CREDIT_CHUNK`] bytes at a time, so a gathered value costs no operation on the shared
+/// ledger; given back whenever more than [`CREDIT_SLACK`] bytes lie unused, and down to what
+/// is in use when the stack empties. Not at checkpoints: a pooled built-in runs across one,
+/// and its heap peak must be the inline run's. The ledger's live total is therefore at least
+/// the walk's and at most [`CREDIT_SLACK`] above it, and its peak (which includes the credit)
+/// depends only on the program and its data. With the fast paths off
+/// ([`Prepared::fast_paths`]) it draws and gives back exactly what is used, as each frame's
+/// own charge did.
+#[derive(Debug)]
+pub(crate) struct Credit {
+    charge: Charge,
+    used: u64,
+    chunk: u64,
+    slack: u64,
+}
+
+impl Credit {
+    fn new(fast: bool) -> Credit {
+        Credit {
+            charge: Charge::none(),
+            used: 0,
+            chunk: if fast { CREDIT_CHUNK } else { 0 },
+            slack: if fast { CREDIT_SLACK } else { 0 },
+        }
+    }
+
+    /// Charges `bytes`, drawing more from the ledger when what is drawn does not cover them.
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::Heap`] when the ledger cannot give what is needed (a whole chunk is tried
+    /// first, then just what is missing).
+    fn take(&mut self, heap: &Heap, bytes: u64) -> Result<(), Fault> {
+        let need = self.used.saturating_add(bytes);
+        let drawn = self.charge.bytes();
+        if need > drawn {
+            let short = need - drawn;
+            let more = short.max(self.chunk);
+            if self.charge.grow(heap, more).is_err() {
+                if more == short {
+                    return Err(Fault::Heap);
+                }
+                self.charge.grow(heap, short).map_err(|_| Fault::Heap)?;
+            }
+        }
+        self.used = need;
+        Ok(())
+    }
+
+    /// Gives `bytes` back; the ledger gets back what lies unused beyond the slack.
+    fn give(&mut self, bytes: u64) {
+        self.used = self.used.saturating_sub(bytes);
+        if self.charge.bytes().saturating_sub(self.used) > self.slack {
+            self.charge
+                .shrink_to(self.used + self.slack.min(self.chunk));
+        }
+    }
+
+    /// Gives the ledger back everything not in use.
+    fn settle(&mut self) {
+        self.charge.shrink_to(self.used);
+    }
+
+    /// Forgets what was in use (the stack was cleared) and gives everything back.
+    fn reset(&mut self) {
+        self.used = 0;
+        self.settle();
     }
 }
 
@@ -435,7 +518,7 @@ enum K {
     Entry {
         func: u32,
         next: u32,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
     },
     Task {
         task: Box<dyn Task>,
@@ -489,7 +572,7 @@ enum K {
     Override {
         node: NodeId,
         f: Option<Value>,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
     },
     /// A cache lookup waits for the scheduler ([`Machine::cache_answer`]).
     CacheWait(Box<crate::control::Lookup>),
@@ -533,6 +616,8 @@ enum K {
     Retry(Box<Retry>),
     /// A `retry` waits before its next attempt.
     RetrySleep(Box<Retry>),
+    /// A simple callback evaluated directly, stopped at a checkpoint (LV-3).
+    Fast(Box<FastState>),
 }
 
 /// The host frames open and close through (a newtype for `Debug`).
@@ -590,6 +675,8 @@ enum Mode {
     Fork(ForkInfo),
     /// A stage 11b request for the scheduler.
     Control(crate::control::ControlReq),
+    /// A simple callback evaluated directly continues ([`K::Fast`]).
+    Fast,
     Done,
 }
 
@@ -682,7 +769,12 @@ fn large(v: &Value, t: crate::pool::Thresholds) -> bool {
 pub struct Machine {
     p: Arc<Prepared>,
     ctl: Vec<K>,
-    envs: Vec<Env>,
+    /// The locals of every call in progress, one stack for the machine (a branch has its own):
+    /// the current call's slots are `slots[base..]` (LV-2).
+    slots: Vec<Slot>,
+    /// The bases of the calls below the current one.
+    bases: Vec<usize>,
+    base: usize,
     mode: Mode,
     consts: Vec<Option<Value>>,
     prompts: Vec<Vec<Section>>,
@@ -709,6 +801,15 @@ pub struct Machine {
     opening: u32,
     /// Where large pure built-ins run, if anywhere but here.
     offload: Option<PoolSession>,
+    /// The heap the frames' gathered values are charged from (LV-4b).
+    credit: Credit,
+    /// The fast paths taken (simple callbacks evaluated directly, map entries bound without a
+    /// tuple), for tests that check they ran.
+    fast_count: u64,
+    /// The value and label stacks of a simple callback evaluated directly (LV-3), kept for
+    /// their capacity.
+    fast_stack: Vec<Value>,
+    fast_labels: Vec<Labels>,
     /// The `re` call sites' compiled patterns.
     re_cache: ReCache,
     /// The effects made so far (a cancellation point is `(effects, steps)`).
@@ -726,7 +827,7 @@ pub struct Machine {
     /// In replay: the step count this branch stops at (its recorded total).
     step_cap: Option<u64>,
     /// The entry and its arguments, entered on the first `run`.
-    start: Option<(u32, Vec<Option<Value>>)>,
+    start: Option<(u32, CallArgs)>,
     /// What the evaluation's machines share (package state, the session store, the seed).
     shared: Arc<crate::control::Shared>,
     /// What this machine tells the scheduler as it runs (cache producers, closed frames).
@@ -802,10 +903,13 @@ impl Machine {
             return Err(StartError::Arguments);
         }
         let consts = vec![None; p.items.len()];
+        let fast = p.fast_paths();
         let mut m = Machine {
             p,
             ctl: Vec::new(),
-            envs: Vec::new(),
+            slots: Vec::new(),
+            bases: Vec::new(),
+            base: 0,
             mode: Mode::Done,
             consts,
             prompts: Vec::new(),
@@ -825,6 +929,10 @@ impl Machine {
             node_hint: 0,
             opening: 0,
             offload: None,
+            credit: Credit::new(fast),
+            fast_count: 0,
+            fast_stack: Vec::new(),
+            fast_labels: Vec::new(),
             re_cache: ReCache::default(),
             effects: 0,
             host: None,
@@ -844,7 +952,7 @@ impl Machine {
         given.resize(m.p.funcs[func as usize].params.len(), None);
         // The entry is entered on the first `run`, once the host frames open through is set:
         // an entry harness's frame is opened through the host like any other.
-        m.start = Some((func, given));
+        m.start = Some((func, given.into()));
         Ok(m)
     }
 
@@ -858,6 +966,14 @@ impl Machine {
     #[must_use]
     pub fn heap(&self) -> &Heap {
         &self.heap
+    }
+
+    /// How many times this machine took a fast path (LV-3, LV-5), for tests that compare the
+    /// fast paths with the general walk.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fast_count(&self) -> u64 {
+        self.fast_count
     }
 
     /// Runs pure built-ins over large inputs on `session`'s pool (chapter 01): the same
@@ -969,8 +1085,10 @@ impl Machine {
 
     /// Runs until the next checkpoint, effect, construct or the end.
     pub fn run(&mut self) -> Suspend {
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         if let Some((func, given)) = self.start.take() {
-            self.enter_as(func, given, &[], Loc::default(), FrameKind::Entry);
+            self.enter_as(p, func, given, &[], Loc::default(), FrameKind::Entry);
         }
         // Concurrent branches debit the same ledgers between this machine's slices.
         self.frames.refresh(self.steps);
@@ -980,6 +1098,7 @@ impl Machine {
             }
             if self.yield_due {
                 self.yield_due = false;
+                self.check_credit();
                 if self.cancel.is_cancelled() && !matches!(self.mode, Mode::Done | Mode::Effect(_))
                 {
                     let loc = Loc::default();
@@ -997,15 +1116,18 @@ impl Machine {
                 }
             }
             match std::mem::replace(&mut self.mode, Mode::Done) {
-                Mode::Eval(n) => self.eval(n),
-                Mode::Ret(v) => self.ret(v),
-                Mode::Unwind(s) => self.unwind(s),
+                Mode::Eval(n) => self.eval(p, n),
+                Mode::Ret(v) => self.ret(p, v),
+                Mode::Unwind(s) => self.unwind(p, s),
+                Mode::Fast => self.fast_resume(p),
                 Mode::Effect(req) => {
                     self.ctl.push(K::Effect);
                     self.pending = Some(req.clone());
                     return Suspend::Effect(req);
                 }
                 Mode::Fork(info) => {
+                    // A machine waiting for its branches holds no unused credit (LV-4b).
+                    self.credit.settle();
                     self.frames.flush(self.steps);
                     return Suspend::Branches(info);
                 }
@@ -1047,6 +1169,8 @@ impl Machine {
                 },
                 Mode::Done => {
                     if let Some(o) = self.outcome.take() {
+                        self.check_credit();
+                        self.credit.settle();
                         self.frames.flush(self.steps);
                         return Suspend::Done(o);
                     }
@@ -1077,6 +1201,28 @@ impl Machine {
     }
 
     // ---- accounting ----
+
+    /// Debug builds: the frame credit's use is what the frames on the stack hold, so no path
+    /// keeps a charge for values it dropped.
+    fn check_credit(&self) {
+        if cfg!(debug_assertions) {
+            let held: u64 = self
+                .ctl
+                .iter()
+                .map(|k| match k {
+                    K::Collect { vals, .. } | K::Assign { vals, .. } | K::Section { vals, .. } => {
+                        slots_of(vals.len())
+                    }
+                    K::Fast(state) => crate::heap::cost::SLOT.saturating_mul(state.held),
+                    _ => 0,
+                })
+                .sum();
+            assert_eq!(
+                self.credit.used, held,
+                "the frame credit lost track of a frame"
+            );
+        }
+    }
 
     /// Debits `n` steps, or raises `Budget { which: steps }` without debiting.
     fn charge(&mut self, n: u64, loc: Loc) -> Result<(), RtError> {
@@ -1117,31 +1263,67 @@ impl Machine {
     // ---- locals ----
 
     fn get(&self, slot: u32) -> Option<Value> {
-        self.envs
-            .last()?
-            .slots
-            .get(slot as usize)
-            .map(|s| s.value.clone())
+        self.local(slot).map(|s| s.value.clone())
+    }
+
+    /// The current call's slot `slot`, if it has one.
+    fn local(&self, slot: u32) -> Option<&Slot> {
+        if self.bases.is_empty() {
+            return None;
+        }
+        self.slots.get(self.base.checked_add(slot as usize)?)
     }
 
     fn set(&mut self, slot: u32, value: Value) {
         let level = self.level;
+        if self.bases.is_empty() {
+            return;
+        }
         if let Some(s) = self
-            .envs
-            .last_mut()
-            .and_then(|e| e.slots.get_mut(slot as usize))
+            .base
+            .checked_add(slot as usize)
+            .and_then(|i| self.slots.get_mut(i))
         {
             *s = Slot { value, level };
         }
+    }
+
+    /// Opens the locals of a call: `n` slots, each holding `()` bound at `level`.
+    fn push_env(&mut self, n: u32, level: u32) {
+        self.bases.push(self.base);
+        self.base = self.slots.len();
+        self.slots.resize(
+            self.base + n as usize,
+            Slot {
+                value: Value::unit(),
+                level,
+            },
+        );
+    }
+
+    /// Closes the current call's locals.
+    fn pop_env(&mut self) {
+        if let Some(below) = self.bases.pop() {
+            self.slots.truncate(self.base);
+            self.base = below;
+        }
+    }
+
+    /// The current call's slots.
+    fn env_slots(&self) -> &[Slot] {
+        if self.bases.is_empty() {
+            return &[];
+        }
+        self.slots.get(self.base..).unwrap_or(&[])
     }
 
     // ---- patterns ----
 
     /// Matches `v` against pattern `pat`, binding into the current frame. Charges one step
     /// per pattern node it tests.
-    fn matches(&mut self, pat: PatId, v: &Value, loc: Loc) -> Result<bool, RtError> {
+    fn matches(&mut self, p: &Prepared, pat: PatId, v: &Value, loc: Loc) -> Result<bool, RtError> {
         let mut seen = Labels::NONE;
-        self.test(pat, v, loc, &mut seen)
+        self.test(p, pat, v, loc, &mut seen)
     }
 
     /// [`Machine::matches`], adding to `seen` the own labels of every value node the pattern
@@ -1150,13 +1332,13 @@ impl Machine {
     /// as far as the match went. Nodes a failed pattern never reached add nothing.
     fn test(
         &mut self,
+        p: &Prepared,
         pat: PatId,
         v: &Value,
         loc: Loc,
         seen: &mut Labels,
     ) -> Result<bool, RtError> {
         self.charge(1, loc)?;
-        let p = Arc::clone(&self.p);
         let own = v.labels;
         if !matches!(
             p.pats[pat as usize],
@@ -1168,7 +1350,7 @@ impl Machine {
             PPat::Wild => true,
             PPat::Bind(slot, sub) => {
                 if let Some(sub) = sub
-                    && !self.test(*sub, v, loc, seen)?
+                    && !self.test(p, *sub, v, loc, seen)?
                 {
                     return Ok(false);
                 }
@@ -1187,7 +1369,7 @@ impl Machine {
                             // The payload is examined as a record pattern would be.
                             let payload = vd.payload.clone().with_labels(own);
                             *seen |= payload.labels;
-                            self.record_fields(&rp.fields, &payload, loc, seen)?
+                            self.record_fields(p, &rp.fields, &payload, loc, seen)?
                         }
                         None => true,
                     }
@@ -1197,7 +1379,7 @@ impl Machine {
             PPat::Tuple(ps) => match &v.repr {
                 Repr::Tuple(a) if a.items.len() == ps.len() => {
                     for (q, x) in ps.iter().zip(a.items.iter()) {
-                        if !self.test(*q, &x.clone().with_labels(own), loc, seen)? {
+                        if !self.test(p, *q, &x.clone().with_labels(own), loc, seen)? {
                             return Ok(false);
                         }
                     }
@@ -1229,7 +1411,7 @@ impl Machine {
                         .cloned()
                         .unwrap_or_default()
                         .with_labels(own);
-                    if !self.test(*q, &x, loc, seen)? {
+                    if !self.test(p, *q, &x, loc, seen)? {
                         return Ok(false);
                     }
                 }
@@ -1239,22 +1421,22 @@ impl Machine {
                         .cloned()
                         .unwrap_or_default()
                         .with_labels(own);
-                    if !self.test(*q, &x, loc, seen)? {
+                    if !self.test(p, *q, &x, loc, seen)? {
                         return Ok(false);
                     }
                 }
                 if let Some(Some(slot)) = rest {
                     let middle = l
                         .slice(&self.heap, b, n - a)
-                        .map_err(|f| fault(&p, f, own, loc))?;
+                        .map_err(|f| fault(p, f, own, loc))?;
                     self.set(*slot, Value::new_list(middle).with_labels(own));
                 }
                 true
             }
-            PPat::Record(rp) => self.record_fields(&rp.fields, v, loc, seen)?,
+            PPat::Record(rp) => self.record_fields(p, &rp.fields, v, loc, seen)?,
             PPat::Or(ps) => {
                 for q in ps {
-                    if self.test(*q, v, loc, seen)? {
+                    if self.test(p, *q, v, loc, seen)? {
                         return Ok(true);
                     }
                 }
@@ -1265,6 +1447,7 @@ impl Machine {
 
     fn record_fields(
         &mut self,
+        p: &Prepared,
         fields: &[(Arc<str>, PatId)],
         v: &Value,
         loc: Loc,
@@ -1277,7 +1460,7 @@ impl Machine {
             let x = v
                 .field(name)
                 .unwrap_or_else(|| Value::none().with_labels(v.labels));
-            if !self.test(*q, &x, loc, seen)? {
+            if !self.test(p, *q, &x, loc, seen)? {
                 return Ok(false);
             }
         }
@@ -1287,25 +1470,32 @@ impl Machine {
     // ---- calls ----
 
     /// Enters function `func` with its arguments (`None` for a default).
-    fn enter(&mut self, func: u32, args: Vec<Option<Value>>, captured: &[(u32, Value)], loc: Loc) {
-        self.enter_as(func, args, captured, loc, FrameKind::Harness);
+    fn enter(
+        &mut self,
+        p: &Prepared,
+        func: u32,
+        args: CallArgs,
+        captured: &[(u32, Value)],
+        loc: Loc,
+    ) {
+        self.enter_as(p, func, args, captured, loc, FrameKind::Harness);
     }
 
     /// Enters `func`; a harness opens a frame of `kind` once its parameters are bound.
     fn enter_as(
         &mut self,
+        p: &Prepared,
         func: u32,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
         captured: &[(u32, Value)],
         loc: Loc,
         kind: FrameKind,
     ) {
         let overrides = self.pending_override.take();
-        let p = Arc::clone(&self.p);
         let f = &p.funcs[func as usize];
         if self.depth >= self.limits.call_depth {
             let e = raise(
-                &p,
+                p,
                 Kind::Budget("call_depth"),
                 "the call depth limit was reached",
                 Labels::NONE,
@@ -1315,19 +1505,12 @@ impl Machine {
             return;
         }
         self.depth += 1;
-        let mut slots = vec![
-            Slot {
-                value: Value::unit(),
-                level: self.level
-            };
-            f.slots as usize
-        ];
+        self.push_env(f.slots, self.level);
         for (s, v) in captured {
-            if let Some(slot) = slots.get_mut(*s as usize) {
+            if let Some(slot) = self.slots.get_mut(self.base + *s as usize) {
                 slot.value = v.clone();
             }
         }
-        self.envs.push(Env { slots });
         self.ctl.push(K::CallRet);
         if f.kind == FuncKind::Harness {
             // From here until the frame opens, the defaults and the declared configuration
@@ -1342,16 +1525,22 @@ impl Machine {
                 overrides,
             })));
         }
-        self.bind_params(func, 0, args, loc);
+        self.bind_params(p, func, 0, args, loc);
     }
 
     /// Binds parameters from `next` on, evaluating defaults as needed, then runs the body.
-    fn bind_params(&mut self, func: u32, mut next: u32, mut args: Vec<Option<Value>>, loc: Loc) {
-        let p = Arc::clone(&self.p);
+    fn bind_params(
+        &mut self,
+        p: &Prepared,
+        func: u32,
+        mut next: u32,
+        mut args: CallArgs,
+        loc: Loc,
+    ) {
         let f = &p.funcs[func as usize];
         while let Some((pat, default)) = f.params.get(next as usize) {
             if let Some(v) = args.get_mut(next as usize).and_then(Option::take) {
-                match self.matches(*pat, &v, loc) {
+                match self.matches(p, *pat, &v, loc) {
                     Ok(true) => next += 1,
                     Ok(false) => {
                         return self.invalid(
@@ -1371,13 +1560,12 @@ impl Machine {
                 return;
             }
         }
-        self.start_body(func);
+        self.start_body(p, func);
     }
 
     /// Runs `func`'s body; a harness first evaluates its declared configuration (with the
     /// parameters bound) and opens its frame.
-    fn start_body(&mut self, func: u32) {
-        let p = Arc::clone(&self.p);
+    fn start_body(&mut self, p: &Prepared, func: u32) {
         let f = &p.funcs[func as usize];
         if f.kind != FuncKind::Harness {
             self.mode = Mode::Eval(f.body);
@@ -1391,7 +1579,7 @@ impl Machine {
         match self.ctl.pop() {
             Some(K::Open(o)) => {
                 self.opening = self.opening.saturating_sub(1);
-                self.open_harness(&o, None);
+                self.open_harness(p, &o, None);
             }
             _ => self.invalid(
                 "a harness call lost its frame",
@@ -1402,7 +1590,7 @@ impl Machine {
     }
 
     /// Calls a function value with its arguments in parameter order.
-    fn invoke(&mut self, f: &Value, args: Vec<Option<Value>>, type_args: &[u32], loc: Loc) {
+    fn invoke(&mut self, p: &Prepared, f: &Value, args: CallArgs, type_args: &[u32], loc: Loc) {
         if !f.labels.is_empty() {
             self.ctl.push(K::AddLabels(f.labels));
         }
@@ -1410,25 +1598,31 @@ impl Machine {
             Repr::Item(i) => match self.p.items.get(*i as usize).map(|it| &it.kind) {
                 Some(PItemKind::Func(func)) => {
                     let func = *func;
-                    self.enter(func, args, &[], loc);
+                    self.enter(p, func, args, &[], loc);
                 }
                 _ => self.invalid("this item is not a function", Labels::NONE, loc),
             },
             Repr::Closure(c) => {
-                let c = Arc::clone(c);
-                self.enter(c.func, args, &c.captured, loc);
+                self.enter(p, c.func, args, &c.captured, loc);
             }
-            Repr::Builtin(b) => self.call_builtin(*b, &args, type_args, loc),
-            Repr::Memo(_) => self.call_memo(f, args, loc),
+            Repr::Builtin(b) => self.call_builtin(p, *b, &args, type_args, loc),
+            Repr::Memo(_) => self.call_memo(p, f, args, loc),
             Repr::Native(n) => {
                 let n = Arc::clone(n);
-                self.call_native(&n, args, loc);
+                self.call_native(p, &n, args, loc);
             }
             _ => self.invalid("this value is not a function", f.labels, loc),
         }
     }
 
-    fn call_builtin(&mut self, b: u16, args: &[Option<Value>], type_args: &[u32], loc: Loc) {
+    fn call_builtin(
+        &mut self,
+        p: &Prepared,
+        b: u16,
+        args: &[Option<Value>],
+        type_args: &[u32],
+        loc: Loc,
+    ) {
         // Overrides apply to harness calls only; none may wait for a later call.
         self.pending_override = None;
         let Some(builtin) = BUILTINS.get(b as usize).copied() else {
@@ -1501,11 +1695,16 @@ impl Machine {
                         loc,
                     }));
                 } else {
-                    let p = Arc::clone(&self.p);
-                    let heap = self.heap.clone();
-                    let cancel = self.cancel.clone();
                     let ran = run_pure(
-                        f, &p, &heap, &cancel, loc, type_args, regex, steps_left, args,
+                        f,
+                        p,
+                        &self.heap,
+                        &self.cancel,
+                        loc,
+                        type_args,
+                        regex,
+                        steps_left,
+                        args,
                     );
                     drop(scratch);
                     self.finish_pure(builtin, sizes.n, pre, loc, ran, false);
@@ -1513,21 +1712,19 @@ impl Machine {
             }
             Imp::Task(mk) => {
                 drop(scratch);
-                let p = Arc::clone(&self.p);
-                let heap = self.heap.clone();
-                let cancel = self.cancel.clone();
                 let mut cx = Cx {
-                    p: &p,
-                    heap: &heap,
+                    p,
+                    heap: &self.heap,
                     loc,
                     type_args,
                     debit: 0,
-                    cancel: &cancel,
+                    cancel: &self.cancel,
                     regex: None,
                     steps_left: 0,
                     work: 0,
                 };
-                match mk(&mut cx, args) {
+                let made = mk(&mut cx, args);
+                match made {
                     Ok(mut task) => {
                         task.bind(self.node_hint, self.site_hint);
                         self.ctl.push(K::Task {
@@ -1536,7 +1733,7 @@ impl Machine {
                             n: sizes.n,
                             loc,
                         });
-                        self.drive_task(Resume::Start);
+                        self.drive_task(p, Resume::Start);
                     }
                     Err(e) => self.fail(e),
                 }
@@ -1652,7 +1849,7 @@ impl Machine {
     }
 
     /// Resumes the task on top of the stack.
-    fn drive_task(&mut self, input: Resume) {
+    fn drive_task(&mut self, p: &Prepared, input: Resume) {
         let Some(K::Task {
             mut task,
             class,
@@ -1662,92 +1859,118 @@ impl Machine {
         else {
             return self.invalid("no task to resume", Labels::NONE, Loc::default());
         };
-        let p = Arc::clone(&self.p);
-        let heap = self.heap.clone();
-        let cancel = self.cancel.clone();
-        let mut cx = Cx {
-            p: &p,
-            heap: &heap,
-            loc,
-            type_args: &[],
-            debit: 0,
-            cancel: &cancel,
-            regex: None,
-            steps_left: 0,
-            work: 0,
-        };
-        match task.resume(&mut cx, input) {
-            Ok(TaskStep::Call(f, args)) => {
-                self.ctl.push(K::Task {
-                    task,
-                    class,
-                    n,
-                    loc,
-                });
-                self.invoke(&f, args.into_iter().map(Some).collect(), &[], loc);
-            }
-            Ok(TaskStep::Charge(steps)) => {
-                if let Err(e) = self.charge(steps, loc) {
+        let mut input = input;
+        loop {
+            let mut cx = Cx {
+                p,
+                heap: &self.heap,
+                loc,
+                type_args: &[],
+                debit: 0,
+                cancel: &self.cancel,
+                regex: None,
+                steps_left: 0,
+                work: 0,
+            };
+            let step = task.resume(&mut cx, input);
+            let debit = cx.debit;
+            let (f, args) = match step {
+                Ok(TaskStep::Call(f, args)) => (f, CallArgs::from(args)),
+                Ok(TaskStep::Invoke(f, args)) => (f, args),
+                Ok(TaskStep::Charge(steps)) => {
+                    if let Err(e) = self.charge(steps, loc) {
+                        return self.fail(e);
+                    }
+                    input = Resume::Charged;
+                    continue;
+                }
+                Ok(TaskStep::Model(e)) => {
+                    self.ctl.push(K::Task {
+                        task,
+                        class,
+                        n,
+                        loc,
+                    });
+                    let req = self.effect_request(e.builtin, e.args, e.site, loc, Some(e.spec));
+                    self.mode = Mode::Effect(req);
+                    return;
+                }
+                Ok(TaskStep::Fork(f)) => {
+                    self.ctl.push(K::Task {
+                        task,
+                        class,
+                        n,
+                        loc,
+                    });
+                    let f = *f;
+                    self.fork(
+                        f.node,
+                        f.kind,
+                        Branches::Thunks(f.thunks),
+                        f.limit,
+                        f.own,
+                        loc,
+                    );
+                    if let Some((step, init)) = f.fold
+                        && let Some(K::Join(fs)) = self.ctl.last_mut()
+                    {
+                        fs.fold = Some(control::FoldState { step, init });
+                    }
+                    return;
+                }
+                Ok(TaskStep::Done(v)) => {
+                    if class == Class::Linear
+                        && let Err(e) = self.charge_output(n, output_size(&v), loc)
+                    {
+                        return self.fail(e);
+                    }
+                    self.mode = Mode::Ret(v);
+                    return;
+                }
+                // A task that fails pays for the work it did, as a pure built-in does through
+                // `debit`: no task gets unpaid work by failing.
+                Err(e) => {
+                    if debit > 0
+                        && let Err(budget) = self.charge(debit, loc)
+                    {
+                        return self.fail(budget);
+                    }
                     return self.fail(e);
                 }
+            };
+            // The callback. A simple one is evaluated directly (LV-3): its value resumes the
+            // task at once, unless a checkpoint is due first.
+            let end = if let Some(func) = self.fast_target(p, &f, &args) {
+                self.fast_call(p, func, &f, args, loc)
+            } else {
                 self.ctl.push(K::Task {
                     task,
                     class,
                     n,
                     loc,
                 });
-                self.drive_task(Resume::Charged);
+                return self.invoke(p, &f, args, &[], loc);
+            };
+            if let FastEnd::Value(v) = end {
+                input = Resume::Value(v);
+                continue;
             }
-            Ok(TaskStep::Model(e)) => {
-                self.ctl.push(K::Task {
-                    task,
-                    class,
-                    n,
-                    loc,
-                });
-                let req = self.effect_request(e.builtin, e.args, e.site, loc, Some(e.spec));
-                self.mode = Mode::Effect(req);
-            }
-            Ok(TaskStep::Fork(f)) => {
-                self.ctl.push(K::Task {
-                    task,
-                    class,
-                    n,
-                    loc,
-                });
-                let f = *f;
-                self.fork(
-                    f.node,
-                    f.kind,
-                    Branches::Thunks(f.thunks),
-                    f.limit,
-                    f.own,
-                    loc,
-                );
-                if let Some((step, init)) = f.fold
-                    && let Some(K::Join(fs)) = self.ctl.last_mut()
-                {
-                    fs.fold = Some(control::FoldState { step, init });
+            self.ctl.push(K::Task {
+                task,
+                class,
+                n,
+                loc,
+            });
+            match end {
+                FastEnd::Raised(e) => self.fail(e),
+                FastEnd::YieldAfter(v) => self.mode = Mode::Ret(v),
+                FastEnd::Suspended(state) => {
+                    self.ctl.push(K::Fast(state));
+                    self.mode = Mode::Fast;
                 }
+                FastEnd::Value(_) => {}
             }
-            Ok(TaskStep::Done(v)) => {
-                if class == Class::Linear
-                    && let Err(e) = self.charge_output(n, output_size(&v), loc)
-                {
-                    return self.fail(e);
-                }
-                self.mode = Mode::Ret(v);
-            }
-            // A task that fails pays for the work it did, as a pure built-in does through
-            // `debit`: no task gets unpaid work by failing.
-            Err(e) => {
-                if cx.debit > 0
-                    && let Err(budget) = self.charge(cx.debit, loc)
-                {
-                    return self.fail(budget);
-                }
-                self.fail(e);
-            }
+            return;
         }
     }
 
@@ -1792,8 +2015,7 @@ impl Machine {
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of node")]
-    fn eval(&mut self, node: NodeId) {
-        let p = Arc::clone(&self.p);
+    fn eval(&mut self, p: &Prepared, node: NodeId) {
         let n = p.node(node);
         let loc = n.loc;
         if let Err(e) = self.charge(1, loc) {
@@ -1801,15 +2023,9 @@ impl Machine {
         }
         match &n.kind {
             PKind::Const(v) | PKind::ToolName(v) => self.mode = Mode::Ret(v.clone()),
-            PKind::Local(s) => match self.get(*s) {
-                // A frame without `secrets` (a `with` block that dropped it) cannot read a
-                // secret its enclosing scope holds.
-                Some(v) if self.refuses_secret(&v) => {
-                    let e = self.sees_refusal("a secret local was read");
-                    self.fail(e);
-                }
-                Some(v) => self.mode = Mode::Ret(v),
-                None => self.invalid("a local slot out of range", Labels::NONE, loc),
+            PKind::Local(s) => match self.read_local(*s, loc) {
+                Ok(v) => self.mode = Mode::Ret(v),
+                Err(e) => self.fail(e),
             },
             PKind::Item(i) => match &p.items[*i as usize].kind {
                 PItemKind::Func(_) => self.mode = Mode::Ret(Value::item(*i)),
@@ -1817,16 +2033,14 @@ impl Machine {
                     if let Some(v) = &self.consts[*i as usize] {
                         self.mode = Mode::Ret(v.clone());
                     } else {
-                        self.envs.push(Env {
-                            slots: vec![Slot::default(); *slots as usize],
-                        });
+                        self.push_env(*slots, 0);
                         self.ctl.push(K::Const(*i));
                         self.mode = Mode::Eval(*c);
                     }
                 }
                 PItemKind::State { .. } => {
                     let e = raise(
-                        &p,
+                        p,
                         Kind::Unsupported,
                         "package state needs the host (stage 11)",
                         Labels::NONE,
@@ -1837,11 +2051,11 @@ impl Machine {
             },
             PKind::Builtin(b) => self.mode = Mode::Ret(Value::builtin(*b)),
             PKind::Unsupported(what) => {
-                let e = raise(&p, Kind::Unsupported, what, Labels::NONE, loc);
+                let e = raise(p, Kind::Unsupported, what, Labels::NONE, loc);
                 self.fail(e);
             }
             PKind::Invalid(what) => {
-                let e = raise(&p, Kind::Invalid, what, Labels::NONE, loc);
+                let e = raise(p, Kind::Invalid, what, Labels::NONE, loc);
                 self.fail(e);
             }
             PKind::Closure(func) => {
@@ -1870,7 +2084,7 @@ impl Machine {
                         next: 0,
                         defers: Vec::new(),
                     });
-                    self.block_next(Value::unit());
+                    self.block_next(p, Value::unit());
                 }
             }
             PKind::If(c, t, e) => {
@@ -1911,7 +2125,7 @@ impl Machine {
                     iter: Iter::While(Labels::NONE),
                     phase: Phase::Cond,
                 });
-                self.loop_next(loc);
+                self.loop_next(p, loc);
             }
             PKind::Loop(_) => {
                 self.ctl.push(K::Loop {
@@ -1919,7 +2133,7 @@ impl Machine {
                     iter: Iter::Forever,
                     phase: Phase::Body,
                 });
-                self.loop_next(loc);
+                self.loop_next(p, loc);
             }
             PKind::Continue => self.mode = Mode::Unwind(Signal::Continue),
             PKind::Break(None) => self.mode = Mode::Unwind(Signal::Break(Value::unit())),
@@ -1952,7 +2166,7 @@ impl Machine {
             }
             PKind::Par(xs) => {
                 if xs.is_empty() {
-                    return self.finish(node, Vec::new());
+                    return self.finish(p, node, Vec::new());
                 }
                 self.fork(
                     node,
@@ -1981,15 +2195,14 @@ impl Machine {
                     });
                     self.mode = Mode::Eval(first);
                 }
-                None => self.finish(node, Vec::new()),
+                None => self.finish(p, node, Vec::new()),
             },
         }
     }
 
     /// Runs the next statement of the block on top of the stack (after `last`, the previous
     /// statement's value).
-    fn block_next(&mut self, last: Value) {
-        let p = Arc::clone(&self.p);
+    fn block_next(&mut self, p: &Prepared, last: Value) {
         let node = match self.ctl.last() {
             Some(K::Block { node, .. }) => *node,
             _ => return self.invalid("no block to continue", Labels::NONE, Loc::default()),
@@ -2043,7 +2256,7 @@ impl Machine {
                         next: 0,
                         vals: Held::new(),
                     });
-                    self.assign_next();
+                    self.assign_next(p);
                 }
                 PStmt::Expr(x) => self.mode = Mode::Eval(*x),
             }
@@ -2086,7 +2299,7 @@ impl Machine {
     }
 
     /// The assignment on top of the stack: gathers its index values, then its value.
-    fn assign_next(&mut self) {
+    fn assign_next(&mut self, p: &Prepared) {
         let Some(K::Assign {
             block, stmt, next, ..
         }) = self.ctl.last_mut()
@@ -2094,7 +2307,6 @@ impl Machine {
             return;
         };
         let (block, stmt_i) = (*block, *stmt);
-        let p = Arc::clone(&self.p);
         let PKind::Block(stmts) = &p.node(block).kind else {
             return;
         };
@@ -2118,14 +2330,14 @@ impl Machine {
             let Some(K::Assign { vals, .. }) = self.ctl.pop() else {
                 return;
             };
-            self.assign(block, stmt_i, vals.into_vals());
+            let vals = vals.into_vals(&mut self.credit);
+            self.assign(p, block, stmt_i, vals);
         }
     }
 
     /// Performs an assignment: reads the place, applies the operator, rebuilds the containers
     /// on the path (immutable values: a new value is made at each step).
-    fn assign(&mut self, block: NodeId, stmt: u32, mut vals: Vec<Value>) {
-        let p = Arc::clone(&self.p);
+    fn assign(&mut self, p: &Prepared, block: NodeId, stmt: u32, mut vals: Vec<Value>) {
         let PKind::Block(stmts) = &p.node(block).kind else {
             return;
         };
@@ -2145,11 +2357,7 @@ impl Machine {
         };
         // The branch restriction (chapter 03): a `var` declared outside a concurrent branch
         // cannot be assigned inside it.
-        let declared = self
-            .envs
-            .last()
-            .and_then(|e| e.slots.get(*slot as usize))
-            .map(|s| s.level);
+        let declared = self.local(*slot).map(|s| s.level);
         if declared != Some(self.level) {
             let mut e = raise(
                 &self.p,
@@ -2219,7 +2427,7 @@ impl Machine {
                 AssignOp::Mul => BinOp::Mul,
                 _ => BinOp::Div,
             };
-            match self.binary(bop, &old, &value, loc) {
+            match self.binary(p, bop, &old, &value, loc) {
                 Ok(v) => v,
                 Err(e) => return self.fail(e),
             }
@@ -2307,6 +2515,35 @@ impl Machine {
             .map_err(|f| fault(&self.p, f, labels, loc))
     }
 
+    /// A local's value: refused when it is a secret the frame may not see (a `with` block that
+    /// dropped `secrets` cannot read one its enclosing scope holds).
+    fn read_local(&self, slot: u32, loc: Loc) -> Result<Value, RtError> {
+        match self.get(slot) {
+            Some(v) if self.refuses_secret(&v) => Err(self.sees_refusal("a secret local was read")),
+            Some(v) => Ok(v),
+            None => Err(raise(
+                &self.p,
+                Kind::Invalid,
+                "a local slot out of range",
+                Labels::NONE,
+                loc,
+            )),
+        }
+    }
+
+    /// The value of an `Index` node: `c[k]`, with its charge beyond the node's step (indexing
+    /// `Json` looks through the node, `linear` in its size; a map's key comparisons walk the
+    /// key).
+    fn index_node(&mut self, c: &Value, k: &Value, loc: Loc) -> Result<Value, RtError> {
+        let extra = match &c.repr {
+            Repr::Json(_) => steps_for(ops::size(c)),
+            Repr::Map(m) => ops::key_charge(m.len(), k),
+            _ => 0,
+        };
+        self.charge(extra, loc)?;
+        self.index_value(c, k, loc)
+    }
+
     /// `c[k]`.
     fn index_value(&self, c: &Value, k: &Value, loc: Loc) -> Result<Value, RtError> {
         // A map lookup (a hit or a miss) depends on every key on its path, composite keys'
@@ -2355,11 +2592,17 @@ impl Machine {
     }
 
     /// A binary operator on two values, with its charges beyond the node's step.
-    fn binary(&mut self, op: BinOp, a: &Value, b: &Value, loc: Loc) -> Result<Value, RtError> {
+    fn binary(
+        &mut self,
+        p: &Prepared,
+        op: BinOp,
+        a: &Value,
+        b: &Value,
+        loc: Loc,
+    ) -> Result<Value, RtError> {
         let labels = a.labels | b.labels;
         let deep = a.quick() | b.quick();
-        let p = Arc::clone(&self.p);
-        let err = |m: &str, l: Labels| raise(&p, Kind::Invalid, m, l, loc);
+        let err = |m: &str, l: Labels| raise(p, Kind::Invalid, m, l, loc);
         match op {
             BinOp::Eq | BinOp::Ne => {
                 if !(ops::is_scalar(a) && ops::is_scalar(b)) {
@@ -2404,7 +2647,7 @@ impl Machine {
                 (Some(x), Some(y)) => {
                     Value::new_range(&self.heap, x, y, op == BinOp::RangeInclusive)
                         .map(|v| v.with_labels(labels))
-                        .map_err(|f| fault(&p, f, labels, loc))
+                        .map_err(|f| fault(p, f, labels, loc))
                 }
                 _ => Err(err("a range needs two Ints", labels)),
             },
@@ -2417,7 +2660,7 @@ impl Machine {
                 self.charge(steps_for(m), loc)?;
                 if x.len() + y.len() > crate::value::MAX_STR_BYTES {
                     return Err(fault(
-                        &p,
+                        p,
                         Fault::TooLarge("a string longer than 16 MiB"),
                         labels,
                         loc,
@@ -2428,7 +2671,7 @@ impl Machine {
                 s.push_str(y);
                 Value::new_text(&self.heap, s)
                     .map(|v| v.with_labels(labels))
-                    .map_err(|f| fault(&p, f, labels, loc))
+                    .map_err(|f| fault(p, f, labels, loc))
             }
             BinOp::Add if matches!((&a.repr, &b.repr), (Repr::List(_), Repr::List(_))) => {
                 let (Repr::List(x), Repr::List(y)) = (&a.repr, &b.repr) else {
@@ -2440,7 +2683,7 @@ impl Machine {
                 )?;
                 x.concat(&self.heap, y)
                     .map(|l| Value::new_list(l).with_labels(labels))
-                    .map_err(|f| fault(&p, f, labels, loc))
+                    .map_err(|f| fault(p, f, labels, loc))
             }
             _ => ops::arith(op, a, b)
                 .map(|v| v.with_labels(labels))
@@ -2450,11 +2693,9 @@ impl Machine {
 
     /// Builds the value of a node from its gathered children.
     #[allow(clippy::too_many_lines, reason = "one arm per kind of node")]
-    fn finish(&mut self, node: NodeId, vals: Vec<Value>) {
-        let p = Arc::clone(&self.p);
+    fn finish(&mut self, p: &Prepared, node: NodeId, vals: Vec<Value>) {
         let n = p.node(node);
         let loc = n.loc;
-        let heap = self.heap.clone();
         let result: Result<Value, RtError> = match &n.kind {
             PKind::Concat(_) => {
                 let m: u64 = vals.iter().map(ops::size).sum();
@@ -2474,9 +2715,9 @@ impl Machine {
                 for v in &vals {
                     s.push_str(v.as_text().unwrap_or(""));
                 }
-                Value::new_text(&heap, s)
+                Value::new_text(&self.heap, s)
                     .map(|v| v.with_labels(labels))
-                    .map_err(|f| fault(&p, f, labels, loc))
+                    .map_err(|f| fault(p, f, labels, loc))
             }
             PKind::Show(_, spec) => {
                 let v = vals.into_iter().next().unwrap_or_default();
@@ -2485,23 +2726,23 @@ impl Machine {
                     return self.fail(e);
                 }
                 let text = match spec {
-                    Some(spec) => ops::format(&p, &v, spec),
-                    None => Ok(ops::show(&p, &v)),
+                    Some(spec) => ops::format(p, &v, spec),
+                    None => Ok(ops::show(p, &v)),
                 };
                 match text {
                     Ok(t) => {
                         if let Err(e) = self.charge_output(n_in, t.chars().count() as u64, loc) {
                             return self.fail(e);
                         }
-                        Value::new_text(&heap, t)
+                        Value::new_text(&self.heap, t)
                             .map(|x| x.with_labels(v.quick()))
-                            .map_err(|f| fault(&p, f, v.quick(), loc))
+                            .map_err(|f| fault(p, f, v.quick(), loc))
                     }
-                    Err(m) => Err(raise(&p, Kind::Invalid, &m, Labels::NONE, loc)),
+                    Err(m) => Err(raise(p, Kind::Invalid, &m, Labels::NONE, loc)),
                 }
             }
             PKind::Tuple(_) => {
-                Value::new_tuple(&heap, vals).map_err(|f| fault(&p, f, Labels::NONE, loc))
+                Value::new_tuple(&self.heap, vals).map_err(|f| fault(p, f, Labels::NONE, loc))
             }
             PKind::List(items) => {
                 let mut list = List::empty();
@@ -2526,19 +2767,19 @@ impl Machine {
                         ) {
                             return self.fail(e);
                         }
-                        match list.concat(&heap, l) {
+                        match list.concat(&self.heap, l) {
                             Ok(x) => list = x,
                             Err(f) => out = Err(f),
                         }
                     } else {
-                        match list.push(&heap, v) {
+                        match list.push(&self.heap, v) {
                             Ok(x) => list = x,
                             Err(f) => out = Err(f),
                         }
                     }
                 }
                 out.map(|()| Value::new_list(list).with_labels(own))
-                    .map_err(|f| fault(&p, f, own, loc))
+                    .map_err(|f| fault(p, f, own, loc))
             }
             PKind::Record { layout, parts } => {
                 let mut items = vec![Value::none(); layout.names.len()];
@@ -2558,14 +2799,14 @@ impl Machine {
                         }
                     }
                 }
-                Value::new_record(&heap, Arc::clone(layout), items)
-                    .map_err(|f| fault(&p, f, Labels::NONE, loc))
+                Value::new_record(&self.heap, Arc::clone(layout), items)
+                    .map_err(|f| fault(p, f, Labels::NONE, loc))
             }
             PKind::Map(entries) => {
                 let mut m = Map::empty();
                 let mut out = Ok(());
                 for ((k, _), v) in entries.iter().zip(vals) {
-                    match m.insert(&heap, k.clone(), v) {
+                    match m.insert(&self.heap, k.clone(), v) {
                         Ok(x) => m = x,
                         Err(f) => {
                             out = Err(f);
@@ -2574,64 +2815,31 @@ impl Machine {
                     }
                 }
                 out.map(|()| Value::new_map(m))
-                    .map_err(|f| fault(&p, f, Labels::NONE, loc))
+                    .map_err(|f| fault(p, f, Labels::NONE, loc))
             }
             PKind::Variant { enum_, index, .. } => Value::new_variant(
-                &heap,
+                &self.heap,
                 *enum_,
                 *index,
                 p.variant_weight(*enum_, *index),
                 vals.into_iter().next(),
             )
-            .map_err(|f| fault(&p, f, Labels::NONE, loc)),
+            .map_err(|f| fault(p, f, Labels::NONE, loc)),
             PKind::Unary(op, _) => {
-                let v = vals.into_iter().next().unwrap_or_default();
-                let labels = v.labels;
-                let r = match (op, &v.repr) {
-                    (UnOp::Not, Repr::Bool(b)) => Some(Value::bool(!b)),
-                    (UnOp::Neg, Repr::Int(i)) => i.checked_neg().map(Value::int),
-                    (UnOp::Neg, Repr::Float(f)) => Some(Value::float(-f)),
-                    (UnOp::Neg, Repr::Duration(d)) => d.checked_neg().map(Value::duration),
-                    (UnOp::Neg, Repr::Money(m)) => m.checked_neg().map(Value::money),
-                    _ => None,
-                };
-                r.map(|r| r.with_labels(labels))
-                    .ok_or_else(|| raise(&p, Kind::Invalid, "negation overflowed", labels, loc))
+                unary_value(p, *op, &vals.into_iter().next().unwrap_or_default(), loc)
             }
             PKind::Binary(op, _, _) => {
                 let mut it = vals.into_iter();
                 let (a, b) = (it.next().unwrap_or_default(), it.next().unwrap_or_default());
-                self.binary(*op, &a, &b, loc)
+                self.binary(p, *op, &a, &b, loc)
             }
             PKind::Index(_, _) => {
                 let mut it = vals.into_iter();
                 let (c, k) = (it.next().unwrap_or_default(), it.next().unwrap_or_default());
-                // Indexing `Json` looks through the node: `linear` in its size; a map's key
-                // comparisons walk the key.
-                let extra = match &c.repr {
-                    Repr::Json(_) => steps_for(ops::size(&c)),
-                    Repr::Map(m) => ops::key_charge(m.len(), &k),
-                    _ => 0,
-                };
-                if let Err(e) = self.charge(extra, loc) {
-                    return self.fail(e);
-                }
-                self.index_value(&c, &k, loc)
+                self.index_node(&c, &k, loc)
             }
             PKind::Field(_, name) => {
-                let v = vals.into_iter().next().unwrap_or_default();
-                match &v.repr {
-                    Repr::Record(_) => Ok(v
-                        .field(name)
-                        .unwrap_or_else(|| Value::none().with_labels(v.labels))),
-                    _ => Err(raise(
-                        &p,
-                        Kind::Invalid,
-                        "a field read on something that is not a record",
-                        v.labels,
-                        loc,
-                    )),
-                }
+                field_value(p, &vals.into_iter().next().unwrap_or_default(), name, loc)
             }
             PKind::Is(_, e, i) => {
                 let v = vals.into_iter().next().unwrap_or_default();
@@ -2661,7 +2869,7 @@ impl Machine {
                 return;
             }
             PKind::Par(_) => {
-                Value::new_tuple(&heap, vals).map_err(|f| fault(&p, f, Labels::NONE, loc))
+                Value::new_tuple(&self.heap, vals).map_err(|f| fault(p, f, Labels::NONE, loc))
             }
             PKind::ToolSet(_) => Ok(vals.into_iter().next().unwrap_or_default()),
             PKind::Call {
@@ -2687,7 +2895,7 @@ impl Machine {
                     self.mode = Mode::Eval(*c);
                     return;
                 }
-                self.dispatch(node, f, args);
+                self.dispatch(p, node, f, args);
                 return;
             }
             PKind::Effect {
@@ -2696,10 +2904,10 @@ impl Machine {
                 type_args,
                 ..
             } => {
-                let args = arrange(order, vals);
+                let args = arrange(order, vals).into_vec();
                 if self.opening > 0 {
                     let e = raise(
-                        &p,
+                        p,
                         Kind::Invalid,
                         &format!(
                             "`{name}` in a harness's parameter defaults or configuration, \
@@ -2712,7 +2920,7 @@ impl Machine {
                 }
                 if crate::frame::meta::answers(name) {
                     let limit = self.limits.heap;
-                    match crate::frame::meta::answer(&p, &heap, &self.frames, limit, name) {
+                    match crate::frame::meta::answer(p, &self.heap, &self.frames, limit, name) {
                         Ok(v) => self.mode = Mode::Ret(v),
                         Err(f) => self.fault_at(f, Labels::NONE, loc),
                     }
@@ -2722,7 +2930,7 @@ impl Machine {
                     && !self.frames.top().ctx.scope.sees.has(item)
                 {
                     let e = raise(
-                        &p,
+                        p,
                         Kind::Denied("sees"),
                         &format!("this frame's `sees` lacks `{}`", item.name()),
                         Labels::NONE,
@@ -2731,11 +2939,11 @@ impl Machine {
                     return self.fail(e);
                 }
                 if let Some(kind) = control(name) {
-                    return self.fork_call(node, kind, &args, loc);
+                    return self.fork_call(p, node, kind, &args, loc);
                 }
                 if let Some(i) = crate::control::internal(name) {
                     let type_args = type_args.clone();
-                    return self.internal(node, i, args, &type_args, loc);
+                    return self.internal(p, node, i, args, &type_args, loc);
                 }
                 if let Some(e) = self.outside_conversation(name, &args, loc) {
                     return self.fail(e);
@@ -2746,7 +2954,7 @@ impl Machine {
                 // A `model` or `think` built-in that asks a model runs as a task (stage 12).
                 let secrets = self.frames.top().ctx.scope.sees.has(SeesItem::Secrets);
                 match crate::model::effect_task(
-                    &p, &self.heap, name, &args, type_args, node, n.site, secrets, loc,
+                    &self.p, &self.heap, name, &args, type_args, node, n.site, secrets, loc,
                 ) {
                     Ok(Some(task)) => {
                         self.ctl.push(K::Task {
@@ -2755,7 +2963,7 @@ impl Machine {
                             n: 0,
                             loc,
                         });
-                        self.drive_task(Resume::Start);
+                        self.drive_task(p, Resume::Start);
                         return;
                     }
                     Ok(None) => {}
@@ -2777,7 +2985,7 @@ impl Machine {
                 return;
             }
             _ => Err(raise(
-                &p,
+                p,
                 Kind::Invalid,
                 "a node the evaluator cannot finish",
                 Labels::NONE,
@@ -2824,11 +3032,16 @@ impl Machine {
     /// Calls a function the interpreter made (stage 12), as a task.
     fn call_native(
         &mut self,
+        p: &Prepared,
         n: &Arc<crate::value::NativeData>,
-        args: Vec<Option<Value>>,
+        args: CallArgs,
         loc: Loc,
     ) {
-        let args: Vec<Value> = args.into_iter().map(Option::unwrap_or_default).collect();
+        let args: Vec<Value> = args
+            .into_vec()
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect();
         let task = crate::model::native_task(n, args);
         self.ctl.push(K::Task {
             task,
@@ -2836,13 +3049,12 @@ impl Machine {
             n: 0,
             loc,
         });
-        self.drive_task(Resume::Start);
+        self.drive_task(p, Resume::Start);
     }
 
     /// Makes the call `node` describes, with its callee value (for a call of a value) and its
     /// arguments in parameter order.
-    fn dispatch(&mut self, node: NodeId, f: Option<Value>, args: Vec<Option<Value>>) {
-        let p = Arc::clone(&self.p);
+    fn dispatch(&mut self, p: &Prepared, node: NodeId, f: Option<Value>, args: CallArgs) {
         let n = p.node(node);
         let loc = n.loc;
         let PKind::Call {
@@ -2857,21 +3069,21 @@ impl Machine {
             {
                 match callee {
                     PCallee::Item(i) => match &p.items[*i as usize].kind {
-                        PItemKind::Func(func) => self.enter(*func, args, &[], loc),
+                        PItemKind::Func(func) => self.enter(p, *func, args, &[], loc),
                         _ => self.invalid(
                             "a call of an item that is not a function",
                             Labels::NONE,
                             loc,
                         ),
                     },
-                    PCallee::Builtin(b) => self.call_builtin(*b, &args, type_args, loc),
+                    PCallee::Builtin(b) => self.call_builtin(p, *b, &args, type_args, loc),
                     PCallee::Value(_) => {
                         let f = f.unwrap_or_default();
-                        self.invoke(&f, args, type_args, loc);
+                        self.invoke(p, &f, args, type_args, loc);
                     }
                     PCallee::Missing(name) => {
                         let e = raise(
-                            &p,
+                            p,
                             Kind::Unsupported,
                             &format!("the built-in `{name}` arrives with a later stage"),
                             Labels::NONE,
@@ -2887,49 +3099,49 @@ impl Machine {
     // ---- returning a value to the frame below ----
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
-    fn ret(&mut self, v: Value) {
+    fn ret(&mut self, p: &Prepared, v: Value) {
         let Some(k) = self.ctl.pop() else {
             self.outcome = Some(Outcome::Returned(v));
             self.mode = Mode::Done;
             return;
         };
-        let p = Arc::clone(&self.p);
         match k {
             K::Collect {
                 node,
                 next,
                 mut vals,
             } => {
-                if let Err(f) = vals.push(&self.heap, v) {
+                if let Err(f) = vals.push(&mut self.credit, &self.heap, v) {
+                    vals.release(&mut self.credit);
                     return self.fault_at(f, Labels::NONE, p.node(node).loc);
                 }
-                match self.kid(node, next) {
-                    Some(x) => {
-                        self.ctl.push(K::Collect {
-                            node,
-                            next: next + 1,
-                            vals,
-                        });
-                        self.mode = Mode::Eval(x);
-                    }
-                    None => self.finish(node, vals.into_vals()),
+                if let Some(x) = self.kid(node, next) {
+                    self.ctl.push(K::Collect {
+                        node,
+                        next: next + 1,
+                        vals,
+                    });
+                    self.mode = Mode::Eval(x);
+                } else {
+                    let vals = vals.into_vals(&mut self.credit);
+                    self.finish(p, node, vals);
                 }
             }
             K::Block { node, next, defers } => {
                 self.ctl.push(K::Block { node, next, defers });
-                self.block_next(v);
+                self.block_next(p, v);
             }
             K::Let(pat) => {
                 let loc = Loc::default();
-                match self.matches(pat, &v, loc) {
-                    Ok(true) => self.block_next(Value::unit()),
+                match self.matches(p, pat, &v, loc) {
+                    Ok(true) => self.block_next(p, Value::unit()),
                     Ok(false) => self.invalid("a `let` pattern did not match", v.labels, loc),
                     Err(e) => self.fail(e),
                 }
             }
             K::Var(slot) => {
                 self.set(slot, v);
-                self.block_next(Value::unit());
+                self.block_next(p, Value::unit());
             }
             K::Assign {
                 block,
@@ -2937,7 +3149,8 @@ impl Machine {
                 next,
                 mut vals,
             } => {
-                if let Err(f) = vals.push(&self.heap, v) {
+                if let Err(f) = vals.push(&mut self.credit, &self.heap, v) {
+                    vals.release(&mut self.credit);
                     return self.fault_at(f, Labels::NONE, Loc::default());
                 }
                 self.ctl.push(K::Assign {
@@ -2946,7 +3159,7 @@ impl Machine {
                     next,
                     vals,
                 });
-                self.assign_next();
+                self.assign_next(p);
             }
             K::Discard => self.next_defer(),
             K::Defers { .. } => self.invalid(
@@ -2980,7 +3193,7 @@ impl Machine {
                     return;
                 };
                 let mut seen = Labels::NONE;
-                let hit = self.test_let(*pat, *unwrap, &v, pn.loc, &mut seen);
+                let hit = self.test_let(p, *pat, *unwrap, &v, pn.loc, &mut seen);
                 match hit {
                     Ok(true) => self.branch(*then, seen),
                     Ok(false) => match else_ {
@@ -2990,31 +3203,9 @@ impl Machine {
                     Err(e) => self.fail(e),
                 }
             }
-            K::And(b) => {
-                if let Some(false) = v.as_bool() {
-                    self.mode = Mode::Ret(v);
-                } else {
-                    self.ctl.push(K::AddLabels(v.labels));
-                    self.mode = Mode::Eval(b);
-                }
-            }
-            K::Or(b) => {
-                if let Some(true) = v.as_bool() {
-                    self.mode = Mode::Ret(v);
-                } else {
-                    self.ctl.push(K::AddLabels(v.labels));
-                    self.mode = Mode::Eval(b);
-                }
-            }
-            K::Coalesce(b) => {
-                if v.is_none() {
-                    // Which side was taken depends on the option.
-                    self.ctl.push(K::AddLabels(v.labels));
-                    self.mode = Mode::Eval(b);
-                } else {
-                    self.mode = Mode::Ret(v);
-                }
-            }
+            K::And(b) => self.short(Short::And, b, v),
+            K::Or(b) => self.short(Short::Or, b, v),
+            K::Coalesce(b) => self.short(Short::Coalesce, b, v),
             K::AddLabels(l) => self.mode = Mode::Ret(v.with_labels(l)),
             K::Opt(slot, then) => {
                 if v.is_none() {
@@ -3025,7 +3216,7 @@ impl Machine {
                     self.mode = Mode::Eval(then);
                 }
             }
-            K::Match(node) => self.match_arm(node, v, 0, false, Labels::NONE),
+            K::Match(node) => self.match_arm(p, node, v, 0, false, Labels::NONE),
             K::Guard {
                 node,
                 value,
@@ -3037,7 +3228,7 @@ impl Machine {
                 let seen = seen | v.labels;
                 match v.as_bool() {
                     Some(true) => {
-                        let body = arm_of(&p, node, arm, catch).map(|a| a.body);
+                        let body = arm_of(p, node, arm, catch).map(|a| a.body);
                         match body {
                             Some(b) => self.branch(b, seen),
                             None => {
@@ -3045,7 +3236,7 @@ impl Machine {
                             }
                         }
                     }
-                    _ => self.match_arm(node, value, arm + 1, catch, seen),
+                    _ => self.match_arm(p, node, value, arm + 1, catch, seen),
                 }
             }
             K::LoopInit(node) => {
@@ -3054,7 +3245,7 @@ impl Machine {
                     PKind::Repeat(..) => match v.as_int() {
                         Some(n) => Ok(Iter::Repeat(n.max(0))),
                         None => Err(raise(
-                            &p,
+                            p,
                             Kind::Invalid,
                             "`repeat` needs an Int",
                             v.labels,
@@ -3070,7 +3261,7 @@ impl Machine {
                             labels: v.labels,
                         }),
                         _ => Err(raise(
-                            &p,
+                            p,
                             Kind::Invalid,
                             "`for` iterates lists, ranges and maps",
                             v.labels,
@@ -3085,7 +3276,7 @@ impl Machine {
                             iter,
                             phase: Phase::Body,
                         });
-                        self.loop_next(pn.loc);
+                        self.loop_next(p, pn.loc);
                     }
                     Err(e) => self.fail(e),
                 }
@@ -3101,7 +3292,7 @@ impl Machine {
                         PKind::While(..) => match v.as_bool() {
                             Some(b) => Ok(b),
                             None => Err(raise(
-                                &p,
+                                p,
                                 Kind::Invalid,
                                 "a `while` condition that is not a Bool",
                                 v.labels,
@@ -3110,7 +3301,7 @@ impl Machine {
                         },
                         PKind::WhileLet { pat, unwrap, .. } => {
                             let mut seen = Labels::NONE;
-                            let hit = self.test_let(*pat, *unwrap, &v, pn.loc, &mut seen);
+                            let hit = self.test_let(p, *pat, *unwrap, &v, pn.loc, &mut seen);
                             if let Iter::While(acc) = &mut iter {
                                 *acc |= seen;
                             }
@@ -3142,22 +3333,22 @@ impl Machine {
                     }
                 } else {
                     self.ctl.push(K::Loop { node, iter, phase });
-                    self.loop_next(pn.loc);
+                    self.loop_next(p, pn.loc);
                 }
             }
             K::CallRet => {
-                self.envs.pop();
+                self.pop_env();
                 self.depth = self.depth.saturating_sub(1);
                 self.mode = Mode::Ret(v);
             }
             K::Open(o) => {
                 self.opening = self.opening.saturating_sub(1);
-                self.open_harness(&o, Some(&v));
+                self.open_harness(p, &o, Some(&v));
             }
-            K::WithCfg(node) => self.open_block(node, &v),
+            K::WithCfg(node) => self.open_block(p, node, &v),
             K::Override { node, f, args } => {
                 self.pending_override = Some(v);
-                self.dispatch(node, f, args);
+                self.dispatch(p, node, f, args);
             }
             K::FrameClose => {
                 if self.fence_holds() {
@@ -3178,8 +3369,8 @@ impl Machine {
                     .get(next as usize)
                     .map(|(pat, _)| *pat);
                 let loc = Loc::default();
-                match pat.map(|pat| self.matches(pat, &v, loc)) {
-                    Some(Ok(true)) => self.bind_params(func, next + 1, args, loc),
+                match pat.map(|pat| self.matches(p, pat, &v, loc)) {
+                    Some(Ok(true)) => self.bind_params(p, func, next + 1, args, loc),
                     Some(Ok(false)) | None => {
                         self.invalid("a default does not match its parameter", v.labels, loc);
                     }
@@ -3198,7 +3389,7 @@ impl Machine {
                     n,
                     loc,
                 });
-                self.drive_task(Resume::Value(v));
+                self.drive_task(p, Resume::Value(v));
             }
             K::Try(_) => self.mode = Mode::Ret(v),
             K::BranchRoot => {
@@ -3223,10 +3414,10 @@ impl Machine {
                 Labels::NONE,
                 Loc::default(),
             ),
-            K::TimeoutDur(node) => self.enter_timeout(node, &v),
+            K::TimeoutDur(node) => self.enter_timeout(p, node, &v),
             K::TimeoutScope { .. } => self.mode = Mode::Ret(v),
             K::Const(i) => {
-                self.envs.pop();
+                self.pop_env();
                 self.consts[i as usize] = Some(v.clone());
                 self.mode = Mode::Ret(v);
             }
@@ -3237,16 +3428,17 @@ impl Machine {
                     Err(f) => self.fault_at(f, Labels::NONE, Loc::default()),
                 }
             }
-            K::PromptRun { list, idx } => self.prompt_next(list, idx),
+            K::PromptRun { list, idx } => self.prompt_next(p, list, idx),
             K::Section {
                 list,
                 idx,
                 mut vals,
             } => {
-                if let Err(f) = vals.push(&self.heap, v) {
+                if let Err(f) = vals.push(&mut self.credit, &self.heap, v) {
+                    vals.release(&mut self.credit);
                     return self.fault_at(f, Labels::NONE, Loc::default());
                 }
-                self.section_next(list, idx, vals);
+                self.section_next(p, list, idx, vals);
             }
             K::PromptIf(then, else_) => match v.as_bool() {
                 Some(true) => self.push_prompt_run(then),
@@ -3279,18 +3471,23 @@ impl Machine {
                     body: *body,
                     iter,
                 });
-                self.prompt_for_next();
+                self.prompt_for_next(p);
             }
             K::PromptFor { pat, body, iter } => {
                 self.ctl.push(K::PromptFor { pat, body, iter });
-                self.prompt_for_next();
+                self.prompt_for_next(p);
             }
             K::Effect => self.invalid("an effect frame out of order", Labels::NONE, Loc::default()),
+            K::Fast(_) => self.invalid(
+                "a value returned to a callback evaluated directly",
+                Labels::NONE,
+                Loc::default(),
+            ),
         }
     }
 
     /// The next iteration of the loop on top of the stack.
-    fn loop_next(&mut self, loc: Loc) {
+    fn loop_next(&mut self, p: &Prepared, loc: Loc) {
         if let Err(e) = self.charge(1, loc) {
             return self.fail(e);
         }
@@ -3298,20 +3495,24 @@ impl Machine {
             return;
         };
         let node = *node;
-        let p = Arc::clone(&self.p);
         let pn = p.node(node);
         let item = match iter {
             Iter::List(c, labels) => c.next().map(|v| v.with_labels(*labels)),
             Iter::Map(c, labels) => {
                 let labels = *labels;
                 match c.next() {
-                    Some((k, v)) => match Value::new_tuple(
-                        &self.heap,
-                        vec![k.with_labels(labels), v.with_labels(labels)],
-                    ) {
-                        Ok(t) => Some(t),
-                        Err(f) => return self.fault_at(f, labels, loc),
-                    },
+                    Some((k, v)) => {
+                        let (k, v) = (k.with_labels(labels), v.with_labels(labels));
+                        if let Some(pair) = pair_pattern(p, pn)
+                            && crate::value::Meta::of([&k, &v]).check().is_ok()
+                        {
+                            return self.bind_pair(p, pair, &k, &v, labels, loc);
+                        }
+                        match Value::new_tuple(&self.heap, vec![k, v]) {
+                            Ok(t) => Some(t),
+                            Err(f) => return self.fault_at(f, labels, loc),
+                        }
+                    }
                     None => None,
                 }
             }
@@ -3350,13 +3551,55 @@ impl Machine {
             return;
         };
         match &pn.kind {
-            PKind::For(pat, _, body) => match self.matches(*pat, &item, loc) {
+            PKind::For(pat, _, body) => match self.matches(p, *pat, &item, loc) {
                 Ok(true) => self.mode = Mode::Eval(*body),
                 Ok(false) => self.invalid("a `for` pattern did not match", item.labels, loc),
                 Err(e) => self.fail(e),
             },
             PKind::Repeat(_, body) | PKind::Loop(body) => self.mode = Mode::Eval(*body),
             _ => self.invalid("a loop frame on something else", Labels::NONE, loc),
+        }
+    }
+
+    /// Binds a map entry to a `for` loop's pattern of two bindings or `_` without building the
+    /// tuple the walk would build to destructure (LV-5): the tuple's heap is charged from the
+    /// frame credit while the pattern is tested, then the tuple pattern's step and each part's
+    /// ([`Machine::test`], as [`Machine::matches`] would), each part carrying the map's own
+    /// labels, as the tuple's elements do.
+    fn bind_pair(
+        &mut self,
+        p: &Prepared,
+        pair: Pair,
+        k: &Value,
+        v: &Value,
+        labels: Labels,
+        loc: Loc,
+    ) {
+        self.fast_count += 1;
+        let tuple = crate::heap::cost::AGG + 2 * crate::heap::cost::SLOT;
+        if let Err(f) = self.credit.take(&self.heap, tuple) {
+            return self.fault_at(f, labels, loc);
+        }
+        let mut seen = Labels::NONE;
+        let bound = self
+            .charge(1, loc)
+            .and_then(|()| self.test(p, pair.key, k, loc, &mut seen))
+            .and_then(|_| self.test(p, pair.value, v, loc, &mut seen));
+        self.credit.give(tuple);
+        match bound {
+            Ok(_) => self.mode = Mode::Eval(pair.body),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// The left side `v` of an `and`, `or` or `??` has returned: it is the value, or the right
+    /// side `b` is evaluated and gets its labels (which side was taken depends on it).
+    fn short(&mut self, short: Short, b: NodeId, v: Value) {
+        if short.decides(&v) {
+            self.mode = Mode::Ret(v);
+        } else {
+            self.ctl.push(K::AddLabels(v.labels));
+            self.mode = Mode::Eval(b);
         }
     }
 
@@ -3373,6 +3616,7 @@ impl Machine {
     /// With `unwrap`, the scrutinee is an option, and whether it is present is examined first.
     fn test_let(
         &mut self,
+        p: &Prepared,
         pat: PatId,
         unwrap: bool,
         v: &Value,
@@ -3385,7 +3629,7 @@ impl Machine {
                 return Ok(false);
             }
         }
-        self.test(pat, v, loc, seen)
+        self.test(p, pat, v, loc, seen)
     }
 
     /// Tries arms from `arm` on, for a `match` or a `catch`; `seen` holds the labels the arms
@@ -3393,16 +3637,16 @@ impl Machine {
     /// carries (chapter 03).
     fn match_arm(
         &mut self,
+        p: &Prepared,
         node: NodeId,
         value: Value,
         mut arm: u32,
         catch: bool,
         mut seen: Labels,
     ) {
-        let p = Arc::clone(&self.p);
         let loc = p.node(node).loc;
         loop {
-            let Some(a) = arm_of(&p, node, arm, catch) else {
+            let Some(a) = arm_of(p, node, arm, catch) else {
                 if catch {
                     // No arm caught it: it propagates.
                     let e = RtError {
@@ -3414,7 +3658,7 @@ impl Machine {
                 }
                 return self.invalid("no `match` arm matched", value.labels, loc);
             };
-            match self.test(a.pat, &value, loc, &mut seen) {
+            match self.test(p, a.pat, &value, loc, &mut seen) {
                 Ok(true) => {
                     if let Some(g) = a.guard {
                         self.ctl.push(K::Guard {
@@ -3444,8 +3688,7 @@ impl Machine {
     }
 
     /// Continues the prompt part list `list` at `idx` (the frame was popped).
-    fn prompt_next(&mut self, list: u32, idx: u32) {
-        let p = Arc::clone(&self.p);
+    fn prompt_next(&mut self, p: &Prepared, list: u32, idx: u32) {
         let Some(part) = p.prompts[list as usize].get(idx as usize) else {
             // This list is done: return to the frame below.
             self.mode = Mode::Ret(Value::unit());
@@ -3471,7 +3714,7 @@ impl Machine {
             }
             PPrompt::Section(..) => {
                 self.ctl.push(K::PromptRun { list, idx: idx + 1 });
-                self.section_next(list, idx, Held::new());
+                self.section_next(p, list, idx, Held::new());
             }
             PPrompt::If(c, then, else_) => {
                 self.ctl.push(K::PromptRun { list, idx: idx + 1 });
@@ -3486,8 +3729,7 @@ impl Machine {
         }
     }
 
-    fn section_next(&mut self, list: u32, idx: u32, vals: Held) {
-        let p = Arc::clone(&self.p);
+    fn section_next(&mut self, p: &Prepared, list: u32, idx: u32, vals: Held) {
         let Some(PPrompt::Section(kind, xs)) = p.prompts[list as usize].get(idx as usize) else {
             return;
         };
@@ -3496,7 +3738,7 @@ impl Machine {
             self.mode = Mode::Eval(*x);
             return;
         }
-        let vals = vals.into_vals();
+        let vals = vals.into_vals(&mut self.credit);
         let loc = p.node(xs.first().copied().unwrap_or(0)).loc;
         let mut built: Vec<Section> = Vec::new();
         // `include` splices the included prompt's sections: copying them is charged, steps in
@@ -3535,7 +3777,7 @@ impl Machine {
         self.mode = Mode::Ret(Value::unit());
     }
 
-    fn prompt_for_next(&mut self) {
+    fn prompt_for_next(&mut self, p: &Prepared) {
         let loc = Loc::default();
         if let Err(e) = self.charge(1, loc) {
             return self.fail(e);
@@ -3572,7 +3814,7 @@ impl Machine {
             self.mode = Mode::Ret(Value::unit());
             return;
         };
-        match self.matches(pat, &item, loc) {
+        match self.matches(p, pat, &item, loc) {
             Ok(true) => self.push_prompt_run(body),
             Ok(false) => self.invalid("a prompt `for` pattern did not match", item.labels, loc),
             Err(e) => self.fail(e),
@@ -3582,7 +3824,7 @@ impl Machine {
     // ---- unwinding ----
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
-    fn unwind(&mut self, mut s: Signal) {
+    fn unwind(&mut self, p: &Prepared, mut s: Signal) {
         loop {
             let Some(k) = self.ctl.pop() else {
                 match s {
@@ -3603,6 +3845,16 @@ impl Machine {
                 return;
             };
             match k {
+                K::Collect { vals, .. } | K::Assign { vals, .. } | K::Section { vals, .. } => {
+                    vals.release(&mut self.credit);
+                }
+                // A simple callback's frames: what its nodes hold, then its call (`CallRet`).
+                K::Fast(state) => {
+                    self.credit
+                        .give(crate::heap::cost::SLOT.saturating_mul(state.held));
+                    self.pop_env();
+                    self.depth = self.depth.saturating_sub(1);
+                }
                 K::Block { defers, .. } if !defers.is_empty() => {
                     return self.exit_scope(defers, Exit::Signal(s));
                 }
@@ -3631,12 +3883,12 @@ impl Machine {
                     Signal::Continue => {
                         let loc = self.p.node(node).loc;
                         self.ctl.push(K::Loop { node, iter, phase });
-                        return self.loop_next(loc);
+                        return self.loop_next(p, loc);
                     }
                     other => return self.unwind_on(other),
                 },
                 K::CallRet => {
-                    self.envs.pop();
+                    self.pop_env();
                     self.depth = self.depth.saturating_sub(1);
                     match s {
                         Signal::Return(v) => {
@@ -3657,7 +3909,7 @@ impl Machine {
                     }
                 }
                 K::Const(_) => {
-                    self.envs.pop();
+                    self.pop_env();
                 }
                 K::Task {
                     task,
@@ -3673,7 +3925,7 @@ impl Machine {
                                 n,
                                 loc,
                             });
-                            return self.drive_task(Resume::Raised(e));
+                            return self.drive_task(p, Resume::Raised(e));
                         }
                         return self.unwind_on(Signal::Raise(e));
                     }
@@ -3683,7 +3935,6 @@ impl Machine {
                         if e.class != ErrClass::Catchable {
                             return self.unwind_on(Signal::Raise(e));
                         }
-                        let p = Arc::clone(&self.p);
                         let PKind::Try(_, catch) = &p.node(node).kind else {
                             return;
                         };
@@ -3693,7 +3944,7 @@ impl Machine {
                                 self.mode = Mode::Eval(*body);
                             }
                             PCatch::Arms(_) => {
-                                self.match_arm(node, e.value, 0, true, Labels::NONE);
+                                self.match_arm(p, node, e.value, 0, true, Labels::NONE);
                             }
                         }
                         return;
@@ -3735,14 +3986,14 @@ impl Machine {
                     }
                 }
                 K::StateInit { .. } => {
-                    self.envs.pop();
+                    self.pop_env();
                 }
                 K::TimeoutScope { node, scope } => {
                     if let Signal::Raise(e) = &s
                         && e.class == ErrClass::Cancelled
                         && e.scope == scope.id
                     {
-                        return self.timed_out(node);
+                        return self.timed_out(p, node);
                     }
                 }
                 K::FrameClose => {
@@ -3829,9 +4080,9 @@ impl Machine {
             .any(|v| self.refuses_secret(v));
         let from_params = params
             && self
-                .envs
-                .last()
-                .is_some_and(|e| e.slots.iter().any(|slot| self.refuses_secret(&slot.value)));
+                .env_slots()
+                .iter()
+                .any(|slot| self.refuses_secret(&slot.value));
         from_settings || from_params || values.iter().flatten().any(|v| self.refuses_secret(v))
     }
 
@@ -4030,8 +4281,7 @@ impl Machine {
 
     /// Opens a harness's frame (the declared configuration evaluated, when it has one) and
     /// runs its body.
-    fn open_harness(&mut self, o: &Opening, declared: Option<&Value>) {
-        let p = Arc::clone(&self.p);
+    fn open_harness(&mut self, p: &Prepared, o: &Opening, declared: Option<&Value>) {
         let f = &p.funcs[o.func as usize];
         let Some((req, settings)) = self.config(declared, o.loc) else {
             return;
@@ -4070,8 +4320,7 @@ impl Machine {
     }
 
     /// Opens a `with` block's frame and runs its body.
-    fn open_block(&mut self, node: NodeId, cfg: &Value) {
-        let p = Arc::clone(&self.p);
+    fn open_block(&mut self, p: &Prepared, node: NodeId, cfg: &Value) {
         let n = p.node(node);
         let PKind::With(_, body) = n.kind else {
             return self.invalid("a `with` frame on something else", Labels::NONE, n.loc);
@@ -4142,7 +4391,14 @@ fn branch_limit(v: Option<Value>) -> Result<Option<u32>, Labels> {
 /// Concurrent constructs, timeouts and what the scheduler needs (stage 11a).
 impl Machine {
     /// A control built-in: `par([…])`, `race([…])`, `par_map`, `par_map_settled`, `timeout`.
-    fn fork_call(&mut self, node: NodeId, c: Control, args: &[Option<Value>], loc: Loc) {
+    fn fork_call(
+        &mut self,
+        p: &Prepared,
+        node: NodeId,
+        c: Control,
+        args: &[Option<Value>],
+        loc: Loc,
+    ) {
         let arg = |i: usize| args.get(i).cloned().flatten();
         match c {
             Control::Timeout => {
@@ -4152,7 +4408,7 @@ impl Machine {
                 };
                 let f = arg(1).unwrap_or_default();
                 self.push_timeout(node, us);
-                self.invoke(&f, Vec::new(), &[], loc);
+                self.invoke(p, &f, CallArgs::none(), &[], loc);
             }
             Control::Par | Control::Race => {
                 let fs = arg(0).unwrap_or_default();
@@ -4288,27 +4544,23 @@ impl Machine {
         let frames = self.frames.child(fs.info.site, fs.info.occurrence, idx);
         let mut m = self.spawn_with(frames);
         let loc = fs.info.loc;
+        let p: &Prepared = &self.p;
         match &fs.branches {
             Branches::Nodes(xs) => m.mode = Mode::Eval(*xs.get(i)?),
-            Branches::Thunks(fs) => m.invoke(fs.get(i)?, Vec::new(), &[], loc),
-            Branches::Map { f, xs } => m.invoke(f, vec![Some(xs.get(i)?.clone())], &[], loc),
+            Branches::Thunks(fs) => m.invoke(p, fs.get(i)?, CallArgs::none(), &[], loc),
+            Branches::Map { f, xs } => m.invoke(p, f, CallArgs::one(xs.get(i)?.clone()), &[], loc),
         }
         Some(m)
     }
 
     /// A machine for a branch (or a fold's step) with these frames.
     fn spawn_with(&self, frames: FrameStack) -> Machine {
-        let env = Env {
-            slots: self
-                .envs
-                .last()
-                .map(|e| e.slots.clone())
-                .unwrap_or_default(),
-        };
         Machine {
             p: Arc::clone(&self.p),
             ctl: vec![K::BranchRoot],
-            envs: vec![env],
+            slots: self.env_slots().to_vec(),
+            bases: vec![0],
+            base: 0,
             mode: Mode::Done,
             consts: self.consts.clone(),
             prompts: Vec::new(),
@@ -4328,6 +4580,10 @@ impl Machine {
             node_hint: 0,
             opening: 0,
             offload: self.offload.clone(),
+            credit: Credit::new(self.p.fast_paths()),
+            fast_count: 0,
+            fast_stack: Vec::new(),
+            fast_labels: Vec::new(),
             re_cache: ReCache::default(),
             effects: 0,
             host: self.host.clone(),
@@ -4348,6 +4604,8 @@ impl Machine {
     /// Answers the construct this machine waits for. `branch_steps` are the steps its
     /// branches were charged (already debited on the ledgers by them).
     pub fn join(&mut self, joined: Joined, branch_steps: u64) {
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         self.steps = self.steps.saturating_add(branch_steps);
         self.frames.absorb(self.steps, branch_steps);
         if self.steps >= self.next_checkpoint {
@@ -4370,7 +4628,7 @@ impl Machine {
             Joined::Won(v) => Ok(v),
             Joined::Values(vals) => {
                 if matches!(self.p.node(node).kind, PKind::Par(_)) {
-                    return self.finish(node, vals);
+                    return self.finish(p, node, vals);
                 }
                 self.branch_list(vals, own, loc)
             }
@@ -4509,8 +4767,7 @@ impl Machine {
         });
     }
 
-    fn enter_timeout(&mut self, node: NodeId, d: &Value) {
-        let p = Arc::clone(&self.p);
+    fn enter_timeout(&mut self, p: &Prepared, node: NodeId, d: &Value) {
         let pn = p.node(node);
         let (Repr::Duration(us), PKind::Timeout(_, body, _)) = (&d.repr, &pn.kind) else {
             return self.invalid("`with timeout` takes a Duration", d.labels, pn.loc);
@@ -4520,15 +4777,14 @@ impl Machine {
     }
 
     /// A timeout scope was fired: its `else` block, or `Timeout`.
-    fn timed_out(&mut self, node: NodeId) {
-        let p = Arc::clone(&self.p);
+    fn timed_out(&mut self, p: &Prepared, node: NodeId) {
         let pn = p.node(node);
         if let PKind::Timeout(_, _, Some(e)) = pn.kind {
             self.mode = Mode::Eval(e);
             return;
         }
         let e = raise(
-            &p,
+            p,
             Kind::Timeout,
             "the timeout elapsed",
             Labels::NONE,
@@ -4621,6 +4877,94 @@ impl Machine {
     }
 }
 
+/// The value of a `Unary` node.
+fn unary_value(p: &Prepared, op: UnOp, v: &Value, loc: Loc) -> Result<Value, RtError> {
+    let labels = v.labels;
+    let r = match (op, &v.repr) {
+        (UnOp::Not, Repr::Bool(b)) => Some(Value::bool(!b)),
+        (UnOp::Neg, Repr::Int(i)) => i.checked_neg().map(Value::int),
+        (UnOp::Neg, Repr::Float(f)) => Some(Value::float(-f)),
+        (UnOp::Neg, Repr::Duration(d)) => d.checked_neg().map(Value::duration),
+        (UnOp::Neg, Repr::Money(m)) => m.checked_neg().map(Value::money),
+        _ => None,
+    };
+    r.map(|r| r.with_labels(labels))
+        .ok_or_else(|| raise(p, Kind::Invalid, "negation overflowed", labels, loc))
+}
+
+/// The value of a `Field` node: a record's field (a missing optional field is `none`, with the
+/// record's labels).
+fn field_value(p: &Prepared, v: &Value, name: &str, loc: Loc) -> Result<Value, RtError> {
+    match &v.repr {
+        Repr::Record(_) => Ok(v
+            .field(name)
+            .unwrap_or_else(|| Value::none().with_labels(v.labels))),
+        _ => Err(raise(
+            p,
+            Kind::Invalid,
+            "a field read on something that is not a record",
+            v.labels,
+            loc,
+        )),
+    }
+}
+
+/// `and`, `or` and `??`, which evaluate their right side only when the left one does not decide.
+#[derive(Clone, Copy)]
+enum Short {
+    And,
+    Or,
+    Coalesce,
+}
+
+impl Short {
+    /// Whether the left side `v` is the value (the walk's `K::And`, `K::Or` and `K::Coalesce`,
+    /// and the direct evaluation of simple callbacks, LV-3).
+    fn decides(self, v: &Value) -> bool {
+        match self {
+            Short::And => v.as_bool() == Some(false),
+            Short::Or => v.as_bool() == Some(true),
+            Short::Coalesce => !v.is_none(),
+        }
+    }
+}
+
+/// A `for` loop's pattern of two parts, each a binding or `_`, and its body.
+#[derive(Clone, Copy)]
+struct Pair {
+    key: PatId,
+    value: PatId,
+    body: NodeId,
+}
+
+/// The pattern of the `for` loop `pn` when it binds a map entry without needing the tuple
+/// (LV-5), with the fast paths on: a tuple pattern of two bindings or `_`.
+fn pair_pattern(p: &Prepared, pn: &crate::prepare::PNode) -> Option<Pair> {
+    if !p.fast_paths() {
+        return None;
+    }
+    let PKind::For(pat, _, body) = pn.kind else {
+        return None;
+    };
+    let PPat::Tuple(parts) = p.pats.get(pat as usize)? else {
+        return None;
+    };
+    let plain = |q: &PatId| {
+        matches!(
+            p.pats.get(*q as usize),
+            Some(PPat::Wild | PPat::Bind(_, None))
+        )
+    };
+    match &**parts {
+        [key, value] if plain(key) && plain(value) => Some(Pair {
+            key: *key,
+            value: *value,
+            body,
+        }),
+        _ => None,
+    }
+}
+
 fn arm_of(p: &Prepared, node: NodeId, arm: u32, catch: bool) -> Option<&crate::prepare::PArm> {
     match &p.node(node).kind {
         PKind::Match(_, arms) if !catch => arms.get(arm as usize),
@@ -4629,14 +4973,26 @@ fn arm_of(p: &Prepared, node: NodeId, arm: u32, catch: bool) -> Option<&crate::p
     }
 }
 
-/// The arguments in parameter order (`None` for a default) from those written.
-fn arrange(order: &[ArgFrom], written: Vec<Value>) -> Vec<Option<Value>> {
+/// The arguments in parameter order (`None` for a default) from those written: up to three
+/// inline.
+fn arrange(order: &[ArgFrom], written: Vec<Value>) -> CallArgs {
     let mut written: Vec<Option<Value>> = written.into_iter().map(Some).collect();
-    order
-        .iter()
-        .map(|o| match o {
-            ArgFrom::Written(i) => written.get_mut(*i as usize).and_then(Option::take),
-            ArgFrom::Default => None,
-        })
-        .collect()
+    let mut take = |o: &ArgFrom| match o {
+        ArgFrom::Written(i) => written.get_mut(*i as usize).and_then(Option::take),
+        ArgFrom::Default => None,
+    };
+    match order {
+        [] => CallArgs::none(),
+        [a] => CallArgs::Inline([take(a), None, None], 1),
+        [a, b] => {
+            let a = take(a);
+            CallArgs::Inline([a, take(b), None], 2)
+        }
+        [a, b, c] => {
+            let a = take(a);
+            let b = take(b);
+            CallArgs::Inline([a, b, take(c)], 3)
+        }
+        _ => CallArgs::Spilled(order.iter().map(take).collect()),
+    }
 }

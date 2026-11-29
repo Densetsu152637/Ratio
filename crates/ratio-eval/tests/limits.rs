@@ -89,10 +89,12 @@ fn repeat_refuses_negative_huge_and_overlong_counts_before_allocating() {
             panic!("repeat({s:?}, {n}) returned")
         };
         assert_eq!(e.kind(&p), "Invalid", "repeat({s:?}, {n})");
-        // Refused at its one-step minimum charge: nothing was built.
+        // Refused at its one-step minimum charge: nothing was built (beyond the machine's
+        // frame credit for the call's frame, LV-4b: up to 4 KiB).
         assert_eq!(f.steps, BODY + 1, "repeat({s:?}, {n})");
+        let credit = if p.fast_paths() { 4096 } else { 0 };
         assert!(
-            f.heap_peak < 1024,
+            f.heap_peak < 1024 + credit,
             "repeat({s:?}, {n}) allocated {}",
             f.heap_peak
         );

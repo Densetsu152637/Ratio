@@ -124,11 +124,93 @@ pub(crate) enum Resume {
     Charged,
 }
 
+/// A call's arguments in parameter order (`None` for a default): up to three held inline, so a
+/// callback's or a short call's arguments need no allocation, and more in a vector.
+#[derive(Debug)]
+pub(crate) enum CallArgs {
+    Inline([Option<Value>; 3], u8),
+    Spilled(Vec<Option<Value>>),
+}
+
+impl CallArgs {
+    /// No arguments.
+    pub(crate) const fn none() -> CallArgs {
+        CallArgs::Inline([None, None, None], 0)
+    }
+
+    pub(crate) fn one(a: Value) -> CallArgs {
+        CallArgs::Inline([Some(a), None, None], 1)
+    }
+
+    pub(crate) fn two(a: Value, b: Value) -> CallArgs {
+        CallArgs::Inline([Some(a), Some(b), None], 2)
+    }
+
+    /// The arguments as a vector (for an effect's request).
+    pub(crate) fn into_vec(self) -> Vec<Option<Value>> {
+        match self {
+            CallArgs::Inline(vals, n) => vals.into_iter().take(usize::from(n)).collect(),
+            CallArgs::Spilled(v) => v,
+        }
+    }
+}
+
+impl From<Vec<Option<Value>>> for CallArgs {
+    fn from(v: Vec<Option<Value>>) -> CallArgs {
+        if v.len() > 3 {
+            return CallArgs::Spilled(v);
+        }
+        let n = u8::try_from(v.len()).unwrap_or(3);
+        let mut it = v.into_iter();
+        CallArgs::Inline(
+            [
+                it.next().flatten(),
+                it.next().flatten(),
+                it.next().flatten(),
+            ],
+            n,
+        )
+    }
+}
+
+impl From<Vec<Value>> for CallArgs {
+    fn from(v: Vec<Value>) -> CallArgs {
+        if v.len() > 3 {
+            return CallArgs::Spilled(v.into_iter().map(Some).collect());
+        }
+        let n = u8::try_from(v.len()).unwrap_or(3);
+        let mut it = v.into_iter();
+        CallArgs::Inline([it.next(), it.next(), it.next()], n)
+    }
+}
+
+impl std::ops::Deref for CallArgs {
+    type Target = [Option<Value>];
+
+    fn deref(&self) -> &[Option<Value>] {
+        match self {
+            CallArgs::Inline(vals, n) => &vals[..usize::from(*n)],
+            CallArgs::Spilled(v) => v,
+        }
+    }
+}
+
+impl std::ops::DerefMut for CallArgs {
+    fn deref_mut(&mut self) -> &mut [Option<Value>] {
+        match self {
+            CallArgs::Inline(vals, n) => &mut vals[..usize::from(*n)],
+            CallArgs::Spilled(v) => v,
+        }
+    }
+}
+
 /// What a callback-taking built-in asks for next.
 #[derive(Debug)]
 pub(crate) enum TaskStep {
     /// Call a function value with these arguments and resume with its result.
     Call(Value, Vec<Value>),
+    /// [`TaskStep::Call`] with the arguments inline (the walks of `list` and `map`).
+    Invoke(Value, CallArgs),
     Done(Value),
     /// Debit these steps (a charge known only once the callbacks have run), then resume with
     /// [`Resume::Charged`].
@@ -790,7 +872,7 @@ struct ResultTask {
 impl Task for ResultTask {
     fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
         match input {
-            Resume::Start => Ok(TaskStep::Call(self.f.clone(), Vec::new())),
+            Resume::Start => Ok(TaskStep::Invoke(self.f.clone(), CallArgs::none())),
             Resume::Value(v) => Ok(TaskStep::Done(result_value(cx, true, v)?)),
             Resume::Raised(e) => Ok(TaskStep::Done(result_value(cx, false, e.value)?)),
             Resume::Charged => Err(raise(
@@ -895,7 +977,7 @@ impl FallbackTask {
             ));
         };
         self.next += 1;
-        Ok(TaskStep::Call(f, Vec::new()))
+        Ok(TaskStep::Invoke(f, CallArgs::none()))
     }
 }
 
@@ -985,10 +1067,13 @@ fn list_push(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     Ok(Value::new_list(l).with_labels(xs.labels))
 }
 
+/// Read by leaves (LV-6), stopping at the first equal element: the charge was debited before,
+/// whatever the outcome, and the labels are every element's whether or not it was reached.
 fn list_contains(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let (xs, x) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
-    let mut found = false;
-    list(cx, xs)?.for_each(&mut |v| found = found || eq(v, x));
+    let found = list(cx, xs)?
+        .leaves()
+        .any(|leaf| leaf.iter().any(|v| eq(v, x)));
     Ok(Value::bool(found).with_labels(xs.quick() | x.quick()))
 }
 
@@ -1015,26 +1100,60 @@ fn list_sum(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
         Some(ratio_ir::Type::Money) => Value::money(0),
         _ => Value::int(0),
     };
-    let mut acc = zero;
-    let mut err = None;
-    list(cx, xs)?.for_each(&mut |v| {
-        if err.is_none() {
-            match crate::ops::arith(ratio_ir::BinOp::Add, &acc, v) {
-                Ok(s) => acc = s,
-                Err(e) => err = Some(e),
-            }
-        }
-    });
-    if let Some(e) = err {
-        return Err(raise(
+    match sum_of(list(cx, xs)?, zero) {
+        Ok(acc) => Ok(acc.with_labels(labels)),
+        Err(e) => Err(raise(
             cx.p,
             Kind::Invalid,
             &e.message(ratio_ir::BinOp::Add),
             labels,
             cx.loc,
-        ));
+        )),
     }
-    Ok(acc.with_labels(labels))
+}
+
+/// A running sum (`list.sum`): an `Int` or a `Float` in a machine word while the elements are
+/// of its type, anything else (`Duration`, `Money`, a mixed list) as a value.
+enum Sum {
+    Int(i64),
+    Float(f64),
+    Other(Value),
+}
+
+impl Sum {
+    fn of(v: Value) -> Sum {
+        match v.repr {
+            Repr::Int(i) => Sum::Int(i),
+            Repr::Float(f) => Sum::Float(f),
+            _ => Sum::Other(v),
+        }
+    }
+
+    fn value(self) -> Value {
+        match self {
+            Sum::Int(i) => Value::int(i),
+            Sum::Float(f) => Value::float(f),
+            Sum::Other(v) => v,
+        }
+    }
+}
+
+/// `zero` plus every element of `l` in index order with plain `+` (E-1): the operations
+/// [`crate::ops::arith`] does, read by leaves (LV-6), stopping at the first that fails.
+fn sum_of(l: &List, zero: Value) -> Result<Value, crate::ops::ArithError> {
+    let mut acc = Sum::of(zero);
+    for leaf in l.leaves() {
+        for v in leaf {
+            acc = match (acc, &v.repr) {
+                (Sum::Int(a), Repr::Int(b)) => {
+                    Sum::Int(a.checked_add(*b).ok_or(crate::ops::ArithError::Overflow)?)
+                }
+                (Sum::Float(a), Repr::Float(b)) => Sum::Float(a + b),
+                (acc, _) => Sum::of(crate::ops::arith(ratio_ir::BinOp::Add, &acc.value(), v)?),
+            };
+        }
+    }
+    Ok(acc.value())
 }
 
 /// Shared state of the tasks that walk a list calling `f` on each element.
@@ -1103,7 +1222,7 @@ impl Task for MapTask {
             self.out.push(cx, v)?;
         }
         match self.walk.next() {
-            Some(x) => Ok(TaskStep::Call(self.walk.f.clone(), vec![x])),
+            Some(x) => Ok(TaskStep::Invoke(self.walk.f.clone(), CallArgs::one(x))),
             None => Ok(TaskStep::Done(new_list(
                 cx,
                 self.out.take(),
@@ -1149,7 +1268,7 @@ impl Task for FilterTask {
         match self.walk.next() {
             Some(x) => {
                 self.current = Some(x.clone());
-                Ok(TaskStep::Call(self.walk.f.clone(), vec![x]))
+                Ok(TaskStep::Invoke(self.walk.f.clone(), CallArgs::one(x)))
             }
             None => Ok(TaskStep::Done(new_list(
                 cx,
@@ -1195,9 +1314,9 @@ impl Task for FoldTask {
         }
         let acc = self.acc.take().unwrap_or_else(Value::unit);
         match self.items.next() {
-            Some(x) => Ok(TaskStep::Call(
+            Some(x) => Ok(TaskStep::Invoke(
                 self.f.clone(),
-                vec![acc, x.with_labels(self.own)],
+                CallArgs::two(acc, x.with_labels(self.own)),
             )),
             // How many steps were folded depends on the list's own labels.
             None => Ok(TaskStep::Done(acc.with_labels(self.own))),
@@ -1234,7 +1353,7 @@ impl Task for SortTask {
             self.keys.push(cx, k)?;
         }
         if let Some(x) = self.items.get(self.keys.items.len()) {
-            return Ok(TaskStep::Call(self.f.clone(), vec![x.clone()]));
+            return Ok(TaskStep::Invoke(self.f.clone(), CallArgs::one(x.clone())));
         }
         if !self.charged {
             // Comparing keys walks them: on top of the class's `n * log2(n + 1)`, the keys'
@@ -1278,11 +1397,11 @@ fn list_sort_by(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> 
     items_charge
         .grow(cx.heap, cost::SLOT.saturating_mul(source.len()))
         .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
-    let items: Vec<Value> = source
-        .to_vec()
-        .into_iter()
-        .map(|v| v.with_labels(own))
-        .collect();
+    // Read by leaves (LV-6), each element given the list's own labels as it is copied.
+    let mut items: Vec<Value> = Vec::with_capacity(usize::try_from(source.len()).unwrap_or(0));
+    for leaf in source.leaves() {
+        items.extend(leaf.iter().map(|v| v.clone().with_labels(own)));
+    }
     let descending = opt(args, 2).and_then(Value::as_bool).unwrap_or(false);
     Ok(Box::new(SortTask {
         keys: Buf::new(),

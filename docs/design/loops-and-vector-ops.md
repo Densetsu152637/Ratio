@@ -375,14 +375,20 @@ ledger, and the reverse on drop.
 
 **Proposal.** (a) **Buffers** whose final size is known before the work (`list.map`,
 `map_indexed`, `vec`, `math`, `sort`): charge `n` slots in one allocation before running, which
-is also the earlier, safer point. (b) **Frames:** a per-machine credit of up to 4 KiB drawn from
-the ledger in one charge and handed out to `Held` locally; returned when the frame stack empties
-or at each checkpoint. Live heap is over-approximated by at most 4 KiB, the safe direction;
-the reported peak includes the credit, so it stays deterministic.
+is also the earlier, safer point. (b) **Frames:** a per-machine credit drawn from the ledger
+(2 KiB at a time, as implemented) and handed out to `Held` locally. It is given back explicitly:
+whatever lies unused beyond 4 KiB as frames finish (`give`), and all of it down to what is in use
+when the frame stack empties (`settle` at `Done`), when the machine suspends for its branches
+(`Fork`) and when a step machine's stack is cleared (`reset`); a machine that is dropped releases
+it through the `Charge`'s `Drop`. It is **not** given back at checkpoints: a pooled built-in runs
+across one, and its heap peak must stay the inline run's. Live heap is over-approximated by at
+most 4 KiB per machine (so per branch of a concurrent construct), the safe direction; the
+reported peak includes the credit, so it stays deterministic.
 
 **Gain.** Up to −10% on loops (*prototype* bound); fewer atomics under concurrent branches.
-**Risk.** Medium: the credit must be returned on every unwind path (a `Drop` on the credit
-handles it). **Security.** Heap-charged buffers kept; a `Budget { which: heap }` can come up to
+**Risk.** Medium: the credit must be returned on every unwind path (unwinding gives back each
+frame's slots; debug builds check at every checkpoint that the credit's use is what the frames on
+the stack hold). **Security.** Heap-charged buffers kept; a `Budget { which: heap }` can come up to
 4 KiB earlier, deterministically. **Stage.** (a) P1; (b) P2. **Files.** (a)
 `builtins/util.rs`, `builtins/list.rs`, `builtins/vec.rs`, `builtins/math.rs`; (b) `machine.rs`,
 `heap.rs`.

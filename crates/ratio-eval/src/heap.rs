@@ -151,6 +151,24 @@ impl Charge {
     }
 }
 
+impl Charge {
+    /// The bytes held.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// Gives back what is held beyond `keep` bytes (nothing when it holds no more).
+    pub(crate) fn shrink_to(&mut self, keep: u64) {
+        if self.bytes <= keep {
+            return;
+        }
+        if let Some(ledger) = &self.ledger {
+            ledger.live.fetch_sub(self.bytes - keep, Ordering::Relaxed);
+        }
+        self.bytes = keep;
+    }
+}
+
 impl Drop for Charge {
     fn drop(&mut self) {
         if let Some(ledger) = &self.ledger {

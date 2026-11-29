@@ -361,7 +361,42 @@ else changes: values (floats are still summed in index order), labels, steps and
 are those of the cursor-and-push forms. Two differences are visible: a `Budget { heap }` for such
 a buffer is raised before the first callback instead of part way through, and cancellation is
 checked at leaf boundaries, at most 31 elements from where the per-element forms checked. `built_ins_charge_and_give_what_they_did_before_the_leaf_walks` pins steps, values,
-labels and heap peaks to what the earlier forms gave.
+labels and heap peaks to what the earlier forms gave. Slice P2 moved `list.sum`, `list.contains`
+and `list.sort_by`'s copy to leaf walks too (`list.sum` keeps an `Int` or `Float` accumulator in a
+machine word, with the same operations in index order); the callback walks keep the cursor.
+
+**The machine's hot path (loops and vector ops, P2).** Design
+[`loops-and-vector-ops`](../../docs/design/loops-and-vector-ops.md), LV-1 to LV-5:
+
+- The walk borrows the prepared form (`&Prepared`, cloned from the machine's `Arc` once per
+  `run` slice) instead of cloning the `Arc` per node (LV-1).
+- Every call's locals live on one slot stack per machine, each branch's machine its own, the
+  current call's from a base index; a call's arguments travel inline up to three (`CallArgs`,
+  `TaskStep::Invoke`), so a callback allocates no vector (LV-2).
+- A **simple** function (plain or `_` parameters; a body of `Const`, `Local`, `Field`, `Unary`,
+  `Binary` other than ranges, `Index`, `and`, `or`, `??`, calls of `const`-class pure built-ins
+  and one-expression blocks) is compiled at preparation into the walk's transitions, one op each
+  (`prepare::FastBody`). A built-in's callback to one is evaluated directly
+  ([`src/machine/fast.rs`](src/machine/fast.rs)): the same step per node as it is entered, the
+  same heap slot per gathered operand, the same functions computing each value, the call-depth
+  check and the callee's labels, and the same yield points (it stops at a checkpoint and
+  resumes) (LV-3). Anything else, a call whose arguments do not fit, or a body with a pooled
+  built-in when the machine has a pool takes the walk.
+- The values frames gather are charged from a per-machine **frame credit**, drawn from the
+  ledger 2 KiB at a time and never more than 4 KiB ahead of what is in use; it is given back
+  past that, when the stack empties and when the machine waits for branches (LV-4b). The
+  ledger's live total is therefore at least the walk's and at most 4 KiB per machine above it, a
+  `Budget { which: heap }` can come that much earlier, and the peak stays deterministic. Debug
+  builds check at every checkpoint that the credit's use is what the frames on the stack hold.
+- A `for` over a map whose pattern is two bindings or `_` binds each entry directly, charging the
+  tuple's heap (from the credit) and the pattern steps the walk would (LV-5).
+
+Values, labels, errors and their order, steps, yields, cancellation points and tapes are the
+walk's. The fast paths (LV-3 to LV-5) can be turned off for tests, with `Prepared::set_fast_paths`
+or `RATIO_FAST_PATHS=off` in a debug build, which also restores the exact heap charges of the
+walk; `tests/p2_golden.rs` pins every corpus program's outcome, steps, yields, step-limit sweep,
+cancellation points and heap to what `main` gave before P2, and `tests/p2_fast.rs` compares the
+fast paths with the walk over random simple callbacks.
 
 ## Frames
 

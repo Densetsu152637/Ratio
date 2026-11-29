@@ -289,7 +289,7 @@ examples on the eval suites (chapter 10, stage 24).
 | Limit | Default | Maximum | When exceeded |
 | --- | --- | --- | --- |
 | Interpreter steps | 5,000,000 | 100,000,000 | `Budget { which: steps }` |
-| Heap (live values, with the prompt sections being built and the values the interpreter and its built-ins gather while they work) | 64 MiB | 512 MiB | `Budget { which: heap }` |
+| Heap (live values, with the prompt sections being built and the values the interpreter and its built-ins gather while they work; the interpreter may charge what it gathers ahead, by at most 4 KiB per evaluation or concurrent branch, so the limit can be reached that much earlier, deterministically) | 64 MiB | 512 MiB | `Budget { which: heap }` |
 | Call depth (nested function and closure calls) | 512 | 4,096 | `Budget { which: call_depth }` |
 | Frame depth (nested harness calls) | 8 | 32 | `Budget { which: depth }` |
 | Parser nesting (tree depth: brackets, blocks, expressions, types, patterns, and every link of an operator or `.` chain) | 128 | 256 | A check-time diagnostic |
