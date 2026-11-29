@@ -352,6 +352,17 @@ The natural order compares an `Int` with a `Float` through `f64`, so beyond 2^53
 `json.keys` and `json.stringify` give an object's keys in the order the IR keeps (a record's
 fields are in name order). `json.stringify` returns `Untrusted<Str>`, as `text.show` does.
 
+**Reading lists inside built-ins (loops and vector ops, P1).** A built-in that reads a whole list
+walks `List::leaves()`, the leaves as `&[Value]` slices, instead of the owned cursor (an `Arc`
+clone per node and a `Value` clone per element); loops keep the cursor, which must outlive a step.
+Buffers whose final size the arguments fix (`list.map_indexed`, the keyed forms' keys and
+elements, `chunk`, `window`) are charged to the heap in one allocation before the work. Nothing
+else changes: values (floats are still summed in index order), labels, steps and class charges
+are those of the cursor-and-push forms. Two differences are visible: a `Budget { heap }` for such
+a buffer is raised before the first callback instead of part way through, and cancellation is
+checked at leaf boundaries, at most 31 elements from where the per-element forms checked. `built_ins_charge_and_give_what_they_did_before_the_leaf_walks` pins steps, values,
+labels and heap peaks to what the earlier forms gave.
+
 ## Frames
 
 Stage 10 (chapter 04). The frame model lives in [`src/frame/`](src/frame/mod.rs), inside this
