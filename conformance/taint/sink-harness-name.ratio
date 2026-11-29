@@ -1,12 +1,9 @@
-// expect: check-error C0035 at 8:61
-// expect: check-error C0035 at 12:23
-// expect: check-error C0035 at 16:32
+// expect: check-error C0035 at 9:23
+// expect: check-error C0035 at 13:32
 
-// Harness and package names given to `meta.harness` and `agents.spawn` are trusted text.
-
-fn load(name: Untrusted<Str>) -> harness(Untrusted<Str>) -> Untrusted<Str> {
-  meta.harness::<harness(Untrusted<Str>) -> Untrusted<Str>>(name)
-}
+// Package names given to `agents.spawn` are trusted text. (A name given to `meta.harness` is
+// a lookup, not a sink, since stage 21: it takes `Untrusted<Str>`, and a computed name types
+// the load for an untrusted result, `C0045`; see `ok-harness-names.ratio`.)
 
 fn spawn(brief: Untrusted<Str>, which: Untrusted<Str>) -> Task<Report> {
   agents.spawn(brief, which)

@@ -1,12 +1,101 @@
 # The Ratio specification
 
-Version: draft 0.24 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.29 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.24.** Design slice D4: built-ins for results, options and lists. No grammar
+**Changes in draft 0.29.** Functional syntax (slice F; design `loops-and-vector-ops.md`, FS-1 to
+FS-4, FS-6, R-4 to R-6). Every form is sugar desugared to the existing Core IR: a program written
+with it hashes as the same program written out. No built-in added.
+
+- Chapter 02: comprehensions `[e for p in xs if c]`, `_` placeholder closures, method stages
+  `xs |> .m(a)`, `where { let … }` after a `fn` or `harness` body (`where` a contextual keyword),
+  postfix `?`, and binds `p <- e` directly in a `do` block (rules 11 to 15). Parse codes
+  `P0011` (a second `_` in one closure), `P0012` (a bare `_`) and `P0013` (a `where` block that
+  is not `let`s).
+- Chapter 03: the semantics of the forms (*Functional forms*); `?` (`either.or_raise`) and chain
+  blocks (nested `either.and_then` or `maybe.and_then`), with E-7 to E-9; `then` and `compose` on
+  function values; `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` as `x ?? d`; the guarded-effect
+  lint's guards for these forms. Check codes `C0048` to `C0052` (chapter 10).
+- Chapter 06: `list.comprehend` may no longer be named in source (`C0052`); `result(|| r?)`
+  equals `r`; the pending notes of slice D4 go.
+- Equivalence pairs 16g to 16i, 17b, 18, 19d and 20b, with an exact steps relation (`steps =`).
+
+**Changes in draft 0.28** (kept for reference). Implicit flows in values (slice Q2), adopted by the user as
+hardening, not a guarantee. No grammar change and no built-in added.
+
+- Chapter 03, *Implicit flows in values* (after *Propagation*): the value of an `if` carries its
+  condition's own labels; the value of an `if let`, a `while let` or a `match` carries the own
+  labels of every value node a tested pattern examined, in the arms tried up to and including
+  the chosen one, and the result of every guard evaluated, including `catch` arm guards. A
+  `while let` adds the tests of every iteration to its `()`. Nothing is charged for it.
+  Statements, a `var` assigned inside a branch, `break v`, an early `return`, a `while`
+  condition, a raise from inside a branch and the `try` or `catch` choice stay implicit flows,
+  so threat T11's residual risk is unchanged.
+- Chapter 06, `data`: E-3's case (a) is an implicit flow only when the loop decides by a
+  statement; a loop that assigns a branch value has the built-in's labels (corpus pairs 33a and
+  33b). E-7: the combinators' labels equal the `match` form's, which contain the `result`
+  form's (pair 16d; pair 16b's relation is reversed). E-8: `maybe.map` and the `if let` form
+  carry the same labels (pair 29b). Chapter 03's loop bullet says the same.
+
+**Changes in draft 0.27** (kept for reference). `meta.setting` (slice S).
+No grammar change; one built-in added, 505 in all (chapter 06 README).
+
+- `meta.setting(key: Str) -> Str?` (chapter 06, `meta`) reads `[harness.settings."<package>"]` of
+  the user's and the environment's configuration, never a project's, so the value is trusted text
+  like `harness.select`; `<package>` is the package that contains the call, not the calling
+  frame's. The key is an identifier (ASCII letters, digits and `_`, 1 to 64 characters), checked
+  when it is a literal and otherwise when the call runs (`Invalid`). The answer is at most 4 KiB
+  (`Invalid` when longer) and is recorded on the tape like other engine readings.
+- Model-written code cannot read a setting itself: an authored package always gets `none`,
+  without the host being asked. A package may pass its own setting on like any trusted value, so
+  settings must not hold secrets.
+- Chapter 08 gains the `[harness.settings."<package>"]` table and the host's duty to read it from
+  the user's and the environment's configuration only, and the `critic` setting of
+  `std:consul_escalation`.
+
+**Changes in draft 0.26** (kept for reference). Errata from stage 23 (built-in packages, Ratio's part). No grammar
+change.
+
+- A built-in package is a folder `std/<name>/` with its entry `main.ratio`; its `meta.name` is
+  `std:<name>` and it has a `meta.version` (`MAJOR.MINOR.PATCH`) and a `meta.description`
+  (chapter 10, "Crates"; `std/README.md`).
+- The `examples` conformance category has one folder per example with its entry `main.ratio`; a
+  header `// source: <chapter> <block>` names the specification block the program equals, and the
+  corpus and chapters 08 and 09 are checked against each other (chapter 10, "The conformance
+  suite").
+- Chapter 09's examples are confirmed mechanically by the checker; the embedded `std/` is no
+  longer "to arrive" (chapters 09 and 10).
+- `ratio::STAGE` is 23.
+
+**Changes in draft 0.25** (kept for reference). Errata from stage 21 (authored and offered harnesses, Ratio's
+part) and its reviews. No grammar change.
+
+- Names a package's author chose are `Untrusted<Str>` for every source (an authored package's
+  are a model's): `HarnessInfo.name` and `version`, `Signature`'s names and kinds,
+  `PackageInfo.name`, `version` and `path`, `Site.file` and `frame` (so every error's site),
+  `FrameInfo.name`, `title` and `path`, and `CallerInfo.name` (chapter 06, `meta`; chapter 03).
+- `meta.harness` and `meta.has_harness` take an `Untrusted<Str>` name: looking a harness up is a
+  lookup, not a sink (chapter 03, "Sinks"). A computed or `authored:` name types the load for an
+  untrusted result (`C0045`). Accepted risk: a model's output can now choose which registered
+  harness trusted code loads, bounded by that untrusted result, the registry's trust rules and
+  the loaded harness's own frame and tier (chapter 07).
+- The authored rules in the checker: no trust site anywhere in the import closure (`C0042`), no
+  `@turn`, no `context` but `fresh`, `fork` or `none` and no `context.main()` outside a `@task`
+  entry (`C0043`), untrusted parameters on every harness a model can run (`C0044`), and results
+  forced untrusted at `meta.harness` (`C0045`) (chapter 07; chapter 10's code table).
+- The run-time rules of authored frames: errors leaving them (their bodies, defaults and declared
+  configuration) are rewritten; caches and package state are keyed by `<package>@<authored
+  package>`; only a `@task` entry may hold the main conversation, set its system prompt or
+  reach its handle; no `secrets` at either tier (chapter 07).
+- The closure hash's text, with its built-in tables' digest and authored rules' version lines;
+  `meta.harness` loads are outside it (chapter 07).
+- `run_harness` refuses private harnesses, entries, parameters with no JSON form and repeated
+  keys; Ratio provides the decoding (chapter 07).
+
+**Changes in draft 0.24** (kept for reference). Design slice D4: built-ins for results, options and lists. No grammar
 change.
 
 - New `data` submodules `either` (13 built-ins on `Result<T>`) and `maybe` (9 on `T?`),
@@ -589,8 +678,8 @@ Each decision is argued, with the alternatives rejected, in the chapter named.
 | [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (17 submodules) | 238 |
 | [`agents`](06-stdlib/agents.md) | 20 | [`control`](06-stdlib/control.md) | 30 |
 | [`memory`](06-stdlib/memory.md) | 12 | [`eval`](06-stdlib/eval.md) | 14 |
-| [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 20 |
-| | | **Total** | **504** |
+| [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 21 |
+| | | **Total** | **505** |
 
 The counts are maintained by hand; chapter 10's conformance suite checks, from a `builtins.txt`
 generated from these tables, that every built-in has a test, that no implemented built-in is

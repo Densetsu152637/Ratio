@@ -1049,6 +1049,7 @@ const KINDS: &[(&str, &[&str])] = &[
     ("PatternKind", &["Pattern { kind: "]),
     ("ListPattern", &[""]),
     ("SectionKind", &["Section { kind: "]),
+    ("CompClauseKind", &["CompClause { kind: "]),
 ];
 
 fn contains_name(text: &str, prefix: &str, variant: &str) -> bool {

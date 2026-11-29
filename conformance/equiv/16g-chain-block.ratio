@@ -1,0 +1,22 @@
+// arg: secret [1]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps =
+// case loop: scan secret
+// case vec: scan secret
+
+// Pair 16, E-7: form A, the chain block, against form B, the combinators it desugars to (16a's
+// `vec_b`). A is B exactly: one IR, so the same value (`g`'s `Err`, tag `b`, its site), the
+// same labels (each `and_then` adds its receiver's own) and the same steps.
+fn ok(x: Int) -> Result<Int> { Ok { value: x } }
+fn f(xs: [Int]) -> Result<Int> { xs.map(|x| ok(x)).first() ?? ok(0) }
+fn g(a: Int) -> Result<Int> { Err { error: fail("b", "b after {a}") } }
+fn h(b: Int) -> Int { b + 1 }
+fn loop_b(xs: [Int]) -> Result<Int> { either.and_then(f(xs), |a| either.and_then(g(a), |b| Ok { value: h(b) })) }
+fn vec_a(xs: [Int]) -> Result<Int> {
+  do {
+    a <- f(xs)
+    b <- g(a)
+    h(b)
+  }
+}

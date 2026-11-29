@@ -16,7 +16,7 @@
 //! guarded-effect lint and `harnesses.check`'s summary), `@secrecy_sink` the built-ins no
 //! statically secret value may reach, `@schema(T)` type parameters that must be schema-able,
 //! `@user` built-ins whose result is the person's answer, `@secret_answers` `session.ask`,
-//! `@loads` `meta.harness`, `@state` the `state` built-ins (whose type parameter is the package's
+//! `@loads` `meta.harness`, `@setting_key` `meta.setting`, `@state` the `state` built-ins (whose type parameter is the package's
 //! declared `state` type, never inferred or given), and `@local` effectful built-ins that keep
 //! their arguments on the machine (not secrecy sinks; every `@local` entry is reviewed against
 //! the rule on `Traits::local`). A name that is a keyword in Ratio (`harness`, `loop`,
@@ -529,9 +529,10 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
     (
         "meta",
         r"
-@loads fn harness_<H>(name: Str) -> H {}
+@loads fn harness_<H>(name: Untrusted<Str>) -> H {}
 @local fn harnesses(query: Str? = none) -> [HarnessInfo] {}
-@local fn has_harness(name: Str) -> Bool {}
+@local fn has_harness(name: Untrusted<Str>) -> Bool {}
+@setting_key fn setting(key: Str) -> Str? {}
 @pure fn signature<H>(h: H) -> Signature {}
 @local fn package() -> PackageInfo {}
 @local fn trust_sites() -> [Site] {}
@@ -756,6 +757,24 @@ pub(crate) struct Traits {
     /// `@state`: `state.get`, `set`, `update` and `reset`, whose type parameter is the package's
     /// declared `state` type, fixed at each call (chapter 03, "Persistent state").
     pub(crate) state: bool,
+    /// `@setting_key`: `meta.setting`, whose first argument, when written as a literal, must be
+    /// a setting key ([`is_setting_key`]); any other key is refused when the call runs.
+    pub(crate) setting_key: bool,
+}
+
+/// The longest setting key, in characters (chapter 06, `meta.setting`).
+pub const SETTING_KEY_MAX: usize = 64;
+
+/// The longest setting value the engine accepts from a host, in bytes (4 KiB): a longer answer
+/// raises `Invalid`.
+pub const SETTING_VALUE_MAX: usize = 4096;
+
+/// Whether `key` is a setting key: an identifier of ASCII letters, digits and `_`, one to
+/// [`SETTING_KEY_MAX`] characters.
+#[must_use]
+pub fn is_setting_key(key: &str) -> bool {
+    (1..=SETTING_KEY_MAX).contains(&key.len())
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 impl Traits {
@@ -779,6 +798,7 @@ impl Traits {
                 ("loads", []) => t.loads = true,
                 ("local", []) => t.local = true,
                 ("state", []) => t.state = true,
+                ("setting_key", []) => t.setting_key = true,
                 ("audited", [kind]) => {
                     t.audited = match kind.as_str() {
                         "trust" => Some(TrustKind::Trust),
@@ -820,6 +840,8 @@ impl Traits {
             Some("each call is an audited trust site at one known type")
         } else if self.loads {
             Some("each load must be listed by the name it is called with")
+        } else if self.setting_key {
+            Some("a literal key is checked at each call")
         } else if self.state {
             Some("its type is the package's declared `state` type, fixed at each call")
         } else if self.secret_answers {
@@ -964,10 +986,10 @@ pub(crate) fn primitive(name: &str) -> Option<Primitive> {
 /// chapter 06 names them without spelling out every field.
 pub(crate) const FRAME_PRELUDE: &str = r"
 type FrameInfo = {
-  name: Str, title: Str, depth: Int, path: Str, model: ModelRef, effort?: Effort,
+  name: Untrusted<Str>, title: Untrusted<Str>, depth: Int, path: Untrusted<Str>, model: ModelRef, effort?: Effort,
   mode: PermissionMode, location: Location, attended: Bool, context: ContextMode, tools: Int,
 }
-type CallerInfo = { name: Str, site: Site }
+type CallerInfo = { name: Untrusted<Str>, site: Site }
 type FrameLimits = { budget: Budget, depth: Int, width: Int, heap: Int }
 type PermissionView = { mode: PermissionMode, location: Location, paths?: [Str], extra_rules: [Rule], tools: [Str] }
 type Rule = { action: RuleAction, rule: Str }

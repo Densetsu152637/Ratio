@@ -1,0 +1,89 @@
+// expect: check-ok
+// source: 09-examples.md 5
+
+meta { name: "research", version: "1.0.0", description: "Cited answers from memory, past sessions and the web" }
+
+type Queries = { @len(1, 4) queries: [Str] }
+type Source = { origin: Untrusted<Str>, title: Untrusted<Str>, text: Untrusted<Str> }
+type Cited = { answer: Str, citations: [Int], gaps: [Str] "What the sources do not settle" }
+type Answer = { answer: Untrusted<Str>, sources: [Source], supported: Bool, gaps: [Untrusted<Str>] }
+
+pub harness research(question: UserText, use_web: Bool = true) -> Answer
+  with {
+    tools: { need: [memory_search, memory_read, search_sessions], want: [web_search, web_fetch] },
+    context: none,
+    budget: { tokens: 200k, wall: 4m },
+  }
+{
+  let qs = model.generate_as::<Queries>(prompt {
+    instruct "Write up to four short search queries that together cover the question."
+    task question
+    format Queries
+  }).queries
+
+  let (mem_hits, past_hits, web_hits) = par {
+    qs.flat_map(|q| memory.search(q, limit: 4)) |> list.unique_by(|h| h.name)
+    memory.search_sessions(question, limit: 5)
+    if use_web and tools.has("web_search") {
+      qs |> list.take(2) |> list.flat_map(|q| tools.web_search(q, count: 5)) |> list.unique_by(|h| h.url)
+    } else {
+      []
+    }
+  }
+
+  let from_memory = mem_hits |> list.take(4) |> list.filter_map(|h| match result(|| memory.read(h.name, scope: h.scope)) {
+    Ok { value } => { origin: "memory:{h.name}", title: value.description, text: value.body },
+    Err { error } => none,
+  })
+  let from_sessions = past_hits |> list.map(|h| { origin: "session:{h.session_id}", title: h.title, text: h.snippet })
+  let pages = par_map_settled(web_hits |> list.take(5), |h| {
+    let p = tools.web_fetch(h.url, limit: 12000)
+    { origin: h.url, title: p.title, text: p.text }
+  }, limit: 3)
+    |> list.filter_map(|r| match r {
+      Ok { value } => value,
+      Err { error } => none,
+    })
+
+  let candidates = from_memory + from_sessions + pages
+  if candidates.is_empty() {
+    return { answer: "I found nothing on this in memory, earlier sessions or the web.", sources: [], supported: false, gaps: [] }
+  }
+  let sources = rerank(question, candidates) |> list.take(6)
+
+  let cited = model.generate_as::<Cited>(prompt {
+    instruct "Answer from the numbered sources only. Cite every claim with source numbers. Say what the sources do not settle."
+    task question
+    for (i, s) in sources.enumerate() { data s.text as "[{i + 1}] {s.title}" }
+    format Cited
+  }, opts: { effort: high })
+
+  let check = think.verify(cited.answer, sources.map(|s| s.text))
+  { answer: cited.answer, sources: sources, supported: check.status is supported, gaps: cited.gaps }
+}
+
+/// Embedding rerank when an embedding model is configured, else a listwise model ranking.
+fn rerank(question: UserText, xs: [Source]) -> [Source] {
+  fallback([
+    || {
+      let vs = model.embed([question] + xs.map(|s| s.title + "\n" + s.text.truncate(2000)))
+      vec.top_k(vs[0], vs |> list.drop(1), k: xs.len()) |> list.map(|(i, _)| xs[i])
+    },
+    || model.rank(xs, show: |s| s.title + "\n" + s.text.truncate(1500), criteria: "relevance to: {question}")
+      |> list.map(|r| r.value),
+  ])
+}
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+  let a = research(turn.message)
+  let refs = a.sources.map_indexed(|i, s| "[{i + 1}] {s.origin}") |> text.join("\n")
+  let caveat = if a.supported { "" } else { "\n\nNote: a check could not confirm every claim against the sources." }
+  let out = "{a.answer}{caveat}\n\nSources:\n{refs}"
+  context.append_assistant(conv, out)
+  { text: out, status: ReplyStatus.done }
+}

@@ -22,6 +22,7 @@
 //! a large stack with a depth bound. No input makes it panic.
 
 mod analysis;
+mod authored;
 mod body;
 mod builtins;
 mod call;
@@ -41,7 +42,7 @@ mod tables;
 mod types;
 
 pub use analysis::{Effects, Load, MAX_SITE_WORK, Summary, TrustSite};
-pub use builtins::TrustKind;
+pub use builtins::{SETTING_KEY_MAX, SETTING_VALUE_MAX, TrustKind, is_setting_key};
 pub use diag::{Code, Diagnostic};
 pub use lint::MAX_ROUNDS;
 pub use report::{
@@ -54,7 +55,7 @@ pub use schema::{
 pub use sha256::{hex, sha256};
 pub use tables::{
     ArgSource, CallInfo, Coercion, ItemRef, Key, LocalId, LocalInfo, ModuleTable, Origin, PatRes,
-    Res,
+    Res, Sugar,
 };
 pub use types::{
     Bound, EnumDef, EnumId, Field, FieldMeta, Handle, MAX_TYPE_DEPTH, ParamDef, ParamId, Ty,
@@ -169,6 +170,41 @@ impl Checked {
     }
 }
 
+/// The version of the authored rules (chapter 07; `C0042` to `C0045` and the run-time rules of
+/// authored frames): bumped whenever they change what an authored package may do, so a closure
+/// hash (which names it) changes with them.
+pub const AUTHORED_RULES_VERSION: u32 = 1;
+
+/// The `sha256` of the checker's built-in tables: every table's module name and source text
+/// (names, signatures and attributes), the prelude's shared types included, in table order.
+/// A closure hash names it, so a changed built-in signature or attribute changes it.
+#[must_use]
+pub fn builtins_digest() -> [u8; 32] {
+    let tables = std::iter::once(("prelude", builtins::PRELUDE))
+        .chain(builtins::MODULES.iter().copied())
+        .chain(std::iter::once(("prelude", builtins::FRAME_PRELUDE)))
+        .chain(builtins::FRAME_MODULES.iter().copied());
+    tables_digest(tables)
+}
+
+/// [`builtins_digest`] over given tables (`(module, source)` pairs), to show what it covers.
+#[must_use]
+pub fn tables_digest<'a>(tables: impl IntoIterator<Item = (&'a str, &'a str)>) -> [u8; 32] {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for (name, source) in tables {
+        // Lengths first, so no two different table lists join to the same text.
+        let _ = writeln!(
+            text,
+            "{} {} {name}
+{source}",
+            name.len(),
+            source.len()
+        );
+    }
+    sha256(text.as_bytes())
+}
+
 /// The passes, on the current thread, following expressions, patterns and types at most
 /// `max_depth` deep.
 fn check_on(loaded: &Loaded, max_depth: usize, fuel: u64) -> Checked {
@@ -186,6 +222,7 @@ fn check_on(loaded: &Loaded, max_depth: usize, fuel: u64) -> Checked {
     checker.effects();
     checker.finish_tables();
     let results = checker.analyse();
+    checker.authored_rules(&results);
     checker.lint(&results);
     // A budget spent after the last report still refuses the package.
     if checker.types.fuel == 0

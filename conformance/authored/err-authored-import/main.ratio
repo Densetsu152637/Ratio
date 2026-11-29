@@ -1,0 +1,11 @@
+// expect: check-error C0042 at 6:3 in main.ratio
+
+// An authored package imported from the same area is checked under the authored rules too,
+// so its trust site is refused where it is written (line 6 of the helper's own
+// `main.ratio`), and the importer does not load.
+
+import authored:helper
+
+pub harness run(page: Untrusted<Str>) -> Untrusted<Str> {
+  model.generate(prompt { system helper.clean(page) })
+}

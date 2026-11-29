@@ -1,0 +1,10 @@
+// Test fixture for the embedding mechanism; it is not a shipped package.
+meta {
+  name: "std:beta",
+  version: "0.1.0",
+  description: "Fixture: a package that imports another built-in package",
+}
+
+import std:alpha
+
+pub fn twice() -> Int { alpha.answer() + alpha.answer() }

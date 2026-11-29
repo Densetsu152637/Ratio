@@ -23,6 +23,10 @@ use crate::plist::List;
 use crate::prepare::{NodeId, PItemKind};
 use crate::value::{Fault, Layout, Repr, Value};
 
+/// The most main-conversation handles a turn records (stage 21). Past it, every conversation
+/// handle counts as the main one for an authored frame that is not a `@task` entry.
+pub(crate) const MAX_MAIN_CONVS: usize = 64;
+
 /// What a `state` built-in does once the package's state is loaded.
 #[derive(Debug)]
 pub(super) enum StateOp {
@@ -232,6 +236,27 @@ impl Machine {
             .modules
             .get(loc.module as usize)
             .map_or_else(|| Arc::from("?"), |(p, _)| Arc::clone(p))
+    }
+
+    /// Whose cache entries and package state the code at `loc` reads and writes: its package,
+    /// or, while any open frame is an authored harness's, `<package>@<the innermost authored
+    /// package>` (stage 21), so authored code calling a trusted package's `cached`, `memo`,
+    /// `once` or `state` never writes where that package's trusted callers read.
+    fn namespace_of(&self, loc: Loc) -> Arc<str> {
+        let package = self.package_of(loc);
+        let authored = self.frames.origins().find_map(|o| match o {
+            crate::frame::FrameOrigin::Entry { package, .. }
+            | crate::frame::FrameOrigin::Harness { package, .. }
+                if self.p.authored.contains(package) =>
+            {
+                Some(Arc::clone(package))
+            }
+            _ => None,
+        });
+        match authored {
+            Some(a) if a != package => Arc::from(format!("{package}@{a}")),
+            _ => package,
+        }
     }
 
     // ---- rand ----
@@ -685,7 +710,7 @@ impl Machine {
             ));
         }
         let type_digest = type_digest.unwrap_or([0; 32]);
-        let package = self.package_of(loc);
+        let package = self.namespace_of(loc);
         let frame = Arc::clone(&self.frames.top().ctx.path);
         let mut input = Vec::with_capacity(text.len() + 128);
         for part in [
@@ -778,7 +803,7 @@ impl Machine {
             frame: Arc::clone(&self.frames.top().ctx.path),
             ttl: None,
             ty: None,
-            package: self.package_of(loc),
+            package: self.namespace_of(loc),
             type_hex: String::new(),
             f: m.f.clone(),
             arg: Some(arg),
@@ -924,10 +949,10 @@ impl Machine {
         type_args: &[u32],
         loc: Loc,
     ) {
-        let package = self.package_of(loc);
-        let Some(&item) = self.p.states.get(&package) else {
+        let Some(&item) = self.p.states.get(&self.package_of(loc)) else {
             return self.invalid("the package declares no `state`", Labels::NONE, loc);
         };
+        let package = self.namespace_of(loc);
         if which != Internal::StateGet {
             // Writes: `sees.state`, outside concurrent branches, in an entry's frame.
             if !self.frames.top().ctx.scope.sees.has(SeesItem::State) {
@@ -1307,15 +1332,70 @@ impl Machine {
         &self.shared
     }
 
-    /// Records conversations an effect made in this branch (or call of `step`): the only ones
+    /// Records conversations an effect made in this branch (or call of `step`), and the main
+    /// conversation's handles (at most [`MAX_MAIN_CONVS`]): the only ones
     /// a branch may append to or run a model on (chapter 03, branch restrictions).
     pub(super) fn note_conversation(&mut self, builtin: &str, answer: &Value) {
+        if builtin == "context.main" {
+            let mut mains = self
+                .shared
+                .main_convs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if mains.len() < MAX_MAIN_CONVS && !mains.iter().any(|c| crate::ops::eq(c, answer)) {
+                mains.push(answer.clone());
+            }
+        }
         if self.level > 0
             && matches!(builtin, "context.new" | "context.fork" | "context.fork_at")
             && self.convs.len() < 4096
         {
             self.convs.push(answer.clone());
         }
+    }
+
+    /// Refuses `context.main()`, and every built-in whose `conv` is the main conversation,
+    /// while an authored frame that is not a declared `@task` entry is open (stage 21): such a
+    /// harness could otherwise append notices or user messages to the user's conversation or
+    /// read it. `Denied { by: attenuation }`.
+    pub(super) fn authored_main(
+        &self,
+        builtin: &str,
+        args: &[Option<Value>],
+        loc: Loc,
+    ) -> Option<RtError> {
+        let held = self
+            .frames
+            .origins()
+            .any(|o| self.p.is_authored(o) && !self.p.is_task_entry(o));
+        if !held {
+            return None;
+        }
+        let reaches = builtin == "context.main"
+            || crate::host::bridge::traits(builtin)
+                .is_some_and(|t| t.params.first().map(|p| &**p) == Some("conv"))
+                && args.first().cloned().flatten().is_some_and(|conv| {
+                    let mains = self
+                        .shared
+                        .main_convs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // Once the record is full, every handle counts as the main one (fails
+                    // closed: a handle it could not record is never let through).
+                    mains.len() >= MAX_MAIN_CONVS || mains.iter().any(|c| crate::ops::eq(c, &conv))
+                });
+        reaches.then(|| {
+            raise(
+                &self.p,
+                Kind::Denied("attenuation"),
+                &format!(
+                    "`{builtin}` reaches the main conversation, which an authored harness that is \
+                     not a `@task` entry may not use"
+                ),
+                Labels::NONE,
+                loc,
+            )
+        })
     }
 
     /// Inside a branch or `step`: refuses an effect that appends to or runs a model on a

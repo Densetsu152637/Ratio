@@ -540,8 +540,8 @@ semantics**: the result's own labels are the list's own labels plus the labels o
 `keep` result, so the comprehension is labelled as `list.filter` then `list.map` would be,
 without Q2 (chapter 03 states it: "a comprehension's result carries the labels of every
 condition that decided which elements it kept"). Its steps are the two callbacks' nodes plus
-`1 + ⌈n/64⌉ + ⌈m/64⌉`, so E-5's bound holds. A refutable pattern
-raises `Invalid` on a mismatch, as in `for`. **Jumps.** The clauses and the element are closure
+`1 + ⌈n/64⌉ + ⌈m/64⌉`, so E-5's bound holds. A clause's pattern must be irrefutable
+(`C0010`), as in `for`. **Jumps.** The clauses and the element are closure
 bodies, so `return`, `break` and `continue` there, and assigning a `var` declared outside, are
 check errors naming the comprehension ("a comprehension's element cannot `break` the enclosing
 loop; use a `for` loop").
@@ -807,8 +807,8 @@ with at least one bind is a **chain block**:
     ⇒ either.and_then(e1, |p1| { s1…; either.and_then(e2, |p2| { s2…; Ok { value: e } }) })
   ```
 
-  `maybe.and_then` and a bare `e` for an option chain. A refutable pattern that does not match
-  raises `Invalid`, as in `for`. Raises inside the block propagate as raises: the chain
+  `maybe.and_then` and a bare `e` for an option chain. A bind's pattern must be irrefutable
+  (`C0010`), as in `for`. Raises inside the block propagate as raises: the chain
   short-circuits on `Err` values only (wrap it in `result(|| …)` to reify those too).
 - **Labels.** Each `and_then` adds its receiver's own labels, so the chain's result carries the
   labels of every bind that decided it, independently of Q2.

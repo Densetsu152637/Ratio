@@ -13,6 +13,11 @@
 //! // expect: check-warning C0031 at 4:7            (a warning)
 //! ```
 //!
+//! `conformance/authored/` (stage 21) holds packages of the same shapes loaded as
+//! `authored:session/app`, so the authored rules apply. A folder there may also hold `std/<name>/`
+//! and `authored/<name>/` folders: packages of the built-in source and of the same authored area
+//! that the package imports by name.
+//!
 //! The diagnostics listed are all of the checker's, in any order. The package must load and
 //! resolve without an error (stage 3), and the checker's own built-in declarations must check
 //! cleanly. Every code of [`ratio_check::Code`] has at least one file (in either corpus) that
@@ -23,7 +28,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ratio_check::Code;
-use ratio_names::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
+use ratio_names::{
+    Area, Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
+};
 
 type Expected = (String, String, u32, u32);
 
@@ -89,15 +96,43 @@ fn expectations(text: &str, file: &str) -> Result<Option<Vec<Expected>>, String>
     Ok(found)
 }
 
-/// Checks one package (a file, or a folder of files); returns the codes it expects.
-fn run(path: &Path, failures: &mut Vec<String>) -> Vec<String> {
+/// Adds every package folder under `dir` (`<dir>/<name>/main.ratio` and its files) to
+/// `registry` as packages of `source`.
+fn add_packages(registry: &mut MemoryRegistry, dir: &Path, source: &Source) {
+    for folder in entries(dir).into_iter().filter(|p| p.is_dir()) {
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        let id = PackageId::new(source.clone(), PackageName::parse(&name).unwrap());
+        for file in entries(&folder).into_iter().filter(|p| p.is_file()) {
+            let file_name = file.file_name().unwrap().to_string_lossy().into_owned();
+            let rel = RelPath::parse(&file_name).unwrap();
+            if file_name == "main.ratio" {
+                registry.set_entry(&id, rel.clone());
+            }
+            registry.add_file(&id, rel, fs::read(&file).unwrap());
+        }
+    }
+}
+
+/// Checks one package (a file, or a folder of files) of `source`; returns the codes it
+/// expects.
+fn run(path: &Path, source: &Source, failures: &mut Vec<String>) -> Vec<String> {
     let label = path.file_name().unwrap().to_string_lossy().into_owned();
-    let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+    let package = PackageId::new(source.clone(), PackageName::parse("app").unwrap());
     let mut registry = MemoryRegistry::new();
+    let mut builtin = MemoryRegistry::new();
     let mut expected = None;
     let files: Vec<(String, PathBuf)> = if path.is_dir() {
+        let std = path.join("std");
+        if std.is_dir() {
+            add_packages(&mut builtin, &std, &Source::Std);
+        }
+        let authored = path.join("authored");
+        if authored.is_dir() {
+            add_packages(&mut registry, &authored, source);
+        }
         entries(path)
             .into_iter()
+            .filter(|p| p.is_file())
             .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), p))
             .collect()
     } else {
@@ -119,8 +154,11 @@ fn run(path: &Path, failures: &mut Vec<String>) -> Vec<String> {
         failures.push(format!("{label}: no check expectation in main.ratio"));
         return Vec::new();
     };
-    let builtin = MemoryRegistry::new();
-    let name = QualifiedName::parse("user:app").unwrap();
+    let name = QualifiedName {
+        lookup: ratio_names::Lookup::In(source.clone()),
+        name: PackageName::parse("app").unwrap(),
+        range: None,
+    };
     let loaded = Loader::new(&registry, &builtin).load(&name);
     if !loaded.is_clean() {
         let syntax: Vec<String> = loaded
@@ -165,10 +203,14 @@ fn run(path: &Path, failures: &mut Vec<String>) -> Vec<String> {
 }
 
 #[test]
-fn the_type_and_taint_corpora_check_as_expected() {
+fn the_type_taint_and_authored_corpora_check_as_expected() {
     let mut failures = Vec::new();
     let mut seen = BTreeSet::new();
-    for dir in ["types", "taint"] {
+    for (dir, source) in [
+        ("types", Source::User),
+        ("taint", Source::User),
+        ("authored", Source::Authored(Area::Session)),
+    ] {
         let mut count = 0;
         for path in entries(&corpus(dir)) {
             let is_ratio = path.extension().is_some_and(|e| e == "ratio");
@@ -176,7 +218,7 @@ fn the_type_and_taint_corpora_check_as_expected() {
                 continue;
             }
             count += 1;
-            seen.extend(run(&path, &mut failures));
+            seen.extend(run(&path, &source, &mut failures));
         }
         assert!(count > 0, "no files in conformance/{dir}");
     }

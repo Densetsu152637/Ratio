@@ -26,9 +26,10 @@
 //! item     = (item [DOC …] [ATTR …] PUB KIND)   DOC = "text"   PUB = pub | -
 //! attr     = (attr NAME ARGS)            ARGS = - | [(arg NAME EXPR) …]   NAME = - when positional
 //! kind     = (import PATH ALIAS NAMES) | (type NAME [P …] TYPE) | (enum NAME [P …] [VARIANT …])
-//!          | (const NAME TYPE EXPR) | (fn NAME [P …] [PARAM …] RET BLOCK)
-//!          | (harness NAME [PARAM …] RET CONFIG BLOCK) | (prompt NAME [PARAM …] PROMPT-BODY)
+//!          | (const NAME TYPE EXPR) | (fn NAME [P …] [PARAM …] RET BODY)
+//!          | (harness NAME [PARAM …] RET CONFIG BODY) | (prompt NAME [PARAM …] PROMPT-BODY)
 //!          | (state TYPE EXPR) | (test STR BLOCK)
+//! body     = BLOCK | (where BLOCK BLOCK)     (an item body with its `where` block)
 //! path     = (file STR) | (source SOURCE [[NAME …] …] VERSION)
 //! variant  = (variant NAME FIELDS)       FIELDS = - | [FIELD-TYPE …]
 //! param    = (param NAME TYPE DEFAULT)
@@ -38,7 +39,7 @@
 //! field-type = (field-type [DOC …] [ATTR …] NAME OPTIONAL TYPE DESCRIPTION)   OPTIONAL = ? | -
 //! block    = (block [STMT …])
 //! stmt     = (let PATTERN TYPE EXPR) | (var NAME TYPE EXPR) | (assign OP TARGET EXPR)
-//!          | (defer BLOCK) | (expr EXPR)
+//!          | (defer BLOCK) | (expr EXPR) | (bind-stmt PATTERN EXPR)
 //! expr     = (error) | (int N) | (quantity N) | (float F) | (duration N) | (money N)
 //!          | (bool true) | (none) | STR | (name NAME) | (paren EXPR) | (tuple [EXPR …])
 //!          | (list [LIST-ITEM …]) | RECORD | (variant [NAME …] RECORD) | BLOCK
@@ -52,6 +53,8 @@
 //!          | (with-timeout EXPR BLOCK ELSE-BLOCK) | (with RECORD BLOCK) | (do BLOCK)
 //!          | (closure [(cparam PATTERN TYPE) …] EXPR) | (fn-expr [PARAM …] RET BLOCK)
 //!          | (prompt-expr PROMPT-BODY) | (return EXPR) | (break EXPR) | (continue) | (raise EXPR)
+//!          | (comp EXPR [(comp-for PATTERN EXPR) | (comp-if EXPR) …]) | (hole) | (implicit EXPR)
+//!          | (stage) | (propagate EXPR)
 //! list-item = EXPR | (spread EXPR)
 //! record   = (record [FIELD …])    FIELD = (field NAME EXPR) | (shorthand NAME) | (spread EXPR)
 //! cond     = EXPR | (let-cond PATTERN EXPR)
@@ -77,11 +80,11 @@ use std::fmt::Write as _;
 use crate::stack::{self, FALLBACK_DEPTH};
 
 use crate::ast::{
-    Arg, Arm, Attribute, Block, Catch, Condition, Doc, Else, EnumDecl, Expr, ExprKind, FieldInit,
-    FieldPattern, FieldType, FnDecl, HarnessDecl, Ident, Import, ImportPath, Item, ItemKind,
-    ListItem, ListPattern, Lit, Module, Param, Pattern, PatternKind, PromptBody, PromptDecl,
-    RecordLit, RecordPattern, Section, SectionKind, SourceName, StateDecl, Stmt, StmtKind, StrPart,
-    StringLit, TestDecl, Type, TypeDecl, TypeKind, UnaryOp, Variant,
+    Arg, Arm, Attribute, Block, Catch, CompClauseKind, Condition, Doc, Else, EnumDecl, Expr,
+    ExprKind, FieldInit, FieldPattern, FieldType, FnDecl, HarnessDecl, Ident, Import, ImportPath,
+    Item, ItemKind, ListItem, ListPattern, Lit, Module, Param, Pattern, PatternKind, PromptBody,
+    PromptDecl, RecordLit, RecordPattern, Section, SectionKind, SourceName, StateDecl, Stmt,
+    StmtKind, StrPart, StringLit, TestDecl, Type, TypeDecl, TypeKind, UnaryOp, Variant,
 };
 
 /// The span-free S-expression of `module` (the notation is described in the module documentation).
@@ -309,8 +312,19 @@ impl Dump {
             d.names(&decl.type_params);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
-            d.block(&decl.body);
+            d.body(&decl.body, decl.where_.as_ref());
         });
+    }
+
+    /// An item's body: its block, or `(where BLOCK WHERE-BLOCK)` when it has a `where`.
+    fn body(&mut self, body: &Block, where_: Option<&Block>) {
+        match where_ {
+            Some(w) => self.node("where", |d| {
+                d.block(body);
+                d.block(w);
+            }),
+            None => self.block(body),
+        }
     }
 
     fn harness_decl(&mut self, decl: &HarnessDecl) {
@@ -319,7 +333,7 @@ impl Dump {
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
             d.opt(decl.config.as_ref(), Self::record);
-            d.block(&decl.body);
+            d.body(&decl.body, decl.where_.as_ref());
         });
     }
 
@@ -431,6 +445,10 @@ impl Dump {
                 }
             }),
             StmtKind::Expr(expr) => self.node("expr", |d| d.expr(expr)),
+            StmtKind::Bind { pattern, value } => self.node("bind-stmt", |d| {
+                d.pattern(pattern);
+                d.expr(value);
+            }),
         }
     }
 
@@ -650,6 +668,20 @@ impl Dump {
             }),
             ExprKind::Continue => self.node("continue", |_| {}),
             ExprKind::Raise(value) => self.node("raise", |d| d.expr(value)),
+            ExprKind::Comprehension { element, clauses } => self.node("comp", |d| {
+                d.expr(element);
+                d.seq(clauses, |d, clause| match &clause.kind {
+                    CompClauseKind::For { pattern, iter } => d.node("comp-for", |d| {
+                        d.pattern(pattern);
+                        d.expr(iter);
+                    }),
+                    CompClauseKind::If(cond) => d.node("comp-if", |d| d.expr(cond)),
+                });
+            }),
+            ExprKind::Placeholder => self.node("hole", |_| {}),
+            ExprKind::Implicit { body, .. } => self.node("implicit", |d| d.expr(body)),
+            ExprKind::Receiver => self.node("stage", |_| {}),
+            ExprKind::Propagate(value) => self.node("propagate", |d| d.expr(value)),
         }
     }
 

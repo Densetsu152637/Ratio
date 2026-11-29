@@ -245,8 +245,18 @@ PC-4 and PC-9 in 11b).
 
 - 21 (authored and offered harnesses, security review): depends on 12. Checker rules for authored
   harnesses, not-offerable rule, closure hashes, `meta.author`. Ratio side does not block on Imperium.
+  Status: Ratio part in review (branch `feat/wt-s21-authored`; spec draft 0.25). Codes
+  C0042 to C0045, closure hashes on `ir::Package` and `LoadedProgram::closures`,
+  `ratio::authored`, `ratio::decode_arguments`, authored frames never see secrets. HOST_API,
+  TAPE and IR versions unchanged (3, 3, 2).
 - 23 (built-in packages): depends on 12 and 21. `std/` sources embedded by the facade; examples as
   conformance programs. Imperium's parity suite is theirs.
+  Status: Ratio part done (PR #25; draft 0.26; branched on stage 21's head, merged with c22d327). The user's scope: Ratio provides the embedding, the registry and the checks; the five
+  package bodies are written by the Imperium Harnesses session. `build.rs` embeds `std/<name>/*.ratio`
+  (`ratio::std_packages`, `ratio::StdRegistry`); `ratio check --std std/<name>` and
+  `scripts/check-rust.sh` check every package as `std:<name>`; the examples of chapters 08 and 09
+  are `conformance/examples/` with a runner and a spec-agreement check. `std/` ships no package
+  yet (its README states the layout and manifest). Draft bump from root.
 - 24 (security review and hardening): blocked until Imperium stages 13–23 exist. Parser and checker
   robustness properties, fuzzing schedule, limit tests.
 - 27 (optional, resume by replay): depends on 11.
@@ -270,8 +280,8 @@ draft when it merges, one at a time, and the files each slice owns are listed in
   rule in the design; adopted by the user as hardening, not a guarantee): after 11a; never open
   beside P2.
 - Status: design accepted (critic converged after four revisions). P1 done (PR #18, fec3d7d);
-  P0 done (PR #20; draft 0.22); D4 done (PR #23; draft 0.24); F, P2/P2b and Q2
-  pending.
+  P0 done (PR #20; draft 0.22); D4 done (PR #23; draft 0.24); Q2 done (PR #28; draft 0.28);
+  F done (PR #29; draft 0.29); P2/P2b pending.
 
 ## Stage L: `.ratio` text linter
 

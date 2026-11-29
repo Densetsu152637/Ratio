@@ -1,0 +1,41 @@
+// expect: check-ok
+// source: 09-examples.md 8
+
+meta { name: "digest", version: "1.0.0", description: "Summarise an input of any size by map-reduce" }
+
+pub harness digest(input: Untrusted<Str>, focus: Str = "the main points, decisions and open problems") -> Untrusted<Str>
+  with { context: none, budget: { tokens: 500k } }
+{
+  let window = model.window(model.route(tier: basic, location: local)) ?? 32768
+  let a = context.store(input)
+  let parts = context.chunks(a, chunk_tokens: window / 2)
+
+  let notes = par_map(parts, |part| retry(|| model.summarize(part, max_words: 200, focus: focus,
+    opts: { model: model.route(tier: basic, location: local) })), limit: 4)
+  eval.metric("chunks", math.to_float(parts.len()))
+
+  if notes.len() == 1 {
+    return notes[0]
+  }
+  model.generate(prompt {
+    instruct "Merge these partial summaries into one summary of the whole input. Keep every distinct point once; keep the order of the original."
+    note "Focus on {focus}."
+    for (i, n) in notes.enumerate() { data n as "part {i + 1} of {notes.len()}" }
+  }, opts: { model: model.route(tier: strong) })
+}
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+  let sources = turn.attachments.filter_map(|a| a.text)
+  let out = if sources.is_empty() {
+    "Attach the document to summarise."
+  } else {
+    digest(text.join(sources, "\n\n"), focus: turn.message)
+  }
+  context.append_assistant(conv, out)
+  { text: out, status: ReplyStatus.done }
+}

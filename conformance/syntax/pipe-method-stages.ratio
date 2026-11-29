@@ -1,0 +1,10 @@
+// expect: parse-ok
+
+// Design FS-3: a pipe stage that starts with `.` is a method call on the piped value; a line
+// starting with `|>` continues the expression, so a chain formats one stage per line.
+fn stages(xs: [Int], p: fn(Int) -> Bool) -> Int {
+  xs
+    |> .filter(p)
+    |> .map(_ * 2)
+    |> .len()
+}

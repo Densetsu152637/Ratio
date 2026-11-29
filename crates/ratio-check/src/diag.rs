@@ -130,15 +130,45 @@ codes! {
     /// there), or in its `on_text` other than `session.stream` and logging (chapter 06, `model`;
     /// stage 12).
     EffectfulCallback => "C0041",
+    /// A `trust`, `as_task` or `declassify` site in an authored package, or in a module it
+    /// imports (reported at the import), chapter 07's authored rules.
+    AuthoredTrustSite => "C0042",
+    /// `@turn` on a harness of an authored package, a declared `context` other than `fresh`,
+    /// `fork` or `none` on one that is not a `@task` entry, or `context.main()` anywhere in an
+    /// authored package but a `@task` entry's own body (chapter 07, authored rules: the main
+    /// conversation is a `@turn`'s or a task's own).
+    AuthoredTurn => "C0043",
+    /// A `pub` harness of an authored package, not an entry, with a parameter type that holds
+    /// trusted text (`Str`, `UserText`, `Brief`, `TrustedPrompt`) anywhere: not runnable by
+    /// models (chapter 07, "Harnesses reached by models").
+    NotRunnableByModels => "C0044",
+    /// `meta.harness::<H>` whose result type holds trusted text where the harness loaded may
+    /// be authored (an `authored:` name, or a computed one) or the caller is authored: an
+    /// authored harness's result reaches its caller as deep-`Untrusted<R>` (chapter 07).
+    AuthoredResult => "C0045",
     /// `system_append` outside a harness's declared configuration that sets `context: main`
     /// (the configuration of an entry's own frame), or beside `system` there (chapter 04,
-    /// `context: main`; a proposed erratum). `C0042` to `C0045` are reserved for stage 21.
+    /// `context: main`; a proposed erratum).
     SystemAppend => "C0046",
     /// A spread (`..base`) in a configuration record (a harness's declared `with { … }`, a call
     /// override, a `with` block) or in a record literal built as a `ToolSet`: what it would
     /// bring in, a narrower `budget` or `sees` or the tools, is not part of the record built,
     /// so it is refused rather than dropped (chapter 04, "The configuration record").
     ConfigSpread => "C0047",
+    /// `e?` where `e` is not a `Result` (on an option: `x ?? d` or `x.ok_or(err)?`; design R-4).
+    PropagateNotResult => "C0048",
+    /// A bind of a chain block whose source is not a `Result` or an option, or not of the kind
+    /// of the first bind, or a chain block without a final value (design R-5).
+    ChainKind => "C0049",
+    /// A value of a chain block's kind dropped (a `Result` in a `Result` chain, an option in an
+    /// option chain), or a `Result` chain's final value that is itself a `Result` (design R-5).
+    ChainValueDropped => "C0050",
+    /// A warning: `x<-y` (a comparison) in a block nested in a `do` block, where it cannot bind
+    /// (design R-5, Q6).
+    BindNotAtTop => "C0051",
+    /// An internal built-in named in source: `list.comprehend` (what comprehensions lower to),
+    /// or `maybe.unwrap_or` other than called (it is `x ?? d`; design FS-1, R-2).
+    InternalBuiltin => "C0052",
 }
 
 impl Code {
@@ -147,7 +177,7 @@ impl Code {
     pub const fn is_warning(self) -> bool {
         matches!(
             self,
-            Code::ShadowedBinding | Code::ShadowsModule | Code::ModelGuard
+            Code::ShadowedBinding | Code::ShadowsModule | Code::ModelGuard | Code::BindNotAtTop
         )
     }
 

@@ -28,7 +28,8 @@ its text begins with the fourth `/`.
 **Identifiers.** `[A-Za-z_][A-Za-z0-9_]*`. By convention types are `UpperCamel`; variants of
 option-like enums (unit variants only, such as `Effort.high`) are `snake_case`, because they are
 also their JSON spelling; other variants are `UpperCamel`; everything else is `snake_case`. The
-checker warns on other spellings. `_` alone is the wildcard pattern.
+checker warns on other spellings. `_` alone is the wildcard pattern, and in expression position
+the placeholder of an implicit closure (rule 12).
 
 **Keywords** (reserved everywhere except after `.` and `::`, see below): `and as break catch const
 continue defer do else enum false fn for harness if import in is let loop match none not or
@@ -43,6 +44,7 @@ prompt pub raise repeat return test true try type var while with`.
 | `par`, `race` | when the next token is `{` | the functions `par([…])`, `race([…])` |
 | `timeout` | after `with` | an ordinary name |
 | `system instruct task data example format steps context note include image` | at the start of a prompt section | ordinary names (`context.main()` inside a prompt section is the `context` section followed by an expression) |
+| `where` | directly after the `}` that closes the body of a `fn` or `harness` item | an ordinary name (`let where = 1`) |
 
 **Members.** After `.`, `?.` and `::`, any keyword is an identifier, so `model.loop`,
 `meta.harness` and `e.kind is Denied` need no escaping.
@@ -143,8 +145,9 @@ The parser's token reader inserts one at a line end when **all** of these hold:
    list, or a `??` that ends a type, when the statement is a type declaration (it began with
    `type`) or a prompt's `format` section (see below);
 3. the next non-blank line does not start with `.` (including `..` and `..=`), `?.`, `|>`, `??`,
-   `and`, `or`, `else` or `catch`. Lines holding only a `//` comment count as blank; a line
-   holding a `///` documentation comment does not.
+   `and`, `or`, `else` or `catch`, nor, when the line's last token is the `}` closing the body of
+   a `fn` or `harness` item, with `where`. Lines holding only a `//` comment count as blank; a
+   line holding a `///` documentation comment does not.
 
 One more case never inserts: a line that holds only **attributes** (`@turn`, `@allow(read_file)`,
 one or several) does not end a statement, although its last token is an identifier or `)`. The
@@ -176,7 +179,9 @@ a line in a block always begins a new `with` expression statement; a call overri
 
 **Operators** are read by maximal munch: the reader always takes the longest operator that the
 next characters spell, and a token is never split afterwards. So `a<-b` reads `<` then `-`
-(there is no `<-`), `a..=b` reads `..=`, and `T??` in a type is the single token `??`,
+(there is no `<-` token: a bind in a `do` block is a `<` immediately followed by a `-`, rule 13),
+`r??d` reads `??` and `r?.f` reads `?.` (so neither is the postfix `?` of rule 14), `a..=b` reads
+`..=`, and `T??` in a type is the single token `??`,
 which the type grammar accepts in place of two `?` (by chapter 03 a nested option is the option,
 so `T??` means `T?`). Where a type ends in `>` and `=` follows, a space is needed: `Map<K, V> = m`,
 because `>=` is one token. There is no `>>` operator, so `[Map<Str, List<Int>>]` reads as two `>`.
@@ -197,7 +202,7 @@ From lowest to highest binding:
 | 8 | `+ -` | left | Numbers, durations, money; `+` also joins strings and lists |
 | 9 | `* / %` | left | `/` on `Int` truncates toward zero; division by zero is `Invalid`, for `Float` too |
 | 10 | `-` | prefix | Negation |
-| 11 | `f(…)`, `f::<T>(…)`, `.name`, `?.name`, `[i]`, `with {…}` | postfix, left | Call, call with type arguments, field or method, optional chaining, index, call overrides |
+| 11 | `f(…)`, `f::<T>(…)`, `.name`, `?.name`, `[i]`, `with {…}`, `?` | postfix, left | Call, call with type arguments, field or method, optional chaining, index, call overrides, the `Ok` value of a `Result` or a raise of its error (rule 14) |
 
 Equality is structural on values. Handles (chapter 03) compare by identity. Comparison of
 `Float` follows IEEE 754 (`NaN != NaN`); `list.sort` orders `NaN` last.
@@ -247,9 +252,12 @@ enum_decl       = "enum" , IDENT , "{" , variant , { "," , variant } , [ "," ] ,
 variant         = IDENT , [ record_type ] ;
 type_params     = "<" , IDENT , { "," , IDENT } , ">" ;
 const_decl      = "const" , IDENT , [ ":" , type ] , "=" , expr ;
-fn_decl         = "fn" , IDENT , [ type_params ] , "(" , [ params ] , ")" , [ "->" , type ] , block ;
+fn_decl         = "fn" , IDENT , [ type_params ] , "(" , [ params ] , ")" , [ "->" , type ] , block
+                , [ where_block ] ;
 harness_decl    = "harness" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
-                , [ "with" , record_lit ] , block ;
+                , [ "with" , record_lit ] , block , [ where_block ] ;
+where_block     = "where" , "{" , [ let_stmt , { ";" , let_stmt } , [ ";" ] ] , "}" ;
+                  (* "where" is a keyword only here, rule 15 *)
 prompt_decl     = "prompt" , IDENT , "(" , [ params ] , ")" , prompt_body ;
 state_decl      = "state" , ":" , type , "=" , expr ;
 test_decl       = "test" , STRING , block ;
@@ -271,6 +279,8 @@ field_type      = { attribute } , IDENT , [ "?" ] , ":" , type , [ STRING ] ;   
 (* Blocks and statements *)
 block           = "{" , [ statement , { ";" , statement } , [ ";" ] ] , "}" ;
 statement       = let_stmt | var_stmt | assign_stmt | defer_stmt | expr ;
+do_statement    = bind_stmt | statement ;                  (* directly in a do block, rule 13 *)
+bind_stmt       = pattern , "<-" , expr ;                  (* "<-" is "<" immediately followed by "-" *)
 let_stmt        = "let" , pattern , [ ":" , type ] , "=" , expr ;
 var_stmt        = "var" , IDENT , [ ":" , type ] , "=" , expr ;
 assign_stmt     = place , ( "=" | "+=" | "-=" | "*=" | "/=" ) , expr ;
@@ -281,7 +291,8 @@ defer_stmt      = "defer" , block ;
 expr            = jump_expr | pipe_expr ;
 jump_expr       = "return" , [ expr ] | "break" , [ expr ] | "continue"
                 | "raise" , expr ;
-pipe_expr       = coalesce_expr , { "|>" , postfix_expr } ;
+pipe_expr       = coalesce_expr , { "|>" , ( postfix_expr | "." , MEMBER , { postfix } ) } ;
+                  (* a method stage: x |> .m(a) is x.m(a) *)
 coalesce_expr   = or_expr , [ "??" , coalesce_expr ] ;
 or_expr         = and_expr , { "or" , and_expr } ;
 and_expr        = not_expr , { "and" , not_expr } ;
@@ -297,22 +308,26 @@ postfix         = [ "::" , type_args ] , "(" , [ arguments ] , ")"
                 | "." , MEMBER
                 | "?." , MEMBER
                 | "[" , expr , "]"
-                | "with" , record_lit ;                  (* call overrides, chapter 04; same line *)
+                | "with" , record_lit                    (* call overrides, chapter 04; same line *)
+                | "?" ;                                  (* rule 14 *)
 type_args       = "<" , type , { "," , type } , ">" ;
 arguments       = positional , { "," , positional } , { "," , named } , [ "," ]
                 | named , { "," , named } , [ "," ] ;
 positional      = expr ;
 named           = IDENT , ":" , expr ;
 
-primary         = literal | IDENT | "(" , expr , ")" | tuple_lit | list_lit | record_lit
+primary         = literal | IDENT | "_" | "(" , expr , ")" | tuple_lit | list_lit | record_lit
                 | variant_lit | if_expr | match_expr | for_expr | while_expr | loop_expr
                 | repeat_expr | try_expr | par_expr | race_expr | with_expr | do_expr
                 | closure | prompt_expr ;
 literal         = INT | QUANTITY | FLOAT | DURATION | MONEY | STRING | RAW_STRING
                 | "true" | "false" | "none" ;
 tuple_lit       = "(" , expr , "," , [ expr , { "," , expr } ] , ")" ;
-list_lit        = "[" , [ list_item , { "," , list_item } , [ "," ] ] , "]" ;
+list_lit        = "[" , [ list_item , { "," , list_item } , [ "," ] ] , "]"
+                | "[" , expr , comp_for , { comp_for | comp_if } , "]" ;   (* rule 11 *)
 list_item       = [ ".." ] , expr ;                       (* ..xs splices a list *)
+comp_for        = "for" , pattern , "in" , pipe_expr ;
+comp_if         = "if" , expr ;
 record_lit      = "{" , [ field_init , { "," , field_init } , [ "," ] ] , "}" ;
 field_init      = IDENT , ":" , expr | IDENT | ".." , expr ;   (* shorthand; spread *)
 variant_lit     = type_name , record_lit ;                (* Denied { by: user }, Ok { value: v } *)
@@ -332,7 +347,7 @@ par_expr        = "par" , "{" , expr , { ";" , expr } , [ ";" ] , "}" ;
 race_expr       = "race" , "{" , expr , { ";" , expr } , [ ";" ] , "}" ;
 with_expr       = "with" , "timeout" , expr , block , [ "else" , block ]
                 | "with" , record_lit , block ;
-do_expr         = "do" , block ;
+do_expr         = "do" , "{" , [ do_statement , { ";" , do_statement } , [ ";" ] ] , "}" ;
 closure         = "|" , [ closure_param , { "," , closure_param } ] , "|" , ( expr | block )
                 | "||" , ( expr | block )
                 | "fn" , "(" , [ params ] , ")" , [ "->" , type ] , block ;
@@ -426,6 +441,40 @@ section         = "system" , expr
     `context`), `none` is that variant; where a `ContextMode?` is, it is the absent value, and
     a pattern names the variant `ContextMode.none`. Everywhere else the qualified form is needed
     (`Effort.high`).
+11. **Comprehensions.** After the first element of a list literal, `for` (which no other list
+    allows) makes a comprehension: `[f.path for f in files if f.size > 0]`,
+    `[(a, b) for a in xs for b in ys if a < b]`. The first clause is a `for`; the source of a
+    `for` clause is a `pipe_expr`, which the next `for` or `if` ends (`in` there is the loop
+    keyword, rule 8). A record or variant literal in a clause must be parenthesised, as in a
+    loop head (rule 1).
+12. **Placeholders.** `_` in expression position stands for the parameter of an implicit
+    one-parameter closure, whose body is the **smallest argument, pipe stage or call that
+    properly contains the `_`**: `xs.map(_ + 1)` is `xs.map(|a| a + 1)`, a bare `_` argument
+    makes the call the body (`add(_, 2)` is `|a| add(a, 2)`, `f(g(_))` is `f(|a| g(a))`), and a
+    method call's receiver is not an argument (`xs.map(_.path.len())` is
+    `xs.map(|a| a.path.len())`). A pipe stage holding a `_` is itself the closure, called with
+    the piped value: `xs |> list.take(_, 3)` is `xs |> (|a| list.take(a, 3))`. A `_` never
+    crosses a closure, a block, a statement, a `match` or `catch` arm, a comprehension's
+    element or clause (but its first source), or an item's initialiser: there the expression
+    holding it is the body (`let f = _ + 1` is `let f = |a| a + 1`). Each implicit closure
+    holds one `_`; a second is `P0011`. A `_` that is the whole of such a position
+    (`let f = _`, `xs |> _`) has nothing to be a closure of: `P0012`. In patterns `_` keeps its
+    wildcard meaning.
+13. **Binds.** A statement directly in a `do` block is a bind when, at its top level, before
+    the statement's end, a `<` is immediately followed by a `-` and every token before them can
+    belong to a pattern (names, literals, `.`, `..`, `@`, `|`, `,` and bracketed groups, but
+    not a call: `f(x)<-y` stays a comparison). `do { x <- y }` binds; `do { x < -y }`, with a
+    space, compares. A `x<-y` in a block nested inside a `do` block is a comparison (the
+    checker hints, `C0051`). A `do` block holding a bind is a **chain block** (chapter 03).
+14. **Postfix `?`.** `e?` takes the `Ok` value of a `Result` or raises its error (chapter
+    03). The token reader is unchanged, so `r?.f` is optional chaining and `r ?? d`
+    coalescing; `(r?).f` is written `r? .f` (the canonical form), and `r? ?? d`, `r?[i]` and
+    `r?(x)` apply to `r?`. A line starting with `.` continues `r?`; `r?` at a line end ends a
+    statement (condition 2); `{ r? }` is a block (rule 1 skips a `?` only before `:` or `,`).
+    Types (`T?`) and optional fields (`x?: T`) are read in type position only.
+15. **`where`.** Directly after the `}` of a `fn` or `harness` item's body, `where` (on the same
+    line or the next) opens a block of `let` statements (anything else there is `P0013`).
+    Everywhere else `where` is an identifier.
 
 ### Constants
 
@@ -455,6 +504,10 @@ shorten it. Its choices are:
   The last statement of a block needs none.
 - **Lists.** An `import` name list takes no trailing comma (`{ a, b }`). A record with one
   shorthand field is written `{ x, }`, so that rule 1 does not take it for a block.
+- **Functional forms** are written as they were read: a comprehension on one line, an implicit
+  closure as its body (with its `_`), a method stage as `|> .m(…)`, a bind as `p <- e`, and
+  `where { … }` after the body's `}`. After `e?`, a `.` or `?` that follows is preceded by a
+  space (`r? .f`, `r? ?`), which would otherwise read as `?.` or `??`.
 - **Literals.** Integers in decimal. A quantity is written with `M` only for a whole number of
   millions, otherwise with `k` and up to three decimals (`1.5k`, `1500k`). A duration is written in
   the largest of `h`, `m`, `s`, `ms` that holds it whole (`120m` is `2h`, `90m` stays `90m`).

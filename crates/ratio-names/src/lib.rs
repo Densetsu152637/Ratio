@@ -27,7 +27,7 @@ mod source;
 mod version;
 
 pub use diag::{Code, Diagnostic};
-pub use loader::{Limits, Loaded, LoadedModule, Loader, ModuleId};
+pub use loader::{Limits, Loaded, LoadedModule, Loader, ModuleId, version_of};
 pub use path::{PathError, RelPath};
 pub use registry::{MemoryRegistry, Registry, RegistryError};
 pub use scope::{Binding, Resolution, Scope};
@@ -37,7 +37,8 @@ pub use version::{Op, Version, VersionReq};
 use ratio_syntax::ast::{StrPart, StringLit};
 
 /// The text of a string literal without interpolations, or `None` if it has any.
-fn plain_text(lit: &StringLit) -> Option<String> {
+#[must_use]
+pub fn plain_text(lit: &StringLit) -> Option<String> {
     let mut text = String::new();
     for part in &lit.parts {
         match part {

@@ -1,0 +1,161 @@
+// expect: check-ok
+// source: 09-examples.md 6
+
+meta {
+  name: "std:consul_escalation",
+  version: "1.0.0",
+  description: "Consul takes over a subagent's task after two rejections in one turn, and critiques the root's plans",
+}
+
+/// The model table id of Princeps, the one model Emperor and Consul run on.
+const PRINCEPS: ModelRef = "princeps"
+/// Reviews the results after a takeover: Consul directed that work, so it does not grade it.
+const INDEPENDENT_CRITIC: ModelRef = model.route(tier: frontier)
+/// Rejections, within one turn of one subagent task, before Consul takes over. Not a setting.
+const TAKEOVER_AFTER = 2
+const RESULT_RUBRIC = "Accept only a result that does what the task asked, says what was verified and what was not, and claims nothing the transcript does not show."
+const PLAN_RUBRIC = "A good plan has steps in a workable order, an acceptance check for each step that can actually be checked, and no step that needs information nobody has."
+const QUESTION_MARK = "QUESTION:"
+/// Consul's framing as a critic: it reviews, and changes nothing.
+const CONSUL_REVIEWER = "You are Consul. Hold the work to its goals, and say plainly what does not meet them."
+/// Consul's framing as the worker that takes over a subagent's task.
+const CONSUL_WORKER = "From here you are Consul, and you do the remaining work of this task yourself, with the task's own tools: carry on from where the conversation stands; do not start again."
+
+/// What Consul is asked to review.
+enum Review { result, plan }
+
+/// Consul as a critic: reviews an artifact against goals on Princeps, given its earlier review if
+/// any. Read-only: no tools, plan mode. It never does the work; the takeover runs in the task's
+/// own frame.
+pub harness consul(artifact: Untrusted<Str>, goals: Str, kind: Review, prior: Untrusted<Critique>?) -> Untrusted<Critique>
+  with { model: PRINCEPS, context: none, effort: high, tools: [], permissions: { mode: plan } }
+{
+  let what = match kind {
+    result => "a subagent's result",
+    plan => "the root agent's plan",
+  }
+  model.generate_as::<Critique>(prompt {
+    system CONSUL_REVIEWER
+    instruct "Review {what}."
+    instruct goals
+    data artifact as "the work"
+    data text.show(prior) as "your earlier review, if any"
+    format Critique
+  })
+}
+
+/// The loop dispatches the calls the model makes, as the native loop does: that decision is
+/// meant to be the model's.
+@task @allow(model_guard)
+pub harness task(task: TaskInput) -> Report
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_task(conv, task)
+  context.notice(conv, "If you cannot continue without an answer from whoever gave you this task, reply with one line starting {QUESTION_MARK} and nothing else.")
+
+  var rejections = 0
+  var taken_over = false
+  var last_review: Untrusted<Critique>? = none
+  var steps = 0
+  let max_steps = session.info().max_steps
+
+  loop {
+    if steps >= max_steps {
+      break { text: "Stopped at the step limit before the task was finished.", ok: false }
+    }
+    // After the takeover Consul does the remaining work in this frame, with the task's own tools
+    // and permissions: every call runs on Princeps under its worker framing, put into the
+    // conversation at the takeover.
+    let opts: GenOpts = if taken_over { { model: PRINCEPS } } else { {} }
+    let reply = model.chat(conv, opts: opts)
+    steps += 1
+
+    if reply.tool_calls.is_empty() {
+      // A question goes back up to whoever dispatched the work.
+      if let q = reply.text.trim().strip_prefix(QUESTION_MARK) {
+        raise question(q.trim())
+      }
+      // A result is reviewed before it is reported; a refusal is a rejection.
+      let review = if taken_over {
+        think.critique(reply.text, RESULT_RUBRIC, opts: { model: INDEPENDENT_CRITIC })
+      } else {
+        consul(reply.text, RESULT_RUBRIC, Review.result, last_review)
+      }
+      last_review = review
+      if review.pass {
+        eval.label("finished_by", if taken_over { "consul" } else { "subagent" })
+        break { text: reply.text, ok: true }
+      }
+      rejections += 1
+      context.notice(conv, "A reviewer did not accept this result. Address the issues below, then report again.",
+        data: text.show(review.issues))
+    } else {
+      // A declined approval, a failing tool and a failing command are each a rejection.
+      let results = tools.dispatch_all(conv, reply.tool_calls)
+      rejections += results.count(is_rejection)
+    }
+
+    if not taken_over and rejections >= TAKEOVER_AFTER {
+      taken_over = true
+      eval.metric("consul_takeovers", 1.0)
+      session.notify("Consul is taking over \"{task.title}\" after {rejections} rejections.")
+      context.notice(conv, CONSUL_WORKER, data: text.show(last_review))
+    }
+  }
+}
+
+fn is_rejection(r: ToolResult) -> Bool {
+  match r.outcome {
+    Denied { by } => by is user,
+    failed => true,
+    _ => false,
+  }
+}
+
+/// The root agent, Emperor: the default loop, plus a Consul review of every new or changed plan.
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+  var steps = 0
+  let max_steps = session.info().max_steps
+  var last_plan_hash = hash.stable(session.plan())
+
+  loop {
+    if steps >= max_steps {
+      break { text: "Stopped at the step limit.", status: ReplyStatus.step_limit }
+    }
+    let reply = model.chat(conv)
+    steps += 1
+    if reply.tool_calls.is_empty() {
+      if context.pending(conv).any(|p| p.kind is steering) {
+        continue
+      }
+      break { text: reply.text, status: ReplyStatus.done }
+    }
+
+    let calls = reply.tool_calls
+    let plan_alone = calls.len() == 1 and calls[0].name == "update_plan"
+    tools.dispatch_all(conv, calls)
+
+    let plan = session.plan()
+    let h = hash.stable(plan)
+    if h != last_plan_hash {
+      last_plan_hash = h
+      if let p = plan {
+        let review = consul(text.show(p), PLAN_RUBRIC, Review.plan, none)
+        if not review.pass {
+          let advice = if plan_alone {
+            "Consul reviewed your new plan before any step ran and found problems. Revise the plan with update_plan before acting on it."
+          } else {
+            "Consul reviewed your plan after the other calls sent with it had already run, and found problems. Check those calls' results, then revise the plan with update_plan."
+          }
+          context.notice(conv, advice, data: text.show(review.issues))
+        }
+      }
+    }
+  }
+}

@@ -59,7 +59,49 @@ in `conformance/framing/`); a model request reaches the host rendered, with its 
 and switches; `Host::stream` streams; an entry's `context: main` system prompt reaches the host
 in `FrameCtx::main_system`, as `MainSystem::Replace` (from `system`) or `MainSystem::Append`
 (from `system_append`, kept after the host's own prompt). `HOST_API_VERSION` and `TAPE_VERSION` are 3, and `IR_VERSION` is 2
-(the canonical form gained the built-in prompt texts' digests). `STAGE` is 12.
+(the canonical form gained the built-in prompt texts' digests).
+
+Stage 21 (Ratio's part: authored and offered harnesses) adds:
+
+- The authored rules in the checker (`C0042` to `C0045`, see
+  [`ratio-check`](../ratio-check/README.md#authored-packages-stage-21)). A package is authored
+  when the host's registry holds it in an authored area (`Source::Authored`); its text cannot
+  claim another source.
+- **Closure hashes**: `ir::Package::closure_hash` (`ratio::ir::closure`), and
+  `interp::LoadedProgram::closures` / `Prepared::closure_hash(name)` on what a host loads. The
+  hash covers the package, every package it imports transitively (with their versions), the
+  framing digest and the IR and closure format versions; see
+  [`ratio-ir`](../ratio-ir/README.md#closure-hashes).
+- `ratio::authored`: `validate(name, source)` (`meta.author`'s `Invalid` cases: a bad name, more
+  than 64 KiB), `qualified(area, name)`, and `check_authored(&registry, &builtin, area, &name)`,
+  which loads, checks and lowers an authored package and gives its closure hash (only when it is
+  loadable), its diagnostics and, per harness, whether a model may run it.
+- `ratio::offerable(&prepared, entry)` (refusing private harnesses and entries, and parameter
+  types that hold trusted text or have no JSON form: an `Image`, a prompt, a handle, a secret;
+  it agrees with `HarnessInfo::runnable_by_models`) and `ratio::decode_arguments(&prepared, entry, json,
+  labels, heap_limit)`: a model's `run_harness` arguments decoded through the parameter schemas
+  for a harness of any source, refused when a parameter type holds trusted text.
+- At run time, a frame entering an authored package's harness never holds secrets (asking is
+  refused; inherited `sees` drops them), may hold the main conversation only as a declared
+  `@task` entry, rewrites any error leaving it (no authored tag or site as trusted text), and
+  keys caches and package state by its package. A repeated top-level key in a model's
+  arguments is refused (`ArgumentsError::Repeated`).
+
+`HOST_API_VERSION` stays 3 (the `Host` trait and the types crossing it are unchanged),
+`TAPE_VERSION` 3 and `IR_VERSION` 2 (the canonical form is unchanged; the closure text has its
+own `ratio-closure 1` line). `STAGE` is 21.
+
+Stage 23 (Ratio's part) adds the built-in packages: `std/` at the root of the repository holds one
+folder per package (`std/<name>/main.ratio`, layout and manifest in [`std/README.md`](../../std/README.md)),
+and `build.rs` embeds every `.ratio` file with `include_str!`, so a change to any of them rebuilds
+the library. `ratio::std_packages()` lists them (`StdPackage`: name, `StdFile` path and source,
+`version()`), `ratio::StdRegistry::embedded()` is the `Registry` a `Loader` takes as its built-in
+registry (it answers only for `Source::Std`), and `ratio::std_manifest_problems` is the manifest
+rule `ratio check --std` applies. An empty `std/` gives an empty list. `tests/builtin.rs` tests
+the mechanism on a fixture tree (`tests/fixtures/std/`, never shipped) and loads and checks every
+embedded package; `tests/examples.rs` runs the `examples` conformance category
+(`conformance/examples/`, one folder per example of chapters 08 and 09, each equal to its
+specification block, checked as `std:<name>` or `user:<name>`).
 
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in

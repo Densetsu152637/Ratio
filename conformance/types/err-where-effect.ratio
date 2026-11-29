@@ -1,0 +1,18 @@
+// expect: check-error C0016 at 8:11
+// expect: check-error C0016 at 9:11
+// expect: check-error C0016 at 10:11
+
+// `where` bindings are evaluated before the body, eagerly, so they must be effect-free, as a
+// constant is (design FS-6): no effect, no call of a function value, no impure function.
+fn f(g: fn(Int) -> Int) -> Int { a } where {
+  let a = g(1)
+  let b = log.info("x")
+  let c = noisy()
+}
+fn noisy() -> Int {
+  log.info("noisy")
+  1
+}
+fn pure_ok(n: Int) -> Int { m } where {
+  let m = n * 2
+}

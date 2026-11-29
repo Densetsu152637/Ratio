@@ -118,7 +118,9 @@ enum StepStatus { pending, in_progress, done, blocked, skipped }
 enum Result<T> { Ok { value: T }, Err { error: Error } }
 type Scored<T> = { value: T, score: Float, reasons?: Untrusted<Str>, samples?: Int }
 type Error = { kind: ErrorKind, message: Untrusted<Str>, data: Json, site: Site }
-type Site = { file: Str, line: Int, column: Int, frame: [Str] }
+// Names a package's author chose (files, harnesses, frame paths, packages, versions, signature
+// types) are untrusted for every source: an authored package's are a model's (stage 21).
+type Site = { file: Untrusted<Str>, line: Int, column: Int, frame: [Untrusted<Str>] }
 enum ErrorKind {
   Denied { by: DeniedBy },
   ToolFailed,
@@ -336,14 +338,16 @@ type ScriptedToolReply = { when?: Json, ok: Bool, text: Str, denied?: DeniedBy }
 // meta
 enum HarnessSource { std, user, plugin, project, authored }
 enum EntryKind { turn, task }
-type SignatureParam = { name: Str, kind: Str, schema: Json, default?: Json }
-type SignatureType = { kind: Str, schema: Json }
-type Signature = { name: Str, params: [SignatureParam], returns: SignatureType }
+type SignatureParam = { name: Untrusted<Str>, kind: Untrusted<Str>, schema: Json, default?: Json }
+type SignatureType = { kind: Untrusted<Str>, schema: Json }
+type Signature = { name: Untrusted<Str>, params: [SignatureParam], returns: SignatureType }
 type HarnessInfo = {
-  name: Str, version: Str, source: HarnessSource, description: Untrusted<Str>,
+  name: Untrusted<Str>, version: Untrusted<Str>, source: HarnessSource, description: Untrusted<Str>,
   entries: [EntryKind], public: [Signature], hash: Str, trust_sites: Int, offered: Bool,
 }
-type PackageInfo = { name: Str, version: Str, hash: Str, source: HarnessSource, path: Str }
+type PackageInfo = {
+  name: Untrusted<Str>, version: Untrusted<Str>, hash: Str, source: HarnessSource, path: Untrusted<Str>,
+}
 // AuthoredVersion: provisional beyond the fields chapter 06 lists.
 type AuthoredVersion = {
   name: Untrusted<Str>, version: Int, closure_hash: Str, diagnostics: [Untrusted<Str>],

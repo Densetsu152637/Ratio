@@ -36,18 +36,23 @@ struct DiskPackage {
     entry: RelPath,
 }
 
-/// The `user:` packages named on the command line.
-#[derive(Clone, Debug, Default)]
+/// The packages named on the command line, all of one source.
+#[derive(Clone, Debug)]
 pub struct FsRegistry {
+    source: Source,
     packages: BTreeMap<PackageName, DiskPackage>,
 }
 
 impl FsRegistry {
-    pub fn new() -> Self {
-        Self::default()
+    /// An empty registry answering for packages of `source` (`user:` or, for `--std`, `std:`).
+    pub fn new(source: Source) -> Self {
+        FsRegistry {
+            source,
+            packages: BTreeMap::new(),
+        }
     }
 
-    /// Registers `user:<name>` with its root folder and entry file.
+    /// Registers `<source>:<name>` with its root folder and entry file.
     pub fn add(&mut self, name: PackageName, root: PathBuf, entry: RelPath) {
         self.packages.insert(name, DiskPackage { root, entry });
     }
@@ -60,7 +65,7 @@ impl FsRegistry {
 
 impl Registry for FsRegistry {
     fn find(&self, source: &Source, name: &PackageName) -> Result<Option<RelPath>, RegistryError> {
-        if *source != Source::User {
+        if *source != self.source {
             return Ok(None);
         }
         Ok(self.packages.get(name).map(|p| p.entry.clone()))
@@ -72,7 +77,7 @@ impl Registry for FsRegistry {
         path: &RelPath,
         max_bytes: usize,
     ) -> Result<Vec<u8>, RegistryError> {
-        if package.source != Source::User {
+        if package.source != self.source {
             return Err(RegistryError::NotFound);
         }
         let disk = self

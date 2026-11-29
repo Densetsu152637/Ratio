@@ -1,0 +1,25 @@
+// expect: check-error C0045 at 12:3
+// expect: check-error C0045 at 16:3
+
+// An authored harness's result reaches every caller as deep-`Untrusted<R>` (chapter 07,
+// "The authored boundary forces taint"): a load that may be authored, by an `authored:` name
+// or a name computed at run time, is typed for an untrusted result from the start. A load by
+// a literal `std` or `user` name keeps the result type it declares.
+
+type Verdict = { pass: Bool, reasons: [Str] }
+
+fn authored_name() -> harness(Untrusted<Str>) -> Verdict {
+  meta.harness::<harness(Untrusted<Str>) -> Verdict>("authored:session/vote")
+}
+
+fn computed(which: Str) -> harness(Untrusted<Str>) -> Str {
+  meta.harness::<harness(Untrusted<Str>) -> Str>("user:{which}")
+}
+
+fn typed_untrusted(which: Str) -> harness(Untrusted<Str>) -> Untrusted<Verdict> {
+  meta.harness::<harness(Untrusted<Str>) -> Untrusted<Verdict>>("authored:{which}")
+}
+
+fn user_name() -> harness(Untrusted<Str>) -> Verdict {
+  meta.harness::<harness(Untrusted<Str>) -> Verdict>("user:review.strict")
+}

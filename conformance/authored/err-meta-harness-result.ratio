@@ -1,0 +1,15 @@
+// expect: check-error C0045 at 8:16
+// expect: check-error C0045 at 13:16
+
+// An authored caller types every `meta.harness` load for an untrusted result, whatever it
+// names, so no load returns trusted text into authored code (chapter 07).
+
+pub harness load_std(x: Untrusted<Str>) -> Untrusted<Str> {
+  let critic = meta.harness::<harness(Untrusted<Str>) -> Str>("std:critics.strict")
+  model.generate(prompt { system critic(x) })
+}
+
+pub harness load_own(x: Untrusted<Str>) -> Untrusted<Str> {
+  let helper = meta.harness::<harness(Untrusted<Str>) -> { verdict: Str }>("authored:session/helper")
+  helper(x).verdict
+}

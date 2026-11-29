@@ -338,7 +338,9 @@ enum Iter {
     },
     Repeat(i64),
     Forever,
-    While,
+    /// A `while` or `while let`; for `while let`, the labels its tests have examined so far,
+    /// which its value carries (chapter 03).
+    While(Labels),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -420,6 +422,8 @@ enum K {
         value: Value,
         arm: u32,
         catch: bool,
+        /// The labels the arms tried so far examined, and the guards evaluated (chapter 03).
+        seen: Labels,
     },
     LoopInit(NodeId),
     Loop {
@@ -1136,14 +1140,35 @@ impl Machine {
     /// Matches `v` against pattern `pat`, binding into the current frame. Charges one step
     /// per pattern node it tests.
     fn matches(&mut self, pat: PatId, v: &Value, loc: Loc) -> Result<bool, RtError> {
+        let mut seen = Labels::NONE;
+        self.test(pat, v, loc, &mut seen)
+    }
+
+    /// [`Machine::matches`], adding to `seen` the own labels of every value node the pattern
+    /// examined (chapter 03, "What the guarantee covers"): each node matched against a
+    /// pattern other than `_`, a binding or an alternation (whose alternatives examine it),
+    /// as far as the match went. Nodes a failed pattern never reached add nothing.
+    fn test(
+        &mut self,
+        pat: PatId,
+        v: &Value,
+        loc: Loc,
+        seen: &mut Labels,
+    ) -> Result<bool, RtError> {
         self.charge(1, loc)?;
         let p = Arc::clone(&self.p);
         let own = v.labels;
+        if !matches!(
+            p.pats[pat as usize],
+            PPat::Wild | PPat::Bind(..) | PPat::Or(_)
+        ) {
+            *seen |= own;
+        }
         Ok(match &p.pats[pat as usize] {
             PPat::Wild => true,
             PPat::Bind(slot, sub) => {
                 if let Some(sub) = sub
-                    && !self.matches(*sub, v, loc)?
+                    && !self.test(*sub, v, loc, seen)?
                 {
                     return Ok(false);
                 }
@@ -1159,8 +1184,10 @@ impl Machine {
                     }
                     match fields {
                         Some(rp) => {
+                            // The payload is examined as a record pattern would be.
                             let payload = vd.payload.clone().with_labels(own);
-                            self.record_fields(&rp.fields, &payload, loc)?
+                            *seen |= payload.labels;
+                            self.record_fields(&rp.fields, &payload, loc, seen)?
                         }
                         None => true,
                     }
@@ -1170,7 +1197,7 @@ impl Machine {
             PPat::Tuple(ps) => match &v.repr {
                 Repr::Tuple(a) if a.items.len() == ps.len() => {
                     for (q, x) in ps.iter().zip(a.items.iter()) {
-                        if !self.matches(*q, &x.clone().with_labels(own), loc)? {
+                        if !self.test(*q, &x.clone().with_labels(own), loc, seen)? {
                             return Ok(false);
                         }
                     }
@@ -1202,7 +1229,7 @@ impl Machine {
                         .cloned()
                         .unwrap_or_default()
                         .with_labels(own);
-                    if !self.matches(*q, &x, loc)? {
+                    if !self.test(*q, &x, loc, seen)? {
                         return Ok(false);
                     }
                 }
@@ -1212,7 +1239,7 @@ impl Machine {
                         .cloned()
                         .unwrap_or_default()
                         .with_labels(own);
-                    if !self.matches(*q, &x, loc)? {
+                    if !self.test(*q, &x, loc, seen)? {
                         return Ok(false);
                     }
                 }
@@ -1224,10 +1251,10 @@ impl Machine {
                 }
                 true
             }
-            PPat::Record(rp) => self.record_fields(&rp.fields, v, loc)?,
+            PPat::Record(rp) => self.record_fields(&rp.fields, v, loc, seen)?,
             PPat::Or(ps) => {
                 for q in ps {
-                    if self.matches(*q, v, loc)? {
+                    if self.test(*q, v, loc, seen)? {
                         return Ok(true);
                     }
                 }
@@ -1241,6 +1268,7 @@ impl Machine {
         fields: &[(Arc<str>, PatId)],
         v: &Value,
         loc: Loc,
+        seen: &mut Labels,
     ) -> Result<bool, RtError> {
         if !matches!(v.repr, Repr::Record(_)) {
             return Ok(false);
@@ -1249,7 +1277,7 @@ impl Machine {
             let x = v
                 .field(name)
                 .unwrap_or_else(|| Value::none().with_labels(v.labels));
-            if !self.matches(*q, &x, loc)? {
+            if !self.test(*q, &x, loc, seen)? {
                 return Ok(false);
             }
         }
@@ -1880,7 +1908,7 @@ impl Machine {
             PKind::While(..) | PKind::WhileLet { .. } => {
                 self.ctl.push(K::Loop {
                     node,
-                    iter: Iter::While,
+                    iter: Iter::While(Labels::NONE),
                     phase: Phase::Cond,
                 });
                 self.loop_next(loc);
@@ -2712,6 +2740,9 @@ impl Machine {
                 if let Some(e) = self.outside_conversation(name, &args, loc) {
                     return self.fail(e);
                 }
+                if let Some(e) = self.authored_main(name, &args, loc) {
+                    return self.fail(e);
+                }
                 // A `model` or `think` built-in that asks a model runs as a task (stage 12).
                 let secrets = self.frames.top().ctx.scope.sees.has(SeesItem::Secrets);
                 match crate::model::effect_task(
@@ -2924,10 +2955,11 @@ impl Machine {
                 Loc::default(),
             ),
             K::If(then, else_) => match v.as_bool() {
-                Some(true) => self.mode = Mode::Eval(then),
+                // The value carries the condition's own labels (chapter 03).
+                Some(true) => self.branch(then, v.labels),
                 Some(false) => match else_ {
-                    Some(e) => self.mode = Mode::Eval(e),
-                    None => self.mode = Mode::Ret(Value::unit()),
+                    Some(e) => self.branch(e, v.labels),
+                    None => self.mode = Mode::Ret(Value::unit().with_labels(v.labels)),
                 },
                 None => self.invalid(
                     "an `if` condition that is not a Bool",
@@ -2947,16 +2979,13 @@ impl Machine {
                 else {
                     return;
                 };
-                let hit = if *unwrap && v.is_none() {
-                    Ok(false)
-                } else {
-                    self.matches(*pat, &v, pn.loc)
-                };
+                let mut seen = Labels::NONE;
+                let hit = self.test_let(*pat, *unwrap, &v, pn.loc, &mut seen);
                 match hit {
-                    Ok(true) => self.mode = Mode::Eval(*then),
+                    Ok(true) => self.branch(*then, seen),
                     Ok(false) => match else_ {
-                        Some(e) => self.mode = Mode::Eval(*e),
-                        None => self.mode = Mode::Ret(Value::unit()),
+                        Some(e) => self.branch(*e, seen),
+                        None => self.mode = Mode::Ret(Value::unit().with_labels(seen)),
                     },
                     Err(e) => self.fail(e),
                 }
@@ -2996,22 +3025,29 @@ impl Machine {
                     self.mode = Mode::Eval(then);
                 }
             }
-            K::Match(node) => self.match_arm(node, v, 0, false),
+            K::Match(node) => self.match_arm(node, v, 0, false, Labels::NONE),
             K::Guard {
                 node,
                 value,
                 arm,
                 catch,
-            } => match v.as_bool() {
-                Some(true) => {
-                    let body = arm_of(&p, node, arm, catch).map(|a| a.body);
-                    match body {
-                        Some(b) => self.mode = Mode::Eval(b),
-                        None => self.invalid("an arm out of range", Labels::NONE, Loc::default()),
+                seen,
+            } => {
+                // Every guard result evaluated decides the value (chapter 03).
+                let seen = seen | v.labels;
+                match v.as_bool() {
+                    Some(true) => {
+                        let body = arm_of(&p, node, arm, catch).map(|a| a.body);
+                        match body {
+                            Some(b) => self.branch(b, seen),
+                            None => {
+                                self.invalid("an arm out of range", Labels::NONE, Loc::default());
+                            }
+                        }
                     }
+                    _ => self.match_arm(node, value, arm + 1, catch, seen),
                 }
-                _ => self.match_arm(node, value, arm + 1, catch),
-            },
+            }
             K::LoopInit(node) => {
                 let pn = p.node(node);
                 let iter = match &pn.kind {
@@ -3054,7 +3090,11 @@ impl Machine {
                     Err(e) => self.fail(e),
                 }
             }
-            K::Loop { node, iter, phase } => {
+            K::Loop {
+                node,
+                mut iter,
+                phase,
+            } => {
                 let pn = p.node(node);
                 if phase == Phase::Cond {
                     let go = match &pn.kind {
@@ -3069,11 +3109,12 @@ impl Machine {
                             )),
                         },
                         PKind::WhileLet { pat, unwrap, .. } => {
-                            if *unwrap && v.is_none() {
-                                Ok(false)
-                            } else {
-                                self.matches(*pat, &v, pn.loc)
+                            let mut seen = Labels::NONE;
+                            let hit = self.test_let(*pat, *unwrap, &v, pn.loc, &mut seen);
+                            if let Iter::While(acc) = &mut iter {
+                                *acc |= seen;
                             }
+                            hit
                         }
                         _ => Ok(false),
                     };
@@ -3090,7 +3131,13 @@ impl Machine {
                             });
                             self.mode = Mode::Eval(body);
                         }
-                        Ok(false) => self.mode = Mode::Ret(Value::unit()),
+                        Ok(false) => {
+                            let labels = match iter {
+                                Iter::While(acc) => acc,
+                                _ => Labels::NONE,
+                            };
+                            self.mode = Mode::Ret(Value::unit().with_labels(labels));
+                        }
                         Err(e) => self.fail(e),
                     }
                 } else {
@@ -3286,7 +3333,7 @@ impl Machine {
                 }
             }
             Iter::Forever => Some(Value::unit()),
-            Iter::While => {
+            Iter::While(_) => {
                 *phase = Phase::Cond;
                 let cond = match &pn.kind {
                     PKind::While(c, _) => *c,
@@ -3313,8 +3360,45 @@ impl Machine {
         }
     }
 
-    /// Tries arms from `arm` on, for a `match` or a `catch`.
-    fn match_arm(&mut self, node: NodeId, value: Value, mut arm: u32, catch: bool) {
+    /// Evaluates the branch `body`, whose value gets `labels`: what decided that it was taken
+    /// (chapter 03, "What the guarantee covers"). With no labels, no frame is pushed.
+    fn branch(&mut self, body: NodeId, labels: Labels) {
+        if !labels.is_empty() {
+            self.ctl.push(K::AddLabels(labels));
+        }
+        self.mode = Mode::Eval(body);
+    }
+
+    /// Tests the pattern of an `if let` or `while let`, adding the examined labels to `seen`.
+    /// With `unwrap`, the scrutinee is an option, and whether it is present is examined first.
+    fn test_let(
+        &mut self,
+        pat: PatId,
+        unwrap: bool,
+        v: &Value,
+        loc: Loc,
+        seen: &mut Labels,
+    ) -> Result<bool, RtError> {
+        if unwrap {
+            *seen |= v.labels;
+            if v.is_none() {
+                return Ok(false);
+            }
+        }
+        self.test(pat, v, loc, seen)
+    }
+
+    /// Tries arms from `arm` on, for a `match` or a `catch`; `seen` holds the labels the arms
+    /// already tried examined and the guards they evaluated, which the chosen arm's value
+    /// carries (chapter 03).
+    fn match_arm(
+        &mut self,
+        node: NodeId,
+        value: Value,
+        mut arm: u32,
+        catch: bool,
+        mut seen: Labels,
+    ) {
         let p = Arc::clone(&self.p);
         let loc = p.node(node).loc;
         loop {
@@ -3330,7 +3414,7 @@ impl Machine {
                 }
                 return self.invalid("no `match` arm matched", value.labels, loc);
             };
-            match self.matches(a.pat, &value, loc) {
+            match self.test(a.pat, &value, loc, &mut seen) {
                 Ok(true) => {
                     if let Some(g) = a.guard {
                         self.ctl.push(K::Guard {
@@ -3338,10 +3422,11 @@ impl Machine {
                             value,
                             arm,
                             catch,
+                            seen,
                         });
                         self.mode = Mode::Eval(g);
                     } else {
-                        self.mode = Mode::Eval(a.body);
+                        self.branch(a.body, seen);
                     }
                     return;
                 }
@@ -3497,7 +3582,7 @@ impl Machine {
     // ---- unwinding ----
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
-    fn unwind(&mut self, s: Signal) {
+    fn unwind(&mut self, mut s: Signal) {
         loop {
             let Some(k) = self.ctl.pop() else {
                 match s {
@@ -3607,7 +3692,9 @@ impl Machine {
                                 self.set(*slot, e.value);
                                 self.mode = Mode::Eval(*body);
                             }
-                            PCatch::Arms(_) => self.match_arm(node, e.value, 0, true),
+                            PCatch::Arms(_) => {
+                                self.match_arm(node, e.value, 0, true, Labels::NONE);
+                            }
                         }
                         return;
                     }
@@ -3672,13 +3759,35 @@ impl Machine {
                         Signal::Raise(_) => FrameOutcome::Raised,
                         _ => FrameOutcome::Returned,
                     };
+                    // An error leaving an authored harness carries none of its text as
+                    // trusted (stage 21).
+                    let authored = self.p.is_authored(&self.frames.top().ctx.origin);
                     self.close_top(outcome);
+                    let s = match s {
+                        Signal::Raise(e) if authored => {
+                            Signal::Raise(crate::error::from_authored(&self.p, e))
+                        }
+                        s => s,
+                    };
                     return self.unwind_on(self.crossing(s, index));
                 }
                 K::PromptRoot => {
                     self.prompts.pop();
                 }
-                K::Open(_) => self.opening = self.opening.saturating_sub(1),
+                K::Open(o) => {
+                    self.opening = self.opening.saturating_sub(1);
+                    // An error raised while an authored harness's defaults or declared
+                    // configuration are evaluated, before its frame opens, is rewritten as
+                    // one leaving its frame would be (stage 21).
+                    if self.p.is_authored(&self.p.harness_origin(o.func)) {
+                        s = match s {
+                            Signal::Raise(e) => {
+                                Signal::Raise(crate::error::from_authored(&self.p, e))
+                            }
+                            other => other,
+                        };
+                    }
+                }
                 _ => {}
             }
         }
@@ -3780,8 +3889,12 @@ impl Machine {
             self.fail(e);
             return false;
         }
+        let gate = crate::frame::stack::AuthoredGate {
+            authored: self.p.is_authored(&origin),
+            task_entry: self.p.is_task_entry(&origin),
+        };
         match self.frames.open(
-            self.steps, kind, &request, settings, name, site, loc, origin,
+            self.steps, kind, &request, settings, name, site, loc, origin, gate,
         ) {
             Ok(()) => {
                 // An entry with `context: main` whose configuration sets `system` replaces
@@ -3854,6 +3967,20 @@ impl Machine {
         let entry_main =
             kind == FrameKind::Entry && top.scope.context == crate::frame::Context::Main;
         let s = &top.settings;
+        // An authored frame that is not a `@task` entry never touches the main system prompt
+        // (stage 21; `FrameStack::open` already refuses it `context: main`, so this holds
+        // whatever reaches here).
+        if (s.system_append.is_some() || (entry_main && s.system.is_some()))
+            && self.p.is_authored(&top.origin)
+            && !self.p.is_task_entry(&top.origin)
+        {
+            return Err((
+                Kind::Denied("attenuation"),
+                "an authored harness that is not a `@task` entry may not set the main \
+                 conversation's system prompt"
+                    .to_owned(),
+            ));
+        }
         let (v, append) = match (&s.system, &s.system_append) {
             (_, Some(_)) if !entry_main => {
                 return Err((

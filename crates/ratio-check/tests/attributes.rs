@@ -355,6 +355,7 @@ const EFFECTS: &[(&str, &str)] = &[
     ("meta.harness", "other secrecy_sink"),
     ("meta.harnesses", "other"),
     ("meta.has_harness", "other"),
+    ("meta.setting", "other secrecy_sink"),
     ("meta.package", "other"),
     ("meta.trust_sites", "other"),
     ("meta.author", "write secrecy_sink"),

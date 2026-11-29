@@ -139,7 +139,7 @@ All three are **single-flight**:
 | `ensure` | `<T>(v: T?, message: Str) -> T` | Unwraps an option or raises `Assertion` | `Assertion` | `pure` |
 | `fail` | `(tag: Str, message: Untrusted<Str>, data: Json = null) -> Error` | Builds a `User { tag }` error to `raise` | — | `pure` |
 | `question` | `(text: Untrusted<Str>, options: [Untrusted<Str>] = []) -> Error` | Builds a `Question` error to `raise`: the way a frame hands a question back to its caller, and an entry hands it to the user or the dispatcher (chapter 04) | — | `pure` |
-| `result` | `<T>(f: fn() -> T) -> Result<T>` | Calls `f` and reifies its outcome; `Cancelled`, `Replay` and the frame's own `Budget` still propagate | — | as `f` |
+| `result` | `<T>(f: fn() -> T) -> Result<T>` | Calls `f` and reifies its outcome; `Cancelled`, `Replay` and the frame's own `Budget` still propagate. The inverse of `?` (chapter 03): `result(\|\| r?)` equals `r` in value | — | as `f` |
 | `trust` | `<T>(x: Untrusted<T>, because: Str) -> T` | The only conversion from untrusted to trusted (chapter 03). `T` must be monomorphic (a checker error otherwise). Emits a `ratio_trust` event with the package, version, site, reason and the value's `hash.stable` digest (no excerpt). Subject to `ratio.trust`; refused in authored packages | `Denied` (`ratio.trust = deny`) | `effect` |
 | `as_task` | `(x: Untrusted<Str>, because: Str) -> Brief` | Converts untrusted text to a `Brief`, usable only in `task` sections (chapter 03); audited exactly like `trust` | as `trust` | `effect` |
 | `declassify` | `<T>(x: Secret<T>, because: Str) -> T` | Removes the secrecy label (chapter 03). Monomorphic only; always asks the user (no rule can allow it); refused when unattended; journalled with a digest | `Denied` | `user` |
