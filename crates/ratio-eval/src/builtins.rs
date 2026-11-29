@@ -1067,10 +1067,13 @@ fn list_push(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     Ok(Value::new_list(l).with_labels(xs.labels))
 }
 
+/// Read by leaves (LV-6), stopping at the first equal element: the charge was debited before,
+/// whatever the outcome, and the labels are every element's whether or not it was reached.
 fn list_contains(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let (xs, x) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
-    let mut found = false;
-    list(cx, xs)?.for_each(&mut |v| found = found || eq(v, x));
+    let found = list(cx, xs)?
+        .leaves()
+        .any(|leaf| leaf.iter().any(|v| eq(v, x)));
     Ok(Value::bool(found).with_labels(xs.quick() | x.quick()))
 }
 
@@ -1097,26 +1100,60 @@ fn list_sum(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
         Some(ratio_ir::Type::Money) => Value::money(0),
         _ => Value::int(0),
     };
-    let mut acc = zero;
-    let mut err = None;
-    list(cx, xs)?.for_each(&mut |v| {
-        if err.is_none() {
-            match crate::ops::arith(ratio_ir::BinOp::Add, &acc, v) {
-                Ok(s) => acc = s,
-                Err(e) => err = Some(e),
-            }
-        }
-    });
-    if let Some(e) = err {
-        return Err(raise(
+    match sum_of(list(cx, xs)?, zero) {
+        Ok(acc) => Ok(acc.with_labels(labels)),
+        Err(e) => Err(raise(
             cx.p,
             Kind::Invalid,
             &e.message(ratio_ir::BinOp::Add),
             labels,
             cx.loc,
-        ));
+        )),
     }
-    Ok(acc.with_labels(labels))
+}
+
+/// A running sum (`list.sum`): an `Int` or a `Float` in a machine word while the elements are
+/// of its type, anything else (`Duration`, `Money`, a mixed list) as a value.
+enum Sum {
+    Int(i64),
+    Float(f64),
+    Other(Value),
+}
+
+impl Sum {
+    fn of(v: Value) -> Sum {
+        match v.repr {
+            Repr::Int(i) => Sum::Int(i),
+            Repr::Float(f) => Sum::Float(f),
+            _ => Sum::Other(v),
+        }
+    }
+
+    fn value(self) -> Value {
+        match self {
+            Sum::Int(i) => Value::int(i),
+            Sum::Float(f) => Value::float(f),
+            Sum::Other(v) => v,
+        }
+    }
+}
+
+/// `zero` plus every element of `l` in index order with plain `+` (E-1): the operations
+/// [`crate::ops::arith`] does, read by leaves (LV-6), stopping at the first that fails.
+fn sum_of(l: &List, zero: Value) -> Result<Value, crate::ops::ArithError> {
+    let mut acc = Sum::of(zero);
+    for leaf in l.leaves() {
+        for v in leaf {
+            acc = match (acc, &v.repr) {
+                (Sum::Int(a), Repr::Int(b)) => {
+                    Sum::Int(a.checked_add(*b).ok_or(crate::ops::ArithError::Overflow)?)
+                }
+                (Sum::Float(a), Repr::Float(b)) => Sum::Float(a + b),
+                (acc, _) => Sum::of(crate::ops::arith(ratio_ir::BinOp::Add, &acc.value(), v)?),
+            };
+        }
+    }
+    Ok(acc.value())
 }
 
 /// Shared state of the tasks that walk a list calling `f` on each element.
@@ -1360,11 +1397,11 @@ fn list_sort_by(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> 
     items_charge
         .grow(cx.heap, cost::SLOT.saturating_mul(source.len()))
         .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
-    let items: Vec<Value> = source
-        .to_vec()
-        .into_iter()
-        .map(|v| v.with_labels(own))
-        .collect();
+    // Read by leaves (LV-6), each element given the list's own labels as it is copied.
+    let mut items: Vec<Value> = Vec::with_capacity(usize::try_from(source.len()).unwrap_or(0));
+    for leaf in source.leaves() {
+        items.extend(leaf.iter().map(|v| v.clone().with_labels(own)));
+    }
     let descending = opt(args, 2).and_then(Value::as_bool).unwrap_or(false);
     Ok(Box::new(SortTask {
         keys: Buf::new(),
