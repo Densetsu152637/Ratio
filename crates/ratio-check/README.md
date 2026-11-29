@@ -447,15 +447,12 @@ refuses nesting beyond 12.
 | `C0039` | Warning: a model-derived condition is the only guard on a write, command, delegation, network effect or model-chosen tool (lint `model_guard`) |
 | `C0040` | `state.set`, `state.update` or `state.reset` inside a concurrent branch or `par_fold`'s `step`, directly or through a function or harness called there (stage 11b; chapter 03, "Branch restrictions"; a proposed erratum adds it to chapter 10's table) |
 | `C0041` | An effect in `model.stream`'s `until` (directly, or through a function or harness called there), or in its `on_text` other than `session.stream` and logging; or a callback whose effects cannot be checked (neither a closure written in place nor a named function, or calling a function value) (stage 12; chapter 06, `model`) |
-<<<<<<< HEAD
 | `C0042` | A `trust`, `as_task` or `declassify` site in an authored package or in a module it imports (stage 21) |
 | `C0043` | `@turn` on a harness of an authored package, a `context` other than `fresh`, `fork` or `none` on one that is not a `@task` entry, or `context.main()` outside a `@task` entry's body (stage 21) |
 | `C0044` | A `pub`, non-entry harness of an authored package with a parameter type that holds trusted text: not runnable by models (stage 21) |
 | `C0045` | `meta.harness::<H>` with a trusted result where the load may be authored or the caller is authored (stage 21) |
-=======
-| `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table; `C0042` to `C0045` are reserved for stage 21) |
+| `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table) |
 | `C0047` | A `..` spread in a configuration record (declared `with`, call override, `with` block) or in a record literal built as a `ToolSet`: its fields would not reach the frame, so it is refused rather than dropped; the interpreter raises `Invalid` for either in IR that skipped the checker (stage 12 erratum; chapter 04, "The configuration record"; a proposed erratum adds it to chapter 10's table) |
->>>>>>> origin/main
 
 ## Tests
 
