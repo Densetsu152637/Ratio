@@ -228,7 +228,7 @@ impl Checker<'_> {
                 let want = self.known_type("HarnessConfig");
                 let got = self.record_lit(b, config, Some(want), Code::RecordFields);
                 self.mismatch(b, config.span, got, want);
-                self.system_append_rule(b, config, false);
+                self.config_rules(b, config, false);
                 self.block(b, body, expected)
             }
             ExprKind::Closure { params, body } => self.closure(b, params, body, expected),

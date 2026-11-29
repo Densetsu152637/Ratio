@@ -1283,9 +1283,9 @@ harness overridden() -> Untrusted<Str> with { context: main } {
 }
 "#;
 
-/// `source` lowered and prepared although the checker refuses its `system_append` settings
-/// (`C0046` only, dropped before lowering), with the codes the checker reported.
-fn prepared_unchecked(source: &str) -> (Arc<Prepared>, Vec<String>) {
+/// `source` lowered and prepared although the checker refuses it with `allowed` (dropped before
+/// lowering; any other error still fails), with the codes the checker reported.
+fn prepared_unchecked(source: &str, allowed: &str) -> (Arc<Prepared>, Vec<String>) {
     let loaded = support::load_files(&[("main.ratio", source)]);
     assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
     let mut checked = ratio_check::check(&loaded);
@@ -1294,7 +1294,7 @@ fn prepared_unchecked(source: &str) -> (Arc<Prepared>, Vec<String>) {
         .iter()
         .map(|d| d.code.as_str().to_owned())
         .collect();
-    checked.diagnostics.retain(|d| d.code.as_str() != "C0046");
+    checked.diagnostics.retain(|d| d.code.as_str() != allowed);
     let program = ratio_ir::lower(&loaded, &checked).expect("lowers");
     (ratio_eval::prepare(&program).expect("prepares"), codes)
 }
@@ -1401,7 +1401,7 @@ fn an_entrys_system_prompt_replaces_or_appends_to_the_main_conversations() {
 /// reaches the host or a model.
 #[test]
 fn a_misplaced_or_labelled_system_append_is_refused_at_run_time() {
-    let (p, codes) = prepared_unchecked(MISPLACED);
+    let (p, codes) = prepared_unchecked(MISPLACED, "C0046");
     assert_eq!(codes, ["C0046"; 4], "{codes:?}");
     let outside =
         "raise Invalid `system_append` is only for an entry's own frame with `context: main`";
@@ -1433,6 +1433,50 @@ fn a_misplaced_or_labelled_system_append_is_refused_at_run_time() {
         "a secret append is not applied"
     );
     assert!(h.model_calls().is_empty(), "nor any model called");
+}
+
+/// A spread in a configuration record is refused by the checker (`C0047`) and, in IR that
+/// skipped it, raises `Invalid` instead of running with the spread's fields dropped: here a
+/// narrower budget, a `system` and a `system_append`. Nothing reaches the host or a model.
+#[test]
+fn a_spread_in_a_configuration_is_refused_not_dropped() {
+    let src = r#"
+fn narrow() -> HarnessConfig { { budget: { model_calls: 0 }, system: prompt { system "A." } } }
+
+fn appended() -> HarnessConfig { { system_append: prompt { system "B." } } }
+
+harness declared() -> Untrusted<Str> with { ..narrow(), context: main } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness entry_append() -> Untrusted<Str> with { context: main, ..appended() } {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness inner() -> Untrusted<Str> {
+  model.generate(prompt { instruct "Hi" }, opts: { model: "m" })
+}
+
+harness overridden() -> Untrusted<Str> with { context: main } {
+  inner() with { ..narrow() }
+}
+
+harness in_block() -> Untrusted<Str> with { context: main } {
+  with { ..narrow() } { model.generate(prompt { instruct "Hi" }, opts: { model: "m" }) }
+}
+"#;
+    let (p, codes) = prepared_unchecked(src, "C0047");
+    assert_eq!(codes, ["C0047"; 4], "{codes:?}");
+    for name in ["declared", "entry_append", "overridden", "in_block"] {
+        let h = entry_host(&p, name);
+        assert_eq!(
+            shown(&p, &run(&p, name, &h)),
+            "raise Invalid a spread in a configuration record (the checker refuses it)",
+            "{name}"
+        );
+        assert!(h.main_systems().is_empty(), "{name}");
+        assert!(h.model_calls().is_empty(), "{name}");
+    }
 }
 
 /// The tape records how an entry's system prompt is applied and its digest; a replay whose

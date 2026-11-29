@@ -1812,6 +1812,10 @@ impl Machine {
                 let e = raise(&p, Kind::Unsupported, what, Labels::NONE, loc);
                 self.fail(e);
             }
+            PKind::Invalid(what) => {
+                let e = raise(&p, Kind::Invalid, what, Labels::NONE, loc);
+                self.fail(e);
+            }
             PKind::Closure(func) => {
                 let f = &p.funcs[*func as usize];
                 let mut captured = Vec::with_capacity(f.captures.len());

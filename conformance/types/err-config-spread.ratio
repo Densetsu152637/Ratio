@@ -1,0 +1,22 @@
+// expect: check-error C0047 at 14:49
+// expect: check-error C0047 at 18:7
+// expect: check-error C0047 at 22:30
+
+// A configuration record takes no `..` spread (chapter 04, "The configuration record"): the
+// frame's configuration is what is written, so a spread's fields (a narrower `budget` or
+// `sees` among them) would be lost. It is refused in a harness's declared configuration, a
+// call override and a `with` block alike; a spread in an ordinary record is accepted.
+
+fn narrow() -> HarnessConfig { { budget: { tokens: 10 } } }
+
+fn copied(c: HarnessConfig) -> HarnessConfig { { ..c } }
+
+harness declared() -> Int with { effort: low, ..narrow() } { 1 }
+
+harness overridden() -> Int {
+  declared() with {
+    ..narrow()
+  }
+}
+
+fn block() -> Int { with { ..copied(narrow()) } { 1 } }

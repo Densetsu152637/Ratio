@@ -390,7 +390,7 @@ impl Checker<'_> {
                     let want = self.known_type("HarnessConfig");
                     let got = self.record_lit(&mut b, config, Some(want), Code::RecordFields);
                     self.mismatch(&b, config.span, got, want);
-                    self.system_append_rule(&b, config, true);
+                    self.config_rules(&b, config, true);
                 }
                 self.config_logs.insert(r, std::mem::take(&mut b.log));
                 b.fns[0].ret = Ret::Known(sig.ret);
@@ -555,11 +555,22 @@ impl Checker<'_> {
         ty
     }
 
-    /// `system_append` in a configuration literal (checked after the literal itself): only in a
-    /// harness's own declared configuration (`declared`) that writes `context: main`, the
-    /// configuration of an entry's own frame, and never beside `system` there (`C0046`). What a
-    /// spread brings in is not seen here; the interpreter refuses it when the frame opens.
-    pub(crate) fn system_append_rule(&mut self, b: &Body, config: &ast::RecordLit, declared: bool) {
+    /// The rules of a configuration literal beyond its type (checked after the literal itself):
+    /// no spread (`C0047`: the frame's configuration is what is written, and a spread's fields
+    /// would be dropped); `system_append` only in a harness's own declared configuration
+    /// (`declared`) that writes `context: main`, the configuration of an entry's own frame, and
+    /// never beside `system` there (`C0046`).
+    pub(crate) fn config_rules(&mut self, b: &Body, config: &ast::RecordLit, declared: bool) {
+        for f in &config.fields {
+            if let ast::FieldInit::Spread(x) = f {
+                self.report(
+                    b.origin(),
+                    Code::ConfigSpread,
+                    x.span,
+                    "a configuration record takes no `..` spread: write each field".to_owned(),
+                );
+            }
+        }
         let written = |name: &str| {
             config.fields.iter().find_map(|f| match f {
                 ast::FieldInit::Field { name: n, value } if n.name == name => {
