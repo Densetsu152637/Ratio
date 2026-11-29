@@ -1,0 +1,15 @@
+// arg: 1
+// arg: secret 2
+// arg: 3
+// case equiv: value
+// case equiv: labels =
+// case loop: value [["a", 1], ["b", 2], ["c", 3]]
+
+// `map.entries` against a loop over the map: pairs in key order, labels equal (E-1, E-3).
+fn table(a: Int, b: Int, c: Int) -> Map<Str, Int> { { c: c, a: a, b: b } }
+fn loop_entries(a: Int, b: Int, c: Int) -> [(Str, Int)] {
+  var out: [(Str, Int)] = []
+  for (k, v) in table(a, b, c) { out = out.push((k, v)) }
+  out
+}
+fn vec_entries(a: Int, b: Int, c: Int) -> [(Str, Int)] { map.entries(table(a, b, c)) }

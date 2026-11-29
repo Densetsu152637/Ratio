@@ -1,0 +1,19 @@
+// arg: [0, 1, 2, 3, 4, 5]
+// case equiv: error User at 2
+// case loop: error User at 2
+// case vec: error User at 2
+
+// Pair 7. The callback fails at elements 2 and 4: every form raises the error of element 2
+// (E-4). The kind is `User`: a program cannot raise `Invalid` itself.
+fn f(x: Int) -> Int {
+  if x == 2 or x == 4 { raise fail("e", "at {x}") }
+  x
+}
+fn loop_map(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs { out = out.push(f(x)) }
+  out
+}
+fn vec_map(xs: [Int]) -> [Int] { list.map(xs, f) }
+fn vec_flat_map(xs: [Int]) -> [Int] { list.flat_map(xs, |x| [f(x)]) }
+fn vec_fold(xs: [Int]) -> Int { list.fold(xs, 0, |a, x| a + f(x)) }

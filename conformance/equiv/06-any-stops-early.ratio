@@ -1,0 +1,23 @@
+// arg: [5, 10, 15]
+// case equiv: value
+// case equiv: labels =
+// case loop: value true
+// case vec: value true
+
+// Pair 6. `list.any` stops where the loop breaks: the predicate holds at index 1 and raises
+// at index 2, so a call past the answer would show as an error (E-1, E-4).
+fn p(x: Int) -> Bool {
+  if x == 15 { raise fail("past", "called after the answer") }
+  x == 10
+}
+fn loop_any(xs: [Int]) -> Bool {
+  var found = false
+  for x in xs {
+    if p(x) {
+      found = true
+      break
+    }
+  }
+  found
+}
+fn vec_any(xs: [Int]) -> Bool { list.any(xs, p) }

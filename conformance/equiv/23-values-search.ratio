@@ -1,0 +1,59 @@
+// arg: [3, 1, 4, 1, 5, 9, 2, 6]
+// case equiv: value
+// case equiv: labels =
+// case loop: value [4, 2, 1, 0, 5, 1, 1, 1, 9, 9, 1]
+
+// E-1 for the searching built-ins: `find`, `find_index`, `any`, `all`, `count`, `contains`,
+// `index_of`, `min`, `max`, `min_by` and `max_by` give the values of their loops, on a list
+// with repeated elements so that first-match and first-on-ties behaviour is exercised. Each
+// result is an Int: -1 for `none`, 1 and 0 for true and false.
+fn n(x: Int?) -> Int { x ?? -1 }
+fn b(x: Bool) -> Int {
+  if x { 1 } else { 0 }
+}
+fn loop_all(xs: [Int]) -> [Int] {
+  var found: Int? = none
+  var at: Int? = none
+  var any = false
+  var all = true
+  var count = 0
+  var has = false
+  var first_one: Int? = none
+  var lo: Int? = none
+  var hi: Int? = none
+  var lo_by: Int? = none
+  var hi_by: Int? = none
+  var i = 0
+  for x in xs {
+    if found == none and x > 3 {
+      found = x
+      at = i
+    }
+    if x == 9 { any = true }
+    if x > 5 { all = false }
+    if x % 2 == 1 { count += 1 }
+    if x == 4 { has = true }
+    if first_one == none and x == 1 { first_one = i }
+    if lo == none or x < (lo ?? 0) { lo = x }
+    if hi == none or x > (hi ?? 0) { hi = x }
+    if lo_by == none or -x < -(lo_by ?? 0) { lo_by = x }
+    if hi_by == none or -x > -(hi_by ?? 0) { hi_by = x }
+    i += 1
+  }
+  [n(found), n(at), b(any), b(all), count, b(has), n(first_one), n(lo), n(hi), n(lo_by), n(hi_by)]
+}
+fn vec_all(xs: [Int]) -> [Int] {
+  [
+    n(list.find(xs, |x| x > 3)),
+    n(list.find_index(xs, |x| x > 3)),
+    b(list.any(xs, |x| x == 9)),
+    b(list.all(xs, |x| x <= 5)),
+    list.count(xs, |x| x % 2 == 1),
+    b(list.contains(xs, 4)),
+    n(list.index_of(xs, 1)),
+    n(list.min(xs)),
+    n(list.max(xs)),
+    n(list.min_by(xs, |x| -x)),
+    n(list.max_by(xs, |x| -x))
+  ]
+}

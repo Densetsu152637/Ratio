@@ -1,0 +1,16 @@
+// arg: [1, 2, 3]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps <= +3
+// case loop: value [1, 1, 2, 2, 3, 3]
+
+// `list.flat_map` against a loop that pushes each element twice (E-1, E-5).
+fn loop_flat_map(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs {
+    out = out.push(x)
+    out = out.push(x)
+  }
+  out
+}
+fn vec_flat_map(xs: [Int]) -> [Int] { list.flat_map(xs, |x| [x, x]) }

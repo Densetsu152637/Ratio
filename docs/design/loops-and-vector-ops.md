@@ -146,7 +146,7 @@ its canonical loop on the same arguments.
 `any`, `all`, `count`, `partition`, `take_while`, `contains`, `index_of`, `sum`, `min`, `max`,
 `min_by`, `max_by`, `zip`, `enumerate`, `flatten`, `reverse`, `unique`, `unique_by`,
 `group_by`; `map.keys`, `values`, `entries`, `map_values`, `filter`, `count_by`; and `vec.dot`,
-`vec.add` (the sorts, slices and constructors have none); `Float` results are bit-identical, because both sum in index order with
+`vec.add`, `vec.mean` (the sorts, slices and constructors have none); `Float` results are bit-identical, because both sum in index order with
 plain IEEE 754 binary64 operations and no fused multiply-add. Measured: `list.sum` and a loop
 over 100,000 floats both give `0x40ed45c000000000`; `vec.dot` and the loop `s += a[i] * b[i]`
 both give `0x40b6f3013953def9`.
@@ -159,7 +159,9 @@ says so in their rows:
 | `math.mean`, `variance`, `stdev`, `softmax`, `entropy` | Neumaier-compensated sum in index order; falls back to the plain sum once a partial sum is infinite | `[1e16, 1.0, …]` cancelling: mean `0x3fd5555555555555` (1/3), loop `0x0` |
 | `math.mean` on `[Int]` | each element converted to `Float` before summing (no `Int` overflow; inexact past 2^53) | a loop summing `Int`s raises `Invalid` on overflow |
 | `vec.norm`, `normalize`, `cosine` | rescaled by the largest component when the plain sum of squares overflows or falls below 1e-290; `cosine` clamped to `[-1, 1]`, 0.0 for a zero vector | `vec.norm([1e200, 1e200])` is finite; the loop gives `inf` |
-| `vec.mean`, `vec.top_k` | as `math.mean` and `cosine`, per component | — |
+| `vec.top_k` | scores as `cosine` does | — |
+
+`vec.mean` is not in this table: it sums each component in index order with plain `+`, then divides by the count, so it gives the bits of the loop (E-1).
 
 Every one of them is still **deterministic**: a fixed order of plain binary64 operations, so the
 bits are the same on every machine and in replay. The rule the spec states is: *a built-in

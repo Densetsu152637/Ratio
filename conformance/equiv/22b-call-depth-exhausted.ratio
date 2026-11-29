@@ -1,0 +1,13 @@
+// arg: [1, 2, 3]
+// case limits: call_depth 1
+// case equiv: error Budget call_depth
+
+// Pair 22, at the loop's own depth limit: when the loop raises `Budget { which: call_depth }`
+// the built-in raises it too (E-4: the built-in never exhausts the depth later than the loop).
+fn f(x: Int) -> Int { x + 1 }
+fn loop_map(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs { out = out.push(f(x)) }
+  out
+}
+fn vec_map(xs: [Int]) -> [Int] { list.map(xs, f) }

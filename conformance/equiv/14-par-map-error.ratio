@@ -1,0 +1,16 @@
+// arg: [0, 1, 2, 3]
+// case equiv: error User at 2
+
+// Pair 14. `par_map` and `list.map` raise the same error kind at the same element when one
+// element fails (E-4: the first failure in the turn sequence is the only one).
+fn f(x: Int) -> Int {
+  if x == 2 { raise fail("e", "at {x}") }
+  x
+}
+fn loop_map(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs { out = out.push(f(x)) }
+  out
+}
+fn vec_map(xs: [Int]) -> [Int] { list.map(xs, f) }
+fn vec_par_map(xs: [Int]) -> [Int] { par_map(xs, f) }

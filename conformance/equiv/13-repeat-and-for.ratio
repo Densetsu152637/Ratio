@@ -1,0 +1,18 @@
+// arg: 100
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps <= +0
+// case loop: value 100
+
+// Pair 13. `repeat n { … }` and `for _ in 0..n { … }` give the same value, and `repeat` is
+// charged no more than `for`. (Here the `vec_` form is the `repeat` loop.)
+fn loop_for(n: Int) -> Int {
+  var s = 0
+  for _ in 0..n { s += 1 }
+  s
+}
+fn vec_repeat(n: Int) -> Int {
+  var s = 0
+  repeat n { s += 1 }
+  s
+}

@@ -282,7 +282,8 @@ format spec `1 + ⌈(n + m) / 64⌉` over its input's weight `n`, and comparing,
 in, or rendering containers and text is charged over the values' **weight** (one per scalar, the
 characters of text, field and variant names, and the weights of the elements), each before the
 work it pays for. A rendering refused as too long is charged for what it wrote. Sequential code that exceeds its steps exceeds them identically in
-replay. Concurrent branches share their frame's steps ledger, and which branch reaches the limit
+replay. Built-ins debit their class charge before their first callback, so the point at which a
+loop and its built-in exhaust the steps may differ; each is deterministic. Concurrent branches share their frame's steps ledger, and which branch reaches the limit
 depends on timing, so each branch's step total and the exhaustion are events on the turn sequence,
 replayed as recorded and verified against the limit (chapter 04).
 

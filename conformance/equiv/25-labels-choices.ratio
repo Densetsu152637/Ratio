@@ -1,0 +1,19 @@
+// arg: [1, secret 2, 3, 4]
+// case equiv: value
+// case equiv: labels >=
+
+// E-3 for `find`, whose result is chosen by a callback result (`any`, `count`, `take_while` and
+// `partition` are 25b to 25e). The built-in's labels contain the loop's at every level; the
+// loop tracks only the labelled element, not the decision taken on it (an implicit flow), so
+// the built-in is the stronger form.
+fn loop_find(xs: [Int]) -> Int? {
+  var found: Int? = none
+  for x in xs {
+    if x > 2 {
+      found = x
+      break
+    }
+  }
+  found
+}
+fn vec_find(xs: [Int]) -> Int? { list.find(xs, |x| x > 2) }

@@ -1,0 +1,17 @@
+// arg: [1, 2, 3]
+// case limits: call_depth 2
+// case loop: value [2, 3, 4]
+// case vec: ok-or-error Budget call_depth
+
+// Pair 22. A built-in may count its own call, so a callback may run one call deeper than a
+// loop body and the built-in may raise `Budget { which: call_depth }` where the loop does not
+// (E-4). With the limit at the loop's depth + 1 the loop completes, and `list.map` either
+// completes or raises that error; the current engine does not add a call (see the report on
+// this slice), so it completes. The opposite order is never allowed: see pair 22b.
+fn f(x: Int) -> Int { x + 1 }
+fn loop_map(xs: [Int]) -> [Int] {
+  var out: [Int] = []
+  for x in xs { out = out.push(f(x)) }
+  out
+}
+fn vec_map(xs: [Int]) -> [Int] { list.map(xs, f) }

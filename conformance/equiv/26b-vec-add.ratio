@@ -1,0 +1,13 @@
+// arg: [1e16, 1.0, 0.1]
+// arg: [-1e16, 2.0, 0.2]
+// case equiv: value
+// case equiv: labels =
+// case equiv: steps <= -1
+
+// `vec.add` against an index loop: the same components, bit for bit (E-1).
+fn loop_add(a: [Float], b: [Float]) -> [Float] {
+  var out: [Float] = []
+  for i in 0..list.len(a) { out = out.push(a[i] + b[i]) }
+  out
+}
+fn vec_add(a: [Float], b: [Float]) -> [Float] { vec.add(a, b) }
