@@ -396,6 +396,97 @@ fn fast_binary(op: BinOp) -> bool {
     !matches!(op, BinOp::Range | BinOp::RangeInclusive)
 }
 
+/// A call that may update a local's own value in place (design `loops-and-vector-ops`, LV-8):
+/// the value of the statement `s = list.push(s, x)`, `s = map.set(s, k, v)` or `s = s + t` (a
+/// plain `=` to the whole of `s`, the call written directly, without overrides). Its first
+/// operand reads `s`, which the statement then overwrites with the result, and nothing is
+/// evaluated between the operation and that write: it is the last use of the value `s` held.
+/// (`s += t` needs no mark: the assignment reads and writes `s` itself.) The
+/// machine checks the rest when the call is made (that the slot still holds the very value of
+/// the argument, that nothing else holds it, that nothing can fail or yield before the write)
+/// and otherwise makes the call as any other.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InPlace {
+    pub slot: u32,
+    pub op: InPlaceOp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InPlaceOp {
+    /// `list.push(s, x)`.
+    Push,
+    /// `map.set(s, k, v)`.
+    Set,
+    /// `s + t` (on lists).
+    Concat,
+}
+
+/// Every call of the program that may update a local's value in place ([`InPlace`]).
+fn in_place_calls(p: &Prepared) -> HashMap<NodeId, InPlace> {
+    let (push, set) = (builtins::lookup("list.push"), builtins::lookup("map.set"));
+    let mut out = HashMap::new();
+    for n in &p.nodes {
+        let PKind::Block(stmts) = &n.kind else {
+            continue;
+        };
+        for stmt in stmts {
+            let PStmt::Assign {
+                slot,
+                path,
+                op: AssignOp::Set,
+                value,
+                ..
+            } = stmt
+            else {
+                continue;
+            };
+            let reads = |a: NodeId| {
+                p.nodes
+                    .get(a as usize)
+                    .is_some_and(|a| matches!(a.kind, PKind::Local(s) if s == *slot))
+            };
+            let value_kind = p.nodes.get(*value as usize).map(|v| &v.kind);
+            if let Some(PKind::Binary(BinOp::Add, a, _)) = value_kind {
+                if path.is_empty() && reads(*a) {
+                    out.insert(
+                        *value,
+                        InPlace {
+                            slot: *slot,
+                            op: InPlaceOp::Concat,
+                        },
+                    );
+                }
+                continue;
+            }
+            let Some(PKind::Call {
+                callee: PCallee::Builtin(b),
+                args,
+                order,
+                config: None,
+                ..
+            }) = value_kind
+            else {
+                continue;
+            };
+            let op = if Some(*b) == push {
+                InPlaceOp::Push
+            } else if Some(*b) == set {
+                InPlaceOp::Set
+            } else {
+                continue;
+            };
+            // The parameter the list or map is passed as, wherever it is written.
+            let Some(ArgFrom::Written(first)) = order.first() else {
+                continue;
+            };
+            if path.is_empty() && args.get(*first as usize).is_some_and(|a| reads(*a)) {
+                out.insert(*value, InPlace { slot: *slot, op });
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug)]
 pub(crate) enum PItemKind {
     Func(u32),
@@ -511,7 +602,10 @@ pub struct Prepared {
     pub(crate) states: HashMap<Arc<str>, u32>,
     /// Type digests already computed, by type index (`crate::control::digest`).
     pub(crate) digests: std::sync::Mutex<HashMap<u32, Option<[u8; 32]>>>,
-    /// Whether the machine takes its fast paths (design `loops-and-vector-ops`, LV-3 to LV-5):
+    /// The calls that may update a local's own value in place (LV-8), by call node.
+    pub(crate) in_place: HashMap<NodeId, InPlace>,
+    /// Whether the machine takes its fast paths (design `loops-and-vector-ops`, LV-3 to LV-5,
+    /// LV-8):
     /// on, except in tests that compare them with the general walk ([`Prepared::set_fast_paths`],
     /// or `RATIO_FAST_PATHS=off` in a debug build).
     fast: bool,
@@ -658,9 +752,10 @@ impl Prepared {
     }
 
     /// Whether the machine takes its fast paths: direct evaluation of simple callbacks (LV-3),
-    /// the frame credit (LV-4b) and tuple-free map loops (LV-5). Values, labels, errors and
-    /// steps are the same either way; the heap's live total may run ahead by at most the frame
-    /// credit's slack.
+    /// the frame credit (LV-4b), tuple-free map loops (LV-5) and in-place updates of a local's
+    /// own list or map (LV-8). Values, labels, errors and steps are the same either way; the
+    /// heap's live total may run ahead by at most the frame credit's slack (LV-8 adds nothing:
+    /// its charges are the copy's).
     #[must_use]
     pub fn fast_paths(&self) -> bool {
         self.fast
@@ -831,6 +926,7 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
             by_name: HashMap::new(),
             states: HashMap::new(),
             digests: std::sync::Mutex::new(HashMap::new()),
+            in_place: HashMap::new(),
             fast: fast_paths_default(),
         },
         item_index: HashMap::new(),
@@ -911,6 +1007,7 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
     for (f, body) in out.funcs.iter_mut().zip(fast) {
         f.fast = body;
     }
+    out.in_place = in_place_calls(&out);
     Ok(out)
 }
 

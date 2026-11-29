@@ -36,7 +36,7 @@ use crate::heap::{Charge, Heap};
 use crate::host::{EffectKey, FrameOutcome, Host};
 use crate::labels::Labels;
 use crate::ops::{self, steps_for};
-use crate::plist::{Cursor, List};
+use crate::plist::{Cursor, List, Retired};
 use crate::pmap::{Map, MapCursor};
 use crate::pool::{JobHandle, PoolSession, Waiter};
 use crate::prepare::{
@@ -47,6 +47,7 @@ use crate::value::{Fault, Repr, Section, Value};
 
 mod control;
 mod fast;
+mod inplace;
 
 use control::{FoldState, Retry, StateOp};
 pub(crate) use control::{Reading, record};
@@ -444,6 +445,11 @@ impl Credit {
         Ok(())
     }
 
+    /// Whether `bytes` more are covered by what is drawn, so taking them touches no ledger.
+    fn covers(&self, bytes: u64) -> bool {
+        self.used.saturating_add(bytes) <= self.charge.bytes()
+    }
+
     /// Gives `bytes` back; the ledger gets back what lies unused beyond the slack.
     fn give(&mut self, bytes: u64) {
         self.used = self.used.saturating_sub(bytes);
@@ -680,6 +686,16 @@ enum Mode {
     Done,
 }
 
+/// What a built-in call paid before running ([`Machine::pay_builtin`]).
+#[derive(Debug)]
+struct Paid {
+    regex: Option<Arc<Compiled>>,
+    /// The size its `linear` output part is measured from.
+    n: u64,
+    pre: u64,
+    scratch: Charge,
+}
+
 /// A built-in running on the pool, and what its return still needs charged.
 #[derive(Debug)]
 struct Waiting {
@@ -806,6 +822,11 @@ pub struct Machine {
     /// The fast paths taken (simple callbacks evaluated directly, map entries bound without a
     /// tuple), for tests that check they ran.
     fast_count: u64,
+    /// What the last in-place update displaced (LV-8), held until the assignment that
+    /// replaces the old value, where the general walk drops it.
+    retired: Retired,
+    /// The in-place updates made (LV-8), for tests that check they ran.
+    in_place_count: u64,
     /// The value and label stacks of a simple callback evaluated directly (LV-3), kept for
     /// their capacity.
     fast_stack: Vec<Value>,
@@ -931,6 +952,8 @@ impl Machine {
             offload: None,
             credit: Credit::new(fast),
             fast_count: 0,
+            retired: Retired::default(),
+            in_place_count: 0,
             fast_stack: Vec::new(),
             fast_labels: Vec::new(),
             re_cache: ReCache::default(),
@@ -974,6 +997,14 @@ impl Machine {
     #[must_use]
     pub fn fast_count(&self) -> u64 {
         self.fast_count
+    }
+
+    /// How many `s = list.push(s, x)` and `s = map.set(s, k, v)` calls this machine made on
+    /// the slot's own value (LV-8), for tests that check the in-place updates ran.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn in_place_count(&self) -> u64 {
+        self.in_place_count
     }
 
     /// Runs pure built-ins over large inputs on `session`'s pool (chapter 01): the same
@@ -1628,33 +1659,68 @@ impl Machine {
         let Some(builtin) = BUILTINS.get(b as usize).copied() else {
             return self.invalid("an unknown built-in", Labels::NONE, loc);
         };
-        // A `re` built-in's pattern is compiled (or found compiled) first: its program's size
-        // is part of the charge.
+        if let Some(paid) = self.pay_builtin(builtin, args, loc) {
+            self.run_builtin(p, builtin, args, type_args, loc, paid);
+        }
+    }
+
+    /// What a built-in call pays before it runs, in order: its pattern compiled (a `re`
+    /// built-in's program size is part of the charge), the characters sizing reads, the part of
+    /// the charge the arguments fix, and its working memory, held until it finishes. `None`
+    /// when a charge failed (the machine is then raising).
+    fn pay_builtin(&mut self, builtin: Builtin, args: &[Option<Value>], loc: Loc) -> Option<Paid> {
         let regex = if builtin.regex() {
             match self.compiled(args, loc) {
                 Ok(r) => r,
-                Err(e) => return self.fail(e),
+                Err(e) => {
+                    self.fail(e);
+                    return None;
+                }
             }
         } else {
             None
         };
-        // Sizing that reads the arguments is paid for before it reads them.
         let scan = builtin.scan_chars(args).div_ceil(64);
         if scan > 0
             && let Err(e) = self.charge(scan, loc)
         {
-            return self.fail(e);
+            self.fail(e);
+            return None;
         }
         let sizes = builtin.sizes(args, regex.as_deref());
-        // The part of the charge the arguments fix is debited before the built-in runs.
         let pre = steps_for(pre_work(builtin.class, sizes));
         if let Err(e) = self.charge(pre, loc) {
-            return self.fail(e);
+            self.fail(e);
+            return None;
         }
-        // So is its working memory, held until it finishes.
         let Ok(scratch) = self.heap.alloc(sizes.scratch) else {
-            return self.fault_at(Fault::Heap, Labels::NONE, loc);
+            self.fault_at(Fault::Heap, Labels::NONE, loc);
+            return None;
         };
+        Some(Paid {
+            regex,
+            n: sizes.n,
+            pre,
+            scratch,
+        })
+    }
+
+    /// Runs a built-in its call has paid for ([`Machine::pay_builtin`]).
+    fn run_builtin(
+        &mut self,
+        p: &Prepared,
+        builtin: Builtin,
+        args: &[Option<Value>],
+        type_args: &[u32],
+        loc: Loc,
+        paid: Paid,
+    ) {
+        let Paid {
+            regex,
+            n,
+            pre,
+            scratch,
+        } = paid;
         match builtin.imp {
             Imp::Pure(f) => {
                 // What the frame (and every enclosing scope) has left, not only the turn.
@@ -1690,7 +1756,7 @@ impl Machine {
                     self.mode = Mode::Wait(Box::new(Waiting {
                         job,
                         builtin,
-                        n: sizes.n,
+                        n,
                         pre,
                         loc,
                     }));
@@ -1707,7 +1773,7 @@ impl Machine {
                         args,
                     );
                     drop(scratch);
-                    self.finish_pure(builtin, sizes.n, pre, loc, ran, false);
+                    self.finish_pure(builtin, n, pre, loc, ran, false);
                 }
             }
             Imp::Task(mk) => {
@@ -1730,7 +1796,7 @@ impl Machine {
                         self.ctl.push(K::Task {
                             task,
                             class: builtin.class,
-                            n: sizes.n,
+                            n,
                             loc,
                         });
                         self.drive_task(p, Resume::Start);
@@ -2427,7 +2493,13 @@ impl Machine {
                 AssignOp::Mul => BinOp::Mul,
                 _ => BinOp::Div,
             };
-            match self.binary(p, bop, &old, &value, loc) {
+            // `s += t` reads and writes the whole local: the last use of its value (LV-8).
+            let made = if bop == BinOp::Add && path.is_empty() && p.fast_paths() {
+                self.add_in_place(p, *slot, old, &value, loc, false)
+            } else {
+                self.binary(p, bop, &old, &value, loc)
+            };
+            match made {
                 Ok(v) => v,
                 Err(e) => return self.fail(e),
             }
@@ -2455,6 +2527,9 @@ impl Machine {
             }
         }
         self.set(*slot, acc);
+        // What an in-place update of this statement's call displaced is given back here, where
+        // the walk drops the old value (LV-8).
+        self.retired.clear();
         self.mode = Mode::Ret(Value::unit());
     }
 
@@ -2831,7 +2906,10 @@ impl Machine {
             PKind::Binary(op, _, _) => {
                 let mut it = vals.into_iter();
                 let (a, b) = (it.next().unwrap_or_default(), it.next().unwrap_or_default());
-                self.binary(p, *op, &a, &b, loc)
+                match Machine::in_place_target(p, node) {
+                    Some(t) if *op == BinOp::Add => self.add_in_place(p, t.slot, a, &b, loc, true),
+                    _ => self.binary(p, *op, &a, &b, loc),
+                }
             }
             PKind::Index(_, _) => {
                 let mut it = vals.into_iter();
@@ -3076,7 +3154,10 @@ impl Machine {
                             loc,
                         ),
                     },
-                    PCallee::Builtin(b) => self.call_builtin(p, *b, &args, type_args, loc),
+                    PCallee::Builtin(b) => match Machine::in_place_target(p, node) {
+                        Some(target) => self.call_in_place(p, *b, target, args, type_args, loc),
+                        None => self.call_builtin(p, *b, &args, type_args, loc),
+                    },
                     PCallee::Value(_) => {
                         let f = f.unwrap_or_default();
                         self.invoke(p, &f, args, type_args, loc);
@@ -3826,6 +3907,12 @@ impl Machine {
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
     fn unwind(&mut self, p: &Prepared, mut s: Signal) {
+        // An in-place update is made only when nothing can fail before its assignment (LV-8).
+        debug_assert!(
+            self.retired.is_empty(),
+            "an unwind between an in-place update and its assignment"
+        );
+        self.retired.clear();
         loop {
             let Some(k) = self.ctl.pop() else {
                 match s {
@@ -4583,6 +4670,8 @@ impl Machine {
             offload: self.offload.clone(),
             credit: Credit::new(self.p.fast_paths()),
             fast_count: 0,
+            retired: Retired::default(),
+            in_place_count: 0,
             fast_stack: Vec::new(),
             fast_labels: Vec::new(),
             re_cache: ReCache::default(),
