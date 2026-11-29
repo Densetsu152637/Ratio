@@ -23,7 +23,7 @@ harness answer(question: Str) -> Str {
 
 ## Status
 
-Specification draft 0.25. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
+Specification draft 0.29. Stages 1 to 7 of the [implementation plan](spec/10-implementation.md)
 are built: the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR with the core interpreter (the pure language, with run-time secrecy labels;
 effects arrive with stage 11's host), and the first data built-ins (`text`, and `re` on a
@@ -62,7 +62,7 @@ belong to which repository).
 | [`crates/ratio-ir/`](crates/ratio-ir/README.md) | Package and library `ratio-ir`: the Core IR (stage 6): lowering, site ids, the canonical form and the IR hash |
 | [`crates/ratio-cli/`](crates/ratio-cli/README.md) | Package `ratio-cli`, binary `ratio`: `ratio check` parses, resolves, type-checks and taint-checks packages on disk (stage C) |
 | [`crates/ratio-eval/`](crates/ratio-eval/README.md) | Package and library `ratio-eval`: the core interpreter (stage 6): the prepared form, labelled values, the evaluator and its limits; the `text` and `re` built-ins (stage 7), the `json`, `list` and `map` built-ins (stage 8), the regex engine and the offload pool (stage 7); frames (stage 10); the `Host` trait, the sink guard, the scheduler, `ScriptedHost`, the host contract suite and the tape (stage 11a); `control`, `rand`, `time` and `state` with the session store (stage 11b); `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` (stage 9) |
-| `std/` | The built-in packages' sources (`std:default` and the rest), embedded by the `ratio` library; it arrives with stage 23 |
+| [`std/`](std/README.md) | The built-in packages' sources (`std:default` and the rest), one folder per package, embedded by the `ratio` library (stage 23; the packages themselves are written by Imperium's Harnesses session) |
 | `conformance/` | The conformance corpus, by chapter (`syntax/`, `names/`, `types/`, `taint/`, `eval/`, `data/` and `frames/` so far); `spec-map.txt` names the chapters each directory tests; `builtins.txt` lists every built-in of chapter 06 with its signature, Needs and cost class, generated from the chapter (regenerate with `RATIO_BLESS=1 cargo test -p ratio-lang --test spec builtins`) |
 | `scripts/` | The checks CI runs: `check-rust.sh`, and `ci/check-links.py` and `ci/check-license.py` |
 | `.github/workflows/` | `ci.yml` (every pull request and `main`) and `release.yml` (every `v*` tag) |
@@ -101,20 +101,21 @@ ratio check --json harness.ratio             # one JSON object per diagnostic
 Or run it without installing: `cargo run -p ratio-cli -- check harness.ratio`. Each diagnostic
 is `file:line:col: severity CODE: message` with the source line and a caret; the exit status is
 0 when clean (warnings allowed), 1 with errors and 2 for a usage or I/O error. Packages named
-together may import one another as `user:<name>`; the `std:` packages arrive with stage 23, so
-until then a `std:` import is reported as not found. Built-ins of the stage 9 data
+together may import one another as `user:<name>` and the built-in `std:` packages embedded in the
+library; `ratio check --std std/<name>` checks a built-in package's folder as `std:<name>`
+([`std/README.md`](std/README.md)). Built-ins of the stage 9 data
 modules (`math` to `codec`) are reported `C0034` until that stage lands.
 [crates/ratio-cli/README.md](crates/ratio-cli/README.md) has the details.
 
 ## Using Ratio from a host
 
 Depend on a release tag (the [releases](https://github.com/Densetsu152637/Ratio/releases) list
-them; `v0.2.0` is the first with the `Host` trait, and `v0.3.0` the first with `HOST_API_VERSION` 3, `model` and `think`). The crates are not on crates.io (`publish = false`); publishing, and reserving
+them; `v0.2.0` is the first with the `Host` trait, `v0.3.0` the first with `HOST_API_VERSION` 3, `model` and `think`, and `v0.4.0` the first with the embedded `std` registry and the authored-harness API). The crates are not on crates.io (`publish = false`); publishing, and reserving
 the names, is deferred until the user's account is set up for it.
 
 ```toml
 [dependencies]
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.3.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.4.0" }
 ```
 
 ```rust
