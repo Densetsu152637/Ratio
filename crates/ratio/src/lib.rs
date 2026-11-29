@@ -29,8 +29,8 @@
 //! authored and offered harnesses: the authored rules in the checker (`C0042` to `C0045`),
 //! closure hashes ([`ir::Package::closure_hash`], [`interp::LoadedProgram::closures`]),
 //! `meta.author`'s checks ([`authored`]) and the decoding of a model's `run_harness`
-//! arguments ([`decode_arguments`]). Stage 23 (Ratio's part), the built-in packages: the
-//! sources in `std/` embedded at build time ([`std_packages`], [`StdRegistry`]).
+//! arguments ([`decode_arguments`]). Stage 23 (Ratio's part), the built-in
+//! packages: the sources in `std/` embedded at build time ([`std_packages`], [`StdRegistry`]).
 
 pub use ratio_syntax::{
     BraceKind, Code, Contextual, Diagnostic, Keyword, LexOptions, Lexed, MAX_DIAGNOSTICS,
