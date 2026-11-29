@@ -25,7 +25,11 @@
 //! within the width; [`ScriptedHost`] for tests; the [`tape`] ([`TapeHost`], [`TAPE_VERSION`])
 //! that records a turn and replays it verified against the tape alone; per-branch random
 //! generators ([`rng`]); and, behind the `host-tests` feature, the host contract suite
-//! (`host_tests`) a host in another crate runs against itself.
+//! (`host_tests`) a host in another crate runs against itself. Stage 21 (Ratio's part),
+//! authored and offered harnesses: the authored rules in the checker (`C0042` to `C0045`),
+//! closure hashes ([`ir::Package::closure_hash`], [`interp::LoadedProgram::closures`]),
+//! `meta.author`'s checks ([`authored`]) and the decoding of a model's `run_harness`
+//! arguments ([`decode_arguments`]).
 
 pub use ratio_syntax::{
     BraceKind, Code, Contextual, Diagnostic, Keyword, LexOptions, Lexed, MAX_DIAGNOSTICS,
@@ -92,6 +96,11 @@ pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 pub use ratio_eval::control;
 pub use ratio_eval::control::SessionStore;
 
+/// Stage 21: authored harnesses (`meta.author`, `write_harness`, closure hashes) and a
+/// model's `run_harness` arguments decoded through the parameter schemas.
+pub mod authored;
+pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
+
 /// The draft of the specification (`spec/` in this repository) this release implements.
 ///
 /// The specification and the implementation live in the same repository, so they move together:
@@ -99,6 +108,6 @@ pub use ratio_eval::control::SessionStore;
 /// constant matches the version line of `spec/README.md`.
 pub const SPEC_DRAFT: &str = "0.21";
 
-/// The implementation stage reached (chapter 10's table): `model` and `think` with prompt
-/// rendering and the framing vectors (stage 12), on stages 1 to 11b and C.
-pub const STAGE: u32 = 12;
+/// The implementation stage reached (chapter 10's table): Ratio's part of stage 21 (authored
+/// and offered harnesses), on stages 1 to 12 and C (stages 13 to 20 are Imperium's).
+pub const STAGE: u32 = 21;
