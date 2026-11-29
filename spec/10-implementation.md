@@ -18,8 +18,10 @@ and Imperium uses the engine it provides to run harnesses.
 
 The built-in packages' sources (`std:default`, `std:consul_escalation` and the rest) live in
 `std/` at the root of this repository, one folder per package, and the facade embeds them in the
-library at build time, so a host gets exactly the `std` of the release it depends on. The folder
-arrives with stage 23.
+library at build time, so a host gets exactly the `std` of the release it depends on. Each package folder
+holds its entry `main.ratio` and any other `.ratio` files it imports by path; the entry's `meta`
+has `name: "std:<folder name>"`, a `version` (`MAJOR.MINOR.PATCH`) and a `description`; `ratio
+check --std std/<name>` checks a folder as that package. The layout is in `std/README.md`.
 
 The facade's package is `ratio-lang` because a bare `ratio` may be taken on crates.io; its library
 is `ratio`, so code reads `ratio::lex`, `ratio::Host`. The crates depend on no Imperium crate
@@ -461,6 +463,14 @@ An `eval` file runs its `fn main()` with no arguments, the default limits and no
 `ok` and `value` say it returns (`value` with its result as compact JSON, object keys in any
 order), `runtime-error` names the kind it raises, and `steps` is the number of interpreter steps
 it is charged, as chapter 07 ("Resource limits") counts them.
+
+An `examples` file (stage 23) is a folder `conformance/examples/<NN-name>/` with its entry
+`main.ratio`: header lines `// expect: check-ok` (or `check-error`/`check-warning` lines) and
+`// source: <chapter file> <n>`, a blank line, then the program exactly as the `n`th `ratio`
+block of that chapter prints it. An example named `std:<name>` is checked as that built-in
+package, any other as a `user:` package; the facade's `tests/examples.rs` runs them and fails when
+a file differs from its block or a block of chapter 09 (or `std:default` in chapter 08) has no
+file.
 
 The token reader's expectations (stage 1) are:
 

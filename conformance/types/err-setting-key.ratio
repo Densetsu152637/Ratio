@@ -1,0 +1,9 @@
+// expect: check-error C0012 at 8:3
+
+// A literal `meta.setting` key must be an identifier: ASCII letters, digits and `_`, 1 to 64
+// characters. A key that is not written out is checked when the call runs.
+
+fn read() -> Str? {
+  let ok = meta.setting("critic_2")
+  meta.setting("not a key")
+}
