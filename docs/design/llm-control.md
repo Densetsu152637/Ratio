@@ -1,5 +1,9 @@
 # Finer control of model work: tests, routing, context, decoding and examples
 
+**Status: accepted (2026-11-30).** The plan gate converged on revision 3, and the user adopted
+all five areas (TS, MR, CB, CD, DX) with every open question answered as recommended (Q1 to Q11
+below). Slices run in the order of [Sequencing](#sequencing-and-file-ownership).
+
 Task DESIGN-LLM (user request: "make Ratio better for LLM work: finer control over detail, and
 better performance on specific tasks", with five directions the user approved: a test runner
 and scored evaluation, model routing and cascades, context budgeting, constrained decoding, and

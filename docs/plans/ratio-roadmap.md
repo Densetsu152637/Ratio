@@ -283,6 +283,17 @@ draft when it merges, one at a time, and the files each slice owns are listed in
   P0 done (PR #20; draft 0.22); D4 done (PR #23; draft 0.24); Q2 done (PR #28; draft 0.28);
   F done (PR #29; draft 0.29); P2/P2b pending.
 
+## Model control: tests, routing, context, decoding and examples (design accepted)
+
+Design: [llm-control.md](../design/llm-control.md), revision 3. Requested by the user and adopted
+in full with the recommended answers (Q1 to Q11). Slices, in order: T (`ratio test` and scored
+evaluation), R (confidence and cascades), D (constrained decoding; `HOST_API_VERSION` 4, which
+also renders `chat` instructions), E (the `examples` section), C (context budgets), X (dynamic
+examples), S (the `priority` clause). Each tape-changing slice bumps `TAPE_VERSION`; each takes
+the next free spec draft at merge.
+
+- Status: design accepted; slices pending.
+
 ## Stage L: `.ratio` text linter
 
 - Placement: after the Ratio-side language stages (1–12 and Ratio's parts of 21 and 23). Stages 24
