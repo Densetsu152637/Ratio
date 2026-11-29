@@ -125,7 +125,7 @@ fn inside_values(p: Prompt, q: Untrusted<Str>) -> () {
     let all = par([go])
     let first = race([go])
     let again = par(fs)
-    let either = fallback([go])
+    let picked = fallback([go])
     call_all([go])
     call_box({ run: go })
     let it = think.until(0, step: |n| n + 1, stop: { until: stop_when })
