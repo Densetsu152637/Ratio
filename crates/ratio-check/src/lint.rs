@@ -1130,19 +1130,8 @@ impl Checker<'_> {
         let (effects, derived) = if let Some(r) = info.and_then(|i| i.callee) {
             match (r.origin, self.sig(r)) {
                 (Origin::Std(_), ItemSig::Fn(sig)) => {
-                    // A trust site decided by a model's own signal (design MR-4): the site is
-                    // audited already; this tells the reviewer what decided it.
-                    if let Some(kind) = sig.traits.audited
-                        && st.collect
-                        && model_only
-                    {
-                        st.trust.push((
-                            span,
-                            format!(
-                                "this `{}` is guarded only by a condition derived from model or tool output                                  (a model's confidence or answer decides the conversion); check                                  the decision is meant to be the model's (`@allow(model_guard)`                                  on the item silences this)",
-                                kind.name()
-                            ),
-                        ));
+                    if let Some(kind) = sig.traits.audited {
+                        Self::trust_site(st, span, kind, model_only);
                     }
                     let pure = matches!(sig.kind, FnKind::Builtin { pure: true });
                     (
@@ -1219,6 +1208,20 @@ impl Checker<'_> {
             self.secret_into_generic(st, span, callee, args, lhs, info);
         }
         derived
+    }
+
+    /// A trust site decided by a model's own signal (design MR-4, `C0053`): the site is audited
+    /// already; this tells the reviewer what decided it.
+    fn trust_site(st: &mut St<'_>, span: Span, kind: crate::builtins::TrustKind, model_only: bool) {
+        if st.collect && model_only {
+            st.trust.push((
+                span,
+                format!(
+                    "this `{}` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)",
+                    kind.name()
+                ),
+            ));
+        }
     }
 
     /// A statically secret value passed for a generic parameter of a declaration that may
