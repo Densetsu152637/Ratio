@@ -1063,7 +1063,10 @@ small card save repairs (fewer model calls), which shows in scored suites. **Eff
 `HOST_API_VERSION` 4: `Card` gains `structured` and `logprobs`; `ModelRequest` gains
 `require_schema` (`prompted` is `schema: None`, as today); `ModelResponse` gains `constrained`;
 and `count_tokens` becomes typed (CB-3's count route: the model, the effect context, the
-method), bundled so Imperium adapts once (Q7). `RatioHost` asserts the version at compile time
+method), bundled so Imperium adapts once (Q7). The bundle also moves `chat` and `chat_as`
+`instructions` from a raw `Prompt` value in `ChatRequest.options` to a `Rendered` the interpreter
+produces, as `ModelRequest.rendered` already is, so rule 6 and the `included` mark stay in the
+interpreter: **no host renders a `Prompt` value itself** (a binding rule for Imperium's stage 13). `RatioHost` asserts the version at compile time
 (`spec/10-implementation.md:255-257`), so Imperium adapts in the same release: it maps the schema
 per endpoint kind, fills the card, reports the mechanism, and refuses `constrained` where it cannot
 enforce. The host contract suite gains: a response claiming a mechanism must answer a request with
