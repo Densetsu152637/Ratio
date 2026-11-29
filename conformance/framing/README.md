@@ -35,7 +35,7 @@ digest in the IR hash covers them):
   `Default_Ignorable_Code_Point`, the other format characters `Cf` and the main combining-mark
   blocks), an optional slash and a gap, and is defused when the name after it, folded
   (fullwidth and mathematical alphanumerics to ASCII, lower case, `ſ` to `s`, `ı` to `i`; gap
-  characters inside skipped, whole or up to the first), is `inst`, `system_prompt`,
+  characters inside skipped, more than 16 of them defusing, whole or up to the first), is `inst`, `system_prompt`,
   `available_tools`, `tool_calls`, `tool_results`, `tool_content` or `think`. `xs[i]` and
   `[thinking]` are left as they are.
 - A label loses its control characters and `"` quotes, is cut at 200 characters, then defused.

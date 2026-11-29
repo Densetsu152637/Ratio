@@ -68,7 +68,9 @@ changes nothing else:
    the lower case, with U+017F to `s` and U+0131 to `i`. The opener is defused when the run, or
    its part before its first gap character, is `inst`, `system_prompt`, `available_tools`,
    `tool_calls`, `tool_results`, `tool_content` or `think`. So `xs[i]` and `[1]` stay.
-4. **Bound.** More than 16 characters skipped after an opener defuse it whatever follows.
+4. **Bound.** More than 16 characters skipped after an opener defuse it whatever follows, and so
+   do more than 16 gap characters inside a bracketed name; the lookahead stops at the bound, so
+   no run of skippable characters makes an opener look further.
 5. **Labels** have their control characters and `"` removed, are cut at 200 characters, and are
    then defused (cutting after defusing could rebuild what defusing removed).
 6. **Transcript system messages.** A `context` transcript's system message becomes a prior user

@@ -11,7 +11,7 @@ grammar change.
 
 - Defusing is stated as exact rules: tag openers use a safe set (`TAG_SKIP` and `TAG_LIVE`, by
   code point), bracket openers a folded name list with `tool_content` and `think`, more than 16
-  skipped characters defuse, a label is cleaned and cut before it is defused, a transcript's
+  skipped characters (or more than 16 gap characters inside a bracketed name) defuse, a label is cleaned and cut before it is defused, a transcript's
   system message becomes framed data, and the rules are in the IR hash (chapter 05, framing).
 - `repairs` defaults to 2 (0 for a `model ×1` built-in) and is at most 8 (chapter 05).
 - `model.stream`: the text so far is charged before each `until` call; the tape holds the usage
