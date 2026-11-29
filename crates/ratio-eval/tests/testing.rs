@@ -577,3 +577,74 @@ test "second" {
     passes(&r, "first");
     passes(&r, "second");
 }
+
+/// Runs `main` of `source` on `host` (an evaluation without the test flag).
+fn run_on(source: &str, host: Arc<dyn Host>, session: &ratio_eval::frame::Session) -> String {
+    let p = support::prepared(source);
+    let entry = p.find("main.ratio", "main").unwrap();
+    let eval = ratio_eval::evaluate_with(
+        Arc::clone(&p),
+        entry,
+        Vec::new(),
+        Limits::default(),
+        CancelToken::new(),
+        session,
+        host,
+    )
+    .unwrap();
+    match ratio_eval::block_on(eval).outcome {
+        Outcome::Returned(v) => format!("returned {}", ratio_eval::to_json_text(&p, &v)),
+        Outcome::Raised(e) => format!(
+            "raised {} {}",
+            e.denied_by(&p).unwrap_or_else(|| e.kind(&p)),
+            e.message().unwrap_or_default()
+        ),
+    }
+}
+
+#[test]
+fn a_labelled_value_never_reaches_a_golden_or_a_testing_hosts_model() {
+    // A frame that sees secrets: the scripted reply is labelled, and `eval.golden` (a secrecy
+    // sink) refuses it before any host is asked.
+    let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    host.reply("the key", ratio_eval::testing::TEST_LABEL)
+        .card(ratio_eval::host::ModelCard {
+            name: Arc::from("default"),
+            location: ratio_eval::frame::Location::Local,
+            card: ratio_eval::frame::Card {
+                max_output: None,
+                window: None,
+                prices: None,
+                local: true,
+            },
+        });
+    let session = host.session();
+    let got = run_on(
+        "pub fn main() -> Bool {\n  let s = model.generate(prompt { task \"a secret\" })\n  eval.golden(\"leak\", s)\n}\n",
+        Arc::clone(&host) as Arc<dyn Host>,
+        &session,
+    );
+    assert!(got.starts_with("raised secrecy"), "{got}");
+    assert!(host.ops_seen().is_empty());
+    // The testing host's models are hosted: a labelled prompt is refused at the call.
+    let p = support::prepared("pub fn main() -> () {}\n");
+    let testing = Arc::new(ratio_eval::testing::TestingHost::new(
+        &p,
+        "turn",
+        Scope::session(),
+        [9; 32],
+        TestFiles::None,
+        false,
+    ));
+    testing
+        .scripted()
+        .reply("s3cret", ratio_eval::testing::TEST_LABEL)
+        .reply("never", ratio_eval::Labels::NONE);
+    let session = testing.session();
+    let got = run_on(
+        "pub fn main() -> () {\n  let s = model.generate(prompt { task \"a secret\" })\n  let _ = model.generate(prompt { data s as \"secret\" })\n}\n",
+        Arc::clone(&testing) as Arc<dyn Host>,
+        &session,
+    );
+    assert!(got.starts_with("raised secrecy"), "{got}");
+}

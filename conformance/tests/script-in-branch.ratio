@@ -1,0 +1,18 @@
+// expect: test-pass 0
+// expect: test-fail "a script call in a branch" Invalid
+// expect: test-fail "an unnamed reply in a branch" script
+
+// Ordering under concurrency: a script call in a concurrent branch raises `Invalid` (scripts
+// are written at the test's top level), and a model call in a branch takes only a reply that
+// names it.
+test "a script call in a branch" {
+  let pair = par { eval.script_model([]); 1 }
+}
+
+test "an unnamed reply in a branch" {
+  eval.script_model([{ text: "a" }, { text: "b" }])
+  let pair = par {
+    model.generate(prompt { task "one" });
+    model.generate(prompt { task "two" })
+  }
+}

@@ -1,0 +1,13 @@
+// expect: test-pass 1
+
+// TS-2, samples: `model.generate_n` numbers its samples by attempt, so replies scripted with
+// `attempt: 0`, `1` and `2` come back in sample order under every completion order.
+test "three samples by attempt" {
+  eval.script_model([
+    { attempt: 2, text: "c" },
+    { attempt: 0, text: "a" },
+    { attempt: 1, text: "b" },
+  ])
+  let xs = model.generate_n(prompt { task "pick a letter" }, 3)
+  assert_eq(list.map(xs, |x| trust(x, "scripted")), ["a", "b", "c"])
+}
