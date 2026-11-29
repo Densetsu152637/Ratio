@@ -12,18 +12,20 @@
 fn main() -> ([Int], [Int], [Int]) {
   let absent: [Int] = []
   (
-    list.comprehend([1, 2, 3], |x| x > 1, |x| x * 2),
-    list.comprehend(absent, |x| x > 1, |x| x * 2),
-    list.comprehend([1, 2, 3], |x| true, |x| x * 2)
+    [x * 2 for x in [1, 2, 3] if x > 1],
+    [x * 2 for x in absent if x > 1],
+    [x * 2 for x in [1, 2, 3] if true]
   )
 }
-fn method() -> [Int] { [1, 2, 3].comprehend(|x| x > 1, |x| x * 2) }
+// A program does not name `list.comprehend` (`C0052`): a comprehension with an `if` clause
+// lowers to it, here over a method stage.
+fn method() -> [Int] { [x * 2 for x in [1, 2, 3] |> .filter(|x| x > 0) if x > 1] }
 // The condition, then the element, element by element: the order of the loop. `f` raises at
 // element 1 before `keep` is asked about element 2; and where element 1 is dropped, `keep`
 // raises at element 2 first.
 fn order_of_evaluation() -> [Untrusted<Str>] {
-  let a = result(|| list.comprehend([1, 2], |x| if x == 2 { raise fail("keep", "keep at 2") } else { true }, fails))
-  let b = result(|| list.comprehend([1, 2], |x| if x == 2 { raise fail("keep", "keep at 2") } else { false }, fails))
+  let a = result(|| [fails(x) for x in [1, 2] if (if x == 2 { raise fail("keep", "keep at 2") } else { true })])
+  let b = result(|| [fails(x) for x in [1, 2] if (if x == 2 { raise fail("keep", "keep at 2") } else { false })])
   [message(a), message(b)]
 }
 fn fails(x: Int) -> Int { raise fail("f", "f at {x}") }
@@ -33,15 +35,15 @@ fn message(r: Result<[Int]>) -> Untrusted<Str> {
     Err { error } => error.message,
   }
 }
-fn keep_error() -> [Int] { list.comprehend([1, 2, 3], |x| if x == 2 { raise fail("boom", "keep at 2") } else { true }, |x| x) }
-fn element_error() -> [Int] { list.comprehend([1, 2, 3], |x| true, |x| if x == 2 { raise fail("boom", "f at 2") } else { x }) }
+fn keep_error() -> [Int] { [x for x in [1, 2, 3] if (if x == 2 { raise fail("boom", "keep at 2") } else { true })] }
+fn element_error() -> [Int] { [if x == 2 { raise fail("boom", "f at 2") } else { x } for x in [1, 2, 3] if true] }
 // `f` is called only when `keep` held: it would raise on 3.
 fn f_not_called_when_dropped() -> [Int] {
-  list.comprehend([1, 2, 3], |x| x < 2 or x == 1, |x| if x == 3 { raise fail("called", "f ran on a dropped element") } else { x * 2 })
+  [if x == 3 { raise fail("called", "f ran on a dropped element") } else { x * 2 } for x in [1, 2, 3] if x < 2 or x == 1]
 }
-fn steps() -> [Int] { list.comprehend([1, 2, 3], |x| x > 1, |x| x * 2) }
+fn steps() -> [Int] { [x * 2 for x in [1, 2, 3] if x > 1] }
 // Filter semantics: the labels of every `keep` result are on the result's own labels, and the
 // list's own labels, so a dropped element still labels the result.
-fn comprehend_of(xs: [Int], t: Int) -> [Int] { list.comprehend(xs, |x| x > t, |x| x * 2) }
-fn comprehend_keep(xs: [Int], t: Int) -> [Int] { list.comprehend(xs, |x| x > t, |x| 0) }
-fn comprehend_f_inert(xs: [Int], k: Int) -> [Int] { list.comprehend(xs, |x| true, |x| 0) }
+fn comprehend_of(xs: [Int], t: Int) -> [Int] { [x * 2 for x in xs if x > t] }
+fn comprehend_keep(xs: [Int], t: Int) -> [Int] { [0 for x in xs if x > t] }
+fn comprehend_f_inert(xs: [Int], k: Int) -> [Int] { [0 for x in xs if true] }

@@ -11,7 +11,8 @@ use ratio_syntax::ast::{
     UnaryOp,
 };
 
-use crate::body::{Body, FnCx, LoopCx, Ret, Warn};
+use crate::body::{Body, ChainKind, FnCx, LoopCx, Ret, Warn};
+use crate::call::{Lambda, LambdaBody, SArg};
 use crate::check::Checker;
 use crate::diag::Code;
 use crate::exhaust::Outcome;
@@ -122,7 +123,21 @@ impl Checker<'_> {
             ExprKind::Variant { path, fields } => {
                 self.variant_lit(b, path, fields, expected, e.span)
             }
-            ExprKind::Block(block) | ExprKind::Do(block) => self.block(b, block, expected),
+            ExprKind::Block(block) => self.block(b, block, expected),
+            ExprKind::Do(block) => {
+                b.in_do += 1;
+                let t = if block
+                    .stmts
+                    .iter()
+                    .any(|s| matches!(s.kind, ast::StmtKind::Bind { .. }))
+                {
+                    self.chain_block(b, block, expected)
+                } else {
+                    self.block(b, block, expected)
+                };
+                b.in_do -= 1;
+                t
+            }
             ExprKind::Unary { op, operand } => self.unary(b, *op, operand),
             ExprKind::Binary { op, lhs, rhs } => self.binary(b, e, *op, lhs, rhs, expected),
             ExprKind::Call {
@@ -243,7 +258,14 @@ impl Checker<'_> {
                 TypeId::NEVER
             }
             ExprKind::Continue => {
-                if b.fns.last().is_none_or(|f| f.loops.is_empty()) {
+                if let Some(what) = b.fns.last().and_then(|f| f.sugar.clone()) {
+                    self.report(
+                        b.origin(),
+                        Code::MisplacedJump,
+                        e.span,
+                        format!("`continue` cannot leave {what}, whose body becomes a closure; use a `for` loop"),
+                    );
+                } else if b.fns.last().is_none_or(|f| f.loops.is_empty()) {
                     self.report(
                         b.origin(),
                         Code::MisplacedJump,
@@ -257,6 +279,538 @@ impl Checker<'_> {
                 let error = self.known_type("Error");
                 self.expect(b, value, error);
                 TypeId::NEVER
+            }
+            ExprKind::Comprehension { element, clauses } => {
+                self.comprehension(b, element, clauses, expected)
+            }
+            ExprKind::Placeholder => match b.holes.last().copied() {
+                Some(id) => {
+                    self.res(b, e.span, crate::tables::Res::Local(id));
+                    self.local_info(b, id).ty
+                }
+                None => {
+                    self.report(
+                        b.origin(),
+                        Code::UnknownName,
+                        e.span,
+                        "`_` here belongs to no implicit closure".to_owned(),
+                    );
+                    TypeId::ERROR
+                }
+            },
+            ExprKind::Implicit { hole, body } => self.implicit(b, *hole, body, expected, None),
+            ExprKind::Receiver => b.stages.last().copied().unwrap_or(TypeId::ERROR),
+            ExprKind::Propagate(inner) => self.propagate(b, e.span, inner, expected),
+        }
+    }
+
+    // ---- the functional syntax (slice F) ----
+
+    /// An implicit `_` closure (design FS-2): a one-parameter closure whose parameter is the
+    /// `_` at `hole`. `param` is the parameter's type when the caller knows it (a pipe stage).
+    pub(crate) fn implicit(
+        &mut self,
+        b: &mut Body,
+        hole: Span,
+        body: &Expr,
+        expected: Option<TypeId>,
+        param: Option<TypeId>,
+    ) -> TypeId {
+        let expected = expected.map(|t| self.strip_option(t));
+        let shape = expected.and_then(|t| match self.types.get(t) {
+            Ty::Fn(ps, r) if ps.len() == 1 => Some((ps[0], Some(*r))),
+            _ => None,
+        });
+        let shape = param.map(|p| (p, None)).or(shape);
+        b.push_scope();
+        b.fns.push(FnCx::sugar("a `_` closure".to_owned()));
+        b.chains.push(None);
+        let ty = match shape.map(|(p, _)| self.types.resolve(p)) {
+            Some(h) if !matches!(self.types.get(h), Ty::Var(_)) => h,
+            _ => {
+                self.report(
+                    b.origin(),
+                    Code::CannotInfer,
+                    hole,
+                    "the type of `_` cannot be inferred here; write a closure with an annotated \
+                     parameter"
+                        .to_owned(),
+                );
+                TypeId::ERROR
+            }
+        };
+        let binder = Binder {
+            name: "_".to_owned(),
+            span: hole,
+            key: hole,
+            ty,
+        };
+        let id = self.declare(b, &binder, false, Warn::Plain);
+        b.holes.push(id);
+        let want = shape.and_then(|(_, r)| r).map(|r| self.types.resolve(r));
+        let got = self.expr(b, body, want);
+        b.holes.pop();
+        b.chains.pop();
+        b.fns.pop();
+        b.pop_scope();
+        self.types.function(vec![ty], got)
+    }
+
+    /// A closure the functional syntax makes (a comprehension's clause or element, a chain's
+    /// bind): checked as the closure literal it lowers to would be, with no `return`, `break`
+    /// or `continue` leaving it. Returns the closure's type and the locals its pattern bound.
+    pub(crate) fn lambda(
+        &mut self,
+        b: &mut Body,
+        lam: &Lambda<'_>,
+        expected: Option<TypeId>,
+        prev: &[(String, crate::tables::LocalId)],
+    ) -> (TypeId, Vec<(String, crate::tables::LocalId)>) {
+        let expected = expected.map(|t| self.strip_option(t));
+        let shape = expected.and_then(|t| match self.types.get(t) {
+            Ty::Fn(ps, r) if ps.len() == 1 => Some((ps[0], *r)),
+            _ => None,
+        });
+        b.push_scope();
+        b.fns.push(FnCx::sugar(lam.what.clone()));
+        let hinted = shape.map(|(p, _)| self.types.resolve(p));
+        let ty = match hinted {
+            Some(h) if !matches!(self.types.get(h), Ty::Var(_)) => h,
+            _ => {
+                if !lam.reuse {
+                    self.report(
+                        b.origin(),
+                        Code::CannotInfer,
+                        lam.pattern.span,
+                        "the type of this binding cannot be inferred".to_owned(),
+                    );
+                }
+                TypeId::ERROR
+            }
+        };
+        let mut bound = Vec::new();
+        if lam.reuse {
+            for (name, id) in prev {
+                b.reuse(name, *id);
+                bound.push((name.clone(), *id));
+            }
+        } else {
+            let mut binders: Vec<Binder> = Vec::new();
+            let shape = self.pattern(b, lam.pattern, ty, PatCx::Irrefutable, &mut binders);
+            self.irrefutable(b, shape, ty, lam.pattern.span);
+            let mut seen: HashSet<String> = HashSet::new();
+            for binder in &binders {
+                if !seen.insert(binder.name.clone()) {
+                    self.report(
+                        b.origin(),
+                        Code::Duplicate,
+                        binder.span,
+                        format!("`{}` is bound twice in this pattern", binder.name),
+                    );
+                    continue;
+                }
+                let id = self.declare(b, binder, false, Warn::Plain);
+                bound.push((binder.name.clone(), id));
+            }
+        }
+        let want = shape.map(|(_, r)| self.types.resolve(r));
+        let got = match &lam.body {
+            LambdaBody::Expr(e) => {
+                b.chains.push(None);
+                let t = self.expr(b, e, want);
+                b.chains.pop();
+                t
+            }
+            LambdaBody::Conds(conds) => {
+                b.chains.push(None);
+                let t = if let [one] = conds.as_slice() {
+                    self.expr(b, one, want)
+                } else {
+                    for c in conds {
+                        self.expect(b, c, TypeId::BOOL);
+                    }
+                    TypeId::BOOL
+                };
+                b.chains.pop();
+                t
+            }
+            LambdaBody::Comp { element, clauses } => {
+                b.chains.push(None);
+                let t = self.comp_group(b, element, clauses, want);
+                b.chains.pop();
+                t
+            }
+            LambdaBody::Chain { stmts, kind, end } => {
+                b.chains.push(Some(*kind));
+                let t = self.chain_rest(b, stmts, Some(*kind), want, *end);
+                b.chains.pop();
+                t
+            }
+        };
+        b.fns.pop();
+        b.pop_scope();
+        (self.types.function(vec![ty], got), bound)
+    }
+
+    /// A comprehension (design FS-1): checked as the calls it lowers to, with no jump leaving
+    /// it.
+    fn comprehension(
+        &mut self,
+        b: &mut Body,
+        element: &Expr,
+        clauses: &[ast::CompClause],
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        b.fns.push(FnCx::sugar("a comprehension".to_owned()));
+        let t = self.comp_group(b, element, clauses, expected);
+        b.fns.pop();
+        t
+    }
+
+    /// The `for` clause at the head of `clauses`, its `if`s, and the rest:
+    /// `list.map(xs, |p| e)`, `list.comprehend(xs, |p| c, |p| e)` with the `if`s joined by
+    /// `and`, `list.flat_map(xs, |p| [e for …])`, or, with both `if`s and later clauses,
+    /// `list.flatten(list.comprehend(xs, |p| c, |p| [e for …]))`. The calls are recorded at the
+    /// `for` clause's span (the `flatten` at its first `if`'s).
+    pub(crate) fn comp_group(
+        &mut self,
+        b: &mut Body,
+        element: &Expr,
+        clauses: &[ast::CompClause],
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        use ast::CompClauseKind as C;
+        let Some((head, rest)) = clauses.split_first() else {
+            return TypeId::ERROR;
+        };
+        let C::For { pattern, iter } = &head.kind else {
+            return TypeId::ERROR;
+        };
+        let ifs = rest
+            .iter()
+            .take_while(|c| matches!(c.kind, C::If(_)))
+            .count();
+        let conds: Vec<&Expr> = rest[..ifs]
+            .iter()
+            .filter_map(|c| match &c.kind {
+                C::If(x) => Some(x),
+                C::For { .. } => None,
+            })
+            .collect();
+        let later = &rest[ifs..];
+        let Some(source) = self.comp_source(b, pattern, iter) else {
+            return TypeId::ERROR;
+        };
+        let body = |reuse| {
+            if later.is_empty() {
+                Lambda {
+                    pattern,
+                    body: LambdaBody::Expr(element),
+                    what: "a comprehension".to_owned(),
+                    reuse,
+                }
+            } else {
+                Lambda {
+                    pattern,
+                    body: LambdaBody::Comp {
+                        element,
+                        clauses: later,
+                    },
+                    what: "a comprehension".to_owned(),
+                    reuse,
+                }
+            }
+        };
+        if conds.is_empty() {
+            let name = if later.is_empty() { "map" } else { "flat_map" };
+            return self.sugar_call(
+                b,
+                head.span,
+                ("list", name),
+                vec![source, SArg::Lambda(body(false))],
+                expected,
+            );
+        }
+        let keep = Lambda {
+            pattern,
+            body: LambdaBody::Conds(conds),
+            what: "a comprehension".to_owned(),
+            reuse: false,
+        };
+        let flatten = !later.is_empty();
+        let want = if flatten { None } else { expected };
+        let t = self.sugar_call(
+            b,
+            head.span,
+            ("list", "comprehend"),
+            vec![source, SArg::Lambda(keep), SArg::Lambda(body(true))],
+            want,
+        );
+        if !flatten {
+            return t;
+        }
+        let at = rest[0].span;
+        self.sugar_call(
+            b,
+            at,
+            ("list", "flatten"),
+            vec![SArg::Typed(t, head.span)],
+            expected,
+        )
+    }
+
+    /// A comprehension's source as the list argument of the call: the list itself, a map's
+    /// `map.entries(m)` (recorded at the pattern's span), or for `a..b` written out,
+    /// `list.range(a, b)` (likewise). Any other range, or what is not iterable, is refused.
+    fn comp_source<'x>(
+        &mut self,
+        b: &mut Body,
+        pattern: &ast::Pattern,
+        iter: &'x Expr,
+    ) -> Option<SArg<'x>> {
+        if let ExprKind::Binary {
+            op: BinaryOp::Range,
+            lhs,
+            rhs,
+        } = &iter.kind
+        {
+            let t = self.sugar_call(
+                b,
+                pattern.span,
+                ("list", "range"),
+                vec![SArg::Expr(lhs), SArg::Expr(rhs)],
+                None,
+            );
+            self.record_type(b.module, iter.span, TypeId::RANGE);
+            return Some(SArg::Typed(t, iter.span));
+        }
+        let t = self.expr(b, iter, None);
+        let t = self.types.resolve(t);
+        match self.types.get(t).clone() {
+            Ty::List(_) | Ty::Error => Some(SArg::Typed(t, iter.span)),
+            Ty::Map(..) => {
+                let t = self.sugar_call(
+                    b,
+                    pattern.span,
+                    ("map", "entries"),
+                    vec![SArg::Typed(t, iter.span)],
+                    None,
+                );
+                Some(SArg::Typed(t, iter.span))
+            }
+            _ => {
+                let shown = self.types.display(t);
+                let hint = if t == TypeId::RANGE {
+                    " (a comprehension takes a range written `a..b`, or `list.range(a, b)`)"
+                } else {
+                    ""
+                };
+                self.report(
+                    b.origin(),
+                    Code::Mismatch,
+                    iter.span,
+                    format!(
+                        "a comprehension iterates a list, a map or `a..b`, not `{shown}`{hint}"
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    /// A chain block (design R-5): the statements before the first bind run in order, then
+    /// each bind is `either.and_then` (or `maybe.and_then`) of its source with a closure of the
+    /// rest. `return`, `break` and `continue` may not leave it, and it may not assign a `var`
+    /// declared outside it.
+    fn chain_block(
+        &mut self,
+        b: &mut Body,
+        block: &ast::Block,
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        b.push_scope();
+        b.fns.push(FnCx::sugar("a chain block".to_owned()));
+        b.chains.push(None);
+        let t = self.chain_rest(b, &block.stmts, None, expected, block.span);
+        b.chains.pop();
+        b.fns.pop();
+        b.pop_scope();
+        t
+    }
+
+    /// The statements of a chain from `stmts` on; `kind` is the chain's, once its first bind is
+    /// read.
+    pub(crate) fn chain_rest(
+        &mut self,
+        b: &mut Body,
+        stmts: &[ast::Stmt],
+        kind: Option<ChainKind>,
+        expected: Option<TypeId>,
+        end: Span,
+    ) -> TypeId {
+        for (i, stmt) in stmts.iter().enumerate() {
+            let last = i + 1 == stmts.len();
+            match &stmt.kind {
+                ast::StmtKind::Bind { pattern, value } => {
+                    let t = self.expr(b, value, None);
+                    let Some(found) = self.chain_kind_of(t) else {
+                        let resolved = self.types.resolve(t);
+                        if resolved != TypeId::ERROR {
+                            let shown = self.types.display(t);
+                            self.report(
+                                b.origin(),
+                                Code::ChainKind,
+                                value.span,
+                                format!(
+                                    "a bind's source is a `Result` or an option, not `{shown}`"
+                                ),
+                            );
+                        }
+                        return TypeId::ERROR;
+                    };
+                    let chain = kind.unwrap_or(found);
+                    if found != chain {
+                        self.report(
+                            b.origin(),
+                            Code::ChainKind,
+                            value.span,
+                            format!(
+                                "this chain block chains {} (its first bind's), not {}: convert \
+                                 with `.ok()` or `.ok_or(err)`",
+                                chain.name(),
+                                found.name()
+                            ),
+                        );
+                        return TypeId::ERROR;
+                    }
+                    let module = match chain {
+                        ChainKind::Result => "either",
+                        ChainKind::Option => "maybe",
+                    };
+                    let what = format!("the bind at {}:{}", stmt.span.line, stmt.span.col);
+                    return self.sugar_call(
+                        b,
+                        stmt.span,
+                        (module, "and_then"),
+                        vec![
+                            SArg::Typed(t, value.span),
+                            SArg::Lambda(Lambda {
+                                pattern,
+                                body: LambdaBody::Chain {
+                                    stmts: &stmts[i + 1..],
+                                    kind: chain,
+                                    end: stmt.span,
+                                },
+                                what,
+                                reuse: false,
+                            }),
+                        ],
+                        expected,
+                    );
+                }
+                ast::StmtKind::Expr(e) if last && kind.is_some() => {
+                    return self.chain_final(b, e, kind, expected);
+                }
+                _ => {
+                    let t = self.stmt(b, stmt, None);
+                    if let ast::StmtKind::Expr(e) = &stmt.kind {
+                        self.dropped(b, t, e.span);
+                    }
+                }
+            }
+        }
+        let at = stmts.last().map_or(end, |s| s.span);
+        self.report(
+            b.origin(),
+            Code::ChainKind,
+            at,
+            "a chain block ends with its value, an expression after its last bind".to_owned(),
+        );
+        TypeId::ERROR
+    }
+
+    /// A chain's final expression: `Ok { value: e }` for a `Result` chain, `e` itself for an
+    /// option chain (an option passes through: `T??` is `T?`). A `Result` there is refused:
+    /// wrapping would nest it.
+    fn chain_final(
+        &mut self,
+        b: &mut Body,
+        e: &Expr,
+        kind: Option<ChainKind>,
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        if kind != Some(ChainKind::Result) {
+            return self.expr(b, e, expected);
+        }
+        let Some(result) = self.prelude_enum("Result") else {
+            return TypeId::ERROR;
+        };
+        let target = expected.map(|t| self.strip_option(t));
+        let (ty, fresh) = self.enum_instance(result, target);
+        let index = self.types.enum_def(result).variant("Ok").unwrap_or(0);
+        let field = self
+            .types
+            .payload(ty, index)
+            .and_then(|p| match self.types.get(p) {
+                Ty::Record(fields) => fields.first().map(|f| f.ty),
+                _ => None,
+            });
+        let got = self.expr(b, e, field);
+        if self.chain_kind_of(got) == Some(ChainKind::Result) {
+            self.report(
+                b.origin(),
+                Code::ChainValueDropped,
+                e.span,
+                "a `Result` chain's value is wrapped in `Ok`, so a `Result` here would nest: \
+                 bind it (`x <- e; x`)"
+                    .to_owned(),
+            );
+        }
+        if let Some(want) = field {
+            self.mismatch(b, e.span, got, want);
+        }
+        let ty = self.types.resolve(ty);
+        if fresh {
+            self.unbound_args(b, ty, e.span);
+        }
+        self.types.resolve(ty)
+    }
+
+    /// `e?` (design R-4): `either.or_raise(e)`, recorded at the `?` expression's span. Only on a
+    /// `Result`.
+    fn propagate(
+        &mut self,
+        b: &mut Body,
+        span: Span,
+        inner: &Expr,
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        let t = self.expr(b, inner, None);
+        match self.chain_kind_of(t) {
+            Some(ChainKind::Result) => self.sugar_call(
+                b,
+                span,
+                ("either", "or_raise"),
+                vec![SArg::Typed(t, inner.span)],
+                expected,
+            ),
+            found => {
+                let resolved = self.types.resolve(t);
+                if resolved != TypeId::ERROR {
+                    let shown = self.types.display(t);
+                    let hint = if found == Some(ChainKind::Option) {
+                        ": an option has no error to raise; write `x ?? d`, or `x.ok_or(err)?`"
+                    } else {
+                        ""
+                    };
+                    self.report(
+                        b.origin(),
+                        Code::PropagateNotResult,
+                        span,
+                        format!("`?` takes a `Result`, not `{shown}`{hint}"),
+                    );
+                }
+                TypeId::ERROR
             }
         }
     }
@@ -351,7 +905,7 @@ impl Checker<'_> {
         })
     }
 
-    fn prelude_enum(&self, name: &str) -> Option<crate::types::EnumId> {
+    pub(crate) fn prelude_enum(&self, name: &str) -> Option<crate::types::EnumId> {
         let index = *self.std[0].scope.get(name)?;
         match self.std_sigs[0][index] {
             crate::check::ItemSig::Enum(id) => Some(id),
@@ -757,11 +1311,16 @@ impl Checker<'_> {
                     Ty::Error => TypeId::ERROR,
                     _ => {
                         let shown = self.types.display(l);
+                        let hint = if self.chain_kind_of(l) == Some(ChainKind::Result) {
+                            "; for a `Result`, write `r.unwrap_or(d)`"
+                        } else {
+                            ""
+                        };
                         self.report(
                             b.origin(),
                             Code::Operator,
                             lhs.span,
-                            format!("`??` needs an option on its left, not `{shown}`"),
+                            format!("`??` needs an option on its left, not `{shown}`{hint}"),
                         );
                         TypeId::ERROR
                     }
@@ -981,7 +1540,9 @@ impl Checker<'_> {
         b.push_scope();
         self.condition(b, cond);
         let Some(else_) = else_ else {
-            self.block(b, then, None);
+            let t = self.block(b, then, None);
+            let at = then.stmts.last().map_or(then.span, |s| s.span);
+            self.dropped(b, t, at);
             b.pop_scope();
             return TypeId::UNIT;
         };
@@ -1083,7 +1644,9 @@ impl Checker<'_> {
             brk: None,
             expected,
         });
-        self.block(b, body, None);
+        let t = self.block(b, body, None);
+        let at = body.stmts.last().map_or(body.span, |s| s.span);
+        self.dropped(b, t, at);
         b.fn_cx().loops.pop().and_then(|l| l.brk)
     }
 
@@ -1128,6 +1691,21 @@ impl Checker<'_> {
     }
 
     fn return_expr(&mut self, b: &mut Body, value: Option<&Expr>, span: Span) {
+        if let Some(what) = b.fns.last().and_then(|f| f.sugar.clone()) {
+            if let Some(v) = value {
+                self.expr(b, v, None);
+            }
+            self.report(
+                b.origin(),
+                Code::MisplacedJump,
+                span,
+                format!(
+                    "`return` cannot leave {what}, whose body becomes a closure (`return` keeps \
+                     its meaning of leaving the function)"
+                ),
+            );
+            return;
+        }
         let ret = b.fns.last().map_or(Ret::Forbidden, |f| f.ret);
         match ret {
             Ret::Forbidden => {
@@ -1164,6 +1742,20 @@ impl Checker<'_> {
     }
 
     fn break_expr(&mut self, b: &mut Body, value: Option<&Expr>, span: Span) {
+        if let Some(what) = b.fns.last().and_then(|f| f.sugar.clone()) {
+            if let Some(v) = value {
+                self.expr(b, v, None);
+            }
+            self.report(
+                b.origin(),
+                Code::MisplacedJump,
+                span,
+                format!(
+                    "`break` cannot leave {what}, whose body becomes a closure; use a `for` loop"
+                ),
+            );
+            return;
+        }
         let Some(&LoopCx {
             value: takes,
             brk,
@@ -1218,17 +1810,17 @@ impl Checker<'_> {
         // An optional function parameter (`until: (fn(ModelReply) -> Bool)? = none`) shapes a
         // closure as the function it holds.
         let expected = expected.map(|t| self.strip_option(t));
+        let hint = b.closure_hint.take();
         let shape = expected.and_then(|t| match self.types.get(t) {
             Ty::Fn(ps, r) | Ty::Harness(ps, r) if ps.len() == params.len() => {
-                Some((ps.to_vec(), *r))
+                Some((ps.to_vec(), Some(*r)))
             }
             _ => None,
         });
+        let shape = shape.or_else(|| hint.map(|h| (vec![h], None)));
         b.push_scope();
-        b.fns.push(FnCx {
-            ret: Ret::Infer(None),
-            loops: Vec::new(),
-        });
+        b.fns.push(FnCx::new(Ret::Infer(None)));
+        b.chains.push(None);
         let mut param_types = Vec::with_capacity(params.len());
         for (i, p) in params.iter().enumerate() {
             let hinted = shape.as_ref().map(|(ps, _)| self.types.resolve(ps[i]));
@@ -1249,7 +1841,7 @@ impl Checker<'_> {
             self.irrefutable_binding(b, &p.pattern, ty);
             param_types.push(ty);
         }
-        let want = shape.map(|(_, r)| self.types.resolve(r));
+        let want = shape.and_then(|(_, r)| r).map(|r| self.types.resolve(r));
         let got = self.expr(b, body, want);
         let ret = match b.fns.pop().map(|f| f.ret) {
             Some(Ret::Infer(Some(returned))) => self.join_all(
@@ -1260,6 +1852,7 @@ impl Checker<'_> {
             ),
             _ => got,
         };
+        b.chains.pop();
         b.pop_scope();
         self.types.function(param_types, ret)
     }
@@ -1274,10 +1867,9 @@ impl Checker<'_> {
         let tparams = b.tparams.clone();
         let declared = ret.map(|t| self.lower_type(b.origin(), &tparams, t));
         b.push_scope();
-        b.fns.push(FnCx {
-            ret: declared.map_or(Ret::Infer(None), Ret::Known),
-            loops: Vec::new(),
-        });
+        b.fns
+            .push(FnCx::new(declared.map_or(Ret::Infer(None), Ret::Known)));
+        b.chains.push(None);
         let mut param_types = Vec::with_capacity(params.len());
         for p in params {
             let ty = self.lower_type(b.origin(), &tparams, &p.ty);
@@ -1307,6 +1899,7 @@ impl Checker<'_> {
             ),
             _ => got,
         };
+        b.chains.pop();
         b.pop_scope();
         self.types.function(param_types, ret)
     }

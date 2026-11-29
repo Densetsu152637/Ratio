@@ -1,0 +1,16 @@
+// expect: check-error C0050 at 12:5
+// expect: check-error C0050 at 13:12
+// expect: check-error C0050 at 14:5
+// expect: check-error C0004 at 14:5
+
+fn parse(s: Str) -> Result<Int> { Ok { value: 1 } }
+// No `Err` is dropped silently in a chain block: a dropped `Result` (a statement, or in a
+// nested `if`) and a final value that is a `Result` (wrapping would nest) are refused.
+fn dropped(s: Str, c: Bool) -> Result<Int> {
+  do {
+    a <- parse(s)
+    parse("again")
+    if c { parse("in an if") }
+    parse("last")
+  }
+}

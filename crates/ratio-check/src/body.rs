@@ -49,6 +49,45 @@ pub(crate) struct LoopCx {
 pub(crate) struct FnCx {
     pub(crate) ret: Ret,
     pub(crate) loops: Vec<LoopCx>,
+    /// The functional syntax whose body this closure is (`a comprehension`, `a \`_\`
+    /// closure`, `the bind at 4:3`): no `return`, `break` or `continue` may leave it, and it
+    /// may not assign a `var` declared outside it (design FS-1, FS-2, R-5).
+    pub(crate) sugar: Option<String>,
+}
+
+impl FnCx {
+    pub(crate) fn new(ret: Ret) -> Self {
+        FnCx {
+            ret,
+            loops: Vec::new(),
+            sugar: None,
+        }
+    }
+
+    /// The body of a form of the functional syntax, described by `what`.
+    pub(crate) fn sugar(what: String) -> Self {
+        FnCx {
+            ret: Ret::Infer(None),
+            loops: Vec::new(),
+            sugar: Some(what),
+        }
+    }
+}
+
+/// What a chain block chains (design R-5): `Result` values or options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChainKind {
+    Result,
+    Option,
+}
+
+impl ChainKind {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            ChainKind::Result => "a `Result`",
+            ChainKind::Option => "an option",
+        }
+    }
 }
 
 /// The context of one body.
@@ -66,6 +105,18 @@ pub(crate) struct Body {
     /// Inside `model.stream`'s callbacks (stage 12): `until` may make no effect (2), and
     /// `on_text` none but `session.stream` and logging (1); the innermost is in force.
     pub(crate) callback: Vec<u8>,
+    /// The parameter of each enclosing implicit `_` closure, innermost last.
+    pub(crate) holes: Vec<LocalId>,
+    /// The type of the piped value of each enclosing method stage (`x |> .m()`).
+    pub(crate) stages: Vec<TypeId>,
+    /// The kind of each enclosing chain block whose dropped values are checked, innermost last
+    /// (`None` inside a closure written in one: its values are its own).
+    pub(crate) chains: Vec<Option<ChainKind>>,
+    /// How many `do` blocks enclose what is being checked (for the `<-` hint, `C0051`).
+    pub(crate) in_do: u32,
+    /// The parameter type a closure literal checked next takes when nothing else gives it (a
+    /// pipe stage `x |> (|a| …)`, the argument of `f.then(…)`).
+    pub(crate) closure_hint: Option<TypeId>,
 }
 
 impl Body {
@@ -75,15 +126,37 @@ impl Body {
             tparams: Vec::new(),
             by_name: HashMap::new(),
             scopes: vec![Vec::new()],
-            fns: vec![FnCx {
-                ret,
-                loops: Vec::new(),
-            }],
+            fns: vec![FnCx::new(ret)],
             levels: HashMap::new(),
             log: EffectLog::default(),
             branch: 0,
             callback: Vec::new(),
+            holes: Vec::new(),
+            stages: Vec::new(),
+            chains: Vec::new(),
+            in_do: 0,
+            closure_hint: None,
         }
+    }
+
+    /// Puts a local bound by an earlier pattern in scope again, at the current level (the
+    /// comprehension's element closure takes the bindings its condition's closure made).
+    pub(crate) fn reuse(&mut self, name: &str, id: LocalId) {
+        self.by_name.entry(name.to_owned()).or_default().push(id);
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(name.to_owned());
+        }
+        self.levels.insert(id, self.fns.len() - 1);
+    }
+
+    /// The functional syntax that the local `id`'s assignment would cross out of, if any: the
+    /// outermost form of it between the local's level and the current one.
+    pub(crate) fn crossed_sugar(&self, id: LocalId) -> Option<&str> {
+        let (declared, now) = self.levels(id);
+        self.fns
+            .get(declared + 1..=now)?
+            .iter()
+            .find_map(|f| f.sugar.as_deref())
     }
 
     pub(crate) fn origin(&self) -> Origin {
@@ -204,7 +277,13 @@ impl Checker<'_> {
         let n = block.stmts.len();
         for (i, stmt) in block.stmts.iter().enumerate() {
             let last = i + 1 == n;
+            if b.in_do > 0 {
+                self.bind_hint(b, stmt);
+            }
             value = self.stmt(b, stmt, if last { expected } else { None });
+            if !last && let StmtKind::Expr(e) = &stmt.kind {
+                self.dropped(b, value, e.span);
+            }
             if !last || !matches!(stmt.kind, StmtKind::Expr(_)) {
                 value = TypeId::UNIT;
             }
@@ -213,7 +292,82 @@ impl Checker<'_> {
         value
     }
 
-    fn stmt(&mut self, b: &mut Body, stmt: &Stmt, expected: Option<TypeId>) -> TypeId {
+    /// `x<-y` as a statement of a block nested in a `do` block: a comparison, where a bind
+    /// was likely meant (`C0051`, a warning; binds are read only at the top of a `do` block).
+    fn bind_hint(&mut self, b: &Body, stmt: &Stmt) {
+        let StmtKind::Expr(ast::Expr {
+            kind:
+                ast::ExprKind::Binary {
+                    op: ast::BinaryOp::Lt,
+                    rhs,
+                    ..
+                },
+            ..
+        }) = &stmt.kind
+        else {
+            return;
+        };
+        if !matches!(
+            rhs.kind,
+            ast::ExprKind::Unary {
+                op: ast::UnaryOp::Neg,
+                ..
+            }
+        ) {
+            return;
+        }
+        let source = self.loaded.modules[b.module.0].source.as_bytes();
+        let adjacent = rhs
+            .span
+            .start
+            .checked_sub(1)
+            .and_then(|i| source.get(i))
+            .is_some_and(|c| *c == b'<');
+        if adjacent {
+            self.report(
+                b.origin(),
+                Code::BindNotAtTop,
+                stmt.span,
+                "`<-` binds only at the top of a `do` block; here this is a comparison of `<` \
+                 and `-` (write `x < -y` if that is meant)"
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// A value dropped inside a chain block: refused when it is of the chain's kind (`C0050`),
+    /// so no `Err` is dropped silently.
+    pub(crate) fn dropped(&mut self, b: &Body, t: TypeId, span: Span) {
+        let Some(Some(kind)) = b.chains.last().copied() else {
+            return;
+        };
+        if self.chain_kind_of(t) == Some(kind) {
+            self.report(
+                b.origin(),
+                Code::ChainValueDropped,
+                span,
+                format!(
+                    "{} is dropped here, in a chain block: bind it with `_ <- e`, or ignore it \
+                     with `let _ = e`",
+                    kind.name()
+                ),
+            );
+        }
+    }
+
+    /// Whether `t` is a `Result` or an option.
+    pub(crate) fn chain_kind_of(&mut self, t: TypeId) -> Option<ChainKind> {
+        let t = self.types.resolve(t);
+        match self.types.get(t) {
+            Ty::Option(_) => Some(ChainKind::Option),
+            Ty::Enum(id, args) if args.len() == 1 && self.types.enum_def(*id).name == "Result" => {
+                Some(ChainKind::Result)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn stmt(&mut self, b: &mut Body, stmt: &Stmt, expected: Option<TypeId>) -> TypeId {
         let origin = b.origin();
         match &stmt.kind {
             StmtKind::Let { pattern, ty, value } => {
@@ -246,6 +400,18 @@ impl Checker<'_> {
             StmtKind::Expr(e) => {
                 let _ = origin;
                 self.expr(b, e, expected)
+            }
+            StmtKind::Bind { pattern, value } => {
+                // Outside a chain's own statements a bind cannot be read (the parser reads
+                // binds only directly in a `do` block, which is checked as a chain).
+                self.expr(b, value, None);
+                self.report(
+                    origin,
+                    Code::ChainKind,
+                    pattern.span,
+                    "a bind (`p <- e`) belongs directly in a `do` block".to_owned(),
+                );
+                TypeId::UNIT
             }
         }
     }
@@ -280,6 +446,20 @@ impl Checker<'_> {
                     name.span,
                     format!("`{}` is not a `var`, so it cannot be assigned", name.name),
                 ),
+                Some(id) if b.crossed_sugar(id).is_some() => {
+                    let what = b.crossed_sugar(id).unwrap_or_default().to_owned();
+                    self.report(
+                        origin,
+                        Code::NotAssignable,
+                        name.span,
+                        format!(
+                            "`{}` is captured by {what}, whose body becomes a closure: it \
+                             cannot assign a `var` declared outside it (use `let` or a new name, \
+                             or a `for` loop)",
+                            name.name
+                        ),
+                    );
+                }
                 Some(id) => {
                     let (declared, now) = b.levels(id);
                     if declared < now {
@@ -372,7 +552,10 @@ impl Checker<'_> {
                     .zip(sig.type_params.iter().copied())
                     .collect();
                 self.params(&mut b, &decl.params, &sig);
+                b.push_scope();
+                self.where_bindings(&mut b, r, decl.where_.as_ref());
                 self.expect_block(&mut b, &decl.body, sig.ret);
+                b.pop_scope();
                 self.logs.insert(r, b.log);
             }
             ItemKind::Harness(decl) => {
@@ -394,7 +577,10 @@ impl Checker<'_> {
                 }
                 self.config_logs.insert(r, std::mem::take(&mut b.log));
                 b.fns[0].ret = Ret::Known(sig.ret);
+                b.push_scope();
+                self.where_bindings(&mut b, r, decl.where_.as_ref());
                 self.expect_block(&mut b, &decl.body, sig.ret);
+                b.pop_scope();
                 self.logs.insert(r, b.log);
             }
             ItemKind::Prompt(_) => {
@@ -406,6 +592,56 @@ impl Checker<'_> {
             }
             ItemKind::Import(_) | ItemKind::Type(_) | ItemKind::Enum(_) => {}
         }
+    }
+
+    /// The `let`s of a `where` block (design FS-6), in the scope the body sees, after the
+    /// parameters. They are evaluated eagerly, before the body, so they must be effect-free, as
+    /// a constant is (`C0016`): an effect written there and a call of a function value are
+    /// refused here; a call of a function the call graph finds impure is refused with the
+    /// constants (through the item's configuration log).
+    fn where_bindings(&mut self, b: &mut Body, r: ItemRef, where_: Option<&ast::Block>) {
+        let Some(block) = where_ else {
+            return;
+        };
+        let outer = std::mem::take(&mut b.log);
+        for stmt in &block.stmts {
+            self.stmt(b, stmt, None);
+        }
+        let log = std::mem::replace(&mut b.log, outer);
+        for (span, what) in &log.direct {
+            self.report(
+                b.origin(),
+                Code::EffectInConstant,
+                *span,
+                format!(
+                    "{what}, which a `where` binding may not do (it is evaluated before the body)"
+                ),
+            );
+        }
+        for span in &log.values {
+            self.report(
+                b.origin(),
+                Code::EffectInConstant,
+                *span,
+                "calling a function value, which may make effects, in a `where` binding (it is \
+                 evaluated before the body)"
+                    .to_owned(),
+            );
+        }
+        self.config_logs
+            .entry(r)
+            .or_default()
+            .calls
+            .extend(log.calls.iter().copied());
+        let into = &mut b.log;
+        into.direct.extend(log.direct);
+        into.calls.extend(log.calls);
+        into.consts.extend(log.consts);
+        into.values.extend(log.values);
+        into.state_writes.extend(log.state_writes);
+        into.harnesses.extend(log.harnesses);
+        into.in_branch.extend(log.in_branch);
+        into.in_until.extend(log.in_until);
     }
 
     pub(crate) fn fn_sig(&self, r: ItemRef) -> Option<Rc<FnSig>> {
@@ -665,7 +901,9 @@ impl Checker<'_> {
 /// Whether `e` is a closure literal (possibly parenthesised).
 pub(crate) fn is_closure(e: &ast::Expr) -> bool {
     match &e.kind {
-        ast::ExprKind::Closure { .. } | ast::ExprKind::FnExpr { .. } => true,
+        ast::ExprKind::Closure { .. }
+        | ast::ExprKind::FnExpr { .. }
+        | ast::ExprKind::Implicit { .. } => true,
         ast::ExprKind::Paren(inner) => is_closure(inner),
         _ => false,
     }
