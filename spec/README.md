@@ -1,12 +1,35 @@
 # The Ratio specification
 
-Version: draft 0.30 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.31 (2026-11-30). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.30.** The interpreter's hot path (slice P2; design `loops-and-vector-ops.md`,
+**Changes in draft 0.31.** Errata from the rule 6 fix (included prompts' `context`). No grammar
+change and no built-in added.
+
+- Chapter 05, framing rule 6 and the `include` row: an included prompt's `context` (through an
+  `include` section at any depth, or a built-in's `context: Prompt` argument) is never prior
+  turns: each message is a `data` block labelled with its role, framed once, in place in the
+  final user message, in written order; trusted parts stay trusted and framed data is not
+  framed again. Before, an `include` section copied a `context` that then rendered as real
+  prior turns, so a transcript from a model or a tool could put forged user, assistant or tool
+  turns in a request; and a `context: Prompt` argument framed a transcript's system message
+  twice and put its contexts before the argument's other text.
+- Chapter 05, rule 6: a prompt with an included section is not equal to the same prompt with the
+  section written directly.
+- **Compatibility.** Rendering, `model.prompt_hash` and tape request digests change for
+  programs that include a prompt with a `context` (and for `context: Prompt` arguments whose
+  context is not first or holds a system message), so earlier tapes of those programs diverge
+  on replay. The `framing` digest and IR hashes do not change: no framing text, list, fold or
+  bound changed (rule 7), only where the renderer puts what it frames. The shared framing
+  vectors gain `included_context` sections; the earlier vectors are unchanged.
+- Chapter 10, *The `Host` trait*: no host renders a `Prompt` value; the interpreter renders
+  every prompt before it crosses the trait, and `model.chat_as`'s `instructions` and the other
+  `Prompt` arguments of engine built-ins move to a `Rendered` in `HOST_API_VERSION` 4.
+
+**Changes in draft 0.30** (kept for reference). The interpreter's hot path (slice P2; design `loops-and-vector-ops.md`,
 LV-1 to LV-5). Values, labels, errors and their order, steps, yields and cancellation points are
 unchanged; so is every charge but the heap's live total, which may now run ahead.
 

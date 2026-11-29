@@ -3742,7 +3742,8 @@ impl Machine {
         let loc = p.node(xs.first().copied().unwrap_or(0)).loc;
         let mut built: Vec<Section> = Vec::new();
         // `include` splices the included prompt's sections: copying them is charged, steps in
-        // proportion to what it copies and heap for each section.
+        // proportion to what it copies and heap for each section. Each is marked as included,
+        // so its `context` renders framed as data (chapter 05, framing rule 6), however deep.
         if *kind == ratio_ir::SectionKind::Include
             && let Some(Repr::Prompt(inner)) = vals.first().map(|v| &v.repr)
         {
@@ -3761,7 +3762,7 @@ impl Machine {
                     .map(|v| v.clone().with_labels(labels))
                     .collect();
                 match Section::new(&self.heap, s.kind, s.format.clone(), values) {
-                    Ok(section) => built.push(section),
+                    Ok(section) => built.push(section.into_included()),
                     Err(f) => return self.fault_at(f, labels, loc),
                 }
             }
