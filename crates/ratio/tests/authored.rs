@@ -127,16 +127,53 @@ fn the_closure_text_names_the_versions_the_framing_digest_and_every_package() {
     assert_eq!(lines[0], "ratio-closure 1");
     assert_eq!(lines[1], format!("ratio-ir {}", ratio::IR_VERSION));
     assert!(lines[2].starts_with("stdlib "));
+    let builtins = ratio::checker::hex(&ratio::checker::builtins_digest());
+    assert_eq!(lines[3], format!("builtins {builtins}"));
+    assert_eq!(
+        lines[4],
+        format!("authored-rules {}", ratio::checker::AUTHORED_RULES_VERSION)
+    );
     let framing = ratio::checker::hex(&ratio::ir::prompts::framing_digest());
-    assert_eq!(lines[3], format!("framing {framing}"));
-    assert_eq!(lines[4], "root \"authored:session/vote\"");
-    assert!(lines[5].starts_with("package \"authored:session/tally\" \"1.0.0\" "));
-    assert!(lines[6].starts_with("package \"authored:session/vote\" \"1.0.0\" "));
-    assert_eq!(lines.len(), 7);
+    assert_eq!(lines[5], format!("framing {framing}"));
+    assert_eq!(lines[6], "root \"authored:session/vote\"");
+    assert!(lines[7].starts_with("package \"authored:session/tally\" \"1.0.0\" "));
+    assert!(lines[8].starts_with("package \"authored:session/vote\" \"1.0.0\" "));
+    assert_eq!(lines.len(), 9);
     assert_eq!(
         ratio::checker::sha256(text.as_bytes()),
         program.packages[index].closure_hash
     );
+}
+
+#[test]
+fn the_builtins_digest_covers_every_table_and_its_text() {
+    let base =
+        ratio::checker::tables_digest([("prelude", "type A = Int"), ("meta", "fn f() -> Int {}")]);
+    // A changed signature, attribute, module or prelude type changes it, and so does moving
+    // text between tables.
+    for other in [
+        ratio::checker::tables_digest([("prelude", "type A = Str"), ("meta", "fn f() -> Int {}")]),
+        ratio::checker::tables_digest([
+            ("prelude", "type A = Int"),
+            ("meta", "@pure fn f() -> Int {}"),
+        ]),
+        ratio::checker::tables_digest([("prelude", "type A = Int"), ("model", "fn f() -> Int {}")]),
+        ratio::checker::tables_digest([
+            (
+                "prelude",
+                "type A = Int
+meta",
+            ),
+            ("", "fn f() -> Int {}"),
+        ]),
+    ] {
+        assert_ne!(other, base);
+    }
+    assert_eq!(
+        ratio::checker::tables_digest([("prelude", "type A = Int"), ("meta", "fn f() -> Int {}")]),
+        base
+    );
+    assert_ne!(ratio::checker::builtins_digest(), base);
 }
 
 #[test]
@@ -251,9 +288,27 @@ fn run_harness_arguments_are_refused_when_they_do_not_fit() {
         decode(r#"{ "items": [], "query": "q", "rogue": 1 }"#),
         Some(ArgumentsError::Unknown { key_index: 2 })
     );
-    // A repeated key is resolved by the JSON reader as `json.parse` resolves it, once.
+    // A repeated key is refused, however it is spelled, and wherever the repeat is.
+    for text in [
+        r#"{ "items": [], "query": "q", "query": "r" }"#,
+        r#"{ "query": "q", "items": [], "\u0071uery": "r" }"#,
+    ] {
+        assert_eq!(
+            decode(text),
+            Some(ArgumentsError::Repeated {
+                param: "query".into()
+            }),
+            "{text}"
+        );
+    }
+    // A repeated key that names no parameter is an unknown key; a repeat inside an argument
+    // is the argument's own (`json.decode` keeps the later).
     assert_eq!(
-        decode(r#"{ "items": [], "query": "q", "query": "r" }"#),
+        decode(r#"{ "items": [], "query": "q", "x": 1, "x": 2 }"#),
+        Some(ArgumentsError::Unknown { key_index: 3 })
+    );
+    assert_eq!(
+        decode(r#"{ "items": [{ "text": "a", "text": "b", "weight": 1 }], "query": "q" }"#),
         None
     );
     assert_eq!(
@@ -296,4 +351,45 @@ fn a_harness_with_trusted_parameters_is_not_offerable_whatever_its_source() {
     }
     let rank = p.find("main.ratio", "rank").unwrap();
     assert_eq!(ratio::offerable(&p, rank), Ok(()));
+}
+
+#[test]
+fn offerable_agrees_with_runnable_by_models() {
+    let src = r#"
+enum T { leaf { s: Untrusted<Str> }, node { kids: [T] } }
+pub harness ok(x: Untrusted<Str>, n: Int, j: Map<Untrusted<Str>, Json>, b: Untrusted<Result<Int>>, t: T, m: Money, d: Duration) -> Int { 1 }
+harness private(x: Untrusted<Str>) -> Int { 1 }
+@task
+pub harness task(t: TaskInput) -> Report { { text: "x", ok: true } }
+pub harness image(x: Image) -> Int { 1 }
+pub harness untrusted_prompt(x: Prompt) -> Int { 1 }
+pub harness handle(x: Conversation) -> Int { 1 }
+pub harness secret(x: Secret<Untrusted<Str>>) -> Int { 1 }
+pub harness generic_bad(x: Result<Int>) -> Int { 1 }
+"#;
+    let r = registry(&[(Source::User, "app", "main.ratio", src)]);
+    let builtin = MemoryRegistry::new();
+    let loaded = ratio::Loader::new(&r, &builtin).load(&QualifiedName::parse("user:app").unwrap());
+    let mut checked = ratio::check(&loaded);
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+    let summary = checked.harness_check(&loaded);
+    let p = ratio::prepare(&ratio::lower(&loaded, &checked).unwrap()).unwrap();
+    for h in &summary.harnesses {
+        let entry = p.find("main.ratio", &h.name).unwrap();
+        let ours = ratio::offerable(&p, entry);
+        assert_eq!(
+            ours.is_ok(),
+            h.runnable_by_models.is_ok(),
+            "{}: offerable {ours:?}, runnable_by_models {:?}",
+            h.name,
+            h.runnable_by_models
+        );
+        let want = match h.name.as_str() {
+            "ok" => Ok(()),
+            "private" | "task" => Err(ArgumentsError::NotReachable),
+            _ => Err(ArgumentsError::NotOfferable { param: "x".into() }),
+        };
+        assert_eq!(ours, want, "{}", h.name);
+    }
+    assert_eq!(summary.harnesses.len(), 8);
 }

@@ -57,7 +57,9 @@ version 1 differs).
 ## Closure hashes
 
 `closure::closure_text(&program, &loaded, package)` names a package's whole import closure, one
-line each: `ratio-closure 1`, `ratio-ir <IR_VERSION>`, `stdlib <STDLIB_VERSION>`, `framing <the
+line each: `ratio-closure 1`, `ratio-ir <IR_VERSION>`, `stdlib <STDLIB_VERSION>`, `builtins <the
+checker's built-in tables' digest>` (`ratio_check::builtins_digest`: every built-in's name,
+signature and attributes, and the prelude), `authored-rules <AUTHORED_RULES_VERSION>`, `framing <the
 framing rules' digest>`, `root "<package>"`, then `package "<name>" "<meta version>" <IR hash>`
 for the package and every package its modules import, transitively, sorted by name.
 `Package::closure_hash` is its `sha256`, set by `lower` (which refuses rather than leave a

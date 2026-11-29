@@ -9,6 +9,8 @@
 //! ratio-closure 1
 //! ratio-ir 2
 //! stdlib 1
+//! builtins <sha256 of the checker's built-in tables and prelude>
+//! authored-rules 1
 //! framing <sha256 of the framing rules>
 //! root "<the package>"
 //! package "<name>" "<meta version>" <IR hash>      (one per package of the closure)
@@ -16,7 +18,9 @@
 //!
 //! Each package's IR hash already covers its whole canonical IR: every item, expression and
 //! type it declares or uses, and the digests of the built-in prompt texts it uses
-//! ([`crate::canon`]); the closure adds the versions, the framing digest (whether or not a
+//! ([`crate::canon`]); the closure adds the versions, the built-in tables' digest (every
+//! built-in's name, signature and attributes, and the prelude's types, which decide how the
+//! package checks), the authored rules' version, the framing digest (whether or not a
 //! package of the closure frames anything) and the format's own versions. So any change in
 //! the closure (a file of an imported package, a prompt text, the framing rules, the IR
 //! version) changes the hash, and nothing outside it does: packages the load holds for other
@@ -67,6 +71,10 @@ pub fn closure_text(program: &Program, loaded: &Loaded, package: usize) -> Optio
     let _ = writeln!(out, "ratio-closure {CLOSURE_VERSION}");
     let _ = writeln!(out, "ratio-ir {IR_VERSION}");
     let _ = writeln!(out, "stdlib {STDLIB_VERSION}");
+    let builtins = ratio_check::hex(&ratio_check::builtins_digest());
+    let _ = writeln!(out, "builtins {builtins}");
+    let rules = ratio_check::AUTHORED_RULES_VERSION;
+    let _ = writeln!(out, "authored-rules {rules}");
     let framing = ratio_check::hex(&crate::prompts::framing_digest());
     let _ = writeln!(out, "framing {framing}");
     let _ = writeln!(out, "root {}", quote(&root.name));

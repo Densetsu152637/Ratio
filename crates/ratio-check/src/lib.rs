@@ -170,6 +170,41 @@ impl Checked {
     }
 }
 
+/// The version of the authored rules (chapter 07; `C0042` to `C0045` and the run-time rules of
+/// authored frames): bumped whenever they change what an authored package may do, so a closure
+/// hash (which names it) changes with them.
+pub const AUTHORED_RULES_VERSION: u32 = 1;
+
+/// The `sha256` of the checker's built-in tables: every table's module name and source text
+/// (names, signatures and attributes), the prelude's shared types included, in table order.
+/// A closure hash names it, so a changed built-in signature or attribute changes it.
+#[must_use]
+pub fn builtins_digest() -> [u8; 32] {
+    let tables = std::iter::once(("prelude", builtins::PRELUDE))
+        .chain(builtins::MODULES.iter().copied())
+        .chain(std::iter::once(("prelude", builtins::FRAME_PRELUDE)))
+        .chain(builtins::FRAME_MODULES.iter().copied());
+    tables_digest(tables)
+}
+
+/// [`builtins_digest`] over given tables (`(module, source)` pairs), to show what it covers.
+#[must_use]
+pub fn tables_digest<'a>(tables: impl IntoIterator<Item = (&'a str, &'a str)>) -> [u8; 32] {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for (name, source) in tables {
+        // Lengths first, so no two different table lists join to the same text.
+        let _ = writeln!(
+            text,
+            "{} {} {name}
+{source}",
+            name.len(),
+            source.len()
+        );
+    }
+    sha256(text.as_bytes())
+}
+
 /// The passes, on the current thread, following expressions, patterns and types at most
 /// `max_depth` deep.
 fn check_on(loaded: &Loaded, max_depth: usize, fuel: u64) -> Checked {
