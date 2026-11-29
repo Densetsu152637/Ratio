@@ -986,9 +986,9 @@ impl Types {
     /// `TrustedPrompt`) anywhere, inside records, lists, options, maps, tuples and enum
     /// payloads included (chapter 07: a harness with such a parameter is not offerable to
     /// models). It fails closed: out of budget, and for every type whose contents it cannot
-    /// see or that a model's JSON cannot give (a type parameter, an unbound inference variable,
-    /// an error, a handle, a task, a function or harness, a transcript, a tool name or set),
-    /// `true`. `Untrusted<T>` holds none, whatever `T` is.
+    /// see or that a model's JSON cannot give (a prompt, a type parameter, an unbound
+    /// inference variable, an error, a handle, a task, a function or harness, a transcript, a
+    /// tool name or set), `true`. `Untrusted<T>` holds none, whatever `T` is.
     pub fn holds_trusted_text(&mut self, t: TypeId) -> bool {
         let mut seen: HashSet<TypeId> = HashSet::new();
         let mut work = vec![t];
@@ -1005,6 +1005,7 @@ impl Types {
                 | Ty::UserText
                 | Ty::Brief
                 | Ty::TrustedPrompt
+                | Ty::Prompt
                 | Ty::Error
                 | Ty::Param(_)
                 | Ty::Handle(_)

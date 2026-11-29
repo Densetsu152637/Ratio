@@ -75,11 +75,16 @@ Stage 21 (Ratio's part: authored and offered harnesses) adds:
   than 64 KiB), `qualified(area, name)`, and `check_authored(&registry, &builtin, area, &name)`,
   which loads, checks and lowers an authored package and gives its closure hash (only when it is
   loadable), its diagnostics and, per harness, whether a model may run it.
-- `ratio::offerable(&prepared, entry)` and `ratio::decode_arguments(&prepared, entry, json,
+- `ratio::offerable(&prepared, entry)` (refusing private harnesses and entries, and parameter
+  types that hold trusted text or have no JSON form: an `Image`, a prompt, a handle, a secret;
+  it agrees with `HarnessInfo::runnable_by_models`) and `ratio::decode_arguments(&prepared, entry, json,
   labels, heap_limit)`: a model's `run_harness` arguments decoded through the parameter schemas
   for a harness of any source, refused when a parameter type holds trusted text.
 - At run time, a frame entering an authored package's harness never holds secrets (asking is
-  refused; inherited `sees` drops them).
+  refused; inherited `sees` drops them), may hold the main conversation only as a declared
+  `@task` entry, rewrites any error leaving it (no authored tag or site as trusted text), and
+  keys caches and package state by its package. A repeated top-level key in a model's
+  arguments is refused (`ArgumentsError::Repeated`).
 
 `HOST_API_VERSION` stays 3 (the `Host` trait and the types crossing it are unchanged),
 `TAPE_VERSION` 3 and `IR_VERSION` 2 (the canonical form is unchanged; the closure text has its

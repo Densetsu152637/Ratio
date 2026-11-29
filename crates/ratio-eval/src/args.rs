@@ -22,15 +22,20 @@ use crate::value::{Fault, Json, Repr, Value};
 pub enum ArgumentsError {
     /// The entry is not a harness of the program.
     NotAHarness,
-    /// A parameter's type holds trusted text: the harness is not runnable by models.
+    /// The harness is not `pub`, or is an entry (`@turn`, `@task`): `run_harness` reaches only
+    /// public harnesses that are not entries.
+    NotReachable,
+    /// A parameter's type holds trusted text, or has no JSON form a model could write (an
+    /// `Image`, a prompt, a handle, a function, a range, a secret): the harness is not
+    /// runnable by models.
     NotOfferable { param: String },
     /// The text is not one JSON object (or is over a limit while reading it).
     NotAnObject(String),
     /// A key that names no parameter (by its position in the object; the key itself is the
     /// model's text).
     Unknown { key_index: usize },
-    /// A parameter given twice. The JSON reader already keeps one value per key (the later,
-    /// as `json.parse` does), so this is a guard that should never be reached.
+    /// A parameter the object gives twice: which value counts would be the reader's choice,
+    /// so neither does. (A repeated key that names no parameter is [`Self::Unknown`].)
     Repeated { param: String },
     /// A parameter without a default that the object leaves out.
     Missing { param: String },
@@ -51,9 +56,13 @@ impl std::fmt::Display for ArgumentsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ArgumentsError::NotAHarness => f.write_str("not a harness"),
+            ArgumentsError::NotReachable => {
+                f.write_str("not runnable by models: not `pub`, or an entry")
+            }
             ArgumentsError::NotOfferable { param } => write!(
                 f,
-                "not runnable by models: the parameter `{param}` holds trusted text"
+                "not runnable by models: the parameter `{param}` holds trusted text or has \
+                 no JSON form"
             ),
             ArgumentsError::NotAnObject(m) => write!(f, "the arguments are not a JSON object: {m}"),
             ArgumentsError::Unknown { key_index } => {
@@ -79,26 +88,192 @@ impl std::fmt::Display for ArgumentsError {
 
 impl std::error::Error for ArgumentsError {}
 
-/// Whether harness `entry` may be run by a model: every parameter type holds no trusted text
-/// (failing closed on what the walk cannot see into).
+/// Whether harness `entry` may be run by a model, as the checker's `runnable_by_models` says:
+/// it is `pub` and not an entry, and every parameter type holds no trusted text and has a
+/// JSON form a model can write (failing closed on what the walks cannot see into).
 ///
 /// # Errors
 ///
-/// [`ArgumentsError::NotAHarness`], or [`ArgumentsError::NotOfferable`] naming the first
-/// parameter that holds trusted text.
+/// [`ArgumentsError::NotAHarness`], [`ArgumentsError::NotReachable`], or
+/// [`ArgumentsError::NotOfferable`] naming the first parameter refused.
 pub fn offerable(p: &Prepared, entry: Entry) -> Result<(), ArgumentsError> {
     let sig = p
         .signatures
         .get(&entry.0)
         .ok_or(ArgumentsError::NotAHarness)?;
+    if !sig.public || sig.entry.is_some() {
+        return Err(ArgumentsError::NotReachable);
+    }
     for (name, ty, _) in &sig.params {
-        if crate::control::digest::holds_trusted_text_in_arguments(p, *ty) {
+        if crate::control::digest::holds_trusted_text_in_arguments(p, *ty)
+            || !decodable(p, *ty, &[], &mut Vec::new(), 0)
+        {
             return Err(ArgumentsError::NotOfferable {
                 param: name.clone(),
             });
         }
     }
     Ok(())
+}
+
+/// Whether a model's JSON can give a value of type `ty` (with `env` binding an enum's type
+/// parameters): scalars, text, `Json`, options, lists, maps, tuples, records and enums of such
+/// types; never an `Image`, a prompt, a handle, a task, a function or harness, a range, a tool
+/// name or set, a secret, an unbound type parameter or anything unknown.
+fn decodable(
+    p: &Prepared,
+    ty: u32,
+    env: &[(String, u32)],
+    seen: &mut Vec<(u32, Vec<u32>)>,
+    depth: usize,
+) -> bool {
+    use ratio_ir::Type;
+    if depth > crate::json::MAX_JSON_DEPTH {
+        return false;
+    }
+    let d = depth + 1;
+    match p.types.get(ty as usize) {
+        // Trusted text is refused by the other walk; its JSON form is a string.
+        Some(
+            Type::Unit
+            | Type::Bool
+            | Type::Int
+            | Type::Float
+            | Type::Duration
+            | Type::Money
+            | Type::UntrustedStr
+            | Type::Json
+            | Type::Str
+            | Type::UserText
+            | Type::Brief,
+        ) => true,
+        Some(Type::Param(name)) => match env.iter().find(|(n, _)| n == name) {
+            Some((_, t)) => decodable(p, *t, &[], seen, d),
+            None => false,
+        },
+        Some(Type::Option(a) | Type::List(a) | Type::Untrusted(a)) => {
+            decodable(p, *a, env, seen, d)
+        }
+        Some(Type::Map(k, v)) => decodable(p, *k, env, seen, d) && decodable(p, *v, env, seen, d),
+        Some(Type::Tuple(ts)) => ts.iter().all(|t| decodable(p, *t, env, seen, d)),
+        Some(Type::Record(fields)) => fields.iter().all(|f| decodable(p, f.ty, env, seen, d)),
+        Some(Type::Enum(e, args)) => {
+            let key = (*e, args.clone());
+            if seen.contains(&key) {
+                return true;
+            }
+            seen.push(key);
+            let Some(en) = p.enums.get(*e as usize) else {
+                return false;
+            };
+            // The arguments are the caller's types; the payloads are written in the enum's
+            // own parameters.
+            let bound: Vec<(String, u32)> = en
+                .params
+                .iter()
+                .cloned()
+                .zip(args.iter().map(|a| resolve_in(p, *a, env)))
+                .collect();
+            en.variants
+                .iter()
+                .filter_map(|v| v.payload_ty)
+                .all(|t| decodable(p, t, &bound, seen, d))
+        }
+        _ => false,
+    }
+}
+
+/// `ty` with a type parameter replaced by what `env` binds it to (one level).
+fn resolve_in(p: &Prepared, ty: u32, env: &[(String, u32)]) -> u32 {
+    match p.types.get(ty as usize) {
+        Some(ratio_ir::Type::Param(name)) => {
+            env.iter().find(|(n, _)| n == name).map_or(ty, |(_, t)| *t)
+        }
+        _ => ty,
+    }
+}
+
+/// The first key the top-level object of `text` (valid JSON, already read) gives twice, with
+/// its index among the object's keys.
+fn repeated_key(text: &str) -> Option<(usize, String)> {
+    let b = text.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    let mut keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut index = 0;
+    while i < b.len() {
+        match b[i] {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b'"' => {
+                let (key, end) = read_string(text, i)?;
+                i = end;
+                // A key of the outer object is a string followed by `:` at depth 1.
+                let mut j = i;
+                while j < b.len() && matches!(b[j], b' ' | b'\t' | b'\n' | b'\r') {
+                    j += 1;
+                }
+                if depth == 1 && b.get(j) == Some(&b':') {
+                    if !keys.insert(key.clone()) {
+                        return Some((index, key));
+                    }
+                    index += 1;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The JSON string whose opening quote is at `start`, unescaped, and the index after its
+/// closing quote.
+fn read_string(text: &str, start: usize) -> Option<(String, usize)> {
+    let b = text.as_bytes();
+    let mut out = String::new();
+    let mut i = start + 1;
+    let mut high: Option<u32> = None;
+    while i < b.len() {
+        match b[i] {
+            b'"' => return Some((out, i + 1)),
+            b'\\' => {
+                let c = *b.get(i + 1)?;
+                i += 2;
+                let ch = match c {
+                    b'u' => {
+                        let unit = u32::from_str_radix(text.get(i..i + 4)?, 16).ok()?;
+                        i += 4;
+                        if (0xD800..0xDC00).contains(&unit) {
+                            high = Some(unit);
+                            continue;
+                        }
+                        let code = match high.take() {
+                            Some(h) if (0xDC00..0xE000).contains(&unit) => {
+                                0x10000 + ((h - 0xD800) << 10) + (unit - 0xDC00)
+                            }
+                            _ => unit,
+                        };
+                        char::from_u32(code).unwrap_or('\u{fffd}')
+                    }
+                    b'n' => '\n',
+                    b't' => '\t',
+                    b'r' => '\r',
+                    b'b' => '\u{8}',
+                    b'f' => '\u{c}',
+                    other => char::from(other),
+                };
+                out.push(ch);
+            }
+            _ => {
+                let ch = text.get(i..)?.chars().next()?;
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    None
 }
 
 /// Decodes `arguments`, a JSON object a model wrote for `run_harness`, into the arguments of
@@ -131,6 +306,13 @@ pub fn decode_arguments(
     let Json::Object(entries) = &node.node else {
         return Err(ArgumentsError::NotAnObject("not an object".to_owned()));
     };
+    // The reader keeps one value of a repeated key; a model's arguments may not repeat one.
+    if let Some((index, key)) = repeated_key(arguments) {
+        return Err(match sig.params.iter().find(|(n, _, _)| *n == key) {
+            Some((n, _, _)) => ArgumentsError::Repeated { param: n.clone() },
+            None => ArgumentsError::Unknown { key_index: index },
+        });
+    }
     let mut given: Vec<Option<Value>> = vec![None; sig.params.len()];
     for (k, (key, value)) in entries.iter().enumerate() {
         let name = key.as_text().unwrap_or("");
