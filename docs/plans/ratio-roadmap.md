@@ -269,7 +269,8 @@ draft when it merges, one at a time, and the files each slice owns are listed in
 - **Q2** (`if`, `if let`, `while let` and `match` values carry their condition's labels, by the
   rule in the design; adopted by the user as hardening, not a guarantee): after 11a; never open
   beside P2.
-- Status: design accepted (critic converged after four revisions); slices pending.
+- Status: design accepted (critic converged after four revisions). P1 done (PR #18, fec3d7d);
+  P0 done (PR #20; draft 0.22); D4, F, P2/P2b and Q2 pending.
 
 ## Stage L: `.ratio` text linter
 

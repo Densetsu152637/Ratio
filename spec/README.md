@@ -1,12 +1,24 @@
 # The Ratio specification
 
-Version: draft 0.21 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.22 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.21.** Errata from stage 12, prompt rendering, `model` and `think`. No
+**Changes in draft 0.22.** Errata from design slice P0 (loops and built-ins). No grammar or
+language change.
+
+- Chapter 06 `data` states the equivalence between a loop and its vectorised built-in: E-1
+  values and `Float` bits (plain index-order sums, including `list.sum`, `vec.dot`, `vec.add` and
+  `vec.mean`), E-2 the documented compensated and rescaled sums in `math` and `vec` (`norm`,
+  `normalize` and `cosine` state when they rescale), E-3 labels, E-4 errors and the exempt
+  budgets, E-5 steps and E-6 determinism (chapter 06, `data`, `math`, `vec`).
+- Chapter 03 control flow and chapter 07 resource limits carry the matching sentences, and
+  `par_map` fails with the first failure in the turn sequence (chapters 03, 07, 06 `control`).
+- Conformance: `conformance/equiv/` and `crates/ratio-eval/tests/equiv.rs`.
+
+**Changes in draft 0.21** (kept for reference). Errata from stage 12, prompt rendering, `model` and `think`. No
 grammar change.
 
 - Defusing is stated as exact rules: tag openers use a safe set (`TAG_SKIP` and `TAG_LIVE`, by
