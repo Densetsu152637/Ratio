@@ -467,8 +467,8 @@ value is" cannot be written there, and the sound reading is taken. A walk that d
 with plain operations (the bits of the loop). `mean` sums each component in index order with
 plain `+`, then divides by the count (the bits of the loop). `norm` and `normalize` rescale by
 the largest component when the plain sum of squares is not finite or is below 1e-290; `cosine`
-rescales when the dot product, or the product of the two sums of squares, is not finite or is
-below 1e-290; it is clamped to `[-1, 1]` and is 0.0 for a zero vector. `top_k` scores as
+rescales when the dot product is not finite, or the product of the two sums of squares is not
+finite or is below 1e-290; it is clamped to `[-1, 1]` and is 0.0 for a zero vector. `top_k` scores as
 `cosine` does.
 
 | Built-in | Signature | Semantics | Fails with |
