@@ -280,6 +280,16 @@ the schema validator, `ecma.rs` its `pattern` front end), on stage 6's persisten
 (`json.rs`) and the charging framework. `jsonedit.rs` edits JSON (pointers, `set`, `merge`,
 `patch`, `diff`, rendering, equality and order); `schema.rs` derives `json.schema::<T>()`.
 
+**A host's `Json`.** `Value::json_from_str(text, labels)` builds a `Json` value for a host (an
+`eval.task`'s `raw`, a fixture) by `json.parse`'s rules and limits: at most 16 MiB of text, nesting
+at most 128, at most 1,000,000 elements in a container, one value and nothing after it, integers
+that fit `Int` kept as integers and every other number a finite `Float`, on a heap of
+`JSON_FROM_STR_HEAP` (64 MiB); a failure is a `Fault` (`Invalid` with the line and column,
+`TooLarge`, `Heap`). `Json` is untrusted by construction (chapter 03), so the value needs no trust
+setting: a program reads it only through `json.decode::<T>`, as `Untrusted<T>`. `labels` are its
+secrecy labels, on every node, key and string, as the host's source rules label what it read
+(`Labels::NONE` for public data).
+
 **Charges** (the class's work `w`, charged `1 + ⌈w / 64⌉`, debited before the built-in runs
 from the arguments' sizes, with saturating arithmetic; `n` is a length, `W` a weight, `|k|` a
 key's weight, `L = ⌈log2(n + 1)⌉`):
