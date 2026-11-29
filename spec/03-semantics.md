@@ -291,8 +291,9 @@ arms, whether the guard passed or failed. A `while let` adds the tests of every 
 its final `()`. The labels are added to the value's own labels; a container keeps its summary
 (chapter 06, `data`). Adding them costs no steps or heap. Everything else stays an implicit flow
 the labels do not track: a branch used as a statement, a `var` assigned inside a branch,
-`break v`, an early `return`, a `while` condition, a raise that no `catch` arm matched and the
-`Invalid` of a `match` with no matching arm. So `n = if secret { 1 } else { 2 }` labels `n`,
+`break v`, an early `return`, a `while` condition, a raise from inside a branch, whether a
+`try` or its `catch` gave the value, a raise that no `catch` arm matched and the `Invalid` of a
+`match` with no matching arm. So `n = if secret { 1 } else { 2 }` labels `n`,
 but `if secret { n = 1 }` does not, and threat T11's residual risk is unchanged (chapter 07).
 
 **Conversations are labelled.** Labels attach to **messages**: a message appended with a
@@ -452,7 +453,9 @@ Bindings are in scope in the first block only.
 - A loop and the vectorised built-in that does the same work (chapter 06, `data`, *Loops and
   built-ins*) give the same values and raise the same error kind at the same element; the
   built-in's labels include the loop's, and add those of every callback result that decided a
-  choice, an implicit flow the loop does not track.
+  choice where the loop decides by a statement, an implicit flow the loop does not track. A loop
+  that assigns the value of a branch tracks the labels that decided it (*Implicit flows in
+  values* above), and then its labels equal the built-in's.
 - `return` leaves the enclosing function or harness; inside a closure, it leaves the closure.
 
 ## Errors

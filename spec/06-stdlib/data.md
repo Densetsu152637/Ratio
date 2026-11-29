@@ -92,7 +92,11 @@ keep these relations (the equivalence corpus, `conformance/equiv/`, tests them):
   exactly two cases, both implicit flows the loop does not track: (a) the labels of callback
   results that decided a choice (`filter`, `find`, `any`, `all`, `count`, `partition`,
   `take_while`, the sort keys); (b) the container's own labels on an empty or length-dependent
-  result (`list.sum([])` carries the list's own labels; the loop's `0` does not). A pure
+  result (`list.sum([])` carries the list's own labels; the loop's `0` does not). Case (a) is
+  an implicit flow only when the loop decides by a statement (an `if` that assigns inside its
+  branch, a `break`): a loop that assigns the value of a branch (`out = if p(x) { … } else
+  { out }`, `n = match … { … }`) tracks the labels that decided it (chapter 03, *Implicit flows
+  in values*), and its labels equal the built-in's (corpus pairs 33a and 33b). A pure
   aggregate's result carries `xs.quick()`, which equals the union of what the loop's accumulator
   collects for a non-empty list.
 - **Errors (E-4).** The same error **kind** is raised at the same **element**: the first, in
@@ -122,14 +126,16 @@ keep these relations (the equivalence corpus, `conformance/equiv/`, tests them):
 - **Chains (E-7).** `either.and_then(f(x), |a| either.and_then(g(a), |b| Ok { value: h(b) }))`,
   `result(|| { let a = f(x)?; let b = g(a)?; h(b) })` and explicit `match`es compute the same
   value when no expression raises, and the first failing step, in written order, returns its
-  `Error` unchanged (kind, message, data and site). The combinator form's labels contain the
-  `result` form's, which contain the `match` form's; they are equal when the final value
-  depends on every bound value. When an expression raises, the combinators and the `match`es
+  `Error` unchanged (kind, message, data and site). The combinator form's labels equal the
+  `match` form's (each `and_then` adds its receiver's own labels, and each `match` the own
+  labels of the variant its patterns examined, chapter 03), and contain the `result` form's;
+  all three are equal when the final value depends on every bound value. When an expression raises, the combinators and the `match`es
   propagate the raise and `result` returns it as an `Err`.
 - **Options (E-8).** Once `maybe.unwrap_or` lands (it is pending the functional-syntax slice),
   `x.unwrap_or(d)` is `x ?? d`: lazy in `d`, and the same in value, labels
-  and steps. `maybe.map(x, f)` equals `if let v = x { f(v) } else { none }` in value; its labels
-  contain it, since the `if let` drops the labels of a `none`.
+  and steps. `maybe.map(x, f)` equals `if let v = x { f(v) } else { none }` in value and labels:
+  the `if let` examines whether `x` is present, so its value carries `x`'s own labels, as
+  `maybe.map`'s does (chapter 03, *Implicit flows in values*).
 - **Lists of results (E-9).** `either.traverse(xs, f)`, `result(|| list.map(xs, |x| either.or_raise(f(x))))`
   and the loop that pushes `f(x)?` inside `result` agree on the value and on the first failing
   index, and none calls `f` after it. `either.sequence(list.map(xs, f))` agrees on the value
