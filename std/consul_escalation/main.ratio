@@ -51,7 +51,9 @@ fn review(work: Untrusted<Str>, goals: Str, kind: Review, prior: Untrusted<Criti
     match result(|| meta.harness::<Critic>(name)) {
       Ok { value } => {
         eval.label("consul_critic", name)
-        return value(work, goals, kind_text(kind))
+        // Read-only, as the inline critic is: it reads untrusted work, so injected text must not
+        // be able to steer it into acting with the caller's tools.
+        return value(work, goals, kind_text(kind)) with { permissions: { mode: plan } }
       },
       Err { error } => {
         log.warn("std:consul_escalation: the critic setting names a harness that cannot be used; the inline critic reviews instead", data: text.show(error))
@@ -67,7 +69,7 @@ fn review(work: Untrusted<Str>, goals: Str, kind: Review, prior: Untrusted<Criti
 /// The inline critic: reviews an artifact against goals on Princeps, given its earlier review if
 /// any. Read-only: no tools, plan mode. It never does the work; the takeover runs in the task's
 /// own frame.
-harness consul(artifact: Untrusted<Str>, goals: Str, kind: Review, prior: Untrusted<Critique>?) -> Untrusted<Critique>
+pub harness consul(artifact: Untrusted<Str>, goals: Str, kind: Review, prior: Untrusted<Critique>?) -> Untrusted<Critique>
   with { model: PRINCEPS, context: none, effort: high, tools: [], permissions: { mode: plan } }
 {
   let what = match kind {
@@ -118,6 +120,7 @@ pub harness task(task: TaskInput) -> Report
       }
       // A result is reviewed before it is reported; a refusal is a rejection.
       let review = if taken_over {
+        eval.label("consul_critic", "frontier")
         think.critique(reply.text, RESULT_RUBRIC, opts: { model: INDEPENDENT_CRITIC })
       } else {
         review(reply.text, RESULT_RUBRIC, Review.result, last_review)
