@@ -192,6 +192,9 @@ struct Task {
     fold_step: bool,
     /// The `model.stream` it has open (stage 12).
     stream: Option<Box<stream::OpenStream>>,
+    /// Started inside an open stream's callback: may make no effect but `session.stream`
+    /// and logging.
+    in_callback: bool,
 }
 
 impl Task {
@@ -214,6 +217,7 @@ impl Task {
             replay_cancel: None,
             fold_step: false,
             stream: None,
+            in_callback: false,
         }
     }
 }
@@ -855,14 +859,25 @@ impl Scheduler {
             self.drain_notes(id);
             // An open stream's branch may only run its callbacks (which stream and log) and ask
             // for the next item or the cancellation; anything else abandons the stream.
-            if self.tasks[id].stream.is_some() {
+            // A branch with an open stream runs its callbacks: they may run pure work (a
+            // checkpoint, a built-in on the pool, a construct whose branches are held to the
+            // same rule, a cache lookup or reading) and stream and log, and nothing else. A
+            // disallowed effect, the end or a frame's fence abandons the stream.
+            let open = self.tasks[id].stream.is_some();
+            if open || self.tasks[id].in_callback {
                 let keep = match &s {
-                    Suspend::Yield => true,
+                    Suspend::Yield
+                    | Suspend::Wait(_)
+                    | Suspend::Branches(_)
+                    | Suspend::Control(_) => true,
                     Suspend::Effect(req) => stream::allowed_while_open(&bridge::classify(req)),
-                    _ => false,
+                    Suspend::Done(_) => !open,
+                    Suspend::Fence(_) => false,
                 };
                 if !keep {
-                    self.abandon_stream(id);
+                    if open {
+                        self.abandon_stream(id);
+                    }
                     // `on_text` may only stream and log, and `until` may make no effect.
                     if let Suspend::Effect(req) = &s {
                         let e = self.fatal(&format!(
@@ -1561,6 +1576,8 @@ impl Scheduler {
             let mut t = Task::new(None, Some(p), idx, node);
             t.order.clone_from(&order);
             t.inherited = inherited;
+            // A branch started by a stream's callback is held to the callback's rule.
+            t.in_callback = self.tasks[p].stream.is_some() || self.tasks[p].in_callback;
             self.tasks.push(t);
             if let Some(f) = &mut self.tasks[p].fork {
                 f.children[idx as usize] = Some(id);

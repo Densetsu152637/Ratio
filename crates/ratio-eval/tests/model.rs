@@ -1368,3 +1368,78 @@ fn main() -> Untrusted<Streamed> {
     assert_eq!(kind(&p, &r), "Assertion");
     assert!(inner2.model_calls().is_empty());
 }
+
+/// F1: a pure `until` whose work goes to the pool (the text so far past 64 KiB) keeps the
+/// stream open, live and in replay.
+#[test]
+fn a_pure_callback_on_the_pool_keeps_the_stream_open() {
+    let p = support::prepared(
+        r#"
+fn main() -> Int {
+  let r = model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| log.info("x"),
+    until: |d: Untrusted<Str>, so_far: Untrusted<Str>| text.contains(so_far, "STOP"), opts: { model: "m" })
+  text.len(r.text)
+}
+"#,
+    );
+    let chunk = "a".repeat(40_000);
+    let setup = |h: &ScriptedHost| {
+        h.card(card("m", Location::Local));
+        h.stream_reply(
+            &[
+                chunk.as_str(),
+                chunk.as_str(),
+                chunk.as_str(),
+                "STOP",
+                "more",
+            ],
+            None,
+        );
+    };
+    let pool = ratio_eval::Pool::new(2);
+    let inner = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    setup(&inner);
+    inner.load(&p);
+    let session = inner.session();
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&inner) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = start(
+        &p,
+        "main",
+        Vec::new(),
+        Arc::clone(&tape) as Arc<dyn Host>,
+        &session,
+    )
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>)
+    .offload_to(pool.session());
+    let f = support::with_timeout(move || ratio_eval::block_on(eval));
+    assert_eq!(shown(&p, &f), "120004");
+    assert_eq!(inner.streamed(), vec![(4, true)]);
+    let text = tape.tape();
+    let inner2 = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    inner2.card(card("m", Location::Local));
+    inner2.load(&p);
+    let s2 = inner2.session();
+    let replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&inner2) as Arc<dyn Host>,
+            &text,
+            ReplayOptions::default(),
+        )
+        .expect("loads"),
+    );
+    let eval = start(
+        &p,
+        "main",
+        Vec::new(),
+        Arc::clone(&replay) as Arc<dyn Host>,
+        &s2,
+    )
+    .with_tape(Arc::clone(&replay) as Arc<dyn Tape>)
+    .offload_to(pool.session());
+    let r = support::with_timeout(move || ratio_eval::block_on(eval));
+    assert_eq!(shown(&p, &r), "120004");
+    drop(pool);
+}
