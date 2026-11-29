@@ -20,9 +20,9 @@
 //!    and `<>` stay.
 //! 2. A **bracket opener** (`[`, `［` U+FF3B) is read past a gap (gap characters,
 //!    [`GAP_RANGES`]), an optional slash and a gap (more than [`MAX_GAP`] defuse), and is
-//!    defused when the **name** that follows, read
-//!    as the longest run of characters that fold ([`ratio_ir::prompts::fold`]) to ASCII
-//!    letters, digits or `_`, gap characters inside it skipped, is one of [`BRACKET_NAMES`]
+//!    defused when the **name** that follows, read as the longest run of characters that fold
+//!    ([`ratio_ir::prompts::fold`]) to ASCII letters, digits or `_`, gap characters inside it
+//!    skipped (more than [`MAX_GAP`] of them defuse), is one of [`BRACKET_NAMES`]
 //!    (`[INST]`, `[/INST]`, `[SYSTEM_PROMPT]`, …), whole or up to its first gap character.
 //!    So `xs[i]` and `[1]` are left as they are.
 //!
@@ -54,29 +54,38 @@ fn must_defuse(rest: &str, own: &str) -> bool {
     if tag {
         return tag_live_after(it);
     }
+    // The gap, an optional slash and the gap; more than `MAX_GAP` gap characters defuse at
+    // once, so the lookahead is bounded however long the run.
     let mut gap = 0usize;
-    let skip = |it: &mut std::iter::Peekable<std::str::Chars<'_>>, gap: &mut usize| {
-        while it.peek().is_some_and(|c| is_gap(*c)) {
-            it.next();
-            *gap += 1;
+    for slash in [false, true, false] {
+        if slash {
+            if it.peek().is_some_and(|c| SLASHES.contains(c)) {
+                advance(&mut it);
+            }
+            continue;
         }
-    };
-    skip(&mut it, &mut gap);
-    if it.peek().is_some_and(|c| SLASHES.contains(c)) {
-        it.next();
-    }
-    skip(&mut it, &mut gap);
-    if gap > MAX_GAP {
-        return true;
+        while it.peek().is_some_and(|c| is_gap(*c)) {
+            advance(&mut it);
+            gap += 1;
+            if gap > MAX_GAP {
+                return true;
+            }
+        }
     }
     // A bracketed name, folded, gap characters inside it skipped; whole, or up to its first
     // gap character.
+    // More than `MAX_GAP` gap characters inside it defuse at once too (fail closed).
     let mut name = String::new();
     let mut first: Option<usize> = None;
+    let mut inner = 0usize;
     while let Some(&c) = it.peek() {
         if is_gap(c) {
             first.get_or_insert(name.len());
-            it.next();
+            advance(&mut it);
+            inner += 1;
+            if inner > MAX_GAP {
+                return true;
+            }
             continue;
         }
         let f = fold(c);
@@ -84,7 +93,7 @@ fn must_defuse(rest: &str, own: &str) -> bool {
             break;
         }
         name.push(f);
-        it.next();
+        advance(&mut it);
         if name.len() > MAX_NAME {
             break;
         }
@@ -101,14 +110,28 @@ fn tag_live_after(mut it: std::iter::Peekable<std::str::Chars<'_>>) -> bool {
     let mut skipped = 0usize;
     for set in [TAG_SKIP, SLASHES, TAG_SKIP] {
         while it.peek().is_some_and(|c| set.contains(c)) {
-            it.next();
+            advance(&mut it);
             skipped += 1;
+            // Defuse as soon as the bound is passed: the lookahead never runs on.
+            if skipped > MAX_GAP {
+                return true;
+            }
         }
     }
-    if skipped > MAX_GAP {
-        return true;
-    }
     it.peek().is_some_and(|c| !TAG_LIVE.contains(c))
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Characters an opener's lookahead consumed (debug builds), for the bound's test.
+    static LOOKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Consumes one character of an opener's lookahead (counted in debug builds).
+fn advance(it: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    #[cfg(debug_assertions)]
+    LOOKED.with(|l| l.set(l.get() + 1));
+    it.next();
 }
 
 /// The work [`defuse_into`] does on `text`: a unit per byte, and at each opener a unit per
@@ -208,6 +231,37 @@ pub fn frame_task(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An opener before a very long run of skippable characters looks at no more than the
+    /// bound: the lookahead work stays within what [`defuse_work`] charges.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_lookahead_stops_at_the_bound() {
+        let runs = [
+            (format!("<{}", " ".repeat(1_000_000)), true),
+            (format!("</{}", "/".repeat(1_000_000)), true),
+            (format!("[{}", "\u{200B}".repeat(1_000_000)), true),
+            (format!("[IN{}ST]", "\u{200B}".repeat(1_000_000)), true),
+            (format!("{}x", "< ".repeat(10_000)), false),
+        ];
+        for (text, defused) in runs {
+            LOOKED.with(|l| l.set(0));
+            let d = defuse(&text, "data");
+            let looked = LOOKED.with(std::cell::Cell::get);
+            let opens = text
+                .chars()
+                .filter(|c| TAG_OPENERS.contains(c) || BRACKET_OPENERS.contains(c))
+                .count() as u64;
+            assert!(
+                looked + text.len() as u64 <= defuse_work(&text),
+                "{looked} for {opens} openers"
+            );
+            assert!(looked <= opens * (MAX_GAP + 2 * MAX_NAME + 4) as u64);
+            if defused {
+                assert!(d.starts_with("<\\") || d.starts_with("[\\"));
+            }
+        }
+    }
 
     #[test]
     fn tags_and_markers_are_defused_and_nothing_else() {

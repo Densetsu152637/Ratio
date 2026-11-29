@@ -68,8 +68,8 @@ def tag_live_after(text, j):
         while j < len(text) and text[j] in chars:
             j += 1
             skipped += 1
-    if skipped > MAX_GAP:
-        return True
+            if skipped > MAX_GAP:
+                return True
     if j >= len(text):
         return False
     return text[j] not in TAG_LIVE
@@ -111,23 +111,26 @@ def must_defuse(text, i):
     if tag:
         return tag_live_after(text, j)
     gap = 0
-    while j < len(text) and is_gap(text[j]):
-        j += 1
-        gap += 1
-    if j < len(text) and text[j] in SLASHES:
-        j += 1
-    while j < len(text) and is_gap(text[j]):
-        j += 1
-        gap += 1
-    if gap > MAX_GAP:
-        return True
-    name, first = "", None
+    for slash in (False, True, False):
+        if slash:
+            if j < len(text) and text[j] in SLASHES:
+                j += 1
+            continue
+        while j < len(text) and is_gap(text[j]):
+            j += 1
+            gap += 1
+            if gap > MAX_GAP:
+                return True
+    name, first, inner = "", None, 0
     while j < len(text):
         c = text[j]
         if is_gap(c):
             if first is None:
                 first = len(name)
             j += 1
+            inner += 1
+            if inner > MAX_GAP:
+                return True
             continue
         f = fold(c)
         if not (f.isascii() and (f.isalnum() or f == "_")):
