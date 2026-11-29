@@ -965,9 +965,9 @@ struct Same {
     name: &'static str,
     params: &'static str,
     call: &'static str,
-    /// The call's buffer is charged to the heap up front (LV-4a), so its heap peak may differ
-    /// from the walk-and-grow it replaced; every other row keeps its heap peak exactly.
-    batched: bool,
+    /// How many heap bytes higher than before the peak may be: a buffer charged up front
+    /// (LV-4a) can raise it by a slot; every other row keeps its heap peak exactly.
+    slack: u64,
 }
 
 const fn same(name: &'static str, params: &'static str, call: &'static str) -> Same {
@@ -975,16 +975,16 @@ const fn same(name: &'static str, params: &'static str, call: &'static str) -> S
         name,
         params,
         call,
-        batched: false,
+        slack: 0,
     }
 }
 
-const fn batched(name: &'static str, params: &'static str, call: &'static str) -> Same {
+const fn slack(name: &'static str, params: &'static str, call: &'static str, bytes: u64) -> Same {
     Same {
         name,
         params,
         call,
-        batched: true,
+        slack: bytes,
     }
 }
 
@@ -1115,26 +1115,26 @@ fn same_rows() -> Vec<Same> {
             "",
             "list.sum(list.map(list.flatten([list.range(0, 70), list.range(0, 3), list.range(0, 100)]), |x| math.to_float(x) / 3.0))",
         ),
-        batched(
+        same(
             "chunk_of_slice",
             "i: [Int]",
             "list.chunk(list.slice(i, 5, 2900), 11)",
         ),
-        batched("chunk", "i: [Int]", "list.chunk(i, 7)"),
-        batched("chunk_big", "i: [Int]", "list.chunk(i, 5000)"),
-        batched("window", "i: [Int]", "list.window(list.take(i, 300), 40)"),
-        batched(
+        same("chunk", "i: [Int]", "list.chunk(i, 7)"),
+        slack("chunk_big", "i: [Int]", "list.chunk(i, 5000)", 24),
+        same("window", "i: [Int]", "list.window(list.take(i, 300), 40)"),
+        same(
             "window_none",
             "i: [Int]",
             "list.window(list.take(i, 30), 40)",
         ),
-        batched(
+        same(
             "map_indexed",
             "i: [Int]",
             "list.map_indexed(i, |k, x| k + x)",
         ),
-        batched("unique_by", "i: [Int]", "list.unique_by(i, |x| x % 10)"),
-        batched("group_by", "i: [Int]", "list.group_by(i, |x| x % 10)"),
+        same("unique_by", "i: [Int]", "list.unique_by(i, |x| x % 10)"),
+        same("group_by", "i: [Int]", "list.group_by(i, |x| x % 10)"),
     ]
 }
 
@@ -1224,13 +1224,7 @@ fn built_ins_charge_and_give_what_they_did_before_the_leaf_walks() {
                         row.name
                     ));
                 }
-                // A buffer paid for first holds at most its slots (24 bytes each; two of
-                // 3,000 for the keyed forms) beyond what the old peak reached.
-                let slack = if row.batched {
-                    2 * 24 * FLOATS as u64
-                } else {
-                    0
-                };
+                let slack = row.slack;
                 if got.heap_peak < peak || got.heap_peak > peak + slack {
                     bad.push(format!(
                         "{}: heap peak {} against {peak} (slack {slack})",
@@ -1241,6 +1235,138 @@ fn built_ins_charge_and_give_what_they_did_before_the_leaf_walks() {
         }
     }
     assert!(bad.is_empty(), "{bad:#?}\n{table}");
+}
+
+/// The smallest heap limit under which `name` returns, by bisection (a deterministic run).
+fn least_heap(p: &std::sync::Arc<ratio_eval::Prepared>, name: &str, args: &[Value]) -> u64 {
+    let runs = |heap: u64| {
+        let limits = Limits {
+            heap,
+            ..Limits::default()
+        };
+        run_with(p, name, args.to_vec(), limits)
+    };
+    let (mut lo, mut hi) = (0u64, 64 << 20);
+    assert!(matches!(runs(hi).outcome, Outcome::Returned(_)));
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if matches!(runs(mid).outcome, Outcome::Returned(_)) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
+/// Just below the heap a read-and-gather built-in needs it raises `Budget { heap }` after the
+/// steps below, and at the threshold it returns: the same limits and steps as the cursor-and-push
+/// forms (captured on `main` before the leaf walks).
+#[test]
+fn the_heap_threshold_of_flatten_and_reverse_is_where_it_was() {
+    let p = prepared(
+        "fn flatten(m: [[Float]]) -> Int { list.len(list.flatten(m)) }\nfn reverse(a: [Float]) -> Int { list.len(list.reverse(a)) }",
+    );
+    let m = matrix(100, 200);
+    let a = floats_with(20_000, 0.5, None);
+    // (name, input, least heap that suffices, steps of the run just below it, steps at it)
+    let rows: [(&str, &Value, u64, u64, u64); 2] = [
+        (
+            "flatten",
+            &m,
+            FLATTEN_LEAST,
+            FLATTEN_BELOW_STEPS,
+            FLATTEN_STEPS,
+        ),
+        (
+            "reverse",
+            &a,
+            REVERSE_LEAST,
+            REVERSE_BELOW_STEPS,
+            REVERSE_STEPS,
+        ),
+    ];
+    for (name, input, least, below_steps, steps) in rows {
+        let args = [input.clone()];
+        assert_eq!(least_heap(&p, name, &args), least, "{name}");
+        let below = Limits {
+            heap: least - 1,
+            ..Limits::default()
+        };
+        let f = run_with(&p, name, args.to_vec(), below);
+        let Outcome::Raised(e) = f.outcome else {
+            panic!("{name} returned below its threshold")
+        };
+        assert_eq!(e.budget(&p).as_deref(), Some("heap"), "{name}");
+        assert_eq!(f.steps, below_steps, "{name}: steps below");
+        let at = Limits {
+            heap: least,
+            ..Limits::default()
+        };
+        let f = run_with(&p, name, args.to_vec(), at);
+        assert!(matches!(f.outcome, Outcome::Returned(_)), "{name}");
+        assert_eq!(f.steps, steps, "{name}: steps at the threshold");
+    }
+}
+
+const FLATTEN_LEAST: u64 = 1_039_936;
+const FLATTEN_BELOW_STEPS: u64 = 322;
+const FLATTEN_STEPS: u64 = 636;
+const REVERSE_LEAST: u64 = 1_039_936;
+const REVERSE_BELOW_STEPS: u64 = 320;
+const REVERSE_STEPS: u64 = 634;
+
+/// With the token cancelled before the run, the aggregates that read a list by leaves stop
+/// within one poll interval of work (64,000 units, and up to 31 more for the leaf that crosses
+/// it), not after the whole input. The work counters exist in debug builds only.
+#[test]
+fn leaf_walks_stop_within_a_poll_interval_when_cancelled() {
+    let p = prepared(
+        "fn norm(a: [Float]) -> Int { text.show(vec.norm(a)).len() }\nfn mean(a: [Float]) -> Int { text.show(math.mean(a)).len() }\nfn argmax(a: [Float]) -> Int { text.show(math.argmax(a)).len() }\nfn mode(i: [Int]) -> Int { text.show(math.mode(i)).len() }\nfn rev(a: [Float]) -> Int { list.len(list.reverse(a)) }",
+    );
+    let a = floats_with(1_000_000, 0.5, None);
+    let i = ints_mod(1_000_000, 1000);
+    for (name, input) in [
+        ("norm", &a),
+        ("mean", &a),
+        ("argmax", &a),
+        ("mode", &i),
+        ("rev", &a),
+    ] {
+        let entry = p.find("main.ratio", name).unwrap();
+        let cancel = ratio_eval::CancelToken::new();
+        cancel.cancel();
+        let mut eval = ratio_eval::evaluate(
+            std::sync::Arc::clone(&p),
+            entry,
+            vec![input.clone()],
+            Limits::default(),
+            cancel,
+        )
+        .unwrap();
+        let f = ratio_eval::block_on(&mut eval);
+        let Outcome::Raised(e) = f.outcome else {
+            panic!("{name} returned")
+        };
+        assert_eq!(e.kind(&p), "Cancelled", "{name}");
+        if work::ENABLED {
+            // `rev` counts each element twice (the walk and its pace) and `argmax` too (the
+            // walk and its comparison); the others once.
+            let per_element = if matches!(name, "rev" | "argmax") {
+                2
+            } else {
+                1
+            };
+            for w in eval.machine().work_log() {
+                assert!(
+                    w.work <= per_element * (64_000 + 31) + 100,
+                    "{name}: `{}` did {} units of work after cancellation",
+                    w.name,
+                    w.work
+                );
+            }
+        }
+    }
 }
 
 /// (name, steps, heap peak, digest of the value, labels and summary), from `main` at `e451ca0`.

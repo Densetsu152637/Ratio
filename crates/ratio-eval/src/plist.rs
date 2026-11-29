@@ -466,7 +466,9 @@ impl List {
     /// with no `Arc` clone per node and no call per element. Pure built-ins that read a whole
     /// list use it; loops keep the owned [`Cursor`], which must outlive a step.
     ///
-    /// Counts the work the cursor counts (one unit per element) as each leaf is reached.
+    /// Counts the debug-build work as each leaf is reached: one unit per element of the whole
+    /// leaf, as the cursor counts per element, so on an early exit it can be up to 31 units
+    /// higher than the cursor's.
     pub(crate) fn leaves(&self) -> Leaves<'_> {
         let mut stack = Vec::with_capacity(usize::from(self.height()) + 1);
         stack.extend(self.root.as_deref());
