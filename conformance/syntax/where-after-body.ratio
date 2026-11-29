@@ -1,0 +1,22 @@
+// expect: parse-ok
+// tokens: kw:fn ident:area ( ident:r : ident:Float ) -> ident:Float {block ident:pi * ident:r *
+// tokens: ident:r } ctx:where {block kw:let ident:pi = float:3.14159 } ;! kw:fn ident:f ( ) ->
+// tokens: ident:Int {block ident:a ;! } ctx:where {block kw:let ident:a = int:1 ;! kw:let ident:b
+// tokens: = ident:a ;! } ;! kw:fn ident:g ( ) {block kw:let ident:where = int:1 ;! ident:where ;!
+// tokens: } ;!
+
+// Design FS-6: `where` is a keyword only directly after the `}` of a `fn` or `harness` item's
+// body; a line starting with `where` continues the item only there. Everywhere else it is an
+// identifier.
+fn area(r: Float) -> Float { pi * r * r } where { let pi = 3.14159 }
+fn f() -> Int {
+  a
+}
+where {
+  let a = 1
+  let b = a
+}
+fn g() {
+  let where = 1
+  where
+}

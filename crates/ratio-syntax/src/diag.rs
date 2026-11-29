@@ -63,11 +63,17 @@ pub enum Code {
     PositionalAfterNamed,
     /// The parser could not run (a bug or an exhausted host); nothing could be read.
     Internal,
+    /// A second `_` in one implicit closure (`f(_, _)`, `_ + _`): write a closure.
+    TwoPlaceholders,
+    /// A `_` with nothing around it to make a closure of (`let f = _`, `xs |> _`).
+    BarePlaceholder,
+    /// A `where` block that holds something other than `let` statements.
+    WhereNotLet,
 }
 
 impl Code {
     /// Every code, in numeric order (the `L` codes, then the `P` codes).
-    pub const ALL: [Code; 26] = [
+    pub const ALL: [Code; 29] = [
         Code::UnexpectedCharacter,
         Code::UnterminatedString,
         Code::InvalidEscape,
@@ -94,6 +100,9 @@ impl Code {
         Code::HeadSplitAcrossLines,
         Code::PositionalAfterNamed,
         Code::Internal,
+        Code::TwoPlaceholders,
+        Code::BarePlaceholder,
+        Code::WhereNotLet,
     ];
 
     /// The code as written in diagnostics and conformance files (`L0001`, `P0001`).
@@ -126,6 +135,9 @@ impl Code {
             Code::HeadSplitAcrossLines => "P0008",
             Code::PositionalAfterNamed => "P0009",
             Code::Internal => "P0010",
+            Code::TwoPlaceholders => "P0011",
+            Code::BarePlaceholder => "P0012",
+            Code::WhereNotLet => "P0013",
         }
     }
 

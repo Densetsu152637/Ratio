@@ -1,0 +1,14 @@
+// expect: parse-ok
+
+// Design R-5: a statement directly in a `do` block that reads as a pattern, then `<` and `-`
+// with nothing between them, is a bind. With a space it is a comparison, and `<-` in a nested
+// block is a comparison too (the checker hints).
+fn chain(x: Int) -> Result<Int> {
+  do {
+    a <- f(x)
+    Ok { value: b } <- g(a)
+    (c, _) <- pair(b)
+    h(c)
+  }
+}
+fn compare(x: Int, y: Int) -> Bool { do { x < -y } }

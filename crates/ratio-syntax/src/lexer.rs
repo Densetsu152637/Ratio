@@ -176,6 +176,8 @@ enum PendKind {
     /// The head of a `fn`, `harness` or `prompt` declaration, up to the `{` of its body.
     Head {
         prompt: bool,
+        /// A `fn` or `harness` item (not a function expression): its body may take `where`.
+        item: bool,
     },
     /// A prompt section's `{` (`if`, `else`, `for` sections; a `prompt { }` expression).
     PromptBlock,
@@ -276,6 +278,11 @@ struct Lexer<'a> {
     /// The end of the blank and comment-only region the last continuation check scanned, and its
     /// answer (so a run of blank lines is scanned once).
     cont_cache: Option<(usize, bool)>,
+    /// The body of a `fn` or `harness` item is open (it is the outermost brace).
+    item_body_open: bool,
+    /// The index of the `}` that closed the last item body: only directly after it is `where`
+    /// a keyword, and only then does a line starting with `where` continue the item.
+    closed_item_body: Option<usize>,
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -486,6 +493,8 @@ impl<'a> Lexer<'a> {
             nesting: 0,
             short_open: 0,
             cont_cache: None,
+            item_body_open: false,
+            closed_item_body: None,
         }
     }
 
@@ -899,7 +908,9 @@ impl<'a> Lexer<'a> {
             }
         }
         let tail = rest.get(i..).unwrap_or("");
-        let answer = tail.starts_with('.')
+        let after_item_body = self.last_sig.is_some() && self.last_sig == self.closed_item_body;
+        let answer = (after_item_body && starts_with_word(tail, "where"))
+            || tail.starts_with('.')
             || tail.starts_with("?.")
             || tail.starts_with("??")
             || tail.starts_with("|>")
@@ -965,7 +976,7 @@ impl<'a> Lexer<'a> {
         self.push_tok(kind, m);
         match word {
             Word::Keyword(keyword) => self.keyword_effects(keyword, ctx),
-            Word::Contextual(Contextual::Par | Contextual::Race) => {
+            Word::Contextual(Contextual::Par | Contextual::Race | Contextual::Where) => {
                 self.add_pending(PendKind::Block);
             }
             Word::Contextual(Contextual::Meta) => self.add_pending(PendKind::Record),
@@ -989,6 +1000,8 @@ impl<'a> Lexer<'a> {
             "race" => next.starts_with('{').then_some(Contextual::Race),
             "timeout" => matches!(self.prev_kind(), Some(TokenKind::Keyword(Keyword::With)))
                 .then_some(Contextual::Timeout),
+            "where" => (self.last_sig.is_some() && self.last_sig == self.closed_item_body)
+                .then_some(Contextual::Where),
             other => {
                 if stmt_start && self.in_prompt_body() {
                     Contextual::prompt_section(other)
@@ -1078,17 +1091,28 @@ impl<'a> Lexer<'a> {
                     false
                 };
                 if head {
-                    self.add_pending(PendKind::Head { prompt: false });
+                    let item = self.stack.is_empty() && next.starts_with(is_ident_start);
+                    self.add_pending(PendKind::Head {
+                        prompt: false,
+                        item,
+                    });
                 }
             }
             Keyword::Harness => {
                 if next.starts_with(is_ident_start) {
-                    self.add_pending(PendKind::Head { prompt: false });
+                    let item = self.stack.is_empty();
+                    self.add_pending(PendKind::Head {
+                        prompt: false,
+                        item,
+                    });
                 }
             }
             Keyword::Prompt => {
                 if next.starts_with(is_ident_start) {
-                    self.add_pending(PendKind::Head { prompt: true });
+                    self.add_pending(PendKind::Head {
+                        prompt: true,
+                        item: false,
+                    });
                 } else if next.starts_with('{') {
                     self.add_pending(PendKind::PromptBlock);
                 }
@@ -1158,7 +1182,7 @@ impl<'a> Lexer<'a> {
                     }
                     return BraceKind::Record;
                 }
-                PendKind::Head { prompt } => {
+                PendKind::Head { prompt, item } => {
                     let record_type = matches!(
                         self.prev_kind(),
                         Some(
@@ -1172,6 +1196,9 @@ impl<'a> Lexer<'a> {
                         return BraceKind::Record;
                     }
                     let _ = self.pendings.remove(index);
+                    if item && self.stack.is_empty() {
+                        self.item_body_open = true;
+                    }
                     return if prompt {
                         BraceKind::PromptBody
                     } else {
@@ -1388,6 +1415,14 @@ impl<'a> Lexer<'a> {
             }) => {
                 self.push_tok(kind, m);
                 self.closed_prompt_body = true;
+            }
+            Some(Frame::Delim {
+                delim: Delim::Brace(_),
+                ..
+            }) if self.stack.is_empty() && self.item_body_open => {
+                self.item_body_open = false;
+                let index = self.push_tok(kind, m);
+                self.closed_item_body = Some(index);
             }
             _ => {
                 self.push_tok(kind, m);

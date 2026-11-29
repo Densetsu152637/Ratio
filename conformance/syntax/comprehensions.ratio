@@ -1,0 +1,9 @@
+// expect: parse-ok
+
+// Design FS-1: a `for` after the first element of a list literal makes a comprehension. A
+// clause's source is a pipe expression, which `if` or `for` ends; several `if`s join with `and`.
+fn names(files: [File]) -> [Str] { [f.path for f in files if f.size > 0] }
+fn pairs(xs: [Int], ys: [Int]) -> [(Int, Int)] { [(a, b) for a in xs for b in ys if a < b] }
+fn piped(xs: [Int]) -> [Int] { [x * 2 for x in xs |> .take(3) if x > 1 if x < 9] }
+fn entries(m: Map<Str, Int>) -> [Str] { [k for (k, _) in m] }
+fn plain() -> [Int] { [1, 2, 3] }

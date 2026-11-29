@@ -1,0 +1,6 @@
+// expect: parse-error P0012 at 5:11
+
+// A bare `_` with nothing around it to be a closure of.
+fn bare() {
+  let f = _
+}

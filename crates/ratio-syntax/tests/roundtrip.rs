@@ -502,6 +502,19 @@ impl Gen {
         RecordLit { fields, span: Z }
     }
 
+    /// A `where` block (`let` statements only) for the items named `foo`: decided from the
+    /// name, so the random sequence the rest of the generator draws is unchanged.
+    fn where_block(name: &Ident) -> Option<Block> {
+        (name.name == "foo").then(|| Block {
+            stmts: vec![st(StmtKind::Let {
+                pattern: pt(PatternKind::Name(id("w"))),
+                ty: None,
+                value: ex(ExprKind::Lit(Lit::Int(1))),
+            })],
+            span: Z,
+        })
+    }
+
     fn block(&mut self, d: u32, min: usize, max: usize) -> Block {
         let stmts = self.many(min, max, |g| g.stmt(d.saturating_sub(1)));
         Block { stmts, span: Z }
@@ -1282,20 +1295,30 @@ impl Gen {
                 ty: self.opt(1, 2, |g| g.ty(2)),
                 value: self.expr(d),
             }),
-            4 | 5 => ItemKind::Fn(FnDecl {
-                name: self.lower(),
-                type_params: self.type_params(),
-                params: self.params(d),
-                ret: self.opt(1, 2, |g| g.ret_ty(2)),
-                body: self.block(d, 0, 3),
-            }),
-            6 => ItemKind::Harness(HarnessDecl {
-                name: self.lower(),
-                params: self.params(d),
-                ret: self.opt(1, 2, |g| g.ret_ty(2)),
-                config: self.opt(1, 2, |g| g.record(d.min(2))),
-                body: self.block(d, 0, 3),
-            }),
+            4 | 5 => {
+                let name = self.lower();
+                let where_ = Self::where_block(&name);
+                ItemKind::Fn(FnDecl {
+                    name,
+                    type_params: self.type_params(),
+                    params: self.params(d),
+                    ret: self.opt(1, 2, |g| g.ret_ty(2)),
+                    body: self.block(d, 0, 3),
+                    where_,
+                })
+            }
+            6 => {
+                let name = self.lower();
+                let where_ = Self::where_block(&name);
+                ItemKind::Harness(HarnessDecl {
+                    name,
+                    params: self.params(d),
+                    ret: self.opt(1, 2, |g| g.ret_ty(2)),
+                    config: self.opt(1, 2, |g| g.record(d.min(2))),
+                    body: self.block(d, 0, 3),
+                    where_,
+                })
+            }
             7 | 8 => ItemKind::Prompt(PromptDecl {
                 name: self.lower(),
                 params: self.params(d),
@@ -1470,6 +1493,7 @@ const EVERY_TAG: &[&str] = &[
     "with-timeout",
     "with",
     "do",
+    "where",
     "closure",
     "cparam",
     "fn-expr",
