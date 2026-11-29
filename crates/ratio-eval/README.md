@@ -696,7 +696,13 @@ sequence order; the step totals stay within the turn's limit; every outcome agre
 entries. In replay, effects are answered by key after the request digest is checked (lenient
 mode falls through to a live call), answers wait permuted numbers of polls when asked,
 admissions, refusals, cancellation points, timeouts, winners and failing branches come from the
-tape, each branch stops at its recorded step total, output-only effects are suppressed (the
+tape, each branch stops at its recorded step total, the replay's own ledgers hold what each
+recorded admission held and charge what each recorded completion charged (never what the
+replaying host reports: a replayed answer carries no usage; a completion the tape lacks
+diverges), a frame opens with the room its parent's ledgers had at its `frame` event (rebuilt
+from the tape's ledger events in sequence order, `steps` and `wall` from the tape's caps), so it
+opens with its recorded budgets whatever order the replay resolves its siblings in,
+output-only effects are suppressed (the
 replay never calls `emit`), replayed values keep their labels and gain those the replaying
 host's source rules give them (`Host::source_labels`), and the reply digest is compared at the
 end. Any failure raises `Replay`.
@@ -1028,6 +1034,13 @@ orders with budgets below demand; every divergence mutation: a sequence number, 
 input count, a card limit, a price, a step total, a drained and a withdrawn outcome, a blob;
 suppression and the reply digest, and `full` mode; labels kept and gained in replay; labelled
 blobs of a headless tape named by the redaction digest only; crafted tapes; the tape's size);
+`tests/replay_ledgers.rs` (a probe host between the evaluation and the tape host snapshots the
+ledgers at every effect, frame opening and close: a frame opened after sequential model and tool
+calls, and one opened beside a running sibling, replay with their recorded budgets; for forty
+random sequential programs of tool, model, stream, embedding and harness calls in nested blocks
+whose budgets refuse some calls, the replay's ledgers equal the recording's at every point, in
+order and permuted); `tests/json_from_str.rs` (a host's `Json` read as `json.parse` would, its
+labels on every part, its limits, and its decode untrusted);
 `conformance/eval/width-nested-fanout.ratio`; and `src/rng.rs`'s `ChaCha20` vector.
 
 The security review of stage 11a, round 1: `tests/review_11a.rs` (every model built-in guarded and

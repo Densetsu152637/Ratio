@@ -4833,6 +4833,11 @@ impl Machine {
         self.step_cap = Some(steps);
     }
 
+    /// In replay: each frame opens with the room the recording had (`rooms`, by its path).
+    pub(crate) fn set_rooms(&mut self, rooms: crate::frame::stack::Rooms) {
+        self.frames.set_rooms(rooms);
+    }
+
     /// Frames open and close through `host` (the scheduler's guarded host), which checks
     /// each against its own record of the parent.
     pub(crate) fn set_host(&mut self, host: Arc<dyn Host>) {
