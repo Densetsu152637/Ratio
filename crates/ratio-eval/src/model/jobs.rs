@@ -324,7 +324,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
                     pr.part("instruct", &[("max_steps", &ms)], Labels::NONE)?;
                     pr.data("goal", &goal)?;
                     if let Some(x) = &context {
-                        pr.data("context", x)?;
+                        pr.context(x)?;
                     }
                     Ok(())
                 },
@@ -445,7 +445,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
                 pr.part("instruct", &[], Labels::NONE)?;
                 pr.data("claim", &claim)?;
                 if let Some(x) = &context {
-                    pr.data("context", x)?;
+                    pr.context(x)?;
                 }
                 Ok(())
             })?

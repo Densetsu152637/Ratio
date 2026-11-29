@@ -335,6 +335,36 @@ impl<'a> Renderer<'a> {
         self.data(label, &j, labels)
     }
 
+    /// Renders a prompt's sections into this request's user message, each part keeping its
+    /// trust and labels (and the prompt value's own labels): its system text as trusted user
+    /// text, its prior turns framed as data.
+    pub(crate) fn include_prompt(&mut self, v: &Value) -> Result<(), RenderError> {
+        let own = v.quick();
+        let mut inner = Renderer::new(self.p);
+        inner.prompt(v)?;
+        self.work = self.work.saturating_add(inner.work);
+        for mut p in inner.out.system {
+            p.labels |= own;
+            p.section = "instruct";
+            self.grow(p.text.len())?;
+            self.out.user_mut().parts.push(p);
+        }
+        for m in inner.out.messages {
+            if m.role == Role::User {
+                for mut p in m.parts {
+                    p.labels |= own;
+                    self.grow(p.text.len())?;
+                    self.out.user_mut().parts.push(p);
+                }
+            } else {
+                let labels = m.labels() | own;
+                let text = m.text();
+                self.data_as("context", m.role.name(), &text, labels)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Adds a `format` part for the schema text.
     pub(crate) fn format(&mut self, schema: &str) -> Result<(), RenderError> {
         self.user("format", format_text(schema), true, Labels::NONE)

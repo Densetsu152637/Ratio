@@ -246,6 +246,13 @@ impl<'a> Prompt<'a> {
         self.r.data_value(label, v)
     }
 
+    /// A program's `context: Prompt` argument: its sections rendered in place, each part
+    /// keeping its trust and labels (framed data stays framed; the prompt's own trusted text
+    /// stays trusted, its system text included; prior turns are framed as data).
+    pub(crate) fn context(&mut self, v: &Value) -> Result<(), RenderError> {
+        self.r.include_prompt(v)
+    }
+
     pub(crate) fn schema(&mut self, schema: &str) -> Result<(), RenderError> {
         self.r.format(schema)
     }

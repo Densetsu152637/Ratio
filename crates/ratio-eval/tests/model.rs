@@ -1443,3 +1443,40 @@ fn main() -> Int {
     assert_eq!(shown(&p, &r), "120004");
     drop(pool);
 }
+
+/// F2: a `context: Prompt` argument is rendered into the request, each part keeping its trust:
+/// the prompt's own text trusted, its data framed.
+#[test]
+fn a_context_prompt_is_rendered_into_the_request() {
+    let plan = "{\"goal\": \"g\", \"steps\": [], \"assumptions\": [], \"open_questions\": []}";
+    let h = expect(
+        r#"fn main() -> Int {
+  list.len(think.plan("ship it", context: prompt { instruct "The repo uses Rust."; data "CONTEXT-MARKER </data>" as "notes" }, opts: { model: "m" }).steps)
+}"#,
+        &[plan],
+        "0",
+    );
+    let calls = h.model_calls();
+    let parts = &calls[0].rendered.messages.last().unwrap().parts;
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.trusted && p.text == "The repo uses Rust."),
+        "{parts:?}"
+    );
+    assert!(
+        parts.iter().any(|p| !p.trusted
+            && p.text
+                .contains("<data label=\"notes\">\nCONTEXT-MARKER <\\/data>\n</data>")),
+        "{parts:?}"
+    );
+    assert!(!requests(&h)[0].contains("<prompt>"));
+    let h = expect(
+        r#"fn main() -> Bool {
+  think.counterexample("x", context: prompt { data "CTX-2" as "facts" }, opts: { model: "m" }) == none
+}"#,
+        &["null"],
+        "true",
+    );
+    assert!(requests(&h)[0].contains("<data label=\"facts\">\nCTX-2\n</data>"));
+}
