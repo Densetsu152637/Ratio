@@ -316,8 +316,8 @@ either.ok	<T>(r: Result<T>) -> T?	pure	const
 either.is_ok	<T>(r: Result<T>) -> Bool	pure	const
 either.is_err	<T>(r: Result<T>) -> Bool	pure	const
 either.zip	<A, B>(a: Result<A>, b: Result<B>) -> Result<(A, B)>	pure	const
-either.sequence	<T>(rs: [Result<T>]) -> Result<[T]>	pure	const
-either.traverse	<T, U>(xs: [T], f: fn(T) -> Result<U>) -> Result<[U]>	pure	const
+either.sequence	<T>(rs: [Result<T>]) -> Result<[T]>	pure	linear
+either.traverse	<T, U>(xs: [T], f: fn(T) -> Result<U>) -> Result<[U]>	pure	linear
 maybe.map	<T, U>(x: T?, f: fn(T) -> U) -> U?	pure	const
 maybe.and_then	<T, U>(x: T?, f: fn(T) -> U?) -> U?	pure	const
 maybe.or_else	<T>(x: T?, f: fn() -> T?) -> T?	pure	const

@@ -1,5 +1,7 @@
 // builtin: either.sequence
 // case main: value ["ok 1,2,3", "err boom", "ok "]
+// case steps_all_ok: steps 30
+// case steps_early_err: steps 32
 // case first_by_index: value "err boom"
 // case calls_every_element: error User
 // case const_after_err: value "err boom"
@@ -30,6 +32,8 @@ fn first_by_index() -> Untrusted<Str> { describe(either.sequence([ok(1), bad(), 
 fn calls_every_element() -> Result<[Int]> {
   either.sequence(list.map([1, 2, 3], |x| if x == 3 { raise fail("past", "f ran on every element") } else { bad() }))
 }
+fn steps_all_ok() -> Result<[Int]> { either.sequence([ok(1), ok(2), ok(3)]) }
+fn steps_early_err() -> Result<[Int]> { either.sequence([bad(), ok(2), ok(3)]) }
 fn const_after_err() -> Untrusted<Str> { describe(either.sequence([bad(), ok(2)])) }
 fn first_ok(xs: [Int]) -> Result<Int> { xs.map(|x| ok(1)).first() ?? ok(0) }
 fn first_err(xs: [Int]) -> Result<Int> { xs.map(|x| bad()).first() ?? ok(0) }

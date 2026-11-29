@@ -3,7 +3,8 @@
 The data modules are pure unless a row says otherwise: they cost interpreter steps, by the cost
 class below, and nothing else. They are in scope
 by their short names (`text.trim(s)`, `list.map(xs, f)`), and every function whose first
-parameter is a value of the module's type can be called as a method (`s.trim()`, `xs.map(f)`).
+parameter is a value of the module's type can be called as a method (`s.trim()`, `xs.map(f)`);
+a method of the receiver's module wins over a user function of the same name.
 
 **Taint in signatures.** `S` stands for `Str` or `Untrusted<Str>`: a function given untrusted
 text returns untrusted text (chapter 03), and a function returning only scalars returns trusted
@@ -42,7 +43,7 @@ does.
 
 | Class | Work `w` | Built-ins |
 | --- | --- | --- |
-| `const` | 1 | `text.len`, `text.is_empty`, `list.len`, `list.is_empty`, `list.first`, `list.last`, `map.len`, `map.is_empty`, `json.type_of`; every `math` built-in on scalars (`abs`, `sign`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `trunc`, `to_float`, `sqrt`, `pow`, `exp`, `ln`, `log2`, `log10`, `is_nan`); `time.add`, `time.diff`, `time.date`, `time.duration`, `time.seconds`, `time.show`; every `either` and `maybe` built-in but `either.sequence` and `either.traverse` (`either.map`, `either.and_then`, `either.map_err`, `either.or_else`, `either.unwrap_or`, `either.unwrap_or_else`, `either.or_raise`, `either.ok`, `either.is_ok`, `either.is_err`, `either.zip`, `maybe.map`, `maybe.and_then`, `maybe.or_else`, `maybe.unwrap_or_else`, `maybe.ok_or`, `maybe.filter`, `maybe.zip`, `maybe.is_some`, `maybe.is_none`), whose callbacks charge their own steps |
+| `const` | 1 | `text.len`, `text.is_empty`, `list.len`, `list.is_empty`, `list.first`, `list.last`, `map.len`, `map.is_empty`, `json.type_of`; every `math` built-in on scalars (`abs`, `sign`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `trunc`, `to_float`, `sqrt`, `pow`, `exp`, `ln`, `log2`, `log10`, `is_nan`); `time.add`, `time.diff`, `time.date`, `time.duration`, `time.seconds`, `time.show`; every `either` and `maybe` built-in but the two that walk a list, which are `linear` (`either.map`, `either.and_then`, `either.map_err`, `either.or_else`, `either.unwrap_or`, `either.unwrap_or_else`, `either.or_raise`, `either.ok`, `either.is_ok`, `either.is_err`, `either.zip`, `maybe.map`, `maybe.and_then`, `maybe.or_else`, `maybe.unwrap_or_else`, `maybe.ok_or`, `maybe.filter`, `maybe.zip`, `maybe.is_some`, `maybe.is_none`), whose callbacks charge their own steps |
 | `log` | ⌈log2(n + 1)⌉; for a map built-in, times the key's size \|k\|, since every comparison walks the key (so are `m[k]`, `k in m` and `m[k] = v`) | `list.push`, `list.get`, `list.insert`, `list.remove_at`, `list.slice`, `list.take`, `list.drop`, `list.concat`, `map.get`, `map.has`, `map.set`, `map.remove`, `map.update` |
 | `nlogn` | n · ⌈log2(n + 1)⌉; where a built-in compares whole elements (`list.sort`, `list.unique`, `map.from`) n is their total weight W, since every comparison walks the values; `list.sort_by`, `list.unique_by`, `list.group_by` and `map.count_by` add W · ⌈log2(n + 1)⌉ for keys of total weight W | `list.sort`, `list.sort_by`, `list.unique`, `list.unique_by`, `list.group_by`, `map.from`, `map.count_by`, `math.median`, `math.percentile`, `math.mode`, `vec.top_k` |
 | `product` | n₁ · n₂ + c₁ + c₂: the product of the sizes of its two inputs (lines for `diff.lines` and `diff.unified`, words for `diff.words`, nodes for `json.diff` and `json.validate` (the instance's and the schema's), and for `json.patch` the document plus the operations against the operations, since each operation may copy a path through the document; characters for `text.similarity`; for a `re` built-in, the text's characters plus one and the compiled pattern's size, under [`re`](#re), where an iteration's later work and the output are debited as they are done) plus the character counts c₁ and c₂ of both inputs, all debited before running | `text.similarity`, `diff.lines`, `diff.words`, `diff.unified`, `json.diff`, `json.validate`, `json.patch`, `re.is_match`, `re.find`, `re.find_all`, `re.captures`, `re.captures_all`, `re.replace`, `re.replace_all`, `re.split` |
@@ -125,7 +126,8 @@ keep these relations (the equivalence corpus, `conformance/equiv/`, tests them):
   `result` form's, which contain the `match` form's; they are equal when the final value
   depends on every bound value. When an expression raises, the combinators and the `match`es
   propagate the raise and `result` returns it as an `Err`.
-- **Options (E-8).** `x.unwrap_or(d)` is `x ?? d`: lazy in `d`, and the same in value, labels
+- **Options (E-8).** Once `maybe.unwrap_or` lands (it is pending the functional-syntax slice),
+  `x.unwrap_or(d)` is `x ?? d`: lazy in `d`, and the same in value, labels
   and steps. `maybe.map(x, f)` equals `if let v = x { f(v) } else { none }` in value; its labels
   contain it, since the `if let` drops the labels of a `none`.
 - **Lists of results (E-9).** `either.traverse(xs, f)`, `result(|| list.map(xs, |x| either.or_raise(f(x))))`
@@ -616,7 +618,8 @@ meaning of optional chaining and is `list.map` on a present list, say).
 | `maybe.is_some` | `<T>(x: T?) -> Bool` | Whether it is present | — |
 | `maybe.is_none` | `<T>(x: T?) -> Bool` | Whether it is `none` | — |
 
-`unwrap_or` is not a built-in: the checker resolves the method `x.unwrap_or(d)` and the call
+`unwrap_or` is not a built-in, and is **pending the functional-syntax slice** (until it lands,
+`x.unwrap_or(d)` has no method to resolve to): the checker will resolve the method `x.unwrap_or(d)` and the call
 `maybe.unwrap_or(x, d)` to `x ?? d`, so that `d` is evaluated only when `x` is `none` (naming it
 as a function value is a check error).
 

@@ -1,6 +1,8 @@
 // builtin: either.traverse
 // case main: value ["ok 2,4,6", "err second", "ok "]
 // case stops_at_first_err: value "err second"
+// case steps_all_ok: steps 37
+// case steps_early_err: steps 24
 // case raises: error User
 // case ordered: value "err boom 2"
 // labels traverse_of(xs, k): [1, 2, 3] | 10
@@ -33,6 +35,8 @@ fn stops_at_first_err() -> Untrusted<Str> {
 fn ordered() -> Untrusted<Str> {
   describe(either.traverse([1, 2, 3], |x| if x >= 2 { Err { error: fail("boom", "boom {x}") } } else { ok(x) }))
 }
+fn steps_all_ok() -> Result<[Int]> { either.traverse([1, 2, 3], |x| ok(x)) }
+fn steps_early_err() -> Result<[Int]> { either.traverse([1, 2, 3], |x| if x == 1 { Err { error: fail("e", "e") } } else { ok(x) }) }
 fn raises() -> Result<[Int]> { either.traverse([1], |x| raise fail("boom", "in f")) }
 fn traverse_of(xs: [Int], k: Int) -> Result<[Int]> { either.traverse(xs, |x| ok(x + k)) }
 // Which index failed first depends on the elements the callback saw.
