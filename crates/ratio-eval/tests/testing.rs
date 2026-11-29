@@ -1,0 +1,579 @@
+//! Slice T (TS-1 to TS-3): the test runner, the testing host and its script, the refusals of
+//! the script built-ins outside tests, fixture and golden confinement, and the overlay's hashes.
+
+mod support;
+
+use std::sync::Arc;
+
+use ratio_eval::frame::Scope;
+use ratio_eval::host::Host;
+use ratio_eval::scripted::ScriptedHost;
+use ratio_eval::testing::{self, TestFiles, TestOptions, TestOutcome, TestReport};
+use ratio_eval::{CancelToken, Limits, Outcome, Value};
+
+/// The program of `files` lowered with its tests.
+fn test_program(files: &[(&str, &str)]) -> ratio_ir::Program {
+    let loaded = support::load_files(files);
+    assert!(
+        loaded.is_clean(),
+        "{:?} {:?}",
+        loaded.diagnostics,
+        loaded.modules.iter().map(|m| &m.syntax).collect::<Vec<_>>()
+    );
+    let checked = ratio_check::check(&loaded);
+    assert!(
+        checked.is_clean(),
+        "{:#?}",
+        checked
+            .diagnostics
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    );
+    ratio_ir::lower_tests(&loaded, &checked).expect("lowers")
+}
+
+fn run_with(files: &[(&str, &str)], opts: &TestOptions) -> TestReport {
+    testing::run(&test_program(files), "user:app", opts).expect("runs")
+}
+
+fn run(source: &str) -> TestReport {
+    run_with(&[("main.ratio", source)], &TestOptions::default())
+}
+
+fn outcome<'a>(r: &'a TestReport, name: &str) -> &'a testing::TestResult {
+    r.tests
+        .iter()
+        .find(|t| t.name == name)
+        .unwrap_or_else(|| panic!("no test `{name}` in {}", r.to_json()))
+}
+
+fn passes(r: &TestReport, name: &str) {
+    let t = outcome(r, name);
+    assert_eq!(t.outcome, TestOutcome::Passed, "{name}: {}", r.to_json());
+}
+
+fn fails(r: &TestReport, name: &str, kind: &str) -> String {
+    let t = outcome(r, name);
+    assert_ne!(t.outcome, TestOutcome::Passed, "{name}: {}", r.to_json());
+    assert_eq!(t.kind.as_deref(), Some(kind), "{name}: {}", r.to_json());
+    t.message.clone().unwrap_or_default()
+}
+
+#[test]
+fn tests_run_pass_and_fail() {
+    let r = run(r#"
+fn double(x: Int) -> Int { x * 2 }
+
+test "doubles" {
+  assert_eq(double(2), 4)
+}
+
+test "an expectation fails" {
+  eval.expect(double(2) == 5, "two doubled is five")
+}
+
+test "an error escapes" {
+  assert(false, "boom")
+}
+"#);
+    passes(&r, "doubles");
+    let m = fails(&r, "an expectation fails", "expectation");
+    assert!(m.contains("two doubled is five"), "{m}");
+    assert_eq!(outcome(&r, "an error escapes").outcome, TestOutcome::Error);
+    assert_eq!(r.passed, 1);
+    assert_eq!(r.failed, 2);
+    assert!(outcome(&r, "an error escapes").site.is_some());
+    // Module order, then source order.
+    let names: Vec<&str> = r.tests.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["doubles", "an expectation fails", "an error escapes"]
+    );
+}
+
+#[test]
+fn when_order_and_the_fallback() {
+    let r = run(r#"
+test "when picks its reply, the rest go in order" {
+  eval.script_model([
+    { text: "first" },
+    { when: "capital", text: "Paris" },
+    { text: "second" },
+  ])
+  let a = model.generate(prompt { task "what is the capital of France?" })
+  let b = model.generate(prompt { task "say something" })
+  let c = model.generate(prompt { task "and again" })
+  assert_eq(trust(a, "a test"), "Paris")
+  assert_eq(trust(b, "a test"), "first")
+  assert_eq(trust(c, "a test"), "second")
+}
+
+test "no scripted reply fails the test" {
+  let _ = model.generate(prompt { task "unscripted" })
+}
+"#);
+    passes(&r, "when picks its reply, the rest go in order");
+    let m = fails(&r, "no scripted reply fails the test", "script");
+    assert!(
+        m.contains("no scripted reply") && m.contains("sha256:"),
+        "{m}"
+    );
+}
+
+#[test]
+fn an_unscripted_tool_fails_the_test_and_scripted_ones_match_their_arguments() {
+    let r = run(r#"
+test "scripted reads" {
+  eval.script_tool("read_file", [
+    { when: json.encode({ path: "b.txt" }), ok: true, text: "B" },
+    { ok: true, text: "any" },
+  ])
+  let any = tools.read_file("a.txt")
+  let b = tools.read_file("b.txt")
+  eval.expect(true, "read")
+}
+
+test "unscripted tool" {
+  let _ = tools.read_file("x.txt")
+}
+"#);
+    passes(&r, "scripted reads");
+    let m = fails(&r, "unscripted tool", "script");
+    assert!(m.contains("no scripted result for `read_file`"), "{m}");
+}
+
+#[test]
+fn usage_tokens_secret_and_finish() {
+    let r = run(r#"
+test "usage counts" {
+  eval.script_model([{ text: "abcd", usage: { input: 10, output: 5 } }])
+  let _ = model.generate(prompt { task "x" })
+}
+
+test "tokens must concatenate" {
+  eval.script_model([{ text: "abc", tokens: [{ token: "ab", logprob: -0.1, top: [] }] }])
+}
+
+test "a secret reply cannot reach a hosted model" {
+  eval.script_model([{ text: "s3cret", secret: true }, { text: "never" }])
+  let s = model.generate(prompt { task "a secret" })
+  let _ = model.generate(prompt { data s as "secret" })
+}
+"#);
+    passes(&r, "usage counts");
+    assert_eq!(outcome(&r, "usage counts").tokens, 15);
+    assert_eq!(outcome(&r, "usage counts").model_calls, 1);
+    assert_eq!(
+        outcome(&r, "tokens must concatenate").kind.as_deref(),
+        Some("Invalid")
+    );
+    let t = outcome(&r, "a secret reply cannot reach a hosted model");
+    assert_eq!(t.kind.as_deref(), Some("Denied"), "{}", r.to_json());
+}
+
+#[test]
+fn samples_by_attempt_in_sample_order_under_every_seed() {
+    let source = r#"
+test "generate_n by attempt" {
+  eval.script_model([
+    { attempt: 2, text: "c" },
+    { attempt: 0, text: "a" },
+    { attempt: 1, text: "b" },
+  ])
+  let xs = model.generate_n(prompt { task "pick" }, 3)
+  assert_eq(list.map(xs, |x| trust(x, "a test")), ["a", "b", "c"])
+}
+
+test "par under jitter replays" {
+  eval.script_tool("read_file", [
+    { when: json.encode({ path: "a" }), ok: true, text: "A" },
+    { when: json.encode({ path: "b" }), ok: true, text: "B" },
+  ])
+  let pair = par { tools.read_file("a"); tools.read_file("b") }
+  eval.expect(true, "both")
+}
+
+test "a script call in a branch is refused" {
+  let pair = par { eval.script_model([]); 1 }
+}
+"#;
+    for _ in 0..3 {
+        let r = run(source);
+        passes(&r, "generate_n by attempt");
+        passes(&r, "par under jitter replays");
+        assert_eq!(
+            outcome(&r, "a script call in a branch is refused")
+                .kind
+                .as_deref(),
+            Some("Invalid"),
+            "{}",
+            r.to_json()
+        );
+    }
+}
+
+#[test]
+fn self_consistency_votes_on_exactly_the_sampled_replies() {
+    let r = run(r#"
+test "three samples" {
+  eval.script_model([
+    { sample: 0, text: "x" },
+    { sample: 1, text: "y" },
+    { sample: 2, text: "x" },
+  ])
+  let v = think.self_consistency(3, || model.generate(prompt { task "q" }), |a: Untrusted<Str>| a)
+  eval.expect(trust(v.key, "a test") == "x" and v.failures == 0, "x by two of three")
+}
+"#);
+    passes(&r, "three samples");
+}
+
+#[test]
+fn reports_are_the_same_for_any_number_of_jobs() {
+    let source = r#"
+test "a" { eval.expect(1 + 1 == 2, "sum") }
+test "b" {
+  eval.script_model([{ text: "hi" }])
+  let _ = model.generate(prompt { task "x" })
+}
+test "c" { eval.expect(false, "no") }
+test "d" { assert(true) }
+"#;
+    let one = run_with(&[("main.ratio", source)], &TestOptions::default()).to_json();
+    let four = run_with(
+        &[("main.ratio", source)],
+        &TestOptions {
+            jobs: 4,
+            ..TestOptions::default()
+        },
+    )
+    .to_json();
+    assert_eq!(one, four);
+}
+
+#[test]
+fn a_test_in_a_non_entry_module_sees_its_private_items() {
+    let r = run_with(
+        &[
+            (
+                "main.ratio",
+                "import \"lib.ratio\" as lib\npub fn main() -> Int { lib.twice(1) }\n",
+            ),
+            (
+                "lib.ratio",
+                "fn secret_helper() -> Int { 2 }\npub fn twice(x: Int) -> Int { x * secret_helper() }\ntest \"private\" { assert_eq(secret_helper(), 2) }\n",
+            ),
+        ],
+        &TestOptions::default(),
+    );
+    passes(&r, "lib.ratio::private");
+}
+
+#[test]
+fn the_overlay_changes_no_hash_and_numbers_after_the_package() {
+    let plain = "pub fn f() -> Int { 1 + 2 }\n";
+    let with_tests = "pub fn f() -> Int { 1 + 2 }\ntest \"t\" { assert_eq(f(), 3) }\n";
+    let edited = "pub fn f() -> Int { 1 + 2 }\ntest \"t\" {\n  assert_eq(f(), 3)\n  eval.expect(true, \"x\")\n}\n";
+    let base = support::program(plain);
+    for source in [with_tests, edited] {
+        let lowered = support::program(source);
+        let tested = test_program(&[("main.ratio", source)]);
+        for p in [&lowered, &tested] {
+            assert_eq!(p.packages[0].hash, base.packages[0].hash, "{source}");
+            assert_eq!(p.packages[0].closure_hash, base.packages[0].closure_hash);
+        }
+        assert_ne!(tested.packages[0].overlay_hash, [0; 32]);
+        assert_eq!(lowered.packages[0].overlay_hash, [0; 32]);
+        assert_eq!(
+            ratio_ir::canon::canonical_text(&tested, 0),
+            ratio_ir::canon::canonical_text(&base, 0)
+        );
+        // Every overlay node is numbered after the package's last.
+        let last = max_id(&base);
+        let overlay = ratio_ir::canon::overlay_text(&tested, 0).expect("an overlay");
+        assert!(overlay.starts_with("ratio-test-overlay"));
+        let test_item = tested.modules[0]
+            .items
+            .iter()
+            .flatten()
+            .find(|i| i.test.is_some())
+            .expect("the test item");
+        let ratio_ir::ItemKind::Fn(f) = &test_item.kind else {
+            panic!("a test is a function");
+        };
+        assert!(f.body.id > last, "{} after {last}", f.body.id);
+    }
+    let a = test_program(&[("main.ratio", with_tests)]);
+    let b = test_program(&[("main.ratio", edited)]);
+    assert_ne!(a.packages[0].overlay_hash, b.packages[0].overlay_hash);
+}
+
+/// The largest id of a function body of the package's own items.
+fn max_id(p: &ratio_ir::Program) -> u32 {
+    p.modules
+        .iter()
+        .flat_map(|m| m.items.iter().flatten())
+        .filter_map(|item| match &item.kind {
+            ratio_ir::ItemKind::Fn(f) => Some(f.body.id),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn the_script_built_ins_are_refused_without_the_test_flag() {
+    // An evaluation that is not a test's: the interpreter refuses before any host is asked.
+    let p = support::prepared(
+        "pub fn main() -> () { eval.script_model([{ text: \"x\" }]) }\npub fn tool() -> () { eval.script_tool(\"read_file\", []) }\n",
+    );
+    for name in ["main", "tool"] {
+        let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+        host.load(&p);
+        let session = host.session();
+        let entry = p.find("main.ratio", name).unwrap();
+        let eval = ratio_eval::evaluate_with(
+            Arc::clone(&p),
+            entry,
+            Vec::new(),
+            Limits::default(),
+            CancelToken::new(),
+            &session,
+            Arc::clone(&host) as Arc<dyn Host>,
+        )
+        .unwrap();
+        let f = ratio_eval::block_on(eval);
+        let Outcome::Raised(e) = &f.outcome else {
+            panic!("{name}: the script call must raise");
+        };
+        assert_eq!(e.kind(&p), "Invalid", "{name}");
+        assert!(host.ops_seen().is_empty(), "{name}: no host was asked");
+    }
+}
+
+#[test]
+fn fixture_and_golden_keep_their_behaviour_outside_tests() {
+    // A headless host answers `eval.fixture` from its task and `eval.golden` with `true`; the
+    // interpreter passes both on.
+    let p = support::prepared(
+        "pub fn main() -> Bool {\n  let f = eval.fixture(\"model\")\n  eval.golden(\"out\", json.stringify(f))\n}\n",
+    );
+    let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    host.load(&p)
+        .op("eval.fixture", Ok(Value::none()))
+        .op("eval.golden", Ok(Value::bool(true)));
+    let session = host.session();
+    let entry = p.find("main.ratio", "main").unwrap();
+    let eval = ratio_eval::evaluate_with(
+        Arc::clone(&p),
+        entry,
+        Vec::new(),
+        Limits::default(),
+        CancelToken::new(),
+        &session,
+        Arc::clone(&host) as Arc<dyn Host>,
+    )
+    .unwrap();
+    let f = ratio_eval::block_on(eval);
+    let Outcome::Returned(v) = &f.outcome else {
+        panic!("{:?}", f.outcome);
+    };
+    assert_eq!(v.as_bool(), Some(true));
+    let seen: Vec<String> = host.ops_seen().into_iter().map(|(b, _)| b).collect();
+    assert_eq!(seen, ["eval.fixture", "eval.golden"]);
+}
+
+/// A scratch folder for the file tests.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ratio-testing-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+const GOLDEN: &str = r#"
+test "golden" {
+  eval.expect(eval.golden("out", "line one\nline two\n"), "matches")
+}
+
+test "fixture" {
+  let f = eval.fixture("input")
+  eval.expect(json.equal(f, json.encode({ a: 1 })), "the fixture")
+}
+"#;
+
+#[test]
+fn goldens_mismatch_update_and_fixtures_read() {
+    let dir = scratch("golden");
+    std::fs::create_dir_all(dir.join("fixtures")).unwrap();
+    std::fs::write(dir.join("fixtures/input.json"), "{\"a\": 1}").unwrap();
+    let files = TestFiles::folder(&dir);
+    let opts = TestOptions {
+        files: files.clone(),
+        ..TestOptions::default()
+    };
+    let r = run_with(&[("main.ratio", GOLDEN)], &opts);
+    passes(&r, "fixture");
+    let m = fails(&r, "golden", "golden");
+    assert!(m.contains("no golden file"), "{m}");
+    let r = run_with(
+        &[("main.ratio", GOLDEN)],
+        &TestOptions {
+            update_golden: true,
+            ..opts.clone()
+        },
+    );
+    passes(&r, "golden");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("golden/out.txt")).unwrap(),
+        "line one\nline two\n"
+    );
+    passes(&run_with(&[("main.ratio", GOLDEN)], &opts), "golden");
+    // CRLF in the file compares equal.
+    std::fs::write(dir.join("golden/out.txt"), "line one\r\nline two\r\n").unwrap();
+    passes(&run_with(&[("main.ratio", GOLDEN)], &opts), "golden");
+    std::fs::write(dir.join("golden/out.txt"), "line one\nline 2\n").unwrap();
+    let m = fails(
+        &run_with(&[("main.ratio", GOLDEN)], &opts),
+        "golden",
+        "golden",
+    );
+    assert!(m.contains("-line 2") && m.contains("+line two"), "{m}");
+    // No temporary file is left behind.
+    let left: Vec<_> = std::fs::read_dir(dir.join("golden"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn embedded_files_are_read_only() {
+    let files = TestFiles::Embedded {
+        fixtures: vec![("input".into(), "{\"a\":1}".into())],
+        goldens: vec![("out".into(), "line one\nline two\n".into())],
+    };
+    let opts = TestOptions {
+        files,
+        ..TestOptions::default()
+    };
+    let r = run_with(&[("main.ratio", GOLDEN)], &opts);
+    passes(&r, "golden");
+    passes(&r, "fixture");
+    let r = run_with(
+        &[("main.ratio", GOLDEN)],
+        &TestOptions {
+            update_golden: true,
+            ..opts
+        },
+    );
+    let t = outcome(&r, "golden");
+    assert_eq!(t.kind.as_deref(), Some("Invalid"), "{}", r.to_json());
+    assert!(
+        t.message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("update goldens from the source folder")
+    );
+}
+
+#[test]
+fn bad_fixture_names_are_refused() {
+    let dir = scratch("names");
+    let opts = TestOptions {
+        files: TestFiles::folder(&dir),
+        ..TestOptions::default()
+    };
+    let r = run_with(
+        &[(
+            "main.ratio",
+            r#"
+test "dots" { let _ = eval.fixture("../secret") }
+test "separator" { let _ = eval.fixture("a/b") }
+test "device" { let _ = eval.fixture("con") }
+test "missing" { let _ = eval.fixture("absent") }
+"#,
+        )],
+        &opts,
+    );
+    for name in ["dots", "separator", "device"] {
+        assert_eq!(outcome(&r, name).kind.as_deref(), Some("Invalid"), "{name}");
+    }
+    assert_eq!(outcome(&r, "missing").kind.as_deref(), Some("NotFound"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn links_are_refused_on_every_component() {
+    let dir = scratch("links");
+    let outside = scratch("links-outside");
+    std::fs::write(outside.join("input.json"), "{}").unwrap();
+    std::fs::create_dir_all(dir.join("pkg")).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("pkg/fixtures")).unwrap();
+    let r = run_with(
+        &[(
+            "main.ratio",
+            "test \"linked\" { let _ = eval.fixture(\"input\") }\n",
+        )],
+        &TestOptions {
+            files: TestFiles::folder(&dir.join("pkg")),
+            ..TestOptions::default()
+        },
+    );
+    assert_eq!(outcome(&r, "linked").kind.as_deref(), Some("Invalid"));
+    // A link at a golden's target is replaced by the rename, never written through.
+    std::fs::create_dir_all(dir.join("pkg2/golden")).unwrap();
+    std::fs::write(outside.join("victim.txt"), "keep").unwrap();
+    std::os::unix::fs::symlink(outside.join("victim.txt"), dir.join("pkg2/golden/out.txt"))
+        .unwrap();
+    let r = run_with(
+        &[("main.ratio", GOLDEN)],
+        &TestOptions {
+            files: TestFiles::folder(&dir.join("pkg2")),
+            update_golden: true,
+            ..TestOptions::default()
+        },
+    );
+    passes(&r, "golden");
+    assert_eq!(
+        std::fs::read_to_string(outside.join("victim.txt")).unwrap(),
+        "keep"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
+}
+
+#[test]
+fn strict_script_fails_unused_replies() {
+    let source = "test \"leftover\" { eval.script_model([{ text: \"unused\" }]) }\n";
+    passes(&run(source), "leftover");
+    let r = run_with(
+        &[("main.ratio", source)],
+        &TestOptions {
+            strict_script: true,
+            ..TestOptions::default()
+        },
+    );
+    fails(&r, "leftover", "script");
+}
+
+#[test]
+fn the_clock_resets_per_test_and_timers_are_instant() {
+    let r = run(r#"
+test "first" {
+  let t = time.now()
+  eval.expect(t.micros >= 1767225600000000 and t.micros < 1767225601000000, "the start")
+}
+
+test "second" {
+  let t = time.now()
+  time.sleep(3600s)
+  eval.expect(t.micros >= 1767225600000000 and t.micros < 1767225601000000, "the start again")
+}
+"#);
+    passes(&r, "first");
+    passes(&r, "second");
+}

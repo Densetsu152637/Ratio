@@ -68,6 +68,7 @@ pub mod scripted;
 pub mod sink;
 mod stack;
 pub mod tape;
+pub mod testing;
 mod value;
 pub mod work;
 

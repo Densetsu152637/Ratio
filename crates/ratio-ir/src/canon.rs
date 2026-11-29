@@ -17,6 +17,13 @@
 //! `stdlib <STDLIB_VERSION>` lines, and ends with a `prompts` line for each group of built-in
 //! prompt texts the package uses ([`crate::prompts`], stage 12): changing a text changes the
 //! hash of every package that relies on it, and of no other.
+//!
+//! **The test overlay** (slice T). Items marked [`crate::Item::test`] are left out of the form,
+//! so the hash, and every site id, are those of the build without tests. They are written in a
+//! second form of their own, after the package's, which goes on numbering from the package's
+//! last node plus one (module by module in the form's module order, test by test in source
+//! order): adding or editing a test never moves a package node. Its `sha256` is the package's
+//! [`crate::Package::overlay_hash`].
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -53,8 +60,10 @@ pub fn quote(s: &str) -> String {
 /// at most `max_depth` deep (`None` when it is deeper).
 pub(crate) fn finish(program: &mut Program, max_depth: usize) -> Option<()> {
     for p in 0..program.packages.len() {
-        let text = write_package(program, p, max_depth)?;
+        let (text, overlay) = write_package(program, p, max_depth)?;
         program.packages[p].hash = ratio_check::sha256(text.as_bytes());
+        program.packages[p].overlay_hash =
+            overlay.map_or([0; 32], |o| ratio_check::sha256(o.as_bytes()));
     }
     Some(())
 }
@@ -72,7 +81,22 @@ pub fn canonical_text(program: &Program, package: usize) -> Option<String> {
     // bounds; it runs on a large stack as lowering does, with an explicit bound.
     crate::stack::run(|max_depth| {
         let mut copy = program.clone();
-        write_package(&mut copy, package, max_depth)
+        write_package(&mut copy, package, max_depth).map(|(text, _)| text)
+    })
+    .flatten()
+}
+
+/// The canonical form of package `package`'s test overlay, numbered after the package's own
+/// nodes; `None` when the package has no test items (or is nested too deeply to write).
+///
+/// # Panics
+///
+/// If `package` is out of range.
+#[must_use]
+pub fn overlay_text(program: &Program, package: usize) -> Option<String> {
+    crate::stack::run(|max_depth| {
+        let mut copy = program.clone();
+        write_package(&mut copy, package, max_depth).and_then(|(_, overlay)| overlay)
     })
     .flatten()
 }
@@ -82,7 +106,16 @@ struct Names {
     modules: Vec<(String, String, Vec<Option<String>>)>,
 }
 
-fn write_package(program: &mut Program, package: usize, max_depth: usize) -> Option<String> {
+/// The package's form, and its test overlay's when it has test items.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one item kind per arm, written in the form's order"
+)]
+fn write_package(
+    program: &mut Program,
+    package: usize,
+    max_depth: usize,
+) -> Option<(String, Option<String>)> {
     let names = Names {
         modules: program
             .modules
@@ -125,10 +158,15 @@ fn write_package(program: &mut Program, package: usize, max_depth: usize) -> Opt
     let _ = writeln!(w.out, "ratio-ir {IR_VERSION}");
     let _ = writeln!(w.out, "stdlib {STDLIB_VERSION}");
     let _ = writeln!(w.out, "package {}", quote(&program.packages[package].name));
-    for m in order {
+    for &m in &order {
         let module = &mut program.modules[m as usize];
         let _ = writeln!(w.out, "module {}", quote(&module.path));
-        for item in module.items.iter_mut().flatten() {
+        for item in module
+            .items
+            .iter_mut()
+            .flatten()
+            .filter(|i| i.test.is_none())
+        {
             w.out.push_str("item ");
             w.out.push_str(&quote(&item.name));
             if item.public {
@@ -172,10 +210,73 @@ fn write_package(program: &mut Program, package: usize, max_depth: usize) -> Opt
     }
     w.defs();
     w.prompt_texts();
-    let (out, too_deep) = (w.out, w.too_deep);
+    let (out, too_deep, next) = (w.out, w.too_deep, w.next);
+    // The overlay: its own form, numbered on from the package's last node.
+    let overlay = write_overlay(
+        program,
+        package,
+        &order,
+        Writer {
+            out: String::new(),
+            next,
+            names: &names,
+            enums: &enums,
+            types: &types,
+            type_local: HashMap::new(),
+            type_queue: Vec::new(),
+            enum_local: HashMap::new(),
+            enum_queue: Vec::new(),
+            depth: 0,
+            max_depth,
+            too_deep: false,
+            used: std::collections::BTreeSet::new(),
+        },
+    );
     program.enums = enums;
     program.types = types;
-    (!too_deep).then_some(out)
+    let (overlay, overlay_deep) = overlay;
+    (!too_deep && !overlay_deep).then_some((out, overlay))
+}
+
+/// The form of a package's test overlay with writer `o` (numbering on from the package's last
+/// node), `None` when the package has no test items; and whether it was too deep to write.
+fn write_overlay(
+    program: &mut Program,
+    package: usize,
+    order: &[u32],
+    mut o: Writer<'_>,
+) -> (Option<String>, bool) {
+    let has_tests = order.iter().any(|&m| {
+        program.modules[m as usize]
+            .items
+            .iter()
+            .flatten()
+            .any(|i| i.test.is_some())
+    });
+    if !has_tests {
+        return (None, false);
+    }
+    let _ = writeln!(o.out, "ratio-test-overlay {IR_VERSION}");
+    let _ = writeln!(o.out, "stdlib {STDLIB_VERSION}");
+    let _ = writeln!(o.out, "package {}", quote(&program.packages[package].name));
+    for &m in order {
+        let module = &mut program.modules[m as usize];
+        let _ = writeln!(o.out, "module {}", quote(&module.path));
+        for item in module.items.iter_mut().flatten() {
+            let Some(name) = &item.test else {
+                continue;
+            };
+            let _ = write!(o.out, "test {} {} ", quote(name), quote(&item.name));
+            if let ItemKind::Fn(f) = &mut item.kind {
+                o.func(f);
+            }
+            o.out.push('\n');
+        }
+    }
+    o.defs();
+    o.prompt_texts();
+    let deep = o.too_deep;
+    (Some(o.out), deep)
 }
 
 struct Writer<'a> {

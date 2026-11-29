@@ -8,6 +8,20 @@
 //! per-call flag, as an engine does at dispatch, so the contract suite can drive it without
 //! the guard. It records what it saw: calls in start order with their deadlines, how each
 //! cancelled call ended, the events emitted and the frames opened.
+//!
+//! **Scripted replies** (slice T, TS-2). A model call takes the first queued reply ([`Scripted`])
+//! whose `when` is a substring of the **request text** (the system text, then each message's
+//! role name and text, joined with blank lines), else the first queued reply without `when`;
+//! a reply's `attempt` and `sample`, when given, must also match (the request's attempt, and
+//! the index of the innermost branch the call is made in). With
+//! [`ScriptedHost::strict_branches`] (the testing host), a call made in a concurrent branch takes
+//! only a reply that names it (`when`, `attempt` or `sample`), and fails when none or several
+//! different ones do, so which branch gets which reply never depends on timing. A call no reply
+//! answers fails with "no scripted reply", naming the request's `model.prompt_hash` and its
+//! first 200 characters; the failure is also kept ([`ScriptedHost::script_failures`]).
+//!
+//! The host never answers `eval.script_model` or `eval.script_tool`: those script the testing
+//! host only ([`crate::testing`]), and every other host answers them `Invalid`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -20,9 +34,9 @@ use std::time::{Duration, Instant};
 use crate::frame::{FrameCtx, FrameKind, FrameOrigin, Location, MainSystem, Scope, check_within};
 use crate::host::{
     ApprovalRequest, CancelClass, CancelOutcome, ChatRequest, ConvId, ConvSelector, Countable,
-    DeniedBy, Digest, EffectCtx, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard,
-    ModelRef, ModelRequest, ModelResponse, Operation, RatioEvent, SinkRule, ToolClass,
-    ToolInvocation, ToolOutcome, Usage, sink_rule,
+    DeniedBy, Digest, EffectCtx, EffectKey, Finish, FrameOutcome, Host, HostError, HostFuture,
+    Labelled, ModelCard, ModelRef, ModelRequest, ModelResponse, Operation, RatioEvent, SinkRule,
+    TokenLogprob, ToolClass, ToolInvocation, ToolOutcome, Usage, sink_rule,
 };
 use crate::labels::Labels;
 use crate::value::Value;
@@ -53,6 +67,84 @@ pub enum Behaviour {
     /// By the text of the call's first argument: answers from that argument's list, one per
     /// call, in call order (the last repeats); an argument not listed answers `()`.
     PerArg(Vec<(String, Vec<Result<Value, String>>)>),
+}
+
+/// A scripted model reply (TS-2): which call it answers (`when`, `attempt`, `sample`) and what
+/// it answers.
+#[derive(Clone, Debug)]
+pub struct Scripted {
+    /// A substring of the request text the call must have.
+    pub when: Option<String>,
+    /// The request's attempt it answers (`ModelRequest::attempt`: samples, repairs).
+    pub attempt: Option<u32>,
+    /// The index of the innermost branch the call must be made in.
+    pub sample: Option<u32>,
+    /// The reply's text with its labels, or the error the call fails with.
+    pub answer: Result<Labelled<String>, HostError>,
+    /// What the call used. `None`: no input, and output `⌈bytes / 4⌉` (unless `count_input`).
+    pub usage: Option<Usage>,
+    /// With no `usage`: the input is counted by the host's tokenizer (`⌈bytes / 4⌉` of the
+    /// rendered request), as the testing host's default.
+    pub count_input: bool,
+    /// Token log probabilities, given when the request asks for them.
+    pub tokens: Option<Vec<TokenLogprob>>,
+    pub finish: Finish,
+}
+
+impl Scripted {
+    /// A reply of `text` with `labels`, answering any call.
+    #[must_use]
+    pub fn text(text: &str, labels: Labels) -> Scripted {
+        Scripted {
+            when: None,
+            attempt: None,
+            sample: None,
+            answer: Ok(Labelled::new(text.to_owned(), labels)),
+            usage: None,
+            count_input: false,
+            tokens: None,
+            finish: Finish::Done,
+        }
+    }
+
+    /// Whether the reply names the call it answers (what a call in a concurrent branch needs).
+    fn names_its_call(&self) -> bool {
+        self.when.is_some() || self.attempt.is_some() || self.sample.is_some()
+    }
+
+    /// What the reply answers, for comparing two replies that both match.
+    fn fingerprint(&self) -> String {
+        format!(
+            "{:?}|{:?}|{:?}|{:?}|{:?}",
+            self.answer, self.usage, self.count_input, self.tokens, self.finish
+        )
+    }
+}
+
+/// The text a scripted reply's `when` is matched against (TS-2): the system text, then each
+/// message's role name and text, joined with blank lines.
+#[must_use]
+pub fn request_text(r: &crate::prompt::Rendered) -> String {
+    let mut parts = Vec::with_capacity(1 + 2 * r.messages.len());
+    parts.push(r.system_text());
+    for m in &r.messages {
+        parts.push(m.role.name().to_owned());
+        parts.push(m.text());
+    }
+    parts.join("\n\n")
+}
+
+/// The index of the innermost branch an effect is made in: the last `.b<index>` of its branch
+/// path, else of its frame's path; `None` outside every branch.
+#[must_use]
+pub fn innermost_branch(key: &EffectKey) -> Option<u32> {
+    let last = |path: &str| {
+        path.split('/')
+            .filter(|s| !s.contains('@'))
+            .filter_map(|s| s.rsplit_once(".b").and_then(|(_, i)| i.parse::<u32>().ok()))
+            .next_back()
+    };
+    last(&key.branch).or_else(|| last(&key.frame))
 }
 
 /// A tool of the scripted table.
@@ -182,7 +274,9 @@ struct Record {
 #[derive(Default)]
 struct State {
     tools: HashMap<String, ToolSpec>,
-    replies: VecDeque<Result<Labelled<String>, String>>,
+    replies: VecDeque<Scripted>,
+    /// Calls the script could not answer, with why (the test fails on any).
+    script_failures: Vec<String>,
     cards: HashMap<String, ModelCard>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
     /// `[harness.settings."<package>"]` of the user's and the environment's configuration, by
@@ -236,9 +330,14 @@ pub struct ScriptedHost {
     frozen: AtomicBool,
     instant: AtomicBool,
     count_fails: AtomicBool,
+    /// A call in a concurrent branch takes only a reply that names it (the testing host).
+    strict: AtomicBool,
     /// The wall clock: UTC microseconds, advanced a millisecond at every reading.
     wall: std::sync::atomic::AtomicI64,
 }
+
+/// The scripted wall clock's first reading: 2026-01-01T00:00:00Z.
+const WALL_START: i64 = 1_767_225_600_000_000;
 
 impl std::fmt::Debug for ScriptedHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -271,8 +370,106 @@ impl ScriptedHost {
             frozen: AtomicBool::new(false),
             instant: AtomicBool::new(false),
             count_fails: AtomicBool::new(false),
-            // 2026-01-01T00:00:00Z.
-            wall: std::sync::atomic::AtomicI64::new(1_767_225_600_000_000),
+            strict: AtomicBool::new(false),
+            wall: std::sync::atomic::AtomicI64::new(WALL_START),
+        }
+    }
+
+    /// The host with the turn's seed `seed` (what [`Host::seed`] answers).
+    #[must_use]
+    pub fn with_seed(mut self, seed: [u8; 32]) -> ScriptedHost {
+        self.seed = seed;
+        self
+    }
+
+    /// Resets the wall clock to its first reading, 2026-01-01T00:00:00Z (the testing host does
+    /// at the start of every test and of its replay).
+    pub fn reset_clock(&self) -> &Self {
+        self.wall.store(WALL_START, Ordering::SeqCst);
+        self
+    }
+
+    /// A call made in a concurrent branch takes only a reply that names it (`when`, `attempt`
+    /// or `sample`), and fails when none, or several different ones, do (the testing host).
+    pub fn strict_branches(&self) -> &Self {
+        self.strict.store(true, Ordering::SeqCst);
+        self
+    }
+
+    /// Queues a scripted reply (TS-2).
+    pub fn script(&self, reply: Scripted) -> &Self {
+        lock(&self.st).replies.push_back(reply);
+        self
+    }
+
+    /// Records a call the script could not answer (the test fails on any).
+    pub fn script_failure(&self, why: String) {
+        lock(&self.st).script_failures.push(why);
+    }
+
+    /// The calls the script could not answer, with why, in order.
+    #[must_use]
+    pub fn script_failures(&self) -> Vec<String> {
+        lock(&self.st).script_failures.clone()
+    }
+
+    /// How many queued model replies no call took.
+    #[must_use]
+    pub fn unconsumed_replies(&self) -> usize {
+        lock(&self.st).replies.len()
+    }
+
+    /// Takes the reply for a model call (see the module documentation), or says why none
+    /// answers it.
+    fn take_reply(&self, req: &ModelRequest, key: &EffectKey) -> Result<Scripted, String> {
+        let text = request_text(&req.rendered);
+        let sample = innermost_branch(key);
+        let branch = crate::host::guard_in_branch(key);
+        let strict = branch && self.strict.load(Ordering::SeqCst);
+        let mut st = lock(&self.st);
+        let fits = |r: &Scripted| {
+            r.attempt.is_none_or(|a| a == req.attempt)
+                && r.sample.is_none_or(|s| Some(s) == sample)
+                && r.when.as_deref().is_none_or(|w| text.contains(w))
+        };
+        let chosen = if strict {
+            let named: Vec<usize> = (0..st.replies.len())
+                .filter(|&i| st.replies[i].names_its_call() && fits(&st.replies[i]))
+                .collect();
+            match named.as_slice() {
+                [] => None,
+                [first, rest @ ..] => {
+                    let f = st.replies[*first].fingerprint();
+                    if rest.iter().any(|&i| st.replies[i].fingerprint() != f) {
+                        return Err(format!(
+                            "several different scripted replies match a call in the concurrent branch `{}`: script this call with `when`",
+                            key.branch
+                        ));
+                    }
+                    Some(*first)
+                }
+            }
+        } else {
+            (0..st.replies.len())
+                .find(|&i| st.replies[i].when.is_some() && fits(&st.replies[i]))
+                .or_else(|| {
+                    (0..st.replies.len())
+                        .find(|&i| st.replies[i].when.is_none() && fits(&st.replies[i]))
+                })
+        };
+        match chosen.and_then(|i| st.replies.remove(i)) {
+            Some(r) => Ok(r),
+            None if strict => Err(format!(
+                "no scripted reply for a call in the concurrent branch `{}`: script this call with `when` (request {}: {})",
+                key.branch,
+                req.rendered.hash(),
+                text.chars().take(200).collect::<String>()
+            )),
+            None => Err(format!(
+                "no scripted reply (request {}: {})",
+                req.rendered.hash(),
+                text.chars().take(200).collect::<String>()
+            )),
         }
     }
 
@@ -302,7 +499,7 @@ impl ScriptedHost {
     pub fn reply(&self, text: &str, labels: Labels) -> &Self {
         lock(&self.st)
             .replies
-            .push_back(Ok(Labelled::new(text.to_owned(), labels)));
+            .push_back(Scripted::text(text, labels));
         self
     }
 
@@ -1094,7 +1291,7 @@ impl Host for ScriptedHost {
                     ));
                 }
             }
-            let r = lock(&self.st).replies.pop_front();
+            let r = self.take_reply(&req, &cx.key);
             let cancelled = Either(
                 Box::pin(Polls(self.polls())),
                 Box::pin(cx.cancel.cancelled()),
@@ -1103,32 +1300,37 @@ impl Host for ScriptedHost {
             if let Which::Second(()) = cancelled {
                 return Err(HostError::Cancelled(CancelOutcome::Aborted));
             }
-            match r {
-                Some(Ok(text)) => {
-                    let output = (text.value.len() as u64).div_ceil(4);
-                    let tokens = if req.logprobs {
-                        lock(&self.st).tokens.pop_front()
-                    } else {
-                        None
-                    };
-                    Ok(ModelResponse {
-                        text,
-                        usage: Usage {
-                            input_tokens: 0,
-                            output_tokens: output,
-                            cost: 0,
-                        },
-                        tokens,
-                        finish: crate::host::Finish::Done,
-                    })
+            let r = match r {
+                Ok(r) => r,
+                Err(why) => {
+                    self.script_failure(why.clone());
+                    return Err(HostError::ModelFailed {
+                        message: Labelled::plain(why),
+                    });
                 }
-                Some(Err(m)) => Err(HostError::ModelFailed {
-                    message: Labelled::plain(m),
-                }),
-                None => Err(HostError::ModelFailed {
-                    message: Labelled::plain("no scripted reply left".to_owned()),
-                }),
-            }
+            };
+            let text = r.answer?;
+            let output = (text.value.len() as u64).div_ceil(4);
+            let usage = r.usage.unwrap_or(Usage {
+                input_tokens: if r.count_input {
+                    (req.rendered.len() as u64).div_ceil(4)
+                } else {
+                    0
+                },
+                output_tokens: output,
+                cost: 0,
+            });
+            let tokens = match (req.logprobs, r.tokens) {
+                (false, _) => None,
+                (true, Some(t)) => Some(t),
+                (true, None) => lock(&self.st).tokens.pop_front(),
+            };
+            Ok(ModelResponse {
+                text,
+                usage,
+                tokens,
+                finish: r.finish,
+            })
         })
     }
 
@@ -1376,6 +1578,19 @@ impl Host for ScriptedHost {
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
         let refuse = op.secret && crate::host::operation_rule(&op.builtin) == SinkRule::Refuse;
+        // The script operations are the testing host's alone.
+        if crate::host::guard_is_script(&op.builtin) {
+            let e = HostError::Invalid {
+                message: format!(
+                    "`{}` scripts the testing host only (`ratio test`)",
+                    op.builtin
+                ),
+            };
+            lock(&self.st)
+                .ops_seen
+                .push((op.builtin.to_string(), op.args.clone()));
+            return Box::pin(async move { Err(e) });
+        }
         let answer = {
             let mut st = lock(&self.st);
             st.ops_seen.push((op.builtin.to_string(), op.args.clone()));

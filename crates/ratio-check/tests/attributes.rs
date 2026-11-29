@@ -198,6 +198,8 @@ const SINKS: &[&str] = &[
     "eval.label",
     "eval.expect",
     "eval.golden",
+    "eval.script_model",
+    "eval.script_tool",
 ];
 
 /// Every built-in's kinds of effect ([`ratio_check::Effects::names`]), reviewed: what the
@@ -439,6 +441,8 @@ const EFFECTS: &[(&str, &str)] = &[
     ("eval.mode", "other"),
     ("eval.tape", "other"),
     ("eval.golden", "write secrecy_sink"),
+    ("eval.script_model", "other secrecy_sink"),
+    ("eval.script_tool", "other secrecy_sink"),
     ("rand.int", "other"),
     ("rand.float", "other"),
     ("rand.bool", "other"),
@@ -464,6 +468,13 @@ const STORES: &[&str] = &["once"];
 /// make effects and are refused in constants and configuration (chapter 03), so they are
 /// `@local`, not `@pure`.
 const SCHEDULER: &[&str] = &["par", "race", "par_map", "par_map_settled", "timeout"];
+
+/// The test-only built-ins (design `llm-control`, slice T): chapter 06 still writes their Needs
+/// `pure`, but they are engine effects (`operate` operations of family `Eval` that only the
+/// testing host answers), refused in constants and configuration, and secrecy sinks, so no
+/// labelled value can be scripted back as an unlabelled reply. The erratum is listed for the
+/// next draft.
+const TEST_ONLY: &[&str] = &["eval.script_model", "eval.script_tool"];
 
 fn module(name: &str) -> &str {
     name.split_once('.').map_or("control", |(m, _)| m)
@@ -563,14 +574,15 @@ fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
         };
         let excepted = STORES.iter().chain(SCHEDULER).any(|n| *n == b.name);
         let combinator = needs.starts_with("as ") && !needs.contains("effect") && !excepted;
-        if has("pure") != (needs == "pure" || combinator) {
+        let test_only = TEST_ONLY.contains(&b.name.as_str());
+        if has("pure") != ((needs == "pure" && !test_only) || combinator) {
             problems.push(format!(
                 "{}: @pure is {}, Needs is `{needs}`",
                 b.name,
                 has("pure")
             ));
         }
-        let pure_ok = needs == "pure" || combinator;
+        let pure_ok = (needs == "pure" && !test_only) || combinator;
         if pure_ok && b.attrs.iter().any(|a| a == "effect" || a == "tool") {
             problems.push(format!("{}: pure in chapter 06 but has effects", b.name));
         }

@@ -664,8 +664,8 @@ fn timer<T>(name: Str, f: fn() -> T) -> T {}
 @local fn mode() -> TapeMode {}
 @local fn tape() -> TapeInfo? {}
 @effect(write) @secrecy_sink fn golden(name: Str, value: Untrusted<Str>) -> Bool {}
-@pure fn script_model(replies: [ScriptedReply]) -> () {}
-@pure fn script_tool(name: Str, replies: [ScriptedToolReply]) -> () {}
+@secrecy_sink fn script_model(replies: [ScriptedReply]) -> () {}
+@secrecy_sink fn script_tool(name: Str, replies: [ScriptedToolReply]) -> () {}
 ",
     ),
     (
