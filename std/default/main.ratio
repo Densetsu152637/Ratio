@@ -47,7 +47,7 @@ fn run(conv: Conversation, max_steps: Int) -> LoopEnd {
     if reply.tool_calls.is_empty() {
       // A steering message that arrived while the model wrote its final answer keeps the turn
       // going for one more call (docs/03-agent-engine.md#queueing-and-steering).
-      if context.pending(conv).any(|p| p.kind is steering) {
+      if context.pending(conv).any(_.kind is steering) {
         continue
       }
       break { text: reply.text, stopped: LoopStop.done }

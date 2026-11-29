@@ -51,7 +51,7 @@ pub harness fix(task: TaskInput) -> Report
 /// The test command, from the files at the project root, checking that a test setup exists
 /// rather than guessing from the language alone.
 fn test_command() -> Str {
-  let names = tools.list_dir(".").entries.map(|e| e.name)
+  let names = [e.name for e in tools.list_dir(".").entries]
   if "Cargo.toml" in names {
     return "cargo test --quiet"
   }
@@ -76,16 +76,16 @@ fn test_files_touched() -> [Untrusted<Str>] {
   let r = tools.run_command("git status --porcelain=v1 --untracked-files=all")
   r.stdout.lines()
     |> list.flat_map(|l| porcelain_paths(l.slice(3)))
-    |> list.filter(|p| re.is_match(TEST_PATH, p))
+    |> .filter(re.is_match(TEST_PATH, _))
 }
 
 /// The paths of one porcelain entry: both sides of a rename, else the one path; quotes removed.
 fn porcelain_paths(entry: Untrusted<Str>) -> [Untrusted<Str>] {
   let parts = if let (from, to) = entry.split_once(" -> ") { [from, to] } else { [entry] }
-  parts.map(|p| unquote(p.trim()))
+  [unquote(p.trim()) for p in parts]
 }
 
 fn unquote(p: Untrusted<Str>) -> Untrusted<Str> {
-  let opened = p.strip_prefix("\"") ?? p
-  opened.strip_suffix("\"") ?? opened
+  let opened = p.strip_prefix("\"").unwrap_or(p)
+  opened.strip_suffix("\"").unwrap_or(opened)
 }

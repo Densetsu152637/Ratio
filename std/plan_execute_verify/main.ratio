@@ -33,7 +33,7 @@ harness accept(step: Untrusted<PlanStep>, work: Transcript) -> Untrusted<Judgeme
   let conv = context.current()
   context.append_user(conv, prompt {
     instruct "Check whether the acceptance criterion holds now. Look at the files; do not trust the transcript's claims."
-    data step.acceptance ?? step.title as "acceptance criterion"
+    data step.acceptance.unwrap_or(step.title) as "acceptance criterion"
     data text.show(work) as "what was done"
   })
   model.loop(conv, max_steps: 8)
@@ -85,7 +85,7 @@ pub harness turn(turn: Turn) -> Reply
     }
   }
 
-  let done = plan.steps.count(|s| s.status is done)
+  let done = plan.steps.count(_.status is done)
   eval.metric("steps_done", math.to_float(done))
   eval.metric("replans", math.to_float(replans))
   context.notice(conv, "Plan finished: {done} of {plan.steps.len()} steps done. Report to the user now: what was done, what was not, and what was not verified.",
