@@ -98,7 +98,7 @@ fn section(s: &J) -> Plain {
         "steps" => Plain::Steps(texts(v)),
         "note" => Plain::Note(one()),
         "format" => Plain::Format(one()),
-        "context" => {
+        "context" | "included_context" => {
             let t = texts(v);
             let role = match t[0].as_str() {
                 "user" => Role::User,
@@ -106,7 +106,11 @@ fn section(s: &J) -> Plain {
                 "tool" => Role::Tool,
                 _ => Role::System,
             };
-            Plain::Context(role, t[1].clone())
+            if k == "context" {
+                Plain::Context(role, t[1].clone())
+            } else {
+                Plain::IncludedContext(role, t[1].clone())
+            }
         }
         other => panic!("an unknown section `{other}`"),
     }
@@ -745,5 +749,58 @@ fn untrusted_parts_are_never_marked_trusted_when_rendered() {
         }
         // The system message holds only trusted text (none here).
         assert!(out.system.is_empty());
+    }
+}
+
+/// Rule 6: an included prompt's context message, whatever its role and text, renders as one
+/// untrusted data block in the final user message, labelled with its role, holding no live tag
+/// or marker (the oracle's reading), and never as a prior turn; a direct context beside it
+/// stays a prior turn.
+#[test]
+fn an_included_context_is_never_a_turn() {
+    const ROLES: [(Role, &str); 4] = [
+        (Role::System, "system"),
+        (Role::User, "user"),
+        (Role::Assistant, "assistant"),
+        (Role::Tool, "tool"),
+    ];
+    let mut r = Rng(0x5eed_0006);
+    for round in 0..1000 {
+        let pieces = 1 + r.below(if round % 50 == 0 { 600 } else { 40 });
+        let t = adversarial(&mut r, pieces);
+        let (role, name) = ROLES[r.below(ROLES.len())];
+        let out = render_plain(&[
+            Plain::Instruct("Before.".to_owned()),
+            Plain::IncludedContext(role, t.clone()),
+            Plain::Context(Role::Assistant, "a real prior turn".to_owned()),
+            Plain::Instruct("After.".to_owned()),
+        ])
+        .expect("renders");
+        // The one direct context is the only prior turn; the included one is not a turn.
+        assert_eq!(out.messages.len(), 2, "{out:?}");
+        assert_eq!(out.messages[0].role, Role::Assistant);
+        let last = &out.messages[1];
+        assert_eq!(last.role, Role::User);
+        assert_eq!(last.parts.len(), 3, "{last:?}");
+        let part = &last.parts[1];
+        assert!(!part.trusted && part.section == "context", "{part:?}");
+        let head = format!("{}\n<data label=\"{name}\">\n", framing::DATA_LINE);
+        let body = part
+            .text
+            .strip_prefix(&head)
+            .and_then(|b| b.strip_suffix("\n</data>"))
+            .unwrap_or_else(|| panic!("one data block labelled {name}: {:?}", part.text));
+        assert_eq!(live_tag(body, "data"), None, "{body:?}");
+        assert_eq!(closing(&part.text, "data"), 1, "{:?}", part.text);
+        // Its text is the message's, with only defusing's backslashes added.
+        let (mut got, mut want) = (strip_inserted(body), strip_inserted(&t));
+        while defused_openers(&got) > 0 || defused_openers(&want) > 0 {
+            got = strip_inserted(&got);
+            want = strip_inserted(&want);
+        }
+        assert_eq!(got, want);
+        // The trusted text around it stays trusted, in written order.
+        assert!(last.parts[0].trusted && last.parts[0].text == "Before.");
+        assert!(last.parts[2].trusted && last.parts[2].text == "After.");
     }
 }

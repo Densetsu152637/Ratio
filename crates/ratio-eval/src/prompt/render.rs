@@ -17,7 +17,12 @@
 //! | `format T` | the format heading and `T`'s JSON Schema |
 //! | `note x` | `Note: x` |
 //! | `context t` | `t`'s messages, as prior turns |
+//! | an included `context t` | each message framed as data, labelled with its role, in place |
 //! | `image` | refused (`Unsupported`): no model card here takes images |
+//!
+//! An included prompt (an `include` section, or a built-in's `context: Prompt` argument) is
+//! rendered by framing rule 6: its `context` sections are not prior turns but framed data in
+//! the user message, so no text from a transcript can stand as a turn of its own.
 //!
 //! The parts of the final user message are joined with blank lines. A prompt with no user
 //! content is `Invalid`. Rendering is deterministic, and [`Rendered::canonical`] is the text
@@ -227,6 +232,9 @@ pub(crate) struct Renderer<'a> {
     pub out: Rendered,
     pub work: u64,
     size: usize,
+    /// Rendering an included prompt: every `context` section is framed as data (rule 6), not
+    /// only those an `include` section marked.
+    included: bool,
 }
 
 impl<'a> Renderer<'a> {
@@ -236,6 +244,7 @@ impl<'a> Renderer<'a> {
             out: Rendered::default(),
             work: 0,
             size: 0,
+            included: false,
         }
     }
 
@@ -247,6 +256,7 @@ impl<'a> Renderer<'a> {
             out,
             work: 0,
             size,
+            included: false,
         }
     }
 
@@ -337,10 +347,12 @@ impl<'a> Renderer<'a> {
 
     /// Renders a prompt's sections into this request's user message, each part keeping its
     /// trust and labels (and the prompt value's own labels): its system text as trusted user
-    /// text, its prior turns framed as data.
+    /// text, and its `context` sections framed as data in place (rule 6, as for an `include`
+    /// section: [`Renderer::context`]).
     pub(crate) fn include_prompt(&mut self, v: &Value) -> Result<(), RenderError> {
         let own = v.quick();
         let mut inner = Renderer::new(self.p);
+        inner.included = true;
         inner.prompt(v)?;
         self.work = self.work.saturating_add(inner.work);
         for mut p in inner.out.system {
@@ -352,20 +364,14 @@ impl<'a> Renderer<'a> {
         for m in inner.out.messages {
             for mut p in m.parts {
                 p.labels |= own;
-                // Untrusted text from a `context` section (a prior turn of any role) is
-                // framed as data here; framed data stays as it was framed, and the
-                // prompt's own trusted text stays trusted.
-                if p.section == "context" && !p.trusted {
-                    let label = if m.role == Role::User {
-                        "user"
-                    } else {
-                        m.role.name()
-                    };
-                    self.data_as("context", label, &p.text, p.labels)?;
-                } else if m.role == Role::User {
+                if m.role == Role::User {
+                    // Trusted text stays trusted, framed data (an included context's turns
+                    // among it) stays as it was framed.
                     self.grow(p.text.len())?;
                     self.out.user_mut().parts.push(p);
                 } else {
+                    // No prior turn is left when every context is framed; fail closed if one
+                    // ever is.
                     self.data_as("context", m.role.name(), &p.text, p.labels)?;
                 }
             }
@@ -479,7 +485,7 @@ impl<'a> Renderer<'a> {
                 }
                 SectionKind::Context => {
                     let x = s.values.first().cloned().unwrap_or_default();
-                    self.context(&x, labels)?;
+                    self.context(&x, labels, s.included || self.included)?;
                 }
                 // `include` was spliced when the prompt was built.
                 SectionKind::Include => {}
@@ -494,8 +500,11 @@ impl<'a> Renderer<'a> {
     }
 
     /// A transcript's messages, as prior turns (each keeps its text as recorded: untrusted
-    /// texts in it are framed as they are there).
-    fn context(&mut self, t: &Value, labels: Labels) -> Result<(), RenderError> {
+    /// texts in it are framed as they are there); or, for an included prompt's (`framed`),
+    /// each message framed as data where the section was written, labelled with its role
+    /// ([`included_turn_label`]; framing rule 6). Every message of a transcript is untrusted, so
+    /// nothing of it stays unframed; a system message is framed once, as `system`.
+    fn context(&mut self, t: &Value, labels: Labels, framed: bool) -> Result<(), RenderError> {
         let Some(items) = t.elements() else {
             return Err(RenderError::Unsupported(
                 "a `context` section of a conversation handle needs the engine's conversations"
@@ -503,11 +512,12 @@ impl<'a> Renderer<'a> {
             ));
         };
         // Prior turns go before the final user message.
-        let pending = self
-            .out
-            .messages
-            .last()
-            .is_some_and(|m| m.role == Role::User);
+        let pending = !framed
+            && self
+                .out
+                .messages
+                .last()
+                .is_some_and(|m| m.role == Role::User);
         let tail = if pending {
             self.out.messages.pop()
         } else {
@@ -524,6 +534,10 @@ impl<'a> Renderer<'a> {
                 .and_then(|x| x.as_text().map(str::to_owned))
                 .unwrap_or_default();
             let l = labels | m.quick();
+            if framed {
+                self.data_as("context", included_turn_label(role), &text, l)?;
+                continue;
+            }
             if role == Role::System {
                 self.work = self.work.saturating_add(framing::defuse_work(&text));
             }
@@ -552,6 +566,12 @@ impl<'a> Renderer<'a> {
         }
         Ok((self.out, self.work))
     }
+}
+
+/// The label an included prompt's `context` message is framed under: its role's name.
+#[must_use]
+pub fn included_turn_label(role: Role) -> &'static str {
+    role.name()
 }
 
 /// A prior turn of a `context` section: the message as recorded, untrusted. A transcript's
@@ -623,6 +643,8 @@ pub enum Plain {
     Format(String),
     /// A prior message of a `context` section.
     Context(Role, String),
+    /// A message of an included prompt's `context` section: framed as data, in place.
+    IncludedContext(Role, String),
 }
 
 /// Renders text sections by the rules [`Renderer`] follows (the same helpers, so the same
@@ -661,6 +683,11 @@ pub fn render_plain(sections: &[Plain]) -> Result<Rendered, RenderError> {
             Plain::Context(role, t) => {
                 prior.push(prior_turn(*role, t.clone(), Labels::NONE));
             }
+            Plain::IncludedContext(role, t) => tail.push(part(
+                "context",
+                framing::frame_data(included_turn_label(*role), t),
+                false,
+            )),
         }
     }
     let prior_size: usize = prior.iter().map(|m| m.parts[0].text.len()).sum();

@@ -845,7 +845,16 @@ messages a request sends, by the rules of chapter 05: `system` sections go to th
 message, joined with blank lines; the other sections render in written order into the final
 user message, joined with blank lines; `context` sections become prior messages (a
 transcript's system message a prior user turn holding it framed as data; a `context: Prompt`
-argument's sections are rendered in place, each keeping its trust). Every
+argument's sections are rendered in place, each keeping its trust). An **included** prompt's
+`context` is never a prior turn (framing rule 6): sections an `include` copies are marked as
+included (`Section::included`, kept through nested includes, copies and relabelling, and part
+of prompt equality), and the renderer frames each message of an included `context` as data
+labelled with its role (`included_turn_label`; a system message once, as `system`), in place in
+the final user message. A `context: Prompt` argument (`Renderer::include_prompt`) is rendered
+by the same path, every `context` of it treated as included; its system text becomes trusted
+user text as before. Since this fix a program that includes a prompt with a `context` renders,
+and hashes (`model.prompt_hash`, cache keys, tape request digests), differently: its forged
+turns are now data. Every
 rendered part keeps whether it is the program's own trusted text or framed data (and the labels
 of the values it came from), so a host sends each in the channel it belongs to.
 [`prompt::framing`](src/prompt/framing.rs) holds the helpers the engine must match. Defusing

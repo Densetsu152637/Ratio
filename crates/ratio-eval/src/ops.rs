@@ -141,6 +141,7 @@ pub(crate) fn eq(a: &Value, b: &Value) -> bool {
             x.sections.len() == y.sections.len()
                 && x.sections.iter().zip(y.sections.iter()).all(|(s, t)| {
                     s.kind == t.kind
+                        && s.included == t.included
                         && s.format == t.format
                         && s.values.len() == t.values.len()
                         && s.values.iter().zip(t.values.iter()).all(|(p, q)| eq(p, q))
