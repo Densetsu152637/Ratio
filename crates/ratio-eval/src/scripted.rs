@@ -230,6 +230,7 @@ pub struct ScriptedHost {
     jitter: AtomicU64,
     rogue: AtomicBool,
     frozen: AtomicBool,
+    instant: AtomicBool,
     count_fails: AtomicBool,
     /// The wall clock: UTC microseconds, advanced a millisecond at every reading.
     wall: std::sync::atomic::AtomicI64,
@@ -264,6 +265,7 @@ impl ScriptedHost {
             jitter: AtomicU64::new(0),
             rogue: AtomicBool::new(false),
             frozen: AtomicBool::new(false),
+            instant: AtomicBool::new(false),
             count_fails: AtomicBool::new(false),
             // 2026-01-01T00:00:00Z.
             wall: std::sync::atomic::AtomicI64::new(1_767_225_600_000_000),
@@ -431,6 +433,12 @@ impl ScriptedHost {
     /// A host whose timer never fires.
     pub fn frozen_timer(&self) -> &Self {
         self.frozen.store(true, Ordering::SeqCst);
+        self
+    }
+
+    /// A host whose timer fires at once, whatever the deadline.
+    pub fn instant_timer(&self) -> &Self {
+        self.instant.store(true, Ordering::SeqCst);
         self
     }
 
@@ -1409,6 +1417,9 @@ impl Host for ScriptedHost {
     fn timer(&self, at: Instant) -> HostFuture<()> {
         if self.frozen.load(Ordering::SeqCst) {
             return Box::pin(Never);
+        }
+        if self.instant.load(Ordering::SeqCst) {
+            return Box::pin(std::future::ready(()));
         }
         Box::pin(crate::host::sleep::Sleep::until(at))
     }

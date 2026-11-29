@@ -101,10 +101,9 @@ impl Scheduler {
         if matches!(call, Call::StreamCancel) && !s.cancelling {
             s.token.cancel();
             s.cancelling = true;
-            let grace = self.abort_grace;
-            let bound = self.bound_timer(grace);
+            let bound = self.stream_grace();
             if let Some(s) = self.tasks[id].stream.as_mut() {
-                s.bound = Some(bound);
+                s.bound = bound;
             }
         }
         self.tasks[id].state = State::Streaming;
@@ -156,10 +155,9 @@ impl Scheduler {
                     s.deltas.pop();
                     s.overrun = true;
                     s.token.cancel();
-                    let grace = self.abort_grace;
-                    let bound = self.bound_timer(grace);
+                    let bound = self.stream_grace();
                     if let Some(s) = self.tasks[id].stream.as_mut() {
-                        s.bound = Some(bound);
+                        s.bound = bound;
                     }
                     self.tasks[id].state = State::Streaming;
                     return true;
@@ -193,6 +191,13 @@ impl Scheduler {
             }
         }
         true
+    }
+
+    /// The abort grace a cancelled stream has to end, or none while replaying: the replayed
+    /// stream ends at once with the taped outcome and the taped usage, and a host timer that
+    /// fires early must not swap that charge for all the request held.
+    fn stream_grace(&self) -> Option<HostFuture<()>> {
+        (!self.replaying()).then(|| self.bound_timer(self.abort_grace))
     }
 
     /// Completes a closed stream's reservations with what it used.
@@ -266,10 +271,9 @@ impl Scheduler {
             return;
         };
         s.token.cancel();
-        let grace = self.abort_grace;
         let mut s = *s;
         s.cancelling = true;
-        s.bound = Some(self.bound_timer(grace));
+        s.bound = self.stream_grace();
         self.abandoned.push(s);
     }
 

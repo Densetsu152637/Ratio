@@ -1510,6 +1510,15 @@ fn until_first() -> (Bool, Int) {
   (r is Ok, spent().tokens)
 }
 
+fn then_another() -> (Bool, Bool) {
+  with { budget: { tokens: 300 } } {
+    let r = result(|| model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| log.info("d"),
+      until: |d: Untrusted<Str>, so_far: Untrusted<Str>| true, opts: { model: "m" }))
+    let g = result(|| model.generate(prompt { instruct "Again." }, opts: { model: "m" }))
+    (r is Ok, g is Ok)
+  }
+}
+
 fn whole() -> (Bool, Int) {
   let r = result(|| model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| log.info("d"), opts: { model: "m" }))
   (r is Ok, spent().tokens)
@@ -1522,6 +1531,16 @@ fn record_and_replay(
     p: &Arc<Prepared>,
     name: &str,
     setup: &dyn Fn(&ScriptedHost),
+) -> (String, String, Arc<ScriptedHost>) {
+    record_and_replay_with(p, name, setup, false)
+}
+
+/// [`record_and_replay`], replaying under a host whose timer fires at once when `instant`.
+fn record_and_replay_with(
+    p: &Arc<Prepared>,
+    name: &str,
+    setup: &dyn Fn(&ScriptedHost),
+    instant: bool,
 ) -> (String, String, Arc<ScriptedHost>) {
     let inner = Arc::new(ScriptedHost::new("turn", Scope::session()));
     inner.card(card("m", Location::Local));
@@ -1545,6 +1564,9 @@ fn record_and_replay(
     let text = tape.tape();
     let inner2 = Arc::new(ScriptedHost::new("turn", Scope::session()));
     inner2.card(card("m", Location::Local));
+    if instant {
+        inner2.instant_timer();
+    }
     inner2.load(p);
     let s2 = inner2.session();
     let replay = Arc::new(
@@ -1589,6 +1611,32 @@ fn a_stream_past_its_grace_is_charged_the_same_in_replay() {
     assert!(tokens_of(&live) >= 200, "all it held: {live}");
     assert_eq!(live, replayed);
     assert!(h.streamed().is_empty(), "the host never ended it");
+}
+
+/// A recorded cancelled stream (the host ended it with a report) replays cleanly under a host
+/// whose timer fires at once: replay arms no abort grace, so the taped usage is charged rather
+/// than all the request held.
+#[test]
+fn a_cancelled_stream_replays_cleanly_when_the_timer_fires_at_once() {
+    let p = support::prepared(CHARGED);
+    let usage = Usage {
+        input_tokens: 3,
+        output_tokens: 1,
+        cost: 0,
+    };
+    // The stream holds 202 tokens of a 300 budget and is charged 4, so the next call (202
+    // more) is admitted; charged all it held, the replay would refuse it and diverge.
+    let (live, replayed, _) = record_and_replay_with(
+        &p,
+        "then_another",
+        &|h| {
+            h.stream_reply(&["1 ", "2 ", "3 "], Some(usage));
+            h.reply("again", Labels::NONE);
+        },
+        true,
+    );
+    assert_eq!(live, "[true,true]");
+    assert_eq!(live, replayed);
 }
 
 /// F4: a stream past its bounds fails and is charged what the host reported for the
