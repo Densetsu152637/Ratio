@@ -396,7 +396,7 @@ pub harness generic_bad(x: Result<Int>) -> Int { 1 }
 
 #[test]
 fn a_function_result_is_refused_at_the_authored_boundary_with_its_own_message() {
-    let src = r#"
+    let src = r"
 fn load(name: Untrusted<Str>) -> harness() -> fn() -> Int {
   meta.harness::<harness() -> fn() -> Int>(name)
 }
@@ -404,7 +404,7 @@ fn load(name: Untrusted<Str>) -> harness() -> fn() -> Int {
 fn data(name: Untrusted<Str>) -> harness() -> Str {
   meta.harness::<harness() -> Str>(name)
 }
-"#;
+";
     let r = registry(&[(Source::User, "app", "main.ratio", src)]);
     let builtin = MemoryRegistry::new();
     let loaded = ratio::Loader::new(&r, &builtin).load(&QualifiedName::parse("user:app").unwrap());
