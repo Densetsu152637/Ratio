@@ -613,7 +613,9 @@ else, raises `Invalid`). The engine checks the key (`ratio_check::is_setting_key
 digits and `_`, 1 to 64 characters; else `Invalid`, the host not asked), answers `none` itself,
 without asking the host, for an authored package (`Prepared::call_site_package`), and bounds the
 answer before it is recorded or used, so a replay takes it from the tape and a crafted tape entry
-is bounded the same way.
+is bounded the same way. Model-written code cannot read a setting itself (an authored package gets
+`none`); a package may pass its own setting on like any trusted value, so settings must not hold
+secrets.
 
 **The contract suite** ([`src/host_tests.rs`](src/host_tests.rs), feature `host-tests`) is what
 every host must do, driven through the raw trait without the guard: `frames` (a child wider than
