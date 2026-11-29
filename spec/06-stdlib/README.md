@@ -167,6 +167,25 @@ type Streamed = { text: Str, stopped: StreamStop }
 enum Backoff { Fixed { delay: Duration }, Exponential { start: Duration, factor: Float, max: Duration } }
                                                                    // retry (control)
 enum CacheScope { turn, frame, session }                           // cached (control)
+
+// Tests and scored suites (eval)
+type EvalTask = { id: Str, text: Untrusted<Str>, raw: Json }      // eval.task; a suite scorer's task
+type ScriptedReply = {                                             // eval.script_model
+  when?: Str, text?: Str, json?: Json, tool_calls?: [ToolCall], error?: ErrorKind,
+  usage?: ScriptedUsage,        // default: input counted by the test tokenizer, output ⌈bytes / 4⌉, cost 0
+  tokens?: [TokenLogprob],      // must concatenate to the reply's text
+  secret?: Bool,                // the reply is labelled with the test label source
+  finish?: Finish,
+  attempt?: Int,                // matches the request's attempt (samples, repairs)
+  sample?: Int,                 // matches the index of the innermost branch the call is made in
+}
+type ScriptedUsage = { input: Int, output: Int, cost?: Money }
+type ScriptedToolReply = { when?: Json, ok: Bool, text: Str, denied?: DeniedBy }   // eval.script_tool
+type RunRecord = {                                                 // a suite scorer's run
+  reply: Untrusted<Str>, ok: Bool, error?: ErrorKind,
+  scores: Map<Str, Float>, expectations: Map<Str, Bool>, labels: Map<Str, Str>,
+  spent: Spent,
+}
 // Countable (model.count_tokens): a bound, not a type: Str or Untrusted<Str>, Prompt, Conversation
 ```
 

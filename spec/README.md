@@ -1,12 +1,45 @@
 # The Ratio specification
 
-Version: draft 0.31 (2026-11-30). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.32 (2026-11-30). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.31.** Errata from the rule 6 fix (included prompts' `context`). No grammar
+**Changes in draft 0.32.** Tests and scored suites (slice T; design `llm-control.md`, TS-1 to
+TS-5). No grammar change; the `eval` built-ins gain run-time behaviour, and the script built-ins
+change class.
+
+- Chapter 03, *Tests*: the test build (each `test` block a nullary function of its module, the
+  overlay, left out of the IR hash and numbered after the package's nodes, so no hash or site id
+  changes), the test's session (`test@<index>`, unattended, `sees` only `secrets`, its seed),
+  the testing host (its clock reset per test and replay, instant timers, hosted models but
+  `local` and `local:<name>`, `trust` and `as_task` answered with the value), ordering under
+  concurrency, the outcome, and every test run twice (recorded, then replayed under a permuted
+  completion order). Tests run for `ratio test` as well as `imperium harness test`.
+- Chapter 06, `eval`: `eval.script_model` and `eval.script_tool` are `engine` effects and
+  secrecy sinks (no longer `pure`), refused by the interpreter without the test flag and by
+  every host but the testing host; `when` matching, with `attempt` and `sample`; tool results
+  matched by `when` containment; the folder layout of fixtures and goldens (`<dir>/fixtures/`
+  and `<dir>/golden/`, or `<stem>.fixtures/` and `<stem>.golden/`), their confinement and
+  bounds, and the embedded `std` packages' read-only copies. A new section, *Scored suites*:
+  the suite file, the separate scorer pinned by its hash, `RunRecord`, the report, and the
+  baseline comparison with its tie rule.
+- Chapter 06, shared types: `ScriptedReply` gains `usage`, `tokens`, `secret`, `finish`,
+  `attempt` and `sample`; `ScriptedUsage` and `RunRecord` are added; `EvalTask` and
+  `ScriptedToolReply` are listed.
+- Chapter 10: `ratio test` and `ratio eval`, `conformance/tests/` and `conformance/suites/`, and
+  the host contract suite's `scripts` case.
+- **Deviations from the design, accepted:** a test's frame sees `secrets` (the design said
+  empty); a test runs as a session entry, not a frame of a new kind; `ScriptedReply.tool_calls`
+  is refused until a host API carries tool calls in a model reply; in a branch a reply named by
+  `attempt` or `sample` names its call; a routed model reference reaches no host as its route
+  under host API 3 (slice D's to carry); a suite reports tokens as one total (a tape keeps no
+  split) and labelled replies as `[secret: <digest>]`.
+- **Compatibility.** No `IR_VERSION`, `TAPE_VERSION` or `HOST_API_VERSION` change; package hashes
+  do not change. A host must answer the script operations with `Invalid`.
+
+**Changes in draft 0.31** (kept for reference). Errata from the rule 6 fix (included prompts' `context`). No grammar
 change and no built-in added.
 
 - Chapter 05, framing rule 6 and the `include` row: an included prompt's `context` (through an

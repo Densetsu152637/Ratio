@@ -1,8 +1,8 @@
 # Testing and scoring harnesses: `ratio test` and `ratio eval`
 
-Slice T of the finer-control design (`docs/design/llm-control.md`, on its own branch until it merges; TS-1 to TS-5). This page
-describes what the code does; the specification's own text is updated by the errata the slice
-lists, in a later draft.
+Slice T of the [finer-control design](design/llm-control.md) (TS-1 to TS-5; specification draft 0.32). This page
+describes what the code does; chapters 03, 06 (`eval`) and 10 of the specification state the
+rules.
 
 ## `ratio test`
 
@@ -147,7 +147,7 @@ reports' digests). It never prints a verdict. Live scoring is the engine's
 
 ## Deviations from the design (errata for it)
 
-These were accepted at review and are listed for the design's text (slice T):
+These were accepted at review; draft 0.32 of the specification states them:
 
 - A test's frame sees `secrets` (the design's TS-1 says `sees` empty), so secrecy paths can be
   tested; a test has no authority, so nothing widens.

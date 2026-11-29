@@ -339,8 +339,8 @@ eval.fixture	(name: Str) -> Json	engine	-
 eval.mode	() -> TapeMode	engine	-
 eval.tape	() -> TapeInfo?	engine	-
 eval.golden	(name: Str, value: Untrusted<Str>) -> Bool	effect	-
-eval.script_model	(replies: [ScriptedReply]) -> ()	pure	-
-eval.script_tool	(name: Str, replies: [ScriptedToolReply]) -> ()	pure	-
+eval.script_model	(replies: [ScriptedReply]) -> ()	engine	-
+eval.script_tool	(name: Str, replies: [ScriptedToolReply]) -> ()	engine	-
 memory.search	(query: Untrusted<Str>, scope: MemoryScope? = none, kind: MemoryType? = none, limit: Int = 8) -> Untrusted<[MemoryHit]>	tool:memory_search	-
 memory.read	(name: Untrusted<Str>, scope: MemoryScope? = none) -> Untrusted<MemoryEntry>	tool:memory_read	-
 memory.remember	(entry: NewMemory) -> ()	memory.write, tool:memory_remember	-

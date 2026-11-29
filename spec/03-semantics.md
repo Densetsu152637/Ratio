@@ -800,7 +800,45 @@ whose `sees` lacks `secrets` raises `Denied { by: sees }` (chapter 04).
 
 ## Tests
 
-`test "name" { … }` blocks are compiled only for `imperium harness test` and `harnesses.check`
-with `test: true`. They run against a scripted host (chapter 10) in which `model.*`, tools and
-agents answer from fixtures declared with `eval.fixture` and `eval.script_model`. Tests never run
-in a session.
+`test "name" { … }` blocks run for `ratio test` (chapter 10), `imperium harness test` and
+`harnesses.check` with `test: true`, all through the library's runner (`ratio::test::run`), so
+all three report the same results. Tests never run in a session.
+
+**The test build.** Lowering with tests lowers each block as a nullary function of the module it
+is written in (so it sees that module's private items), in the item slot the block occupies,
+marked as a test: the **overlay**. The canonical serialisation leaves the overlay out, so the IR
+hash, the closure hash and every effect key are those of the build without tests; the overlay's
+nodes are numbered after every node of the package (from its last index plus one, modules in the
+canonical order of their paths, blocks in source order), so every package node keeps its site
+id. Adding or editing a test never changes a package hash. The overlay has its own digest; the
+**build hash** is `sha256(IR hash ‖ overlay digest)`. Tests of a module other than the entry
+are collected too, and named `<module path>::<name>`; tests are reported in module order, then
+source order.
+
+**What a test runs in.** Each test is the entry of a session at the path `test@<index>`, with
+chapter 07's default limits, no budget but what its `with` blocks set, unattended (so
+`session.ask` and `think.clarify` raise `Question`), `sees` only `secrets` (so a test can hold a
+labelled value and check where it may go; a test has no authority, so nothing widens), and the
+seed `sha256("ratio-test" ‖ build hash ‖ name)`. Every effect is answered by the **testing host**
+from the test's own script (chapter 06, `eval`): model calls from `eval.script_model`, tools from
+`eval.script_tool` (no tool ever runs; a tool call with no scripted result fails the test),
+fixtures and goldens from the package's folders. Its wall clock starts at 2026-01-01T00:00:00Z at
+the start of each test and of its replay and advances a millisecond at every reading; its
+timers fire at once. Its models are hosted (a labelled prompt to one is refused), except those
+named `local` or `local:<name>`, which are local. It answers `trust` and `as_task` with the
+value, so tests do not exercise an engine's trust-site policy.
+
+**Ordering under concurrency.** A script call (`eval.script_model`, `eval.script_tool`) made in a
+concurrent branch (`par`, `race`, `par_map`, `par_map_settled`, `par_fold`, or a built-in's
+branches) raises `Invalid`: scripts are written at the test's top level. A model or tool call
+made in a concurrent branch takes only a reply that names it (by `when`, `attempt` or `sample`);
+when none does, or several that differ do, the test fails ("script this call with `when`"). So
+which branch gets which reply never depends on timing.
+
+**Outcome.** A test passes when it returns, the script answered every call, every `eval.golden`
+matched, every `eval.expect` passed and, with `--strict-script`, every scripted reply and result
+was used. It fails on an uncaught error (its kind, message and site), an unanswered call, a
+golden mismatch (a line diff, cut at 200 lines) or the first failed expectation. **Every test
+runs twice:** recorded into an in-memory tape, then replayed from it under a permuted completion
+order against a fresh testing host; the outcome, the step total and every recorded decision must
+agree, else the test fails as `nondeterministic`.
