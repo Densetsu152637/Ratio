@@ -1,6 +1,7 @@
 # std:consul_escalation
 
 Roadmap item 64 as a package. It has two entries.
+
 - **`@task`:** a subagent's turn. Consul reviews each result. After two rejections in the turn (a refused approval, a failed tool or command, or a review that does not pass), Consul takes over the remaining work in the task's own frame, with the task's own tools and permissions. After a takeover, a separate frontier critic reviews the results, so Consul never grades work it directed.
 - **`@turn`:** the root. Consul reviews every new or changed plan. The review comes before execution when `update_plan` arrives alone in a reply.
 
