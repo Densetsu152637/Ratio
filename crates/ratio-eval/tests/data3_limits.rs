@@ -1141,6 +1141,7 @@ fn same_rows() -> Vec<Same> {
 struct Seen {
     steps: u64,
     heap_peak: u64,
+    fast: bool,
     digest: u64,
     labels: String,
 }
@@ -1191,6 +1192,7 @@ fn seen_of(row: &Same) -> Seen {
     Seen {
         steps: f.steps,
         heap_peak: f.heap_peak,
+        fast: p.fast_paths(),
         digest: fnv(&ratio_eval::to_json_text(&p, &v)),
         labels: format!("{:?}/{:?}", v.labels(), v.quick()),
     }
@@ -1224,7 +1226,8 @@ fn built_ins_charge_and_give_what_they_did_before_the_leaf_walks() {
                         row.name
                     ));
                 }
-                let slack = row.slack;
+                // The machine's frame credit (LV-4b) may hold up to 4 KiB more.
+                let slack = row.slack + if got.fast { FRAME_CREDIT } else { 0 };
                 if got.heap_peak < peak || got.heap_peak > peak + slack {
                     bad.push(format!(
                         "{}: heap peak {} against {peak} (slack {slack})",
@@ -1286,8 +1289,28 @@ fn the_heap_threshold_of_flatten_and_reverse_is_where_it_was() {
             REVERSE_STEPS,
         ),
     ];
+    // With the machine's frame credit (LV-4b) the threshold may be up to 4 KiB higher; with
+    // the fast paths off it is exactly where it was, and so are the steps around it.
+    let mut fast = support::prepared(
+        "fn flatten(m: [[Float]]) -> Int { list.len(list.flatten(m)) }
+fn reverse(a: [Float]) -> Int { list.len(list.reverse(a)) }",
+    );
+    if !fast.fast_paths() {
+        std::sync::Arc::get_mut(&mut fast)
+            .unwrap()
+            .set_fast_paths(true);
+    }
+    let mut p = p;
+    std::sync::Arc::get_mut(&mut p)
+        .unwrap()
+        .set_fast_paths(false);
     for (name, input, least, below_steps, steps) in rows {
         let args = [input.clone()];
+        let with_credit = least_heap(&fast, name, &args);
+        assert!(
+            (least..=least + FRAME_CREDIT).contains(&with_credit),
+            "{name}: {with_credit} with the frame credit"
+        );
         assert_eq!(least_heap(&p, name, &args), least, "{name}");
         let below = Limits {
             heap: least - 1,
@@ -1308,6 +1331,9 @@ fn the_heap_threshold_of_flatten_and_reverse_is_where_it_was() {
         assert_eq!(f.steps, steps, "{name}: steps at the threshold");
     }
 }
+
+/// The frame credit's bound (LV-4b): how far a machine's live heap may run ahead of the walk's.
+const FRAME_CREDIT: u64 = 4096;
 
 const FLATTEN_LEAST: u64 = 1_039_936;
 const FLATTEN_BELOW_STEPS: u64 = 322;

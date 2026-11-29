@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ratio_ir::Loc;
 
 use super::{K, Machine, Mode, fault};
+use crate::builtins::CallArgs;
 use crate::control::{
     CacheAnswer, Changed, ClockKind, ControlReq, Internal, Lookup, LookupKind, Note, ReadingKind,
     Scope, StateSlot, digest,
@@ -20,7 +21,7 @@ use crate::host::EffectKey;
 use crate::labels::Labels;
 use crate::ops::steps_for;
 use crate::plist::List;
-use crate::prepare::{NodeId, PItemKind};
+use crate::prepare::{NodeId, PItemKind, Prepared};
 use crate::value::{Fault, Layout, Repr, Value};
 
 /// The most main-conversation handles a turn records (stage 21). Past it, every conversation
@@ -119,6 +120,7 @@ impl Machine {
     #[allow(clippy::too_many_lines, reason = "one arm per built-in")]
     pub(super) fn internal(
         &mut self,
+        p: &Prepared,
         node: NodeId,
         which: Internal,
         args: Vec<Option<Value>>,
@@ -191,7 +193,7 @@ impl Machine {
                 Ok(r) => {
                     let f = r.f.clone();
                     self.ctl.push(K::Retry(Box::new(r)));
-                    self.invoke(&f, Vec::new(), &[], loc);
+                    self.invoke(p, &f, CallArgs::none(), &[], loc);
                 }
                 Err(e) => self.fail(e),
             },
@@ -215,7 +217,8 @@ impl Machine {
 
     /// The key of the internal effect at `node`: its frame, branch, site and occurrence.
     fn at(&mut self, node: NodeId) -> EffectKey {
-        let p = Arc::clone(&self.p);
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         let n = p.node(node);
         let hash = p
             .hashes
@@ -267,10 +270,11 @@ impl Machine {
         args: &[Option<Value>],
         loc: Loc,
     ) -> Result<Value, RtError> {
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         let arg = |i: usize| args.get(i).cloned().flatten();
         let seed = self.shared.seed;
-        let p = Arc::clone(&self.p);
-        let invalid = |m: &str, l: Labels| raise(&p, Kind::Invalid, m, l, loc);
+        let invalid = |m: &str, l: Labels| raise(p, Kind::Invalid, m, l, loc);
         Ok(match which {
             Internal::RandInt => {
                 let (lo, hi) = (arg(0).unwrap_or_default(), arg(1).unwrap_or_default());
@@ -338,7 +342,7 @@ impl Machine {
                 let _slots = self
                     .heap
                     .alloc(n.saturating_mul(crate::heap::cost::SLOT))
-                    .map_err(|_| fault(&p, Fault::Heap, labels, loc))?;
+                    .map_err(|_| fault(p, Fault::Heap, labels, loc))?;
                 let mut items: Vec<Value> = Vec::with_capacity(usize::try_from(n).unwrap_or(0));
                 l.for_each(&mut |x| items.push(x.clone()));
                 // A partial Fisher–Yates shuffle: the first `k` places.
@@ -351,7 +355,7 @@ impl Machine {
                 }
                 items.truncate(k);
                 let list =
-                    List::from_vec(&self.heap, items).map_err(|f| fault(&p, f, labels, loc))?;
+                    List::from_vec(&self.heap, items).map_err(|f| fault(p, f, labels, loc))?;
                 Value::new_list(list).with_labels(labels)
             }
             Internal::RandUuid => {
@@ -444,13 +448,15 @@ impl Machine {
 
     /// The wait this machine was suspended for is over.
     pub(crate) fn sleep_done(&mut self) {
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         match self.ctl.pop() {
             Some(K::Sleep) => self.mode = Mode::Ret(Value::unit()),
             Some(K::RetrySleep(r)) => {
                 let f = r.f.clone();
                 let loc = r.loc;
                 self.ctl.push(K::Retry(r));
-                self.invoke(&f, Vec::new(), &[], loc);
+                self.invoke(p, &f, CallArgs::none(), &[], loc);
             }
             _ => self.invalid("no wait is awaited", Labels::NONE, Loc::default()),
         }
@@ -757,8 +763,19 @@ impl Machine {
     }
 
     /// A `memo` function is called with `arg`: its argument's `hash.stable` first.
-    pub(super) fn call_memo(&mut self, memo: &Value, args: Vec<Option<Value>>, loc: Loc) {
-        let arg = args.into_iter().next().flatten().unwrap_or_default();
+    pub(super) fn call_memo(
+        &mut self,
+        p: &Prepared,
+        memo: &Value,
+        args: crate::builtins::CallArgs,
+        loc: Loc,
+    ) {
+        let arg = args
+            .into_vec()
+            .into_iter()
+            .next()
+            .flatten()
+            .unwrap_or_default();
         let Some(stable) = crate::builtins::lookup("hash.stable") else {
             return self.invalid("`hash.stable` is missing", Labels::NONE, loc);
         };
@@ -767,7 +784,7 @@ impl Machine {
             arg: arg.clone(),
             loc,
         });
-        self.call_builtin(stable, &[Some(arg)], &[], loc);
+        self.call_builtin(p, stable, &[Some(arg)], &[], loc);
     }
 
     /// A `memo` argument's digest is known: the lookup.
@@ -814,6 +831,8 @@ impl Machine {
 
     /// The scheduler answers the lookup this machine waits on.
     pub(crate) fn cache_answer(&mut self, a: CacheAnswer) {
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         let Some(K::CacheWait(l)) = self.ctl.pop() else {
             return self.invalid("no cache lookup is awaited", Labels::NONE, Loc::default());
         };
@@ -837,7 +856,7 @@ impl Machine {
                     lookup: l,
                     registered,
                 });
-                self.invoke(&f, args, &[], loc);
+                self.invoke(p, &f, args.into(), &[], loc);
             }
             CacheAnswer::Fail(e) => self.fail(e),
         }
@@ -1074,14 +1093,13 @@ impl Machine {
 
     /// Evaluates the package's `state` initialiser, then runs `op` on it.
     fn init_state(&mut self, item: u32, package: Arc<str>, op: StateOp, loc: Loc) {
-        let p = Arc::clone(&self.p);
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         let Some(PItemKind::State { node, slots }) = p.items.get(item as usize).map(|i| &i.kind)
         else {
             return self.invalid("the package's `state` is missing", Labels::NONE, loc);
         };
-        self.envs.push(super::Env {
-            slots: vec![super::Slot::default(); *slots as usize],
-        });
+        self.push_env(*slots, 0);
         self.ctl.push(K::StateInit {
             package,
             op: Box::new(op),
@@ -1098,7 +1116,7 @@ impl Machine {
         v: Value,
         loc: Loc,
     ) {
-        self.envs.pop();
+        self.pop_env();
         let reset = matches!(op, StateOp::Reset);
         self.shared
             .state
@@ -1115,6 +1133,8 @@ impl Machine {
     }
 
     fn state_op(&mut self, package: &Arc<str>, op: StateOp, current: Value, loc: Loc) {
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         match op {
             StateOp::Get => self.deliver_hit(current, loc),
             StateOp::Reset => self.mode = Mode::Ret(Value::unit()),
@@ -1124,7 +1144,7 @@ impl Machine {
                     ty,
                     loc,
                 });
-                self.invoke(&f, vec![Some(current)], &[], loc);
+                self.invoke(p, &f, CallArgs::one(current), &[], loc);
             }
         }
     }
@@ -1250,6 +1270,7 @@ impl Machine {
             crate::frame::stack::FOLD,
         ));
         m.ctl.clear();
+        m.credit.reset();
         Some(m)
     }
 
@@ -1279,8 +1300,11 @@ impl Machine {
         outcome: Result<Value, RtError>,
         loc: Loc,
     ) {
+        let arc = Arc::clone(&self.p);
+        let p: &Prepared = &arc;
         self.outcome = None;
         self.ctl.clear();
+        self.credit.reset();
         self.ctl.push(K::BranchRoot);
         // Conversations made in one call of `step` are its own, not the next call's.
         self.convs.clear();
@@ -1291,7 +1315,7 @@ impl Machine {
         match crate::builtins::result_variant(&self.p, &self.heap, ok, v, loc) {
             Ok(r) => {
                 let args = vec![Some(acc), Some(Value::int(i64::from(index))), Some(r)];
-                self.invoke(step, args, &[], loc);
+                self.invoke(p, step, args.into(), &[], loc);
             }
             Err(e) => self.fail(e),
         }

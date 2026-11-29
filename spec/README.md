@@ -1,12 +1,20 @@
 # The Ratio specification
 
-Version: draft 0.29 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.30 (2026-11-29). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.29.** Functional syntax (slice F; design `loops-and-vector-ops.md`, FS-1 to
+**Changes in draft 0.30.** The interpreter's hot path (slice P2; design `loops-and-vector-ops.md`,
+LV-1 to LV-5). Values, labels, errors and their order, steps, yields and cancellation points are
+unchanged; so is every charge but the heap's live total, which may now run ahead.
+
+- Chapter 07, *Resource limits*: the interpreter may charge the values it gathers while it works
+  up to 4 KiB ahead of use per evaluation or concurrent branch, so the heap limit can be reached
+  that much earlier, deterministically (the bound E-6 refers to).
+
+**Changes in draft 0.29** (kept for reference). Functional syntax (slice F; design `loops-and-vector-ops.md`, FS-1 to
 FS-4, FS-6, R-4 to R-6). Every form is sugar desugared to the existing Core IR: a program written
 with it hashes as the same program written out. No built-in added.
 

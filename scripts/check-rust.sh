@@ -6,6 +6,10 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 
+# The interpreter's fast paths off (slice P2): the general walk, with its exact heap charges,
+# against the same tests, the golden table's exact heap and least-heap columns included.
+RATIO_FAST_PATHS=off cargo test -p ratio-eval --locked
+
 # The shared framing vectors are what their reference generator writes (stage 12).
 PY="$(command -v python3 || command -v python)"
 "$PY" conformance/framing/gen.py --check

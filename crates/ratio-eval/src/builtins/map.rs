@@ -16,7 +16,7 @@ use crate::value::{Repr, Value};
 
 use super::list::{Keyed, keyed};
 use super::util::{Gather, Pace};
-use super::{Args, Resume, Task, TaskStep, arg, map as map_of};
+use super::{Args, CallArgs, Resume, Task, TaskStep, arg, map as map_of};
 
 pub(super) fn len(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let m = arg(cx, args, 0)?;
@@ -199,7 +199,7 @@ impl Task for UpdateTask {
                     Some((_, v)) => v.clone().with_labels(self.m.labels),
                     None => self.default.clone(),
                 };
-                Ok(TaskStep::Call(self.f.clone(), vec![current]))
+                Ok(TaskStep::Invoke(self.f.clone(), CallArgs::one(current)))
             }
             Resume::Value(next) => {
                 let out = map_of(cx, &self.m)?
@@ -263,15 +263,15 @@ impl Task for EntriesTask {
             crate::work::add(1);
             self.keys |= k.quick();
             let args = if self.filter {
-                vec![
+                CallArgs::two(
                     k.clone().with_labels(self.own),
                     v.clone().with_labels(self.own),
-                ]
+                )
             } else {
-                vec![v.clone().with_labels(self.own)]
+                CallArgs::one(v.clone().with_labels(self.own))
             };
             self.current = Some((k, v));
-            Ok(TaskStep::Call(self.f.clone(), args))
+            Ok(TaskStep::Invoke(self.f.clone(), args))
         } else {
             let out = std::mem::replace(&mut self.out, Gather::pairs());
             // Which entries survive, and their order, depend on every key and result.
