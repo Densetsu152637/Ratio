@@ -1,0 +1,50 @@
+// expect: check-ok
+// source: 09-examples.md 3
+
+meta { name: "debate", version: "1.0.0", description: "Two models argue a question; a third judges" }
+
+const RUBRIC = "Decide which side argued better on the evidence and reasoning given, not on style. Pass means the 'for' side won, fail means the 'against' side won, unsure means neither did."
+
+fn argue(t: DebateTurn, side: Str) -> Untrusted<Str> {
+  model.generate(prompt {
+    system "You are a debater arguing {side} the proposition. Be honest: no invented facts, and concede points you cannot answer."
+    data t.question as "proposition"
+    if t.round > 1 { data text.show(t.record) as "the debate so far" }
+    instruct "Round {t.round}: make your strongest case {side} the proposition, and answer the other side's latest points."
+  })
+}
+
+harness pro(t: DebateTurn) -> Untrusted<Str>
+  with { model: "princeps", context: none, effort: high }
+{
+  argue(t, "for")
+}
+
+harness con(t: DebateTurn) -> Untrusted<Str>
+  with { model: model.route(tier: strong, location: cloud), context: none, effort: high }
+{
+  argue(t, "against")
+}
+
+harness judge(r: DebateRecord) -> Untrusted<Judgement>
+  with { model: model.route(tier: frontier), context: none, effort: max, sampling: { temperature: 0.0 } }
+{
+  model.judge(text.show(r), rubric: RUBRIC)
+}
+
+@turn
+pub harness turn(turn: Turn) -> Reply
+  with { context: main }
+{
+  let conv = context.main()
+  context.append_turn(conv, turn)
+  let d = think.debate(turn.message, sides: [pro, con], judge: judge, rounds: 2)
+  let side = match d.verdict.verdict {
+    pass => "for",
+    fail => "against",
+    unsure => "neither side",
+  }
+  let out = "Verdict: {side} (score {d.verdict.score:.2}).\n\n{d.verdict.reasons}"
+  context.append_assistant(conv, out)
+  { text: out, status: ReplyStatus.done }
+}

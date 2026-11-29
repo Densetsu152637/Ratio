@@ -36,9 +36,17 @@ Each path is checked as its own `user:` package:
 Imports by path stay inside the source root (chapter 03). Packages named on the same command
 line may import one another as `user:<name>`, where the name is the folder's (for a folder) or
 the file's without `.ratio` (for a file), when that is a valid package name, else `main`; a
-name already taken gets a number (`main_2`). The `std:` packages arrive with stage 23 and are
-not shipped yet, so a `std:` import is reported as not found, like any missing package (an `N`
-diagnostic, not an I/O error).
+name already taken gets a number (`main_2`). A `std:` import finds the packages embedded in
+the library (`std/` of the repository, stage 23); a name no package has is reported as not found
+(an `N` diagnostic, not an I/O error).
+
+`--std` checks each folder as the built-in package `std:<folder name>` (the way `std/<name>` is
+embedded): the entry is `main.ratio`, the package may import only `std:` packages (the other
+folders named with it and the embedded ones; a folder shadows the embedded package of its name),
+and its `meta` must hold `name: "std:<folder name>"`, a `MAJOR.MINOR.PATCH` `version` and a
+`description`. Layout and manifest problems are `std-layout` and `std-manifest` errors. Only
+folders are accepted. `scripts/check-rust.sh` runs it on every folder of `std/`; the layout is in
+[`std/README.md`](../../std/README.md).
 
 Output, one diagnostic after another, sorted by file and position:
 
