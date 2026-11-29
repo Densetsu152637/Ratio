@@ -1,0 +1,30 @@
+// expect: check-error C0047 at 16:49
+// expect: check-error C0047 at 20:7
+// expect: check-error C0047 at 24:30
+// expect: check-error C0047 at 28:56
+// expect: check-error C0047 at 30:55
+
+// A configuration record takes no `..` spread (chapter 04, "The configuration record"): the
+// frame's configuration is what is written, so a spread's fields (a narrower `budget` or
+// `sees` among them) would be lost. It is refused in a harness's declared configuration, a
+// call override and a `with` block alike; a spread in an ordinary record is accepted.
+
+fn narrow() -> HarnessConfig { { budget: { tokens: 10 } } }
+
+fn copied(c: HarnessConfig) -> HarnessConfig { { ..c } }
+
+harness declared() -> Int with { effort: low, ..narrow() } { 1 }
+
+harness overridden() -> Int {
+  declared() with {
+    ..narrow()
+  }
+}
+
+fn block() -> Int { with { ..copied(narrow()) } { 1 } }
+
+// A record literal built as a `ToolSet`, in a configuration or not, is refused the same way:
+// it is built from `need` and `want` as written, so a spread's tools would be lost.
+harness tooled(n: [ToolName]) -> Int with { tools: { ..{ need: n } } } { 1 }
+
+fn tool_set(n: [ToolName]) -> ToolSet { { want: [], ..{ need: n } } }
