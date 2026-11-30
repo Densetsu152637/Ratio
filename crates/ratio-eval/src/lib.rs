@@ -81,7 +81,7 @@ use std::sync::Arc;
 pub use driver::{Evaluation, Finished, block_on};
 pub use error::{Class as ErrorClass, RtError};
 pub use heap::{Heap, HeapLedger};
-pub use json::MAX_JSON_DEPTH;
+pub use json::{JSON_FROM_STR_HEAP, MAX_JSON_DEPTH};
 pub use labels::Labels;
 pub use machine::{
     BuiltinWork, CHECKPOINT, CancelToken, Cancelled, EffectRequest, Limits, Machine, Outcome,

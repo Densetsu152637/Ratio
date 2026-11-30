@@ -448,6 +448,21 @@ impl Ledgers {
         }
     }
 
+    /// Every live node's slot, spent and reserved amounts, in slot order: the whole tree, for
+    /// comparing two runs' ledgers (a replay's with its recording's), cascade nodes included.
+    #[must_use]
+    pub fn live_nodes(&self) -> Vec<(u32, Amounts, Amounts)> {
+        let t = self.tree();
+        t.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| {
+                let n = n.as_ref()?;
+                Some((u32::try_from(i).ok()?, n.spent, n.reserved))
+            })
+            .collect()
+    }
+
     /// How many node slots the tree has (live and free).
     #[must_use]
     pub fn slots(&self) -> usize {
@@ -705,6 +720,22 @@ impl Tree {
 }
 
 impl Ledgers {
+    /// Holds `held` on `node` and its ancestors without checking what they have left: a
+    /// replay's reservation, whose admission the tape decided (its load verified it against
+    /// the ledgers rebuilt from the tape), so the replay's ledgers stay the recording's.
+    /// `None` when the frame is closed or gone.
+    #[must_use]
+    pub fn hold(
+        &self,
+        node: NodeId,
+        held: Amounts,
+        max_tokens: Option<u64>,
+    ) -> Option<Reservation> {
+        let mut t = self.tree();
+        let path = t.open_path(node)?;
+        Some(t.reserve(self.0.id, path, held, max_tokens))
+    }
+
     /// Completes an effect: its reservation is replaced by `actual` on every ledger of its
     /// path, even beyond what was held; returns the overshoot (`actual` less what was held).
     ///

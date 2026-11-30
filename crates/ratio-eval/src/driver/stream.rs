@@ -209,8 +209,9 @@ impl Scheduler {
             ..Amounts::default()
         };
         for (i, r) in s.reservations.iter().enumerate() {
-            let _ = s.ledgers.complete(r, actual);
-            self.record_complete(&s.req, i, actual);
+            let a = self.charged(&super::sub_key(&s.req.key(), i as u64), actual);
+            let _ = s.ledgers.complete(r, a);
+            self.record_complete(&s.req, i, a);
         }
     }
 
@@ -219,8 +220,9 @@ impl Scheduler {
     fn close_held(&self, s: &OpenStream) -> crate::host::Usage {
         let mut usage = crate::host::Usage::default();
         for (i, r) in s.reservations.iter().enumerate() {
-            let _ = s.ledgers.complete(r, r.held);
-            self.record_complete(&s.req, i, r.held);
+            let a = self.charged(&super::sub_key(&s.req.key(), i as u64), r.held);
+            let _ = s.ledgers.complete(r, a);
+            self.record_complete(&s.req, i, a);
             usage.input_tokens = usage.input_tokens.saturating_add(r.held.tokens);
             usage.cost = usage.cost.saturating_add(r.held.cost);
         }

@@ -1074,6 +1074,18 @@ pub trait Tape: Send + Sync {
     ) -> Result<(), String>;
     /// The recorded admission under `key` (replay): an effect's key, or `key~i`.
     fn admission_named(&self, key: &str) -> Option<Decision>;
+    /// What the admission recorded under `key` held (replay): the replay holds the same on
+    /// its own ledgers.
+    fn held_named(&self, key: &str) -> Option<Amounts>;
+    /// What the completion recorded under `key` charged (replay): the replay charges the
+    /// same, whatever the replaying host reports. `None` (and, for a replaying tape, a
+    /// divergence) when the tape has no completion under `key`.
+    fn completed_named(&self, key: &str) -> Option<Amounts>;
+    /// The room the frame `path` opens with (replay): what its parent's ledgers had left at
+    /// its `frame` event, rebuilt from the tape's ledger events in sequence order, so a frame
+    /// opens with its recorded budgets whatever order the replay resolved its siblings in;
+    /// `steps` and `wall`, which the turn sequence does not carry, are the tape's caps.
+    fn frame_room(&self, path: &str) -> Option<Caps>;
     /// The recorded cancellation point of a branch (replay).
     fn cancel_point(&self, branch: &str) -> Option<(u64, u64)>;
     /// Where a branch's timeout scope fired (replay).
@@ -1297,6 +1309,12 @@ struct Loaded {
     blobs: HashMap<String, Option<String>>,
     events: Vec<Event>,
     admissions: HashMap<String, Decision>,
+    /// What each admission held and each completion charged, by key: what a replay holds and
+    /// charges on its own ledgers.
+    held: HashMap<String, Amounts>,
+    completed: HashMap<String, Amounts>,
+    /// The room each frame opens with in replay, by its path (see [`Tape::frame_room`]).
+    rooms: HashMap<String, Caps>,
     cancels: HashMap<String, (u64, u64)>,
     timeouts: HashMap<(String, u32), (u64, u64)>,
     skipped: HashSet<(String, u32)>,
@@ -1404,8 +1422,10 @@ impl TapeHost {
         text: &str,
         opts: ReplayOptions,
     ) -> Result<TapeHost, TapeError> {
-        let loaded = load(text).map_err(TapeError)?;
-        let diverged = verify(&loaded).err();
+        let mut loaded = load(text).map_err(TapeError)?;
+        let mut rooms = HashMap::new();
+        let diverged = verify(&loaded, &mut rooms).err();
+        loaded.rooms = rooms;
         Ok(TapeHost {
             inner,
             mode: Mode::Replay(Box::new(loaded), opts),
@@ -2296,6 +2316,23 @@ impl Tape for TapeHost {
         self.loaded()?.admissions.get(key).copied()
     }
 
+    fn held_named(&self, key: &str) -> Option<Amounts> {
+        self.loaded()?.held.get(key).copied()
+    }
+
+    fn frame_room(&self, path: &str) -> Option<Caps> {
+        self.loaded()?.rooms.get(path).copied()
+    }
+
+    fn completed_named(&self, key: &str) -> Option<Amounts> {
+        let l = self.loaded()?;
+        let a = l.completed.get(key).copied();
+        if a.is_none() {
+            self.diverge(format!("the tape has no completion for `{key}`"));
+        }
+        a
+    }
+
     fn cancel_point(&self, branch: &str) -> Option<(u64, u64)> {
         self.loaded()?.cancels.get(branch).copied()
     }
@@ -2832,10 +2869,18 @@ fn index(l: &mut Loaded) {
                     .insert(path.clone(), (*caps, *width, system.clone()));
             }
             Event::Admit {
-                key, frame, max, ..
+                key,
+                frame,
+                max,
+                held,
+                ..
             } => {
                 l.admissions.insert(key.clone(), Decision::Admit(*max));
                 l.admitted_in.insert(key.clone(), frame.clone());
+                l.held.insert(key.clone(), held.0);
+            }
+            Event::Complete { key, actual } => {
+                l.completed.insert(key.clone(), actual.0);
             }
             Event::Refuse {
                 key,
@@ -2934,7 +2979,7 @@ fn index(l: &mut Loaded) {
             Event::StateRead { package, digest } => {
                 l.states.insert(package.clone(), digest.clone());
             }
-            Event::Wait { .. } | Event::Complete { .. } | Event::CacheLeave { .. } => {}
+            Event::Wait { .. } | Event::CacheLeave { .. } => {}
         }
     }
 }
@@ -2970,8 +3015,8 @@ fn check_streams(l: &Loaded) -> Result<(), String> {
 /// every admission (its reservation and effective `max_tokens`), refusal and completion; the
 /// branches' step totals stay within the turn's limit; and every cancellation outcome agrees
 /// with the entries (a drained call has its discarded response and its digest; a call that
-/// never ran has neither).
-fn verify(l: &Loaded) -> Result<(), String> {
+/// never ran has neither). Each frame's room at its event goes to `rooms`.
+fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
     if l.reply.as_deref().is_some_and(|r| r.starts_with("seq:")) {
         return Err("the turn sequence is not numbered in order".to_owned());
     }
@@ -3081,6 +3126,10 @@ fn verify(l: &Loaded) -> Result<(), String> {
                 let p = *nodes
                     .get(parent.as_str())
                     .ok_or_else(|| format!("{}: a frame below an unknown frame", at()))?;
+                let mut room = ledgers.remaining(p);
+                room.steps = caps.steps;
+                room.wall = caps.wall;
+                rooms.insert(path.clone(), room);
                 let n = ledgers
                     .open(p, *caps, *width)
                     .ok_or_else(|| format!("{}: a frame below a closed frame", at()))?;

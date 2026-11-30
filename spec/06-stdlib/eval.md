@@ -27,9 +27,9 @@ in the output's `ratio.metrics` (chapter 08).
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
-| `eval.task` | `() -> EvalTask?` | In a headless run, the task: `{ id, text, raw: Json }` (`text` is the task's prompt) (the task file's other fields, as `task.raw` in the output); `none` in an ordinary session | — | `engine` |
+| `eval.task` | `() -> EvalTask?` | In a headless run, the task: `{ id, text, raw: Json }` (`text` is the task's prompt) (the task file's other fields, as `task.raw` in the output; the host builds `raw` from the task file's text with `Value::json_from_str`, chapter 10); `none` in an ordinary session | — | `engine` |
 | `eval.is_headless` | `() -> Bool` | Whether the session is an evaluation session | — | `engine` |
-| `eval.fixture` | `(name: Str) -> Json` | A named fixture: in a headless run, `ratio_fixtures.<name>` of the task file; in `test` blocks, the package's fixture (*Fixtures and goldens in tests*, below), as `Json` (so untrusted) | `NotFound`, `Invalid` (name, path, size, nesting) | `engine` |
+| `eval.fixture` | `(name: Str) -> Json` | A named fixture: in a headless run, `ratio_fixtures.<name>` of the task file; in `test` blocks, the package's fixture (*Fixtures and goldens in tests*, below), as `Json` (so untrusted; a host builds it with `Value::json_from_str`, chapter 10) | `NotFound`, `Invalid` (name, path, size, nesting) | `engine` |
 
 ## Record and replay
 

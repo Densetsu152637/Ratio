@@ -20,7 +20,9 @@ type's JSON Schema and type digest. Stage 6 adds the Core IR of
 [`ratio-ir`](../ratio-ir/README.md) as `ratio::ir` (`ratio::lower`, the IR hash of each package,
 `ratio::IR_VERSION`) and the core interpreter of [`ratio-eval`](../ratio-eval/README.md) as
 `ratio::interp` (`ratio::prepare`, `ratio::evaluate`, `ratio::Value` with its secrecy `Labels`,
-`ratio::Limits`). Stage 7 adds the `text` and `re` built-ins and the offload pool
+`ratio::Limits`; a host builds a `Json` value from JSON text with `ratio::Value::json_from_str(text,
+labels)`, by `json.parse`'s limits, untrusted as every `Json` is, with the secrecy labels it gives).
+Stage 7 adds the `text` and `re` built-ins and the offload pool
 (`ratio::interp::Pool`, `Evaluation::offload_to`). It also names the specification draft
 (`SPEC_DRAFT`), the stage reached (`STAGE`) and its own version (`VERSION`, which `ratio
 --version` prints). The rest of the standard library joins it in later stages; chapter 10 of the
@@ -105,7 +107,7 @@ specification block, checked as `std:<name>` or `user:<name>`).
 
 Slice R (design MR-1 to MR-4) adds `model.generate_rated`, `model.cascade` and `C0053`, and
 bumps `TAPE_VERSION` to 4 for the cascade's `cap` event (the `Host` trait and
-`HOST_API_VERSION` are unchanged; `ratio-eval`'s README has the details). Spec draft 0.33.
+`HOST_API_VERSION` are unchanged; `ratio-eval`'s README has the details). Spec draft 0.34.
 
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in
