@@ -1045,9 +1045,7 @@ pub trait Tape: Send + Sync {
     /// The recorded admission under `key` (replay): an effect's key, or `key~i`.
     fn admission_named(&self, key: &str) -> Option<Decision>;
     /// The frame the recorded admission or refusal of `key` names (replay).
-    fn admitted_in(&self, _key: &str) -> Option<String> {
-        None
-    }
+    fn admitted_in(&self, key: &str) -> Option<String>;
     /// What the admission recorded under `key` held (replay): the replay holds the same on
     /// its own ledgers.
     fn held_named(&self, key: &str) -> Option<Amounts>;
