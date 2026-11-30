@@ -599,7 +599,7 @@ fn refused_at_load(p: &Arc<Prepared>, crafted: &str, why: &[&str]) {
 
 /// A crafted tape that adds a frame event whose path is a branch's (the true frame and a
 /// branch segment, which no frame has) and moves a call of that branch into it: refused when
-/// it loads, by the frame's shape or the call's frame.
+/// it loads, by the frame's shape.
 #[test]
 fn an_admission_moved_into_a_fabricated_branch_frame_is_refused_at_load() {
     let p = support::prepared(CONCURRENT);
@@ -649,5 +649,44 @@ fn an_admission_moved_into_a_fabricated_branch_frame_is_refused_at_load() {
             }
         })
         .collect();
-    refused_at_load(&p, &crafted, &["not a frame path", "not its own frame"]);
+    // The frame's shape is checked first (the frame event comes before the admission);
+    // `in_frame`'s own rule for such a frame is pinned by the tape module's unit tests.
+    refused_at_load(&p, &crafted, &["is not a frame path below"]);
+}
+
+/// A crafted header whose root caps or width are not the replaying session's frame's (a
+/// roomier one would let the tape's admissions, verified against ledgers built from the
+/// header, pass the session's real caps): the replay diverges when the turn starts.
+#[test]
+fn a_header_with_other_root_caps_or_width_than_the_session_diverges() {
+    let p = support::prepared(SEQUENTIAL);
+    let (rec, text) = record(&p, models, 0);
+    assert_eq!(shown(&p, &rec.finished), "\"inner\"");
+    let (header, rest) = text.split_once('\n').expect("a header line");
+    let steps = header
+        .split("\"steps\":")
+        .nth(1)
+        .and_then(|t| t.split([',', '}']).next())
+        .expect("the root's steps cap")
+        .to_owned();
+    let roomier = header.replacen(
+        &format!("\"steps\":{steps}"),
+        &format!("\"steps\":{}", steps.parse::<u64>().unwrap_or(0) * 2 + 1),
+        1,
+    );
+    let wider = header.replacen("\"width\":16", "\"width\":17", 1);
+    assert_ne!(roomier, header);
+    assert_ne!(wider, header);
+    for (crafted, why) in [
+        (roomier, "the tape's root caps are not the session's"),
+        (wider, "the tape's root width 17 is not the session's 16"),
+    ] {
+        let tape = format!("{crafted}\n{rest}");
+        let r = replay(&p, models, &tape, None);
+        let got = shown(&p, &r.finished);
+        assert!(
+            got.starts_with("raise Replay") && got.contains(why),
+            "{got}"
+        );
+    }
 }

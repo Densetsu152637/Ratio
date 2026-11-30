@@ -2113,7 +2113,22 @@ impl Tape for TapeHost {
     }
 
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx) {
-        if self.replaying() {
+        if let Some(l) = self.loaded() {
+            // The load verified the tape against ledgers built from its header: the header
+            // must be the replaying session's frame, or a roomier one could lift its caps.
+            if l.root != *root.path {
+                self.diverge(format!(
+                    "the tape's root `{}` is not the session's `{}`",
+                    l.root, root.path
+                ));
+            } else if l.root_caps != root.scope.budget {
+                self.diverge("the tape's root caps are not the session's".to_owned());
+            } else if l.root_width != root.scope.width {
+                self.diverge(format!(
+                    "the tape's root width {} is not the session's {}",
+                    l.root_width, root.scope.width
+                ));
+            }
             return;
         }
         let o = self.options();
