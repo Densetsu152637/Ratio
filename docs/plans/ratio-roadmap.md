@@ -260,6 +260,9 @@ PC-4 and PC-9 in 11b).
 - 24 (security review and hardening): blocked until Imperium stages 13–23 exist. Parser and checker
   robustness properties, fuzzing schedule, limit tests.
 - 27 (optional, resume by replay): depends on 11.
+- Replay ledger fix (PR #39; draft 0.33): a replay holds and charges what the tape recorded, and
+  a frame opens with the room the rebuilt ledgers give at its `frame` event; the public
+  `Value::json_from_str` for a host's `Json` (Imperium's `eval.task`).
 
 ## Loops, vectorised operations and functional syntax (design accepted)
 

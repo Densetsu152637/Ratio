@@ -666,6 +666,22 @@ impl Ledgers {
         Admission::Admitted(t.reserve(self.0.id, path, held, effective))
     }
 
+    /// Holds `held` on `node` and its ancestors without checking what they have left: a
+    /// replay's reservation, whose admission the tape decided (its load verified it against
+    /// the ledgers rebuilt from the tape), so the replay's ledgers stay the recording's.
+    /// `None` when the frame is closed or gone.
+    #[must_use]
+    pub fn hold(
+        &self,
+        node: NodeId,
+        held: Amounts,
+        max_tokens: Option<u64>,
+    ) -> Option<Reservation> {
+        let mut t = self.tree();
+        let path = t.open_path(node)?;
+        Some(t.reserve(self.0.id, path, held, max_tokens))
+    }
+
     /// Completes an effect: its reservation is replaced by `actual` on every ledger of its
     /// path, even beyond what was held; returns the overshoot (`actual` less what was held).
     ///

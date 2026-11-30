@@ -11,7 +11,8 @@ use ratio_ir::Loc;
 use super::config::Settings;
 use super::ledger::{Ledgers, NodeId};
 use super::scope::{
-    BudgetKind, FrameKind, Refusal, Request, Scope, SeesItem, attenuate, check_within, min_cap,
+    BudgetKind, Caps, FrameKind, Refusal, Request, Scope, SeesItem, attenuate, check_within,
+    min_cap,
 };
 
 /// What the host grants an evaluation: the session's scope, and the name its frame paths
@@ -167,6 +168,14 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
+    /// The occurrence the next frame opened at `site` here takes.
+    fn peek_occ(&self, site: u32) -> u32 {
+        self.occ
+            .get(&(self.branch.clone(), site))
+            .copied()
+            .unwrap_or(0)
+    }
+
     fn next_occ(&mut self, site: u32) -> u32 {
         let n = self.occ.entry((self.branch.clone(), site)).or_insert(0);
         let occ = *n;
@@ -194,10 +203,26 @@ pub(crate) struct OpenError {
     pub scope: u32,
 }
 
+/// In replay, the room each frame opens with, by its path ([`crate::tape::Tape::frame_room`]):
+/// the room the recording's ledgers had, whatever order the replay resolved its siblings in.
+#[derive(Clone)]
+pub(crate) struct Rooms(pub Arc<RoomOf>);
+
+/// The room a frame of this path opens with, if the tape has it.
+pub(crate) type RoomOf = dyn Fn(&str) -> Option<Caps> + Send + Sync;
+
+impl std::fmt::Debug for Rooms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Rooms")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct FrameStack {
     frames: Vec<Frame>,
     ledgers: Ledgers,
+    /// In replay, where a frame's room comes from (live: its parent's ledgers).
+    rooms: Option<Rooms>,
     /// The machine's step count already debited on the ledgers.
     flushed: u64,
     /// The absolute step count the top frame may reach, and the frame whose cap that is.
@@ -206,6 +231,11 @@ pub(crate) struct FrameStack {
 }
 
 impl FrameStack {
+    /// In replay: each frame opens with the room `rooms` gives for its path.
+    pub(crate) fn set_rooms(&mut self, rooms: Rooms) {
+        self.rooms = Some(rooms);
+    }
+
     /// The session's frame, with the run's step limit as its `steps` cap.
     pub(crate) fn new(session: &Session, steps: u64) -> FrameStack {
         let mut scope = session.scope.clone();
@@ -233,6 +263,7 @@ impl FrameStack {
                 caller: None,
             }],
             ledgers,
+            rooms: None,
             flushed: 0,
             step_limit: 0,
             step_scope: 0,
@@ -354,7 +385,16 @@ impl FrameStack {
         self.flush(steps);
         let index = u32::try_from(self.frames.len()).unwrap_or(u32::MAX);
         let parent = self.top();
-        let room = self.ledgers.remaining(parent.ctx.node);
+        // A replay opens the frame with the room the recording had, if the tape has it (if
+        // not, the host's check diverges on the frame anyway).
+        let room = self
+            .rooms
+            .as_ref()
+            .and_then(|r| {
+                let occ = parent.peek_occ(site);
+                (r.0)(&frame_path(kind, &parent.ctx.path, parent, name, site, occ))
+            })
+            .unwrap_or_else(|| self.ledgers.remaining(parent.ctx.node));
         let parent_scope = Arc::clone(&parent.ctx.scope);
         let depth_scope = parent.depth_scope;
         let refuse = |refusal| OpenError {
@@ -405,15 +445,12 @@ impl FrameStack {
         let caller_name = Arc::clone(&parent.ctx.harness);
         let parent_node = parent.ctx.node;
         let top = self.top_mut();
-        let path: Arc<str> = if kind == FrameKind::Entry {
-            Arc::clone(&parent_path)
+        let occ = if kind == FrameKind::Entry {
+            0
         } else {
-            let occ = top.next_occ(site);
-            Arc::from(format!(
-                "{parent_path}/{}{name}@s{site}#{occ}",
-                top.branch_prefix()
-            ))
+            top.next_occ(site)
         };
+        let path: Arc<str> = Arc::from(frame_path(kind, &parent_path, top, name, site, occ));
         // The path stays within what a tape can hold (`tape::MAX_RUN_PATH_*`).
         if !path_within_bounds(&path) {
             return Err(refuse(Refusal {
@@ -510,6 +547,7 @@ impl FrameStack {
         let mut s = FrameStack {
             frames,
             ledgers: self.ledgers.clone(),
+            rooms: self.rooms.clone(),
             flushed: 0,
             step_limit: 0,
             step_scope: 0,
@@ -604,6 +642,23 @@ impl FrameStack {
 }
 
 /// Whether a frame path is within the run-time bounds a tape can hold.
+/// The path of a frame of `kind` opened at `site` (occurrence `occ`) in `top`, whose path
+/// is `parent`: an entry runs in its caller's path.
+fn frame_path(
+    kind: FrameKind,
+    parent: &str,
+    top: &Frame,
+    name: &str,
+    site: u32,
+    occ: u32,
+) -> String {
+    if kind == FrameKind::Entry {
+        parent.to_owned()
+    } else {
+        format!("{parent}/{}{name}@s{site}#{occ}", top.branch_prefix())
+    }
+}
+
 fn path_within_bounds(path: &str) -> bool {
     path.len() <= crate::tape::MAX_RUN_PATH_BYTES
         && path.matches('/').count() < crate::tape::MAX_RUN_PATH_SEGMENTS
