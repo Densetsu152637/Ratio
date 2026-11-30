@@ -212,7 +212,8 @@ The replaying run may resolve effects in any order; where the program needs an o
 a cancellation point, a cache value), it takes the recorded one. Its own ledgers hold each
 recorded admission's reservation and charge each recorded completion's actual amount, never what
 the replaying host reports (a replayed answer carries no usage); a completion the tape does not
-have is a divergence. A frame's budget meets the room its parent's ledgers have left (chapter
+have is a divergence, and so is an admission or refusal recorded in another frame than the one
+its key names. A frame's budget meets the room its parent's ledgers have left (chapter
 04), so in replay a frame opens with the room the model gives at its `frame` event (`steps` and
 `wall`, which the sequence does not carry, are the recorded caps), whatever order its siblings
 resolved in, and the caps it computes must equal the recorded ones. A failed check is a `Replay`

@@ -549,3 +549,44 @@ fn replay_ledgers_equal_the_recordings_at_every_point() {
     }
     assert!(refused > 0, "some budgets refuse");
 }
+
+/// A crafted tape that records a call's admission in another frame (a roomier parent) would
+/// charge that frame's ledgers in replay instead of the call's own: it is refused when it
+/// loads, before anything runs.
+#[test]
+fn an_admission_moved_to_another_frame_is_refused_at_load() {
+    let p = support::prepared(SEQUENTIAL);
+    let (rec, text) = record(&p, models, 0);
+    assert_eq!(shown(&p, &rec.finished), "\"inner\"");
+    let inner = "turn/with@s17#0/with@s35#0";
+    let parent = "turn/with@s17#0";
+    let line = text
+        .lines()
+        .find(|l| {
+            l.contains("\"ev\":\"admit\"")
+                && l.contains(&format!("\"key\":\"{inner}/e"))
+                && l.contains(&format!("\"frame\":\"{inner}\""))
+        })
+        .expect("an admission in the inner block");
+    let moved = line.replace(
+        &format!("\"frame\":\"{inner}\""),
+        &format!("\"frame\":\"{parent}\""),
+    );
+    let crafted = text.replace(line, &moved);
+    let inner_host = host(models, 0);
+    inner_host.load(&p);
+    let tape = TapeHost::replay(
+        Arc::clone(&inner_host) as Arc<dyn Host>,
+        &crafted,
+        ReplayOptions::default(),
+    )
+    .expect("the tape parses");
+    let why = tape.divergence().expect("refused when it loads");
+    assert!(why.contains("not its own frame"), "{why}");
+    let r = replay(&p, models, &crafted, None);
+    assert!(
+        shown(&p, &r.finished).starts_with("raise Replay"),
+        "{}",
+        shown(&p, &r.finished)
+    );
+}

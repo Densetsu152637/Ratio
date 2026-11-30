@@ -1362,7 +1362,15 @@ impl Scheduler {
             let mut held = Vec::new();
             for i in 0..n {
                 let k = sub_key(key, i);
+                // The admission must name the call's own frame, whose ledgers it holds on
+                // (the load checks it too).
+                let named = t.admitted_in(&k);
                 let fail = match t.admission_named(&k) {
+                    Some(_) if named.as_deref() != Some(&*key.frame) => self.diverged(
+                        id,
+                        &format!("the tape admits `{k}` outside its frame `{}`", key.frame),
+                        loc,
+                    ),
                     Some(Decision::Admit(max)) => {
                         if let Some(slot) = model_max_tokens(call) {
                             *slot = max;
