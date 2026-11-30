@@ -702,8 +702,9 @@ segments, so it never records a longer one),
 checks every blob against its digest and the versions, then verifies it against itself:
 numbered without gaps; the ledgers rebuilt from the frame events reproduce every admission (its
 held amounts and effective `max_tokens`), refusal (by the same budget) and completion in
-sequence order, each admission and refusal in the frame its key names (and replay checks it
-again before holding on that frame's ledgers); the step totals stay within the turn's limit; every outcome agrees with the
+sequence order, every frame event's path a frame path below its parent (the parent's, then
+branch segments, then one frame segment) and each admission and refusal in the frame its key
+names (and replay checks it again before holding on that frame's ledgers); the step totals stay within the turn's limit; every outcome agrees with the
 entries. In replay, effects are answered by key after the request digest is checked (lenient
 mode falls through to a live call), answers wait permuted numbers of polls when asked,
 admissions, refusals, cancellation points, timeouts, winners and failing branches come from the
@@ -1050,8 +1051,8 @@ ledgers at every effect, frame opening and close: a frame opened after sequentia
 calls, and one opened beside a running sibling, replay with their recorded budgets; for forty
 random sequential programs of tool, model, stream, embedding and harness calls in nested blocks
 whose budgets refuse some calls, the replay's ledgers equal the recording's at every point, in
-order and permuted; a crafted tape that moves an admission to a roomier frame is refused when
-it loads); `tests/json_from_str.rs` (a host's `Json` read as `json.parse` would, its
+order and permuted; a crafted tape that moves an admission to a roomier frame, or into a fabricated frame
+whose path is a branch's, is refused when it loads); `tests/json_from_str.rs` (a host's `Json` read as `json.parse` would, its
 labels on every part, its limits, and its decode untrusted);
 `conformance/eval/width-nested-fanout.ratio`; and `src/rng.rs`'s `ChaCha20` vector.
 

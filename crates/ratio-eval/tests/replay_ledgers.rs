@@ -573,20 +573,81 @@ fn an_admission_moved_to_another_frame_is_refused_at_load() {
         &format!("\"frame\":\"{parent}\""),
     );
     let crafted = text.replace(line, &moved);
+    refused_at_load(&p, &crafted, &["not its own frame"]);
+}
+
+/// Loads `crafted`: it must be refused before anything runs, with one of `why`, and a replay
+/// of it raises `Replay`.
+fn refused_at_load(p: &Arc<Prepared>, crafted: &str, why: &[&str]) {
     let inner_host = host(models, 0);
-    inner_host.load(&p);
+    inner_host.load(p);
     let tape = TapeHost::replay(
         Arc::clone(&inner_host) as Arc<dyn Host>,
-        &crafted,
+        crafted,
         ReplayOptions::default(),
     )
     .expect("the tape parses");
-    let why = tape.divergence().expect("refused when it loads");
-    assert!(why.contains("not its own frame"), "{why}");
-    let r = replay(&p, models, &crafted, None);
+    let got = tape.divergence().expect("refused when it loads");
+    assert!(why.iter().any(|w| got.contains(w)), "{got}");
+    let r = replay(p, models, crafted, None);
     assert!(
-        shown(&p, &r.finished).starts_with("raise Replay"),
+        shown(p, &r.finished).starts_with("raise Replay"),
         "{}",
-        shown(&p, &r.finished)
+        shown(p, &r.finished)
     );
+}
+
+/// A crafted tape that adds a frame event whose path is a branch's (the true frame and a
+/// branch segment, which no frame has) and moves a call of that branch into it: refused when
+/// it loads, by the frame's shape or the call's frame.
+#[test]
+fn an_admission_moved_into_a_fabricated_branch_frame_is_refused_at_load() {
+    let p = support::prepared(CONCURRENT);
+    let (rec, text) = record(&p, models, 0);
+    assert_eq!(shown(&p, &rec.finished), "[\"a\",\"b\"]");
+    let frame = "turn/with@s30#0";
+    let branch = format!("{frame}/c36#0.b1");
+    let line = text
+        .lines()
+        .find(|l| {
+            l.contains("\"ev\":\"admit\"")
+                && l.contains(&format!("\"key\":\"{branch}/e"))
+                && l.contains(&format!("\"frame\":\"{frame}\""))
+        })
+        .expect("an admission in the second branch");
+    let fabricated = format!(
+        "{{\"seq\":0,\"ev\":\"frame\",\"path\":\"{branch}\",\"parent\":\"{frame}\",\"caps\":{{\"tokens\":null,\"cost\":null,\"wall\":null,\"steps\":null,\"model_calls\":null,\"tool_calls\":null}},\"width\":16}}"
+    );
+    let moved = line.replace(
+        &format!("\"frame\":\"{frame}\""),
+        &format!("\"frame\":\"{branch}\""),
+    );
+    // The fabricated frame goes just before the admission, and the sequence is renumbered.
+    let mut seq = 0u64;
+    let crafted: String = text
+        .lines()
+        .flat_map(|l| {
+            if l == line {
+                vec![fabricated.clone(), moved.clone()]
+            } else {
+                vec![l.to_owned()]
+            }
+        })
+        .map(|l| {
+            if let Some(rest) = l.strip_prefix("{\"seq\":") {
+                seq += 1;
+                let tail = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                format!(
+                    "{{\"seq\":{seq}{tail}
+"
+                )
+            } else {
+                format!(
+                    "{l}
+"
+                )
+            }
+        })
+        .collect();
+    refused_at_load(&p, &crafted, &["not a frame path", "not its own frame"]);
 }

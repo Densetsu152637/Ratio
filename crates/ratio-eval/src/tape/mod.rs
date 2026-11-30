@@ -2793,11 +2793,15 @@ fn check_streams(l: &Loaded) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the effect key `key` (or a sub-key `key~i`) is of the frame `frame`: the key is the
-/// frame's path, then only branch segments (which never hold `@`, as every frame segment
-/// does), then its `e<site>#<occurrence>`. An admission or refusal recorded in another frame
-/// would charge, or be checked against, that frame's ledgers instead of the call's own.
-fn in_frame(key: &str, frame: &str) -> bool {
+/// Whether the effect key `key` (or a sub-key `key~i`) is of the frame `frame`: the frame is
+/// the turn's `root` or ends in a frame segment (`<name>@s<site>#<occurrence>`, the only kind
+/// holding `@`), and the key is the frame's path, then only branch segments, then its
+/// `e<site>#<occurrence>`. An admission or refusal recorded in another frame would charge, or
+/// be checked against, that frame's ledgers instead of the call's own.
+fn in_frame(key: &str, frame: &str, root: &str) -> bool {
+    if frame != root && !frame.rsplit('/').next().is_some_and(|s| s.contains('@')) {
+        return false;
+    }
     let Some(rest) = key.strip_prefix(frame).and_then(|r| r.strip_prefix('/')) else {
         return false;
     };
@@ -2809,6 +2813,23 @@ fn in_frame(key: &str, frame: &str) -> bool {
     effect.starts_with('e')
         && !effect.contains('@')
         && segments.iter().all(|s| !s.is_empty() && !s.contains('@'))
+}
+
+/// Whether a `frame` event's `path` has the shape of a frame opened in `parent`: the parent's
+/// path itself (an entry), or the parent's path, then only branch segments, then one frame
+/// segment (the only kind holding `@`).
+fn frame_shaped(path: &str, parent: &str) -> bool {
+    if path == parent {
+        return true;
+    }
+    let Some(rest) = path.strip_prefix(parent).and_then(|r| r.strip_prefix('/')) else {
+        return false;
+    };
+    let mut segments: Vec<&str> = rest.split('/').collect();
+    let Some(own) = segments.pop() else {
+        return false;
+    };
+    own.contains('@') && segments.iter().all(|s| !s.is_empty() && !s.contains('@'))
 }
 
 /// Verifies the tape against itself: the turn sequence is numbered without gaps; replaying
@@ -2916,6 +2937,12 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 width,
                 ..
             } => {
+                if !frame_shaped(path, parent) {
+                    return Err(format!(
+                        "{}: the frame `{path}` is not a frame path below `{parent}`",
+                        at()
+                    ));
+                }
                 let p = *nodes
                     .get(parent.as_str())
                     .ok_or_else(|| format!("{}: a frame below an unknown frame", at()))?;
@@ -2935,7 +2962,7 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 max,
                 model,
             } => {
-                if !in_frame(key, frame) {
+                if !in_frame(key, frame, &l.root) {
                     return Err(format!(
                         "{}: `{key}` is admitted in `{frame}`, not its own frame",
                         at()
@@ -2971,7 +2998,7 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
             } => {
                 // A refusal must have been one: the same admission is refused now, by the
                 // same budget, in the call's own frame.
-                if !in_frame(key, frame) {
+                if !in_frame(key, frame, &l.root) {
                     return Err(format!(
                         "{}: `{key}` is refused in `{frame}`, not its own frame",
                         at()
@@ -3165,19 +3192,38 @@ mod frame_of_key {
 
     #[test]
     fn a_key_is_of_its_frame_alone() {
-        assert!(in_frame("turn/e3#0", "turn"));
-        assert!(in_frame("turn/e3#0~2", "turn"));
+        assert!(in_frame("turn/e3#0", "turn", "turn"));
+        assert!(in_frame("turn/e3#0~2", "turn", "turn"));
         assert!(in_frame(
             "turn/h@s1#0/c4#0.b1/c9#2.fold/e3#1",
-            "turn/h@s1#0"
+            "turn/h@s1#0",
+            "turn"
         ));
         // A frame below, or above, is another frame.
-        assert!(!in_frame("turn/h@s1#0/e3#0", "turn"));
-        assert!(!in_frame("turn/e3#0", "turn/h@s1#0"));
-        assert!(!in_frame("turn/c4#0.b1/h@s1#0/e3#0", "turn"));
+        assert!(!in_frame("turn/h@s1#0/e3#0", "turn", "turn"));
+        assert!(!in_frame("turn/e3#0", "turn/h@s1#0", "turn"));
+        assert!(!in_frame("turn/c4#0.b1/h@s1#0/e3#0", "turn", "turn"));
         // A sibling whose path starts with the frame's is not it.
-        assert!(!in_frame("turn/h@s1#01/e3#0", "turn/h@s1#0"));
-        assert!(!in_frame("turn//e3#0", "turn"));
-        assert!(!in_frame("turn/c4#0.b1", "turn"));
+        assert!(!in_frame("turn/h@s1#01/e3#0", "turn/h@s1#0", "turn"));
+        assert!(!in_frame("turn//e3#0", "turn", "turn"));
+        assert!(!in_frame("turn/c4#0.b1", "turn", "turn"));
+        // A frame must be the root or end in a frame segment.
+        assert!(!in_frame(
+            "turn/h@s1#0/c4#0.b1/e3#0",
+            "turn/h@s1#0/c4#0.b1",
+            "turn"
+        ));
+    }
+
+    #[test]
+    fn a_frame_path_is_its_parents_then_one_frame_segment() {
+        use super::frame_shaped;
+        assert!(frame_shaped("turn", "turn"));
+        assert!(frame_shaped("turn/h@s1#0", "turn"));
+        assert!(frame_shaped("turn/h@s1#0/c4#0.b1/with@s9#0", "turn/h@s1#0"));
+        assert!(!frame_shaped("turn/h@s1#0/c4#0.b1", "turn/h@s1#0"));
+        assert!(!frame_shaped("turn/h@s1#0/g@s2#0", "turn"));
+        assert!(!frame_shaped("turn/h@s1#01", "turn/h@s1#0"));
+        assert!(!frame_shaped("turn//h@s1#0", "turn"));
     }
 }
