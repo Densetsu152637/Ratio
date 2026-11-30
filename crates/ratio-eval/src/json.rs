@@ -260,6 +260,38 @@ pub(crate) fn parse(heap: &Heap, text: &str, labels: Labels) -> Result<Value, Fa
     Ok(v)
 }
 
+/// The heap a host-built `Json` value may take while it is read: an ordinary evaluation's
+/// default heap (`Limits::default().heap`, 64 MiB).
+pub const JSON_FROM_STR_HEAP: u64 = 64 * 1024 * 1024;
+
+impl Value {
+    /// A `Json` value read from JSON text, for a host (for example `eval.task`'s `raw`), by
+    /// exactly `json.parse`'s rules: text of at most [`crate::MAX_STR_BYTES`] (16 MiB),
+    /// nesting at most [`MAX_JSON_DEPTH`] (128), at most [`crate::MAX_ELEMS`] elements in an
+    /// array or object, no text after the value, integers that fit `Int` as integers and
+    /// every other number as a finite `Float` (one out of range is refused). The value is
+    /// built on a heap of [`JSON_FROM_STR_HEAP`] bytes.
+    ///
+    /// **Trust and labels.** `Json` is untrusted by construction (chapter 03): a program can
+    /// only read it through `json.decode::<T>`, which gives `Untrusted<T>`, so there is no
+    /// trust to choose here. `labels` are its secrecy labels, given to every node, key and
+    /// string as `json.parse` gives the text's: a host passes what its source rules label the
+    /// data it read with (`Host::source_labels`; a secret file's contents are secret), or
+    /// [`Labels::NONE`].
+    ///
+    /// # Errors
+    ///
+    /// [`Fault::TooLarge`] for text longer than 16 MiB; [`Fault::Invalid`] (naming the line and
+    /// column) for text that is not one JSON value or passes a limit; [`Fault::Heap`] when it
+    /// would take more than [`JSON_FROM_STR_HEAP`].
+    pub fn json_from_str(text: &str, labels: Labels) -> Result<Value, Fault> {
+        if text.len() > crate::value::MAX_STR_BYTES {
+            return Err(Fault::TooLarge("JSON text"));
+        }
+        parse(&Heap::with_limit(JSON_FROM_STR_HEAP), text, labels)
+    }
+}
+
 impl Parser<'_> {
     fn fail(&self, what: &str) -> Fault {
         let before = &self.s[..self.i.min(self.s.len())];

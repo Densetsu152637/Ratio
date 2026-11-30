@@ -280,6 +280,16 @@ the schema validator, `ecma.rs` its `pattern` front end), on stage 6's persisten
 (`json.rs`) and the charging framework. `jsonedit.rs` edits JSON (pointers, `set`, `merge`,
 `patch`, `diff`, rendering, equality and order); `schema.rs` derives `json.schema::<T>()`.
 
+**A host's `Json`.** `Value::json_from_str(text, labels)` builds a `Json` value for a host (an
+`eval.task`'s `raw`, a fixture) by `json.parse`'s rules and limits: at most 16 MiB of text, nesting
+at most 128, at most 1,000,000 elements in a container, one value and nothing after it, integers
+that fit `Int` kept as integers and every other number a finite `Float`, on a heap of
+`JSON_FROM_STR_HEAP` (64 MiB); a failure is a `Fault` (`Invalid` with the line and column,
+`TooLarge`, `Heap`). `Json` is untrusted by construction (chapter 03), so the value needs no trust
+setting: a program reads it only through `json.decode::<T>`, as `Untrusted<T>`. `labels` are its
+secrecy labels, on every node, key and string, as the host's source rules label what it read
+(`Labels::NONE` for public data).
+
 **Charges** (the class's work `w`, charged `1 + ⌈w / 64⌉`, debited before the built-in runs
 from the arguments' sizes, with saturating arithmetic; `n` is a length, `W` a weight, `|k|` a
 key's weight, `L = ⌈log2(n + 1)⌉`):
@@ -696,7 +706,13 @@ sequence order; the step totals stay within the turn's limit; every outcome agre
 entries. In replay, effects are answered by key after the request digest is checked (lenient
 mode falls through to a live call), answers wait permuted numbers of polls when asked,
 admissions, refusals, cancellation points, timeouts, winners and failing branches come from the
-tape, each branch stops at its recorded step total, output-only effects are suppressed (the
+tape, each branch stops at its recorded step total, the replay's own ledgers hold what each
+recorded admission held and charge what each recorded completion charged (never what the
+replaying host reports: a replayed answer carries no usage; a completion the tape lacks
+diverges), a frame opens with the room its parent's ledgers had at its `frame` event (rebuilt
+from the tape's ledger events in sequence order, `steps` and `wall` from the tape's caps), so it
+opens with its recorded budgets whatever order the replay resolves its siblings in,
+output-only effects are suppressed (the
 replay never calls `emit`), replayed values keep their labels and gain those the replaying
 host's source rules give them (`Host::source_labels`), and the reply digest is compared at the
 end. Any failure raises `Replay`.
@@ -1028,6 +1044,13 @@ orders with budgets below demand; every divergence mutation: a sequence number, 
 input count, a card limit, a price, a step total, a drained and a withdrawn outcome, a blob;
 suppression and the reply digest, and `full` mode; labels kept and gained in replay; labelled
 blobs of a headless tape named by the redaction digest only; crafted tapes; the tape's size);
+`tests/replay_ledgers.rs` (a probe host between the evaluation and the tape host snapshots the
+ledgers at every effect, frame opening and close: a frame opened after sequential model and tool
+calls, and one opened beside a running sibling, replay with their recorded budgets; for forty
+random sequential programs of tool, model, stream, embedding and harness calls in nested blocks
+whose budgets refuse some calls, the replay's ledgers equal the recording's at every point, in
+order and permuted); `tests/json_from_str.rs` (a host's `Json` read as `json.parse` would, its
+labels on every part, its limits, and its decode untrusted);
 `conformance/eval/width-nested-fanout.ratio`; and `src/rng.rs`'s `ChaCha20` vector.
 
 The security review of stage 11a, round 1: `tests/review_11a.rs` (every model built-in guarded and

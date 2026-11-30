@@ -351,6 +351,15 @@ impl Evaluation {
     pub fn with_tape(mut self, tape: Arc<dyn Tape>) -> Evaluation {
         let root = self.machine().frame().clone();
         tape.turn_start(self.s.host.seed(), &root);
+        // A replay's frames open with the rooms the recording's did.
+        if tape.replaying()
+            && let Some(m) = self.s.tasks[0].machine.as_mut()
+        {
+            let t = Arc::clone(&tape);
+            m.set_rooms(crate::frame::stack::Rooms(Arc::new(move |path| {
+                t.frame_room(path)
+            })));
+        }
         self.s.tape = Some(tape);
         self.reshare();
         self
@@ -1348,27 +1357,42 @@ impl Scheduler {
                 Call::Embed(texts, _) => embed_calls(texts.len()),
                 _ => return Ok(Vec::new()),
             };
+            // The replay holds what the recording held, and (`complete`) charges what it
+            // charged, so its ledgers are the recording's at every point.
+            let mut held = Vec::new();
             for i in 0..n {
                 let k = sub_key(key, i);
-                match t.admission_named(&k) {
+                let fail = match t.admission_named(&k) {
                     Some(Decision::Admit(max)) => {
                         if let Some(slot) = model_max_tokens(call) {
                             *slot = max;
                         }
+                        match t
+                            .held_named(&k)
+                            .and_then(|h| frame.ledgers.hold(frame.node, h, max))
+                        {
+                            Some(r) => {
+                                held.push(r);
+                                continue;
+                            }
+                            None => self.diverged(
+                                id,
+                                &format!("the tape's admission of `{k}` cannot be held"),
+                                loc,
+                            ),
+                        }
                     }
-                    Some(Decision::Refuse(which)) => {
-                        return Err(Refusal(self.budget(id, which, frame.node, loc)));
-                    }
-                    None => {
-                        return Err(Refusal(self.diverged(
-                            id,
-                            &format!("the tape has no admission for `{k}`"),
-                            loc,
-                        )));
-                    }
+                    Some(Decision::Refuse(which)) => self.budget(id, which, frame.node, loc),
+                    None => self.diverged(id, &format!("the tape has no admission for `{k}`"), loc),
+                };
+                // The calls admitted before it are given back, as recorded.
+                for (j, r) in held.iter().enumerate() {
+                    let a = self.charged(&sub_key(key, j as u64), Amounts::default());
+                    let _ = frame.ledgers.complete(r, a);
                 }
+                return Err(Refusal(fail));
             }
-            return Ok(Vec::new());
+            return Ok(held);
         }
         match call {
             Call::Tool(_, n) => {
@@ -1513,6 +1537,7 @@ impl Scheduler {
             } else {
                 actual
             };
+            let a = self.charged(&sub_key(&key, i as u64), a);
             let _ = f.ledgers.complete(r, a);
             self.record(Event::Complete {
                 key: sub_key(&key, i as u64),
@@ -1525,11 +1550,22 @@ impl Scheduler {
     fn complete_held(&self, f: &InFlight) {
         let key = f.req.key();
         for (i, r) in f.reservations.iter().enumerate() {
-            let _ = f.ledgers.complete(r, r.held);
+            let a = self.charged(&sub_key(&key, i as u64), r.held);
+            let _ = f.ledgers.complete(r, a);
             self.record(Event::Complete {
                 key: sub_key(&key, i as u64),
-                actual: r.held.into(),
+                actual: a.into(),
             });
+        }
+    }
+
+    /// What a completion under `key` charges: `live`, what the call reported (record, or no
+    /// tape); in replay, what the tape recorded, whatever the replaying host reports (its
+    /// replayed answers carry no usage). A completion the tape does not have diverges.
+    pub(super) fn charged(&self, key: &str, live: Amounts) -> Amounts {
+        match self.tape.as_ref().filter(|t| t.replaying()) {
+            Some(t) => t.completed_named(key).unwrap_or(live),
+            None => live,
         }
     }
 

@@ -186,9 +186,10 @@ also holds a digest-only entry for each output-only effect, which replay checks 
 **The turn sequence.** In record mode the tape host gives every **scheduling event** of a turn one
 number from a single turn-global sequence, in the order the events happen:
 
-- **ledger events** (chapter 04): each budget admission with its reservation and the inputs of
-  its arithmetic, each refusal, each completion with its actual charge, each `budget_left()` or
-  `spent()` reading, and each branch's step total when the branch ends or is cancelled;
+- **ledger events** (chapter 04): each frame opening (`frame`, with its caps and width), each
+  budget admission with its reservation and the inputs of its arithmetic, each refusal, each
+  completion with its actual charge, each `budget_left()` or `spent()` reading, and each branch's
+  step total when the branch ends or is cancelled;
 - **cancellation events** (chapter 03): each cancelled branch's cancellation point, each
   `aborted`, `abandoned`, `drained` and `withdrawn` call, and each re-parenting of an outstanding
   drain;
@@ -208,7 +209,13 @@ Replay checks the tape **against the tape only**. It replays the events in seque
 model built from recorded data alone (the ledgers, the table of cache producers, the wait-for
 graph) and verifies each event against that model, never against the replaying run's live state.
 The replaying run may resolve effects in any order; where the program needs an outcome (a refusal,
-a cancellation point, a cache value), it takes the recorded one. A failed check is a `Replay`
+a cancellation point, a cache value), it takes the recorded one. Its own ledgers hold each
+recorded admission's reservation and charge each recorded completion's actual amount, never what
+the replaying host reports (a replayed answer carries no usage); a completion the tape does not
+have is a divergence. A frame's budget meets the room its parent's ledgers have left (chapter
+04), so in replay a frame opens with the room the model gives at its `frame` event (`steps` and
+`wall`, which the sequence does not carry, are the recorded caps), whatever order its siblings
+resolved in, and the caps it computes must equal the recorded ones. A failed check is a `Replay`
 divergence. So a crafted tape cannot make the recorded decisions inconsistent with each other or
 lift a limit on what the replay really consumes (chapter 07, T13).
 
