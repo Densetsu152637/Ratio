@@ -259,8 +259,9 @@ pub mod suite {
     use std::sync::Arc;
 
     pub use ratio_eval::suite::{
-        Comparison, EntryKind, MAX_RUNS, RESAMPLES, RunHost, RunResult, Scorer, ScorerSpec, Suite,
-        SuiteReport, Summary, Task, TaskResult, compare, parse_tasks, run, sign_test, wilson,
+        Comparison, EntryKind, MAX_RUNS, RESAMPLES, RunHost, RunResult, Scorer, ScorerSpec, Stats,
+        Suite, SuiteReport, Summary, Task, TaskResult, compare, parse_tasks, run, sign_test,
+        wilson,
     };
 
     use crate::test::RunError;
@@ -370,7 +371,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.35";
+pub const SPEC_DRAFT: &str = "0.36";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
 /// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are
