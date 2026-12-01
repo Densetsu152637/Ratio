@@ -1209,6 +1209,9 @@ pub trait Tape: Send + Sync {
     fn admitted_card(&self, _key: &str) -> Option<Card> {
         None
     }
+    /// Records a divergence the scheduler found (replay): the first one is the replay's
+    /// reported cause ([`Tape::divergence`]).
+    fn note_divergence(&self, _message: &str) {}
 }
 
 /// A cache lookup's recorded decision.
@@ -2649,6 +2652,12 @@ impl Tape for TapeHost {
 
     fn admitted_card(&self, key: &str) -> Option<Card> {
         self.loaded()?.cards.get(key).copied()
+    }
+
+    fn note_divergence(&self, message: &str) {
+        if self.replaying() {
+            self.diverge(message.to_owned());
+        }
     }
 
     fn check_rated_model(&self, key: &str, model: &str) -> Result<(), String> {

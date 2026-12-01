@@ -883,6 +883,12 @@ fn a_tape_admitting_a_constrained_call_on_a_none_card_diverges() {
     other.card(card_with("gram", Structured::None));
     let r = replay(&p, &other, &crafted, args("gram", "constrained"));
     assert_eq!(kind(&p, &r), "Replay", "{}", shown(&p, &r));
+    assert!(
+        shown(&p, &r)
+            .contains("the tape admits a constrained call on a card that enforces no schema"),
+        "the first divergence is the reported cause: {}",
+        shown(&p, &r)
+    );
     assert!(other.model_calls().is_empty(), "nothing is sent");
 }
 
@@ -945,5 +951,24 @@ fn a_labelled_conversation_counted_for_a_hosted_model_is_refused() {
             .iter()
             .any(|o| &*o.builtin == "model.count_tokens"),
         "a local model's count reaches the host"
+    );
+}
+
+/// A conversation's count whose `model` names no model is `Invalid`, as a typed count's is,
+/// never the frame's model.
+#[test]
+fn a_conversation_count_for_a_model_reference_it_cannot_name_is_invalid() {
+    let p = support::prepared(
+        r#"fn main() -> TokenCount { let c = context.new(); model.count_tokens(c, model: ModelRef.session) }"#,
+    );
+    let h = decoding_host(&[]);
+    h.op("context.new", Ok(Value::int(7)));
+    h.op("model.count_tokens", Ok(Value::unit()));
+    let f = live(&p, &h, Vec::new());
+    assert_eq!(kind(&p, &f), "Invalid", "{}", shown(&p, &f));
+    assert!(
+        h.operations()
+            .iter()
+            .all(|o| &*o.builtin != "model.count_tokens")
     );
 }

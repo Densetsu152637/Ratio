@@ -1962,12 +1962,18 @@ impl Scheduler {
         self.machine_of(id).budget_error(which, node, loc)
     }
 
+    /// A replay divergence, also recorded as the tape's (the first one is the reported cause).
     fn diverged(&self, id: TaskId, message: &str, loc: Loc) -> RtError {
+        if let Some(t) = &self.tape {
+            t.note_divergence(message);
+        }
         self.machine_of(id).replay_error(message, loc)
     }
 
+    /// The scheduler's own `Replay` error (an abort, or a branch that cannot run): not recorded
+    /// as the tape's divergence, which a real divergence already is when there is one.
     fn fault(&self, id: TaskId, message: &str) -> RtError {
-        self.diverged(id, message, Loc::default())
+        self.machine_of(id).replay_error(message, Loc::default())
     }
 
     // ---- constructs ----

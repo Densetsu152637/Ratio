@@ -357,11 +357,11 @@ impl Guard {
 
     /// `model.count_tokens` of a conversation (an engine operation): a labelled conversation (or
     /// one whose labels cannot be read) counted for a hosted model is refused, as a count of
-    /// labelled text is.
+    /// labelled text is; a `model` that names no model is `Invalid`, as for a typed count.
     ///
     /// # Errors
     ///
-    /// `Denied { by: secrecy }`.
+    /// `Denied { by: secrecy }`; `Invalid`.
     fn check_conversation_count(&self, frame: &FrameCtx, op: &Operation) -> Result<(), HostError> {
         if &*op.builtin != "model.count_tokens" {
             return Ok(());
@@ -375,12 +375,20 @@ impl Guard {
         else {
             return Ok(());
         };
-        let model = op
+        let given = op
             .args
             .iter()
             .find(|(n, _)| &**n == "model")
             .map(|(_, v)| v)
-            .filter(|v| !v.is_none())
+            .filter(|v| !v.is_none());
+        if given.is_some_and(|m| super::bridge::model_name(m).is_none()) {
+            return Err(HostError::Invalid {
+                message: "`model.count_tokens`'s `model` must name a model (a name or \
+                          `ModelRef.Named`)"
+                    .to_owned(),
+            });
+        }
+        let model = given
             .and_then(super::bridge::model_name)
             .or_else(|| {
                 frame
