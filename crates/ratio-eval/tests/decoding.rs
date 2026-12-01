@@ -793,8 +793,8 @@ fn the_contract_suite_fails_a_host_that_ignores_require_schema() {
 }
 
 /// Review S1: a program's count of a secret for a hosted model is refused at the guard as a
-/// model call of it would be (`Denied { by: secrecy }`); a local model's, a public text's and
-/// admission's own (no effect context, of a call already checked) are not.
+/// model call of it would be (`Denied { by: secrecy }`), and so is admission's (no effect
+/// context); a local model's and a public text's are not.
 #[test]
 fn the_guard_refuses_a_secret_count_for_a_hosted_model() {
     let h = decoding_host(&[]);
@@ -837,7 +837,9 @@ fn the_guard_refuses_a_secret_count_for_a_hosted_model() {
     assert!(h.counts().is_empty(), "the host never saw it");
     assert!(count(Some(cx.clone()), "m", secret()).is_ok());
     assert!(count(Some(cx), "cloud", public()).is_ok());
-    assert!(count(None, "cloud", secret()).is_ok());
+    // Admission's own count of a secret for a hosted model is refused too (review D2).
+    assert!(count(None, "cloud", secret()).is_err());
+    assert!(count(None, "m", secret()).is_ok());
 }
 
 /// Review C1: a call recorded on a card that enforces a schema and replayed on one that
@@ -865,4 +867,83 @@ fn a_count_for_a_model_reference_it_cannot_name_is_invalid() {
     let f = live(&p, &h, Vec::new());
     assert_eq!(kind(&p, &f), "Invalid", "{}", shown(&p, &f));
     assert!(h.counts().is_empty());
+}
+
+/// Review D1: a tape that admits a constrained call on a card enforcing no schema (crafted to
+/// match a `none` live card) is a `Replay` divergence, never a call accepted in replay.
+#[test]
+fn a_tape_admitting_a_constrained_call_on_a_none_card_diverges() {
+    let p = support::prepared(GENERATE_AS);
+    let h = decoding_host(&[ITEM]);
+    let (f, tape) = record_args(&p, &h, args("gram", "constrained"));
+    assert_eq!(shown(&p, &f), SHOWN);
+    assert!(tape.contains("\"structured\":\"grammar\""), "{tape}");
+    let crafted = tape.replace("\"structured\":\"grammar\"", "\"structured\":\"none\"");
+    let other = decoding_host(&[]);
+    other.card(card_with("gram", Structured::None));
+    let r = replay(&p, &other, &crafted, args("gram", "constrained"));
+    assert_eq!(kind(&p, &r), "Replay", "{}", shown(&p, &r));
+    assert!(other.model_calls().is_empty(), "nothing is sent");
+}
+
+/// Adds a hosted model `cloud` to `h`.
+fn with_cloud(h: &Arc<ScriptedHost>) {
+    let mut hosted = card("cloud");
+    hosted.location = Location::Cloud;
+    hosted.card.local = false;
+    h.card(hosted);
+}
+
+/// Review D2: an embedding of a secret for a hosted model is refused before its texts are
+/// counted: the host's tokenizer never sees them.
+#[test]
+fn a_secret_embedding_for_a_hosted_model_is_never_counted() {
+    let p = support::prepared(
+        r#"fn main(x: Untrusted<Str>) -> [Vector] { model.embed([x], model: "cloud") }"#,
+    );
+    let h = decoding_host(&[]);
+    with_cloud(&h);
+    let f = live(&p, &h, vec![support::secret("the key")]);
+    assert_eq!(kind(&p, &f), "Denied", "{}", shown(&p, &f));
+    assert_eq!(
+        h.count_calls(),
+        0,
+        "the host was never asked to count the secret"
+    );
+}
+
+const CONV_COUNT: &str = r#"
+fn main(m: Str) -> TokenCount {
+  let c = context.new()
+  model.count_tokens(c, model: ModelRef.Named { id: m })
+}
+"#;
+
+/// Review residual: `model.count_tokens` of a labelled conversation (an engine operation) for a
+/// hosted model is refused; for a local model it reaches the host.
+#[test]
+fn a_labelled_conversation_counted_for_a_hosted_model_is_refused() {
+    let p = support::prepared(CONV_COUNT);
+    let h = decoding_host(&[]);
+    with_cloud(&h);
+    h.label_conversation(7, Labels::source(0));
+    h.op("context.new", Ok(Value::int(7)));
+    let f = live(&p, &h, vec![Value::text("cloud")]);
+    assert_eq!(kind(&p, &f), "Denied", "{}", shown(&p, &f));
+    assert!(
+        h.operations()
+            .iter()
+            .all(|o| &*o.builtin != "model.count_tokens")
+    );
+    let h = decoding_host(&[]);
+    h.label_conversation(7, Labels::source(0));
+    h.op("context.new", Ok(Value::int(7)));
+    h.op("model.count_tokens", Ok(Value::unit()));
+    let _ = live(&p, &h, vec![Value::text("m")]);
+    assert!(
+        h.operations()
+            .iter()
+            .any(|o| &*o.builtin == "model.count_tokens"),
+        "a local model's count reaches the host"
+    );
 }

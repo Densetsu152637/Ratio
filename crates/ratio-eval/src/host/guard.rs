@@ -355,6 +355,51 @@ impl Guard {
         Ok(())
     }
 
+    /// `model.count_tokens` of a conversation (an engine operation): a labelled conversation (or
+    /// one whose labels cannot be read) counted for a hosted model is refused, as a count of
+    /// labelled text is.
+    ///
+    /// # Errors
+    ///
+    /// `Denied { by: secrecy }`.
+    fn check_conversation_count(&self, frame: &FrameCtx, op: &Operation) -> Result<(), HostError> {
+        if &*op.builtin != "model.count_tokens" {
+            return Ok(());
+        }
+        let Some(conv) = op
+            .args
+            .iter()
+            .find(|(n, _)| &**n == "x")
+            .and_then(|(_, v)| v.as_int())
+            .and_then(|c| u64::try_from(c).ok())
+        else {
+            return Ok(());
+        };
+        let model = op
+            .args
+            .iter()
+            .find(|(n, _)| &**n == "model")
+            .map(|(_, v)| v)
+            .filter(|v| !v.is_none())
+            .and_then(super::bridge::model_name)
+            .or_else(|| {
+                frame
+                    .settings
+                    .model
+                    .as_ref()
+                    .and_then(super::bridge::model_name)
+            })
+            .unwrap_or_else(|| "default".to_owned());
+        let labelled = self
+            .inner
+            .conversation_labels(frame, ConvId(conv))
+            .map_or(true, |l| !l.is_empty());
+        if labelled && !self.is_local(frame, Some(&ModelRef(Arc::from(model.as_str())))) {
+            return Err(refusal(&format!("a count for the hosted model `{model}`")));
+        }
+        Ok(())
+    }
+
     /// Checks a chat request's options for prompts and sets its secrecy flag from its options
     /// and its rendered instructions (the conversation's own labels are the caller's to add).
     ///
@@ -430,10 +475,10 @@ impl Host for Guard {
         model: ModelRef,
         what: Countable,
     ) -> HostFuture<Result<TokenCount, HostError>> {
-        // A program's count of a secret reaches no further than a model call of it could: a
-        // hosted model's count is refused (admission's own count, `None`, is of a call the
-        // guard has already checked).
-        if cx.is_some() && !self.is_local(&frame, Some(&model)) {
+        // A count of a secret reaches no further than a model call of it could: a hosted
+        // model's count is refused, whoever asks (a program, or admission, which counts an
+        // embedding's texts before the embedding itself is checked).
+        if !self.is_local(&frame, Some(&model)) {
             let labelled = match &what {
                 Countable::Text(t) => t.is_labelled(),
                 Countable::Rendered(r) => !r.labels().is_empty(),
@@ -551,6 +596,9 @@ impl Host for Guard {
         mut op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
         if let Some(e) = self.refuse_script(&op.builtin, &cx.key) {
+            return refused(e);
+        }
+        if let Err(e) = self.check_conversation_count(&frame, &op) {
             return refused(e);
         }
         if let Err(e) = Guard::check_operation(&mut op) {

@@ -455,6 +455,15 @@ fn rated_value(v: Value, r: &crate::host::ModelResponse, model: &str) -> Value {
     Value::record(fields).unwrap_or(v)
 }
 
+/// The model of a call that requires its schema enforced (`decoding: constrained`), if it is one.
+fn requires_schema(call: &Call) -> Option<&crate::host::ModelRef> {
+    match call {
+        Call::Model(m) | Call::Stream(m) if m.require_schema => Some(&m.model),
+        Call::Chat(_, c) if c.require_schema => c.model.as_ref(),
+        _ => None,
+    }
+}
+
 /// The model a model call names.
 fn model_ref(call: &Call) -> crate::host::ModelRef {
     match call {
@@ -1231,19 +1240,36 @@ impl Scheduler {
         // `decoding: constrained` on a card that cannot enforce a schema is refused before
         // anything is counted, admitted or sent (CD-2), live and in replay alike. A replay of a
         // call the tape admitted checks the recorded card against the live one at admission
-        // instead (a difference is `Replay`, not this refusal).
-        let admitted = self
+        // (a difference is `Replay`), and the recorded card here: a tape that admits a
+        // constrained call on a card enforcing no schema is a divergence, never accepted.
+        let recorded = self
             .tape
             .as_ref()
             .filter(|t| t.replaying())
-            .is_some_and(|t| t.admitted_card(&key.to_string()).is_some());
-        if input.is_none()
-            && !admitted
-            && let Err(e) = self.decoding_check(&frame, &call)
-        {
-            let e = self.rt(id, e, loc);
-            self.resume(id, Err(e));
-            return;
+            .and_then(|t| t.admitted_card(&key.to_string()));
+        if input.is_none() {
+            let refusal = match recorded {
+                Some(card) => (requires_schema(&call).is_some()
+                    && card.structured == crate::frame::Structured::None)
+                    .then(|| {
+                        self.diverged(
+                            id,
+                            &format!(
+                                "the tape admits a constrained call on a card that enforces no \
+                                 schema at `{key}`"
+                            ),
+                            loc,
+                        )
+                    }),
+                None => self
+                    .decoding_check(&frame, &call)
+                    .err()
+                    .map(|e| self.rt(id, e, loc)),
+            };
+            if let Some(e) = refusal {
+                self.resume(id, Err(e));
+                return;
+            }
         }
         // A live model call's input is counted first (the host's tokenizer may be async); a
         // replay takes the recorded admission instead. Admission's own count has no effect
@@ -1711,17 +1737,9 @@ impl Scheduler {
     /// whose card says the backend can enforce none is `Unsupported`, before anything is
     /// admitted or sent.
     fn decoding_check(&self, frame: &FrameCtx, call: &Call) -> Result<(), HostError> {
-        let (model, required) = match call {
-            Call::Model(m) | Call::Stream(m) => (&m.model, m.require_schema),
-            Call::Chat(_, c) => match &c.model {
-                Some(m) => (m, c.require_schema),
-                None => return Ok(()),
-            },
-            _ => return Ok(()),
-        };
-        if !required {
+        let Some(model) = requires_schema(call) else {
             return Ok(());
-        }
+        };
         let card = self.host.resolve_model(frame, model)?;
         if card.card.structured == crate::frame::Structured::None {
             return Err(HostError::unsupported(format!(

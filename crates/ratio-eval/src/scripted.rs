@@ -280,6 +280,8 @@ struct State {
     cards: HashMap<String, ModelCard>,
     /// Programs' counts received (slice D), with their model.
     counts: Vec<(String, Countable)>,
+    /// Every count received, admission's included.
+    count_calls: usize,
     /// Chat requests received, as the host saw them.
     chats: Vec<ChatRequest>,
     /// Engine operations received whole (their rendered prompt arguments included).
@@ -720,6 +722,12 @@ impl ScriptedHost {
     #[must_use]
     pub fn counts(&self) -> Vec<(String, Countable)> {
         lock(&self.st).counts.clone()
+    }
+
+    /// How many counts the host was asked for, admission's included.
+    #[must_use]
+    pub fn count_calls(&self) -> usize {
+        lock(&self.st).count_calls
     }
 
     /// Every engine operation received whole, its rendered prompt arguments included.
@@ -1419,10 +1427,12 @@ impl Host for ScriptedHost {
         model: ModelRef,
         what: Countable,
     ) -> HostFuture<Result<TokenCount, HostError>> {
-        if cx.is_some() {
-            lock(&self.st)
-                .counts
-                .push((model.0.to_string(), what.clone()));
+        {
+            let mut st = lock(&self.st);
+            st.count_calls += 1;
+            if cx.is_some() {
+                st.counts.push((model.0.to_string(), what.clone()));
+            }
         }
         let n = match &what {
             Countable::Text(t) => (t.value.len() as u64).div_ceil(4),
