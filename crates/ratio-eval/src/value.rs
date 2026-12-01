@@ -285,6 +285,9 @@ pub(crate) struct Section {
     /// `None` for the kind's default (chapter 05, "Fitting a prompt"). Not part of the rendered
     /// form: equal prompts render and hash alike whatever their priorities.
     pub priority: Option<u8>,
+    /// For a `data` section `model.fit` cut: the bytes of its text that are the source's own
+    /// (the rest is the marker line). `None` when the text was not cut.
+    pub kept: Option<usize>,
     /// Each section is charged to the heap as it is built, before the prompt that holds it.
     _charge: Charge,
 }
@@ -304,6 +307,7 @@ impl Section {
             values,
             included: false,
             priority: None,
+            kept: None,
             _charge: charge,
         })
     }
@@ -312,6 +316,13 @@ impl Section {
     #[must_use]
     pub(crate) fn with_priority(mut self, priority: Option<u8>) -> Section {
         self.priority = priority;
+        self
+    }
+
+    /// The same section with `kept` (the length of its text `model.fit` left).
+    #[must_use]
+    pub(crate) fn with_kept(mut self, kept: Option<usize>) -> Section {
+        self.kept = kept;
         self
     }
 
@@ -896,6 +907,7 @@ impl Value {
                     let mut section = Section::new(heap, s.kind, s.format.clone(), values)?;
                     section.included = s.included;
                     section.priority = s.priority;
+                    section.kept = s.kept;
                     sections.push(section);
                 }
                 Value::new_prompt(heap, sections)?

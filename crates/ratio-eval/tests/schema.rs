@@ -27,6 +27,8 @@ type Report = {
   cost: Money,
   nothing: (),
 }
+type Cited = { plain: Quote, @len(0, 3) more: [Quote], /// Where it is
+  said: Quote? }
 enum A_2 { L, N { k: [A_2] } }
 enum A { L, N { k: [A] } }
 type Both = { x: A_2, y: A }
@@ -38,6 +40,7 @@ fn untrusted_text() -> Json { json.schema::<Untrusted<Str>>() }
 fn secret_text() -> Json { json.schema::<Secret<Untrusted<Str>>>() }
 fn results() -> Json { json.schema::<Result<[Int]>>() }
 fn both() -> Json { json.schema::<Both>() }
+fn cited() -> Json { json.schema::<Cited>() }
 fn keyed() -> Json { json.schema::<(Map<Int, Str>, Map<Bool, Int>)>() }
 "#;
 
@@ -87,6 +90,21 @@ fn schemas_are_derived_as_the_checker_derives_them() {
         )),
         "{}",
         schema("results")
+    );
+}
+
+/// A `Quote` is a string with a fixed description sentence and `minLength` 1 (a field's own
+/// description follows the sentence): the text the checker's tests pin.
+#[test]
+fn a_quote_is_a_described_string() {
+    assert_eq!(
+        schema("cited"),
+        concat!(
+            r#"{"type":"object","properties":{"more":{"type":"array","items":{"type":"string","description":"Copy this exactly as written in the source text, word for word.","minLength":1},"minItems":0,"maxItems":3},"#,
+            r#""plain":{"type":"string","description":"Copy this exactly as written in the source text, word for word.","minLength":1},"#,
+            r#""said":{"type":"string","description":"Copy this exactly as written in the source text, word for word. Where it is","minLength":1}},"#,
+            r#""required":["more","plain"],"additionalProperties":false}"#
+        )
     );
 }
 

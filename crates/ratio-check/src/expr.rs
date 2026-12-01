@@ -1182,6 +1182,16 @@ impl Checker<'_> {
                     match self.types.get(resolved) {
                         Ty::Record(fields) => base = fields.to_vec(),
                         Ty::Error => {}
+                        // A spread would build a record that looks like a `Quote` nobody checked.
+                        Ty::Quote => {
+                            self.report(
+                                b.origin(),
+                                Code::QuoteUnchecked,
+                                x.span,
+                                "a `Quote` cannot be spread: only checking a reply against its evidence makes one"
+                                    .to_owned(),
+                            );
+                        }
                         _ => {
                             let shown = self.types.display(t);
                             self.report(

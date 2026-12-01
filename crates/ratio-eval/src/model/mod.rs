@@ -18,6 +18,7 @@ mod cascade;
 mod fit;
 mod jobs;
 mod native;
+mod quote;
 mod spec;
 mod stream;
 mod think;
@@ -30,6 +31,12 @@ use ratio_ir::Loc;
 pub(crate) use ask::{Ctx, MAX_TOKENS};
 pub(crate) use cascade::CapNode;
 pub(crate) use native::{NativeKind, native_task};
+pub(crate) use quote::MAX_HAYSTACK_BYTES as QUOTE_MAX_HAYSTACK_BYTES;
+pub(crate) use quote::{
+    Found as QuoteFound, Miss as QuoteMiss, Opts as QuoteOpts, Source as QuoteSource,
+    locate as quote_locate, quote_value, resolve as resolve_quotes, scratch as quote_scratch,
+    slice_chars as quote_slice,
+};
 pub use spec::{CallKind, ModelSpec};
 pub(crate) use think::{
     beam_search, best_of, check, debate, mcts, refine, self_consistency, tree_search, uncertainty,

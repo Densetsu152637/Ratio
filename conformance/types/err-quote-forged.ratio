@@ -1,0 +1,23 @@
+// expect: check-error C0004 at 10:3
+// expect: check-error C0004 at 16:22
+// expect: check-error C0055 at 21:18
+
+// A `Quote` is nominal: a record with its fields is not one, however it is written, and a
+// `Quote` is not spread into another record (that would build a record that looks like one
+// nobody checked).
+
+fn forged() -> Quote {
+  {
+    text: "the cat", label: "artifact", source: 0, start: 0, end: 7, found: [0], matches: 1,
+  }
+}
+
+fn typed(q: Quote) -> Quote {
+  let again: Quote = { text: q.text, label: q.label, source: 0, start: 1, end: 2, found: [0], matches: 1 }
+  again
+}
+
+fn spread(q: Quote) -> Int {
+  let same = { ..q, start: 0 }
+  0
+}

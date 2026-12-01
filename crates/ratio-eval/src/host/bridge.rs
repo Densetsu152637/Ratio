@@ -195,12 +195,42 @@ pub(crate) fn value_count(v: &Value) -> Option<super::TokenCount> {
     Some(super::TokenCount { tokens, method })
 }
 
+/// The record `v` without field `name` (`v` itself when it has none).
+fn without_field(v: &Value, name: &str) -> Value {
+    let crate::value::Repr::Record(r) = &v.repr else {
+        return v.clone();
+    };
+    if r.layout.index(name).is_none() {
+        return v.clone();
+    }
+    let (names, items): (Vec<Arc<str>>, Vec<Value>) = r
+        .layout
+        .names
+        .iter()
+        .zip(r.items.iter())
+        .filter(|(n, _)| &***n != name)
+        .map(|(n, x)| (Arc::clone(n), x.clone()))
+        .unzip();
+    let layout = Arc::new(crate::value::Layout {
+        names: names.into(),
+    });
+    crate::value::Value::new_record(&crate::heap::Heap::unmetered(), layout, items)
+        .map_or_else(|_| v.clone(), |r| r.with_labels(v.labels()))
+}
+
 /// The arguments a model request's tape digest covers: the program's options, the rendered
 /// request's canonical text as `p` (with the request's labels, so a secret prompt's digest is
 /// keyed), and the schema, attempt and switches (`require_schema` only when set, so a request
 /// without `decoding` keeps its digest).
 pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     let mut a = m.options.clone();
+    // `opts.quote` is the interpreter's own (it is never sent to a host), so it is not part of
+    // the request: a call's digest is what it was before the option existed.
+    for (name, v) in &mut a {
+        if &**name == "opts" {
+            *v = without_field(v, "quote");
+        }
+    }
     a.push((
         Arc::from("p"),
         Value::text(&m.rendered.canonical()).with_labels(m.rendered.labels()),

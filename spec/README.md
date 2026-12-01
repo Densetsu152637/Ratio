@@ -1,12 +1,61 @@
 # The Ratio specification
 
-Version: draft 0.37 (2026-12-01). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.38 (2026-12-02). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.37.** Context budgets (slice C). No grammar change; two built-ins, five shared
+**Changes in draft 0.38.** Quote-checked extraction (slice G1). No grammar change; one type, one
+built-in, one option, one report and two checker codes are added, 506 built-ins in all (chapter 06
+README); the `Host` trait stays version 4, the tape format version 6 and the IR version 2.
+
+- Chapter 03, a new section *Quote: a verified excerpt*, and the rows it touches: `Quote` is an
+  opaque built-in type (its own type digest `quote`, read-only fields, no literal, spread or
+  conversion, never the type of a record with its fields) that is a string in a schema
+  (`minLength` 1 and a fixed description sentence) and, as a value, the source's own text with the
+  place it was found; `Untrusted<Quote>` is `Quote`; its numbers are model-derived for `C0039` and
+  `C0053`; the schema key order gains `minLength` between `maxItems` and `minimum`; a `SchemaMismatch`
+  violation may be a quote not found.
+- Chapter 05, a new section *Quoted fields* (under *Structured generation*): which sections are
+  evidence (`GenOpts.quote.ground`, required beside two or more text `data` sections), the match
+  rule (white space, blank-rendering and other ignorable code points, quote and dash folds; case
+  kept; no Unicode normalisation; searched as the program has the text and as the model was shown
+  it), offsets, several hits, repair through the existing loop and then absence by the type's
+  position, `Rated.quotes`, the charges and the bounded pool, and replay. *Fitting a prompt*: a
+  cut section is evidence only as far as it was kept.
+- Chapter 06: `text.locate`; the shared types `QuoteOpts`, `QuoteCount` and `Quoted<T>`,
+  `GenOpts.quote` and `Rated.quotes`; the quote clauses of `generate_as`, `generate_rated`,
+  `cascade`, `extract`, `chat_as` and `think.steps`.
+- Chapters 07 and 10: threat T18; a `Quote` is never offered to a model by `run_harness`; the
+  checker codes `C0055` (a `Quote` where nothing can check one) and `C0056` (no evidence to check
+  it against); the shared quote vectors.
+- Library: a package whose types name a `Quote` has the texts a quote adds to a request in its IR
+  hash (a package that does not is unchanged); the checker's built-in tables, hence closure hashes,
+  gain `text.locate` and the shared types; `GenOpts.quote` is the interpreter's own and is left out
+  of a request's digest, so the digest of every call without it is what it was. A section of the
+  interpreter's prompt value remembers how much of its text `model.fit` left.
+- **Readings and deviations in this draft**, each a place where the specification's own rules
+  decided:
+  - the interpreter does not check `@len` on a reply today, so leaving a quote out of a list
+    cannot break a length bound; a program that needs one checks it;
+  - `text.locate` searches the source in both forms too (as written and as framing would show
+    it), so `text.locate("Vec<T>", "Vec<\\T>")` finds what the same quote finds in a `data`
+    section;
+  - the work of a reply's quotes is one internal pure built-in, so a large check offloads to
+    the pool like any large `text` built-in; no program names it (the checker has no signature
+    for it);
+  - a type a program declares itself named `Quote` is that program's own type in its module, as
+    one named `Image` is, and not the built-in;
+  - under `exact` the offsets are those of the first and last matched character, since nothing is
+    deleted or collapsed;
+  - a reply of more than 128 quotes is a violation that absence cannot cure, so after the last
+    attempt it is `SchemaMismatch`.
+- **Compatibility.** No `IR_VERSION`, `TAPE_VERSION` or `HOST_API_VERSION` change; the request
+  digest and the tape of every call whose type holds no `Quote` are unchanged (a test pins them),
+  and a package that names no `Quote` keeps its IR hash.
+
+**Changes in draft 0.37** (kept for reference). Context budgets (slice C). No grammar change; two built-ins, five shared
 types and the section priority are added, the `Host` trait stays version 4 and the tape format
 is version 6.
 
@@ -925,11 +974,11 @@ Each decision is argued, with the alternatives rejected, in the chapter named.
 | --- | --- | --- | --- |
 | [`model`](06-stdlib/model.md) | 29 | [`session`](06-stdlib/session.md) | 22 |
 | [`think`](06-stdlib/think.md) | 30 | [`state`](06-stdlib/session.md#state-package-state) | 4 |
-| [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (17 submodules) | 238 |
+| [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (17 submodules) | 239 |
 | [`agents`](06-stdlib/agents.md) | 20 | [`control`](06-stdlib/control.md) | 30 |
 | [`memory`](06-stdlib/memory.md) | 12 | [`eval`](06-stdlib/eval.md) | 14 |
 | [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 21 |
-| | | **Total** | **505** |
+| | | **Total** | **506** |
 
 The counts are maintained by hand; chapter 10's conformance suite checks, from a `builtins.txt`
 generated from these tables, that every built-in has a test, that no implemented built-in is

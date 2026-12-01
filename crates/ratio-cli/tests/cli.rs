@@ -754,17 +754,21 @@ fn test_expectations(text: &str) -> (Option<usize>, Vec<(String, String)>) {
 
 #[test]
 fn the_cli_runs_the_tests_corpus_as_its_headers_expect() {
-    let root = repo().join("conformance/tests");
-    let mut entries: Vec<PathBuf> = fs::read_dir(&root)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension().is_some_and(|e| e == "ratio")
-                || (p.is_dir() && p.join("main.ratio").is_file())
-        })
-        .collect();
-    entries.sort();
+    // `conformance/tests/`, and the test files of the quote corpus (`conformance/quote/`).
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for dir in ["conformance/tests", "conformance/quote"] {
+        let mut found: Vec<PathBuf> = fs::read_dir(repo().join(dir))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().is_some_and(|e| e == "ratio")
+                    || (p.is_dir() && p.join("main.ratio").is_file())
+            })
+            .collect();
+        found.sort();
+        entries.extend(found);
+    }
     assert!(entries.len() >= 10, "{entries:?}");
     for e in entries {
         let name = e.file_name().unwrap().to_string_lossy().into_owned();
@@ -774,7 +778,12 @@ fn the_cli_runs_the_tests_corpus_as_its_headers_expect() {
             e.clone()
         };
         let text = fs::read_to_string(&main).unwrap();
-        let shown = format!("conformance/tests/{name}");
+        let dir = if e.starts_with(repo().join("conformance/quote")) {
+            "quote"
+        } else {
+            "tests"
+        };
+        let shown = format!("conformance/{dir}/{name}");
         let (pass, fails) = test_expectations(&text);
         let o = ratio(&["test", "--json", &shown]);
         let Some(pass) = pass else {

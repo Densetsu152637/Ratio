@@ -43,12 +43,16 @@ enum ToolChoice { auto, no_tools, required, Named { name: Str } }
 type GenOpts = {
   model?: ModelRef, effort?: Effort, thinking?: Thinking, sampling?: Sampling,
   tool_choice?: ToolChoice, repairs?: Int, timeout?: Duration, title?: Str,
-  decoding?: Decoding,
+  decoding?: Decoding, quote?: QuoteOpts,
 }
 type Usage = {
   prompt_tokens: Int, completion_tokens: Int, cached_tokens: Int,
   reasoning_tokens?: Int, cost?: Money, model: Str, duration: Duration,
 }
+// Slice G1: quote-checked fields (`Quote` is a built-in type; the rest are plain records).
+type QuoteOpts = { ground?: [Str], exact?: Bool, repair?: Bool, min_chars?: Int, max_chars?: Int }
+type QuoteCount = { checked: Int, missed: Int, repairs: Int }
+type Quoted<T> = { value: T, quote: Quote }
 type Classified<E> = { label: E, confidence?: Float }
 
 // Prompts and conversations
@@ -202,7 +206,7 @@ type Fitted = { fitted: Prompt, tokens: Int, method: CountMethod, trims: [Trim] 
 // Slice R: a structured reply with its confidence, and a cascade's outcome.
 type Rated<T> = {
   value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int,
-  mechanism?: Mechanism,
+  mechanism?: Mechanism, quotes?: QuoteCount,
 }
 type Cascaded<T> = {
   value: Untrusted<T>, accepted: Bool, tier: Int, confidence?: Float,

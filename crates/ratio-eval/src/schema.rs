@@ -184,7 +184,14 @@ fn refine(schema: &mut J, m: &Meta) {
         return;
     };
     if let Some(d) = &m.description {
-        pairs.push(("description", J::Str(d.clone())));
+        // A `Quote` already has its fixed sentence: the field's own description follows it.
+        match pairs.iter_mut().find(|(k, _)| *k == "description") {
+            Some((_, J::Str(fixed))) => {
+                fixed.push(' ');
+                fixed.push_str(d);
+            }
+            _ => pairs.push(("description", J::Str(d.clone()))),
+        }
     }
     if let Some((min, max)) = &m.len {
         pairs.push(("minItems", J::Raw(min.clone())));
@@ -394,6 +401,14 @@ impl Writer<'_> {
             Type::Money => J::Obj(vec![
                 ("type", J::Str("string".to_owned())),
                 ("pattern", J::Str("^\\$[0-9]+(\\.[0-9]{1,6})?$".to_owned())),
+            ]),
+            Type::Quote => J::Obj(vec![
+                ("type", J::Str("string".to_owned())),
+                (
+                    "description",
+                    J::Str(ratio_check::QUOTE_DESCRIPTION.to_owned()),
+                ),
+                ("minLength", J::Raw("1".to_owned())),
             ]),
             Type::Json => J::Obj(Vec::new()),
             Type::Untrusted(a) | Type::Secret(a) => self.schema(*a, &env, d)?,

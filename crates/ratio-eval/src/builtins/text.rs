@@ -244,6 +244,48 @@ pub(super) fn find(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     })
 }
 
+/// `text.locate(source, quote, exact, label)`: the `Quote` of `quote` in `source`, if the text
+/// the model copied is there (chapter 05, "Quoted fields"); `none` when it is not, or is empty,
+/// shorter than 4 or longer than 400 characters.
+pub(super) fn locate(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
+    use crate::model::{QuoteFound, QuoteOpts, QuoteSource};
+    let labels = labels_of(args);
+    let (t, q) = (text(cx, arg(cx, args, 0)?)?, text(cx, arg(cx, args, 1)?)?);
+    let exact = match opt(args, 2) {
+        Some(v) if !v.is_none() => v
+            .as_bool()
+            .ok_or_else(|| invalid(cx, "`text.locate`'s `exact` must be a Bool", labels))?,
+        _ => false,
+    };
+    let label = str_or(cx, args, 3, "source")?;
+    if t.len() as u64 > crate::model::QUOTE_MAX_HAYSTACK_BYTES {
+        return Err(invalid(
+            cx,
+            "`text.locate`'s source is over the 4 MiB a quote is checked against",
+            labels,
+        ));
+    }
+    scan(cx, t.len() + q.len());
+    let o = QuoteOpts {
+        exact,
+        ..QuoteOpts::default()
+    };
+    let mut found = crate::model::quote_locate(&[QuoteSource { text: t }], &[q], &o);
+    match found.pop() {
+        Some(QuoteFound::Hit(h)) => {
+            let hit = crate::model::quote_value(
+                cx.heap,
+                crate::model::quote_slice(t, h.start, h.end),
+                label,
+                &h,
+            )
+            .map_err(|f| cx.fault(f, labels))?;
+            Ok(hit.with_labels(labels))
+        }
+        _ => Ok(Value::none().with_labels(labels)),
+    }
+}
+
 pub(super) fn rfind(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let labels = labels_of(args);
     let (t, part) = (text(cx, arg(cx, args, 0)?)?, text(cx, arg(cx, args, 1)?)?);

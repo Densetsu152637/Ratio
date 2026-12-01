@@ -3855,7 +3855,12 @@ impl Machine {
                     .map(|v| v.clone().with_labels(labels))
                     .collect();
                 match Section::new(&self.heap, s.kind, s.format.clone(), values) {
-                    Ok(section) => built.push(section.with_priority(s.priority).into_included()),
+                    Ok(section) => built.push(
+                        section
+                            .with_priority(s.priority)
+                            .with_kept(s.kept)
+                            .into_included(),
+                    ),
                     Err(f) => return self.fault_at(f, labels, loc),
                 }
             }

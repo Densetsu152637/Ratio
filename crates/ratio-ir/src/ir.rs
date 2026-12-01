@@ -590,6 +590,8 @@ pub enum Type {
     UntrustedStr,
     Json,
     Image,
+    /// A verified excerpt (chapter 03, `Quote`): a string in a schema, an opaque value.
+    Quote,
     Prompt,
     TrustedPrompt,
     Transcript,

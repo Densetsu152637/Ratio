@@ -517,6 +517,7 @@ impl Plan {
             let mut c =
                 Section::new(heap, s.kind, s.format.clone(), values)?.with_priority(s.priority);
             c.included = s.included;
+            c.kept = s.kept;
             Ok(c)
         };
         for (si, s) in pd.sections.iter().enumerate() {
@@ -553,11 +554,16 @@ impl Plan {
                 SectionKind::Data => match &mine[0].state {
                     State::Dropped => {}
                     State::Kept => out.push(copy(s, s.values.clone())?),
-                    State::Truncated { raw, .. } => {
+                    State::Truncated { raw, omitted } => {
                         let x = s.values.first().cloned().unwrap_or_default();
                         let mut values: Vec<Value> = s.values.to_vec();
                         values[0] = Value::new_text(heap, raw.clone())?.with_labels(x.labels());
-                        out.push(copy(s, values.into_boxed_slice())?);
+                        let mut cut = copy(s, values.into_boxed_slice())?;
+                        // What the cut left of the source's own text: the marker line and the
+                        // newline before it are not (an earlier cut's length still holds).
+                        let own = raw.len().saturating_sub(1 + marker(*omitted).len());
+                        cut.kept = Some(s.kept.map_or(own, |k| k.min(own)));
+                        out.push(cut);
                     }
                 },
                 _ => {
