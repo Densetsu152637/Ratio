@@ -23,7 +23,7 @@ is version 6.
   section priority is a field of the interpreter's prompt value, so `IR_VERSION` and the canonical
   rendered form are unchanged; a package that uses `model.fit` has the texts of its summary and
   its truncation marker in its IR hash (a package that does not is unchanged).
-- **Errata to the plan this slice was built from**, each a place where the specification's own
+- **Readings and deviations in this draft**, each a place where the specification's own
   rules decided:
   - the field of `Fitted` that holds the prompt is `fitted`, not `prompt`: a field of a shared
     type is never given a keyword's name (chapter 06, *Naming and argument conventions*);
@@ -40,7 +40,11 @@ is version 6.
   - `model.prioritize` is charged over the number of sections, as its row says, not the
     prompt's weight;
   - the texts the summary and the marker use are the `model.fit` group of the built-in prompts
-    (`ratio-ir`'s prompt table), the group name every built-in uses.
+    (`ratio-ir`'s prompt table), the group name every built-in uses;
+  - `model.fit` is declared with the `model` effect kind in the checker's table (so, like any
+    model call, it is refused in constants and configuration and counts as a model effect for
+    the guarded-effect lint), where chapter 06 had said `engine` with `model` only under
+    `summarize`; the row now says so.
 - **Compatibility.** `TAPE_VERSION` 6: a version 5 tape is refused by its version. No
   `IR_VERSION` or `HOST_API_VERSION` change; the IR hash of a package that does not call
   `model.fit` is unchanged, but every closure hash changes (it names the digest of the built-in

@@ -1118,6 +1118,32 @@ fn a_changed_text_fails_the_digest_of_its_count() {
     assert_eq!(kind(&p, &f), "Replay", "{}", shown(&p, &f));
 }
 
+/// A changed model fails the digest of its count too: the digest covers the model and what is
+/// counted.
+#[test]
+fn a_changed_model_fails_the_digest_of_its_count() {
+    let p = program(
+        r#"
+fn main(name: Str) -> Int {
+  let p = prompt { instruct "Answer."; data blob("a", 100) as "x" }
+  model.fit(p, 400, model: ModelRef.Named { id: name }).tokens
+}
+"#,
+    );
+    let rec = record(&p, vec![Value::text("local:m")], per_byte, &[]);
+    assert_eq!(
+        kind(&p, &rec.finished),
+        "none",
+        "{}",
+        shown(&p, &rec.finished)
+    );
+    let (r, _) = replay(&p, vec![Value::text("local:s")], per_byte, &[], &rec.tape);
+    let f = r.expect("loads");
+    assert_eq!(kind(&p, &f), "Replay", "{}", shown(&p, &f));
+    let (same, _) = replay(&p, vec![Value::text("local:m")], per_byte, &[], &rec.tape);
+    assert_eq!(kind(&p, &same.expect("loads")), "none");
+}
+
 /// A tape holding a `fit` event of another shape is refused on load; a consistent event that is
 /// not what the replay recomputes is a divergence; no event at all is one too.
 #[test]

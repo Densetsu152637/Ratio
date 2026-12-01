@@ -117,6 +117,9 @@ model, an `Option<EffectCtx>`, a `TokenCount` with its method) and `count` entri
 and no `Prompt` value crossing the trait (`ChatRequest::instructions`, `Operation::rendered`).
 `ratio-eval`'s README has the details. Spec draft 0.36.
 
+Slice C adds `model.prioritize` and `model.fit` and bumps `TAPE_VERSION` to 6 for the `fit`
+event (the `Host` trait and `HOST_API_VERSION` are unchanged). Spec draft 0.37.
+
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in
 `conformance/spec-map.txt`, chapters and headings that exist; `conformance/builtins.txt` must
