@@ -995,6 +995,19 @@ fn scored_suites_give_their_expected_reports() {
     let report = eval_json(&["--harness", &harness, &format!("{secret}/suite.json")]);
     assert_eq!(report, read_expected(&format!("{secret}/expected.json")));
     assert!(report.contains("Denied { by: sees }") && !report.contains("hunter2"));
+    // A scorer is given the kind a raised run failed with, payload included: the judge's usage
+    // differs by what the scorer saw (`Denied { by: rule }`, another kind, no error).
+    let kinds = format!("{SUITES}/error-kinds/evals");
+    let report = eval_json(&["--harness", &harness, &format!("{kinds}/suite.json")]);
+    assert_eq!(report, read_expected(&format!("{kinds}/expected.json")));
+    for tokens in ["112", "223", "334"] {
+        assert!(
+            report.contains(&format!(
+                "\"scoring\":{{\"model_calls\":1,\"tokens\":{tokens},"
+            )),
+            "{tokens}: {report}"
+        );
+    }
     // A score outside 0..1, or NaN, makes the run an error.
     for (name, what) in [
         ("high", "the scorer gave 1.5, outside 0..1"),
@@ -1094,8 +1107,15 @@ fn a_baseline_that_does_not_compare_is_refused_naming_the_field() {
             report.replace(&task_set, &"0".repeat(64)),
         ),
         (
-            "their scorer differs",
+            "their scorer function differs",
             report.replace("main.ratio#score", "main.ratio#other"),
+        ),
+        (
+            "their scorer differs",
+            report.replace(
+                "\"scorer\":\"../../scorer/main.ratio#score\",\"scorer_hash\":\"",
+                "\"scorer\":\"self\",\"x\":\"",
+            ),
         ),
         (
             "their scorer hash differs",
@@ -1129,6 +1149,15 @@ fn a_baseline_that_does_not_compare_is_refused_naming_the_field() {
         // The suite's own report still printed before the refusal; no comparison did.
         assert!(!stdout(&o).contains("compared with the baseline"), "{what}");
     }
+    // The scorer is pinned by its hash and function: how its path is spelled does not matter.
+    let spelled = dir.join("spelled.json");
+    fs::write(
+        &spelled,
+        report.replace("../../scorer/main.ratio#", "../../scorer/./main.ratio#"),
+    )
+    .unwrap();
+    let o = ratio(&["eval", "--baseline", &spelled.to_string_lossy(), &smoke]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     // Not a report at all is a usage error, not a refusal.
     let path = dir.join("junk.json");
     fs::write(&path, "[1, 2]").unwrap();
@@ -1173,6 +1202,36 @@ fn replay_is_strict_and_the_scorer_is_a_separate_package() {
             && report.contains("\"id\":\"capital\",\"passing\":2"),
         "{report}"
     );
+    // Limits or a budget other than those the tape was recorded under: every run is a `Replay`
+    // error (the caps are on the tape's header and its frames).
+    for (what, from, to) in [
+        ("budget", "\"cost\": \"$2.00\"", "\"cost\": \"$1.00\""),
+        ("limits", "\"steps\": 5000000", "\"steps\": 4000000"),
+    ] {
+        let text = fs::read_to_string(&changed).unwrap();
+        assert!(text.contains(from), "{what}");
+        let other = dir.join(format!("other-{what}.json"));
+        fs::write(&other, text.replace(from, to)).unwrap();
+        // The original task text, so only the caps differ from the recording.
+        fs::write(
+            dir.join("tasks.jsonl"),
+            fs::read_to_string(repo().join(&harness).join("evals/tasks.jsonl")).unwrap(),
+        )
+        .unwrap();
+        let report = eval_json(&[
+            "--harness",
+            &harness,
+            "--replay",
+            &tapes_arg,
+            &other.to_string_lossy(),
+        ]);
+        assert_eq!(
+            report.matches("\"error\":\"Replay\"").count(),
+            6,
+            "{what}: {report}"
+        );
+        assert!(report.contains("\"pass_rate\":0.000000"), "{what}");
+    }
     // A run with no tape is not a pass: the suite does not run.
     let o = ratio(&[
         "eval",
@@ -1198,7 +1257,27 @@ fn replay_is_strict_and_the_scorer_is_a_separate_package() {
     let o = ratio(&["eval", "--harness", &harness, &selfie.to_string_lossy()]);
     assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
     assert!(
-        stderr(&o).contains("in the package under test"),
+        stderr(&o).contains("same source folder as the package under test"),
+        "{}",
+        stderr(&o)
+    );
+    // A task file with no task is refused, naming the file.
+    fs::write(
+        dir.join("empty.jsonl"),
+        "
+",
+    )
+    .unwrap();
+    let empty = dir.join("empty.json");
+    fs::write(
+        &empty,
+        "{ \"suite\": \"s\", \"entry\": \"turn\", \"tasks\": \"empty.jsonl\", \"runs\": 1, \"scorer\": \"self\", \"pass_at\": 1.0 }",
+    )
+    .unwrap();
+    let o = ratio(&["eval", "--harness", &harness, &empty.to_string_lossy()]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("empty.jsonl") && stderr(&o).contains("no tasks"),
         "{}",
         stderr(&o)
     );

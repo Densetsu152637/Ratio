@@ -88,7 +88,8 @@ named `"<path>#<function>"` and pinned in the report by its closure hash, so the
 test cannot grade itself; `"scorer": "self"` explicitly uses the mean of the run's own
 `eval.score`s instead (the report names the scorer `self`, carries no scorer hash, and the text
 form says the scores are the run's own). `ratio eval` refuses a scorer that is in the package
-under test (the same source folder). The scorer runs in its own frame with no tools and `sees`
+under test (the same source folder; a scorer in a folder below the package, such as
+`evals/scorers/`, is a separate package and is allowed). The scorer runs in its own frame with no tools and `sees`
 empty, its model calls (`model.judge` and the rest of `model`) charged to a scoring ledger of
 its own and reported apart from the run's; a judge's spend is never the harness's. A labelled reply is refused before it reaches the scorer
 (`Denied { by: sees }`), as is a labelled score; a score outside 0..1 or `NaN` makes the run an
@@ -116,7 +117,10 @@ interval, the share of tasks passing in every run, mean and median tokens and co
 per passing run (the suite's total cost over its passing runs), p50 and p90 wall time, and the
 scoring ledger's total. A run whose entry raised is an error run: its score is `none`, it does
 not pass, and the report names the error kind; a turn that ends other than `done` names its
-status as the stop reason. A reply the run labelled secret is shown as `[secret: <digest>]` in
+status as the stop reason. A task file with no task is refused (a report over no tasks would pass
+vacuously). A scorer's `RunRecord.error` carries the kind with its payload (`Denied { by }`,
+`Budget { which }`, `User { tag }`); a raised run is not scored. A reply the run labelled secret is
+shown as `[secret: <digest>]` in
 every form, and a labelled reply is refused before the scorer, so a scorer or a judge never sees
 it. In this repository `ratio eval` answers each task from its `ratio_fixtures.model` (a
 `[ScriptedReply]`; a scorer's calls from `ratio_fixtures.scorer_model`; `--host scripted`, the
@@ -127,7 +131,8 @@ change reaches the model; a run with no tape stops the suite. Live scoring is th
 (chapter 08, *Running a suite live*).
 
 **Comparing with a baseline.** Two reports compare only when the task set's digest, the scorer
-and its hash, `runs`, `pass_at`, `limits` and `budget` are equal (else the comparison is refused,
+(both `self`, or both a package's function: the function's name and the package's closure hash,
+never the spelling of its path), `runs`, `pass_at`, `limits` and `budget` are equal (else the comparison is refused,
 naming the field). A task passes when strictly more than half of its runs pass; a tie counts as
 not passing, in both reports alike. The comparison gives the tasks improved, regressed and
 unchanged; the exact two-sided sign test (McNemar's exact binomial test) on the discordant

@@ -738,7 +738,8 @@ has an `expected.json` (or `<name>.expected.json`) gives that report byte for by
 left out. The corpus holds a scripted suite of three tasks over a separate scorer package and its
 comparison with a baseline of one regressed task; a `@task` entry scored by `"self"` with an error
 run and a secret reply; a scorer that calls `model.judge`; a labelled reply refused before the
-scorer; and scorers whose score is above 1, below 0 or `NaN`. The CLI tests (`crates/ratio-cli/tests/cli.rs`) also run every refusal of a baseline that does not compare (task set, scorer,
+scorer; scorers whose score is above 1, below 0 or `NaN`; and a scorer given the kind a raised run
+failed with, payload included. The CLI tests (`crates/ratio-cli/tests/cli.rs`) also run every refusal of a baseline that does not compare (task set, scorer,
 scorer hash, runs, `pass_at`, limits, budget), the same report twice and its comparison with
 itself, a replay under a changed prompt, and a scorer inside the package under test. Live
 scoring is the engine's (chapter 08, *Running a suite live*): a host that builds `RunResult`s
