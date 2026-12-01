@@ -745,10 +745,10 @@ pub harness run(x: Untrusted<Str>) -> Untrusted<Str> {
 #[test]
 fn a_harness_taking_a_quote_is_not_runnable_by_models() {
     let (loaded, checked) = check(
-        r#"
+        r"
 pub harness takes(q: Quote) -> Int { q.start }
 pub harness plain(n: Int) -> Int { n }
-"#,
+",
     );
     let mut checked = checked;
     let report = checked.harness_check(&loaded);
