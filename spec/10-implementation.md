@@ -155,7 +155,11 @@ recorded count and never asks again (a count without an effect context reaching 
 replay is a `Replay` divergence); **a program's count** (`model.count_tokens`) passes
 `Some(cx)` with its own effect key, is an input-bearing effect, and is taped as a `count` entry
 (the request digest covers the model and what is counted) that a replay answers after checking
-the digest. `conversation_digest` returns the head of a conversation's chained
+the digest. **A host never sends a labelled `Countable` off the machine** (to a remote tokenizer
+or a provider's counting endpoint): it counts it locally, with method `Calibrated` or
+`Estimated`. The guard refuses a program's count of a secret for a hosted model as it would a
+model call of it (`Denied { by: secrecy }`), so a count carries a secret no further than a model
+call could; admission's count is of a call the guard has already checked. `conversation_digest` returns the head of a conversation's chained
 digest (chapter 01). Stage 11a ships `HOST_API_VERSION` 1, validated by the `RatioHost` spike;
 the operations still carried by `operate` are typed by the stages that implement them, each a
 version bump. Stage 11b ships `HOST_API_VERSION` 2: the trait gains `wall_clock` (returning a

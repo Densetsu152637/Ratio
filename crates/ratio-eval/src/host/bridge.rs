@@ -253,7 +253,7 @@ fn tool_name(builtin: &str, args: &[(Arc<str>, Value)]) -> Option<String> {
 }
 
 /// A model's name: text, or a `ModelRef.Named { id }`.
-fn model_name(v: &Value) -> Option<String> {
+pub(crate) fn model_name(v: &Value) -> Option<String> {
     if let Some(t) = v.as_text() {
         return Some(t.to_owned());
     }

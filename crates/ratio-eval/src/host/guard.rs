@@ -430,6 +430,21 @@ impl Host for Guard {
         model: ModelRef,
         what: Countable,
     ) -> HostFuture<Result<TokenCount, HostError>> {
+        // A program's count of a secret reaches no further than a model call of it could: a
+        // hosted model's count is refused (admission's own count, `None`, is of a call the
+        // guard has already checked).
+        if cx.is_some() && !self.is_local(&frame, Some(&model)) {
+            let labelled = match &what {
+                Countable::Text(t) => t.is_labelled(),
+                Countable::Rendered(r) => !r.labels().is_empty(),
+            };
+            if labelled {
+                return refused(refusal(&format!(
+                    "a count for the hosted model `{}`",
+                    model.0
+                )));
+            }
+        }
         Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
     }
 

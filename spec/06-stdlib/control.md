@@ -163,11 +163,11 @@ accept untrusted text, which is shown as plain text.
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
-| `log.debug` | `<T>(message: Untrusted<Str>, data: T? = none) -> ()` | A `ratio_log` event at level `debug` (dropped unless the session's log level includes it) | — | `effect` |
-| `log.info` | `<T>(message: Untrusted<Str>, data: T? = none) -> ()` | Level `info` | — | `effect` |
-| `log.warn` | `<T>(message: Untrusted<Str>, data: T? = none) -> ()` | Level `warn`; also shown as a notice in the desktop's transcript | — | `effect` |
-| `log.error` | `<T>(message: Untrusted<Str>, data: T? = none) -> ()` | Level `error`; also a notice | — | `effect` |
+| `log.debug` | `<T>(message: Untrusted<Str>, data: T? = none) -> ()` | A `ratio_log` event at level `debug` (dropped unless the session's log level includes it) | `Invalid` (`data` holds a `Prompt`, which never reaches a host: pass `model.render(p)`) | `effect` |
+| `log.info` | `<T>(message: Untrusted<Str>, data: T? = none) -> ()` | Level `info` | `Invalid` (`data` holds a `Prompt`, which never reaches a host: pass `model.render(p)`) | `effect` |
+| `log.warn` | `<T>(message: Untrusted<Str>, data: T? = none) -> ()` | Level `warn`; also shown as a notice in the desktop's transcript | `Invalid` (`data` holds a `Prompt`, which never reaches a host: pass `model.render(p)`) | `effect` |
+| `log.error` | `<T>(message: Untrusted<Str>, data: T? = none) -> ()` | Level `error`; also a notice | `Invalid` (`data` holds a `Prompt`, which never reaches a host: pass `model.render(p)`) | `effect` |
 | `trace.span` | `<T>(name: Str, f: fn() -> T) -> T` | Runs `f` inside a named span; the span's start, end, duration, spend and outcome are a `ratio_span` event, nested by frame path | Errors of `f` | `effect` |
-| `trace.event` | `<T>(name: Str, data: T) -> ()` | A point event in the current span | — | `effect` |
+| `trace.event` | `<T>(name: Str, data: T) -> ()` | A point event in the current span | `Invalid` (`data` holds a `Prompt`, which never reaches a host: pass `model.render(p)`) | `effect` |
 
 Log and trace `data` must be schema-able; at most 16 KiB per event, cut with a marker beyond.

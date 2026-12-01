@@ -869,6 +869,11 @@ pub trait Host: Send + Sync + 'static {
     /// - **Admission's count** of a model call's input: `None`. It is the call's, has no effect
     ///   of its own and is never recorded (the admission's recorded input stands for it); a
     ///   replay never asks it. A failure is the model call's error.
+    ///
+    /// **Host contract:** a host never sends a labelled `Countable` off the machine (to a
+    /// remote tokenizer or a provider's counting endpoint): it counts such text locally, with
+    /// method `Calibrated` or `Estimated`. The guard refuses a program's count of a secret for
+    /// a hosted model before the host sees it (`Denied { by: secrecy }`).
     fn count_tokens(
         self: Arc<Self>,
         frame: FrameCtx,
