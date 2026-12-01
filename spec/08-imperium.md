@@ -2,7 +2,7 @@
 
 ## Where harnesses come from
 
-A **harness** in Imperium's sense (roadmap item 58) is either the **native** harness (today's Rust
+A **harness** in Imperium's sense is either the **native** harness (today's Rust
 agent loop) or a Ratio package. Packages come from five sources (chapter 07 gives their trust):
 
 | Source | Qualified name | Folder | Loaded when |
@@ -19,8 +19,8 @@ only by its qualified name, so a lower source never shadows a higher one. A pack
 Packages are parsed and checked when first needed and cached by content hash; a package with
 errors is listed with its diagnostics and cannot be selected.
 
-Built-in packages: `std:default` (the native loop in Ratio, below), `std:consul_escalation`
-(item 64), `std:plan_execute_verify`, `std:self_consistency` and `std:tdd_fix` (chapter 09).
+Built-in packages: `std:default` (the native loop in Ratio, below), `std:consul_escalation`,
+`std:plan_execute_verify`, `std:self_consistency` and `std:tdd_fix` (chapter 09).
 
 ## Settings
 
@@ -69,7 +69,7 @@ the source, `run_harness` decodes every argument as deep-`Untrusted`, and a harn
 text types in its parameters is left out of the offered list and refused by name (chapter 07,
 harnesses reached by models).
 
-## Selecting a harness (roadmap item 58)
+## Selecting a harness
 
 **Precedence for a session's root agent:** the session's own choice (`session.create` with
 `harness`, or `session.control` `set_harness`), then the environment's `harness` setting, then
@@ -96,9 +96,9 @@ finds it again.
 **Subagents.** A subagent's harness is, in order: `spawn_agent`'s new `harness` argument (or
 `agents.spawn(package:)`); the agent file's `harness` field (restricted for plugin and project
 agent files, chapter 07); the spawning agent's package's `@task` entry, if it has one; otherwise
-`native`. Item 58's other per-subagent fields map onto Ratio as follows:
+`native`. The other per-subagent fields map onto Ratio as follows:
 
-| Item 58 field | Agent file front matter | `spawn_agent` argument | In a Ratio `@task` entry |
+| Field | Agent file front matter | `spawn_agent` argument | In a Ratio `@task` entry |
 | --- | --- | --- | --- |
 | Harness | `harness: std:tdd_fix` | `harness` (offered packages only) | The package that runs |
 | System prompt | `prompt:` (inline text or a file next to the agent file) | `prompt` | `task.profile.file_instructions` (trusted, from the file) or `task.profile.spawn_prompt` (untrusted, from the dispatching model); both are also placed by the engine in `context.system_default(subagent)`, the spawn prompt framed |
@@ -196,16 +196,16 @@ sends the brief unframed and `context.append_task` would frame a non-trusted bri
 then differ only in that line). After the switch the native loop is kept as `native` for one more
 release, then removed with the research session's agreement.
 
-## The Consul escalation workflow (roadmap item 64)
+## The Consul escalation workflow
 
-Item 64 asks for a workflow in which Consul takes over a subagent that keeps being rejected.
+The workflow is one in which Consul takes over a subagent that keeps being rejected.
 Emperor and Consul are two Ratio harnesses over one model, Princeps (the `princeps` model table
 id): Emperor is the root's loop and Consul the reviewer the package calls (`consul`). Ratio
 expresses the workflow as the built-in package `std:consul_escalation`, whose source is
-[example 7](09-examples.md#7-consul-escalation-roadmap-item-64) (Consul's own wording there is
+[example 7](09-examples.md#7-consul-escalation) (Consul's own wording there is
 illustrative; it is the Harnesses session's).
 
-| Item 64 requirement | In `std:consul_escalation` |
+| Requirement | In `std:consul_escalation` |
 | --- | --- |
 | A workflow, not a setting; no per-environment threshold; no off switch | A package with the threshold as a constant (`TAKEOVER_AFTER = 2`, a user decision); users opt in by selecting it for subagents, or replace it with their own package |
 | Rejections: the user declines an approval; a critic or judge refuses a result; a tool or command fails | `tools.dispatch` results with `outcome: Denied { by: user }`; a critique that does not pass; results with `outcome: failed` (tool errors and non-zero command exits) |
@@ -217,8 +217,8 @@ illustrative; it is the Harnesses session's).
 
 **Setting `critic`.** `std:consul_escalation` reviews subagent results, and the root's plans, with an inline critic shaped after Consul. To use another critic, set `[harness.settings."std:consul_escalation"] critic = "<qualified harness name>"` in the user or environment configuration (never a project's). The harness must have the type `harness(Untrusted<Str>, Untrusted<Str>, Str) -> Untrusted<Critique>` (the work, the goals, and the review kind, `"result"` or `"plan"`). Its result is treated as untrusted data. **Fails closed:** if the named harness is missing, has another signature, or is refused by the trust rules, the package logs a warning, records `eval.label("consul_critic", "inline-fallback")`, and uses the inline critic. It never runs without a review.
 
-The rejection counting and the handover are app work in item 64; with Ratio they are this package,
-and the app work reduces to the harness switch and per-subagent selection of item 58.
+The rejection counting and the handover are app work; with Ratio they are this package,
+and the app work reduces to the harness switch and per-subagent selection.
 
 ## Hooks
 
@@ -277,7 +277,7 @@ can watch a method work as one watches a program step through its lines.
   replay request: real time, faster, or one effect at a time). Since replay runs no real tools and
   model calls, stepping through a past run costs nothing.
 
-## Code mode and harnesses (roadmap item 65)
+## Code mode and harnesses
 
 **Decision pending (the user's).** Code mode lets a model write a short Python
 program (`run_script`) in which every tool is a function, run in a confined Monty worker. The
@@ -374,7 +374,7 @@ are requirements on `RatioHost` and the engine behind it, checked by the host co
 | Flag | Meaning |
 | --- | --- |
 | `--harness <name \| path.ratio>` | The root agent's harness: `native` (default), a registered package, or a file. A file is loaded as a package of its own source root, with user-source trust |
-| `--subagent-harness <name \| path.ratio>` | The harness for every subagent the run starts (item 58's per-subagent selection in evals); `spawn_agent`'s own `harness` still wins unless `--force-subagent-harness` |
+| `--subagent-harness <name \| path.ratio>` | The harness for every subagent the run starts (the per-subagent selection in evals); `spawn_agent`'s own `harness` still wins unless `--force-subagent-harness` |
 | `--ratio-tape <file>` | Record every effect to the file (`--ratio-tape-mode record`, the default when the file does not exist) or answer effects from it (`replay`, the default when it does; `lenient` falls through to live calls on a mismatch). `full` records like `record` and adds a digest-only entry for every output-only effect (chapter 01). A file name ending in `.jsonl.zst` is zstd-compressed |
 | `--flag ratio.<limit>=<n>` | Lowers a Ratio limit for the run |
 

@@ -414,7 +414,7 @@ caches), `rand`, `time` and `state`. No grammar change.
   (chapter 10, the conformance suite).
 
 **Changes in draft 0.18** (kept for reference). Errata from stage C, checker-complete, from stage 11a's final review,
-and from the roadmap (Consul). No grammar change.
+and from the Consul work. No grammar change.
 
 - An optional callback is written `f: fn(A) -> B = none` (`model.stream`'s and `model.loop`'s
   `until`, `think.until`'s `score`): `(fn(A) -> B)?` is an option of a one-element tuple
@@ -456,7 +456,7 @@ and from the roadmap (Consul). No grammar change.
 - Consul is not a model: Emperor and Consul are two Ratio harnesses over one model, Princeps.
   `std:consul_escalation` calls a read-only `consul(artifact, goals, kind, prior)` critic
   harness on `princeps` (no tools, plan mode) to review results and plans. After
-  `TAKEOVER_AFTER = 2` rejections Consul takes over the remaining work (item 64) in the task's
+  `TAKEOVER_AFTER = 2` rejections Consul takes over the remaining work in the task's
   own frame, with the subagent's tools and permissions: every later `model.chat` of the turn
   runs on Princeps under Consul's worker framing, and a critic on a frontier route, separate
   from the model doing the work, reviews the results; the debate example's `pro` side runs on `princeps`
@@ -794,7 +794,7 @@ split (28 stages); grammar nits (block heads, `/` in source names, constants).
 
 Ratio is a language for writing **agent harnesses** for Imperium. A harness decides how an agent
 works: what its model is told, which tools it may use, how results are checked, when it stops.
-Imperium today has one harness, its Rust agent loop. Roadmap item 58 makes harnesses selectable
+Imperium today has one harness, its Rust agent loop. Harnesses are selectable
 per session, environment, agent file and subagent; Ratio is the language those harnesses are
 written in.
 
@@ -818,7 +818,7 @@ engine seams and resized stages.
 | [05 Shaping model thinking](05-thinking.md) | Prompts and `TrustedPrompt`, thinking steps, scratchpads, effort, sampling, tool choice, structured generation, stopping |
 | [06 Standard library](06-stdlib/README.md) | Every built-in, by module, with signature, semantics, failures and permission |
 | [07 Safety and security](07-security.md) | Sources and trust, no `eval`, authored harnesses, permissions, limits, prompt injection, threat model |
-| [08 Integration with Imperium](08-imperium.md) | Sources, selection and pinning (item 58), the default harness and parity, Consul (item 64), hooks, the Agents panel and live harness view, code mode, headless evals, protocol, which repository owns what |
+| [08 Integration with Imperium](08-imperium.md) | Sources, selection and pinning, the default harness and parity, Consul, hooks, the Agents panel and live harness view, code mode, headless evals, protocol, which repository owns what |
 | [09 Examples](09-examples.md) | Nine complete programs |
 | [10 Implementation plan](10-implementation.md) | The crates of this repository, the 28 stages split between Ratio and Imperium, the `Host` boundary and its versions, engine seams, the conformance suite, testing |
 

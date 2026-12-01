@@ -99,11 +99,11 @@ harnesses as first-class calls; readable by people who are not language designer
 
 | Option | Why not |
 | --- | --- |
-| Keep harnesses in Rust only, behind item 58's switch | Every new reasoning method is a daemon release; users and plugins cannot write one; evals cannot compare methods without rebuilding |
+| Keep harnesses in Rust only, behind the harness switch | Every new reasoning method is a daemon release; users and plugins cannot write one; evals cannot compare methods without rebuilding |
 | Declarative workflow files (TOML/YAML graphs of steps) | Cannot express loops with data-dependent exits, tree search, recursion, or voting without growing into a bad language anyway |
 | Embed Starlark (`starlark-rust`) | Closest fit: deterministic, hermetic, Python-like. But synchronous evaluation (every model call would block a thread or need a re-entrant bridge), no concurrency, no taint, and its optional types cannot drive generation schemas or be relied on for security |
 | Embed Lua or Rhai | Dynamically typed, mutable shared state, no taint, determinism would rest on discipline; sandboxing an embedded Lua is a known source of escapes |
-| Reuse Monty, the Python subset of code mode (roadmap item 65) | Monty runs **model-written** code in a confined worker process because that code is hostile by assumption. A harness is the user's or a plugin's code, runs on every turn, needs concurrency, typed schemas, taint and effect-level replay, none of which Monty offers, and a worker round trip per effect would sit on the hot path of every model call |
+| Reuse Monty, the Python subset of code mode | Monty runs **model-written** code in a confined worker process because that code is hostile by assumption. A harness is the user's or a plugin's code, runs on every turn, needs concurrency, typed schemas, taint and effect-level replay, none of which Monty offers, and a worker round trip per effect would sit on the hot path of every model call |
 | WebAssembly components (harnesses written in any language) | Strong isolation, but authors would need a toolchain, programs become opaque binaries (no reading a harness before trusting it), and replay and taint would have to be rebuilt at the component boundary |
 | Bytecode VM instead of an IR walker | Harness programs are small and spend almost all their time waiting on models; a VM's speed buys nothing measurable and costs a second representation to keep correct. Revisit if profiling shows the walker above 1 % of turn time |
 | A separate interpreter process | Isolation is not needed for code with no ambient authority (chapter 07), and a process boundary would add latency to every effect and a second lifecycle to clean up |

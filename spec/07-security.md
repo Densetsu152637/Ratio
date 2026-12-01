@@ -35,8 +35,7 @@ Project trust is `ratio.trusted_projects`, a list of its own: trusting a reposit
 is withheld when installed, like a plugin with hooks or MCP servers, until the user approves it
 in the desktop app through the existing plugin-approval challenge
 (`docs/06-extensibility.md#plugin-marketplaces`); the approval is pinned to the plugin's content
-hash, so an update is withheld again until approved. The same Windows conditions apply (roadmap
-items 51 and 59).
+hash, so an update is withheld again until approved. The same Windows conditions apply.
 
 **Agent files cannot reach across sources.** An agent file from a plugin or a project may name in
 its `harness:` field only a package from its own source (its plugin's or its project's) or one in
@@ -66,7 +65,7 @@ and run under bounds the model cannot lift.
 | Option | Why not |
 | --- | --- |
 | A permission-gated `eval(text)` built-in | Code would be created and run in one step, inside the running frame, with that frame's authority; the only defence would be approving text mid-turn. No pinning, no versioning, no diff, nothing for the user to review later |
-| `eval` of a restricted subset (pure expressions only) | Useful only for arithmetic and filtering, which code mode (roadmap item 65) already serves |
+| `eval` of a restricted subset (pure expressions only) | Useful only for arithmetic and filtering, which code mode already serves |
 | Models never write harnesses | Loses the method the user asked for: a model that notices it needs, say, a vote over critics can write that method once and reuse it |
 | **Authored harnesses** (chosen) | Authoring and running are separate acts; running is contained unless the user approves the exact version |
 

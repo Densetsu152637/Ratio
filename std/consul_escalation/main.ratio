@@ -14,7 +14,7 @@ const RESULT_RUBRIC = "Accept only a result that does what the task asked, says 
 const PLAN_RUBRIC = "A good plan has steps in a workable order, an acceptance check for each step that can actually be checked, and no step that needs information nobody has."
 const QUESTION_MARK = "QUESTION:"
 /// Consul's framing as a critic: it reviews, and changes nothing. The inline critic follows Consul's
-/// design (Imperium-Research docs/emperor-consul-harnesses/design.md): exact locations, the impact,
+/// design: exact locations, the impact,
 /// evidence over opinion, no padding.
 const CONSUL_REVIEWER = """
   You are Consul, a critic. You did not write this work and you do not defend it. Hold it to its
