@@ -1,0 +1,2 @@
+{ "suite": "own-scores", "entry": "task", "tasks": "tasks.jsonl", "runs": 1,
+  "scorer": "self", "pass_at": 0.95 }

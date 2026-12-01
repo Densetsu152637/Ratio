@@ -1,0 +1,16 @@
+// expect: check-ok
+
+// TS-4, the `@task` entry and `"scorer": "self"`: a run is scored by the mean of the
+// `eval.score`s it recorded (the report says so), and its labels and soft expectations are
+// recorded beside them. A score never depends on the reply, which may be
+// a secret. A task whose model call fails is a run error, which has no score.
+@task
+pub harness task(input: TaskInput) -> Report {
+  let answer = model.generate(prompt { task input.brief })
+  let asked = text.len(input.brief)
+  eval.score("brevity", math.min(1.0, 8.0 / math.to_float(asked)))
+  eval.score("answered", 1.0)
+  eval.label("strategy", "direct")
+  let _ = eval.expect(asked > 0, "a brief")
+  { text: answer, ok: true }
+}

@@ -353,7 +353,8 @@ pub struct Task {
 ///
 /// # Errors
 ///
-/// A line that is not a task object, a missing `id` or `text`, or an id given twice.
+/// A line that is not a task object, a missing `id` or `text`, an id given twice, or no task at all
+/// (a report over no tasks would pass vacuously).
 pub fn parse_tasks(text: &str) -> Result<Vec<Task>, String> {
     let mut out: Vec<Task> = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -382,6 +383,9 @@ pub fn parse_tasks(text: &str) -> Result<Vec<Task>, String> {
             expected: get(&j, "expected").map(json_text),
             raw: json_text(&j),
         });
+    }
+    if out.is_empty() {
+        return Err("the task file has no tasks".to_owned());
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     if let Some(w) = out.windows(2).find(|w| w[0].id == w[1].id) {
@@ -487,6 +491,28 @@ pub struct SuiteReport {
     pub limits: String,
     pub budget: String,
     pub tasks: Vec<TaskResult>,
+}
+
+/// A suite's figures: what [`SuiteReport::to_json`] puts in `summary`, and more.
+#[derive(Clone, Copy, Debug)]
+pub struct Stats {
+    /// Runs in all, and how many passed.
+    pub runs: u64,
+    pub passes: u64,
+    /// The Wilson 95 % interval of `passes` of `runs`.
+    pub wilson: (f64, f64),
+    /// The share of tasks passing in every run.
+    pub all_runs: f64,
+    pub mean_tokens: f64,
+    pub median_tokens: f64,
+    pub mean_cost: f64,
+    pub median_cost: f64,
+    /// Total cost over passing runs (NaN when none passed).
+    pub cost_per_pass: f64,
+    /// What the scorer used in all: model calls, tokens and cost.
+    pub scoring: (u64, u64, u64),
+    pub wall_p50: u64,
+    pub wall_p90: u64,
 }
 
 /// A float as the report writes it: 6 decimals, never `-0`.
@@ -637,9 +663,36 @@ impl SuiteReport {
             }
             o.push_str("]}");
         }
+        let st = self.stats();
+        let _ = write!(
+            o,
+            "],\"summary\":{{\"pass_rate\":{},\"wilson\":[{},{}],\"all_runs\":{},\"mean_tokens\":{},\"median_tokens\":{},\"mean_cost\":{},\"median_cost\":{},\"cost_per_pass\":{}",
+            num(self.pass_rate()),
+            num(st.wilson.0),
+            num(st.wilson.1),
+            num(st.all_runs),
+            num(st.mean_tokens),
+            num(st.median_tokens),
+            num(st.mean_cost),
+            num(st.median_cost),
+            num(st.cost_per_pass)
+        );
+        if walls {
+            let _ = write!(
+                o,
+                ",\"wall_p50_ms\":{},\"wall_p90_ms\":{}",
+                st.wall_p50, st.wall_p90
+            );
+        }
+        o.push_str("}}");
+        o
+    }
+
+    /// The suite's figures (TS-4), the same for the JSON and the text report.
+    #[must_use]
+    pub fn stats(&self) -> Stats {
         let runs: Vec<&RunResult> = self.tasks.iter().flat_map(|t| &t.runs).collect();
         let passes = runs.iter().filter(|r| r.pass).count() as u64;
-        let (lo, hi) = wilson(passes, runs.len() as u64);
         let every = self
             .tasks
             .iter()
@@ -649,34 +702,124 @@ impl SuiteReport {
         let costs: Vec<f64> = self.tasks.iter().map(|t| t.mean(|r| r.cost)).collect();
         let n = f(self.tasks.len().max(1) as u64);
         let total_cost: u64 = runs.iter().map(|r| r.cost).sum();
-        let per_pass = if passes == 0 {
-            f64::NAN
-        } else {
-            f(total_cost) / f(passes)
-        };
-        let _ = write!(
+        let walls: Vec<u64> = runs.iter().map(|r| r.wall_ms).collect();
+        Stats {
+            runs: runs.len() as u64,
+            passes,
+            wilson: wilson(passes, runs.len() as u64),
+            all_runs: f(every as u64) / n,
+            mean_tokens: tokens.iter().sum::<f64>() / n,
+            median_tokens: median(tokens),
+            mean_cost: costs.iter().sum::<f64>() / n,
+            median_cost: median(costs),
+            cost_per_pass: if passes == 0 {
+                f64::NAN
+            } else {
+                f(total_cost) / f(passes)
+            },
+            scoring: runs.iter().fold((0, 0, 0), |a, r| {
+                (a.0 + r.scoring.0, a.1 + r.scoring.1, a.2 + r.scoring.2)
+            }),
+            wall_p50: percentile(walls.clone(), 50),
+            wall_p90: percentile(walls, 90),
+        }
+    }
+
+    /// The report as text for a person: per task its runs, then the suite's figures, every
+    /// number formatted as in [`SuiteReport::to_json`]. `clean` makes an untrusted string (a
+    /// task id, an error) safe to show; `walls: false` leaves the wall times out.
+    #[must_use]
+    pub fn to_text(&self, walls: bool, clean: &dyn Fn(&str) -> String) -> String {
+        let mut o = String::new();
+        let _ = writeln!(
             o,
-            "],\"summary\":{{\"pass_rate\":{},\"wilson\":[{},{}],\"all_runs\":{},\"mean_tokens\":{},\"median_tokens\":{},\"mean_cost\":{},\"median_cost\":{},\"cost_per_pass\":{}",
+            "suite {}: package {}, scorer {}{}",
+            clean(&self.suite),
+            clean(&self.package),
+            clean(&self.scorer),
+            match (&self.scorer_hash, self.scorer == "self") {
+                (Some(h), _) => format!(" (hash {h})"),
+                (None, true) =>
+                    " (the run's own `eval.score`s, not an independent scorer)".to_owned(),
+                (None, false) => String::new(),
+            }
+        );
+        let _ = writeln!(
+            o,
+            "task set {}, {} run(s) per task, pass at {}",
+            self.task_set,
+            self.runs,
+            num(self.pass_at)
+        );
+        for t in &self.tasks {
+            let _ = writeln!(
+                o,
+                "task {}: {}/{} runs passed",
+                clean(&t.id),
+                t.passing(),
+                t.runs.len()
+            );
+            for r in &t.runs {
+                let _ = write!(
+                    o,
+                    "  run {}: score {}, {}, tokens {}, cost {}, model calls {}, tool calls {}, steps {}",
+                    r.index,
+                    r.score.map_or_else(|| "none".to_owned(), num),
+                    if r.pass { "pass" } else { "fail" },
+                    r.tokens,
+                    r.cost,
+                    r.model_calls,
+                    r.tool_calls,
+                    r.steps
+                );
+                if walls {
+                    let _ = write!(o, ", wall {} ms", r.wall_ms);
+                }
+                if let Some(e) = &r.error {
+                    let _ = write!(o, ", error {}", clean(e));
+                }
+                if let Some(s) = &r.stop {
+                    let _ = write!(o, ", stopped {}", clean(s));
+                }
+                o.push('\n');
+            }
+        }
+        let st = self.stats();
+        let _ = writeln!(
+            o,
+            "pass rate {} (Wilson 95 % interval {} to {}, {} of {} runs passed)",
             num(self.pass_rate()),
-            num(lo),
-            num(hi),
-            num(f(every as u64) / n),
-            num(tokens.iter().sum::<f64>() / n),
-            num(median(tokens)),
-            num(costs.iter().sum::<f64>() / n),
-            num(median(costs)),
-            num(per_pass)
+            num(st.wilson.0),
+            num(st.wilson.1),
+            st.passes,
+            st.runs
+        );
+        let _ = writeln!(
+            o,
+            "tasks passing in every run {}; tokens per task: mean {}, median {}",
+            num(st.all_runs),
+            num(st.mean_tokens),
+            num(st.median_tokens)
+        );
+        let _ = writeln!(
+            o,
+            "cost per task (micro-units): mean {}, median {}; cost per passing run {}",
+            num(st.mean_cost),
+            num(st.median_cost),
+            num(st.cost_per_pass)
         );
         if walls {
-            let walls: Vec<u64> = runs.iter().map(|r| r.wall_ms).collect();
-            let _ = write!(
+            let _ = writeln!(
                 o,
-                ",\"wall_p50_ms\":{},\"wall_p90_ms\":{}",
-                percentile(walls.clone(), 50),
-                percentile(walls, 90)
+                "wall time: p50 {} ms, p90 {} ms",
+                st.wall_p50, st.wall_p90
             );
         }
-        o.push_str("}}");
+        let _ = writeln!(
+            o,
+            "scoring, apart from the runs: {} model call(s), {} token(s), cost {}",
+            st.scoring.0, st.scoring.1, st.scoring.2
+        );
         o
     }
 
@@ -789,6 +932,9 @@ struct Ran {
     reply: Value,
     ok: bool,
     error: Option<String>,
+    /// The error's payload, by name, when the scorer's `ErrorKind` can carry it: the budget of
+    /// `Budget`, what refused for `Denied`, the (unlabelled) tag of `User`.
+    detail: Option<String>,
     notes: crate::testing::RunNotes,
     counted: Counted,
     steps: u64,
@@ -900,6 +1046,10 @@ fn run_task(
         }
         Outcome::Raised(e) => (Value::text(""), false, Some(e.kind(p)), None),
     };
+    let detail = match &finished.outcome {
+        Outcome::Raised(e) => error_detail(p, e),
+        Outcome::Returned(_) => None,
+    };
     // What the run used, from its tape's completions: the same whether recorded or replayed.
     let text = match host {
         RunHost::Scripted { .. } => tape.tape(),
@@ -915,6 +1065,7 @@ fn run_task(
             reply,
             ok,
             error,
+            detail,
             notes: testing.recorded(),
             counted,
             steps: finished.steps,
@@ -923,6 +1074,57 @@ fn run_task(
         stop,
         kept,
     ))
+}
+
+/// The payload of a raised error, by name, for the kinds whose payload is a closed name or a
+/// tag the program itself chose (never a label-carrying value, never a `Question`'s text).
+fn error_detail(p: &Prepared, e: &crate::error::RtError) -> Option<String> {
+    match e.kind(p).as_str() {
+        "Budget" => e.budget(p),
+        "Denied" => e.denied_by(p),
+        "User" => {
+            let kind = e.value().field("kind")?;
+            let Repr::VariantP(v) = &kind.repr else {
+                return None;
+            };
+            let tag = v.payload.field("tag")?;
+            tag.scan()
+                .is_empty()
+                .then(|| tag.as_text().map(str::to_owned))?
+        }
+        _ => None,
+    }
+}
+
+/// The scorer program's `ErrorKind` value for the kind `name` and its payload `detail`, or
+/// `None` when the kind's payload cannot be given (a `Question`'s text, a labelled tag).
+fn error_kind_value(s: &Prepared, name: &str, detail: Option<&str>) -> Option<Value> {
+    let heap = crate::Heap::unmetered();
+    let ek = s.rt.error_kind;
+    let index = s.enums[ek as usize].variant(name)?;
+    let payload = if s.enums[ek as usize].variants[index as usize]
+        .payload
+        .is_none()
+    {
+        None
+    } else {
+        let layout = s.layout_of(ek, index)?;
+        let field = match name {
+            "Budget" | "Denied" => {
+                let en = if name == "Budget" {
+                    s.rt.budget_kind
+                } else {
+                    s.rt.denied_by
+                };
+                let v = s.enums[en as usize].variant(detail?)?;
+                Value::new_variant(&heap, en, v, s.variant_weight(en, v), None).ok()?
+            }
+            "User" => Value::text(detail?),
+            _ => return None,
+        };
+        Some(Value::new_record(&heap, Arc::clone(layout), vec![field]).ok()?)
+    };
+    Value::new_variant(&heap, ek, index, s.variant_weight(ek, index), payload).ok()
 }
 
 /// A reply as a report shows it: its text, or `[secret: <digest>]` when it is labelled (the
@@ -982,23 +1184,10 @@ fn scorer_args(s: &Prepared, task: &Task, ran: &Ran) -> Result<Vec<Value>, Strin
     };
     let error = match &ran.error {
         None => Value::none(),
-        Some(kind) => {
-            let e = s.rt.error_kind;
-            let index = s.enums[e as usize]
-                .variants
-                .iter()
-                .position(|v| &*v.name == kind.as_str())
-                .and_then(|i| u32::try_from(i).ok());
-            match index {
-                // A kind with a payload (`Denied`, `Budget`, …) is given without it: by name only.
-                Some(i) if s.enums[e as usize].variants[i as usize].payload.is_none() => {
-                    let len = u32::try_from(s.enums[e as usize].variants[i as usize].json.len())
-                        .unwrap_or(0);
-                    Value::new_variant(&heap, e, i, len, None).map_err(bad)?
-                }
-                _ => Value::none(),
-            }
-        }
+        // The kind with its payload (`Denied { by }`, `Budget { which }`, `User { tag }`); a
+        // `Question`'s text is not given, so that kind (never raised in an unattended run) is
+        // `none`.
+        Some(kind) => error_kind_value(s, kind, ran.detail.as_deref()).unwrap_or_else(Value::none),
     };
     let c = ran.counted;
     let i64_of = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
@@ -1235,6 +1424,25 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// `self` for the run's own scores, else `package`: what a comparison checks of the scorer
+    /// besides its function and hash (the path's spelling is not part of the scorer).
+    fn scorer_kind(&self) -> &'static str {
+        if self.scorer == "self" {
+            "self"
+        } else {
+            "package"
+        }
+    }
+
+    /// The scorer's function name (the hash covers the package, not which function of it).
+    fn scorer_function(&self) -> &str {
+        self.scorer.rsplit_once('#').map_or("", |(_, f)| f)
+    }
+
+    fn hash_text(&self) -> String {
+        self.scorer_hash.clone().unwrap_or_default()
+    }
+
     /// The summary of a report written by [`SuiteReport::to_json`].
     ///
     /// # Errors
@@ -1347,6 +1555,51 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    /// As text for a person: the same numbers as [`Comparison::to_json`], no verdict word.
+    /// `clean` makes an untrusted string (a task id) safe to show.
+    #[must_use]
+    pub fn to_text(&self, clean: &dyn Fn(&str) -> String) -> String {
+        let mut o = format!(
+            "compared with the baseline: {} improved, {} regressed, {} unchanged
+",
+            self.improved.len(),
+            self.regressed.len(),
+            self.unchanged.len()
+        );
+        for (what, ids) in [("improved", &self.improved), ("regressed", &self.regressed)] {
+            if !ids.is_empty() {
+                let shown: Vec<String> = ids.iter().map(|i| clean(i)).collect();
+                let _ = writeln!(o, "  {what}: {}", shown.join(", "));
+            }
+        }
+        let _ = writeln!(
+            o,
+            "sign test (exact, two-sided) on {} discordant task(s): p = {}",
+            self.improved.len() + self.regressed.len(),
+            num(self.sign_test_p)
+        );
+        for (what, r) in [("cost", self.cost_ratio), ("tokens", self.tokens_ratio)] {
+            match r {
+                Some((x, lo, hi)) => {
+                    let _ = writeln!(
+                        o,
+                        "mean {what}, new over baseline: {} (paired bootstrap 95 % interval {} to {})",
+                        num(x),
+                        num(lo),
+                        num(hi)
+                    );
+                }
+                None => {
+                    let _ = writeln!(
+                        o,
+                        "mean {what}, new over baseline: no ratio (the baseline's mean is 0)"
+                    );
+                }
+            }
+        }
+        o
+    }
+
     /// As JSON: numbers only, no verdict.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -1423,18 +1676,25 @@ fn ratio_interval(pairs: &[(f64, f64)], seed: &[u8; 32]) -> Option<(f64, f64, f6
 /// When the two reports do not compare, naming the field that differs.
 pub fn compare(base: &Summary, new: &Summary) -> Result<Comparison, String> {
     for (field, a, b) in [
-        ("task set", &base.task_set, &new.task_set),
-        ("scorer", &base.scorer, &new.scorer),
-        ("pass_at", &base.pass_at, &new.pass_at),
-        ("limits", &base.limits, &new.limits),
-        ("budget", &base.budget, &new.budget),
+        ("task set", base.task_set.clone(), new.task_set.clone()),
+        (
+            "scorer",
+            base.scorer_kind().to_owned(),
+            new.scorer_kind().to_owned(),
+        ),
+        (
+            "scorer function",
+            base.scorer_function().to_owned(),
+            new.scorer_function().to_owned(),
+        ),
+        ("scorer hash", base.hash_text(), new.hash_text()),
+        ("pass_at", base.pass_at.clone(), new.pass_at.clone()),
+        ("limits", base.limits.clone(), new.limits.clone()),
+        ("budget", base.budget.clone(), new.budget.clone()),
     ] {
         if a != b {
             return Err(format!("the reports do not compare: their {field} differs"));
         }
-    }
-    if base.scorer_hash != new.scorer_hash {
-        return Err("the reports do not compare: their scorer hash differs".to_owned());
     }
     if base.runs != new.runs {
         return Err("the reports do not compare: their runs differ".to_owned());
@@ -1532,5 +1792,236 @@ mod tests {
         assert!(
             parse_tasks("{\"id\":\"a\",\"text\":\"x\"}\n{\"id\":\"a\",\"text\":\"y\"}").is_err()
         );
+    }
+
+    type Edit = fn(&mut Summary);
+
+    /// A summary of tasks `(id, runs passing, runs, mean cost, mean tokens)`.
+    fn summary(tasks: &[(&str, u64, u64, f64, f64)], digest: u8) -> Summary {
+        Summary {
+            task_set: "ts".to_owned(),
+            scorer: "s.ratio#score".to_owned(),
+            scorer_hash: Some("h".to_owned()),
+            runs: tasks.first().map_or(1, |t| t.2),
+            pass_at: "1.000000".to_owned(),
+            limits: "{}".to_owned(),
+            budget: "{}".to_owned(),
+            tasks: tasks
+                .iter()
+                .map(|(i, p, n, c, t)| ((*i).to_owned(), *p, *n, *c, *t))
+                .collect(),
+            digest: [digest; 32],
+        }
+    }
+
+    #[test]
+    fn a_task_passes_on_a_strict_majority_and_a_tie_does_not() {
+        // Four runs: 2 of 4 is a tie (not passing) in both reports alike; 3 of 4 passes.
+        let base = summary(
+            &[
+                ("a", 2, 4, 1.0, 1.0),
+                ("b", 2, 4, 1.0, 1.0),
+                ("c", 3, 4, 1.0, 1.0),
+                ("d", 3, 4, 1.0, 1.0),
+            ],
+            1,
+        );
+        let new = summary(
+            &[
+                ("a", 2, 4, 1.0, 1.0),
+                ("b", 3, 4, 1.0, 1.0),
+                ("c", 2, 4, 1.0, 1.0),
+                ("d", 4, 4, 1.0, 1.0),
+            ],
+            2,
+        );
+        let c = compare(&base, &new).unwrap();
+        assert_eq!(c.improved, ["b"]);
+        assert_eq!(c.regressed, ["c"]);
+        assert_eq!(c.unchanged, ["a", "d"]);
+        // One discordant each way: p = 1.
+        assert!((c.sign_test_p - 1.0).abs() < 1e-12);
+        // An odd number of runs has no tie: 1 of 3 does not pass, 2 of 3 does.
+        let b3 = summary(&[("a", 1, 3, 1.0, 1.0)], 1);
+        let n3 = summary(&[("a", 2, 3, 1.0, 1.0)], 2);
+        assert_eq!(compare(&b3, &n3).unwrap().improved, ["a"]);
+    }
+
+    #[test]
+    fn reports_that_do_not_compare_are_refused_naming_the_field() {
+        let base = summary(&[("a", 1, 1, 1.0, 1.0)], 1);
+        let edits: [(&str, Edit); 9] = [
+            ("task set", |s| s.task_set = "other".to_owned()),
+            ("scorer function", |s| s.scorer = "s.ratio#other".to_owned()),
+            ("scorer", |s| {
+                s.scorer = "self".to_owned();
+                s.scorer_hash = None;
+            }),
+            ("pass_at", |s| s.pass_at = "0.500000".to_owned()),
+            ("limits", |s| s.limits = "{\"steps\":1}".to_owned()),
+            ("budget", |s| s.budget = "{\"tokens\":1}".to_owned()),
+            ("scorer hash", |s| s.scorer_hash = Some("other".to_owned())),
+            ("runs", |s| s.runs = 2),
+            ("tasks", |s| s.tasks.push(("b".to_owned(), 1, 1, 1.0, 1.0))),
+        ];
+        for (field, edit) in edits {
+            let mut other = base.clone();
+            edit(&mut other);
+            let e = compare(&base, &other).unwrap_err();
+            assert!(e.contains(field), "{field}: {e}");
+            // Both ways round.
+            let e = compare(&other, &base).unwrap_err();
+            assert!(e.contains(field), "{field}: {e}");
+        }
+        assert!(compare(&base, &base.clone()).is_ok());
+        // The scorer is pinned by its hash and function, not by how its path is spelled.
+        let mut moved = base.clone();
+        moved.scorer = "../elsewhere/./s.ratio#score".to_owned();
+        assert!(compare(&base, &moved).is_ok());
+    }
+
+    #[test]
+    fn a_task_file_with_no_task_is_refused() {
+        for empty in ["", "\n  \n"] {
+            let e = parse_tasks(empty).unwrap_err();
+            assert!(e.contains("no tasks"), "{e}");
+        }
+        assert!(parse_tasks("{\"id\":\"a\",\"text\":\"x\"}").is_ok());
+    }
+
+    #[test]
+    fn the_comparison_is_reproducible_and_never_gives_a_verdict() {
+        let tasks_a = [
+            ("a", 1, 1, 100.0, 10.0),
+            ("b", 1, 1, 200.0, 20.0),
+            ("c", 0, 1, 300.0, 30.0),
+            ("d", 1, 1, 400.0, 40.0),
+        ];
+        let tasks_b = [
+            ("a", 1, 1, 150.0, 12.0),
+            ("b", 1, 1, 150.0, 25.0),
+            ("c", 1, 1, 350.0, 30.0),
+            ("d", 0, 1, 400.0, 30.0),
+        ];
+        let (base, new) = (summary(&tasks_a, 1), summary(&tasks_b, 2));
+        let one = compare(&base, &new).unwrap();
+        let two = compare(&base, &new).unwrap();
+        assert_eq!(one.to_json(), two.to_json());
+        let (ratio, lo, hi) = one.cost_ratio.unwrap();
+        assert!((ratio - 1050.0 / 1000.0).abs() < 1e-12);
+        assert!(lo <= ratio && ratio <= hi, "{lo} {ratio} {hi}");
+        // Other digests seed another resampling: with enough tasks the interval differs.
+        let ids: Vec<String> = (0..16).map(|i| format!("t{i:02}")).collect();
+        let rows = |k: f64| -> Vec<(&str, u64, u64, f64, f64)> {
+            ids.iter()
+                .enumerate()
+                .map(|(i, id)| {
+                    (
+                        id.as_str(),
+                        1,
+                        1,
+                        f64::from(u8::try_from((i * i + 1) % 200).unwrap())
+                            + k * f64::from(u8::try_from((i * 7) % 11).unwrap()),
+                        10.0,
+                    )
+                })
+                .collect()
+        };
+        let a = compare(&summary(&rows(0.0), 3), &summary(&rows(5.0), 4)).unwrap();
+        let b = compare(&summary(&rows(0.0), 5), &summary(&rows(5.0), 6)).unwrap();
+        assert_ne!(a.cost_ratio.unwrap().1, b.cost_ratio.unwrap().1);
+        // The text carries numbers and task ids, no verdict word.
+        let text = one.to_text(&|s| s.to_owned()).to_lowercase();
+        for word in [
+            "better",
+            "worse",
+            "significant",
+            "faster",
+            "slower",
+            "cheaper",
+            "winner",
+            "verdict",
+        ] {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+        assert!(
+            text.contains("1 improved, 1 regressed, 2 unchanged"),
+            "{text}"
+        );
+        // A baseline with no cost has no cost ratio.
+        let free = compare(
+            &summary(&[("a", 1, 1, 0.0, 10.0)], 1),
+            &summary(&[("a", 1, 1, 5.0, 10.0)], 2),
+        )
+        .unwrap();
+        assert!(free.cost_ratio.is_none() && free.tokens_ratio.is_some());
+        assert!(free.to_text(&|s| s.to_owned()).contains("no ratio"));
+    }
+
+    #[test]
+    fn the_report_text_gives_every_figure_and_its_json_reads_back() {
+        let run = |index, score: Option<f64>, pass, tokens, cost| RunResult {
+            index,
+            score,
+            pass,
+            tokens,
+            cost,
+            model_calls: 1,
+            steps: 10,
+            wall_ms: 7,
+            reply: "r".to_owned(),
+            ..RunResult::default()
+        };
+        let report = SuiteReport {
+            suite: "s".to_owned(),
+            package: "user:p".to_owned(),
+            package_hash: "00".to_owned(),
+            scorer: "self".to_owned(),
+            scorer_hash: None,
+            task_set: "ts".to_owned(),
+            runs: 2,
+            pass_at: 0.5,
+            limits: "{}".to_owned(),
+            budget: "{}".to_owned(),
+            tasks: vec![
+                TaskResult {
+                    id: "a".to_owned(),
+                    runs: vec![
+                        run(0, Some(1.0), true, 10, 100),
+                        run(1, Some(0.0), false, 20, 300),
+                    ],
+                },
+                TaskResult {
+                    id: "b".to_owned(),
+                    runs: vec![
+                        run(0, Some(1.0), true, 30, 0),
+                        run(1, Some(1.0), true, 30, 0),
+                    ],
+                },
+            ],
+        };
+        let st = report.stats();
+        assert_eq!((st.runs, st.passes), (4, 3));
+        assert!((st.all_runs - 0.5).abs() < 1e-12);
+        assert!((st.mean_tokens - 22.5).abs() < 1e-12, "{}", st.mean_tokens);
+        assert!((st.cost_per_pass - 400.0 / 3.0).abs() < 1e-9);
+        let text = report.to_text(true, &|s| s.to_owned());
+        for want in [
+            "scorer self (the run's own `eval.score`s",
+            "task a: 1/2 runs passed",
+            "run 1: score 0.000000, fail, tokens 20, cost 300",
+            "pass rate 0.750000 (Wilson 95 % interval",
+            "3 of 4 runs passed",
+            "tasks passing in every run 0.500000",
+            "wall time: p50 7 ms, p90 7 ms",
+        ] {
+            assert!(text.contains(want), "{want}: {text}");
+        }
+        assert!(!report.to_text(false, &|s| s.to_owned()).contains("wall"));
+        // The text is the same twice, and the JSON reads back as the summary a comparison uses.
+        assert_eq!(text, report.to_text(true, &|s| s.to_owned()));
+        let sum = Summary::parse(&report.to_json(true)).unwrap();
+        assert_eq!(sum.tasks[0], ("a".to_owned(), 1, 2, 200.0, 15.0));
+        assert_eq!(sum.digest, report.digest());
     }
 }

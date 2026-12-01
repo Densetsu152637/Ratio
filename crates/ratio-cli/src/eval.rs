@@ -2,7 +2,6 @@
 //! host (each task answered from its `ratio_fixtures.model`) or against recorded tapes, prints
 //! the report, and compares it with a baseline report.
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -117,8 +116,24 @@ fn read(path: &Path) -> Result<String, u8> {
     })
 }
 
-/// Loads and checks the package at `path`, printing its errors.
-fn load(path: &str) -> Result<ratio::Loaded, u8> {
+/// Reads the task file at `path`; one that does not parse, or holds no task, is refused here,
+/// naming the file.
+fn read_tasks(path: &Path) -> Result<String, u8> {
+    let text = read(path)?;
+    if let Err(e) = ratio::suite::parse_tasks(&text) {
+        eprintln!(
+            "ratio eval: {}: {}",
+            render::clean(&path.display().to_string()),
+            render::clean_text(&e)
+        );
+        return Err(crate::ERRORS);
+    }
+    Ok(text)
+}
+
+/// Loads and checks the package at `path`, printing its errors; with the folder its sources
+/// are read from, as the file system names it (two paths to one package give one folder).
+fn load(path: &str) -> Result<(ratio::Loaded, PathBuf), u8> {
     let target = check::target(path).map_err(|p| {
         eprintln!(
             "ratio eval: {}: {}",
@@ -142,7 +157,9 @@ fn load(path: &str) -> Result<ratio::Loaded, u8> {
         );
         return Err(crate::ERRORS);
     }
-    check::load(&target, false).ok_or(crate::USAGE)
+    let root = std::fs::canonicalize(&target.root).unwrap_or_else(|_| target.root.clone());
+    let loaded = check::load(&target, false).ok_or(crate::USAGE)?;
+    Ok((loaded, root))
 }
 
 /// Runs `ratio eval`.
@@ -168,7 +185,7 @@ fn run(args: &[String]) -> Result<(), u8> {
         .ok()
         .and_then(|d| d.file_name().map(|n| n == "evals"))
         .unwrap_or(false);
-    let tasks_text = read(&dir.join(&suite.tasks))?;
+    let tasks_text = read_tasks(&dir.join(&suite.tasks))?;
     let harness = match &a.harness {
         Some(h) => h.clone(),
         None if in_evals => dir.join("..").display().to_string(),
@@ -178,7 +195,7 @@ fn run(args: &[String]) -> Result<(), u8> {
             ));
         }
     };
-    let loaded = load(&harness)?;
+    let (loaded, harness_root) = load(&harness)?;
     let (program, package, hash) = ratio::suite::prepare_loaded(&loaded).map_err(|e| {
         eprintln!(
             "ratio eval: {}: {}",
@@ -191,7 +208,15 @@ fn run(args: &[String]) -> Result<(), u8> {
         ScorerSpec::OwnScores => None,
         ScorerSpec::Package { path, function } => {
             let full = dir.join(path).display().to_string();
-            let loaded = load(&full)?;
+            let (loaded, scorer_root) = load(&full)?;
+            // The package under test must not grade itself: its own folder is not a scorer.
+            if scorer_root == harness_root {
+                eprintln!(
+                    "ratio eval: the scorer `{}` has the same source folder as the package under test; a scorer is a separate package (or use `\"self\"`)",
+                    render::clean(path)
+                );
+                return Err(crate::USAGE);
+            }
             Some(ratio::suite::scorer(&loaded, path, function).map_err(|e| {
                 eprintln!("ratio eval: the scorer: {}", render::clean(&e.to_string()));
                 crate::ERRORS
@@ -235,7 +260,7 @@ fn run(args: &[String]) -> Result<(), u8> {
     if a.json {
         crate::say(&format!("{text}\n"));
     } else {
-        print_human(&report);
+        print_human(&report, a.walls);
     }
     match &a.baseline {
         Some(b) => compare_with(b, &text, a.json),
@@ -260,13 +285,7 @@ fn compare_with(baseline: &str, text: &str, json: bool) -> Result<(), u8> {
     if json {
         crate::say(&format!("{}\n", cmp.to_json()));
     } else {
-        crate::say(&format!(
-            "improved {}, regressed {}, unchanged {}; sign test p = {:.6}\n",
-            cmp.improved.len(),
-            cmp.regressed.len(),
-            cmp.unchanged.len(),
-            cmp.sign_test_p
-        ));
+        crate::say(&cmp.to_text(&render::clean_text));
     }
     Ok(())
 }
@@ -289,24 +308,6 @@ fn keep(dir: &Path, report: &ratio::suite::SuiteReport) -> std::io::Result<()> {
     Ok(())
 }
 
-fn print_human(report: &ratio::suite::SuiteReport) {
-    let mut out = String::new();
-    for t in &report.tasks {
-        let _ = writeln!(
-            out,
-            "{}  {}/{} runs passed",
-            render::clean_text(&t.id),
-            t.passing(),
-            t.runs.len()
-        );
-    }
-    let _ = writeln!(
-        out,
-        "{}: pass rate {:.6} over {} tasks, scorer {}",
-        render::clean_text(&report.suite),
-        report.pass_rate(),
-        report.tasks.len(),
-        render::clean_text(&report.scorer)
-    );
-    crate::say(&out);
+fn print_human(report: &ratio::suite::SuiteReport, walls: bool) {
+    crate::say(&report.to_text(walls, &render::clean_text));
 }

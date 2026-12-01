@@ -1049,7 +1049,8 @@ with its confinement) and the runner, which records each test of a program lower
 (`Evaluation::for_tests`, crate-private: only the runner sets it), and in concurrent branches;
 `ScriptedHost` answers them `Invalid`, as the contract suite's `scripts` case requires of every
 host. `ScriptedHost::script` queues `Scripted` replies matched by `when`, `attempt` and `sample`.
-[`src/suite.rs`](src/suite.rs) runs scored suites and compares reports (TS-4, TS-5).
+[`src/suite.rs`](src/suite.rs) runs scored suites and compares reports (TS-4, TS-5; slice E added
+`SuiteReport::stats` and the text forms `SuiteReport::to_text` and `Comparison::to_text`).
 [docs/testing.md](../../docs/testing.md) has the rules; `tests/testing.rs` tests them.
 
 ## Tests

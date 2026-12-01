@@ -1,0 +1,2 @@
+{ "suite": "judged", "entry": "turn", "tasks": "tasks.jsonl", "runs": 1,
+  "scorer": "../main.ratio#judged", "pass_at": 0.5 }

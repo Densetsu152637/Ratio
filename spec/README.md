@@ -1,12 +1,59 @@
 # The Ratio specification
 
-Version: draft 0.35 (2026-12-01). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.36 (2026-12-01). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.35.** Constrained decoding and the typed count (slice D; design
+**Changes in draft 0.36.** Scored suites completed (slice E; design `llm-control.md`, TS-4 and
+TS-5). Slice T had already built the suite runner and the comparison (draft 0.32); this draft
+closes what the design lists for E and the gaps an audit against it found. No grammar change, no
+built-in added; the `Host` trait stays version 4 and the tape format version 5.
+
+- Chapter 06, *Scored suites*: a scorer with the same source folder as the package under test
+  is refused (`ratio eval`, exit 2; a scorer in a folder below the package, as `evals/scorers/`,
+  is a separate package and is allowed), a task file with no task is refused naming the file,
+  a baseline is compared by the scorer's hash and function (never the spelling of its path), a
+  scorer is given the kind a run failed with, payload included; the report is also
+  written as text with every figure of TS-4 (a run's score, tokens, cost, calls, steps, wall
+  time, error or stop; the pass rate with its Wilson interval, the share of tasks passing in
+  every run, mean and median tokens and cost, cost per passing run, wall percentiles, the
+  scoring ledger's total), and the comparison as text with its numbers and no verdict word; a
+  replay is strict about limits and budget as well as prompts; the ratio of means is defined.
+- Chapter 08, a new section *Running a suite live*, and a row of the ownership table: the
+  contract `imperium run --suite` implements (one format and one aggregation, a headless session
+  per run, the scorer's own frame and ledger, secrecy, order, tapes), which Imperium builds.
+- Chapter 10: the `ratio eval` paragraph lists the flags, the exit statuses and the corpus.
+- Library: `ratio::suite::Stats` and `SuiteReport::stats`, `SuiteReport::to_text` and
+  `Comparison::to_text` (the text forms; the JSON forms are unchanged).
+- **Readings chosen where the design was silent** (the safer one, recorded here): "cost per
+  passed task" with `runs` above 1 is the suite's total cost over its passing runs (at `runs: 1`
+  it is the cost per passed task); the ratio of mean cost (and of mean tokens) is the sum over
+  tasks of each task's mean in the new report over that of the baseline, so a baseline whose
+  mean is 0 has no ratio and no interval; the scorer "separate package" check is by source
+  folder, since a package's name is not unique (two folders may both be `user:main`); a run
+  whose replay diverges is an error (`Replay`) and the suite goes on, while a run with no tape
+  stops the suite; a scorer's `RunRecord.error` carries `Denied { by }`, `Budget { which }` and
+  `User { tag }` with their payload and every payload-free kind, but not a `Question`, whose
+  text is untrusted and may be secret (that kind, which an unattended run does not raise, is
+  `none`); a raised run is not scored (its score is `none`), though the scorer is still run on
+  it and its spend is charged to the scoring ledger.
+- **Known limit, for follow-up** (chapter 07, T13b): `[secret: <digest>]` is keyed with a constant
+  in the source (`TAPE_KEY`, slice T's), so a low-entropy secret reply can be confirmed by
+  guessing and one secret has one digest in every report. Draft 0.36 does not change the tape
+  scheme; keying the digest per run, or leaving it out of live reports, is the follow-up.
+- **Deviations from the design, for root's acceptance:** `ratio::suite::run` takes a `RunHost`
+  (scripted, or replay of recorded tapes) rather than the design's `host_factory`: a live host's
+  session, its `eval.*` notes and its usage readback are the engine's to specify, and until
+  `imperium run --suite` exists it builds `RunResult`s itself and uses `SuiteReport` for the
+  report; a suite reports input and output tokens as one total, because a tape's `complete`
+  entry holds one (a split needs a tape change, which E does not make).
+- **Compatibility.** No `IR_VERSION`, `TAPE_VERSION` or `HOST_API_VERSION` change; package
+  hashes, closure hashes and the JSON report and comparison are unchanged. The text output of
+  `ratio eval` is longer; a program that parses it should read `--json`.
+
+**Changes in draft 0.35** (kept for reference). Constrained decoding and the typed count (slice D; design
 `llm-control.md`, CD-1 to CD-4, CD-6 and CB-3's count route). No grammar change; one option, three
 enums and two card fields are added, the `Host` trait is version 4 and the tape format version 5.
 

@@ -1,0 +1,2 @@
+{ "suite": "error-kinds", "entry": "turn", "tasks": "tasks.jsonl", "runs": 1,
+  "scorer": "../main.ratio#probe", "pass_at": 0.5 }

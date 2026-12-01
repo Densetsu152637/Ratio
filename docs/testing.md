@@ -123,6 +123,7 @@ ratio eval pkg/evals/smoke.json --json             # answers from each task's ra
 ratio eval pkg/evals/smoke.json --keep-tapes tapes # keep each run's tape
 ratio eval pkg/evals/smoke.json --replay tapes     # replay them strictly
 ratio eval pkg/evals/smoke.json --baseline old.json
+ratio eval suite.json --harness pkg --no-wall      # a suite kept outside the package's evals/
 ```
 
 A suite file names the task file (JSON Lines: `id`, `text`, `ratio_fixtures`, `expected`), the
@@ -130,20 +131,32 @@ entry (`turn` or `task`), `runs` (1 to 20), the scorer (`"<path>#<function>"` of
 package, the path relative to the suite file, or `"self"` for the run's own `eval.score`s),
 `pass_at`, and the `limits` and `budget` of every run. The scorer is a public
 `fn(task: EvalTask, run: RunRecord) -> Float`, run in its own frame with no tools and `sees`
-empty, pinned in the report by its closure hash; a score outside 0..1 makes the run an error.
-The report gives, per run, the score, `pass`, tokens, cost, calls, steps and wall time (taken
+empty, pinned in the report by its closure hash; a score outside 0..1, or `NaN`, makes the run an
+error. `ratio eval` refuses a scorer with the same source folder as the package under test (one in a folder
+below it, such as `evals/scorers/`, is a separate package). A baseline is compared by the scorer's
+hash and function, not by how its path is spelled; a task file with no task is refused.
+A scorer may call `model.judge` and the rest of `model`; those calls answer from the task's
+`ratio_fixtures.scorer_model` and are reported as a scoring ledger apart from the run's. A reply
+a run labelled secret is shown as `[secret: <digest>]` and never reaches the scorer (the run is
+an error, `Denied { by: sees }`). The report gives, per run, the score, `pass`, tokens, cost, calls, steps and wall time (taken
 from the run's tape, so a replay reports what the recording did), and per suite the pass rate
 with its Wilson 95 % interval, the share of tasks passing every run, mean and median tokens
 and cost per task, cost per passing run and p50 and p90 wall times; `--no-wall` leaves the
-wall times out, and the same tapes then give the same report byte for byte.
+wall times out, and the same tapes then give the same report byte for byte. Without `--json`
+the same figures print as text: per task its runs, then the suite's figures. A replay is strict:
+a changed prompt, or other limits or budget than the tape was recorded under, makes that run an
+error (`Replay`), which shows that a change reaches the model.
 
 `--baseline` compares only reports with the same task set, scorer, `runs`, `pass_at`, `limits`
 and `budget` (else it names the field and exits 1). A task passes when strictly more than half
 its runs pass (a tie does not). The comparison lists the tasks improved, regressed and
 unchanged, the exact two-sided sign test on the discordant ones, and the ratios of mean cost
 and mean tokens with a paired bootstrap 95 % interval (10,000 resamples, seeded from the two
-reports' digests). It never prints a verdict. Live scoring is the engine's
-(`imperium run --suite`), through the same library (`ratio::suite`).
+reports' digests, so the same two reports give the same comparison); the ratios are of the sums
+of each task's mean, and a baseline whose mean is 0 has no ratio. It prints numbers and task ids
+and never a verdict word, as text or with `--json`. Live scoring is the engine's
+(`imperium run --suite`), through the same library (`ratio::suite`); the contract is chapter 08's
+*Running a suite live*.
 
 ## Deviations from the design (errata for it)
 
@@ -174,6 +187,12 @@ These were accepted at review; draft 0.32 of the specification states them:
   kept tapes are named `<task id>.<run>.jsonl`; a suite run's frame, like a test's, sees
   `secrets` only.
 
+Slice E (draft 0.36) completed the suites: `ratio::suite::run` takes a `RunHost` (scripted, or a
+replay of tapes) and not the design's host factory, since a live host's session, `eval.*` notes
+and usage readback are the engine's to specify; the text report and comparison, the scorer-in-
+package refusal and the corpus below are E's.
+
 The corpus is `conformance/tests/` (each file's header says how many tests pass and which fail
-with what) and `conformance/suites/` (a scripted suite, its expected report and a comparison
-with one regressed task).
+with what) and `conformance/suites/` (scripted suites and their expected reports: three tasks
+over a separate scorer and a comparison with one regressed task; a `@task` entry scored by
+`"self"`; a judge-scored suite; a secret reply; scorers that break the 0..1 rule).
