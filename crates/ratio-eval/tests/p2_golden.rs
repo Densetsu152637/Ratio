@@ -860,6 +860,10 @@ fn scalar_args(text: &str) -> Vec<Value> {
     out
 }
 
+/// Corpus files added after the tables were captured: they have no row to be compared with
+/// (`text.locate`, slice G1).
+const ADDED_AFTER_TABLES: &[&str] = &["text-locate.ratio"];
+
 fn corpus_files() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
     let mut files = Vec::new();
@@ -869,7 +873,10 @@ fn corpus_files() -> Vec<PathBuf> {
         };
         for e in entries.flatten() {
             let path = e.path();
-            if path.extension().is_some_and(|x| x == "ratio") {
+            let added = path
+                .file_name()
+                .is_some_and(|f| ADDED_AFTER_TABLES.iter().any(|a| f == *a));
+            if path.extension().is_some_and(|x| x == "ratio") && !added {
                 files.push(path);
             }
         }
