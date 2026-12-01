@@ -11,8 +11,11 @@ TS-5). Slice T had already built the suite runner and the comparison (draft 0.32
 closes what the design lists for E and the gaps an audit against it found. No grammar change, no
 built-in added; the `Host` trait stays version 4 and the tape format version 5.
 
-- Chapter 06, *Scored suites*: a scorer in is refused (`ratio eval`: the
-  same source folder, exit 2); the report is also
+- Chapter 06, *Scored suites*: a scorer with the same source folder as the package under test
+  is refused (`ratio eval`, exit 2; a scorer in a folder below the package, as `evals/scorers/`,
+  is a separate package and is allowed), a task file with no task is refused naming the file,
+  a baseline is compared by the scorer's hash and function (never the spelling of its path), a
+  scorer is given the kind a run failed with, payload included; the report is also
   written as text with every figure of TS-4 (a run's score, tokens, cost, calls, steps, wall
   time, error or stop; the pass rate with its Wilson interval, the share of tasks passing in
   every run, mean and median tokens and cost, cost per passing run, wall percentiles, the
@@ -31,7 +34,15 @@ built-in added; the `Host` trait stays version 4 and the tape format version 5.
   mean is 0 has no ratio and no interval; the scorer "separate package" check is by source
   folder, since a package's name is not unique (two folders may both be `user:main`); a run
   whose replay diverges is an error (`Replay`) and the suite goes on, while a run with no tape
-  stops the suite.
+  stops the suite; a scorer's `RunRecord.error` carries `Denied { by }`, `Budget { which }` and
+  `User { tag }` with their payload and every payload-free kind, but not a `Question`, whose
+  text is untrusted and may be secret (that kind, which an unattended run does not raise, is
+  `none`); a raised run is not scored (its score is `none`), though the scorer is still run on
+  it and its spend is charged to the scoring ledger.
+- **Known limit, for follow-up** (chapter 07, T13b): `[secret: <digest>]` is keyed with a constant
+  in the source (`TAPE_KEY`, slice T's), so a low-entropy secret reply can be confirmed by
+  guessing and one secret has one digest in every report. Draft 0.36 does not change the tape
+  scheme; keying the digest per run, or leaving it out of live reports, is the follow-up.
 - **Deviations from the design, for root's acceptance:** `ratio::suite::run` takes a `RunHost`
   (scripted, or replay of recorded tapes) rather than the design's `host_factory`: a live host's
   session, its `eval.*` notes and its usage readback are the engine's to specify, and until

@@ -353,7 +353,8 @@ pub struct Task {
 ///
 /// # Errors
 ///
-/// A line that is not a task object, a missing `id` or `text`, or an id given twice.
+/// A line that is not a task object, a missing `id` or `text`, an id given twice, or no task at all
+/// (a report over no tasks would pass vacuously).
 pub fn parse_tasks(text: &str) -> Result<Vec<Task>, String> {
     let mut out: Vec<Task> = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -382,6 +383,9 @@ pub fn parse_tasks(text: &str) -> Result<Vec<Task>, String> {
             expected: get(&j, "expected").map(json_text),
             raw: json_text(&j),
         });
+    }
+    if out.is_empty() {
+        return Err("the task file has no tasks".to_owned());
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     if let Some(w) = out.windows(2).find(|w| w[0].id == w[1].id) {
@@ -928,6 +932,9 @@ struct Ran {
     reply: Value,
     ok: bool,
     error: Option<String>,
+    /// The error's payload, by name, when the scorer's `ErrorKind` can carry it: the budget of
+    /// `Budget`, what refused for `Denied`, the (unlabelled) tag of `User`.
+    detail: Option<String>,
     notes: crate::testing::RunNotes,
     counted: Counted,
     steps: u64,
@@ -1039,6 +1046,10 @@ fn run_task(
         }
         Outcome::Raised(e) => (Value::text(""), false, Some(e.kind(p)), None),
     };
+    let detail = match &finished.outcome {
+        Outcome::Raised(e) => error_detail(p, e),
+        Outcome::Returned(_) => None,
+    };
     // What the run used, from its tape's completions: the same whether recorded or replayed.
     let text = match host {
         RunHost::Scripted { .. } => tape.tape(),
@@ -1054,6 +1065,7 @@ fn run_task(
             reply,
             ok,
             error,
+            detail,
             notes: testing.recorded(),
             counted,
             steps: finished.steps,
@@ -1062,6 +1074,57 @@ fn run_task(
         stop,
         kept,
     ))
+}
+
+/// The payload of a raised error, by name, for the kinds whose payload is a closed name or a
+/// tag the program itself chose (never a label-carrying value, never a `Question`'s text).
+fn error_detail(p: &Prepared, e: &crate::error::RtError) -> Option<String> {
+    match e.kind(p).as_str() {
+        "Budget" => e.budget(p),
+        "Denied" => e.denied_by(p),
+        "User" => {
+            let kind = e.value().field("kind")?;
+            let Repr::VariantP(v) = &kind.repr else {
+                return None;
+            };
+            let tag = v.payload.field("tag")?;
+            tag.scan()
+                .is_empty()
+                .then(|| tag.as_text().map(str::to_owned))?
+        }
+        _ => None,
+    }
+}
+
+/// The scorer program's `ErrorKind` value for the kind `name` and its payload `detail`, or
+/// `None` when the kind's payload cannot be given (a `Question`'s text, a labelled tag).
+fn error_kind_value(s: &Prepared, name: &str, detail: Option<&str>) -> Option<Value> {
+    let heap = crate::Heap::unmetered();
+    let ek = s.rt.error_kind;
+    let index = s.enums[ek as usize].variant(name)?;
+    let payload = if s.enums[ek as usize].variants[index as usize]
+        .payload
+        .is_none()
+    {
+        None
+    } else {
+        let layout = s.layout_of(ek, index)?;
+        let field = match name {
+            "Budget" | "Denied" => {
+                let en = if name == "Budget" {
+                    s.rt.budget_kind
+                } else {
+                    s.rt.denied_by
+                };
+                let v = s.enums[en as usize].variant(detail?)?;
+                Value::new_variant(&heap, en, v, s.variant_weight(en, v), None).ok()?
+            }
+            "User" => Value::text(detail?),
+            _ => return None,
+        };
+        Some(Value::new_record(&heap, Arc::clone(layout), vec![field]).ok()?)
+    };
+    Value::new_variant(&heap, ek, index, s.variant_weight(ek, index), payload).ok()
 }
 
 /// A reply as a report shows it: its text, or `[secret: <digest>]` when it is labelled (the
@@ -1121,23 +1184,10 @@ fn scorer_args(s: &Prepared, task: &Task, ran: &Ran) -> Result<Vec<Value>, Strin
     };
     let error = match &ran.error {
         None => Value::none(),
-        Some(kind) => {
-            let e = s.rt.error_kind;
-            let index = s.enums[e as usize]
-                .variants
-                .iter()
-                .position(|v| &*v.name == kind.as_str())
-                .and_then(|i| u32::try_from(i).ok());
-            match index {
-                // A kind with a payload (`Denied`, `Budget`, …) is given without it: by name only.
-                Some(i) if s.enums[e as usize].variants[i as usize].payload.is_none() => {
-                    let len = u32::try_from(s.enums[e as usize].variants[i as usize].json.len())
-                        .unwrap_or(0);
-                    Value::new_variant(&heap, e, i, len, None).map_err(bad)?
-                }
-                _ => Value::none(),
-            }
-        }
+        // The kind with its payload (`Denied { by }`, `Budget { which }`, `User { tag }`); a
+        // `Question`'s text is not given, so that kind (never raised in an unattended run) is
+        // `none`.
+        Some(kind) => error_kind_value(s, kind, ran.detail.as_deref()).unwrap_or_else(Value::none),
     };
     let c = ran.counted;
     let i64_of = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
@@ -1374,6 +1424,25 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// `self` for the run's own scores, else `package`: what a comparison checks of the scorer
+    /// besides its function and hash (the path's spelling is not part of the scorer).
+    fn scorer_kind(&self) -> &'static str {
+        if self.scorer == "self" {
+            "self"
+        } else {
+            "package"
+        }
+    }
+
+    /// The scorer's function name (the hash covers the package, not which function of it).
+    fn scorer_function(&self) -> &str {
+        self.scorer.rsplit_once('#').map_or("", |(_, f)| f)
+    }
+
+    fn hash_text(&self) -> String {
+        self.scorer_hash.clone().unwrap_or_default()
+    }
+
     /// The summary of a report written by [`SuiteReport::to_json`].
     ///
     /// # Errors
@@ -1607,18 +1676,25 @@ fn ratio_interval(pairs: &[(f64, f64)], seed: &[u8; 32]) -> Option<(f64, f64, f6
 /// When the two reports do not compare, naming the field that differs.
 pub fn compare(base: &Summary, new: &Summary) -> Result<Comparison, String> {
     for (field, a, b) in [
-        ("task set", &base.task_set, &new.task_set),
-        ("scorer", &base.scorer, &new.scorer),
-        ("pass_at", &base.pass_at, &new.pass_at),
-        ("limits", &base.limits, &new.limits),
-        ("budget", &base.budget, &new.budget),
+        ("task set", base.task_set.clone(), new.task_set.clone()),
+        (
+            "scorer",
+            base.scorer_kind().to_owned(),
+            new.scorer_kind().to_owned(),
+        ),
+        (
+            "scorer function",
+            base.scorer_function().to_owned(),
+            new.scorer_function().to_owned(),
+        ),
+        ("scorer hash", base.hash_text(), new.hash_text()),
+        ("pass_at", base.pass_at.clone(), new.pass_at.clone()),
+        ("limits", base.limits.clone(), new.limits.clone()),
+        ("budget", base.budget.clone(), new.budget.clone()),
     ] {
         if a != b {
             return Err(format!("the reports do not compare: their {field} differs"));
         }
-    }
-    if base.scorer_hash != new.scorer_hash {
-        return Err("the reports do not compare: their scorer hash differs".to_owned());
     }
     if base.runs != new.runs {
         return Err("the reports do not compare: their runs differ".to_owned());
@@ -1774,9 +1850,13 @@ mod tests {
     #[test]
     fn reports_that_do_not_compare_are_refused_naming_the_field() {
         let base = summary(&[("a", 1, 1, 1.0, 1.0)], 1);
-        let edits: [(&str, Edit); 8] = [
+        let edits: [(&str, Edit); 9] = [
             ("task set", |s| s.task_set = "other".to_owned()),
-            ("scorer", |s| s.scorer = "other".to_owned()),
+            ("scorer function", |s| s.scorer = "s.ratio#other".to_owned()),
+            ("scorer", |s| {
+                s.scorer = "self".to_owned();
+                s.scorer_hash = None;
+            }),
             ("pass_at", |s| s.pass_at = "0.500000".to_owned()),
             ("limits", |s| s.limits = "{\"steps\":1}".to_owned()),
             ("budget", |s| s.budget = "{\"tokens\":1}".to_owned()),
@@ -1794,6 +1874,19 @@ mod tests {
             assert!(e.contains(field), "{field}: {e}");
         }
         assert!(compare(&base, &base.clone()).is_ok());
+        // The scorer is pinned by its hash and function, not by how its path is spelled.
+        let mut moved = base.clone();
+        moved.scorer = "../elsewhere/./s.ratio#score".to_owned();
+        assert!(compare(&base, &moved).is_ok());
+    }
+
+    #[test]
+    fn a_task_file_with_no_task_is_refused() {
+        for empty in ["", "\n  \n"] {
+            let e = parse_tasks(empty).unwrap_err();
+            assert!(e.contains("no tasks"), "{e}");
+        }
+        assert!(parse_tasks("{\"id\":\"a\",\"text\":\"x\"}").is_ok());
     }
 
     #[test]

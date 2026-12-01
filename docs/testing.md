@@ -132,7 +132,9 @@ package, the path relative to the suite file, or `"self"` for the run's own `eva
 `pass_at`, and the `limits` and `budget` of every run. The scorer is a public
 `fn(task: EvalTask, run: RunRecord) -> Float`, run in its own frame with no tools and `sees`
 empty, pinned in the report by its closure hash; a score outside 0..1, or `NaN`, makes the run an
-error. `ratio eval` refuses a scorer that is in the package under test (the same source folder).
+error. `ratio eval` refuses a scorer with the same source folder as the package under test (one in a folder
+below it, such as `evals/scorers/`, is a separate package). A baseline is compared by the scorer's
+hash and function, not by how its path is spelled; a task file with no task is refused.
 A scorer may call `model.judge` and the rest of `model`; those calls answer from the task's
 `ratio_fixtures.scorer_model` and are reported as a scoring ledger apart from the run's. A reply
 a run labelled secret is shown as `[secret: <digest>]` and never reaches the scorer (the run is

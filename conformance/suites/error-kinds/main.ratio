@@ -1,0 +1,21 @@
+// expect: check-ok
+
+// TS-4: a scorer is given the kind a raised run failed with, payload included (`Denied { by }`,
+// `Budget { which }`, `User { tag }`). The judge answers a different (scripted) usage for each
+// kind, so the scoring ledger shows which kind the scorer saw. A raised run has no score.
+pub fn probe(task: EvalTask, run: RunRecord) -> Float {
+  let seen = if let k = run.error {
+    match k {
+      Denied { by } => match by {
+        rule => "denied by rule",
+        _ => "denied otherwise",
+      },
+      Budget { which } => "budget",
+      _ => "other kind",
+    }
+  } else {
+    "no error"
+  }
+  let j = model.judge(run.reply, "The run ended as: ${seen}.")
+  j.score
+}

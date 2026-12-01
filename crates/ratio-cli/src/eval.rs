@@ -170,7 +170,17 @@ fn run(args: &[String]) -> Result<(), u8> {
         .ok()
         .and_then(|d| d.file_name().map(|n| n == "evals"))
         .unwrap_or(false);
-    let tasks_text = read(&dir.join(&suite.tasks))?;
+    let tasks_path = dir.join(&suite.tasks);
+    let tasks_text = read(&tasks_path)?;
+    // A task file that does not parse, or holds no task, is refused here, naming the file.
+    if let Err(e) = ratio::suite::parse_tasks(&tasks_text) {
+        eprintln!(
+            "ratio eval: {}: {}",
+            render::clean(&tasks_path.display().to_string()),
+            render::clean_text(&e)
+        );
+        return Err(crate::ERRORS);
+    }
     let harness = match &a.harness {
         Some(h) => h.clone(),
         None if in_evals => dir.join("..").display().to_string(),
@@ -197,7 +207,7 @@ fn run(args: &[String]) -> Result<(), u8> {
             // The package under test must not grade itself: its own folder is not a scorer.
             if scorer_root == harness_root {
                 eprintln!(
-                    "ratio eval: the scorer `{}` is in the package under test; a scorer is a separate package (or use `\"self\"`)",
+                    "ratio eval: the scorer `{}` has the same source folder as the package under test; a scorer is a separate package (or use `\"self\"`)",
                     render::clean(path)
                 );
                 return Err(crate::USAGE);
