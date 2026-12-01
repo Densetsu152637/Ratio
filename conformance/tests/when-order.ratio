@@ -1,7 +1,7 @@
 // expect: test-pass 2
 // expect: test-fail "nothing is scripted" script
 
-// TS-2: a model call takes the first queued reply whose `when` is a substring of the request
+// A model call takes the first queued reply whose `when` is a substring of the request
 // text, else the first queued reply without `when`; a call no reply answers fails the test.
 fn ask(question: Str) -> Untrusted<Str> {
   model.generate(prompt { task question })

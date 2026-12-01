@@ -1,5 +1,5 @@
 //! The budget ledgers of a frame tree (chapter 04, "Budgets in detail" and "Admission by
-//! bounded reservation"; the performance review's PC-1 and PC-2).
+//! bounded reservation").
 //!
 //! Every frame has a ledger node under its caller's; the root is the session's. An effect is
 //! **admitted** by reserving its admission charge on its frame's node and every ancestor's at
@@ -107,7 +107,7 @@ pub struct Prices {
     pub output: u64,
 }
 
-/// What a backend can enforce of a structured request's schema (slice D, CD-1): the host fills
+/// What a backend can enforce of a structured request's schema (slice D): the host fills
 /// it per endpoint kind and model.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Structured {
@@ -142,7 +142,7 @@ impl Structured {
 }
 
 /// What an admission reads from a model's card, with the decoding capabilities a structured
-/// request is checked against (slice D, CD-1).
+/// request is checked against (slice D).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Card {
     /// The most output tokens the model gives.
@@ -632,7 +632,7 @@ impl Ledgers {
     /// Admits a model call on `node`, a cascade's `budget` node under `outer` (its frame's),
     /// against `node` and its ancestors as [`Ledgers::admit_model`] does; but when `node`
     /// itself would refuse, a refusal by `outer` or an ancestor is reported instead, so a call
-    /// both would refuse is the frame's refusal (design MR-3). Under one lock.
+    /// both would refuse is the frame's refusal. Under one lock.
     #[must_use]
     pub fn admit_model_within(&self, node: NodeId, outer: NodeId, call: &ModelCall) -> Admission {
         let mut t = self.tree();

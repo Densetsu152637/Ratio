@@ -105,7 +105,7 @@ pub use ratio_eval::control::SessionStore;
 pub mod builtin;
 pub use builtin::{StdFile, StdPackage, StdRegistry, std_manifest_problems, std_packages};
 
-/// Slice T: running a package's `test` blocks (TS-1 to TS-3).
+/// Slice T: running a package's `test` blocks.
 ///
 /// A package is loaded as for a check, checked, and lowered with its tests
 /// ([`ir::lower_tests`]): each block becomes a nullary function of its module (the overlay),
@@ -251,7 +251,7 @@ pub mod test {
     }
 }
 
-/// Slice T (TS-4, TS-5): scored suites and baseline comparisons ([`interp::suite`] has the
+/// Slice T: scored suites and baseline comparisons ([`interp::suite`] has the
 /// rules). A host loads the package under test and the scorer's package as it loads any
 /// package; [`suite::prepare_loaded`] and [`suite::scorer`] make them runnable, and
 /// [`suite::run`] runs the suite with a host per run.

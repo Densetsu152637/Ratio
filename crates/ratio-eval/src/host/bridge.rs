@@ -593,7 +593,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
 }
 
 /// The value a model reply is given to the machine (and taped) as: its text, or, when it came
-/// with token log probabilities or a mechanism (CD-3), `{ text, tokens?: [{ token, logprob,
+/// with token log probabilities or a mechanism, `{ text, tokens?: [{ token, logprob,
 /// top: [{ token, logprob }] }], mechanism?: "native" | "grammar" }`.
 pub(crate) fn response_value(r: &super::ModelResponse) -> Value {
     let v = tokens_value(r);

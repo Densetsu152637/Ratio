@@ -1,7 +1,7 @@
 // expect: test-pass 1
 // expect: test-fail "the report" golden
 
-// TS-1: `eval.golden` compares with `golden.golden/<name>.txt` beside this one-file package,
+// `eval.golden` compares with `golden.golden/<name>.txt` beside this one-file package,
 // line endings normalised; a mismatch fails the test with a line diff. Run with
 // `--update-golden`, the file is written and the test passes.
 fn report(n: Int) -> Str {

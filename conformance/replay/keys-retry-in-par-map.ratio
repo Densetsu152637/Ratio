@@ -2,7 +2,7 @@
 // fixture: fail-first-b
 
 // The first attempt of branch 1 fails; its retry has the same key whichever branch finishes
-// first, so a replay under another completion order consumes the same keys (design PC-1).
+// first, so a replay under another completion order consumes the same keys.
 fn review(f: Str) -> Str {
   var n = 0
   loop {

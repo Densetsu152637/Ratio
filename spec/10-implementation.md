@@ -181,8 +181,7 @@ place of `prompt`, and gains `schema`, `attempt`, `temperature`, `logprobs` and 
 `FrameCtx` gains `main_system: Option<MainSystem>` (`Replace` from `system`, `Append` from
 `system_append`), an entry's `context: main` system prompt, and `Settings` gains
 `system_append`. It also ships
-`TAPE_VERSION` 3 and `IR_VERSION` 2 (below). Slice D ships `HOST_API_VERSION` 4, every change of
-the design `llm-control.md` in one bump: `Card` gains `structured` (`Structured`: `None`,
+`TAPE_VERSION` 3 and `IR_VERSION` 2 (below). Slice D ships `HOST_API_VERSION` 4, every change in one bump: `Card` gains `structured` (`Structured`: `None`,
 `JsonSchema`, `Grammar`; what the backend can enforce of a schema, filled by the host per
 endpoint kind and model) and `logprobs`; `ModelRequest` gains `require_schema`
 (`GenOpts.decoding: constrained`: the host enforces the schema or fails before sending with
@@ -247,9 +246,9 @@ there, against a released version of `ratio-lang` (see the repository split belo
 | Hooks (`imperium-extensions`) | `harness.call`, `harness.return`, `harness.authored`; `harness` field in tool payloads | This work |
 | `imperium-cli` | `imperium harness list`, `check`, `test` and `replay`; `/harness` in `imperium chat` | This work |
 | Desktop (`apps/desktop`) | Harness picker, Agents panel rows for harness agents, authored harness list and approval, live harness view | This work (client stages) |
-| Imperium docs | `docs/03`, `05`, `06`, `10`, `12` (items 58, 64 and 65 status), a new `docs/2x-ratio.md` pointing at the specification of the Ratio release in use, the protocol reference | This work, with each stage |
+| Imperium docs | `docs/03`, `05`, `06`, `10`, `12` (the status of harness selection, the Consul escalation workflow and code mode), a new `docs/2x-ratio.md` pointing at the specification of the Ratio release in use, the protocol reference | This work, with each stage |
 
-## Where the specification lives (Q12)
+## Where the specification lives
 
 The specification lives in this repository (`spec/`), next to the implementation, so the two
 change together: a language change is one pull request that edits the chapter, the code and the
@@ -479,7 +478,7 @@ Stages 1 to 12 are Ratio's and merge without anything from Imperium. Stage 11 is
 requests, 11a and 11b, to keep each near the size above. Stage 11a also includes a throwaway
 `RatioHost` spike in Imperium, built against the candidate commit and never merged, to validate
 the `Host` trait against the real engine before the release that fixes it. Of the 28 stages, 26
-are committed; 27 is optional and 28 waits on Q9.
+are committed; 27 is optional and 28 waits on the code-mode decision (chapter 08).
 
 | # | Stage | Repo | Delivers | Tests (all in CI) |
 | --- | --- | --- | --- | --- |
@@ -506,12 +505,12 @@ are committed; 27 is optional and 28 waits on Q9.
 | 20 | Floor and plugin gates | Imperium | Safety floor on file-tool paths for harness folders and authored areas; plugin-with-harnesses withheld and hash-pinned; agent-file source restriction; `ratio.trusted_projects` | A write to a harness folder asks every time in every mode; an unapproved plugin's harnesses do not load; an update is withheld again |
 | 21 | Authored and offered harnesses | Both | Ratio (the checker): the authored rules (no trust sites, untrusted parameters for `run_harness`, results forced untrusted), the not-offerable rule for harnesses with trusted parameters, closure hashes, `meta.author`. Imperium: `write_harness`, `run_harness` (deep-untrusted arguments for every source), authored areas and their qualified names, the contained tier with the pinned model and provider-side tools off, caller-tier approvals keyed by closure hash and scoped to authority, journal events | A contained harness cannot write, run commands, reach the network, use provider-side tools or see secrets; a route that cannot disable provider tools is refused; a new closure hash or a wider authority asks again; self-use never exceeds the caller |
 | 22 | Security-relevant clients | Imperium | The desktop's approval dialogs (authored caller tier with the whole closure, diffs and summary, untrusted rendering; persistence; plugin-harness approval), the clients' handling of redacted values (the daemon side is stage 18), the labelled-conversation banner with its three recovery paths, and the **live harness view** (`harnesses.source`, `harness_site` subscription and throttling, replay stepping) | Client tests against recorded event streams: authored source never rendered as markdown or links; redacted values stay redacted; throttle tests |
-| 23 | Built-in packages and parity | Both | Ratio: the packages' source in `std/`, embedded by the facade, and the examples as conformance programs. Imperium: the parity suite. The packages: `std:default`, `std:consul_escalation`, `std:plan_execute_verify`, `std:self_consistency`, `std:tdd_fix`; the examples as conformance programs; the **parity suite** as defined in chapter 08, run with the default configuration | The parity suite; item 64 scenarios (each kind of rejection, per task, within a turn; takeover continues the conversation; independent critic after takeover; plan critique before execution when `update_plan` is alone; a question reaches the dispatcher) |
+| 23 | Built-in packages and parity | Both | Ratio: the packages' source in `std/`, embedded by the facade, and the examples as conformance programs. Imperium: the parity suite. The packages: `std:default`, `std:consul_escalation`, `std:plan_execute_verify`, `std:self_consistency`, `std:tdd_fix`; the examples as conformance programs; the **parity suite** as defined in chapter 08, run with the default configuration | The parity suite; Consul escalation scenarios (each kind of rejection, per task, within a turn; takeover continues the conversation; independent critic after takeover; plan critique before execution when `update_plan` is alone; a question reaches the dispatcher) |
 | 24 | Security review and hardening | Both | One review across both repositories (the ownership table above says which side fixes what). The independent review (chapter 07's gate), **after** stages 13 to 23, so it covers the engine bindings, the gates, authored harnesses, the dialogs, the live view and redaction; fixes; limit tests; parser and checker robustness properties in normal CI, `cargo fuzz` on the nightly schedule; default limits set from measurements of the examples; `ratio.enabled` may default to true only after this stage | The review's regression tests, limit tests, robustness properties |
 | 25 | Remaining clients | Imperium | The harness picker, Agents panel rows for harness agents, the authored list | Client tests against recorded event streams |
-| 26 | Default switch | Imperium | After one release cycle of opt-in use with the parity suite green, `harness.select` defaults to `std:default` (the user's decision, Q1); the native loop stays selectable for one more release | The parity suite on every pull request |
+| 26 | Default switch | Imperium | After one release cycle of opt-in use with the parity suite green, `harness.select` defaults to `std:default` (the user's decision); the native loop stays selectable for one more release | The parity suite on every pull request |
 | 27 (optional) | Resume by replay | Both | Ratio: resuming an entry from a tape. Imperium: the journal and restart wiring. After a daemon restart mid-turn, re-run the entry from the journal's tape to rebuild the interpreter state, then continue live | Restart tests: the resumed turn makes no duplicate tool calls |
-| 28 (pending Q9) | Harnesses from code mode | Imperium | Option B of chapter 08 if the user chooses it, after code mode's own security review | As specified with the decision |
+| 28 (pending the code-mode decision) | Harnesses from code mode | Imperium | Option B of chapter 08 if the user chooses it, after code mode's own security review | As specified with the decision |
 
 ## The conformance suite
 
@@ -780,8 +779,8 @@ keep the suite honest:
 1. Stages 1 to 12 land here, released as `ratio-lang` versions that nothing in Imperium selects
    yet (`ratio.enabled = false`, no switch).
 2. Stages 13 to 23 make Ratio selectable in headless runs and, with `ratio.enabled = true`, in
-   sessions; documentation marks it experimental. Stage 23 ships the built-in packages, so item 64
-   becomes usable by selecting `std:consul_escalation`.
+   sessions; documentation marks it experimental. Stage 23 ships the built-in packages, so the Consul escalation
+   workflow becomes usable by selecting `std:consul_escalation`.
 3. Stage 24's review decides whether `ratio.enabled` defaults to true.
 4. Stage 26 switches the default harness to `std:default` after a release cycle of parity.
 

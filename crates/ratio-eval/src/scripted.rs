@@ -9,7 +9,7 @@
 //! the guard. It records what it saw: calls in start order with their deadlines, how each
 //! cancelled call ended, the events emitted and the frames opened.
 //!
-//! **Scripted replies** (slice T, TS-2). A model call takes the first queued reply ([`Scripted`])
+//! **Scripted replies** (slice T). A model call takes the first queued reply ([`Scripted`])
 //! whose `when` is a substring of the **request text** (the system text, then each message's
 //! role name and text, joined with blank lines), else the first queued reply without `when`;
 //! a reply's `attempt` and `sample`, when given, must also match (the request's attempt, and
@@ -69,7 +69,7 @@ pub enum Behaviour {
     PerArg(Vec<(String, Vec<Result<Value, String>>)>),
 }
 
-/// A scripted model reply (TS-2): which call it answers (`when`, `attempt`, `sample`) and what
+/// A scripted model reply: which call it answers (`when`, `attempt`, `sample`) and what
 /// it answers.
 #[derive(Clone, Debug)]
 pub struct Scripted {
@@ -121,7 +121,7 @@ impl Scripted {
     }
 }
 
-/// The text a scripted reply's `when` is matched against (TS-2): the system text, then each
+/// The text a scripted reply's `when` is matched against: the system text, then each
 /// message's role name and text, joined with blank lines.
 #[must_use]
 pub fn request_text(r: &crate::prompt::Rendered) -> String {
@@ -408,7 +408,7 @@ impl ScriptedHost {
         self
     }
 
-    /// Queues a scripted reply (TS-2).
+    /// Queues a scripted reply.
     pub fn script(&self, reply: Scripted) -> &Self {
         lock(&self.st).replies.push_back(reply);
         self

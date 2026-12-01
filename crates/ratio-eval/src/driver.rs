@@ -14,7 +14,7 @@
 //! - **Admission.** Every tool and model call is admitted by reservation on its frame's
 //!   ledgers before it starts (chapter 04); a model admission below the reply floor waits on
 //!   the ledger's release waker (never blocking the thread), and a refusal raises
-//!   `Budget { which }` in the branch. A cascade's attempt (slice R, MR-3) is admitted against
+//!   `Budget { which }` in the branch. A cascade's attempt (slice R) is admitted against
 //!   its `budget` node, a child of the frame's opened at its first call (the tape's `cap`
 //!   event); a refusal by that node itself is catchable by the cascade, and marked on the
 //!   node, while one by the frame or an ancestor stays the frame's `Budget`.
@@ -261,7 +261,7 @@ struct Scheduler {
     /// Whether the stored package states the turn starts from have been recorded (or, in
     /// replay, checked).
     states_checked: bool,
-    /// The sites a once-per-site warning was made at (MR-1).
+    /// The sites a once-per-site warning was made at.
     warned: HashSet<([u8; 32], u32)>,
 }
 
@@ -428,7 +428,7 @@ impl Future for Evaluation {
     }
 }
 
-/// A rated call's answer (MR-2): the reply's text (and tokens), with its usage
+/// A rated call's answer: the reply's text (and tokens), with its usage
 /// (`{ input, output, cost }`) and the model that answered.
 fn rated_value(v: Value, r: &crate::host::ModelResponse, model: &str) -> Value {
     let int = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
@@ -1238,7 +1238,7 @@ impl Scheduler {
             }
         };
         // `decoding: constrained` on a card that cannot enforce a schema is refused before
-        // anything is counted, admitted or sent (CD-2), live and in replay alike. A replay of a
+        // anything is counted, admitted or sent, live and in replay alike. A replay of a
         // call the tape admitted checks the recorded card against the live one at admission
         // (a difference is `Replay`), and the recorded card here: a tape that admits a
         // constrained call on a card enforcing no schema is a divergence, never accepted.
@@ -1361,7 +1361,7 @@ impl Scheduler {
                 )
             }),
             Call::Model(m) => {
-                // A rated call's answer carries its usage and resolved model (MR-2).
+                // A rated call's answer carries its usage and resolved model.
                 let rated = req.model.as_ref().is_some_and(|s| s.rated).then(|| {
                     match self.host.resolve_model(&frame, &m.model) {
                         Ok(card) => card.name,
@@ -1420,7 +1420,7 @@ impl Scheduler {
                 })
             }
             Call::Chat(conv, c) => answer(host.chat(frame, ecx, conv, c), |r| {
-                // `model.chat_as`'s reply carries the mechanism that enforced its schema (CD-3).
+                // `model.chat_as`'s reply carries the mechanism that enforced its schema.
                 let v = if r.constrained.is_some() {
                     bridge::response_value(&r)
                 } else {
@@ -1733,7 +1733,7 @@ impl Scheduler {
         }
     }
 
-    /// CD-2: a request that requires its schema enforced (`decoding: constrained`) on a model
+    /// A request that requires its schema enforced (`decoding: constrained`) on a model
     /// whose card says the backend can enforce none is `Unsupported`, before anything is
     /// admitted or sent.
     fn decoding_check(&self, frame: &FrameCtx, call: &Call) -> Result<(), HostError> {
@@ -1753,7 +1753,7 @@ impl Scheduler {
 
     /// In replay: whether the card capabilities recorded with a model call's admission
     /// (`structured`, `logprobs`; slice D) differ from what the replaying host resolves now, so a
-    /// decision taken from them (CD-2) would not be the recording's. An embedding is not checked.
+    /// decision taken from them would not be the recording's. An embedding is not checked.
     fn card_differs(&self, t: &dyn Tape, key: &str, frame: &FrameCtx, call: &Call) -> bool {
         if !matches!(call, Call::Model(_) | Call::Stream(_) | Call::Chat(..)) {
             return false;

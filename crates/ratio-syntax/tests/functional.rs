@@ -1,6 +1,6 @@
-//! The functional syntax of slice F (design `loops-and-vector-ops.md`): comprehensions (FS-1),
-//! `_` closures (FS-2), method stages in pipes (FS-3), `where` after a body (FS-6), postfix `?`
-//! (R-4) and binds in `do` blocks (R-5). Each form is pinned by its tree and its canonical
+//! The functional syntax of slice F: comprehensions,
+//! `_` closures, method stages in pipes, `where` after a body, postfix `?`
+//! and binds in `do` blocks. Each form is pinned by its tree and its canonical
 //! print, and round-trips.
 
 use ratio_syntax::{Code, dump, parse, print};

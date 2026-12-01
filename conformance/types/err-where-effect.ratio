@@ -3,7 +3,7 @@
 // expect: check-error C0016 at 10:11
 
 // `where` bindings are evaluated before the body, eagerly, so they must be effect-free, as a
-// constant is (design FS-6): no effect, no call of a function value, no impure function.
+// constant is: no effect, no call of a function value, no impure function.
 fn f(g: fn(Int) -> Int) -> Int { a } where {
   let a = g(1)
   let b = log.info("x")

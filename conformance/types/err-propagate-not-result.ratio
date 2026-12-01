@@ -3,7 +3,7 @@
 // expect: check-error C0026 at 11:40
 // expect: check-error C0026 at 12:39
 
-// `?` applies to a `Result` only (design R-4): an option has no error to raise.
+// `?` applies to a `Result` only: an option has no error to raise.
 fn opt(x: Int?) -> Int { x? }
 fn num(x: Int) -> Int { x? }
 // `r?.f` is optional chaining and `r ?? d` coalescing, which need an option: on a `Result` the

@@ -1,6 +1,6 @@
 // expect: parse-ok
 
-// Design R-4: postfix `?` (level 11, with calls and fields). `r?.f` and `r ?? d` keep their
+// Postfix `?` (level 11, with calls and fields). `r?.f` and `r ?? d` keep their
 // meaning (optional chaining and coalescing); `r? .f`, `r? ?? d`, `r?[i]` and `r?(x)` apply to
 // `r?`, and a line starting with `.` continues it. `{ r? }` is a block.
 fn uses(r: Result<[Int]>, d: [Int]) {

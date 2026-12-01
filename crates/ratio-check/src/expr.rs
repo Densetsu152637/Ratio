@@ -310,7 +310,7 @@ impl Checker<'_> {
 
     // ---- the functional syntax (slice F) ----
 
-    /// An implicit `_` closure (design FS-2): a one-parameter closure whose parameter is the
+    /// An implicit `_` closure: a one-parameter closure whose parameter is the
     /// `_` at `hole`. `param` is the parameter's type when the caller knows it (a pipe stage).
     pub(crate) fn implicit(
         &mut self,
@@ -489,7 +489,7 @@ impl Checker<'_> {
         (self.types.function(vec![ty], got), bound)
     }
 
-    /// A comprehension (design FS-1): checked as the calls it lowers to, with no jump leaving
+    /// A comprehension: checked as the calls it lowers to, with no jump leaving
     /// it.
     fn comprehension(
         &mut self,
@@ -655,7 +655,7 @@ impl Checker<'_> {
         }
     }
 
-    /// A chain block (design R-5): the statements before the first bind run in order, then
+    /// A chain block: the statements before the first bind run in order, then
     /// each bind is `either.and_then` (or `maybe.and_then`) of its source with a closure of the
     /// rest. `return`, `break` and `continue` may not leave it, and it may not assign a `var`
     /// declared outside it.
@@ -824,7 +824,7 @@ impl Checker<'_> {
         self.types.resolve(ty)
     }
 
-    /// `e?` (design R-4): `either.or_raise(e)`, recorded at the `?` expression's span. Only on a
+    /// `e?`: `either.or_raise(e)`, recorded at the `?` expression's span. Only on a
     /// `Result`.
     fn propagate(
         &mut self,

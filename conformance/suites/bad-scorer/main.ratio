@@ -1,6 +1,6 @@
 // expect: check-ok
 
-// TS-4: a score outside 0..1, or `NaN`, makes the run an error: the scorer is a separate
+// A score outside 0..1, or `NaN`, makes the run an error: the scorer is a separate
 // package whose three public functions each break the rule.
 pub fn high(task: EvalTask, run: RunRecord) -> Float { 1.5 }
 

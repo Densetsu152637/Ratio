@@ -3,7 +3,7 @@
 // expect: check-error C0049 at 23:8
 
 fn parse(s: Str) -> Result<Int> { Ok { value: 1 } }
-// Every bind is of the first bind's kind (design R-5).
+// Every bind is of the first bind's kind.
 fn mixed(s: Str, x: Int?) -> Result<Int> {
   do {
     a <- parse(s)

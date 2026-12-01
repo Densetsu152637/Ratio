@@ -1,6 +1,6 @@
 //! Slice D (constrained decoding and the typed count): the request digests of existing calls
 //! are unchanged (`decoding` absent is `auto`, encoded as absent); the card's capabilities,
-//! `GenOpts.decoding`, the reported mechanism and the schema bounds (CD-1 to CD-6); the typed
+//! `GenOpts.decoding`, the reported mechanism and the schema bounds; the typed
 //! count and its `count` entries; and no `Prompt` value crossing the `Host` trait.
 
 #![allow(
@@ -340,7 +340,7 @@ fn main(m: Str) -> Rated<Item> {
 }
 "#;
 
-/// CD-1, CD-3: scripted cards with each `Structured` value; the mechanism the backend used is
+/// Scripted cards with each `Structured` value; the mechanism the backend used is
 /// in `Rated.mechanism`, and a request without `decoding` sends its schema whatever the card.
 #[test]
 fn each_card_capability_gives_its_mechanism() {
@@ -382,7 +382,7 @@ fn args(model: &str, decoding: &str) -> Vec<Value> {
     vec![Value::text(model), Value::text(decoding)]
 }
 
-/// CD-2: `constrained` on a card that enforces no schema is `Unsupported` before the call:
+/// `constrained` on a card that enforces no schema is `Unsupported` before the call:
 /// nothing admitted (no `admit` on the tape), nothing sent.
 #[test]
 fn constrained_on_a_card_without_structure_is_refused_before_admission() {
@@ -403,7 +403,7 @@ fn constrained_on_a_card_without_structure_is_refused_before_admission() {
     assert!(calls[0].schema.is_some() && calls[0].require_schema);
 }
 
-/// CD-2, CD-4: `prompted` sends no schema; the rendered request still holds it in its `format`
+/// `prompted` sends no schema; the rendered request still holds it in its `format`
 /// part, the same as under `auto`, so the prompt does not depend on the backend.
 #[test]
 fn prompted_sends_no_schema_and_renders_the_same() {
@@ -425,7 +425,7 @@ fn prompted_sends_no_schema_and_renders_the_same() {
     assert!(prompted[0].rendered.canonical().contains("\\\"name\\\""));
 }
 
-/// CD-3 and the invariant: a "constrained" reply that does not validate is still repaired, and
+/// The invariant: a "constrained" reply that does not validate is still repaired, and
 /// then `SchemaMismatch`; every attempt requires the schema.
 #[test]
 fn a_constrained_reply_is_still_validated_and_repaired() {
@@ -446,7 +446,7 @@ fn main(constrained: Bool) -> Chosen {
 }
 "#;
 
-/// CD-6: an enum of 1,025 members is over the bound: `auto` sends no schema (with a warning
+/// An enum of 1,025 members is over the bound: `auto` sends no schema (with a warning
 /// once per site) and `constrained` is `Invalid` before any call.
 #[test]
 fn an_over_bound_schema_is_not_sent() {
@@ -468,7 +468,7 @@ fn an_over_bound_schema_is_not_sent() {
     assert!(h.model_calls().is_empty());
 }
 
-/// CD-3, replay: a tape whose answer claims `grammar` for a `prompted` request (no schema
+/// Replay: a tape whose answer claims `grammar` for a `prompted` request (no schema
 /// sent) raises `Replay` at that key. (Live, the same claim is `Unsupported`.)
 #[test]
 fn a_tape_claiming_a_mechanism_for_a_prompted_request_diverges() {
@@ -482,7 +482,7 @@ fn a_tape_claiming_a_mechanism_for_a_prompted_request_diverges() {
     assert_eq!(kind(&p, &r), "Replay", "{}", shown(&p, &r));
 }
 
-/// CD-3: a host that ignores `require_schema` and answers without a mechanism gives
+/// A host that ignores `require_schema` and answers without a mechanism gives
 /// `Unsupported`, the call made and charged.
 #[test]
 fn a_host_ignoring_require_schema_gives_unsupported() {
@@ -532,7 +532,7 @@ fn main(x: Untrusted<Str>) -> (TokenCount, TokenCount, Untrusted<Str>) {
 }
 "#;
 
-/// The typed count (CB-3 route (a)): a program's count is an effect with a `count` entry,
+/// The typed count (route (a)): a program's count is an effect with a `count` entry,
 /// replayed from it; admission's own count is never recorded and never a program's.
 #[test]
 fn a_program_count_is_taped_and_replayed() {
@@ -844,7 +844,7 @@ fn the_guard_refuses_a_secret_count_for_a_hosted_model() {
 
 /// Review C1: a call recorded on a card that enforces a schema and replayed on one that
 /// enforces none is a `Replay` divergence (the recorded card is checked first), not the live
-/// `Unsupported` of CD-2.
+/// The `Unsupported` of `constrained` on a card that enforces no schema.
 #[test]
 fn a_constrained_call_replayed_on_a_card_without_structure_diverges() {
     let p = support::prepared(GENERATE_AS);
@@ -991,7 +991,7 @@ fn chat_host(replies: &[&str]) -> Arc<ScriptedHost> {
     h
 }
 
-/// CD-3 on a conversation: `model.chat_as` on a card that enforces a schema records the
+/// On a conversation: `model.chat_as` on a card that enforces a schema records the
 /// mechanism on its chat entry (`{ mechanism, text }`), and the replay checks that claim
 /// against the rebuilt request and answers from the tape without asking the host.
 #[test]
@@ -1026,7 +1026,7 @@ fn a_chat_as_mechanism_is_taped_and_replayed() {
     }
 }
 
-/// CD-3 on a conversation: a constrained `model.chat_as` against a host that ignores
+/// On a conversation: a constrained `model.chat_as` against a host that ignores
 /// `require_schema` (answers with no mechanism) gives `Unsupported`, the chat made.
 #[test]
 fn a_chat_as_on_a_host_ignoring_require_schema_gives_unsupported() {

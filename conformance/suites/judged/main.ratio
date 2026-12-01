@@ -1,6 +1,6 @@
 // expect: check-ok
 
-// TS-4: a scorer may call `model.judge` and the rest of `model`; its calls go to a scoring
+// A scorer may call `model.judge` and the rest of `model`; its calls go to a scoring
 // ledger of their own, which the report shows apart from the runs'. The judge answers from the
 // task's `ratio_fixtures.scorer_model`.
 pub fn judged(task: EvalTask, run: RunRecord) -> Float {

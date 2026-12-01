@@ -375,14 +375,13 @@ labels and heap peaks to what the earlier forms gave. Slice P2 moved `list.sum`,
 and `list.sort_by`'s copy to leaf walks too (`list.sum` keeps an `Int` or `Float` accumulator in a
 machine word, with the same operations in index order); the callback walks keep the cursor.
 
-**The machine's hot path (loops and vector ops, P2).** Design
-[`loops-and-vector-ops`](../../docs/design/loops-and-vector-ops.md), LV-1 to LV-5:
+**The machine's hot path (loops and vector ops, P2).**
 
 - The walk borrows the prepared form (`&Prepared`, cloned from the machine's `Arc` once per
-  `run` slice) instead of cloning the `Arc` per node (LV-1).
+  `run` slice) instead of cloning the `Arc` per node.
 - Every call's locals live on one slot stack per machine, each branch's machine its own, the
   current call's from a base index; a call's arguments travel inline up to three (`CallArgs`,
-  `TaskStep::Invoke`), so a callback allocates no vector (LV-2).
+  `TaskStep::Invoke`), so a callback allocates no vector.
 - A **simple** function (plain or `_` parameters; a body of `Const`, `Local`, `Field`, `Unary`,
   `Binary` other than ranges, `Index`, `and`, `or`, `??`, calls of `const`-class pure built-ins
   and one-expression blocks) is compiled at preparation into the walk's transitions, one op each
@@ -390,19 +389,19 @@ machine word, with the same operations in index order); the callback walks keep 
   ([`src/machine/fast.rs`](src/machine/fast.rs)): the same step per node as it is entered, the
   same heap slot per gathered operand, the same functions computing each value, the call-depth
   check and the callee's labels, and the same yield points (it stops at a checkpoint and
-  resumes) (LV-3). Anything else, a call whose arguments do not fit, or a body with a pooled
+  resumes). Anything else, a call whose arguments do not fit, or a body with a pooled
   built-in when the machine has a pool takes the walk.
 - The values frames gather are charged from a per-machine **frame credit**, drawn from the
   ledger 2 KiB at a time and never more than 4 KiB ahead of what is in use; it is given back
-  past that, when the stack empties and when the machine waits for branches (LV-4b). The
+  past that, when the stack empties and when the machine waits for branches. The
   ledger's live total is therefore at least the walk's and at most 4 KiB per machine above it, a
   `Budget { which: heap }` can come that much earlier, and the peak stays deterministic. Debug
   builds check at every checkpoint that the credit's use is what the frames on the stack hold.
 - A `for` over a map whose pattern is two bindings or `_` binds each entry directly, charging the
-  tuple's heap (from the credit) and the pattern steps the walk would (LV-5).
+  tuple's heap (from the credit) and the pattern steps the walk would.
 
 Values, labels, errors and their order, steps, yields, cancellation points and tapes are the
-walk's. The fast paths (LV-3 to LV-5) can be turned off for tests, with `Prepared::set_fast_paths`
+walk's. The fast paths can be turned off for tests, with `Prepared::set_fast_paths`
 or `RATIO_FAST_PATHS=off` in a debug build, which also restores the exact heap charges of the
 walk; `tests/p2_golden.rs` pins every corpus program's outcome, steps, yields, step-limit sweep,
 cancellation points and heap to what `main` gave before P2, and `tests/p2_fast.rs` compares the
@@ -967,7 +966,7 @@ event records `"system":{"kind":"replace"|"append","digest":"<blake3 hex>"}` (`T
 3); a tape whose record has another shape is refused when it loads, and replay verifies both the
 kind and the digest. `ScriptedHost::main_systems` returns each applied `MainSystem`.
 
-**Confidence, rated replies and cascades** (slice R, design MR-1 to MR-3,
+**Confidence, rated replies and cascades** (slice R,
 [`src/model/cascade.rs`](src/model/cascade.rs)). With `opts.sampling.logprobs` (any value
 from 1; opt-in, so a request without it, its digest and its tape are unchanged),
 `model.classify` and `model.choose` ask for log probabilities and keep the reply's tokens.
@@ -1010,8 +1009,8 @@ Tests: `tests/cascade.rs`.
 (`Unsupported`). `think.clarify` and the engine reads (`window`, `resolve`, `list`, `current`,
 `can_reason`, and `model.count_tokens` of a conversation) are host operations.
 
-**Constrained decoding and the typed count** (slice D, design CD-1 to CD-4, CD-6 and CB-3's
-count route; `HOST_API_VERSION` 4, `TAPE_VERSION` 5). The model card says what the backend can
+**Constrained decoding and the typed count** (slice D;
+`HOST_API_VERSION` 4, `TAPE_VERSION` 5). The model card says what the backend can
 enforce of a schema (`Card::structured`: `None`, `JsonSchema`, `Grammar`) and whether it gives
 log probabilities. `GenOpts.decoding` ([`src/model/ask.rs`](src/model/ask.rs)) decides what a
 structured request sends: `auto` (absent) sends the schema; `prompted` sends none (the rendered
@@ -1049,7 +1048,7 @@ with its confinement) and the runner, which records each test of a program lower
 (`Evaluation::for_tests`, crate-private: only the runner sets it), and in concurrent branches;
 `ScriptedHost` answers them `Invalid`, as the contract suite's `scripts` case requires of every
 host. `ScriptedHost::script` queues `Scripted` replies matched by `when`, `attempt` and `sample`.
-[`src/suite.rs`](src/suite.rs) runs scored suites and compares reports (TS-4, TS-5; slice E added
+[`src/suite.rs`](src/suite.rs) runs scored suites and compares reports (slice E added
 `SuiteReport::stats` and the text forms `SuiteReport::to_text` and `Comparison::to_text`).
 [docs/testing.md](../../docs/testing.md) has the rules; `tests/testing.rs` tests them.
 

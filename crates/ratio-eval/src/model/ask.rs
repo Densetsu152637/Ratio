@@ -14,15 +14,15 @@
 //!    word for a string schema) is decoded at the job's type and checked by the job; on a
 //!    violation the model is asked again with the reply and the violations as data, at most
 //!    `repairs` times (each a model call), and then `SchemaMismatch` with the violations.
-//! 5. **Log probabilities** (slice R, MR-1 and MR-2). A request with [`Req::logprobs`] asks
+//! 5. **Log probabilities** (slice R). A request with [`Req::logprobs`] asks
 //!    for them on a structured reply too; the reply's tokens are kept on it, with the raw byte
 //!    range of a top-level string's contents ([`first_json_span`]), and are charged
 //!    `⌈t / 64⌉` steps for `t` tokens with the parse, before the span is computed. A request
 //!    with [`Req::rated`] gets the call's usage and resolved model with each answer; the task
 //!    sums the usage of every call it makes, repairs included.
-//! 6. **Decoding** (slice D, CD-2, CD-3, CD-6). `opts.decoding` says how a structured request's
+//! 6. **Decoding** (slice D). `opts.decoding` says how a structured request's
 //!    schema is used: `auto` (absent) sends it for the host to enforce as it can; `prompted`
-//!    sends none (the `format` part of the rendered request still holds it, CD-4); `constrained`
+//!    sends none (the `format` part of the rendered request still holds it); `constrained`
 //!    sends it with [`ModelSpec::require_schema`], refused before admission on a card that
 //!    cannot enforce it (the scheduler's check). A schema over [`MAX_SCHEMA_SENT`] bytes or with
 //!    more than [`MAX_ENUM_MEMBERS`] enum members is `Invalid` under `constrained` and not sent
@@ -45,14 +45,14 @@ use crate::prepare::{NodeId, Prepared};
 use crate::prompt::Rendered;
 use crate::value::Value;
 
-/// The most bytes of JSON sent as a request's schema (CD-6).
+/// The most bytes of JSON sent as a request's schema.
 pub(crate) const MAX_SCHEMA_SENT: usize = 64 * 1024;
 
-/// The most enum members a schema sent to a host may have (CD-6): the elements of every `enum`
+/// The most enum members a schema sent to a host may have: the elements of every `enum`
 /// list and every `const` in it.
 pub(crate) const MAX_ENUM_MEMBERS: usize = 1024;
 
-/// How a structured request's schema is used (`GenOpts.decoding`, CD-2).
+/// How a structured request's schema is used (`GenOpts.decoding`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Decoding {
     /// Sent for the host to enforce with the strongest mechanism it has.
@@ -163,7 +163,7 @@ fn list_len(b: &[u8]) -> usize {
     if any { n + 1 } else { 0 }
 }
 
-/// Whether a schema is over the bounds of what is sent to a host (CD-6).
+/// Whether a schema is over the bounds of what is sent to a host.
 pub(crate) fn over_bound(schema: &str) -> bool {
     schema.len() > MAX_SCHEMA_SENT || schema_members(schema) > MAX_ENUM_MEMBERS
 }
@@ -214,9 +214,9 @@ pub(crate) struct Req {
     pub out: Out,
     pub temperature: Option<f64>,
     pub raw: bool,
-    /// Ask for token log probabilities (a structured reply keeps them; MR-1).
+    /// Ask for token log probabilities (a structured reply keeps them).
     pub logprobs: bool,
-    /// Each answer carries the call's usage and resolved model (MR-2).
+    /// Each answer carries the call's usage and resolved model.
     pub rated: bool,
 }
 
@@ -284,7 +284,7 @@ pub(crate) struct Reply {
     /// (a [`Req::rated`] request's).
     pub usage: Totals,
     pub model: Option<Value>,
-    /// The mechanism the host said enforced the answer's schema (CD-3).
+    /// The mechanism the host said enforced the answer's schema.
     pub mechanism: Option<crate::host::Mechanism>,
     /// The model calls the task made so far.
     pub calls: u32,
@@ -358,9 +358,9 @@ pub(crate) struct ModelTask {
     model: Option<Value>,
     /// The last structured reply's text.
     last_text: Option<Value>,
-    /// `opts.decoding` (CD-2).
+    /// `opts.decoding`.
     decoding: Decoding,
-    /// Whether the over-bound warning was made (CD-6).
+    /// Whether the over-bound warning was made.
     warned: bool,
     /// What the request in flight sent: a schema, and `require_schema`.
     sent: (bool, bool),
@@ -506,8 +506,8 @@ impl ModelTask {
             .heap
             .alloc(req.rendered.len() as u64)
             .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
-        // What is sent of the schema (CD-2, CD-6): none under `prompted` or over the bounds; the
-        // rendered request holds it in its `format` part either way (CD-4).
+        // What is sent of the schema: none under `prompted` or over the bounds; the
+        // rendered request holds it in its `format` part either way.
         let schema = match &req.out {
             Out::Json { schema, .. }
                 if self.decoding != Decoding::Prompted && !over_bound(schema) =>
@@ -545,7 +545,7 @@ impl ModelTask {
 
     fn answered(&mut self, cx: &mut Cx<'_>, req: Req, answer: &Value) -> Result<TaskStep, RtError> {
         self.labels |= answer.quick();
-        // The mechanism the host claims is checked against what was sent (CD-3): a claim for a
+        // The mechanism the host claims is checked against what was sent: a claim for a
         // request without a schema, or none for one that required it, breaks the host contract.
         let mechanism = crate::host::bridge::answer_mechanism(answer)
             .map_err(|m| util::invalid(&self.c, &m, self.labels))?;
@@ -601,7 +601,7 @@ impl ModelTask {
             Out::Json { .. } => {
                 let len = text.as_text().map_or(0, str::len) as u64;
                 // The reply's tokens, when asked for: kept with it, and charged `⌈t / 64⌉`
-                // steps for `t` tokens before the span is computed (MR-1).
+                // steps for `t` tokens before the span is computed.
                 let tokens = if req.logprobs {
                     answer.field("tokens").filter(|t| !t.is_none())
                 } else {
@@ -764,7 +764,7 @@ const CANDIDATES: usize = 32;
 
 /// The first JSON value in a reply: the whole reply (inside a code fence, if it is fenced),
 /// else the first bracketed span that parses; with `bare`, a reply that holds none is taken as
-/// a JSON string. With it, the **span** of a top-level string (MR-1): when the value is the whole
+/// a JSON string. With it, the **span** of a top-level string: when the value is the whole
 /// (trimmed, unfenced) reply and a JSON string, the byte range in `text` of its raw contents
 /// between the quotes; when it is a bare word, the range of the word. Code fences and leading
 /// text count in the offsets. A value found inside brackets is no string, and has no span.
@@ -838,7 +838,7 @@ pub(crate) fn token_spans(tokens: &Value, text: &str) -> Option<Vec<(usize, usiz
     (at == text.len()).then_some(out)
 }
 
-/// MR-1's label confidence: `exp(Σ logprob)` over the tokens overlapping the label's raw span,
+/// The label confidence: `exp(Σ logprob)` over the tokens overlapping the label's raw span,
 /// summed in index order with plain binary64 additions, and `exp` the deterministic one of
 /// `math.exp` (the same bits on every machine); `None` when the raw text there is not exactly `label` (an escape, a
 /// bare word that differs) or no token overlaps it.
@@ -862,7 +862,7 @@ pub(crate) fn label_confidence(
     any.then(|| crate::builtins::fmath::exp(sum))
 }
 
-/// MR-2's confidence of a whole reply: `exp(mean logprob)` over its tokens (`None` for none).
+/// The confidence of a whole reply: `exp(mean logprob)` over its tokens (`None` for none).
 pub(crate) fn mean_confidence(spans: &[(usize, usize, f64)]) -> Option<f64> {
     if spans.is_empty() {
         return None;

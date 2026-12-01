@@ -1,5 +1,5 @@
 //! Slice D4: `list.scan` and `list.zip_with` make one result per element or pair, so their
-//! buffer is paid for before any callback runs (as `map_indexed`'s is, LV-4a).
+//! buffer is paid for before any callback runs (as `map_indexed`'s is).
 
 mod support;
 

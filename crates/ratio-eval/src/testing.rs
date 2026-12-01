@@ -1,4 +1,4 @@
-//! The test runner and the testing host (slice T: TS-1 to TS-3): what `ratio test`,
+//! The test runner and the testing host (slice T): what `ratio test`,
 //! `imperium harness test` and `harnesses.check` with `test: true` all run, through
 //! [`run`].
 //!
@@ -22,7 +22,7 @@
 //!
 //! **Outcome.** A test passes when it returns, the script answered every call, every
 //! `eval.expect` passed, every `eval.golden` matched and, with `strict_script`, every scripted
-//! reply was used; and when its replay agrees (TS-3): each test runs in record mode into an
+//! reply was used; and when its replay agrees: each test runs in record mode into an
 //! in-memory tape, then again from that tape under a permuted completion order, and the
 //! outcome, the step total and every recorded decision must agree, else it fails as
 //! `nondeterministic`.
@@ -93,7 +93,7 @@ struct Record {
     labels: Vec<(String, String)>,
 }
 
-/// A headless task a suite run answers from (TS-4): `eval.task`, `eval.is_headless`, and
+/// A headless task a suite run answers from: `eval.task`, `eval.is_headless`, and
 /// `eval.fixture` from the task's `ratio_fixtures`; `eval.golden` records and returns `true`.
 #[derive(Clone, Debug)]
 pub struct HeadlessTask {
@@ -178,7 +178,7 @@ impl TestingHost {
         }
     }
 
-    /// The host answering a headless suite run of `task` (TS-4) instead of a test.
+    /// The host answering a headless suite run of `task` instead of a test.
     #[must_use]
     pub fn headless(mut self, task: HeadlessTask) -> TestingHost {
         self.headless = Some(task);
@@ -528,7 +528,7 @@ impl TestingHost {
         Ok(Value::unit())
     }
 
-    /// The scripted result of a tool call (TS-1's `eval.script_tool` row).
+    /// The scripted result of a tool call (the `eval.script_tool` row).
     fn take_tool(&self, call: &ToolInvocation, key: &EffectKey) -> Result<Value, HostError> {
         let args: Vec<(String, String)> = call
             .args
@@ -643,7 +643,7 @@ impl TestingHost {
         Ok(Value::bool(matched))
     }
 
-    /// The headless task's answers (TS-4); `None` for what a test answers.
+    /// The headless task's answers; `None` for what a test answers.
     fn headless_operation(&self, op: &Operation) -> Option<Result<Value, HostError>> {
         let task = self.headless.as_ref()?;
         let args = &op.args;

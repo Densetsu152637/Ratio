@@ -1067,7 +1067,7 @@ fn list_push(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     Ok(Value::new_list(l).with_labels(xs.labels))
 }
 
-/// Read by leaves (LV-6), stopping at the first equal element: the charge was debited before,
+/// Read by leaves, stopping at the first equal element: the charge was debited before,
 /// whatever the outcome, and the labels are every element's whether or not it was reached.
 fn list_contains(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let (xs, x) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
@@ -1139,7 +1139,7 @@ impl Sum {
 }
 
 /// `zero` plus every element of `l` in index order with plain `+` (E-1): the operations
-/// [`crate::ops::arith`] does, read by leaves (LV-6), stopping at the first that fails.
+/// [`crate::ops::arith`] does, read by leaves, stopping at the first that fails.
 fn sum_of(l: &List, zero: Value) -> Result<Value, crate::ops::ArithError> {
     let mut acc = Sum::of(zero);
     for leaf in l.leaves() {
@@ -1397,7 +1397,7 @@ fn list_sort_by(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> 
     items_charge
         .grow(cx.heap, cost::SLOT.saturating_mul(source.len()))
         .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
-    // Read by leaves (LV-6), each element given the list's own labels as it is copied.
+    // Read by leaves, each element given the list's own labels as it is copied.
     let mut items: Vec<Value> = Vec::with_capacity(usize::try_from(source.len()).unwrap_or(0));
     for leaf in source.leaves() {
         items.extend(leaf.iter().map(|v| v.clone().with_labels(own)));

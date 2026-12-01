@@ -277,7 +277,7 @@ fn p9_user_names_that_shadow_the_prelude() {
     assert!(e[1].as_text().unwrap().contains("\"added\""));
 }
 
-/// LV-7: the `vec` and `math` aggregates look at the cancellation flag as they work, so a
+/// The `vec` and `math` aggregates look at the cancellation flag as they work, so a
 /// token cancelled before the call stops it within a chunk of work, not after the whole input.
 #[test]
 fn lv7_aggregates_stop_when_cancelled() {

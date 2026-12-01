@@ -219,12 +219,12 @@ pub(crate) struct PFunc {
     pub name: Arc<str>,
     /// A harness's declared configuration, evaluated with its parameters bound.
     pub config: Option<NodeId>,
-    /// The body compiled for direct evaluation, when the function is simple (LV-3).
+    /// The body compiled for direct evaluation, when the function is simple.
     pub fast: Option<FastBody>,
 }
 
 /// The body of a **simple** function, compiled for the machine to evaluate directly when a
-/// built-in calls it back (design `loops-and-vector-ops`, LV-3): its parameters are plain
+/// built-in calls it back: its parameters are plain
 /// bindings or `_` without defaults, and its body is a tree of `Const`, `Local`, `Field`,
 /// `Unary`, `Binary` (arithmetic, comparison, membership), `Index`, `and`, `or`, `??`, calls
 /// of `const`-class pure built-ins and blocks of one expression (a function item's body).
@@ -396,7 +396,7 @@ fn fast_binary(op: BinOp) -> bool {
     !matches!(op, BinOp::Range | BinOp::RangeInclusive)
 }
 
-/// A call that may update a local's own value in place (design `loops-and-vector-ops`, LV-8):
+/// A call that may update a local's own value in place:
 /// the value of the statement `s = list.push(s, x)`, `s = map.set(s, k, v)` or `s = s + t` (a
 /// plain `=` to the whole of `s`, the call written directly, without overrides). Its first
 /// operand reads `s`, which the statement then overwrites with the result, and nothing is
@@ -602,10 +602,9 @@ pub struct Prepared {
     pub(crate) states: HashMap<Arc<str>, u32>,
     /// Type digests already computed, by type index (`crate::control::digest`).
     pub(crate) digests: std::sync::Mutex<HashMap<u32, Option<[u8; 32]>>>,
-    /// The calls that may update a local's own value in place (LV-8), by call node.
+    /// The calls that may update a local's own value in place, by call node.
     pub(crate) in_place: HashMap<NodeId, InPlace>,
-    /// Whether the machine takes its fast paths (design `loops-and-vector-ops`, LV-3 to LV-5,
-    /// LV-8):
+    /// Whether the machine takes its fast paths:
     /// on, except in tests that compare them with the general walk ([`Prepared::set_fast_paths`],
     /// or `RATIO_FAST_PATHS=off` in a debug build).
     fast: bool,
@@ -751,11 +750,11 @@ impl Prepared {
             .map(|&i| Entry(i))
     }
 
-    /// Whether the machine takes its fast paths: direct evaluation of simple callbacks (LV-3),
-    /// the frame credit (LV-4b), tuple-free map loops (LV-5) and in-place updates of a local's
-    /// own list or map (LV-8). Values, labels, errors and steps are the same either way; the
-    /// heap's live total may run ahead by at most the frame credit's slack (LV-8 adds nothing:
-    /// its charges are the copy's).
+    /// Whether the machine takes its fast paths: direct evaluation of simple callbacks,
+    /// the frame credit, tuple-free map loops and in-place updates of a local's
+    /// own list or map. Values, labels, errors and steps are the same either way; the
+    /// heap's live total may run ahead by at most the frame credit's slack (in-place updates add nothing:
+    /// their charges are the copy's).
     #[must_use]
     pub fn fast_paths(&self) -> bool {
         self.fast

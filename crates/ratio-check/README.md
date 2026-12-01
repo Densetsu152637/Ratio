@@ -156,7 +156,7 @@ crate rather than a second one because its rules change which programs type (the
   effectful built-in not marked `@local` (a model may be hosted; an effect of unknown kind may
   send its arguments anywhere) and by calling a harness value. Everything else is the run-time
   labels' job (stage 6).
-- **Trust decided by a model** (`C0053`, a warning; design MR-4): the same analysis warns
+- **Trust decided by a model** (`C0053`, a warning): the same analysis warns
   where a trust site (`trust`, `as_task`, `declassify`) has only model-only guards, such as
   `if (c.confidence ?? 0.0) > 0.9 { trust(c.value, because: "confident") }`; `@allow(model_guard)`
   silences it as it does `C0039`.
@@ -462,7 +462,7 @@ refuses nesting beyond 12.
 | `C0045` | `meta.harness::<H>` with a trusted result where the load may be authored or the caller is authored (stage 21) |
 | `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table) |
 | `C0047` | A `..` spread in a configuration record (declared `with`, call override, `with` block) or in a record literal built as a `ToolSet`: its fields would not reach the frame, so it is refused rather than dropped; the interpreter raises `Invalid` for either in IR that skipped the checker (stage 12 erratum; chapter 04, "The configuration record"; a proposed erratum adds it to chapter 10's table) |
-| `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) whose only guards are model-derived conditions, such as a model's confidence (lint `model_guard`; slice R, design MR-4; a proposed erratum adds it to chapter 10's table) |
+| `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) whose only guards are model-derived conditions, such as a model's confidence (lint `model_guard`; slice R; a proposed erratum adds it to chapter 10's table) |
 
 ## Tests
 

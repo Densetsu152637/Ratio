@@ -8,7 +8,7 @@
 
 fn parse(s: Str) -> Result<Int> { Ok { value: 1 } }
 // A comprehension's clauses and element are closure bodies: no `return`, `break` or
-// `continue` leaves them, and no `var` declared outside is assigned there (design FS-1).
+// `continue` leaves them, and no `var` declared outside is assigned there.
 fn ret(xs: [Int]) -> [Int] { [return [] for x in xs] }
 fn brk(xs: [Int]) -> [Int] {
   for y in xs { let a = [x for x in xs if (break)] }

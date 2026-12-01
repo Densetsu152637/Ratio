@@ -2,7 +2,7 @@
 // expect: check-error C0035 at 19:34
 // expect: check-error C0035 at 24:34
 
-// Design MR-3: a cascade with neither `accept` nor `min_confidence` would accept its first
+// A cascade with neither `accept` nor `min_confidence` would accept its first
 // tier always, so the call is refused. A cascade's value and a rated reply's value are model
 // output at every confidence: refused in an instruction position.
 

@@ -1,6 +1,6 @@
 # Testing and scoring harnesses: `ratio test` and `ratio eval`
 
-Slice T of the [finer-control design](design/llm-control.md) (TS-1 to TS-5; specification draft 0.32). This page
+Slice T (specification draft 0.32). This page
 describes what the code does; chapters 03, 06 (`eval`) and 10 of the specification state the
 rules.
 
@@ -110,13 +110,13 @@ quadratic only up to a fixed size; nothing else reads or writes files, and no to
 packages' `fixtures/` and `golden/` are embedded read-only beside their sources; their goldens
 are updated only from the source folder.
 
-### Every test runs twice (TS-3)
+### Every test runs twice
 
 The recorded tape is replayed against a fresh testing host under a permuted completion order;
 the outcome, the step total and every recorded decision must agree, else the test fails as
 `nondeterministic` with the divergence.
 
-## `ratio eval`: scored suites (TS-4, TS-5)
+## `ratio eval`: scored suites
 
 ```sh
 ratio eval pkg/evals/smoke.json --json             # answers from each task's ratio_fixtures.model
@@ -158,11 +158,11 @@ and never a verdict word, as text or with `--json`. Live scoring is the engine's
 (`imperium run --suite`), through the same library (`ratio::suite`); the contract is chapter 08's
 *Running a suite live*.
 
-## Deviations from the design (errata for it)
+## Choices the specification states
 
-These were accepted at review; draft 0.32 of the specification states them:
+These were decided at review; draft 0.32 of the specification states them:
 
-- A test's frame sees `secrets` (the design's TS-1 says `sees` empty), so secrecy paths can be
+- A test's frame sees `secrets` (not empty), so secrecy paths can be
   tested; a test has no authority, so nothing widens.
 - A test runs as the entry of a session at `test@<index>` (an entry frame), not a frame of a new
   kind `test`, which would need a change to the machine.
@@ -173,7 +173,7 @@ These were accepted at review; draft 0.32 of the specification states them:
 - In a concurrent branch a reply named by `attempt` or `sample` also names its call, not only
   one with `when` (what `model.generate_n` and `think.self_consistency` need).
 - The script built-ins are secrecy sinks as well as engine effects.
-- The design's security paragraph says a test costs "CPU bounded by the limits"; memory and file
+- A test's cost is bounded in CPU by the limits, and memory and file
   reads are bounded too, by the fixture bounds (16 MiB each, 64 MiB per test) and the golden
   read bound, as "What bounds a test" above says.
 - The testing host answers `trust` and `as_task` with the value; `eval.mode` is not answered
@@ -188,7 +188,7 @@ These were accepted at review; draft 0.32 of the specification states them:
   `secrets` only.
 
 Slice E (draft 0.36) completed the suites: `ratio::suite::run` takes a `RunHost` (scripted, or a
-replay of tapes) and not the design's host factory, since a live host's session, `eval.*` notes
+replay of tapes) and not a host factory, since a live host's session, `eval.*` notes
 and usage readback are the engine's to specify; the text report and comparison, the scorer-in-
 package refusal and the corpus below are E's.
 

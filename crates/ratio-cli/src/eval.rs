@@ -1,4 +1,4 @@
-//! `ratio eval` (slice T, TS-4 and TS-5): runs a scored suite of a package against the testing
+//! `ratio eval` (slice T): runs a scored suite of a package against the testing
 //! host (each task answered from its `ratio_fixtures.model`) or against recorded tapes, prints
 //! the report, and compares it with a baseline report.
 

@@ -641,7 +641,7 @@ impl Lowerer<'_> {
     // ---- blocks and statements ----
 
     /// An item's body: its `where` bindings first, in written order, then the body's
-    /// statements, in one block (design FS-6).
+    /// statements, in one block.
     fn body(&mut self, b: &ast::Block, where_: Option<&ast::Block>) -> Res_<Expr> {
         let Some(w) = where_ else {
             return self.block(b);
@@ -868,7 +868,7 @@ impl Lowerer<'_> {
         Ok(source)
     }
 
-    /// A chain block (design R-5): the statements before its first bind, then the bind's
+    /// A chain block: the statements before its first bind, then the bind's
     /// `and_then`. With no statement before the bind it is the call itself.
     fn chain(&mut self, block: &ast::Block) -> Res_<Expr> {
         let first = block
@@ -996,7 +996,7 @@ impl Lowerer<'_> {
     }
 
     /// `f.then(g)` and `g.compose(f)`: the receiver and the argument into fresh locals, in
-    /// written order, then the closure `|a…| g(f(a…))` capturing them (design FS-4).
+    /// written order, then the closure `|a…| g(f(a…))` capturing them.
     fn compose(
         &mut self,
         e: &ast::Expr,

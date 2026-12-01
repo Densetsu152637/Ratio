@@ -320,7 +320,7 @@ unattended frame. Both fields are untrusted text.
    data from the subagent; a Ratio dispatcher gets `TaskReport.question` as `Untrusted<Str>`. The
    dispatcher answers by resuming the subagent (`agents.resume` / `resume_agent`), whose next turn
    receives the answer as its `TaskInput.brief` with `follow_up: true`. This is the hand-back path
-   roadmap item 64 needs (chapter 08).
+   the Consul escalation workflow needs (chapter 08).
 
 ## Versioning
 

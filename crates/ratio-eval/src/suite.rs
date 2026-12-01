@@ -1,4 +1,4 @@
-//! Scored suites and baseline comparisons (TS-4, TS-5): a package run over a task set, each
+//! Scored suites and baseline comparisons: a package run over a task set, each
 //! run scored by an independent scorer, aggregated into a report whose numbers are formatted
 //! deterministically, and two reports compared task by task.
 //!
@@ -688,7 +688,7 @@ impl SuiteReport {
         o
     }
 
-    /// The suite's figures (TS-4), the same for the JSON and the text report.
+    /// The suite's figures, the same for the JSON and the text report.
     #[must_use]
     pub fn stats(&self) -> Stats {
         let runs: Vec<&RunResult> = self.tasks.iter().flat_map(|t| &t.runs).collect();
@@ -1329,7 +1329,7 @@ fn score(
     (r, used)
 }
 
-/// Runs a suite: every task `runs` times, each run scored (TS-4).
+/// Runs a suite: every task `runs` times, each run scored.
 ///
 /// # Errors
 ///
@@ -1406,7 +1406,7 @@ pub fn run(
     })
 }
 
-// ---- comparison (TS-5) ----
+// ---- comparison ----
 
 /// What a comparison reads of a report.
 #[derive(Clone, Debug)]
@@ -1541,7 +1541,7 @@ pub fn sign_test(b: u64, c: u64) -> f64 {
     (2.0 * tail).min(1.0)
 }
 
-/// Two reports compared (TS-5).
+/// Two reports compared.
 #[derive(Clone, Debug)]
 pub struct Comparison {
     pub improved: Vec<String>,
@@ -1669,7 +1669,7 @@ fn ratio_interval(pairs: &[(f64, f64)], seed: &[u8; 32]) -> Option<(f64, f64, f6
     Some((ratio, at(0.025), at(0.975)))
 }
 
-/// Compares `new` with `base` (TS-5).
+/// Compares `new` with `base`.
 ///
 /// # Errors
 ///

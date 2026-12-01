@@ -1,4 +1,4 @@
-//! The `either` built-ins of chapter 06 (`data`): combinators on `Result<T>` (design R-2, R-3).
+//! The `either` built-ins of chapter 06 (`data`): combinators on `Result<T>`.
 //!
 //! The receiver is the first parameter, so every row is also a method. Every result carries the
 //! labels of everything that decided it: the receiver's own labels `Lr` (which variant it is) are

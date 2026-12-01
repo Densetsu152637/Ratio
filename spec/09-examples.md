@@ -22,7 +22,7 @@ they are callable from Ratio code but not offerable to models, and `harnesses.ch
 | 4 | `user:debate` | Two harnesses on different models argue; a third judges |
 | 5 | `user:tree_of_thought` | Search over partial solutions with memoised evaluation |
 | 6 | `user:research` | Retrieval over memory, earlier sessions and the web, reranking, cited answers, verification |
-| 7 | `std:consul_escalation` | Roadmap item 64 |
+| 7 | `std:consul_escalation` | The Consul escalation workflow (chapter 08) |
 | 8 | `std:tdd_fix` | A test-driven code-fix subagent |
 | 9 | `user:digest` | Map-reduce over an input too large for one context |
 
@@ -450,7 +450,7 @@ secret (with `sees: { secrets: true }`) would find any web search on text derive
 at run time by the host and at dispatch; the checker cannot see that label, because which memory
 is private is only known when it is read.
 
-## 7. Consul escalation (roadmap item 64)
+## 7. Consul escalation
 
 Emperor and Consul are two harnesses over one model, Princeps: Emperor is the root's loop, Consul
 the reviewer this package calls. The `@task` entry runs a subagent's turn with the native loop's
@@ -462,7 +462,7 @@ framing, carrying on from where the conversation stands. After the takeover, res
 reviewed by an independent critic on a frontier route, a model separate from the one doing the
 work. The `@turn` entry has Consul review the
 root's plan whenever it changes, before execution when the plan arrives alone. Chapter 08 maps
-each requirement of item 64 to this code. Consul's own wording is the Harnesses session's; the
+each requirement of the workflow to this code. Consul's own wording is the Harnesses session's; the
 harness here is illustrative.
 
 ```ratio

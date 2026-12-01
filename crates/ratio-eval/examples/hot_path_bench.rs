@@ -1,9 +1,9 @@
-//! The interpreter's hot-path benchmark (design `loops-and-vector-ops`, "Baseline"): each
+//! The interpreter's hot-path benchmark: each
 //! case's steps and wall time over a list or map passed in as a host value, the median of a
 //! few runs, evaluation only (load, check and prepare excluded), limits at their maxima.
 //!
 //! Run in a release build: `cargo run --release -p ratio-eval --example hot_path_bench`. The
-//! sizes are a fifth of the design's (a run takes seconds); `RUNS` sets the runs per case.
+//! sizes are a fifth of a full run's (a run takes seconds); `RUNS` sets the runs per case.
 
 use std::sync::Arc;
 use std::time::Instant;

@@ -218,7 +218,7 @@ fn insert(
     }
 }
 
-/// Whether an update may reuse node `n` in place (LV-8): nothing else holds it, and its charge
+/// Whether an update may reuse node `n` in place: nothing else holds it, and its charge
 /// is to this run's ledger.
 fn held_alone(n: &Arc<MNode>, heap: &Heap) -> bool {
     Arc::strong_count(n) == 1 && Arc::weak_count(n) == 0 && n.charge.is_of(heap)
@@ -763,7 +763,7 @@ impl Map {
         })
     }
 
-    /// [`Map::insert`] on this map itself (LV-8), for a map the caller owns: when every node on
+    /// [`Map::insert`] on this map itself, for a map the caller owns: when every node on
     /// the key's path is held alone ([`held_alone`]) they are updated in place, a rotation
     /// included; otherwise the map is copied as `insert` copies it. The result, its tree's shape,
     /// its errors and every charge are `insert`'s, made in its order before anything changes (the

@@ -6,9 +6,9 @@ taint, the IR and core interpreter, the `text` and `re` built-ins with the offlo
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.36.** Scored suites completed (slice E; design `llm-control.md`, TS-4 and
-TS-5). Slice T had already built the suite runner and the comparison (draft 0.32); this draft
-closes what the design lists for E and the gaps an audit against it found. No grammar change, no
+**Changes in draft 0.36.** Scored suites completed (slice E). Slice T had already built the suite
+runner and the comparison (draft 0.32); this draft closes what remained for E and the gaps an
+audit found. No grammar change, no
 built-in added; the `Host` trait stays version 4 and the tape format version 5.
 
 - Chapter 06, *Scored suites*: a scorer with the same source folder as the package under test
@@ -16,7 +16,7 @@ built-in added; the `Host` trait stays version 4 and the tape format version 5.
   is a separate package and is allowed), a task file with no task is refused naming the file,
   a baseline is compared by the scorer's hash and function (never the spelling of its path), a
   scorer is given the kind a run failed with, payload included; the report is also
-  written as text with every figure of TS-4 (a run's score, tokens, cost, calls, steps, wall
+  written as text with every figure (a run's score, tokens, cost, calls, steps, wall
   time, error or stop; the pass rate with its Wilson interval, the share of tasks passing in
   every run, mean and median tokens and cost, cost per passing run, wall percentiles, the
   scoring ledger's total), and the comparison as text with its numbers and no verdict word; a
@@ -27,7 +27,7 @@ built-in added; the `Host` trait stays version 4 and the tape format version 5.
 - Chapter 10: the `ratio eval` paragraph lists the flags, the exit statuses and the corpus.
 - Library: `ratio::suite::Stats` and `SuiteReport::stats`, `SuiteReport::to_text` and
   `Comparison::to_text` (the text forms; the JSON forms are unchanged).
-- **Readings chosen where the design was silent** (the safer one, recorded here): "cost per
+- **Readings chosen where the specification was silent** (the safer one, recorded here): "cost per
   passed task" with `runs` above 1 is the suite's total cost over its passing runs (at `runs: 1`
   it is the cost per passed task); the ratio of mean cost (and of mean tokens) is the sum over
   tasks of each task's mean in the new report over that of the baseline, so a baseline whose
@@ -43,8 +43,8 @@ built-in added; the `Host` trait stays version 4 and the tape format version 5.
   in the source (`TAPE_KEY`, slice T's), so a low-entropy secret reply can be confirmed by
   guessing and one secret has one digest in every report. Draft 0.36 does not change the tape
   scheme; keying the digest per run, or leaving it out of live reports, is the follow-up.
-- **Deviations from the design, for root's acceptance:** `ratio::suite::run` takes a `RunHost`
-  (scripted, or replay of recorded tapes) rather than the design's `host_factory`: a live host's
+- **Deviations, for root's acceptance:** `ratio::suite::run` takes a `RunHost`
+  (scripted, or replay of recorded tapes) rather than a `host_factory`: a live host's
   session, its `eval.*` notes and its usage readback are the engine's to specify, and until
   `imperium run --suite` exists it builds `RunResult`s itself and uses `SuiteReport` for the
   report; a suite reports input and output tokens as one total, because a tape's `complete`
@@ -53,8 +53,8 @@ built-in added; the `Host` trait stays version 4 and the tape format version 5.
   hashes, closure hashes and the JSON report and comparison are unchanged. The text output of
   `ratio eval` is longer; a program that parses it should read `--json`.
 
-**Changes in draft 0.35** (kept for reference). Constrained decoding and the typed count (slice D; design
-`llm-control.md`, CD-1 to CD-4, CD-6 and CB-3's count route). No grammar change; one option, three
+**Changes in draft 0.35** (kept for reference). Constrained decoding and the typed count (slice D). No grammar
+change; one option, three
 enums and two card fields are added, the `Host` trait is version 4 and the tape format version 5.
 
 - Chapter 05, *Structured generation*: the `format` section always renders the schema, whatever
@@ -75,7 +75,7 @@ enums and two card fields are added, the `Host` trait is version 4 and the tape 
   `require_schema`, `attempt`; `Operation.rendered`); no `Prompt` value crosses the trait, and the
   guard refuses one that would; `TAPE_VERSION` 5 (card capabilities on `admit`, the mechanism on
   model entries, `count` entries). Chapter 07: T13.
-- **Readings chosen where the design was silent** (the safer one, recorded here):
+- **Readings chosen where the specification was silent** (the safer one, recorded here):
   `decoding` on a call that sends no schema (`model.generate`, `model.complete`) changes nothing;
   a host's mechanism claim for a request without a schema is refused live as well as in replay
   (`Unsupported`); "enum members" are the elements of every `enum` list and every `const` in the
@@ -84,10 +84,10 @@ enums and two card fields are added, the `Host` trait is version 4 and the tape 
   engine operation it was (the typed `Countable` has no conversation, and the conversation is the
   engine's); `Structured`'s `none` is added by the checker, as `ContextMode`'s is, since it is a
   keyword.
-- **Deviations from the design, for root's acceptance:** `model.chat_as` is evaluated (chapter 06
+- **Deviations, for root's acceptance:** `model.chat_as` is evaluated (chapter 06
   said it waits for stage 13): it is the main `Prompt` argument the binding rule moves, and its
   request needs the schema, so `ChatRequest` also gains `schema`, `require_schema` and `attempt`,
-  beyond the design's list (one bump, as Q7 decided). `model.loop` still raises `Unsupported`.
+  beyond the list (one bump). `model.loop` still raises `Unsupported`.
 - **Compatibility.** `HOST_API_VERSION` 4: a host written for 3 fails to build (`RatioHost`
   asserts the version). `TAPE_VERSION` 5: a version 4 tape is refused by its version. No
   `IR_VERSION` change; the request digest of every call without `decoding` is unchanged (a test
@@ -101,8 +101,8 @@ enums and two card fields are added, the `Host` trait is version 4 and the tape 
   that names no model is `Invalid`. Chapter 07, T14: a `count` entry shows a secret's token count in a headless
   tape.
 
-**Changes in draft 0.34** (kept for reference). Confidence, rated replies and cascades (slice R; design
-`llm-control.md`, MR-1 to MR-4 and MR-7). No grammar change; two built-ins, four shared types and
+**Changes in draft 0.34** (kept for reference). Confidence, rated replies and cascades (slice R). No grammar
+change; two built-ins, four shared types and
 one warning are added, and the tape format is version 4.
 
 - Chapter 06, `model`: `classify` and `choose` give a label confidence with
@@ -120,7 +120,7 @@ one warning are added, and the tape format is version 4.
   conditions; `C0012` also refuses a cascade with neither `accept` nor `min_confidence`.
 - Chapter 01 and chapter 10: the `cap` event, `"by":"cap"`, rated entries with their usage and
   model, and their checks on load and in replay (`TAPE_VERSION` 4). Chapter 07: T8 and T13.
-- **Deviations from the design, accepted:** `accept` is asked only for a candidate past the
+- **Deviations, accepted:** `accept` is asked only for a candidate past the
   threshold; until the model card carries `logprobs` (slice D), a tier without log probabilities
   is tried and its candidates fail the threshold; a label after leading prose and a code fence is
   not found, since the reply parser's acceptance is unchanged (a fence after leading whitespace
@@ -150,8 +150,8 @@ built-in added.
   and `frame_room` (`TapeHost` implements them). Tapes of turns that opened a frame after
   spending now replay; before, they diverged.
 
-**Changes in draft 0.32** (kept for reference). Tests and scored suites (slice T; design `llm-control.md`, TS-1 to
-TS-5). No grammar change; the `eval` built-ins gain run-time behaviour, and the script built-ins
+**Changes in draft 0.32** (kept for reference). Tests and scored suites (slice T). No grammar
+change; the `eval` built-ins gain run-time behaviour, and the script built-ins
 change class.
 
 - Chapter 03, *Tests*: the test build (each `test` block a nullary function of its module, the
@@ -174,8 +174,7 @@ change class.
   `ScriptedToolReply` are listed.
 - Chapter 10: `ratio test` and `ratio eval`, `conformance/tests/` and `conformance/suites/`, and
   the host contract suite's `scripts` case.
-- **Deviations from the design, accepted:** a test's frame sees `secrets` (the design said
-  empty); a test runs as a session entry, not a frame of a new kind; `ScriptedReply.tool_calls`
+- **Deviations, accepted:** a test's frame sees `secrets` (not empty); a test runs as a session entry, not a frame of a new kind; `ScriptedReply.tool_calls`
   is refused until a host API carries tool calls in a model reply; in a branch a reply named by
   `attempt` or `sample` names its call; a routed model reference reaches no host as its route
   under host API 3 (slice D's to carry); a suite reports tokens as one total (a tape keeps no
@@ -206,16 +205,14 @@ change and no built-in added.
   every prompt before it crosses the trait, and `model.chat_as`'s `instructions` and the other
   `Prompt` arguments of engine built-ins move to a `Rendered` in `HOST_API_VERSION` 4.
 
-**Changes in draft 0.30** (kept for reference). The interpreter's hot path (slice P2; design `loops-and-vector-ops.md`,
-LV-1 to LV-5). Values, labels, errors and their order, steps, yields and cancellation points are
+**Changes in draft 0.30** (kept for reference). The interpreter's hot path (slice P2). Values, labels, errors and their order, steps, yields and cancellation points are
 unchanged; so is every charge but the heap's live total, which may now run ahead.
 
 - Chapter 07, *Resource limits*: the interpreter may charge the values it gathers while it works
   up to 4 KiB ahead of use per evaluation or concurrent branch, so the heap limit can be reached
   that much earlier, deterministically (the bound E-6 refers to).
 
-**Changes in draft 0.29** (kept for reference). Functional syntax (slice F; design `loops-and-vector-ops.md`, FS-1 to
-FS-4, FS-6, R-4 to R-6). Every form is sugar desugared to the existing Core IR: a program written
+**Changes in draft 0.29** (kept for reference). Functional syntax (slice F). Every form is sugar desugared to the existing Core IR: a program written
 with it hashes as the same program written out. No built-in added.
 
 - Chapter 02: comprehensions `[e for p in xs if c]`, `_` placeholder closures, method stages
@@ -329,7 +326,7 @@ conversation's system prompt, and configuration records without spreads. No gram
   record literal built as a `ToolSet` (`C0047`), since its fields would otherwise be dropped
   (chapter 04; chapter 10's code table).
 
-**Changes in draft 0.22** (kept for reference). Errata from design slice P0 (loops and built-ins). No grammar or
+**Changes in draft 0.22** (kept for reference). Errata from slice P0 (loops and built-ins). No grammar or
 language change.
 
 - Chapter 06 `data` states the equivalence between a loop and its vectorised built-in: E-1
@@ -417,7 +414,7 @@ caches), `rand`, `time` and `state`. No grammar change.
   (chapter 10, the conformance suite).
 
 **Changes in draft 0.18** (kept for reference). Errata from stage C, checker-complete, from stage 11a's final review,
-and from the roadmap (Consul). No grammar change.
+and from the Consul work. No grammar change.
 
 - An optional callback is written `f: fn(A) -> B = none` (`model.stream`'s and `model.loop`'s
   `until`, `think.until`'s `score`): `(fn(A) -> B)?` is an option of a one-element tuple
@@ -459,7 +456,7 @@ and from the roadmap (Consul). No grammar change.
 - Consul is not a model: Emperor and Consul are two Ratio harnesses over one model, Princeps.
   `std:consul_escalation` calls a read-only `consul(artifact, goals, kind, prior)` critic
   harness on `princeps` (no tools, plan mode) to review results and plans. After
-  `TAKEOVER_AFTER = 2` rejections Consul takes over the remaining work (item 64) in the task's
+  `TAKEOVER_AFTER = 2` rejections Consul takes over the remaining work in the task's
   own frame, with the subagent's tools and permissions: every later `model.chat` of the turn
   runs on Princeps under Consul's worker framing, and a critic on a frontier route, separate
   from the model doing the work, reviews the results; the debate example's `pro` side runs on `princeps`
@@ -495,8 +492,7 @@ grammar change.
 - `.jsonl.zst` compression is applied by the host to the file (chapters 01 and 10).
 - `with timeout` and `timeout(d, f)` add no branch-path element (chapter 01).
 - The `wall` deadline is measured from the start of the evaluation (chapter 03).
-- The recording mode with digest-only entries for output-only effects is `full` (the design
-  review's `strict`).
+- The recording mode with digest-only entries for output-only effects is `full` (`strict` was the proposed name).
 - Approvals, `declassify` and every answer of the user are never taken from a tape; every digest
   over labelled data in a headless tape is keyed; a truncated tape is refused (chapters 01, 07).
 - The interpreter bounds `drain` calls itself and gives an unacknowledged `abort` call
@@ -664,9 +660,8 @@ change.
   load, 64 modules per import chain, 128-byte names); chapter 10 adds the `N` codes and the
   `conformance/names/` worlds.
 
-**Changes in draft 0.9** (kept for reference). The accepted proposals of the performance, parallelism and concurrency
-review (`docs/design/performance-concurrency-review.md`, proposals PC-1 to PC-9; PC-10 to PC-15
-deferred). No grammar change.
+**Changes in draft 0.9** (kept for reference). Performance, parallelism and concurrency: nine proposals
+accepted. No grammar change.
 
 - Effect keys gain a **branch path**, so keys no longer depend on completion order (chapter 01).
 - One **turn sequence** numbers every scheduling event (ledger, cancellation, cache and ordering
@@ -710,7 +705,7 @@ deferred). No grammar change.
   scheduler) and **11b** (`control`, `par_fold`, single-flight caches, `rand`, `time`, `state`),
   and stages 6 to 14, 17 and 19 carry the new work and tests; the `steps` expectation.
 - Chapter 07 adds limit rows (reply floor, pool jobs, drain bound) and threat T17, and widens
-  T8, T10 and T13; chapter 11 lists the deferred proposals.
+  T8, T10 and T13.
 
 **Changes in draft 0.8** (kept for reference). Errata from the stage 2 parser. Chapter 02: a `>` that closes a generic
 argument list ends a statement at a line end inside a type declaration or a prompt `format`
@@ -799,7 +794,7 @@ split (28 stages); grammar nits (block heads, `/` in source names, constants).
 
 Ratio is a language for writing **agent harnesses** for Imperium. A harness decides how an agent
 works: what its model is told, which tools it may use, how results are checked, when it stops.
-Imperium today has one harness, its Rust agent loop. Roadmap item 58 makes harnesses selectable
+Imperium today has one harness, its Rust agent loop. Harnesses are selectable
 per session, environment, agent file and subagent; Ratio is the language those harnesses are
 written in.
 
@@ -823,10 +818,9 @@ engine seams and resized stages.
 | [05 Shaping model thinking](05-thinking.md) | Prompts and `TrustedPrompt`, thinking steps, scratchpads, effort, sampling, tool choice, structured generation, stopping |
 | [06 Standard library](06-stdlib/README.md) | Every built-in, by module, with signature, semantics, failures and permission |
 | [07 Safety and security](07-security.md) | Sources and trust, no `eval`, authored harnesses, permissions, limits, prompt injection, threat model |
-| [08 Integration with Imperium](08-imperium.md) | Sources, selection and pinning (item 58), the default harness and parity, Consul (item 64), hooks, the Agents panel and live harness view, code mode, headless evals, protocol, which repository owns what |
+| [08 Integration with Imperium](08-imperium.md) | Sources, selection and pinning, the default harness and parity, Consul, hooks, the Agents panel and live harness view, code mode, headless evals, protocol, which repository owns what |
 | [09 Examples](09-examples.md) | Nine complete programs |
 | [10 Implementation plan](10-implementation.md) | The crates of this repository, the 28 stages split between Ratio and Imperium, the `Host` boundary and its versions, engine seams, the conformance suite, testing |
-| [11 Decisions and open questions](11-open-questions.md) | The user's decisions on Q1 to Q12; Q9 still open |
 
 ## The repository
 

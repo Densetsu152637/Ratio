@@ -1,6 +1,6 @@
 // expect: parse-ok
 
-// Design FS-2: `_` in an expression is the parameter of an implicit closure whose body is the
+// `_` in an expression is the parameter of an implicit closure whose body is the
 // smallest argument, pipe stage or call that properly contains it. In patterns it is the
 // wildcard still.
 fn uses(xs: [Item], files: [File], n: Int) {

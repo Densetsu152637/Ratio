@@ -51,7 +51,7 @@ pub(crate) struct FnCx {
     pub(crate) loops: Vec<LoopCx>,
     /// The functional syntax whose body this closure is ("a comprehension", "a `_` closure",
     /// "the bind at 4:3"): no `return`, `break` or `continue` may leave it, and it may not
-    /// assign a `var` declared outside it (design FS-1, FS-2, R-5).
+    /// assign a `var` declared outside it.
     pub(crate) sugar: Option<String>,
 }
 
@@ -86,7 +86,7 @@ pub(crate) enum Chain {
     On(ChainKind),
 }
 
-/// What a chain block chains (design R-5): `Result` values or options.
+/// What a chain block chains: `Result` values or options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChainKind {
     Result,
@@ -611,7 +611,7 @@ impl Checker<'_> {
         }
     }
 
-    /// The `let`s of a `where` block (design FS-6), in the scope the body sees, after the
+    /// The `let`s of a `where` block, in the scope the body sees, after the
     /// parameters. They are evaluated eagerly, before the body, so they must be effect-free, as
     /// a constant is (`C0016`): an effect written there and a call of a function value are
     /// refused here; a call of a function the call graph finds impure is refused once the call

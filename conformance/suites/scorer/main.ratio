@@ -1,6 +1,6 @@
 // expect: check-ok
 
-// TS-4: the scorer, a separate package so the harness under test cannot grade itself. A run
+// The scorer, a separate package so the harness under test cannot grade itself. A run
 // scores 1 when its reply is the task's `expected`, else 0.
 pub fn score(task: EvalTask, run: RunRecord) -> Float {
   if let expected = json.get(task.raw, "/expected") {

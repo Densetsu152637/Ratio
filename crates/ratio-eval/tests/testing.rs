@@ -1,4 +1,4 @@
-//! Slice T (TS-1 to TS-3): the test runner, the testing host and its script, the refusals of
+//! Slice T: the test runner, the testing host and its script, the refusals of
 //! the script built-ins outside tests, fixture and golden confinement, and the overlay's hashes.
 
 mod support;
