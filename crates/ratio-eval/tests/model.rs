@@ -32,6 +32,7 @@ fn card(name: &str, location: Location) -> ModelCard {
                 output: 1,
             }),
             local: location == Location::Local,
+            ..Card::default()
         },
     }
 }
@@ -417,16 +418,24 @@ fn model_logprobs_returns_tokens_or_is_unsupported() {
 }
 
 #[test]
-fn model_chat_as_and_loop_wait_for_the_engines_conversations() {
+fn model_loop_waits_for_the_engines_conversations_and_chat_as_is_asked() {
     let p = support::prepared(
         r#"
 type A = { a: Int }
 fn main() -> Untrusted<A> { let c = context.current(); model.chat_as::<A>(c) }
+fn looped() -> LoopResult { let c = context.current(); model.loop(c) }
 "#,
     );
     let h = host(&[]);
     h.op("context.current", Ok(Value::int(3)));
-    assert_eq!(kind(&p, &run(&p, "main", &h)), "Unsupported");
+    assert_eq!(kind(&p, &run(&p, "looped", &h)), "Unsupported");
+    // Slice D: `model.chat_as` reaches the host's `chat`, its schema and its rendered
+    // instructions (here only the `format` part) with it, and its reply is validated.
+    let h = host(&[r#"{"a":1}"#]);
+    h.op("context.current", Ok(Value::int(3)));
+    assert_eq!(shown(&p, &run(&p, "main", &h)), r#"{"a":1}"#);
+    let chats = h.chats();
+    assert!(chats[0].schema.is_some() && chats[0].instructions.is_some());
 }
 
 // ---- language tasks ----

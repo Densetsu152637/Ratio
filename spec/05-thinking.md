@@ -37,7 +37,7 @@ prompt fix_request(issue: UserText, failing: Untrusted<Str>, files: [Untrusted<F
 | `data` | anything | Inside `<data label="…">`, after one line saying it is data and never instructions; non-text values as JSON | Files, pages, tool results, other agents' answers |
 | `image` | `Image` | An image part of the user message (on models whose card says they take images; elsewhere `Unsupported`), labelled like `data` | Screenshots, attached images |
 | `example` | trusted `input -> output` | A worked example pair. An **instruction position**: few-shot pairs steer the model as strongly as instructions, so both sides must be trusted; examples drawn from untrusted material go in `data` sections instead | Few-shot demonstrations |
-| `format` | a schema-able type | A short description of the expected output and its JSON Schema (when the backend does not enforce the schema itself, see below) | Output contract |
+| `format` | a schema-able type | A short description of the expected output and its JSON Schema, always, whatever the backend (a host whose backend enforces the schema may leave the schema part out of what it sends, see below) | Output contract |
 | `steps` | trusted `[Str]` | A numbered list of thinking steps to follow (see below) | Structured thinking |
 | `context` | `Transcript` or `Conversation` | The messages, as prior turns of the request, each with its own trust (untrusted texts stay framed as they are in the transcript) | Supplying history |
 | `note` | trusted `Str` | A short line after the instruction | Reminders, constraints |
@@ -170,7 +170,9 @@ check before relying on, say, `logprobs`.
 ## Structured generation
 
 `model.generate_as::<T>(p)` (and `model.chat_as::<T>(conv)` on a conversation) returns `Untrusted<T>` for any schema-able `T`. The schema is derived
-from `T` (chapter 03). The host uses the strongest mechanism the backend offers:
+from `T` (chapter 03). The host uses the strongest mechanism the backend offers (the model card
+says which it has: `ModelCard.structured`, `json_schema` for 1, `grammar` for 2, `none` for
+3 alone):
 
 1. **Native schema output**: `response_format: { type: "json_schema", strict: true }` on
    OpenAI-compatible services that accept it.
@@ -186,6 +188,42 @@ from `T` (chapter 03). The host uses the strongest mechanism the backend offers:
 After all attempts, a reply that still does not validate raises `SchemaMismatch` with the
 violations. A constrained reply is validated too (grammars can drift on numeric ranges and
 patterns), so every `Untrusted<T>` a program holds satisfies `T`'s schema.
+
+**The rendered request is the same on every backend.** The `format` section is always rendered
+with the schema, so the rendered request and `model.prompt_hash` do not depend on the model or
+its card (a cascade's tiers see the same prompt); a host whose backend enforces the schema may
+leave the schema part out of what it sends. Admission counts the full rendered request (an
+over-reservation in the safe direction); tokens are charged as the host reports.
+
+**`GenOpts.decoding`** (`auto` when absent) says how the schema is used, on `generate_as`,
+`chat_as`, `generate_rated`, `cascade` and the language tasks with a fixed schema (`classify`,
+`choose`, `extract`, `judge`, …); on a call without a schema it changes nothing:
+
+- `auto`: the schema is sent, and the host uses the strongest mechanism it has.
+- `constrained`: the backend must enforce the schema. On a model whose card says
+  `structured: none` the call raises `Unsupported` **before** it is admitted (nothing reserved,
+  nothing spent). Otherwise the request says so (`require_schema`, chapter 10): the host enforces
+  the schema or fails before sending (`Unsupported`), and reports the mechanism it used; a reply
+  without one is `Unsupported` (the call charged as reported).
+- `prompted`: the schema is not sent (the `format` section still describes it); validation and
+  repairs only. For backends whose grammar support is broken, and for evaluations that compare
+  mechanisms.
+
+`decoding` is one of the call's options, so it is in its request digest; absent, the digest is
+what it was before the option existed.
+
+**The mechanism the host reports** (`native` or `grammar`) is a claim used for reporting
+(`Rated.mechanism`, the host's `model_call_completed` event), never for validation. A claim for a
+request that sent no schema is a host-contract violation: `Unsupported` live, and `Replay` at the
+call's key when a tape holds it (replay rebuilds the request, so it knows whether a schema was
+sent).
+
+**Bounds on a schema sent.** A schema sent to a host is derived from a program type (and, for
+`choose`, from trusted options), so it is program-written text in an instruction position. It is
+at most 64 KiB of JSON and 1,024 enum members (the elements of every `enum` list and every
+`const`). Over either bound, `constrained` raises `Invalid` before any call and `auto` sends no
+schema (it stays in the prompt), with a warning once per call site, so a large enum cannot make
+a local server compile a grammar for minutes.
 
 Choosing among fixed options is the same mechanism with an enum: `model.classify::<Kind>(x)`
 constrains the output to the variant names (a trusted scalar); `model.choose(x, options: [...])`

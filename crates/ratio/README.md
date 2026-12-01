@@ -109,6 +109,14 @@ Slice R (design MR-1 to MR-4) adds `model.generate_rated`, `model.cascade` and `
 bumps `TAPE_VERSION` to 4 for the cascade's `cap` event (the `Host` trait and
 `HOST_API_VERSION` are unchanged; `ratio-eval`'s README has the details). Spec draft 0.34.
 
+Slice D (design CD-1 to CD-4, CD-6, and CB-3's count route) bumps `HOST_API_VERSION` to 4 and
+`TAPE_VERSION` to 5, in one bump each: the model card's decoding capabilities
+(`Card::structured`, `Card::logprobs`), `GenOpts.decoding` with `ModelRequest::require_schema`,
+the mechanism a host reports (`ModelResponse::constrained`), a typed `Host::count_tokens` (the
+model, an `Option<EffectCtx>`, a `TokenCount` with its method) and `count` entries on the tape,
+and no `Prompt` value crossing the trait (`ChatRequest::instructions`, `Operation::rendered`).
+`ratio-eval`'s README has the details. Spec draft 0.35.
+
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in
 `conformance/spec-map.txt`, chapters and headings that exist; `conformance/builtins.txt` must

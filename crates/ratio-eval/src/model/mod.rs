@@ -104,6 +104,10 @@ pub(crate) fn effect_task(
     if &**builtin == "model.cascade" {
         return cascade::start(c, heap).map(Some);
     }
+    // A prompt argument of a call that is not a model call is rendered here (slice D).
+    if let Some(t) = ask::PromptedCall::of(&c)? {
+        return Ok(Some(Box::new(t)));
+    }
     match jobs::job_for(&c, heap)? {
         Some(job) => Ok(Some(Box::new(ask::ModelTask::new(c, job)))),
         None => Ok(None),

@@ -44,6 +44,7 @@ fn call(input: u64, max_tokens: Option<u64>) -> ModelCall {
             window: Some(32_000),
             prices: Some(Prices::default()),
             local: false,
+            ..Card::default()
         },
         min_reply: 256,
     }
@@ -97,6 +98,7 @@ fn the_max_tokens_sent_follows_the_formula() {
                 window: Some(window),
                 prices: Some(Prices::default()),
                 local: false,
+                ..Card::default()
             },
             min_reply: r.below(600),
         };

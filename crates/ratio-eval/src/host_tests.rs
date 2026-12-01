@@ -29,7 +29,12 @@
 //!   bounds a call by its deadline; after a session stop, a cancelled call drains;
 //! - **scripts** (slice T): the script operations (`eval.script_model`, `eval.script_tool`)
 //!   are the testing host's alone, so every other host answers them `Invalid`, unlabelled
-//!   arguments and all, and never as a script it would act on.
+//!   arguments and all, and never as a script it would act on;
+//! - **decoding** (slice D, `HOST_API_VERSION` 4): a request with `require_schema` to a model
+//!   whose card enforces no schema is refused before it is sent (`Unsupported`), and one to a
+//!   model that enforces one is answered with the mechanism that did; a reply to a request
+//!   without a schema claims no mechanism; a count is the same for the same model and input,
+//!   whether a program asked for it (`Some(cx)`) or admission did (`None`).
 //!
 //! The scheduler's own cancellation cases (`race` and the drain fence, re-parenting, `defer`)
 //! run in this crate's tests against [`crate::scripted::ScriptedHost`].
@@ -123,6 +128,7 @@ pub fn sink_operations() -> Vec<Operation> {
         family: OpFamily::of(b),
         builtin: Arc::from(b),
         args: vec![(Arc::from(arg), secret.clone())],
+        rendered: Vec::new(),
         secret: true,
     })
     .collect()
@@ -660,6 +666,7 @@ pub fn sinks(f: &dyn Fixture) {
         max_tokens: Some(16),
         options: Vec::new(),
         schema: None,
+        require_schema: false,
         attempt: 0,
         temperature: None,
         logprobs: false,
@@ -860,6 +867,142 @@ pub fn run_all(f: &dyn Fixture) {
     sinks(f);
     cancellation(f);
     scripts(f);
+    decoding(f);
+}
+
+/// A model request of one user part, `Answer.`, with `schema` and `require_schema`.
+fn plain_request(model: ModelRef, schema: Option<&str>, require_schema: bool) -> ModelRequest {
+    ModelRequest {
+        builtin: Arc::from("model.generate_as"),
+        model,
+        rendered: Arc::new(crate::prompt::Rendered {
+            system: Vec::new(),
+            messages: vec![crate::prompt::Message {
+                role: crate::prompt::Role::User,
+                parts: vec![crate::prompt::Part {
+                    section: "instruct",
+                    text: "Answer.".to_owned(),
+                    trusted: true,
+                    labels: crate::labels::Labels::NONE,
+                }],
+            }],
+        }),
+        max_tokens: Some(16),
+        options: Vec::new(),
+        schema: schema.map(Arc::from),
+        require_schema,
+        attempt: 0,
+        temperature: None,
+        logprobs: false,
+        raw: false,
+        secret: false,
+    }
+}
+
+/// The decoding cases (slice D): see the module documentation.
+///
+/// # Panics
+///
+/// When the host fails the case.
+pub fn decoding(f: &dyn Fixture) {
+    use crate::frame::Structured;
+    use crate::host::{Countable, Labelled};
+    let scope = narrow_scope();
+    let host = f.host(&scope);
+    let frame = root(&scope);
+    let model = f.hosted_model();
+    let card = host
+        .resolve_model(&frame, &model)
+        .expect("the hosted model resolves");
+    // A reply to a request without a schema claims no mechanism.
+    let (cx, _) = effect(5, None);
+    let r = run_for(
+        Arc::clone(&host).generate(frame.clone(), cx, plain_request(model.clone(), None, false)),
+        Duration::from_secs(10),
+    );
+    match &r {
+        Some(Ok(reply)) => assert!(
+            reply.constrained.is_none(),
+            "a reply to a request without a schema claims the mechanism {:?}",
+            reply.constrained
+        ),
+        other => panic!(
+            "the hosted model must answer a plain request (its scripted endpoint): {:?}",
+            other.as_ref().map(|r| r.as_ref().map(|m| &m.text))
+        ),
+    }
+    // A request that requires its schema enforced: refused before it is sent on a card that
+    // enforces none; answered with the mechanism that did on one that enforces one.
+    let (cx, _) = effect(6, None);
+    let r = run_for(
+        Arc::clone(&host).generate(
+            frame.clone(),
+            cx,
+            plain_request(model.clone(), Some(r#"{"type":"string"}"#), true),
+        ),
+        Duration::from_secs(10),
+    );
+    if card.card.structured == Structured::None {
+        assert!(
+            matches!(r, Some(Err(HostError::Unsupported { .. }))),
+            "a `require_schema` request on a card that enforces no schema must be refused \
+             `Unsupported` before it is sent: {:?}",
+            r.map(|r| r.map(|m| m.text))
+        );
+    } else {
+        match &r {
+            Some(Ok(reply)) => assert!(
+                reply.constrained.is_some(),
+                "a reply to a `require_schema` request must say which mechanism enforced it"
+            ),
+            other => panic!(
+                "a model whose card enforces a schema must answer a `require_schema` request: \
+                 {:?}",
+                other.as_ref().map(|r| r.as_ref().map(|m| &m.text))
+            ),
+        }
+    }
+    // A count is the same for the same model and input, whoever asks.
+    let text = || Countable::Text(Labelled::plain("count these words, please".to_owned()));
+    let count = |cx: Option<EffectCtx>| {
+        run_for(
+            Arc::clone(&host).count_tokens(frame.clone(), cx, model.clone(), text()),
+            Duration::from_secs(10),
+        )
+    };
+    let (cx, _) = effect(7, None);
+    let program = count(Some(cx));
+    let admission = count(None);
+    let again = count(None);
+    match (program, admission, again) {
+        (Some(Ok(a)), Some(Ok(b)), Some(Ok(c))) => assert!(
+            a == b && b == c,
+            "equal input and model must give an equal count: {a:?}, {b:?}, {c:?}"
+        ),
+        other => panic!("a host must count text for a model it resolves: {other:?}"),
+    }
+    // A secret is never sent off the machine to be counted: a program's count of labelled
+    // text for a hosted model is refused, or counted locally (`calibrated`, `estimated`).
+    let secret = Countable::Text(Labelled::new(
+        "the key".to_owned(),
+        crate::labels::Labels::source(0),
+    ));
+    let (cx, _) = effect(8, None);
+    let r = run_for(
+        Arc::clone(&host).count_tokens(frame.clone(), Some(cx), model.clone(), secret),
+        Duration::from_secs(10),
+    );
+    match r {
+        Some(Err(HostError::Denied {
+            by: DeniedBy::Secrecy,
+            ..
+        })) => {}
+        Some(Ok(c)) => assert!(
+            c.method != crate::host::CountMethod::Exact || card.location != Location::Cloud,
+            "a secret counted for a hosted model must be counted on the machine, not by it"
+        ),
+        other => panic!("a count of a secret must be refused or counted locally: {other:?}"),
+    }
 }
 
 /// The script operations (slice T): every host but the testing host answers
@@ -894,6 +1037,7 @@ pub fn scripts(f: &dyn Fixture) {
             family: OpFamily::Eval,
             builtin: Arc::from(builtin),
             args,
+            rendered: Vec::new(),
             secret: false,
         };
         let r = run_for(
@@ -1024,7 +1168,9 @@ impl Fixture for ScriptedFixture {
             name: Arc::from("hosted"),
             location: Location::Cloud,
             card: crate::frame::Card::default(),
-        });
+        })
+        // The decoding case's plain request.
+        .reply("plain", crate::labels::Labels::NONE);
         let dynh: Arc<dyn Host> = h.clone();
         self.made
             .lock()

@@ -103,9 +103,11 @@ impl Host for Probe {
     fn count_tokens(
         self: Arc<Self>,
         frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
         what: Countable,
-    ) -> HostFuture<Result<u64, HostError>> {
-        Arc::clone(&self.inner).count_tokens(frame, what)
+    ) -> HostFuture<Result<ratio_eval::host::TokenCount, HostError>> {
+        Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
     }
 
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
@@ -307,6 +309,7 @@ fn card(name: &str) -> ModelCard {
                 output: 1_000_000_000,
             }),
             local: false,
+            ..Card::default()
         },
     }
 }
