@@ -86,8 +86,12 @@ apply to every run, whose frame is unattended and sees `secrets` only.
 The **scorer** is a public `fn(task: EvalTask, run: RunRecord) -> Float` of a separate package,
 named `"<path>#<function>"` and pinned in the report by its closure hash, so the package under
 test cannot grade itself; `"scorer": "self"` explicitly uses the mean of the run's own
-`eval.score`s instead. It runs in its own frame with no tools and `sees` empty, its model calls
-reported apart from the run's. A labelled reply is refused before it reaches the scorer
+`eval.score`s instead (the report names the scorer `self`, carries no scorer hash, and the text
+form says the scores are the run's own). `ratio eval` refuses a scorer that is in the package
+under test (the same source folder; a scorer in a folder below the package, such as
+`evals/scorers/`, is a separate package and is allowed). The scorer runs in its own frame with no tools and `sees`
+empty, its model calls (`model.judge` and the rest of `model`) charged to a scoring ledger of
+its own and reported apart from the run's; a judge's spend is never the harness's. A labelled reply is refused before it reaches the scorer
 (`Denied { by: sees }`), as is a labelled score; a score outside 0..1 or `NaN` makes the run an
 error.
 
@@ -105,17 +109,36 @@ stop reason; and per suite the pass rate (the mean over tasks of each task's pas
 a Wilson 95 % interval over tasks × runs, the share of tasks passing in every run, mean and
 median tokens and cost per task, cost per passing run, and p50 and p90 wall time. Usage is what
 the run's tape completes, so a replay reports what the recording did (a tape keeps tokens as one
-total). Tasks are in id order and runs in index order, and every number is written with six
-decimals, so the same tapes give the same report apart from wall times. In this repository
-`ratio eval` answers each task from its `ratio_fixtures.model` (a `[ScriptedReply]`; a scorer's
-calls from `ratio_fixtures.scorer_model`) or replays tapes kept as `<task id>.<run>.jsonl`;
-live scoring is the engine's (chapter 08).
+total, so a suite reports input and output tokens together). Tasks are in id order and runs in
+index order, and every number is written with six decimals, so the same tapes give the same
+report apart from wall times. The report is written as JSON (one object, `--json`) and as text
+for a person, which gives the same figures: per task its runs, then the pass rate and its
+interval, the share of tasks passing in every run, mean and median tokens and cost per task, cost
+per passing run (the suite's total cost over its passing runs), p50 and p90 wall time, and the
+scoring ledger's total. A run whose entry raised is an error run: its score is `none`, it does
+not pass, and the report names the error kind; a turn that ends other than `done` names its
+status as the stop reason. A task file with no task is refused (a report over no tasks would pass
+vacuously). A scorer's `RunRecord.error` carries the kind with its payload (`Denied { by }`,
+`Budget { which }`, `User { tag }`); a raised run is not scored. A reply the run labelled secret is
+shown as `[secret: <digest>]` in
+every form, and a labelled reply is refused before the scorer, so a scorer or a judge never sees
+it. In this repository `ratio eval` answers each task from its `ratio_fixtures.model` (a
+`[ScriptedReply]`; a scorer's calls from `ratio_fixtures.scorer_model`; `--host scripted`, the
+default) or replays tapes kept as `<task id>.<run>.jsonl` (`--replay <dir>`). A replay is strict:
+a changed prompt, or limits or a budget other than those the tape was recorded under, diverges at
+the first request or the first frame and makes that run an error (`Replay`), which shows that a
+change reaches the model; a run with no tape stops the suite. Live scoring is the engine's
+(chapter 08, *Running a suite live*).
 
 **Comparing with a baseline.** Two reports compare only when the task set's digest, the scorer
-and its hash, `runs`, `pass_at`, `limits` and `budget` are equal (else the comparison is refused,
+(both `self`, or both a package's function: the function's name and the package's closure hash,
+never the spelling of its path), `runs`, `pass_at`, `limits` and `budget` are equal (else the comparison is refused,
 naming the field). A task passes when strictly more than half of its runs pass; a tie counts as
 not passing, in both reports alike. The comparison gives the tasks improved, regressed and
 unchanged; the exact two-sided sign test (McNemar's exact binomial test) on the discordant
-tasks; and the ratio of mean cost and of mean tokens with a paired bootstrap 95 % interval over
-tasks (10,000 resamples, seeded from the two reports' digests). It reports numbers, never a
-verdict.
+tasks; and the ratio of mean cost and of mean tokens (the sum over tasks of each task's mean in
+the new report over the baseline's) with a paired bootstrap 95 % interval over tasks (10,000
+resamples, seeded from the two reports' digests, so the same two reports give the same
+comparison). A ratio has no value, and so no interval, when the baseline's mean is 0. The
+comparison is written as JSON and as text; it reports numbers, never a verdict word. A report is
+digested without its wall times, so two runs of one suite compare as identical.

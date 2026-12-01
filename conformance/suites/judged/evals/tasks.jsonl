@@ -1,0 +1,2 @@
+{"id": "good", "text": "What is 2 + 2?", "ratio_fixtures": {"model": [{"text": "4"}], "scorer_model": [{"json": {"verdict": "pass", "score": 0.9, "reasons": "correct"}, "usage": {"input": 30, "output": 10, "cost": 400}}]}}
+{"id": "poor", "text": "What is 3 + 3?", "ratio_fixtures": {"model": [{"text": "7"}], "scorer_model": [{"json": {"verdict": "fail", "score": 0.1, "reasons": "wrong"}, "usage": {"input": 30, "output": 10, "cost": 400}}]}}

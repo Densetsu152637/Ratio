@@ -951,3 +951,341 @@ fn a_scripted_suite_gives_its_expected_report_and_comparison() {
         assert_eq!(ratio(args).status.code(), Some(2), "{args:?}");
     }
 }
+
+const SUITES: &str = "conformance/suites";
+
+/// The report `ratio eval --json --no-wall` prints for `args`, with the exit status checked.
+fn eval_json(args: &[&str]) -> String {
+    let mut all = vec!["eval", "--json", "--no-wall"];
+    all.extend_from_slice(args);
+    let o = ratio(&all);
+    assert_eq!(o.status.code(), Some(0), "{args:?}: {}", stderr(&o));
+    stdout(&o).replace('\r', "")
+}
+
+fn read_expected(path: &str) -> String {
+    fs::read_to_string(repo().join(path))
+        .unwrap()
+        .replace('\r', "")
+}
+
+#[test]
+fn scored_suites_give_their_expected_reports() {
+    // `--host scripted` is the default, spelled out.
+    let own = format!("{SUITES}/own-scores/evals");
+    let report = eval_json(&["--host", "scripted", &format!("{own}/suite.json")]);
+    assert_eq!(report, read_expected(&format!("{own}/expected.json")));
+    // `"self"`: the report says so; an error run has no score; a labelled reply is redacted.
+    assert!(report.contains("\"scorer\":\"self\"") && !report.contains("scorer_hash"));
+    assert!(report.contains("\"score\":null") && report.contains("\"error\":\"RateLimited\""));
+    assert!(report.contains("\"reply\":\"[secret: ") && !report.contains("hush"));
+    let human = ratio(&["eval", "--no-wall", &format!("{own}/suite.json")]);
+    assert!(stdout(&human).contains("the run's own `eval.score`s, not an independent scorer"));
+    // A scorer that calls `model.judge`: its spend is reported apart from the runs'.
+    let judged = format!("{SUITES}/judged/evals");
+    let harness = format!("{SUITES}/harness");
+    let report = eval_json(&["--harness", &harness, &format!("{judged}/suite.json")]);
+    assert_eq!(report, read_expected(&format!("{judged}/expected.json")));
+    assert!(
+        report.contains("\"cost\":0,\"model_calls\":1")
+            && report.contains("\"scoring\":{\"model_calls\":1,\"tokens\":40,\"cost\":400}")
+    );
+    // A labelled reply never reaches the scorer, and the report never holds the secret.
+    let secret = format!("{SUITES}/secret");
+    let report = eval_json(&["--harness", &harness, &format!("{secret}/suite.json")]);
+    assert_eq!(report, read_expected(&format!("{secret}/expected.json")));
+    assert!(report.contains("Denied { by: sees }") && !report.contains("hunter2"));
+    // A scorer is given the kind a raised run failed with, payload included: the judge's usage
+    // differs by what the scorer saw (`Denied { by: rule }`, another kind, no error).
+    let kinds = format!("{SUITES}/error-kinds/evals");
+    let report = eval_json(&["--harness", &harness, &format!("{kinds}/suite.json")]);
+    assert_eq!(report, read_expected(&format!("{kinds}/expected.json")));
+    for tokens in ["112", "223", "334"] {
+        assert!(
+            report.contains(&format!(
+                "\"scoring\":{{\"model_calls\":1,\"tokens\":{tokens},"
+            )),
+            "{tokens}: {report}"
+        );
+    }
+    // A score outside 0..1, or NaN, makes the run an error.
+    for (name, what) in [
+        ("high", "the scorer gave 1.5, outside 0..1"),
+        ("low", "the scorer gave -0.25, outside 0..1"),
+        ("nan", "the scorer gave NaN, outside 0..1"),
+    ] {
+        let report = eval_json(&[
+            "--harness",
+            &harness,
+            &format!("{SUITES}/bad-scorer/{name}.json"),
+        ]);
+        assert_eq!(
+            report,
+            read_expected(&format!("{SUITES}/bad-scorer/{name}.expected.json"))
+        );
+        assert!(
+            report.contains(what) && report.contains("\"score\":null"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_report_prints_its_figures_and_the_same_report_twice() {
+    let smoke = format!("{SUITES}/harness/evals/smoke.json");
+    let o = ratio(&["eval", "--no-wall", &smoke]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = stdout(&o).replace('\r', "");
+    for want in [
+        "suite smoke: package user:main, scorer ../../scorer/main.ratio#score (hash ",
+        "task arithmetic: 2/2 runs passed",
+        "  run 0: score 1.000000, pass, tokens 5, cost 0, model calls 1, tool calls 0, steps 48\n",
+        "task colour: 0/2 runs passed",
+        "pass rate 0.666667 (Wilson 95 % interval 0.299993 to 0.903229, 4 of 6 runs passed)",
+        "tasks passing in every run 0.666667; tokens per task: mean 9.000000, median 8.000000",
+        "cost per task (micro-units): mean 10.000000, median 0.000000; cost per passing run 15.000000",
+        "scoring, apart from the runs: 0 model call(s), 0 token(s), cost 0",
+    ] {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+    // Without `--no-wall` the wall times are shown, and only then.
+    assert!(!text.contains("wall"));
+    let timed = stdout(&ratio(&["eval", &smoke]));
+    assert!(timed.contains("wall time: p50 ") && timed.contains(", wall "));
+    // The same suite twice is the same report, and the comparison of a report with itself too.
+    let one = eval_json(&[&smoke]);
+    assert_eq!(one, eval_json(&[&smoke]));
+    let dir = scratch("suite-self");
+    let base = dir.join("base.json");
+    fs::write(&base, &one).unwrap();
+    let args = ["--baseline", &base.to_string_lossy(), &smoke];
+    let first = eval_json(&args);
+    assert_eq!(first, eval_json(&args));
+    // Against itself nothing moved, and no verdict word is printed in either form.
+    let human = ratio(&[
+        "eval",
+        "--no-wall",
+        "--baseline",
+        &base.to_string_lossy(),
+        &smoke,
+    ]);
+    let human = stdout(&human).to_lowercase();
+    assert!(
+        human.contains("0 improved, 0 regressed, 3 unchanged"),
+        "{human}"
+    );
+    assert!(human.contains("sign test (exact, two-sided) on 0 discordant task(s): p = 1.000000"));
+    assert!(
+        human.contains("mean cost, new over baseline: 1.000000 (paired bootstrap 95 % interval")
+    );
+    for word in [
+        "better",
+        "worse",
+        "significant",
+        "faster",
+        "slower",
+        "verdict",
+    ] {
+        assert!(!human.contains(word) && !first.contains(word), "{word}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_baseline_that_does_not_compare_is_refused_naming_the_field() {
+    let smoke = format!("{SUITES}/harness/evals/smoke.json");
+    let report = eval_json(&[&smoke]);
+    let value = |key: &str| {
+        let at = report.find(&format!("\"{key}\":\"")).unwrap() + key.len() + 4;
+        report[at..at + report[at..].find('"').unwrap()].to_owned()
+    };
+    let (task_set, hash) = (value("task_set"), value("scorer_hash"));
+    let dir = scratch("suite-refusals");
+    let cases = [
+        (
+            "their task set differs",
+            report.replace(&task_set, &"0".repeat(64)),
+        ),
+        (
+            "their scorer function differs",
+            report.replace("main.ratio#score", "main.ratio#other"),
+        ),
+        (
+            "their scorer differs",
+            report.replace(
+                "\"scorer\":\"../../scorer/main.ratio#score\",\"scorer_hash\":\"",
+                "\"scorer\":\"self\",\"x\":\"",
+            ),
+        ),
+        (
+            "their scorer hash differs",
+            report.replace(&hash, &"0".repeat(64)),
+        ),
+        (
+            "their runs differ",
+            report.replace("\"runs\":2,", "\"runs\":3,"),
+        ),
+        (
+            "their pass_at differs",
+            report.replace("\"pass_at\":1.000000", "\"pass_at\":0.500000"),
+        ),
+        (
+            "their limits differs",
+            report.replace("\"steps\":5000000", "\"steps\":4000000"),
+        ),
+        (
+            "their budget differs",
+            report.replace("\"cost\":2000000", "\"cost\":1000000"),
+        ),
+    ];
+    for (i, (what, text)) in cases.iter().enumerate() {
+        assert_ne!(text, &report, "{what}: the edit changed nothing");
+        let path = dir.join(format!("{i}.json"));
+        fs::write(&path, text).unwrap();
+        let o = ratio(&["eval", "--baseline", &path.to_string_lossy(), &smoke]);
+        assert_eq!(o.status.code(), Some(1), "{what}");
+        let err = stderr(&o);
+        assert!(err.contains(what), "{what}: {err}");
+        // The suite's own report still printed before the refusal; no comparison did.
+        assert!(!stdout(&o).contains("compared with the baseline"), "{what}");
+    }
+    // The scorer is pinned by its hash and function: how its path is spelled does not matter.
+    let spelled = dir.join("spelled.json");
+    fs::write(
+        &spelled,
+        report.replace("../../scorer/main.ratio#", "../../scorer/./main.ratio#"),
+    )
+    .unwrap();
+    let o = ratio(&["eval", "--baseline", &spelled.to_string_lossy(), &smoke]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // Not a report at all is a usage error, not a refusal.
+    let path = dir.join("junk.json");
+    fs::write(&path, "[1, 2]").unwrap();
+    let o = ratio(&["eval", "--baseline", &path.to_string_lossy(), &smoke]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn replay_is_strict_and_the_scorer_is_a_separate_package() {
+    let harness = format!("{SUITES}/harness");
+    let smoke = format!("{harness}/evals/smoke.json");
+    let dir = scratch("suite-replay");
+    let tapes = dir.join("tapes");
+    let tapes_arg = tapes.to_string_lossy().into_owned();
+    let o = ratio(&["eval", "--no-wall", "--keep-tapes", &tapes_arg, &smoke]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    // A suite whose task text changed: replay diverges at the first request of that task, which
+    // is the point (the change reaches the model); the other tasks replay as recorded.
+    let tasks = fs::read_to_string(repo().join(&harness).join("evals/tasks.jsonl"))
+        .unwrap()
+        .replace("What is 2 + 2?", "What is 2 + 3?");
+    fs::write(dir.join("tasks.jsonl"), tasks).unwrap();
+    let scorer = repo().join(SUITES).join("scorer/main.ratio");
+    let suite = format!(
+        "{{ \"suite\": \"smoke\", \"entry\": \"turn\", \"tasks\": \"tasks.jsonl\", \"runs\": 2,\n  \"scorer\": \"{}#score\", \"pass_at\": 1.0,
+  \"limits\": {{ \"steps\": 5000000 }}, \"budget\": {{ \"cost\": \"$2.00\", \"tokens\": 400000 }} }}",
+        scorer.to_string_lossy().replace('\\', "/")
+    );
+    let changed = dir.join("changed.json");
+    fs::write(&changed, suite).unwrap();
+    let report = eval_json(&[
+        "--harness",
+        &harness,
+        "--replay",
+        &tapes_arg,
+        &changed.to_string_lossy(),
+    ]);
+    assert!(
+        report.contains("\"id\":\"arithmetic\",\"passing\":0")
+            && report.contains("\"error\":\"Replay\"")
+            && report.contains("\"id\":\"capital\",\"passing\":2"),
+        "{report}"
+    );
+    // Limits or a budget other than those the tape was recorded under: every run is a `Replay`
+    // error (the caps are on the tape's header and its frames).
+    for (what, from, to) in [
+        ("budget", "\"cost\": \"$2.00\"", "\"cost\": \"$1.00\""),
+        ("limits", "\"steps\": 5000000", "\"steps\": 4000000"),
+    ] {
+        let text = fs::read_to_string(&changed).unwrap();
+        assert!(text.contains(from), "{what}");
+        let other = dir.join(format!("other-{what}.json"));
+        fs::write(&other, text.replace(from, to)).unwrap();
+        // The original task text, so only the caps differ from the recording.
+        fs::write(
+            dir.join("tasks.jsonl"),
+            fs::read_to_string(repo().join(&harness).join("evals/tasks.jsonl")).unwrap(),
+        )
+        .unwrap();
+        let report = eval_json(&[
+            "--harness",
+            &harness,
+            "--replay",
+            &tapes_arg,
+            &other.to_string_lossy(),
+        ]);
+        assert_eq!(
+            report.matches("\"error\":\"Replay\"").count(),
+            6,
+            "{what}: {report}"
+        );
+        assert!(report.contains("\"pass_rate\":0.000000"), "{what}");
+    }
+    // A run with no tape is not a pass: the suite does not run.
+    let o = ratio(&[
+        "eval",
+        "--harness",
+        &harness,
+        "--replay",
+        &dir.join("none").to_string_lossy(),
+        &smoke,
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("no tape for task"), "{}", stderr(&o));
+    // The scorer must not be the package under test.
+    let own = format!(
+        "{{ \"suite\": \"s\", \"entry\": \"turn\", \"tasks\": \"tasks.jsonl\", \"runs\": 1,\n  \"scorer\": \"{}#turn\", \"pass_at\": 1.0 }}",
+        repo()
+            .join(&harness)
+            .join("main.ratio")
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    let selfie = dir.join("self.json");
+    fs::write(&selfie, own).unwrap();
+    let o = ratio(&["eval", "--harness", &harness, &selfie.to_string_lossy()]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("same source folder as the package under test"),
+        "{}",
+        stderr(&o)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_task_file_with_no_task_is_refused_naming_the_file() {
+    let harness = format!("{SUITES}/harness");
+    let dir = scratch("suite-empty");
+    fs::write(
+        dir.join("empty.jsonl"),
+        "
+",
+    )
+    .unwrap();
+    let empty = dir.join("empty.json");
+    fs::write(
+        &empty,
+        "{ \"suite\": \"s\", \"entry\": \"turn\", \"tasks\": \"empty.jsonl\", \"runs\": 1, \"scorer\": \"self\", \"pass_at\": 1.0 }",
+    )
+    .unwrap();
+    let o = ratio(&["eval", "--harness", &harness, &empty.to_string_lossy()]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("empty.jsonl") && stderr(&o).contains("no tasks"),
+        "{}",
+        stderr(&o)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
