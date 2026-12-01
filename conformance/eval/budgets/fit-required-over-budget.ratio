@@ -1,0 +1,10 @@
+// expect: runtime-error Invalid
+
+// The required sections alone are over the budget: `Invalid`, never a trimmed instruction.
+fn main() -> Int {
+  let p = prompt {
+    instruct text.repeat("Follow the rules. ", 100)
+    data "small" as "evidence"
+  }
+  model.fit(p, 100, count: estimate).tokens
+}

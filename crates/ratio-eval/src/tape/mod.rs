@@ -10,13 +10,13 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 5). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 6). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
 //!
 //! ```text
-//! {"tape":5,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
+//! {"tape":6,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
 //! {"blob":"<blake3 hex>","data":"<the encoded value>"}            a body above 1 KiB, once
 //! {"blob":"r:<redaction digest>","redacted":true}                  a labelled body, headless
 //! {"e":"<key>","q":"<request digest>","v":<value>}                 an entry (or "x": error,
@@ -26,6 +26,7 @@
 //! {"seq":1,"ev":"admit","key":"…","frame":"turn","held":{…},"max":…,"model":{…,"structured":"none","logprobs":false}}
 //! {"seq":2,"ev":"cap","node":"<key>","frame":"turn","caps":{…}}   a cascade's budget node
 //! {"seq":3,"ev":"refuse","key":"…","frame":"<key>","which":"tokens","by":"cap"}
+//! {"seq":4,"ev":"fit","key":"…","units":5,"budget":900,"trims":[[0,"dropped"],[3,"truncated"]],"tokens":871}
 //! {"out":"<key>","d":"<digest>"}                                   full mode: an output effect
 //! {"end":"<reply digest>"}
 //! ```
@@ -95,7 +96,16 @@ use crate::value::Value;
 /// entries**, a program's `model.count_tokens` (`"q"`: the digest of the model and what is
 /// counted, `"v"`: `{ method, tokens }`), which a replay answers after checking the digest. The
 /// admission's own count is never recorded, and a replay never asks for one.
-pub const TAPE_VERSION: u32 = 5;
+///
+/// Version 6 (slice C) adds the `fit` event, a `model.fit`'s decision: `{ key, units, budget,
+/// trims: [[index, how], …], tokens }`, `key` the call's key, `units` the number of units its
+/// prompt had (at most 512), `budget` the `tokens` it asked for, `trims` the units that were
+/// trimmed with `how` one of `dropped`, `truncated` and `summarised` (indexes strictly increasing
+/// and below `units`), `tokens` the fitted prompt's final count (at most `budget`). On load any
+/// other shape, and a key named twice, is refused; in replay the call recomputes the decision
+/// from the recorded counts and a difference, or no recorded event, is a `Replay` divergence
+/// naming the key. The counts a fit takes are `count` entries at its site.
+pub const TAPE_VERSION: u32 = 6;
 
 /// The most a tape may hold (chapter 07: 64 MiB per turn by default); recording stops beyond.
 pub const MAX_TAPE_BYTES: usize = 64 * 1024 * 1024;
@@ -204,7 +214,7 @@ fn event_fields(ev: &Event) -> Vec<&str> {
         Event::CacheDone { at, cache, outcome } => vec![at, cache, outcome],
         Event::CachePromote { at, cache, from } => vec![at, cache, from],
         Event::CacheLeave { at, cache } => vec![at, cache],
-        Event::Clock { key, .. } => vec![key],
+        Event::Clock { key, .. } | Event::Fit { key, .. } => vec![key],
         Event::StateRead { package, digest } => vec![package, digest],
         Event::Reading {
             key, frame, kind, ..
@@ -385,6 +395,87 @@ impl SystemRec {
     }
 }
 
+/// A `model.fit`'s decision (the `fit` event): what the call decided, compared in replay with what
+/// it recomputes from the recorded counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FitRec {
+    /// The number of units its prompt had.
+    pub units: u32,
+    /// The `tokens` it was asked to fit into.
+    pub budget: u64,
+    /// The units trimmed, by index (strictly increasing), and how: `dropped`, `truncated` or
+    /// `summarised`.
+    pub trims: Vec<(u32, String)>,
+    /// The fitted prompt's final count.
+    pub tokens: u64,
+}
+
+impl FitRec {
+    fn to_j(&self) -> J {
+        let n = |x: u64| J::Int(i64::try_from(x).unwrap_or(i64::MAX));
+        J::Obj(vec![
+            ("units".to_owned(), n(u64::from(self.units))),
+            ("budget".to_owned(), n(self.budget)),
+            (
+                "trims".to_owned(),
+                J::Arr(
+                    self.trims
+                        .iter()
+                        .map(|(i, how)| J::Arr(vec![n(u64::from(*i)), J::Str(how.clone())]))
+                        .collect(),
+                ),
+            ),
+            ("tokens".to_owned(), n(self.tokens)),
+        ])
+    }
+
+    /// Reads and checks the shape of a `fit` event's fields.
+    fn from_j(j: &J) -> Result<FitRec, String> {
+        let bad = |what: &str| format!("a malformed `fit` event: {what}");
+        let units = j
+            .uint("units")
+            .filter(|u| *u <= crate::prompt::fit::MAX_UNITS as u64)
+            .and_then(|u| u32::try_from(u).ok())
+            .ok_or_else(|| bad("`units` is not a number from 0 to 512"))?;
+        let budget = j.uint("budget").ok_or_else(|| bad("`budget`"))?;
+        let tokens = j
+            .uint("tokens")
+            .filter(|t| *t <= budget)
+            .ok_or_else(|| bad("`tokens` is not a count within `budget`"))?;
+        let Some(J::Arr(items)) = j.get("trims") else {
+            return Err(bad("`trims` is not a list"));
+        };
+        let mut trims: Vec<(u32, String)> = Vec::with_capacity(items.len().min(512));
+        for t in items {
+            let J::Arr(pair) = t else {
+                return Err(bad("a trim is not `[index, how]`"));
+            };
+            let [J::Int(i), J::Str(how)] = pair.as_slice() else {
+                return Err(bad("a trim is not `[index, how]`"));
+            };
+            let i = u32::try_from(*i)
+                .ok()
+                .filter(|i| *i < units)
+                .ok_or_else(|| bad("a trim's index is not below `units`"))?;
+            if trims.last().is_some_and(|(p, _)| *p >= i) {
+                return Err(bad("the trim indexes are not strictly increasing"));
+            }
+            if crate::prompt::fit::How::named(how).is_none() {
+                return Err(bad(
+                    "a trim's `how` is not `dropped`, `truncated` or `summarised`",
+                ));
+            }
+            trims.push((i, how.clone()));
+        }
+        Ok(FitRec {
+            units,
+            budget,
+            trims,
+            tokens,
+        })
+    }
+}
+
 /// A scheduling event on the turn sequence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -542,6 +633,11 @@ pub enum Event {
         kind: String,
         values: Caps,
     },
+    /// A `model.fit`'s decision, under the call's key.
+    Fit {
+        key: String,
+        rec: FitRec,
+    },
 }
 
 impl Event {
@@ -604,6 +700,7 @@ impl Event {
             Event::Clock { .. } => "clock",
             Event::StateRead { .. } => "state",
             Event::Reading { .. } => "reading",
+            Event::Fit { .. } => "fit",
         }
     }
 
@@ -791,6 +888,14 @@ impl Event {
                 put("kind", s(kind));
                 put("values", caps_j(values));
             }
+            Event::Fit { key, rec } => {
+                put("key", s(key));
+                if let J::Obj(fields) = rec.to_j() {
+                    for (k, v) in fields {
+                        put(&k, v);
+                    }
+                }
+            }
         }
         J::Obj(m)
     }
@@ -952,6 +1057,10 @@ impl Event {
                     .filter(|k| k == "left" || k == "spent")
                     .ok_or_else(bad)?,
                 values: j.get("values").map(caps_from).ok_or_else(bad)??,
+            },
+            "fit" => Event::Fit {
+                key: s("key")?,
+                rec: FitRec::from_j(j)?,
             },
             _ => return Err(bad()),
         })
@@ -1186,6 +1295,10 @@ pub trait Tape: Send + Sync {
     fn clock(&self, key: &str) -> Option<(i64, i32)>;
     /// A recorded budget reading (replay), verified against the rebuilt ledgers at load.
     fn reading(&self, key: &str) -> Option<Caps>;
+    /// A `model.fit`'s recorded decision (replay), its shape checked at load.
+    fn fit(&self, _key: &str) -> Option<FitRec> {
+        None
+    }
     /// The recorded digest of a package's stored state at the start of the turn (replay).
     fn state_read(&self, package: &str) -> Option<String>;
     /// A cascade node's recorded opening (replay): its frame and caps.
@@ -1373,6 +1486,8 @@ struct Loaded {
     folds: HashMap<String, Vec<u32>>,
     clocks: HashMap<String, (i64, i32)>,
     readings: HashMap<String, Caps>,
+    /// Each `model.fit`'s recorded decision, by key (slice C).
+    fits: HashMap<String, FitRec>,
     states: HashMap<String, String>,
     /// Cascade nodes by name: their frame and caps.
     caps: HashMap<String, (String, Caps)>,
@@ -2642,6 +2757,10 @@ impl Tape for TapeHost {
         self.loaded()?.readings.get(key).copied()
     }
 
+    fn fit(&self, key: &str) -> Option<FitRec> {
+        self.loaded()?.fits.get(key).cloned()
+    }
+
     fn cap(&self, node: &str) -> Option<(String, Caps)> {
         self.loaded()?.caps.get(node).cloned()
     }
@@ -3133,6 +3252,9 @@ fn index(l: &mut Loaded) {
             Event::Reading { key, values, .. } => {
                 l.readings.insert(key.clone(), *values);
             }
+            Event::Fit { key, rec } => {
+                l.fits.insert(key.clone(), rec.clone());
+            }
             Event::StateRead { package, digest } => {
                 l.states.insert(package.clone(), digest.clone());
             }
@@ -3233,6 +3355,7 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
     let limit = l.root_caps.steps;
     let mut caches = crate::control::graph::Verifier::default();
     let mut folds: HashMap<&str, HashSet<u32>> = HashMap::new();
+    let mut fit_keys: HashSet<&str> = HashSet::new();
     for (i, ev) in l.events.iter().enumerate() {
         let at = || format!("event {}", i + 1);
         let cached = |r: Result<(), String>| r.map_err(|e| format!("{}: {e}", at()));
@@ -3276,6 +3399,11 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 }
             }
             Event::Clock { .. } | Event::StateRead { .. } => {}
+            Event::Fit { key, .. } => {
+                if !fit_keys.insert(key.as_str()) {
+                    return Err(format!("{}: the fit `{key}` is recorded twice", at()));
+                }
+            }
             Event::Reading {
                 key,
                 frame,

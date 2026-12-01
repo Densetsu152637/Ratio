@@ -327,6 +327,19 @@ fn the_eval_corpus_runs_as_expected() {
         "expected the stage 6 corpus, found {} files",
         paths.len()
     );
+    // A slice's own files live in a folder of the corpus (`budgets/`: slice C's `model.fit`
+    // and `model.prioritize`), run the same way; slice P2's golden table fixes the rows of the
+    // files directly in `eval/`, which a later slice leaves alone.
+    let mut folders: Vec<PathBuf> = fs::read_dir(corpus())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    folders.sort();
+    for folder in folders {
+        paths.extend(files(&folder));
+    }
     let mut failures = Vec::new();
     let mut kinds = std::collections::BTreeSet::new();
     let mut steps = 0;

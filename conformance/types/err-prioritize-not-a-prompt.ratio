@@ -1,0 +1,6 @@
+// expect: check-error C0004 at 5:3
+
+// `model.prioritize` takes a prompt (its `P` bound): text is a mismatch.
+fn main() -> Prompt {
+  model.prioritize("just text", 3)
+}

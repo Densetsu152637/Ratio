@@ -8,7 +8,7 @@ use std::sync::Arc;
 use ratio_ir::Loc;
 
 use super::{K, Machine, Mode, fault};
-use crate::builtins::CallArgs;
+use crate::builtins::{CallArgs, Resume};
 use crate::control::{
     CacheAnswer, Changed, ClockKind, ControlReq, Internal, Lookup, LookupKind, Note, ReadingKind,
     Scope, StateSlot, digest,
@@ -213,6 +213,30 @@ impl Machine {
                 self.mode = Mode::Control(ControlReq::Reading { at, kind });
             }
         }
+    }
+
+    /// The key of the internal effect at `site` of the code at `loc`.
+    pub(crate) fn at_site(&mut self, site: u32, loc: Loc) -> EffectKey {
+        let hash = self
+            .p
+            .hashes
+            .get(loc.module as usize)
+            .copied()
+            .unwrap_or([0; 32]);
+        let occurrence = self.frames.next_occ(site);
+        EffectKey {
+            frame: Arc::clone(&self.frames.top().ctx.path),
+            branch: Arc::from(self.frames.branch_path().as_str()),
+            site: (hash, site),
+            occurrence,
+        }
+    }
+
+    /// The scheduler recorded (live) or checked (replay) the decision a `model.fit` task made:
+    /// the task goes on.
+    pub(crate) fn fit_answer(&mut self) {
+        let arc = Arc::clone(&self.p);
+        self.drive_task(&arc, Resume::Charged);
     }
 
     /// The key of the internal effect at `node`: its frame, branch, site and occurrence.

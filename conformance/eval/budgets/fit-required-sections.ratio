@@ -1,0 +1,20 @@
+// expect: value [true,true]
+
+// A required section (`system`, `instruct`, `task`, `format`, `steps`, `note`) is never trimmed,
+// however large the data beside it is: it is the data that goes, and what is left is the
+// prompt without it.
+fn main() -> [Bool] {
+  let p = prompt {
+    system "Be careful."
+    instruct "Follow the rules."
+    data text.repeat("x", 4000) as "bulk"
+    note "Cite your sources."
+  }
+  let f = model.fit(p, 60, count: estimate)
+  let rest = prompt {
+    system "Be careful."
+    instruct "Follow the rules."
+    note "Cite your sources."
+  }
+  [list.len(f.trims) == 1, model.prompt_hash(f.fitted) == model.prompt_hash(rest)]
+}

@@ -196,9 +196,22 @@ pub(crate) enum ReadingKind {
 #[derive(Debug)]
 pub(crate) enum ControlReq {
     Cache(Box<Lookup>),
-    Clock { at: EffectKey, kind: ClockKind },
-    Sleep { micros: i64 },
-    Reading { at: EffectKey, kind: ReadingKind },
+    Clock {
+        at: EffectKey,
+        kind: ClockKind,
+    },
+    Sleep {
+        micros: i64,
+    },
+    Reading {
+        at: EffectKey,
+        kind: ReadingKind,
+    },
+    /// A `model.fit`'s decision (slice C).
+    Fit {
+        at: EffectKey,
+        rec: crate::tape::FitRec,
+    },
 }
 
 /// A request to the scheduler ([`crate::Suspend::Control`]); opaque to hosts.

@@ -1,0 +1,10 @@
+// expect: check-error C0035 at 9:17
+
+// `model.prioritize` keeps the type of its argument: a `Prompt` with a `data` section is not
+// a `TrustedPrompt`, and prioritising it does not make it one.
+fn needs_trusted(p: TrustedPrompt) -> Str { model.prompt_hash(p) }
+
+fn main() -> Str {
+  let p = prompt { instruct "Go."; data "x" as "x" }
+  needs_trusted(model.prioritize(p, 3))
+}

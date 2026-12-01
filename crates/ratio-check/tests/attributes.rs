@@ -235,6 +235,7 @@ const EFFECTS: &[(&str, &str)] = &[
     ("model.choose", "model secrecy_sink"),
     ("model.generate_rated", "model secrecy_sink"),
     ("model.cascade", "model secrecy_sink"),
+    ("model.fit", "model secrecy_sink"),
     ("model.extract", "model secrecy_sink"),
     ("model.summarize", "model secrecy_sink"),
     ("model.rewrite", "model secrecy_sink"),

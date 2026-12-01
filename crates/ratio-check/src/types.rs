@@ -82,6 +82,8 @@ pub enum Bound {
     Num,
     /// `Countable` (`model.count_tokens`): text, a prompt or a conversation.
     Countable,
+    /// `P` (`model.prioritize`): a `Prompt` or a `TrustedPrompt`, kept as written.
+    Prompt,
 }
 
 /// A field of a record type.

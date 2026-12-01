@@ -1,0 +1,17 @@
+// arg: "the secret notes"
+// expect: value [true,true,"secret notes"]
+// expect: labels secret secret secret
+
+// A unit that was dropped still labels the fitted prompt and every figure the fit reports:
+// which units went depended on their sizes, so a secret never becomes unlabelled by being
+// cut. Here the secret notes are the unit that goes; only the public ones are kept, and the
+// result is secret all the same.
+fn main(s: Str) -> (Bool, Bool, Untrusted<Str>) {
+  let p = prompt {
+    instruct "Answer."
+    data "public notes" as "public"
+    data text.repeat(s, 50) as "secret notes"
+  }
+  let f = model.fit(p, 40, count: estimate)
+  (list.len(f.trims) == 1, f.tokens <= 40, f.trims[0].label ?? "none")
+}

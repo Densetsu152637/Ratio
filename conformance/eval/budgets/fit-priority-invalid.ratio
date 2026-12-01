@@ -1,0 +1,6 @@
+// expect: runtime-error Invalid
+
+// A priority is from 1 to 9.
+fn main() -> Prompt {
+  model.prioritize(prompt { data "x" as "x" }, 10)
+}

@@ -1265,6 +1265,33 @@ impl Job for Choose {
     }
 }
 
+/// The job `model.fit` summarises its dropped `context` turns with: one request, the turns as
+/// framed `data` sections (each `(label, text)`), and the reply read as text. The call is made
+/// as `c`'s built-in, with the texts of `model.fit`.
+pub(crate) fn fit_summary_job(
+    c: &Ctx,
+    turns: &[(String, Value)],
+    max_words: i64,
+) -> Result<Box<dyn Job>, RtError> {
+    let mut pr = rerr(c, Prompt::new(&c.p, "model.fit"))?;
+    rerr(
+        c,
+        pr.part(
+            "instruct",
+            &[("max_words", &max_words.to_string())],
+            Labels::NONE,
+        ),
+    )?;
+    for (label, text) in turns {
+        rerr(c, pr.data(label, text))?;
+    }
+    Ok(Box::new(Simple::new(
+        Req::text(rerr(c, pr.finish())?),
+        Plain,
+        0,
+    )))
+}
+
 /// `model.summarize`: one retry when the summary is over the limit by more than 20 %.
 #[derive(Debug)]
 struct Summarize {

@@ -120,7 +120,8 @@ pub(crate) enum Resume {
     Value(Value),
     /// The callback raised (only for tasks that catch).
     Raised(RtError),
-    /// The steps a [`TaskStep::Charge`] asked for were debited.
+    /// The steps a [`TaskStep::Charge`] asked for were debited, or a [`TaskStep::Fit`]'s
+    /// decision was recorded (live) or found equal to the tape's (replay).
     Charged,
 }
 
@@ -220,6 +221,16 @@ pub(crate) enum TaskStep {
     Model(Box<crate::model::Effect>),
     /// Start a concurrent construct (stage 12) and resume with its result.
     Fork(Box<crate::model::Fork>),
+    /// The `fit` decision of a `model.fit` (slice C): recorded on the tape live, compared with
+    /// the tape's in replay; the task resumes with [`Resume::Charged`] once it agrees.
+    Fit(Box<FitStep>),
+}
+
+/// A `model.fit`'s decision, at the call's site.
+#[derive(Debug)]
+pub(crate) struct FitStep {
+    pub site: u32,
+    pub rec: crate::tape::FitRec,
 }
 
 /// A built-in that calls back into the program: a small state machine the evaluator drives,
@@ -343,6 +354,13 @@ fn s_first(a: &Args) -> Sizes {
 }
 fn s_two(a: &Args) -> Sizes {
     Sizes::n(sz(a, 0).saturating_add(sz(a, 1)))
+}
+/// The number of sections of a prompt (`model.prioritize`'s size).
+fn s_sections(a: &Args) -> Sizes {
+    Sizes::n(match a.first().and_then(Option::as_ref).map(|v| &v.repr) {
+        Some(Repr::Prompt(p)) => p.sections.len() as u64,
+        _ => 0,
+    })
 }
 fn s_weight_first(a: &Args) -> Sizes {
     Sizes::n(weight(a, 0))
@@ -529,6 +547,7 @@ table! {
     "model.render", Linear, A(s_weight_first), NONE, Imp::Pure(prompt::render);
     "model.prompt_hash", Linear, A(s_weight_first), NONE, Imp::Pure(prompt::prompt_hash);
     "model.route", Const, A(s_none), NONE, Imp::Pure(prompt::route);
+    "model.prioritize", Linear, A(s_sections), NONE, Imp::Pure(prompt::prioritize);
     "think.vote", Const, A(s_none), NONE, Imp::Task(crate::model::vote);
     "think.self_consistency", Const, A(s_none), NONE, Imp::Task(crate::model::self_consistency);
     "think.best_of", Const, A(s_none), NONE, Imp::Task(crate::model::best_of);
