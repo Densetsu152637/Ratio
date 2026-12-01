@@ -1,0 +1,4 @@
+{"id": "brief", "text": "Say hi.", "ratio_fixtures": {"model": [{"text": "hi"}]}}
+{"id": "long", "text": "Say a lot.", "ratio_fixtures": {"model": [{"text": "abcdefghabcdefgh", "usage": {"input": 6, "output": 4, "cost": 250}}]}}
+{"id": "outage", "text": "Say anything.", "ratio_fixtures": {"model": [{"error": "RateLimited"}]}}
+{"id": "private", "text": "Hush.", "ratio_fixtures": {"model": [{"text": "hush", "secret": true}]}}

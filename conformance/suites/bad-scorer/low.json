@@ -1,0 +1,2 @@
+{ "suite": "low", "entry": "turn", "tasks": "tasks.jsonl", "runs": 1,
+  "scorer": "main.ratio#low", "pass_at": 0.5 }
