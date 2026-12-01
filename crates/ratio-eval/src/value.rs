@@ -281,6 +281,10 @@ pub(crate) struct Section {
     /// The section came from an `include` (at any depth): a `context` section of one renders
     /// framed as data, not as prior turns (chapter 05, framing rule 6).
     pub included: bool,
+    /// The priority `model.prioritize` set (1 is dropped first by `model.fit`, 9 last), or
+    /// `None` for the kind's default (chapter 05, "Fitting a prompt"). Not part of the rendered
+    /// form: equal prompts render and hash alike whatever their priorities.
+    pub priority: Option<u8>,
     /// Each section is charged to the heap as it is built, before the prompt that holds it.
     _charge: Charge,
 }
@@ -299,8 +303,16 @@ impl Section {
             format,
             values,
             included: false,
+            priority: None,
             _charge: charge,
         })
+    }
+
+    /// The same section with `priority` (`None`: the kind's default).
+    #[must_use]
+    pub(crate) fn with_priority(mut self, priority: Option<u8>) -> Section {
+        self.priority = priority;
+        self
     }
 
     /// The same section, marked as having come from an `include`.
@@ -883,6 +895,7 @@ impl Value {
                         .into_boxed_slice();
                     let mut section = Section::new(heap, s.kind, s.format.clone(), values)?;
                     section.included = s.included;
+                    section.priority = s.priority;
                     sections.push(section);
                 }
                 Value::new_prompt(heap, sections)?

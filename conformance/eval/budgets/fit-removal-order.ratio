@@ -1,0 +1,20 @@
+// expect: value [2,1]
+
+// `model.fit` removes the lowest priority first (a `data` section is 5 by default), and within a
+// priority the last written first. The units are numbered in rendered order: `high` 0, `middle`
+// 1 and `low` 2. Counts are estimates here (`⌈bytes / 4⌉`, no host), so the budget below keeps
+// the remainder and one unit: `low` goes first, then `middle`.
+fn blob(c: Str) -> Str { text.repeat(c, 400) }
+
+fn main() -> [Int] {
+  let low = model.prioritize(prompt { data blob("a") as "low" }, 2)
+  let high = model.prioritize(prompt { data blob("c") as "high" }, 8)
+  let p = prompt {
+    instruct "Answer from the evidence."
+    include high
+    data blob("b") as "middle"
+    include low
+  }
+  let f = model.fit(p, 160, count: estimate)
+  list.map(f.trims, |t| t.index)
+}

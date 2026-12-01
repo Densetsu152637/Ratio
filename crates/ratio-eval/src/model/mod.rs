@@ -15,6 +15,7 @@
 
 mod ask;
 mod cascade;
+mod fit;
 mod jobs;
 mod native;
 mod spec;
@@ -103,6 +104,9 @@ pub(crate) fn effect_task(
     }
     if &**builtin == "model.cascade" {
         return cascade::start(c, heap).map(Some);
+    }
+    if &**builtin == "model.fit" {
+        return fit::start(c, heap).map(Some);
     }
     // A prompt argument of a call that is not a model call is rendered here (slice D).
     if let Some(t) = ask::PromptedCall::of(&c)? {

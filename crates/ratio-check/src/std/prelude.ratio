@@ -193,6 +193,12 @@ enum RankMethod { pointwise, listwise, pairwise }
 type Vector = [Float]
 enum CountMethod { exact, calibrated, estimated }
 type TokenCount = { tokens: Int, method: CountMethod }
+// Slice C: fitting a prompt into a token budget (`model.fit`).
+enum CountMode { exact, estimate }
+enum TrimHow { dropped, truncated, summarised }
+type Summarize = { model?: ModelRef, max_words?: Int, keep_turns?: Int }
+type Trim = { kind: Str, label?: Untrusted<Str>, index: Int, tokens: Int, how: TrimHow }
+type Fitted = { fitted: Prompt, tokens: Int, method: CountMethod, trims: [Trim] }
 // Slice R: a structured reply with its confidence, and a cascade's outcome.
 type Rated<T> = {
   value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int,

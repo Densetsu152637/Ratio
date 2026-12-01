@@ -1,0 +1,36 @@
+// expect: test-pass 3
+
+// `model.fit` under the test runner, with its tokenizer (one token per four bytes) and the
+// replay of every test's own tape: the counts are `count` entries, the decision a `fit`
+// event, and a replay that disagreed with either would fail the test.
+fn history() -> Prompt {
+  prompt {
+    instruct "Continue."
+    data text.repeat("a", 400) as "older"
+    data text.repeat("b", 400) as "newer"
+  }
+}
+
+test "an exact fit drops the last written unit" {
+  let f = model.fit(history(), 150)
+  assert_eq(list.len(f.trims), 1, "one unit goes")
+  assert_eq(f.trims[0].index, 1, "the last written")
+  assert(f.tokens <= 150, "and it fits")
+}
+
+test "a priority keeps what the evidence needs" {
+  let kept = model.prioritize(prompt { data text.repeat("c", 400) as "evidence" }, 9)
+  let p = prompt {
+    instruct "Continue."
+    include kept
+    data text.repeat("d", 400) as "chatter"
+  }
+  let f = model.fit(p, 150)
+  assert_eq(f.trims[0].index, 1, "the chatter goes, the evidence stays")
+}
+
+test "an estimate needs no host" {
+  let f = model.fit(history(), 150, count: estimate)
+  assert(f.method == CountMethod.estimated, "estimated")
+  assert(f.tokens <= 150, "fits")
+}

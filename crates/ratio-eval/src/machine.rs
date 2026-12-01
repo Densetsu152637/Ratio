@@ -1961,6 +1961,18 @@ impl Machine {
                     self.mode = Mode::Effect(req);
                     return;
                 }
+                Ok(TaskStep::Fit(f)) => {
+                    self.ctl.push(K::Task {
+                        task,
+                        class,
+                        n,
+                        loc,
+                    });
+                    self.frames.flush(self.steps);
+                    let at = self.at_site(f.site, loc);
+                    self.mode = Mode::Control(crate::control::ControlReq::Fit { at, rec: f.rec });
+                    return;
+                }
                 Ok(TaskStep::Fork(f)) => {
                     self.ctl.push(K::Task {
                         task,
@@ -3843,7 +3855,7 @@ impl Machine {
                     .map(|v| v.clone().with_labels(labels))
                     .collect();
                 match Section::new(&self.heap, s.kind, s.format.clone(), values) {
-                    Ok(section) => built.push(section.into_included()),
+                    Ok(section) => built.push(section.with_priority(s.priority).into_included()),
                     Err(f) => return self.fault_at(f, labels, loc),
                 }
             }

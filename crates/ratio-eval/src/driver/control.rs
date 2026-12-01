@@ -210,6 +210,27 @@ impl Scheduler {
                     self.tasks[id].state = State::Sleep(timer);
                 }
             }
+            ControlReq::Fit { at, rec } => {
+                let key = at.to_string();
+                if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
+                    let msg = match t.fit(&key) {
+                        None => Some(format!("the tape has no fit decision for `{key}`")),
+                        Some(r) if r == rec => None,
+                        Some(r) => Some(format!(
+                            "the fit at `{key}` is {rec:?}, but the tape recorded {r:?}"
+                        )),
+                    };
+                    if let Some(msg) = msg {
+                        self.abort = Some(self.diverged(id, &msg, Loc::default()));
+                        return;
+                    }
+                } else {
+                    self.record(Event::Fit { key, rec });
+                }
+                if let Some(m) = &mut self.tasks[id].machine {
+                    m.fit_answer();
+                }
+            }
             ControlReq::Reading { at, kind } => {
                 let key = at.to_string();
                 let r = if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {

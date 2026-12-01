@@ -1,12 +1,13 @@
-//! `model.render` and `model.prompt_hash` (chapter 06, `model`): a prompt's rendered messages,
-//! and the hash of their canonical form, without sending anything.
+//! `model.render`, `model.prompt_hash` and `model.prioritize` (chapter 06, `model`): a prompt's
+//! rendered messages, the hash of their canonical form, without sending anything, and a prompt
+//! with the priority its trimmable sections give `model.fit`.
 
 use super::{Args, arg};
 use crate::error::{Kind, RtError, raise};
 use crate::labels::Labels;
 use crate::machine::Cx;
 use crate::prompt::RenderError;
-use crate::value::Value;
+use crate::value::{Repr, Section, Value};
 
 fn rendered(cx: &mut Cx<'_>, args: &Args) -> Result<(crate::prompt::Rendered, Labels), RtError> {
     let p = arg(cx, args, 0)?;
@@ -93,4 +94,57 @@ pub(super) fn route(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     )
     .map(|v| v.with_labels(labels))
     .map_err(|f| cx.fault(f, labels))
+}
+
+/// `model.prioritize(p, priority)`: `p` with `priority` (1 to 9; 1 goes first) on every trimmable
+/// section (`context`, `data`, `image`, `example`, those of an included prompt too); a required
+/// section keeps none. The priority's labels become the prompt's own: which sections `model.fit`
+/// drops depends on it.
+pub(super) fn prioritize(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
+    use ratio_ir::SectionKind;
+
+    let p = arg(cx, args, 0)?;
+    let n = arg(cx, args, 1)?;
+    let labels = p.quick() | n.quick();
+    let Some(level) = n
+        .as_int()
+        .filter(|n| (1..=crate::prompt::fit::MAX_PRIORITY).contains(n))
+        .and_then(|n| u8::try_from(n).ok())
+    else {
+        return Err(raise(
+            cx.p,
+            Kind::Invalid,
+            "a priority is an integer from 1 to 9",
+            labels,
+            cx.loc,
+        ));
+    };
+    let Repr::Prompt(pd) = &p.repr else {
+        return Err(raise(
+            cx.p,
+            Kind::Invalid,
+            "`model.prioritize` takes a prompt",
+            labels,
+            cx.loc,
+        ));
+    };
+    let mut sections = Vec::with_capacity(pd.sections.len());
+    for s in &pd.sections {
+        let trimmable = s.format.is_none()
+            && matches!(
+                s.kind,
+                SectionKind::Context
+                    | SectionKind::Data
+                    | SectionKind::Image
+                    | SectionKind::Example
+            );
+        let mut c = Section::new(cx.heap, s.kind, s.format.clone(), s.values.clone())
+            .map_err(|f| cx.fault(f, labels))?
+            .with_priority(if trimmable { Some(level) } else { None });
+        c.included = s.included;
+        sections.push(c);
+    }
+    Value::new_prompt(cx.heap, sections)
+        .map(|v| v.with_labels(p.labels() | n.quick()))
+        .map_err(|f| cx.fault(f, labels))
 }

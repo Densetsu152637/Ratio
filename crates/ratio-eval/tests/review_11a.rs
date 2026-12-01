@@ -797,7 +797,7 @@ fn r3_bounds_hold_against_a_host_whose_timer_never_fires() {
 #[test]
 fn r4_sub_call_admissions_share_their_effects_answer() {
     let held = r#"{"tokens":0,"cost":0,"steps":0,"model_calls":0,"tool_calls":1}"#;
-    let header = r#"{"tape":5,"ratio":"0.1.0","ir":2,"mode":"default","headless":false,"seed":"0000000000000000000000000000000000000000000000000000000000000000","root":"turn","caps":{},"width":16}"#;
+    let header = r#"{"tape":6,"ratio":"0.1.0","ir":2,"mode":"default","headless":false,"seed":"0000000000000000000000000000000000000000000000000000000000000000","root":"turn","caps":{},"width":16}"#;
     let text = format!(
         "{header}\n{{\"e\":\"turn/e1#0\",\"q\":\"x\",\"v\":[\"u\"]}}\n\
          {{\"seq\":1,\"ev\":\"admit\",\"key\":\"turn/e1#0\",\"frame\":\"turn\",\"held\":{held},\"max\":null}}\n\

@@ -1399,16 +1399,16 @@ fn a_rewritten_session_entry_queues_one_record_in_linear_time() {
     assert!(took[1] < took[0] * 24 + Duration::from_secs(2), "{took:?}");
 }
 
-/// Slice D's tape is version 5: a version 4 tape (and so a reader of version 4 given this
+/// Slice C's tape is version 6: a version 5 tape (and so a reader of version 5 given this
 /// one) is refused by its version, not as malformed.
 #[test]
 fn a_tape_of_another_version_is_refused_by_its_version() {
     let p = support::prepared(RAND);
     let (_, text, _) = record(&p, "main", reads, 0);
-    assert!(text.starts_with("{\"tape\":5,"), "{}", &text[..40]);
-    let old = text.replacen("{\"tape\":5,", "{\"tape\":4,", 1);
+    assert!(text.starts_with("{\"tape\":6,"), "{}", &text[..40]);
+    let old = text.replacen("{\"tape\":6,", "{\"tape\":5,", 1);
     let Err(e) = replay(&p, "main", reads, &old, None) else {
-        panic!("a version 4 tape loaded");
+        panic!("a version 5 tape loaded");
     };
     assert!(e.contains("tape version"), "{e}");
 }

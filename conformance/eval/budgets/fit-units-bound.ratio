@@ -1,0 +1,11 @@
+// expect: runtime-error Invalid
+
+// A prompt of more than 512 units is refused.
+fn main() -> Int {
+  let many = list.map(list.range(0, 513), |i| "{i}")
+  let p = prompt {
+    instruct "Answer."
+    for x in many { data x as "item" }
+  }
+  model.fit(p, 100000, count: estimate).tokens
+}

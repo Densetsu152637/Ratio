@@ -1,0 +1,26 @@
+// expect: value [true,true,true]
+
+// With `truncate`, a text `data` section is cut instead of dropped when the excess is smaller
+// than it: at a line boundary the unit's own tokens-per-byte ratio says fits, and the line
+// `[… <n> characters omitted by model.fit]` is appended inside the frame. Here the budget keeps
+// the first 12 of 40 lines.
+fn main() -> [Bool] {
+  let line = "a line of evidence that is long enough"
+  let raw = text.join(list.repeat(line, 40), "\n")
+  let p = prompt {
+    instruct "Answer."
+    data raw as "notes"
+  }
+  let cut = model.fit(p, 150, count: estimate, truncate: true)
+  let kept = text.join(list.repeat(line, 12), "\n")
+  let omitted = text.len(raw) - text.len(kept)
+  let want = prompt {
+    instruct "Answer."
+    data "{kept}\n[… {omitted} characters omitted by model.fit]" as "notes"
+  }
+  [
+    list.len(cut.trims) == 1 and cut.trims[0].how == TrimHow.truncated,
+    cut.tokens <= 150,
+    model.prompt_hash(cut.fitted) == model.prompt_hash(want),
+  ]
+}

@@ -1,0 +1,12 @@
+// expect: value true
+
+// A priority is a run-time property of the section, not part of its rendered form: the hash of
+// a prompt is the same whatever its priorities, and `prioritize` keeps the type of its argument
+// (a `TrustedPrompt` stays one, here passed where one is required).
+fn needs_trusted(p: TrustedPrompt) -> Str { model.prompt_hash(p) }
+
+fn main() -> Bool {
+  let p = prompt { instruct "Go."; example "a" -> "b" }
+  let q = model.prioritize(p, 3)
+  needs_trusted(q) == model.prompt_hash(p)
+}

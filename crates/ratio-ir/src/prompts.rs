@@ -337,6 +337,11 @@ prompts! {
         "criteria" => "Criteria: {criteria}",
         "repair" => REPAIR,
     ];
+    "model.fit" => [
+        "instruct" => "Summarize the earlier turns of a conversation, given as data, in at most {max_words} words. Keep what a reader needs to continue it: decisions, facts, open questions and names. Reply with the summary only.",
+        "label" => "summary of earlier turns (written by a model)",
+        "omitted" => "[… {n} characters omitted by model.fit]",
+    ];
     "think.steps" => [
         "instruct" => "Work through the steps in order. Write a note for each step in its own field, then the answer.",
         "repair" => REPAIR,

@@ -414,6 +414,27 @@ impl Checker<'_> {
                     };
                     self.types.bind_var(v, text);
                 }
+                Bound::Prompt => {
+                    let prompt =
+                        if self
+                            .types
+                            .subtype(&mut self.memo, resolved, TypeId::TRUSTED_PROMPT)
+                        {
+                            TypeId::TRUSTED_PROMPT
+                        } else if self.types.subtype(&mut self.memo, resolved, TypeId::PROMPT) {
+                            TypeId::PROMPT
+                        } else {
+                            let shown = self.types.display(resolved);
+                            self.report(
+                                b.origin(),
+                                Code::Mismatch,
+                                span,
+                                format!("`{callee}` takes a prompt for `{pname}`, not `{shown}`"),
+                            );
+                            TypeId::ERROR
+                        };
+                    self.types.bind_var(v, prompt);
+                }
                 Bound::Countable => {
                     if !self.countable(resolved) {
                         let shown = self.types.display(resolved);
@@ -2048,6 +2069,10 @@ impl Checker<'_> {
                 Ty::Int | Ty::Float | Ty::Duration | Ty::Money | Ty::Error
             ),
             Bound::Countable => self.countable(t),
+            Bound::Prompt => matches!(
+                self.types.get(t),
+                Ty::Prompt | Ty::TrustedPrompt | Ty::Error
+            ),
         };
         if ok {
             return t;

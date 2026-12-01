@@ -8,7 +8,8 @@
 //! constants, and counts as an effect of an unknown kind). Two type-parameter names are bounds,
 //! as in chapter 06: `S` stands for any text (`Str` or `Untrusted<Str>`) and `Num` for `Int`,
 //! `Float`, `Duration` or `Money`; a third, `Countable`, for text, a `Prompt` or a
-//! `Conversation` (`model.count_tokens`, chapter 06's `Countable`). Default values are written for the reader only; the checker
+//! `Conversation` (`model.count_tokens`, chapter 06's `Countable`); a fourth, `P`, for a `Prompt`
+//! or a `TrustedPrompt`, which the result keeps (`model.prioritize`). Default values are written for the reader only; the checker
 //! uses only whether a parameter has one.
 //!
 //! Further attributes say what stage 5 needs to know ([`Traits`]): `@audited(kind)` marks the
@@ -386,6 +387,8 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @effect(model) @effect(any_tool) fn loop_(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult {}
 @effect(model) fn choose(input: Untrusted<Str>, options: [Str], opts: GenOpts = {}) -> Chosen {}
 @effect(model) @schema(T) fn generate_rated<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T> {}
+@pure fn prioritize<P>(p: P, priority: Int) -> P {}
+@effect(model) fn fit(p: Prompt, tokens: Int, model: ModelRef? = none, count: CountMode = exact, summarize: Summarize? = none, truncate: Bool = false) -> Fitted {}
 @effect(model) @schema(T) @one_of(accept, min_confidence) fn cascade<T>(p: Prompt, tiers: [ModelRef], accept: fn(Rated<T>) -> Bool = none, min_confidence: Float? = none, carry: Bool = false, budget: Budget? = none, opts: GenOpts = {}) -> Cascaded<T> {}
 @effect(model) @schema(T) fn extract<T>(input: Untrusted<Str>, what: Str? = none, opts: GenOpts = {}) -> Untrusted<T> {}
 @effect(model) fn summarize(input: Untrusted<Str>, max_words: Int = 150, focus: Str? = none, opts: GenOpts = {}) -> Untrusted<Str> {}
@@ -921,6 +924,7 @@ pub(crate) fn bound(name: &str) -> Bound {
         "S" => Bound::Text,
         "Num" => Bound::Num,
         "Countable" => Bound::Countable,
+        "P" => Bound::Prompt,
         _ => Bound::None,
     }
 }

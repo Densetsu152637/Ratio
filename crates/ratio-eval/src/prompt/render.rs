@@ -36,7 +36,7 @@ use ratio_ir::prompts::{EXAMPLE_INPUT, EXAMPLE_OUTPUT, FORMAT_HEAD, NOTE_PREFIX,
 use super::framing;
 use crate::labels::Labels;
 use crate::prepare::Prepared;
-use crate::value::{Repr, Value};
+use crate::value::{Repr, Section, Value};
 
 /// The most a rendered request may hold, in bytes.
 pub const MAX_RENDERED_BYTES: usize = crate::value::MAX_STR_BYTES;
@@ -61,7 +61,7 @@ impl Role {
         }
     }
 
-    fn named(s: &str) -> Option<Role> {
+    pub(crate) fn named(s: &str) -> Option<Role> {
         Some(match s {
             "system" => Role::System,
             "user" => Role::User,
@@ -129,6 +129,27 @@ impl Rendered {
     #[must_use]
     pub fn system_text(&self) -> String {
         join(&self.system)
+    }
+
+    /// Every part's text, the system parts first, joined with blank lines.
+    #[must_use]
+    pub fn all_text(&self) -> String {
+        let mut out = String::new();
+        for p in self
+            .system
+            .iter()
+            .chain(self.messages.iter().flat_map(|m| m.parts.iter()))
+        {
+            if !out.is_empty() {
+                out.push_str(
+                    "
+
+",
+                );
+            }
+            out.push_str(&p.text);
+        }
+        out
     }
 
     /// The labels of every part.
@@ -395,6 +416,14 @@ impl<'a> Renderer<'a> {
         };
         let own = v.labels();
         for s in &pd.sections {
+            self.section(s, own)?;
+        }
+        Ok(())
+    }
+
+    /// Renders one section of a prompt whose own labels are `own`.
+    pub(crate) fn section(&mut self, s: &Section, own: Labels) -> Result<(), RenderError> {
+        {
             let labels = s.values.iter().fold(own, |l, x| l | x.quick());
             let text = |i: usize| s.values.get(i).and_then(Value::as_text);
             if let Some((_, ty)) = &s.format {
@@ -406,8 +435,7 @@ impl<'a> Renderer<'a> {
                 let (schema, used) = crate::schema::schema_text(self.p, *ty);
                 self.work = self.work.saturating_add(used);
                 let schema = schema.map_err(|f| RenderError::Invalid(format!("{f:?}")))?;
-                self.format(&schema)?;
-                continue;
+                return self.format(&schema);
             }
             match s.kind {
                 SectionKind::System => match s.values.first() {
@@ -511,6 +539,16 @@ impl<'a> Renderer<'a> {
                     .to_owned(),
             ));
         };
+        self.context_items(&items, labels, framed)
+    }
+
+    /// The messages `items` of a transcript, as [`Renderer::context`] renders them.
+    pub(crate) fn context_items(
+        &mut self,
+        items: &[Value],
+        labels: Labels,
+        framed: bool,
+    ) -> Result<(), RenderError> {
         // Prior turns go before the final user message.
         let pending = !framed
             && self
