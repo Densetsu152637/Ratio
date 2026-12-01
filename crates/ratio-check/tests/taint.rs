@@ -741,3 +741,26 @@ pub harness run(x: Untrusted<Str>) -> Untrusted<Str> {
         "the load's name is computed, so its sites are unknown"
     );
 }
+
+#[test]
+fn a_harness_taking_a_quote_is_not_runnable_by_models() {
+    let (loaded, checked) = check(
+        r#"
+pub harness takes(q: Quote) -> Int { q.start }
+pub harness plain(n: Int) -> Int { n }
+"#,
+    );
+    let mut checked = checked;
+    let report = checked.harness_check(&loaded);
+    let takes = &report.harnesses[0];
+    assert!(
+        takes
+            .runnable_by_models
+            .as_ref()
+            .unwrap_err()
+            .contains("`Quote`"),
+        "{:?}",
+        takes.runnable_by_models
+    );
+    assert!(report.harnesses[1].runnable_by_models.is_ok());
+}
