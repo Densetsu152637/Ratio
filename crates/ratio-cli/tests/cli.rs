@@ -1261,7 +1261,13 @@ fn replay_is_strict_and_the_scorer_is_a_separate_package() {
         "{}",
         stderr(&o)
     );
-    // A task file with no task is refused, naming the file.
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_task_file_with_no_task_is_refused_naming_the_file() {
+    let harness = format!("{SUITES}/harness");
+    let dir = scratch("suite-empty");
     fs::write(
         dir.join("empty.jsonl"),
         "
