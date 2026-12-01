@@ -11,8 +11,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::{
-    ApprovalKind, ApprovalRequest, Labelled, ModelRef, ModelRequest, OpFamily, Operation,
-    RatioEvent, ToolClass, ToolInvocation,
+    ApprovalKind, ApprovalRequest, Countable, Labelled, ModelRef, ModelRequest, OpFamily,
+    Operation, RatioEvent, ToolClass, ToolInvocation,
 };
 use crate::frame::FrameCtx;
 use crate::machine::EffectRequest;
@@ -111,6 +111,8 @@ pub(crate) enum Call {
     StreamCancel,
     /// `model.embed`.
     Embed(Vec<Labelled<String>>, Option<ModelRef>),
+    /// `model.count_tokens`: a program's count, an effect of its own (slice D).
+    Count(ModelRef, Countable),
     /// `model.chat` on a conversation.
     Chat(super::ConvId, super::ChatRequest),
     Approve(ApprovalRequest),
@@ -128,9 +130,75 @@ impl Call {
     }
 }
 
+/// The argument of a built-in that is a prompt the interpreter renders before the host is asked
+/// (`HOST_API_VERSION` 4: no host renders a `Prompt` value): sent as a
+/// [`Rendered`](crate::prompt::Rendered), never as a value.
+pub(crate) fn prompt_param(builtin: &str) -> Option<&'static str> {
+    Some(match builtin {
+        "context.new" => "system",
+        "context.append_user" => "content",
+        "context.fits" => "extra",
+        "model.chat_as" => "instructions",
+        "model.count_tokens" => "x",
+        _ => return None,
+    })
+}
+
+/// A rendered prompt as the text a request digest covers: its canonical text, with its labels
+/// (so a secret prompt's digest is keyed).
+fn rendered_text(r: &crate::prompt::Rendered) -> Value {
+    Value::text(&r.canonical()).with_labels(r.labels())
+}
+
+/// The arguments an operation's tape digest covers: its arguments, and each rendered prompt
+/// argument's canonical text under its name.
+pub(crate) fn op_digest_args(o: &Operation) -> Vec<(Arc<str>, Value)> {
+    let mut a = o.args.clone();
+    if o.rendered.is_empty() {
+        return a;
+    }
+    for (n, r) in &o.rendered {
+        a.push((Arc::clone(n), rendered_text(r)));
+    }
+    a.sort_by(|x, y| x.0.cmp(&y.0));
+    a
+}
+
+/// The arguments a program's count's tape digest covers: the model, and the text counted (`x`)
+/// or the rendered prompt's canonical text (`p`).
+pub(crate) fn count_digest_args(model: &ModelRef, what: &Countable) -> Vec<(Arc<str>, Value)> {
+    let counted = match what {
+        Countable::Text(t) => (Arc::from("x"), Value::text(&t.value).with_labels(t.labels)),
+        Countable::Rendered(r) => (Arc::from("p"), rendered_text(r)),
+    };
+    vec![(Arc::from("model"), Value::text(&model.0)), counted]
+}
+
+/// The value a program's count is answered with (and taped as): `{ method, tokens }`, the
+/// method by name.
+pub(crate) fn count_value(c: super::TokenCount) -> Value {
+    Value::record(vec![
+        ("method", Value::text(c.method.name())),
+        (
+            "tokens",
+            Value::int(i64::try_from(c.tokens).unwrap_or(i64::MAX)),
+        ),
+    ])
+    .unwrap_or_default()
+}
+
+/// A taped count read back: `None` unless it is `{ method, tokens }` with a known method and
+/// a non-negative count.
+pub(crate) fn value_count(v: &Value) -> Option<super::TokenCount> {
+    let method = super::CountMethod::named(v.field("method")?.as_text()?)?;
+    let tokens = u64::try_from(v.field("tokens")?.as_int()?).ok()?;
+    Some(super::TokenCount { tokens, method })
+}
+
 /// The arguments a model request's tape digest covers: the program's options, the rendered
 /// request's canonical text as `p` (with the request's labels, so a secret prompt's digest is
-/// keyed), and the schema, attempt and switches.
+/// keyed), and the schema, attempt and switches (`require_schema` only when set, so a request
+/// without `decoding` keeps its digest).
 pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     let mut a = m.options.clone();
     a.push((
@@ -149,6 +217,9 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     }
     if m.raw {
         flags.push_str(" raw");
+    }
+    if m.require_schema {
+        flags.push_str(" require_schema");
     }
     a.push((Arc::from("~call"), Value::text(&flags)));
     a.sort_by(|x, y| x.0.cmp(&y.0));
@@ -182,7 +253,7 @@ fn tool_name(builtin: &str, args: &[(Arc<str>, Value)]) -> Option<String> {
 }
 
 /// A model's name: text, or a `ModelRef.Named { id }`.
-fn model_name(v: &Value) -> Option<String> {
+pub(crate) fn model_name(v: &Value) -> Option<String> {
     if let Some(t) = v.as_text() {
         return Some(t.to_owned());
     }
@@ -244,6 +315,7 @@ pub(crate) fn class_of(host: &dyn super::Host, frame: &FrameCtx, call: &Call) ->
         | Call::StreamNext
         | Call::StreamCancel
         | Call::Embed(..)
+        | Call::Count(..)
         | Call::Chat(..)
         | Call::Approve(_)
         | Call::Event(_)
@@ -299,7 +371,12 @@ pub(crate) fn classify(req: &EffectRequest) -> Call {
         }
         return Call::Unknown(builtin);
     };
-    let args = named_args(req);
+    let mut args = named_args(req);
+    if b == "model.count_tokens"
+        && let Some(call) = count_call(req, &args)
+    {
+        return call;
+    }
     if b == "declassify" || b == "session.request_approval" {
         return Call::Approve(approval(b, &args));
     }
@@ -335,12 +412,49 @@ pub(crate) fn classify(req: &EffectRequest) -> Call {
             count,
         );
     }
+    // A prompt argument is sent rendered (the interpreter rendered it into the request's
+    // spec), never as a value.
+    let mut rendered = Vec::new();
+    if let (Some(name), Some(spec)) = (prompt_param(b), &req.model)
+        && let Some(i) = args.iter().position(|(n, _)| &**n == name)
+    {
+        args.remove(i);
+        rendered.push((Arc::from(name), Arc::clone(&spec.rendered)));
+    }
     Call::Op(Operation {
         family: OpFamily::of(b),
         builtin,
         args,
+        rendered,
         secret: false,
     })
+}
+
+/// `model.count_tokens` of text, or of a prompt the interpreter rendered: the typed count of it
+/// for its model (`model`, else the frame's, else `default`). A conversation's count is `None`
+/// here: it stays the engine operation it was (as `context.tokens` is), since the conversation
+/// is the host's own.
+fn count_call(req: &EffectRequest, args: &[(Arc<str>, Value)]) -> Option<Call> {
+    let model = arg(args, "model")
+        .filter(|m| !m.is_none())
+        .and_then(model_name)
+        .or_else(|| req.frame.settings.model.as_ref().and_then(model_name))
+        .unwrap_or_else(|| "default".to_owned());
+    let model = ModelRef(Arc::from(model));
+    let x = arg(args, "x")?;
+    if let Some(t) = x.as_text() {
+        return Some(Call::Count(
+            model,
+            Countable::Text(Labelled::new(t.to_owned(), x.quick())),
+        ));
+    }
+    match &req.model {
+        Some(spec) if super::guard::holds_prompt(x) => Some(Call::Count(
+            model,
+            Countable::Rendered(Arc::clone(&spec.rendered)),
+        )),
+        _ => None,
+    }
 }
 
 /// The `max_tokens` a call's options ask for (`opts.sampling.max_tokens`, or `opts.max_tokens`).
@@ -384,6 +498,10 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
                 model: Some(model),
                 max_tokens,
                 options: args,
+                instructions: None,
+                schema: None,
+                require_schema: false,
+                attempt: 0,
                 secret: false,
             },
         );
@@ -392,6 +510,31 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
         return Call::Unknown(builtin);
     };
     let max_tokens = max_tokens_of(&args);
+    // `model.chat_as`: a structured request on a conversation, its instructions rendered.
+    if &*builtin == "model.chat_as" {
+        let conv = arg(&args, "conv")
+            .and_then(Value::as_int)
+            .and_then(|c| u64::try_from(c).ok())
+            .unwrap_or(0);
+        let options = args
+            .into_iter()
+            .filter(|(n, _)| &**n != "instructions")
+            .collect();
+        return Call::Chat(
+            super::ConvId(conv),
+            super::ChatRequest {
+                builtin,
+                model: Some(model),
+                max_tokens,
+                options,
+                instructions: (!spec.rendered.is_empty()).then(|| Arc::clone(&spec.rendered)),
+                schema: spec.schema.clone(),
+                require_schema: spec.require_schema,
+                attempt: spec.attempt,
+                secret: false,
+            },
+        );
+    }
     // The inputs a built-in frames are in the rendered request; the rest are options.
     let framed = [
         "p",
@@ -438,6 +581,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
         temperature: spec.temperature,
         logprobs: spec.logprobs,
         raw: spec.raw,
+        require_schema: spec.require_schema,
         secret: false,
     };
     match spec.kind {
@@ -449,8 +593,43 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
 }
 
 /// The value a model reply is given to the machine (and taped) as: its text, or, when it came
-/// with token log probabilities, `{ text, tokens: [{ token, logprob, top: [{ token, logprob }] }] }`.
+/// with token log probabilities or a mechanism (CD-3), `{ text, tokens?: [{ token, logprob,
+/// top: [{ token, logprob }] }], mechanism?: "native" | "grammar" }`.
 pub(crate) fn response_value(r: &super::ModelResponse) -> Value {
+    let v = tokens_value(r);
+    let Some(m) = r.constrained else {
+        return v;
+    };
+    let mut fields = vec![("mechanism", Value::text(m.name()))];
+    if v.as_text().is_some() {
+        fields.push(("text", v.clone()));
+    } else {
+        fields.push(("text", v.field("text").unwrap_or_default()));
+        fields.push(("tokens", v.field("tokens").unwrap_or_default()));
+    }
+    Value::record(fields).unwrap_or(v)
+}
+
+/// The mechanism a taped or delivered model answer names (`None` when it names none).
+///
+/// # Errors
+///
+/// When it names one this library does not know.
+pub(crate) fn answer_mechanism(v: &Value) -> Result<Option<super::Mechanism>, String> {
+    if v.as_text().is_some() {
+        return Ok(None);
+    }
+    match v.field("mechanism").filter(|m| !m.is_none()) {
+        None => Ok(None),
+        Some(m) => m
+            .as_text()
+            .and_then(super::Mechanism::named)
+            .map(Some)
+            .ok_or_else(|| "a model answer names an unknown mechanism".to_owned()),
+    }
+}
+
+fn tokens_value(r: &super::ModelResponse) -> Value {
     let text = Value::text(&r.text.value).with_labels(r.text.labels);
     let Some(tokens) = &r.tokens else {
         return text;
@@ -530,5 +709,6 @@ pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
         usage: super::Usage::default(),
         tokens,
         finish: super::Finish::Done,
+        constrained: answer_mechanism(v).ok().flatten(),
     }
 }

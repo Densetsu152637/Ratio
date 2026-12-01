@@ -138,6 +138,7 @@ impl Task for StreamTask {
                 let spec = ModelSpec {
                     rendered: Arc::new(rendered),
                     schema: None,
+                    require_schema: false,
                     attempt: 0,
                     temperature: None,
                     logprobs: false,

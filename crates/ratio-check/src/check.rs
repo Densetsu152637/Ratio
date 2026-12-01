@@ -418,9 +418,11 @@ impl<'a> Checker<'a> {
                 debug_assert_eq!(self.enum_items.len(), id.0 as usize);
                 self.enum_items.push(r);
                 self.set_sig(r, ItemSig::Enum(id));
-                // `ContextMode`'s `none` (chapter 04) is a keyword, so its source cannot
-                // declare it; the prelude adds it here.
-                if origin == Origin::Std(0) && decl.name.name == "ContextMode" {
+                // `ContextMode`'s `none` (chapter 04) and `Structured`'s (slice D) are a
+                // keyword, so their source cannot declare it; the prelude adds it here.
+                if origin == Origin::Std(0)
+                    && matches!(decl.name.name.as_str(), "ContextMode" | "Structured")
+                {
                     self.types.enum_def_mut(id).add_unit_variant("none");
                 }
                 let ty = {

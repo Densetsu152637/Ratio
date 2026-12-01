@@ -95,6 +95,7 @@ fn everything(h: &ScriptedHost) {
                 output: 1_000_000_000,
             }),
             local: false,
+            ..Card::default()
         },
     })
     .reply("hello", Labels::NONE);

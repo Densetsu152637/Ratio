@@ -616,6 +616,7 @@ fn a_labelled_value_never_reaches_a_golden_or_a_testing_hosts_model() {
                 window: None,
                 prices: None,
                 local: true,
+                ..ratio_eval::frame::Card::default()
             },
         });
     let session = host.session();

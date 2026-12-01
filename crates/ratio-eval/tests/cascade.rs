@@ -502,7 +502,7 @@ test "budget" {
     );
     passes(&r, "budget");
     let tape = outcome(&r, "budget").tape.clone().expect("a tape");
-    assert!(tape.starts_with("{\"tape\":4,"), "{tape}");
+    assert!(tape.starts_with("{\"tape\":5,"), "{tape}");
     let cap = tape
         .lines()
         .find(|l| l.contains("\"ev\":\"cap\""))
@@ -542,6 +542,7 @@ fn card(name: &str) -> ModelCard {
                 output: 1_000_000,
             }),
             local: true,
+            ..Card::default()
         },
     }
 }

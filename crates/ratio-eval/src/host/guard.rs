@@ -22,7 +22,7 @@ use std::time::Instant;
 use super::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
     FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, Operation, RatioEvent, ToolClass, ToolInvocation, ToolOutcome,
+    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
 };
 use crate::frame::{FrameCtx, Location, check_within};
 use crate::labels::Labels;
@@ -93,6 +93,49 @@ fn labels_of<'a>(values: impl IntoIterator<Item = &'a Value>) -> Labels {
 
 fn args_labels(args: &[(Arc<str>, Value)]) -> Labels {
     labels_of(args.iter().map(|(_, v)| v))
+}
+
+/// Whether `v` holds a `Prompt` value in itself or in any data it contains (its records,
+/// tuples, lists, maps and variant payloads; a function value's captures are not data sent).
+pub(crate) fn holds_prompt(v: &Value) -> bool {
+    use crate::value::Repr;
+    match &v.repr {
+        Repr::Prompt(_) => true,
+        Repr::Tuple(_) | Repr::Record(_) | Repr::List(_) | Repr::Map(_) | Repr::VariantP(_) => {
+            let mut found = false;
+            v.for_each_child(&mut |c| found = found || holds_prompt(c));
+            found
+        }
+        _ => false,
+    }
+}
+
+/// Refuses a request that would hand the host a `Prompt` value (`HOST_API_VERSION` 4: no host
+/// renders a prompt; the interpreter sends every prompt rendered, so the framing rules stay its
+/// own). `Invalid`, before the host sees anything.
+///
+/// # Errors
+///
+/// `Invalid` naming the argument that holds a prompt.
+pub(crate) fn no_prompts<'a>(
+    what: &str,
+    args: impl IntoIterator<Item = (&'a str, &'a Value)>,
+) -> Result<(), HostError> {
+    for (name, v) in args {
+        if holds_prompt(v) {
+            return Err(HostError::Invalid {
+                message: format!(
+                    "`{what}`'s `{name}` holds a `Prompt` value, which never crosses to the host: \
+                     the interpreter sends every prompt rendered"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn named(args: &[(Arc<str>, Value)]) -> impl Iterator<Item = (&str, &Value)> {
+    args.iter().map(|(n, v)| (&**n, v))
 }
 
 fn refusal(what: &str) -> HostError {
@@ -228,6 +271,7 @@ impl Guard {
     ///
     /// `Denied { by: secrecy }` when a labelled argument would reach a sink.
     pub fn check_tool(&self, frame: &FrameCtx, call: &mut ToolInvocation) -> Result<(), HostError> {
+        no_prompts(&call.builtin, named(&call.args))?;
         let labels = args_labels(&call.args);
         call.secret = !labels.is_empty();
         if !call.secret {
@@ -260,7 +304,12 @@ impl Guard {
     ///
     /// `Denied { by: secrecy }` when a labelled argument would reach a sink.
     pub fn check_operation(op: &mut Operation) -> Result<(), HostError> {
-        op.secret = !args_labels(&op.args).is_empty();
+        no_prompts(&op.builtin, named(&op.args))?;
+        let rendered = op
+            .rendered
+            .iter()
+            .fold(Labels::NONE, |l, (_, r)| l | r.labels());
+        op.secret = !(args_labels(&op.args) | rendered).is_empty();
         if op.secret && operation_rule(&op.builtin) == SinkRule::Refuse {
             return Err(refusal(&format!("`{}`", op.builtin)));
         }
@@ -274,6 +323,7 @@ impl Guard {
     ///
     /// `Denied { by: secrecy }` for a labelled `session.emit`.
     pub fn check_event(event: &mut RatioEvent) -> Result<(), HostError> {
+        no_prompts(&event.builtin, named(&event.args))?;
         event.secret = !args_labels(&event.args).is_empty();
         if event.secret && operation_rule(&event.builtin) == SinkRule::Refuse {
             return Err(refusal(&format!("`{}`", event.builtin)));
@@ -296,11 +346,81 @@ impl Guard {
     ///
     /// `Denied { by: secrecy }` for a secret sent to a hosted model.
     pub fn check_model(&self, frame: &FrameCtx, req: &mut ModelRequest) -> Result<(), HostError> {
+        no_prompts(&req.builtin, named(&req.options))?;
         let labels = req.rendered.labels() | labels_of(req.options.iter().map(|(_, v)| v));
         req.secret = !labels.is_empty();
         if req.secret && !self.is_local(frame, Some(&req.model)) {
             return Err(refusal(&format!("the hosted model `{}`", req.model.0)));
         }
+        Ok(())
+    }
+
+    /// `model.count_tokens` of a conversation (an engine operation): a labelled conversation (or
+    /// one whose labels cannot be read) counted for a hosted model is refused, as a count of
+    /// labelled text is; a `model` that names no model is `Invalid`, as for a typed count.
+    ///
+    /// # Errors
+    ///
+    /// `Denied { by: secrecy }`; `Invalid`.
+    fn check_conversation_count(&self, frame: &FrameCtx, op: &Operation) -> Result<(), HostError> {
+        if &*op.builtin != "model.count_tokens" {
+            return Ok(());
+        }
+        let Some(conv) = op
+            .args
+            .iter()
+            .find(|(n, _)| &**n == "x")
+            .and_then(|(_, v)| v.as_int())
+            .and_then(|c| u64::try_from(c).ok())
+        else {
+            return Ok(());
+        };
+        let given = op
+            .args
+            .iter()
+            .find(|(n, _)| &**n == "model")
+            .map(|(_, v)| v)
+            .filter(|v| !v.is_none());
+        if given.is_some_and(|m| super::bridge::model_name(m).is_none()) {
+            return Err(HostError::Invalid {
+                message: "`model.count_tokens`'s `model` must name a model (a name or \
+                          `ModelRef.Named`)"
+                    .to_owned(),
+            });
+        }
+        let model = given
+            .and_then(super::bridge::model_name)
+            .or_else(|| {
+                frame
+                    .settings
+                    .model
+                    .as_ref()
+                    .and_then(super::bridge::model_name)
+            })
+            .unwrap_or_else(|| "default".to_owned());
+        let labelled = self
+            .inner
+            .conversation_labels(frame, ConvId(conv))
+            .map_or(true, |l| !l.is_empty());
+        if labelled && !self.is_local(frame, Some(&ModelRef(Arc::from(model.as_str())))) {
+            return Err(refusal(&format!("a count for the hosted model `{model}`")));
+        }
+        Ok(())
+    }
+
+    /// Checks a chat request's options for prompts and sets its secrecy flag from its options
+    /// and its rendered instructions (the conversation's own labels are the caller's to add).
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for a `Prompt` value among the options.
+    pub fn check_chat(req: &mut ChatRequest) -> Result<(), HostError> {
+        no_prompts(&req.builtin, named(&req.options))?;
+        let instructions = req
+            .instructions
+            .as_ref()
+            .map_or(Labels::NONE, |r| r.labels());
+        req.secret = !(args_labels(&req.options) | instructions).is_empty();
         Ok(())
     }
 
@@ -359,9 +479,26 @@ impl Host for Guard {
     fn count_tokens(
         self: Arc<Self>,
         frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
         what: Countable,
-    ) -> HostFuture<Result<u64, HostError>> {
-        Arc::clone(&self.inner).count_tokens(frame, what)
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        // A count of a secret reaches no further than a model call of it could: a hosted
+        // model's count is refused, whoever asks (a program, or admission, which counts an
+        // embedding's texts before the embedding itself is checked).
+        if !self.is_local(&frame, Some(&model)) {
+            let labelled = match &what {
+                Countable::Text(t) => t.is_labelled(),
+                Countable::Rendered(r) => !r.labels().is_empty(),
+            };
+            if labelled {
+                return refused(refusal(&format!(
+                    "a count for the hosted model `{}`",
+                    model.0
+                )));
+            }
+        }
+        Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
     }
 
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
@@ -419,11 +556,14 @@ impl Host for Guard {
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         // A call on a labelled conversation is a sink as if its whole content were secret; a
         // conversation whose labels cannot be read counts as labelled.
+        if let Err(e) = Guard::check_chat(&mut req) {
+            return refused(e);
+        }
         let conv_labelled = self
             .inner
             .conversation_labels(&frame, conv)
             .map_or(true, |l| !l.is_empty());
-        req.secret = conv_labelled || !args_labels(&req.options).is_empty();
+        req.secret |= conv_labelled;
         if req.secret && !self.is_local(&frame, req.model.as_ref()) {
             return refused(refusal("a hosted model"));
         }
@@ -466,6 +606,9 @@ impl Host for Guard {
         if let Some(e) = self.refuse_script(&op.builtin, &cx.key) {
             return refused(e);
         }
+        if let Err(e) = self.check_conversation_count(&frame, &op) {
+            return refused(e);
+        }
         if let Err(e) = Guard::check_operation(&mut op) {
             return refused(e);
         }
@@ -486,6 +629,11 @@ impl Host for Guard {
         cx: EffectCtx,
         req: ApprovalRequest,
     ) -> HostFuture<Result<bool, HostError>> {
+        if let Some(d) = &req.detail
+            && let Err(e) = no_prompts("session.request_approval", [("detail", d)])
+        {
+            return refused(e);
+        }
         Arc::clone(&self.inner).approve(frame, cx, Guard::redact_approval(req))
     }
 

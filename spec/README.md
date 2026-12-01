@@ -1,12 +1,60 @@
 # The Ratio specification
 
-Version: draft 0.34 (2026-11-30). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.35 (2026-12-01). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.34.** Confidence, rated replies and cascades (slice R; design
+**Changes in draft 0.35.** Constrained decoding and the typed count (slice D; design
+`llm-control.md`, CD-1 to CD-4, CD-6 and CB-3's count route). No grammar change; one option, three
+enums and two card fields are added, the `Host` trait is version 4 and the tape format version 5.
+
+- Chapter 05, *Structured generation*: the `format` section always renders the schema, whatever
+  the backend (a host that enforces it may leave it out of what it sends), so the rendered request
+  and `model.prompt_hash` do not depend on the card; `GenOpts.decoding` (`auto`, `constrained`,
+  `prompted`); `constrained` on a card with `structured: none` is `Unsupported` before admission;
+  the mechanism the host reports is a claim for reporting, checked against what was sent; a schema
+  sent is at most 64 KiB of JSON and 1,024 enum members (`constrained`: `Invalid`; `auto`: not
+  sent, one warning per site).
+- Chapter 06, shared types: `GenOpts.decoding` and `Decoding`; `ModelCard.structured`
+  (`Structured`: `none`, `json_schema`, `grammar`) and `ModelCard.logprobs`; `Rated.mechanism`
+  (`Mechanism`: `native`, `grammar`). Chapter 06, `model`: `model.count_tokens` is evaluated
+  through the host's typed count and taped; `model.chat_as` is evaluated, its instructions
+  rendered by the interpreter.
+- Chapter 10: `HOST_API_VERSION` 4 (`Card.structured`, `Card.logprobs`,
+  `ModelRequest.require_schema`, `ModelResponse.constrained`, the typed `count_tokens` with its
+  `Option<EffectCtx>`, model and `TokenCount`; `ChatRequest.instructions`, `schema`,
+  `require_schema`, `attempt`; `Operation.rendered`); no `Prompt` value crosses the trait, and the
+  guard refuses one that would; `TAPE_VERSION` 5 (card capabilities on `admit`, the mechanism on
+  model entries, `count` entries). Chapter 07: T13.
+- **Readings chosen where the design was silent** (the safer one, recorded here):
+  `decoding` on a call that sends no schema (`model.generate`, `model.complete`) changes nothing;
+  a host's mechanism claim for a request without a schema is refused live as well as in replay
+  (`Unsupported`); "enum members" are the elements of every `enum` list and every `const` in the
+  schema; an admission's `model` record without the card fields reads as `none` and `false`, and
+  is then checked in replay like any other; `model.count_tokens` of a `Conversation` stays the
+  engine operation it was (the typed `Countable` has no conversation, and the conversation is the
+  engine's); `Structured`'s `none` is added by the checker, as `ContextMode`'s is, since it is a
+  keyword.
+- **Deviations from the design, for root's acceptance:** `model.chat_as` is evaluated (chapter 06
+  said it waits for stage 13): it is the main `Prompt` argument the binding rule moves, and its
+  request needs the schema, so `ChatRequest` also gains `schema`, `require_schema` and `attempt`,
+  beyond the design's list (one bump, as Q7 decided). `model.loop` still raises `Unsupported`.
+- **Compatibility.** `HOST_API_VERSION` 4: a host written for 3 fails to build (`RatioHost`
+  asserts the version). `TAPE_VERSION` 5: a version 4 tape is refused by its version. No
+  `IR_VERSION` change; the request digest of every call without `decoding` is unchanged (a test
+  pins them against the previous release), and package IR hashes do not change; closure hashes
+  do (they cover the built-in tables and the prelude). A context operation's request digest
+  covers its rendered prompt's canonical text. The guard refuses (`Invalid`) a `Prompt` value
+  anywhere in what it forwards, so `log.*` with a prompt as `data`, `trace.event` with a prompt,
+  and a tool argument holding one now fail; pass `model.render(p)` instead. Every count of
+  a secret for a hosted model is `Denied { by: secrecy }` (a program's, admission's count of an
+  embedding's texts, and `model.count_tokens` of a labelled conversation), and a count's `model`
+  that names no model is `Invalid`. Chapter 07, T14: a `count` entry shows a secret's token count in a headless
+  tape.
+
+**Changes in draft 0.34** (kept for reference). Confidence, rated replies and cascades (slice R; design
 `llm-control.md`, MR-1 to MR-4 and MR-7). No grammar change; two built-ins, four shared types and
 one warning are added, and the tape format is version 4.
 

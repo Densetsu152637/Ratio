@@ -33,10 +33,10 @@ use std::time::{Duration, Instant};
 
 use crate::frame::{FrameCtx, FrameKind, FrameOrigin, Location, MainSystem, Scope, check_within};
 use crate::host::{
-    ApprovalRequest, CancelClass, CancelOutcome, ChatRequest, ConvId, ConvSelector, Countable,
-    DeniedBy, Digest, EffectCtx, EffectKey, Finish, FrameOutcome, Host, HostError, HostFuture,
-    Labelled, ModelCard, ModelRef, ModelRequest, ModelResponse, Operation, RatioEvent, SinkRule,
-    TokenLogprob, ToolClass, ToolInvocation, ToolOutcome, Usage, sink_rule,
+    ApprovalRequest, CancelClass, CancelOutcome, ChatRequest, ConvId, ConvSelector, CountMethod,
+    Countable, DeniedBy, Digest, EffectCtx, EffectKey, Finish, FrameOutcome, Host, HostError,
+    HostFuture, Labelled, ModelCard, ModelRef, ModelRequest, ModelResponse, Operation, RatioEvent,
+    SinkRule, TokenCount, TokenLogprob, ToolClass, ToolInvocation, ToolOutcome, Usage, sink_rule,
 };
 use crate::labels::Labels;
 use crate::value::Value;
@@ -278,6 +278,14 @@ struct State {
     /// Calls the script could not answer, with why (the test fails on any).
     script_failures: Vec<String>,
     cards: HashMap<String, ModelCard>,
+    /// Programs' counts received (slice D), with their model.
+    counts: Vec<(String, Countable)>,
+    /// Every count received, admission's included.
+    count_calls: usize,
+    /// Chat requests received, as the host saw them.
+    chats: Vec<ChatRequest>,
+    /// Engine operations received whole (their rendered prompt arguments included).
+    operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
     /// `[harness.settings."<package>"]` of the user's and the environment's configuration, by
     /// `(package, key)`: what `meta.setting` is answered from (a key not listed is unset).
@@ -330,6 +338,9 @@ pub struct ScriptedHost {
     frozen: AtomicBool,
     instant: AtomicBool,
     count_fails: AtomicBool,
+    /// Breaks the decoding contract (slice D): 1 answers a request that requires its schema
+    /// enforced without a mechanism; 2 claims `grammar` for every request.
+    lax_decoding: std::sync::atomic::AtomicU8,
     /// A call in a concurrent branch takes only a reply that names it (the testing host).
     strict: AtomicBool,
     /// The wall clock: UTC microseconds, advanced a millisecond at every reading.
@@ -370,6 +381,7 @@ impl ScriptedHost {
             frozen: AtomicBool::new(false),
             instant: AtomicBool::new(false),
             count_fails: AtomicBool::new(false),
+            lax_decoding: std::sync::atomic::AtomicU8::new(0),
             strict: AtomicBool::new(false),
             wall: std::sync::atomic::AtomicI64::new(WALL_START),
         }
@@ -639,6 +651,20 @@ impl ScriptedHost {
         self
     }
 
+    /// A host that breaks the decoding contract (slice D): it answers a request with
+    /// `require_schema` without enforcing the schema (no mechanism reported).
+    pub fn ignore_require_schema(&self) -> &Self {
+        self.lax_decoding.store(1, Ordering::SeqCst);
+        self
+    }
+
+    /// A host that breaks the decoding contract (slice D): it claims `grammar` for every reply,
+    /// a request without a schema included.
+    pub fn claim_grammar(&self) -> &Self {
+        self.lax_decoding.store(2, Ordering::SeqCst);
+        self
+    }
+
     /// A host whose tokenizer fails.
     pub fn failing_tokenizer(&self) -> &Self {
         self.count_fails.store(true, Ordering::SeqCst);
@@ -690,6 +716,30 @@ impl ScriptedHost {
     #[must_use]
     pub fn asked(&self) -> Vec<ApprovalRequest> {
         lock(&self.st).asked.clone()
+    }
+
+    /// Every program's count received (`model.count_tokens`), with its model.
+    #[must_use]
+    pub fn counts(&self) -> Vec<(String, Countable)> {
+        lock(&self.st).counts.clone()
+    }
+
+    /// How many counts the host was asked for, admission's included.
+    #[must_use]
+    pub fn count_calls(&self) -> usize {
+        lock(&self.st).count_calls
+    }
+
+    /// Every engine operation received whole, its rendered prompt arguments included.
+    #[must_use]
+    pub fn operations(&self) -> Vec<Operation> {
+        lock(&self.st).operations.clone()
+    }
+
+    /// Every chat request received (`model.chat`, `model.chat_as`), as the host saw it.
+    #[must_use]
+    pub fn chats(&self) -> Vec<ChatRequest> {
+        lock(&self.st).chats.clone()
     }
 
     /// The model requests received.
@@ -1279,7 +1329,30 @@ impl Host for ScriptedHost {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
+        // What the backend enforces of a schema (slice D): its card says. A request that requires
+        // it on a model that enforces none is refused before it is sent, as the contract says.
+        let structured = self
+            .resolve_model(&frame, &req.model)
+            .map_or(crate::frame::Structured::None, |c| c.card.structured);
+        let lax = self.lax_decoding.load(Ordering::SeqCst);
+        let constrained = match (lax, structured) {
+            (2, _) => Some(crate::host::Mechanism::Grammar),
+            (1, _) => None,
+            (_, crate::frame::Structured::JsonSchema) if req.schema.is_some() => {
+                Some(crate::host::Mechanism::Native)
+            }
+            (_, crate::frame::Structured::Grammar) if req.schema.is_some() => {
+                Some(crate::host::Mechanism::Grammar)
+            }
+            _ => None,
+        };
+        let refuse = req.require_schema && lax == 0 && constrained.is_none();
         Box::pin(async move {
+            if refuse {
+                return Err(HostError::unsupported(
+                    "this backend cannot enforce the schema the request requires",
+                ));
+            }
             lock(&self.st).model_calls.push(req.clone());
             if req.secret {
                 let local = self
@@ -1330,6 +1403,7 @@ impl Host for ScriptedHost {
                 usage,
                 tokens,
                 finish: r.finish,
+                constrained,
             })
         })
     }
@@ -1349,8 +1423,17 @@ impl Host for ScriptedHost {
     fn count_tokens(
         self: Arc<Self>,
         _: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
         what: Countable,
-    ) -> HostFuture<Result<u64, HostError>> {
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        {
+            let mut st = lock(&self.st);
+            st.count_calls += 1;
+            if cx.is_some() {
+                st.counts.push((model.0.to_string(), what.clone()));
+            }
+        }
         let n = match &what {
             Countable::Text(t) => (t.value.len() as u64).div_ceil(4),
             Countable::Rendered(r) => (r.len() as u64).div_ceil(4),
@@ -1364,7 +1447,11 @@ impl Host for ScriptedHost {
                     message: Labelled::plain("the tokenizer failed".to_owned()),
                 });
             }
-            Ok(n)
+            // One token per four bytes: the engine's fallback rate.
+            Ok(TokenCount {
+                tokens: n,
+                method: CountMethod::Estimated,
+            })
         })
     }
 
@@ -1437,14 +1524,18 @@ impl Host for ScriptedHost {
         _: ConvId,
         req: ChatRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
+        lock(&self.st).chats.push(req.clone());
+        // A chat is answered as a model call of its instructions (`model.chat_as`'s, rendered by
+        // the interpreter; none for `model.chat`).
         let m = ModelRequest {
             builtin: req.builtin,
             model: req.model.unwrap_or_else(|| ModelRef(Arc::from("default"))),
-            rendered: Arc::default(),
+            rendered: req.instructions.unwrap_or_default(),
             max_tokens: req.max_tokens,
             options: req.options,
-            schema: None,
-            attempt: 0,
+            schema: req.schema,
+            require_schema: req.require_schema,
+            attempt: req.attempt,
             temperature: None,
             logprobs: false,
             raw: false,
@@ -1594,6 +1685,7 @@ impl Host for ScriptedHost {
         let answer = {
             let mut st = lock(&self.st);
             st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
+            st.operations.push(op.clone());
             let queued = st.ops.get_mut(&*op.builtin).and_then(VecDeque::pop_front);
             match queued {
                 None if &*op.builtin == "meta.setting" => {

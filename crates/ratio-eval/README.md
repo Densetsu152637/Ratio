@@ -547,7 +547,7 @@ refused (`Repeated`, or `Unknown` when it names no parameter), escaped spellings
 
 ## The host, the scheduler and the tape (stage 11a)
 
-**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 3 since stage 12, which sends model requests rendered and adds streaming) is everything outside
+**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 4 since slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
 the interpreter: model calls (`generate`, `embed`, `count_tokens`, `resolve_model`), tool calls
 (`call_tool`, `tool_class`, `is_secret_path`, `source_labels`), conversations (`conversation`,
 `conversation_digest`, `conversation_labels`, `chat`), frames (`open_frame`, `close_frame`), the engine's operations
@@ -674,7 +674,7 @@ first runs the call, a session stop drains). A host supplies a `Fixture`; `Scrip
 `ScriptedHost`'s. The scheduler's own cancellation cases (race and the fence, re-parenting,
 `defer`, a command killed by its timeout but not by a race) are `tests/scheduler.rs`.
 
-**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 4 since slice R, which added the `cap` event of a cascade's `budget` node; 3, stage 12, added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
+**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 5 since slice D, which added the card's decoding capabilities to `admit`, the mechanism to model entries and `count` entries; 4, slice R, added the `cap` event of a cascade's `budget` node; 3, stage 12, added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
 (uncompressed: `.jsonl.zst` compression is the host's, applied to the file): a header (tape and
 IR versions, the library version, the mode, the turn's seed, the session frame's caps and
 width), blob lines (a body above 1 KiB, once, named by its BLAKE3 digest; in a headless tape a
@@ -1004,11 +1004,39 @@ Replay checks the program's `budget` against the `cap` event and takes the node'
 `carry: true` adds the rejected candidate's reply, framed as data, to the next tier's prompt.
 Tests: `tests/cascade.rs`.
 
-**Not in this stage** (they need the engine's conversations, stage 13): `model.chat_as` and
-`model.loop` raise `Unsupported`; `model.chat` reaches `Host::chat` and returns the reply text.
+**Not in this stage** (it needs the engine's tool loop, stage 13): `model.loop` raises
+`Unsupported`; `model.chat` reaches `Host::chat` and returns the reply text.
 `think.scratchpad`, `think.note` and `think.notes` arrive with a later stage
-(`Unsupported`). `think.clarify` and the engine reads (`model.count_tokens`, `window`,
-`resolve`, `list`, `current`, `can_reason`) are host operations.
+(`Unsupported`). `think.clarify` and the engine reads (`window`, `resolve`, `list`, `current`,
+`can_reason`, and `model.count_tokens` of a conversation) are host operations.
+
+**Constrained decoding and the typed count** (slice D, design CD-1 to CD-4, CD-6 and CB-3's
+count route; `HOST_API_VERSION` 4, `TAPE_VERSION` 5). The model card says what the backend can
+enforce of a schema (`Card::structured`: `None`, `JsonSchema`, `Grammar`) and whether it gives
+log probabilities. `GenOpts.decoding` ([`src/model/ask.rs`](src/model/ask.rs)) decides what a
+structured request sends: `auto` (absent) sends the schema; `prompted` sends none (the rendered
+`format` part still holds it, so the rendered request and its prompt hash never depend on the
+backend); `constrained` sends it with `ModelRequest::require_schema`, and the scheduler refuses
+it before counting or admitting anything (`Unsupported`) on a card that enforces none
+([`src/driver.rs`](src/driver.rs), `decoding_check`). A schema over 64 KiB or 1,024 enum members
+is `Invalid` under `constrained` and not sent under `auto` (one warning per site). The host
+reports the mechanism it used (`ModelResponse::constrained`); the task refuses a claim for a
+request that sent no schema, and a `constrained` reply without one (`Unsupported`), and keeps it
+for `Rated.mechanism`; replies are validated and repaired whatever the host said. On the tape
+the admission's `model` record carries the card's `structured` and `logprobs`, checked in replay
+against the card the replaying host resolves; a model entry carries the mechanism, checked in
+replay against the rebuilt request (`Replay` at its key). `Host::count_tokens` takes the model
+and an `Option<EffectCtx>`: admission counts with `None` (never recorded; a `None` count in
+replay is a divergence), and `model.count_tokens` of text or a prompt is a program's count, an
+effect with `Some(cx)` answered `{ method, tokens }`, taped as a `count` entry and replayed from
+it after its digest check; its result carries what it counted's labels. **No host renders a
+`Prompt`:** `model.chat_as` is evaluated, its instructions (with the `format` part) rendered here
+and sent as `ChatRequest::instructions` with its schema; `context.new`, `context.append_user`
+and `context.fits` send their prompt arguments rendered in `Operation::rendered`
+([`src/host/bridge.rs`](src/host/bridge.rs), `prompt_param`); the guard refuses a `Prompt` value
+anywhere else in a request (`Invalid`). The contract suite ([`src/host_tests.rs`](src/host_tests.rs),
+`decoding`) checks a host's side. Tests: `tests/decoding.rs` (which also pins the request digests
+of the calls that existed before, and of the `conformance/tests/` cases).
 
 ## The test runner and scored suites (slice T)
 
