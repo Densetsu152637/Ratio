@@ -73,8 +73,9 @@ use crate::value::Value;
 /// `cost` and `model_calls` only). The cascade's admissions and refusals name the node as their
 /// `frame`; a refusal the node itself gave says `"by":"cap"`. On load the node is rebuilt under
 /// its frame's like a frame's node, every admission naming it is checked against it and its
-/// ancestors, `"by":"cap"` against which node refused, and a node named twice, below an
-/// unknown frame, or with another cap is refused; in replay the program's `budget` must equal
+/// ancestors and its key against the node's frame, `"by":"cap"` against which node refused,
+/// and a node named twice, not by a call of its frame, below an unknown frame, or with another
+/// cap is refused; in replay the program's `budget` must equal
 /// the event's caps, and each attempt's recorded admission must name the node; a rated entry's
 /// `model` must be the name the replaying host resolves. A rated model call's entry (a cascade's
 /// attempt, `model.generate_rated`) is `{ text, tokens?, usage: { input, output, cost },
@@ -1074,6 +1075,8 @@ pub trait Tape: Send + Sync {
     ) -> Result<(), String>;
     /// The recorded admission under `key` (replay): an effect's key, or `key~i`.
     fn admission_named(&self, key: &str) -> Option<Decision>;
+    /// The frame (or cascade node) the recorded admission or refusal of `key` names (replay).
+    fn admitted_in(&self, key: &str) -> Option<String>;
     /// What the admission recorded under `key` held (replay): the replay holds the same on
     /// its own ledgers.
     fn held_named(&self, key: &str) -> Option<Amounts>;
@@ -1159,10 +1162,6 @@ pub trait Tape: Send + Sync {
     /// Whether the recorded refusal of `key` was its cascade node's own (replay).
     fn cap_refused(&self, _key: &str) -> bool {
         false
-    }
-    /// The frame (or cascade node) the recorded admission or refusal of `key` names (replay).
-    fn admitted_in(&self, _key: &str) -> Option<String> {
-        None
     }
     /// Checks a rated call's resolved model against the `model` its entry recorded (replay):
     /// a replaying host that resolves the model to another name diverges.
@@ -1313,6 +1312,8 @@ struct Loaded {
     /// charges on its own ledgers.
     held: HashMap<String, Amounts>,
     completed: HashMap<String, Amounts>,
+    /// The frame (or cascade node) each admission and refusal names, by key.
+    admitted_in: HashMap<String, String>,
     /// The room each frame opens with in replay, by its path (see [`Tape::frame_room`]).
     rooms: HashMap<String, Caps>,
     cancels: HashMap<String, (u64, u64)>,
@@ -1337,8 +1338,6 @@ struct Loaded {
     caps: HashMap<String, (String, Caps)>,
     /// Refusals a cascade node gave itself, by key.
     cap_refusals: HashSet<String>,
-    /// The frame or cascade node each admission and refusal names, by key.
-    admitted_in: HashMap<String, String>,
 }
 
 #[derive(Debug, Default)]
@@ -2186,7 +2185,22 @@ impl Tape for TapeHost {
     }
 
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx) {
-        if self.replaying() {
+        if let Some(l) = self.loaded() {
+            // The load verified the tape against ledgers built from its header: the header
+            // must be the replaying session's frame, or a roomier one could lift its caps.
+            if l.root != *root.path {
+                self.diverge(format!(
+                    "the tape's root `{}` is not the session's `{}`",
+                    l.root, root.path
+                ));
+            } else if l.root_caps != root.scope.budget {
+                self.diverge("the tape's root caps are not the session's".to_owned());
+            } else if l.root_width != root.scope.width {
+                self.diverge(format!(
+                    "the tape's root width {} is not the session's {}",
+                    l.root_width, root.scope.width
+                ));
+            }
             return;
         }
         let o = self.options();
@@ -2314,6 +2328,10 @@ impl Tape for TapeHost {
 
     fn admission_named(&self, key: &str) -> Option<Decision> {
         self.loaded()?.admissions.get(key).copied()
+    }
+
+    fn admitted_in(&self, key: &str) -> Option<String> {
+        self.loaded()?.admitted_in.get(key).cloned()
     }
 
     fn held_named(&self, key: &str) -> Option<Amounts> {
@@ -2500,10 +2518,6 @@ impl Tape for TapeHost {
 
     fn cap_refused(&self, key: &str) -> bool {
         self.loaded().is_some_and(|l| l.cap_refusals.contains(key))
-    }
-
-    fn admitted_in(&self, key: &str) -> Option<String> {
-        self.loaded()?.admitted_in.get(key).cloned()
     }
 
     fn check_rated_model(&self, key: &str, model: &str) -> Result<(), String> {
@@ -3010,6 +3024,45 @@ fn check_streams(l: &Loaded) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the effect key `key` (or a sub-key `key~i`) is of the frame `frame`: the frame is
+/// the turn's `root` or ends in a frame segment (`<name>@s<site>#<occurrence>`, the only kind
+/// holding `@`), and the key is the frame's path, then only branch segments, then its
+/// `e<site>#<occurrence>`. An admission or refusal recorded in another frame would charge, or
+/// be checked against, that frame's ledgers instead of the call's own.
+fn in_frame(key: &str, frame: &str, root: &str) -> bool {
+    if frame != root && !frame.rsplit('/').next().is_some_and(|s| s.contains('@')) {
+        return false;
+    }
+    let Some(rest) = key.strip_prefix(frame).and_then(|r| r.strip_prefix('/')) else {
+        return false;
+    };
+    let mut segments: Vec<&str> = rest.split('/').collect();
+    let Some(effect) = segments.pop() else {
+        return false;
+    };
+    let effect = effect.split_once('~').map_or(effect, |(e, _)| e);
+    effect.starts_with('e')
+        && !effect.contains('@')
+        && segments.iter().all(|s| !s.is_empty() && !s.contains('@'))
+}
+
+/// Whether a `frame` event's `path` has the shape of a frame opened in `parent`: the parent's
+/// path itself (an entry), or the parent's path, then only branch segments, then one frame
+/// segment (the only kind holding `@`).
+fn frame_shaped(path: &str, parent: &str) -> bool {
+    if path == parent {
+        return true;
+    }
+    let Some(rest) = path.strip_prefix(parent).and_then(|r| r.strip_prefix('/')) else {
+        return false;
+    };
+    let mut segments: Vec<&str> = rest.split('/').collect();
+    let Some(own) = segments.pop() else {
+        return false;
+    };
+    own.contains('@') && segments.iter().all(|s| !s.is_empty() && !s.contains('@'))
+}
+
 /// Verifies the tape against itself: the turn sequence is numbered without gaps; replaying
 /// its ledger events in sequence order into ledgers built from its frame events reproduces
 /// every admission (its reservation and effective `max_tokens`), refusal and completion; the
@@ -3026,8 +3079,9 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
     nodes.insert(&l.root, root);
     // Cascade nodes (`cap` events), apart from frames: no frame opens below one, and only
     // model admissions name one.
-    // Each with the node of the frame it is under: a cascade's refusal is its frame's first.
-    let mut cap_nodes: HashMap<&str, (NodeId, NodeId)> = HashMap::new();
+    // Each with the node of the frame it is under (a cascade's refusal is its frame's first)
+    // and that frame's path (its calls' own frame).
+    let mut cap_nodes: HashMap<&str, (NodeId, NodeId, &str)> = HashMap::new();
     let admit = |n: NodeId, outer: Option<NodeId>, call: &ModelCall| match outer {
         Some(o) => ledgers.admit_model_within(n, o, call),
         None => ledgers.admit_model(n, call),
@@ -3123,6 +3177,12 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 width,
                 ..
             } => {
+                if !frame_shaped(path, parent) {
+                    return Err(format!(
+                        "{}: the frame `{path}` is not a frame path below `{parent}`",
+                        at()
+                    ));
+                }
                 let p = *nodes
                     .get(parent.as_str())
                     .ok_or_else(|| format!("{}: a frame below an unknown frame", at()))?;
@@ -3136,6 +3196,13 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 nodes.insert(path, n);
             }
             Event::Cap { node, frame, caps } => {
+                // The node is named by the key of the cascade's first call, of its frame.
+                if !in_frame(node, frame, &l.root) {
+                    return Err(format!(
+                        "{}: the cascade node `{node}` is not a call of `{frame}`",
+                        at()
+                    ));
+                }
                 let p = *nodes
                     .get(frame.as_str())
                     .ok_or_else(|| format!("{}: a cascade node below an unknown frame", at()))?;
@@ -3148,7 +3215,7 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 let n = ledgers
                     .open(p, *caps, 1)
                     .ok_or_else(|| format!("{}: a cascade node below a closed frame", at()))?;
-                cap_nodes.insert(node, (n, p));
+                cap_nodes.insert(node, (n, p, frame));
             }
             Event::Admit {
                 key,
@@ -3157,7 +3224,15 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 max,
                 model,
             } => {
+                // A cascade's attempt is admitted against its node, which is under the call's
+                // own frame; any other call in that frame.
                 let cap = model.and(cap_nodes.get(frame.as_str()).copied());
+                if !in_frame(key, cap.map_or(frame.as_str(), |c| c.2), &l.root) {
+                    return Err(format!(
+                        "{}: `{key}` is admitted in `{frame}`, not its own frame",
+                        at()
+                    ));
+                }
                 let n = nodes
                     .get(frame.as_str())
                     .copied()
@@ -3190,8 +3265,15 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 by_cap,
             } => {
                 // A refusal must have been one: the same admission is refused now, by the
-                // same budget, and (a cascade's) by the node the tape says.
+                // same budget, in the call's own frame, and (a cascade's) by the node the tape
+                // says, which is under that frame.
                 let outer = model.and(cap_nodes.get(frame.as_str()).copied());
+                if !in_frame(key, outer.map_or(frame.as_str(), |c| c.2), &l.root) {
+                    return Err(format!(
+                        "{}: `{key}` is refused in `{frame}`, not its own frame",
+                        at()
+                    ));
+                }
                 let cap = outer.map(|c| c.0);
                 let n = nodes
                     .get(frame.as_str())
@@ -3384,4 +3466,46 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod frame_of_key {
+    use super::in_frame;
+
+    #[test]
+    fn a_key_is_of_its_frame_alone() {
+        assert!(in_frame("turn/e3#0", "turn", "turn"));
+        assert!(in_frame("turn/e3#0~2", "turn", "turn"));
+        assert!(in_frame(
+            "turn/h@s1#0/c4#0.b1/c9#2.fold/e3#1",
+            "turn/h@s1#0",
+            "turn"
+        ));
+        // A frame below, or above, is another frame.
+        assert!(!in_frame("turn/h@s1#0/e3#0", "turn", "turn"));
+        assert!(!in_frame("turn/e3#0", "turn/h@s1#0", "turn"));
+        assert!(!in_frame("turn/c4#0.b1/h@s1#0/e3#0", "turn", "turn"));
+        // A sibling whose path starts with the frame's is not it.
+        assert!(!in_frame("turn/h@s1#01/e3#0", "turn/h@s1#0", "turn"));
+        assert!(!in_frame("turn//e3#0", "turn", "turn"));
+        assert!(!in_frame("turn/c4#0.b1", "turn", "turn"));
+        // A frame must be the root or end in a frame segment.
+        assert!(!in_frame(
+            "turn/h@s1#0/c4#0.b1/e3#0",
+            "turn/h@s1#0/c4#0.b1",
+            "turn"
+        ));
+    }
+
+    #[test]
+    fn a_frame_path_is_its_parents_then_one_frame_segment() {
+        use super::frame_shaped;
+        assert!(frame_shaped("turn", "turn"));
+        assert!(frame_shaped("turn/h@s1#0", "turn"));
+        assert!(frame_shaped("turn/h@s1#0/c4#0.b1/with@s9#0", "turn/h@s1#0"));
+        assert!(!frame_shaped("turn/h@s1#0/c4#0.b1", "turn/h@s1#0"));
+        assert!(!frame_shaped("turn/h@s1#0/g@s2#0", "turn"));
+        assert!(!frame_shaped("turn/h@s1#01", "turn/h@s1#0"));
+        assert!(!frame_shaped("turn//h@s1#0", "turn"));
+    }
 }

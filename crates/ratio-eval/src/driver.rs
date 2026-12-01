@@ -1464,18 +1464,24 @@ impl Scheduler {
             let hold_on = cap.and_then(CapNode::node).unwrap_or(frame.node);
             for i in 0..n {
                 let k = sub_key(key, i);
-                // A cascade's attempt must have been admitted against its node: a tape that
-                // admitted it in the frame alone would lift the node's caps.
-                if let Some(name) = cap.and_then(CapNode::name)
-                    && t.admitted_in(&k).as_deref() != Some(&*name)
-                {
-                    return Err(Refusal(self.diverged(
-                        id,
-                        &format!("the tape does not admit `{k}` against its cascade node `{name}`"),
-                        loc,
-                    )));
-                }
+                // The admission must name the ledgers it holds on (the load checks it too): a
+                // cascade's attempt its node, since a tape that admitted it in the frame alone
+                // would lift the node's caps; any other call its own frame.
+                let node = cap.and_then(CapNode::name);
+                let own = node.as_deref().unwrap_or(&*key.frame);
+                let named = t.admitted_in(&k);
                 let fail = match t.admission_named(&k) {
+                    Some(_) if named.as_deref() != Some(own) => self.diverged(
+                        id,
+                        &if node.is_some() {
+                            format!(
+                                "the tape does not admit `{k}` against its cascade node `{own}`"
+                            )
+                        } else {
+                            format!("the tape admits `{k}` outside its frame `{own}`")
+                        },
+                        loc,
+                    ),
                     Some(Decision::Admit(max)) => {
                         if let Some(slot) = model_max_tokens(call) {
                             *slot = max;

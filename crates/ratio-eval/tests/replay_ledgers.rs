@@ -589,3 +589,194 @@ fn main() -> Int {
         "the node stops the cascade after its second attempt"
     );
 }
+
+/// A crafted tape that records a call's admission in another frame (a roomier parent) would
+/// charge that frame's ledgers in replay instead of the call's own: it is refused when it
+/// loads, before anything runs.
+#[test]
+fn an_admission_moved_to_another_frame_is_refused_at_load() {
+    let p = support::prepared(SEQUENTIAL);
+    let (rec, text) = record(&p, models, 0);
+    assert_eq!(shown(&p, &rec.finished), "\"inner\"");
+    let inner = "turn/with@s17#0/with@s35#0";
+    let parent = "turn/with@s17#0";
+    let line = text
+        .lines()
+        .find(|l| {
+            l.contains("\"ev\":\"admit\"")
+                && l.contains(&format!("\"key\":\"{inner}/e"))
+                && l.contains(&format!("\"frame\":\"{inner}\""))
+        })
+        .expect("an admission in the inner block");
+    let moved = line.replace(
+        &format!("\"frame\":\"{inner}\""),
+        &format!("\"frame\":\"{parent}\""),
+    );
+    let crafted = text.replace(line, &moved);
+    refused_at_load(&p, &crafted, &["not its own frame"]);
+}
+
+/// A cascade in a `with` block: its attempts' admissions name its node (under the block's
+/// frame) and replay honestly; a crafted tape that moves one into another frame (the turn's),
+/// or that opens the node under that other frame, is refused when it loads.
+#[test]
+fn a_cascade_admission_moved_to_another_frame_is_refused_at_load() {
+    let p = support::prepared(
+        r#"
+fn main() -> Int {
+  with { budget: { tokens: 5000, cost: $10, model_calls: 6 } } {
+    let c = model.cascade::<Str>(prompt { task "fix it" }, tiers: ["m", "m", "m"],
+      min_confidence: 0.5, budget: { model_calls: 2, tokens: 2000 })
+    c.tier
+  }
+}
+"#,
+    );
+    let (rec, text) = record(&p, models, 0);
+    let honest = replay(&p, models, &text, None);
+    assert_eq!(shown(&p, &honest.finished), shown(&p, &rec.finished));
+    let cap = text
+        .lines()
+        .find(|l| l.contains("\"ev\":\"cap\""))
+        .expect("a cap event");
+    let node = cap
+        .split("\"node\":\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("the node's name");
+    let frame = cap
+        .split("\"frame\":\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("the node's frame");
+    assert_ne!(frame, "turn", "the cascade runs in the block's frame");
+    let line = text
+        .lines()
+        .find(|l| l.contains("\"ev\":\"admit\"") && l.contains(&format!("\"frame\":\"{node}\"")))
+        .expect("an attempt admitted against the node");
+    // An attempt admitted in the turn's frame instead of its node.
+    let moved = line.replace(&format!("\"frame\":\"{node}\""), "\"frame\":\"turn\"");
+    refused_at_load(&p, &text.replace(line, &moved), &["not its own frame"]);
+    // The node itself opened under the turn's frame, its attempts still naming it.
+    let reopened = cap.replace(&format!("\"frame\":\"{frame}\""), "\"frame\":\"turn\"");
+    refused_at_load(
+        &p,
+        &text.replace(cap, &reopened),
+        &["is not a call of", "not its own frame"],
+    );
+}
+
+/// Loads `crafted`: it must be refused before anything runs, with one of `why`, and a replay
+/// of it raises `Replay`.
+fn refused_at_load(p: &Arc<Prepared>, crafted: &str, why: &[&str]) {
+    let inner_host = host(models, 0);
+    inner_host.load(p);
+    let tape = TapeHost::replay(
+        Arc::clone(&inner_host) as Arc<dyn Host>,
+        crafted,
+        ReplayOptions::default(),
+    )
+    .expect("the tape parses");
+    let got = tape.divergence().expect("refused when it loads");
+    assert!(why.iter().any(|w| got.contains(w)), "{got}");
+    let r = replay(p, models, crafted, None);
+    assert!(
+        shown(p, &r.finished).starts_with("raise Replay"),
+        "{}",
+        shown(p, &r.finished)
+    );
+}
+
+/// A crafted tape that adds a frame event whose path is a branch's (the true frame and a
+/// branch segment, which no frame has) and moves a call of that branch into it: refused when
+/// it loads, by the frame's shape.
+#[test]
+fn an_admission_moved_into_a_fabricated_branch_frame_is_refused_at_load() {
+    let p = support::prepared(CONCURRENT);
+    let (rec, text) = record(&p, models, 0);
+    assert_eq!(shown(&p, &rec.finished), "[\"a\",\"b\"]");
+    let frame = "turn/with@s30#0";
+    let branch = format!("{frame}/c36#0.b1");
+    let line = text
+        .lines()
+        .find(|l| {
+            l.contains("\"ev\":\"admit\"")
+                && l.contains(&format!("\"key\":\"{branch}/e"))
+                && l.contains(&format!("\"frame\":\"{frame}\""))
+        })
+        .expect("an admission in the second branch");
+    let fabricated = format!(
+        "{{\"seq\":0,\"ev\":\"frame\",\"path\":\"{branch}\",\"parent\":\"{frame}\",\"caps\":{{\"tokens\":null,\"cost\":null,\"wall\":null,\"steps\":null,\"model_calls\":null,\"tool_calls\":null}},\"width\":16}}"
+    );
+    let moved = line.replace(
+        &format!("\"frame\":\"{frame}\""),
+        &format!("\"frame\":\"{branch}\""),
+    );
+    // The fabricated frame goes just before the admission, and the sequence is renumbered.
+    let mut seq = 0u64;
+    let crafted: String = text
+        .lines()
+        .flat_map(|l| {
+            if l == line {
+                vec![fabricated.clone(), moved.clone()]
+            } else {
+                vec![l.to_owned()]
+            }
+        })
+        .map(|l| {
+            if let Some(rest) = l.strip_prefix("{\"seq\":") {
+                seq += 1;
+                let tail = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                format!(
+                    "{{\"seq\":{seq}{tail}
+"
+                )
+            } else {
+                format!(
+                    "{l}
+"
+                )
+            }
+        })
+        .collect();
+    // The frame's shape is checked first (the frame event comes before the admission);
+    // `in_frame`'s own rule for such a frame is pinned by the tape module's unit tests.
+    refused_at_load(&p, &crafted, &["is not a frame path below"]);
+}
+
+/// A crafted header whose root caps or width are not the replaying session's frame's (a
+/// roomier one would let the tape's admissions, verified against ledgers built from the
+/// header, pass the session's real caps): the replay diverges when the turn starts.
+#[test]
+fn a_header_with_other_root_caps_or_width_than_the_session_diverges() {
+    let p = support::prepared(SEQUENTIAL);
+    let (rec, text) = record(&p, models, 0);
+    assert_eq!(shown(&p, &rec.finished), "\"inner\"");
+    let (header, rest) = text.split_once('\n').expect("a header line");
+    let steps = header
+        .split("\"steps\":")
+        .nth(1)
+        .and_then(|t| t.split([',', '}']).next())
+        .expect("the root's steps cap")
+        .to_owned();
+    let roomier = header.replacen(
+        &format!("\"steps\":{steps}"),
+        &format!("\"steps\":{}", steps.parse::<u64>().unwrap_or(0) * 2 + 1),
+        1,
+    );
+    let wider = header.replacen("\"width\":16", "\"width\":17", 1);
+    assert_ne!(roomier, header);
+    assert_ne!(wider, header);
+    for (crafted, why) in [
+        (roomier, "the tape's root caps are not the session's"),
+        (wider, "the tape's root width 17 is not the session's 16"),
+    ] {
+        let tape = format!("{crafted}\n{rest}");
+        let r = replay(&p, models, &tape, None);
+        let got = shown(&p, &r.finished);
+        assert!(
+            got.starts_with("raise Replay") && got.contains(why),
+            "{got}"
+        );
+    }
+}

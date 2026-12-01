@@ -795,11 +795,11 @@ fn r4_sub_call_admissions_share_their_effects_answer() {
     let held = r#"{"tokens":0,"cost":0,"steps":0,"model_calls":0,"tool_calls":1}"#;
     let header = r#"{"tape":4,"ratio":"0.1.0","ir":2,"mode":"default","headless":false,"seed":"0000000000000000000000000000000000000000000000000000000000000000","root":"turn","caps":{},"width":16}"#;
     let text = format!(
-        "{header}\n{{\"e\":\"k\",\"q\":\"x\",\"v\":[\"u\"]}}\n\
-         {{\"seq\":1,\"ev\":\"admit\",\"key\":\"k\",\"frame\":\"turn\",\"held\":{held},\"max\":null}}\n\
-         {{\"seq\":2,\"ev\":\"admit\",\"key\":\"k~1\",\"frame\":\"turn\",\"held\":{held},\"max\":null}}\n\
-         {{\"seq\":3,\"ev\":\"complete\",\"key\":\"k\",\"actual\":{held}}}\n\
-         {{\"seq\":4,\"ev\":\"complete\",\"key\":\"k~1\",\"actual\":{held}}}\n{{\"end\":\"x\"}}\n"
+        "{header}\n{{\"e\":\"turn/e1#0\",\"q\":\"x\",\"v\":[\"u\"]}}\n\
+         {{\"seq\":1,\"ev\":\"admit\",\"key\":\"turn/e1#0\",\"frame\":\"turn\",\"held\":{held},\"max\":null}}\n\
+         {{\"seq\":2,\"ev\":\"admit\",\"key\":\"turn/e1#0~1\",\"frame\":\"turn\",\"held\":{held},\"max\":null}}\n\
+         {{\"seq\":3,\"ev\":\"complete\",\"key\":\"turn/e1#0\",\"actual\":{held}}}\n\
+         {{\"seq\":4,\"ev\":\"complete\",\"key\":\"turn/e1#0~1\",\"actual\":{held}}}\n{{\"end\":\"x\"}}\n"
     );
     let t = TapeHost::replay(dynh(&scripted()), &text, ReplayOptions::default()).unwrap();
     assert_eq!(t.divergence(), None);
