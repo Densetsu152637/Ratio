@@ -1,7 +1,7 @@
 # Plan: Ratio-side implementation roadmap
 
-Revision: 2026-11-26, end of week (stages 1-8 and 10 merged, spec draft 0.16; 11a in PR #13; C and 9
-converged; coordinator: the "Imperium Implementation" session sets order and priorities)
+Revision: 2026-12-01 (status lines refreshed: Ratio-side stages 1-12, C, 21 and 23 merged; model-control
+slices T, R and D merged, slice E in review; spec draft 0.36)
 
 Goals (each verified by the named check):
 
@@ -166,7 +166,7 @@ Related docs: `spec/10-implementation.md` (authoritative stage definitions), `CO
   propagation tests for every operator; branch restrictions; steps, heap and call-depth limits.
 - Status: done (PR #8, edc3dad, released as v0.1.0)
 
-## Stages 7, 8 done; 9 in review (draft 0.19): Data I, II, III
+## Stages 7, 8, 9 done (draft 0.19): Data I, II, III
 
 - Depends on: 6 (7, then 8, then 9). Owned paths: built-in modules, `conformance/data/**`.
 - Acceptance checks: one conformance test per built-in with each row's failures and label
@@ -245,7 +245,7 @@ PC-4 and PC-9 in 11b).
 
 - 21 (authored and offered harnesses, security review): depends on 12. Checker rules for authored
   harnesses, not-offerable rule, closure hashes, `meta.author`. Ratio side does not block on Imperium.
-  Status: Ratio part in review (branch `feat/wt-s21-authored`; spec draft 0.25). Codes
+  Status: Ratio part done (PR #24, c22d327; spec draft 0.25). Codes
   C0042 to C0045, closure hashes on `ir::Package` and `LoadedProgram::closures`,
   `ratio::authored`, `ratio::decode_arguments`, authored frames never see secrets. HOST_API,
   TAPE and IR versions unchanged (3, 3, 2).
@@ -289,15 +289,15 @@ draft when it merges, one at a time, and the files each slice owns are listed in
 ## Model control: tests, routing, context, decoding and examples (design accepted)
 
 Design: [llm-control.md](../design/llm-control.md), revision 3. Requested by the user and adopted
-in full with the recommended answers (Q1 to Q11). Slices, in order: T (`ratio test` and scored
-evaluation), R (confidence and cascades), D (constrained decoding; `HOST_API_VERSION` 4, which
-also renders `chat` instructions), E (the `examples` section), C (context budgets), X (dynamic
-examples), S (the `priority` clause). Each tape-changing slice bumps `TAPE_VERSION`; each takes
+in full with the recommended answers (Q1 to Q11). Slices, in order: T (`ratio test`; its PR also
+built the suite runner), R (confidence and cascades), D (constrained decoding; `HOST_API_VERSION` 4,
+which also renders `chat` instructions), E (scored suites and baseline comparison, TS-4 and TS-5),
+C (context budgets), X (dynamic examples, the `examples` section), S (the `priority` clause). Each tape-changing slice bumps `TAPE_VERSION`; each takes
 the next free spec draft at merge.
 
-- Status: design accepted. T done (PR #36; draft 0.32); R done (PR #38; draft 0.34); D in
-  review (branch `feat/wt-d-decoding`; draft 0.35; HOST_API_VERSION 4, TAPE_VERSION 5); the
-  other slices pending.
+- Status: design accepted. T done (PR #36; draft 0.32); R done (PR #38; draft 0.34); D done (PR #42,
+  4653bfd; draft 0.35; HOST_API_VERSION 4, TAPE_VERSION 5); E in review (branch
+  `feat/wt-e-suites`; draft 0.36; no trait or tape change); the other slices pending.
 
 ## Stage L: `.ratio` text linter
 
