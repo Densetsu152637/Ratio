@@ -954,6 +954,21 @@ impl PromptedCall {
         };
         let count = b == "model.count_tokens";
         let v = util::arg(c, param).filter(|v| !v.is_none());
+        // A count's `model` must name a model (`"name"` or `ModelRef.Named { id }`): one that
+        // does not is `Invalid`, never a silent fall back to the frame's model.
+        if count
+            && v.as_ref().is_some_and(|v| {
+                v.as_text().is_some() || matches!(v.repr, crate::value::Repr::Prompt(_))
+            })
+            && let Some(m) = util::arg(c, "model").filter(|m| !m.is_none())
+            && crate::host::bridge::model_name(&m).is_none()
+        {
+            return Err(util::invalid(
+                c,
+                "`model.count_tokens`'s `model` must name a model (a name or `ModelRef.Named`)",
+                m.quick(),
+            ));
+        }
         let labels = v.as_ref().map_or(Labels::NONE, Value::quick);
         let rendered = match &v {
             // Rendered as a program's prompt is, framing and all; a system prompt alone

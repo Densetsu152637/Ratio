@@ -46,7 +46,12 @@ enums and two card fields are added, the `Host` trait is version 4 and the tape 
   `IR_VERSION` change; the request digest of every call without `decoding` is unchanged (a test
   pins them against the previous release), and package IR hashes do not change; closure hashes
   do (they cover the built-in tables and the prelude). A context operation's request digest
-  covers its rendered prompt's canonical text.
+  covers its rendered prompt's canonical text. The guard refuses (`Invalid`) a `Prompt` value
+  anywhere in what it forwards, so `log.*` with a prompt as `data`, `trace.event` with a prompt,
+  and a tool argument holding one now fail; pass `model.render(p)` instead. A program's count
+  of a secret for a hosted model is `Denied { by: secrecy }`, and a count's `model` that names no
+  model is `Invalid`. Chapter 07, T14: a `count` entry shows a secret's token count in a headless
+  tape.
 
 **Changes in draft 0.34** (kept for reference). Confidence, rated replies and cascades (slice R; design
 `llm-control.md`, MR-1 to MR-4 and MR-7). No grammar change; two built-ins, four shared types and

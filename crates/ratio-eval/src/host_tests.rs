@@ -920,12 +920,16 @@ pub fn decoding(f: &dyn Fixture) {
         Arc::clone(&host).generate(frame.clone(), cx, plain_request(model.clone(), None, false)),
         Duration::from_secs(10),
     );
-    if let Some(Ok(reply)) = &r {
-        assert!(
+    match &r {
+        Some(Ok(reply)) => assert!(
             reply.constrained.is_none(),
             "a reply to a request without a schema claims the mechanism {:?}",
             reply.constrained
-        );
+        ),
+        other => panic!(
+            "the hosted model must answer a plain request (its scripted endpoint): {:?}",
+            other.as_ref().map(|r| r.as_ref().map(|m| &m.text))
+        ),
     }
     // A request that requires its schema enforced: refused before it is sent on a card that
     // enforces none; answered with the mechanism that did on one that enforces one.
@@ -945,11 +949,18 @@ pub fn decoding(f: &dyn Fixture) {
              `Unsupported` before it is sent: {:?}",
             r.map(|r| r.map(|m| m.text))
         );
-    } else if let Some(Ok(reply)) = &r {
-        assert!(
-            reply.constrained.is_some(),
-            "a reply to a `require_schema` request must say which mechanism enforced it"
-        );
+    } else {
+        match &r {
+            Some(Ok(reply)) => assert!(
+                reply.constrained.is_some(),
+                "a reply to a `require_schema` request must say which mechanism enforced it"
+            ),
+            other => panic!(
+                "a model whose card enforces a schema must answer a `require_schema` request: \
+                 {:?}",
+                other.as_ref().map(|r| r.as_ref().map(|m| &m.text))
+            ),
+        }
     }
     // A count is the same for the same model and input, whoever asks.
     let text = || Countable::Text(Labelled::plain("count these words, please".to_owned()));
@@ -969,6 +980,28 @@ pub fn decoding(f: &dyn Fixture) {
             "equal input and model must give an equal count: {a:?}, {b:?}, {c:?}"
         ),
         other => panic!("a host must count text for a model it resolves: {other:?}"),
+    }
+    // A secret is never sent off the machine to be counted: a program's count of labelled
+    // text for a hosted model is refused, or counted locally (`calibrated`, `estimated`).
+    let secret = Countable::Text(Labelled::new(
+        "the key".to_owned(),
+        crate::labels::Labels::source(0),
+    ));
+    let (cx, _) = effect(8, None);
+    let r = run_for(
+        Arc::clone(&host).count_tokens(frame.clone(), Some(cx), model.clone(), secret),
+        Duration::from_secs(10),
+    );
+    match r {
+        Some(Err(HostError::Denied {
+            by: DeniedBy::Secrecy,
+            ..
+        })) => {}
+        Some(Ok(c)) => assert!(
+            c.method != crate::host::CountMethod::Exact || card.location != Location::Cloud,
+            "a secret counted for a hosted model must be counted on the machine, not by it"
+        ),
+        other => panic!("a count of a secret must be refused or counted locally: {other:?}"),
     }
 }
 
@@ -1135,7 +1168,9 @@ impl Fixture for ScriptedFixture {
             name: Arc::from("hosted"),
             location: Location::Cloud,
             card: crate::frame::Card::default(),
-        });
+        })
+        // The decoding case's plain request.
+        .reply("plain", crate::labels::Labels::NONE);
         let dynh: Arc<dyn Host> = h.clone();
         self.made
             .lock()

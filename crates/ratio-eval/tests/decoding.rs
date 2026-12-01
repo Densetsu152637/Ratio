@@ -748,6 +748,7 @@ fn the_contract_suite_fails_a_host_that_ignores_require_schema() {
                 location: Location::Cloud,
                 card: Card::default(),
             });
+            h.reply("plain", Labels::NONE);
             h.ignore_require_schema();
             h
         }
@@ -789,4 +790,79 @@ fn the_contract_suite_fails_a_host_that_ignores_require_schema() {
         failed.is_err(),
         "the suite must fail a host that ignores `require_schema`"
     );
+}
+
+/// Review S1: a program's count of a secret for a hosted model is refused at the guard as a
+/// model call of it would be (`Denied { by: secrecy }`); a local model's, a public text's and
+/// admission's own (no effect context, of a call already checked) are not.
+#[test]
+fn the_guard_refuses_a_secret_count_for_a_hosted_model() {
+    let h = decoding_host(&[]);
+    let mut hosted = card("cloud");
+    hosted.location = Location::Cloud;
+    hosted.card.local = false;
+    h.card(hosted);
+    let guard = Arc::new(Guard::new(Arc::clone(&h) as Arc<dyn Host>));
+    let cx = EffectCtx {
+        key: EffectKey {
+            frame: Arc::from("turn"),
+            branch: Arc::from(""),
+            site: ([0; 32], 1),
+            occurrence: 0,
+        },
+        cancel: CancelToken::new(),
+        deadline: None,
+    };
+    let secret = || Countable::Text(Labelled::new("the key".to_owned(), Labels::source(0)));
+    let public = || Countable::Text(Labelled::plain("words".to_owned()));
+    let count = |cx: Option<EffectCtx>, model: &str, what: Countable| {
+        ratio_eval::block_on(Arc::clone(&guard).count_tokens(
+            root_frame(),
+            cx,
+            ModelRef(Arc::from(model)),
+            what,
+        ))
+    };
+    let r = count(Some(cx.clone()), "cloud", secret());
+    assert!(
+        matches!(
+            r,
+            Err(HostError::Denied {
+                by: ratio_eval::host::DeniedBy::Secrecy,
+                ..
+            })
+        ),
+        "{r:?}"
+    );
+    assert!(h.counts().is_empty(), "the host never saw it");
+    assert!(count(Some(cx.clone()), "m", secret()).is_ok());
+    assert!(count(Some(cx), "cloud", public()).is_ok());
+    assert!(count(None, "cloud", secret()).is_ok());
+}
+
+/// Review C1: a call recorded on a card that enforces a schema and replayed on one that
+/// enforces none is a `Replay` divergence (the recorded card is checked first), not the live
+/// `Unsupported` of CD-2.
+#[test]
+fn a_constrained_call_replayed_on_a_card_without_structure_diverges() {
+    let p = support::prepared(GENERATE_AS);
+    let h = decoding_host(&[ITEM]);
+    let (f, tape) = record_args(&p, &h, args("gram", "constrained"));
+    assert_eq!(shown(&p, &f), SHOWN);
+    let other = decoding_host(&[]);
+    other.card(card_with("gram", Structured::None));
+    let r = replay(&p, &other, &tape, args("gram", "constrained"));
+    assert_eq!(kind(&p, &r), "Replay", "{}", shown(&p, &r));
+}
+
+/// A count's `model` that names no model is `Invalid`, not the frame's model.
+#[test]
+fn a_count_for_a_model_reference_it_cannot_name_is_invalid() {
+    let p = support::prepared(
+        r#"fn main() -> TokenCount { model.count_tokens("words", model: ModelRef.session) }"#,
+    );
+    let h = decoding_host(&[]);
+    let f = live(&p, &h, Vec::new());
+    assert_eq!(kind(&p, &f), "Invalid", "{}", shown(&p, &f));
+    assert!(h.counts().is_empty());
 }

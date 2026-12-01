@@ -1229,8 +1229,16 @@ impl Scheduler {
             }
         };
         // `decoding: constrained` on a card that cannot enforce a schema is refused before
-        // anything is counted, admitted or sent (CD-2), live and in replay alike.
+        // anything is counted, admitted or sent (CD-2), live and in replay alike. A replay of a
+        // call the tape admitted checks the recorded card against the live one at admission
+        // instead (a difference is `Replay`, not this refusal).
+        let admitted = self
+            .tape
+            .as_ref()
+            .filter(|t| t.replaying())
+            .is_some_and(|t| t.admitted_card(&key.to_string()).is_some());
         if input.is_none()
+            && !admitted
             && let Err(e) = self.decoding_check(&frame, &call)
         {
             let e = self.rt(id, e, loc);
