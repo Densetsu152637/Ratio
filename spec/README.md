@@ -48,9 +48,10 @@ enums and two card fields are added, the `Host` trait is version 4 and the tape 
   do (they cover the built-in tables and the prelude). A context operation's request digest
   covers its rendered prompt's canonical text. The guard refuses (`Invalid`) a `Prompt` value
   anywhere in what it forwards, so `log.*` with a prompt as `data`, `trace.event` with a prompt,
-  and a tool argument holding one now fail; pass `model.render(p)` instead. A program's count
-  of a secret for a hosted model is `Denied { by: secrecy }`, and a count's `model` that names no
-  model is `Invalid`. Chapter 07, T14: a `count` entry shows a secret's token count in a headless
+  and a tool argument holding one now fail; pass `model.render(p)` instead. Every count of
+  a secret for a hosted model is `Denied { by: secrecy }` (a program's, admission's count of an
+  embedding's texts, and `model.count_tokens` of a labelled conversation), and a count's `model`
+  that names no model is `Invalid`. Chapter 07, T14: a `count` entry shows a secret's token count in a headless
   tape.
 
 **Changes in draft 0.34** (kept for reference). Confidence, rated replies and cascades (slice R; design
