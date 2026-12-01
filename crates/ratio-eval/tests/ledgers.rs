@@ -764,3 +764,48 @@ fn closed_nodes_are_freed_and_stale_ids_name_nothing() {
     assert_eq!(ledgers.held_on(n), 0);
     assert_eq!(ledgers.spent(root).tool_calls, 1);
 }
+
+/// A cascade's node under its frame (slice R): when both would refuse a call, the frame's
+/// refusal is reported; when only the node would, the node's.
+#[test]
+fn a_node_and_its_frame_both_exhausted_report_the_frame() {
+    let calls = |n: u64| Caps {
+        model_calls: Some(n),
+        ..Caps::NONE
+    };
+    let (l, root) = Ledgers::new(Caps::NONE, 4);
+    let frame = l.open(root, calls(1), 4).expect("a frame");
+    let node = l.open(frame, calls(1), 1).expect("a node");
+    let r = admitted(l.admit_model_within(node, frame, &call(10, Some(300))));
+    l.complete(
+        &r,
+        Amounts {
+            model_calls: 1,
+            ..Amounts::default()
+        },
+    )
+    .expect("completes");
+    match l.admit_model_within(node, frame, &call(10, Some(300))) {
+        Admission::Refused(Refused { which, node: at }) => {
+            assert_eq!(which, BudgetKind::ModelCalls);
+            assert_eq!(at, frame, "the frame's refusal");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Only the node exhausted: its own refusal.
+    let frame2 = l.open(root, calls(5), 4).expect("a frame");
+    let node2 = l.open(frame2, calls(1), 1).expect("a node");
+    let r = admitted(l.admit_model_within(node2, frame2, &call(10, Some(300))));
+    l.complete(
+        &r,
+        Amounts {
+            model_calls: 1,
+            ..Amounts::default()
+        },
+    )
+    .expect("completes");
+    match l.admit_model_within(node2, frame2, &call(10, Some(300))) {
+        Admission::Refused(Refused { node: at, .. }) => assert_eq!(at, node2),
+        other => panic!("{other:?}"),
+    }
+}

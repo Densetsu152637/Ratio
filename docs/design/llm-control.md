@@ -586,7 +586,7 @@ stronger model is not anchored by the weaker one's work (the principle of
 
 A warning when a trust site (`trust`, `as_task`, `declassify`) is guarded only by model-derived
 conditions, the same analysis as `C0039` (`crates/ratio-check/src/lint.rs`): for example
-`if c.confidence ?? 0.0 > 0.9 { trust(c.value, because: "confident") }`. The site is already
+`if (c.confidence ?? 0.0) > 0.9 { trust(c.value, because: "confident") }` (`??` binds looser than `>`). The site is already
 audited and listed; the warning tells the reviewer that a model's own signal decided it.
 Silenced with `@allow(model_guard)` on the item, as `C0039`.
 

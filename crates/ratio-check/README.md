@@ -156,6 +156,14 @@ crate rather than a second one because its rules change which programs type (the
   effectful built-in not marked `@local` (a model may be hosted; an effect of unknown kind may
   send its arguments anywhere) and by calling a harness value. Everything else is the run-time
   labels' job (stage 6).
+- **Trust decided by a model** (`C0053`, a warning; design MR-4): the same analysis warns
+  where a trust site (`trust`, `as_task`, `declassify`) has only model-only guards, such as
+  `if (c.confidence ?? 0.0) > 0.9 { trust(c.value, because: "confident") }`; `@allow(model_guard)`
+  silences it as it does `C0039`.
+- **`@one_of(a, b)`**: a call that leaves out every one of these optional parameters is
+  refused (`C0012`); `model.cascade` without `accept` and without `min_confidence` would accept
+  its first tier always. The built-in refuses it again when it runs (`Invalid`), so a call
+  through a function value is covered.
 - **Guarded-effect lint** (`C0039`, a warning; [`src/lint.rs`](src/lint.rs) states the rules):
   an effect that writes, runs a command, delegates, reaches the network or runs a model-chosen
   tool, every one of whose guards in its item is derived from model or tool output only.
@@ -454,6 +462,7 @@ refuses nesting beyond 12.
 | `C0045` | `meta.harness::<H>` with a trusted result where the load may be authored or the caller is authored (stage 21) |
 | `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table) |
 | `C0047` | A `..` spread in a configuration record (declared `with`, call override, `with` block) or in a record literal built as a `ToolSet`: its fields would not reach the frame, so it is refused rather than dropped; the interpreter raises `Invalid` for either in IR that skipped the checker (stage 12 erratum; chapter 04, "The configuration record"; a proposed erratum adds it to chapter 10's table) |
+| `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) whose only guards are model-derived conditions, such as a model's confidence (lint `model_guard`; slice R, design MR-4; a proposed erratum adds it to chapter 10's table) |
 
 ## Tests
 

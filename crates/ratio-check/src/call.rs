@@ -1870,6 +1870,26 @@ impl Checker<'_> {
                 ),
             );
         }
+        // `model.cascade` without `accept` and without `min_confidence` would accept its first
+        // tier always (design MR-3): refused, as a call that leaves every one of them out.
+        if !traits.one_of.is_empty() {
+            let given = sig
+                .params
+                .iter()
+                .zip(&slots)
+                .any(|(p, s)| s.is_some() && traits.one_of.contains(&p.name));
+            if !given {
+                self.report(
+                    origin,
+                    Code::Arguments,
+                    span,
+                    format!(
+                        "`{name}` needs at least one of `{}`",
+                        traits.one_of.join("`, `")
+                    ),
+                );
+            }
+        }
         if traits.loads {
             let loaded = first_literal(args, &slots);
             // An authored harness's result reaches every caller as deep-`Untrusted<R>`

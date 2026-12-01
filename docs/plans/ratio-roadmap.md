@@ -295,7 +295,8 @@ also renders `chat` instructions), E (the `examples` section), C (context budget
 examples), S (the `priority` clause). Each tape-changing slice bumps `TAPE_VERSION`; each takes
 the next free spec draft at merge.
 
-- Status: design accepted. T done (PR #36; draft 0.32); the other slices pending.
+- Status: design accepted. T done (PR #36; draft 0.32); R done (PR #38; draft 0.34); the
+  other slices pending.
 
 ## Stage L: `.ratio` text linter
 

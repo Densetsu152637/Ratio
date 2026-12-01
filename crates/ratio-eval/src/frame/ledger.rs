@@ -448,6 +448,21 @@ impl Ledgers {
         }
     }
 
+    /// Every live node's slot, spent and reserved amounts, in slot order: the whole tree, for
+    /// comparing two runs' ledgers (a replay's with its recording's), cascade nodes included.
+    #[must_use]
+    pub fn live_nodes(&self) -> Vec<(u32, Amounts, Amounts)> {
+        let t = self.tree();
+        t.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| {
+                let n = n.as_ref()?;
+                Some((u32::try_from(i).ok()?, n.spent, n.reserved))
+            })
+            .collect()
+    }
+
     /// How many node slots the tree has (live and free).
     #[must_use]
     pub fn slots(&self) -> usize {
@@ -566,11 +581,48 @@ impl Ledgers {
     #[must_use]
     pub fn admit_model(&self, node: NodeId, call: &ModelCall) -> Admission {
         let mut t = self.tree();
+        match t.model_decision(node, call) {
+            Ok((path, held, effective)) => {
+                Admission::Admitted(t.reserve(self.0.id, path, held, effective))
+            }
+            Err(a) => a,
+        }
+    }
+
+    /// Admits a model call on `node`, a cascade's `budget` node under `outer` (its frame's),
+    /// against `node` and its ancestors as [`Ledgers::admit_model`] does; but when `node`
+    /// itself would refuse, a refusal by `outer` or an ancestor is reported instead, so a call
+    /// both would refuse is the frame's refusal (design MR-3). Under one lock.
+    #[must_use]
+    pub fn admit_model_within(&self, node: NodeId, outer: NodeId, call: &ModelCall) -> Admission {
+        let mut t = self.tree();
+        match t.model_decision(node, call) {
+            Ok((path, held, effective)) => {
+                Admission::Admitted(t.reserve(self.0.id, path, held, effective))
+            }
+            Err(Admission::Refused(r)) if r.node == node => match t.model_decision(outer, call) {
+                Err(Admission::Refused(o)) => Admission::Refused(o),
+                _ => Admission::Refused(r),
+            },
+            Err(a) => a,
+        }
+    }
+}
+
+impl Tree {
+    /// What admitting `call` on `node` would do: the path, the amounts to hold and the
+    /// effective `max_tokens`, or the wait or refusal (see the module documentation).
+    fn model_decision(
+        &self,
+        node: NodeId,
+        call: &ModelCall,
+    ) -> Result<(Vec<u32>, Amounts, Option<u64>), Admission> {
+        let t = self;
         let Some(path) = t.open_path(node) else {
-            return Admission::Refused(Refused {
+            return Err(Admission::Refused(Refused {
                 which: BudgetKind::ModelCalls,
                 node,
-            });
+            }));
         };
         let prices = if call.card.local {
             Some(Prices::default())
@@ -582,18 +634,18 @@ impl Ledgers {
         } else {
             // A hosted model without prices: refused under any cost cap on the path.
             if let Some(&i) = path.iter().find(|&&i| t.node(i).caps.cost.is_some()) {
-                return Admission::Refused(Refused {
+                return Err(Admission::Refused(Refused {
                     which: BudgetKind::Cost,
                     node: t.id(i),
-                });
+                }));
             }
             Prices::default()
         };
         if let Some(i) = t.short_of_one(&path, BudgetKind::ModelCalls) {
-            return Admission::Refused(Refused {
+            return Err(Admission::Refused(Refused {
                 which: BudgetKind::ModelCalls,
                 node: t.id(i),
-            });
+            }));
         }
         let in_cost = cost_of(call.input, prices.input);
         // The output every ledger can cover after the input, the ledger that binds it, and
@@ -649,12 +701,12 @@ impl Ledgers {
                 .unwrap_or((BudgetKind::Tokens, node.index));
             let at = t.id(i);
             if t.node(i).held > 0 {
-                return Admission::Wait {
+                return Err(Admission::Wait {
                     epoch: t.releases,
                     node: at,
-                };
+                });
             }
-            return Admission::Refused(Refused { which, node: at });
+            return Err(Admission::Refused(Refused { which, node: at }));
         }
         let out = effective.unwrap_or(0);
         let held = Amounts {
@@ -663,9 +715,11 @@ impl Ledgers {
             model_calls: 1,
             ..Amounts::default()
         };
-        Admission::Admitted(t.reserve(self.0.id, path, held, effective))
+        Ok((path, held, effective))
     }
+}
 
+impl Ledgers {
     /// Holds `held` on `node` and its ancestors without checking what they have left: a
     /// replay's reservation, whose admission the tape decided (its load verified it against
     /// the ledgers rebuilt from the tape), so the replay's ledgers stay the recording's.

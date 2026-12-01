@@ -295,7 +295,17 @@ read (`Host::source_labels`).
   `{ deltas, finish, usage[, message] }`, the usage being what the stream was charged, each
   field bounded and every stream entry checked on load) and the frame
   event's `system` record (`{ kind: replace | append, digest }`, an entry's `context: main` system
-  prompt; any other shape is refused on load, and replay checks both). It is separate from `IR_VERSION`: a
+  prompt; any other shape is refused on load, and replay checks both);
+  `TAPE_VERSION` 4 (slice R) adds the `cap` event of a cascade's `budget` node (its name, the key
+  of the cascade's first call; the frame it is opened under; its caps, `tokens`, `cost` and
+  `model_calls` only), admissions and refusals that name the node as their `frame`, `"by":"cap"`
+  on a refusal the node itself gave, and rated model entries `{ text, tokens?, usage: { input,
+  output, cost }, model }`. On load the node is rebuilt under its frame and every admission and
+  refusal naming it checked, `"by":"cap"` included; a node named twice, below an unknown frame or
+  with another cap, a token list of more than 65,536 entries and a log probability that is not
+  finite or is above 0 are refused. In replay the program's `budget` must equal the event's caps,
+  each attempt's recorded admission must name the node, and a rated entry's `model` must be the
+  name the replaying host resolves. It is separate from `IR_VERSION`: a
   tape is replayable only when both match, because its keys come from the IR and its encoding
   from the tape format.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
@@ -594,7 +604,7 @@ and `N0021` are warnings):
 | `N0021` | Warning: a name that shadows `trust`, `as_task` or `declassify` |
 
 The checker's diagnostic codes (stages 4 and 5; chapters 02 and 03 define the rules, chapter 07
-the limits; `C0031`, `C0032` and `C0039` are warnings):
+the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 
 | Code | Diagnostic |
 | --- | --- |
@@ -609,7 +619,7 @@ the limits; `C0031`, `C0032` and `C0039` are warnings):
 | `C0009` | A `match` that is not exhaustive (the message names a missing case) |
 | `C0010` | A refutable pattern where an irrefutable one is needed (`let`, `for`, parameters) |
 | `C0011` | A pattern that cannot match a value of its type |
-| `C0012` | Arguments that do not fit the parameters (too many, too few, unknown or repeated names) |
+| `C0012` | Arguments that do not fit the parameters (too many, too few, unknown or repeated names), or a `model.cascade` with neither `accept` nor `min_confidence` |
 | `C0013` | A call of something that is not a function or harness |
 | `C0014` | A type parameter or closure parameter whose type cannot be inferred |
 | `C0015` | Type arguments that do not fit a function's type parameters or their bounds |
@@ -650,6 +660,7 @@ the limits; `C0031`, `C0032` and `C0039` are warnings):
 | `C0050` | A value of a chain block's kind dropped in it, or a `Result` chain's final value that is itself a `Result` |
 | `C0051` | Warning: `x<-y` (a comparison) in a block nested in a `do` block, where it cannot bind |
 | `C0052` | `list.comprehend` named in source (what comprehensions lower to), or `maybe.unwrap_or` used other than called |
+| `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) guarded only by conditions derived from model or tool output, such as a model's confidence (lint `model_guard`) |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,
