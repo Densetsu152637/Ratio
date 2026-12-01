@@ -972,3 +972,70 @@ fn a_conversation_count_for_a_model_reference_it_cannot_name_is_invalid() {
             .all(|o| &*o.builtin != "model.count_tokens")
     );
 }
+
+const CHAT_AS_DECODING: &str = r#"
+type Item = { name: Str, n: Int }
+fn pick(d: Str) -> Decoding {
+  if d == "constrained" { Decoding.constrained } else if d == "prompted" { Decoding.prompted } else { Decoding.auto }
+}
+fn main(m: Str, d: Str) -> Untrusted<Item> {
+  let c = context.current()
+  model.chat_as::<Item>(c, instructions: prompt { instruct "Name an item." }, opts: { model: ModelRef.Named { id: m }, decoding: pick(d) })
+}
+"#;
+
+/// A [`decoding_host`] whose current conversation is 3.
+fn chat_host(replies: &[&str]) -> Arc<ScriptedHost> {
+    let h = decoding_host(replies);
+    h.op("context.current", Ok(Value::int(3)));
+    h
+}
+
+/// CD-3 on a conversation: `model.chat_as` on a card that enforces a schema records the
+/// mechanism on its chat entry (`{ mechanism, text }`), and the replay checks that claim
+/// against the rebuilt request and answers from the tape without asking the host.
+#[test]
+fn a_chat_as_mechanism_is_taped_and_replayed() {
+    let p = support::prepared(CHAT_AS_DECODING);
+    for (model, decoding, want) in [
+        ("native", "auto", "native"),
+        ("gram", "constrained", "grammar"),
+    ] {
+        let h = chat_host(&[ITEM]);
+        let (f, tape) = record_args(&p, &h, args(model, decoding));
+        assert_eq!(shown(&p, &f), SHOWN, "{model}: {tape}");
+        let chats = h.chats();
+        assert_eq!(chats.len(), 1, "{model}");
+        assert!(chats[0].schema.is_some(), "{model}");
+        assert_eq!(
+            chats[0].require_schema,
+            decoding == "constrained",
+            "{model}"
+        );
+        assert!(
+            tape.contains(&format!("\"mechanism\":[\"s\",\"{want}\"]")),
+            "{model}: the mechanism is taped: {tape}"
+        );
+        let fresh = chat_host(&[]);
+        let r = replay(&p, &fresh, &tape, args(model, decoding));
+        assert_eq!(shown(&p, &r), SHOWN, "{model}");
+        assert!(
+            fresh.chats().is_empty(),
+            "{model}: replay asks the host for nothing"
+        );
+    }
+}
+
+/// CD-3 on a conversation: a constrained `model.chat_as` against a host that ignores
+/// `require_schema` (answers with no mechanism) gives `Unsupported`, the chat made.
+#[test]
+fn a_chat_as_on_a_host_ignoring_require_schema_gives_unsupported() {
+    let p = support::prepared(CHAT_AS_DECODING);
+    let h = chat_host(&[ITEM]);
+    h.ignore_require_schema();
+    let f = live(&p, &h, args("gram", "constrained"));
+    assert_eq!(kind(&p, &f), "Unsupported", "{}", shown(&p, &f));
+    let chats = h.chats();
+    assert_eq!(chats.len(), 1, "the chat was made");
+    assert!(chats[0].require_schema);
+}
