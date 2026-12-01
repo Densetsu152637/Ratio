@@ -102,10 +102,14 @@ type Thinking = { effort?: Effort, budget_tokens?: Int, off?: Bool }
 type Sampling = { }  // fields: chapter 05
 enum ToolChoice { auto, no_tools, required, Named { name: Str } }
 type GenOpts = { model?: ModelRef, effort?: Effort, thinking?: Thinking, sampling?: Sampling,
-                 tool_choice?: ToolChoice, repairs?: Int, timeout?: Duration, title?: Str }
+                 tool_choice?: ToolChoice, repairs?: Int, timeout?: Duration, title?: Str,
+                 decoding?: Decoding }   // decoding: chapter 05, Structured generation
+enum Decoding { auto, constrained, prompted }   // auto when absent
 type Usage = { prompt_tokens: Int, completion_tokens: Int, cached_tokens: Int,
                reasoning_tokens?: Int, cost?: Money, model: Str, duration: Duration }
-type Rated<T> = { value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int }
+type Rated<T> = { value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int,
+                  mechanism?: Mechanism }   // what the host says enforced the schema
+enum Mechanism { native, grammar }
 type Cascaded<T> = { value: Untrusted<T>, accepted: Bool, tier: Int, confidence?: Float,
                      attempts: [CascadeAttempt], stopped: CascadeStop }
 type CascadeAttempt = { tier: Int, model: Str, confidence?: Float, accepted: Bool,
@@ -113,7 +117,10 @@ type CascadeAttempt = { tier: Int, model: Str, confidence?: Float, accepted: Boo
 enum CascadeStop { accepted, exhausted, budget }
 type ModelCard = { id: Str, spec: Str, location: Location, tier: Tier, tags: [Str], reasoning: Bool,
                    images: Bool, window?: Int, prices?: Prices, local: Bool, fits_now?: Bool,
-                   card_text?: Untrusted<Str> }    // ids and specs come from the user's model table
+                   card_text?: Untrusted<Str>, structured: Structured, logprobs: Bool }
+                   // ids and specs come from the user's model table
+enum Structured { json_schema, grammar }   // and `none` (a keyword, added as ContextMode's is):
+                                           // what the backend can enforce of a schema
 
 // Prompts and conversations (chapter 05, context)
 // Prompt, TrustedPrompt (values); Conversation, Mark, Pin (handles); Transcript (value); Image (value)

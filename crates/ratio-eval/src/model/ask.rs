@@ -20,6 +20,15 @@
 //!    `⌈t / 64⌉` steps for `t` tokens with the parse, before the span is computed. A request
 //!    with [`Req::rated`] gets the call's usage and resolved model with each answer; the task
 //!    sums the usage of every call it makes, repairs included.
+//! 6. **Decoding** (slice D, CD-2, CD-3, CD-6). `opts.decoding` says how a structured request's
+//!    schema is used: `auto` (absent) sends it for the host to enforce as it can; `prompted`
+//!    sends none (the `format` part of the rendered request still holds it, CD-4); `constrained`
+//!    sends it with [`ModelSpec::require_schema`], refused before admission on a card that
+//!    cannot enforce it (the scheduler's check). A schema over [`MAX_SCHEMA_SENT`] bytes or with
+//!    more than [`MAX_ENUM_MEMBERS`] enum members is `Invalid` under `constrained` and not sent
+//!    under `auto` (a warning once per site). The reply is validated whatever the host did; the
+//!    mechanism it reports is checked against what was sent (a claim for a request without a
+//!    schema, or none for a `constrained` one, is `Unsupported`) and kept for `Rated`.
 
 use std::sync::Arc;
 
@@ -35,6 +44,129 @@ use crate::ops::steps_for;
 use crate::prepare::{NodeId, Prepared};
 use crate::prompt::Rendered;
 use crate::value::Value;
+
+/// The most bytes of JSON sent as a request's schema (CD-6).
+pub(crate) const MAX_SCHEMA_SENT: usize = 64 * 1024;
+
+/// The most enum members a schema sent to a host may have (CD-6): the elements of every `enum`
+/// list and every `const` in it.
+pub(crate) const MAX_ENUM_MEMBERS: usize = 1024;
+
+/// How a structured request's schema is used (`GenOpts.decoding`, CD-2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Decoding {
+    /// Sent for the host to enforce with the strongest mechanism it has.
+    #[default]
+    Auto,
+    /// Sent, and the backend must enforce it ([`ModelSpec::require_schema`]).
+    Constrained,
+    /// Not sent: validation and repairs only.
+    Prompted,
+}
+
+/// The call's `opts.decoding` (`auto` when absent).
+pub(crate) fn decoding_of(c: &Ctx) -> Decoding {
+    let Some(d) = util::arg(c, "opts")
+        .and_then(|o| o.field("decoding"))
+        .filter(|d| !d.is_none())
+    else {
+        return Decoding::Auto;
+    };
+    match util::variant_of(&c.p, &d)
+        .map(|(_, name, _)| name)
+        .as_deref()
+    {
+        Some("constrained") => Decoding::Constrained,
+        Some("prompted") => Decoding::Prompted,
+        _ => Decoding::Auto,
+    }
+}
+
+/// The enum members of a schema: the elements of every `enum` list and every `const` key.
+pub(crate) fn schema_members(schema: &str) -> usize {
+    let b = schema.as_bytes();
+    let mut members = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        // A string: find its end, then whether it is a key.
+        let start = i + 1;
+        let mut j = start;
+        while j < b.len() && b[j] != b'"' {
+            j += if b[j] == b'\\' { 2 } else { 1 };
+        }
+        let key = schema.get(start..j.min(b.len())).unwrap_or("");
+        i = j + 1;
+        let mut k = i;
+        while k < b.len() && b[k].is_ascii_whitespace() {
+            k += 1;
+        }
+        if k >= b.len() || b[k] != b':' {
+            continue;
+        }
+        if key == "const" {
+            members += 1;
+        } else if key == "enum" {
+            members += list_len(&b[k + 1..]);
+        }
+    }
+    members
+}
+
+/// The number of elements of the JSON list at the start of `b` (after spaces), 0 when there is
+/// none.
+fn list_len(b: &[u8]) -> usize {
+    let mut i = 0usize;
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if b.get(i) != Some(&b'[') {
+        return 0;
+    }
+    let (mut depth, mut n, mut any) = (0usize, 0usize, false);
+    let (mut in_str, mut escaped) = (false, false);
+    for &c in &b[i..] {
+        if in_str {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            b'"' => {
+                in_str = true;
+                any = true;
+            }
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > 1 {
+                    any = true;
+                }
+            }
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return if any { n + 1 } else { 0 };
+                }
+            }
+            b',' if depth == 1 => n += 1,
+            c if !c.is_ascii_whitespace() => any = true,
+            _ => {}
+        }
+    }
+    if any { n + 1 } else { 0 }
+}
+
+/// Whether a schema is over the bounds of what is sent to a host (CD-6).
+pub(crate) fn over_bound(schema: &str) -> bool {
+    schema.len() > MAX_SCHEMA_SENT || schema_members(schema) > MAX_ENUM_MEMBERS
+}
 
 /// A call of a built-in, as its task sees it.
 #[derive(Clone, Debug)]
@@ -152,6 +284,8 @@ pub(crate) struct Reply {
     /// (a [`Req::rated`] request's).
     pub usage: Totals,
     pub model: Option<Value>,
+    /// The mechanism the host said enforced the answer's schema (CD-3).
+    pub mechanism: Option<crate::host::Mechanism>,
     /// The model calls the task made so far.
     pub calls: u32,
 }
@@ -224,11 +358,20 @@ pub(crate) struct ModelTask {
     model: Option<Value>,
     /// The last structured reply's text.
     last_text: Option<Value>,
+    /// `opts.decoding` (CD-2).
+    decoding: Decoding,
+    /// Whether the over-bound warning was made (CD-6).
+    warned: bool,
+    /// What the request in flight sent: a schema, and `require_schema`.
+    sent: (bool, bool),
+    /// The mechanism of the last answer.
+    mechanism: Option<crate::host::Mechanism>,
 }
 
 impl ModelTask {
     pub(crate) fn new(c: Ctx, job: Box<dyn Job>) -> ModelTask {
         let labels = util::args_labels(&c.args);
+        let decoding = decoding_of(&c);
         ModelTask {
             c,
             job,
@@ -241,6 +384,10 @@ impl ModelTask {
             totals: Totals::default(),
             model: None,
             last_text: None,
+            decoding,
+            warned: false,
+            sent: (false, false),
+            mechanism: None,
         }
     }
 
@@ -277,6 +424,28 @@ impl ModelTask {
     fn next(&mut self, n: Next) -> Result<TaskStep, RtError> {
         match n {
             Next::Ask(req) => {
+                if let Out::Json { schema, .. } = &req.out
+                    && self.decoding != Decoding::Prompted
+                    && over_bound(schema)
+                {
+                    let why = format!(
+                        "`{}`'s schema is over the bounds of what is sent to a host ({} bytes \
+                         of JSON, {} enum members)",
+                        self.c.builtin, MAX_SCHEMA_SENT, MAX_ENUM_MEMBERS
+                    );
+                    if self.decoding == Decoding::Constrained {
+                        return Err(util::invalid(
+                            &self.c,
+                            &format!("{why}: `decoding: constrained` cannot enforce it"),
+                            Labels::NONE,
+                        ));
+                    }
+                    if !self.warned {
+                        self.warned = true;
+                        let msg = format!("{why}: it is sent as part of the prompt only");
+                        return self.next(Next::Warn(msg, Box::new(Next::Ask(req))));
+                    }
+                }
                 self.repaired = 0;
                 self.ask(req)
             }
@@ -337,13 +506,22 @@ impl ModelTask {
             .heap
             .alloc(req.rendered.len() as u64)
             .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
+        // What is sent of the schema (CD-2, CD-6): none under `prompted` or over the bounds; the
+        // rendered request holds it in its `format` part either way (CD-4).
         let schema = match &req.out {
-            Out::Json { schema, .. } => Some(Arc::from(schema.as_str())),
+            Out::Json { schema, .. }
+                if self.decoding != Decoding::Prompted && !over_bound(schema) =>
+            {
+                Some(Arc::from(schema.as_str()))
+            }
             _ => None,
         };
+        let require_schema = schema.is_some() && self.decoding == Decoding::Constrained;
+        self.sent = (schema.is_some(), require_schema);
         let spec = ModelSpec {
             rendered: Arc::new(req.rendered.clone()),
             schema,
+            require_schema,
             attempt: self.attempt,
             temperature: req.temperature,
             logprobs: req.logprobs || matches!(req.out, Out::Tokens),
@@ -367,6 +545,30 @@ impl ModelTask {
 
     fn answered(&mut self, cx: &mut Cx<'_>, req: Req, answer: &Value) -> Result<TaskStep, RtError> {
         self.labels |= answer.quick();
+        // The mechanism the host claims is checked against what was sent (CD-3): a claim for a
+        // request without a schema, or none for one that required it, breaks the host contract.
+        let mechanism = crate::host::bridge::answer_mechanism(answer)
+            .map_err(|m| util::invalid(&self.c, &m, self.labels))?;
+        let unsupported =
+            |m: &str| raise(&self.c.p, Kind::Unsupported, m, Labels::NONE, self.c.loc);
+        match (mechanism, self.sent) {
+            (Some(m), (false, _)) => {
+                return Err(unsupported(&format!(
+                    "the host says `{}` enforced a schema `{}` did not send",
+                    m.name(),
+                    self.c.builtin
+                )));
+            }
+            (None, (_, true)) => {
+                return Err(unsupported(&format!(
+                    "the host answered `{}`'s `decoding: constrained` request without enforcing \
+                     its schema",
+                    self.c.builtin
+                )));
+            }
+            _ => {}
+        }
+        self.mechanism = mechanism;
         if req.rated {
             self.add_usage(answer);
         }
@@ -437,6 +639,7 @@ impl ModelTask {
             span,
             usage: self.totals,
             model: self.model.clone(),
+            mechanism: self.mechanism,
             calls: self.made,
         }
     }
@@ -713,4 +916,129 @@ fn balanced(b: &[u8]) -> Option<usize> {
         }
     }
     None
+}
+
+/// A built-in with a prompt argument that is not a model call of its own (`context.new`,
+/// `context.append_user`, `context.fits`) or `model.count_tokens`, as a task (slice D): the
+/// interpreter renders the prompt (its work charged first) and the effect carries it rendered,
+/// so no host renders a `Prompt` value. A count's answer (`{ method, tokens }`) becomes a
+/// `TokenCount` with what it counted's labels; another answer is given back as it is.
+#[derive(Debug)]
+pub(crate) struct PromptedCall {
+    c: Ctx,
+    st: PromptedSt,
+    /// The labels of what a count counted.
+    labels: Labels,
+}
+
+#[derive(Debug)]
+enum PromptedSt {
+    Begin(Option<(Rendered, u64)>),
+    Charging(Option<Rendered>),
+    Asking,
+    Over,
+}
+
+impl PromptedCall {
+    /// The task of `c`'s built-in, or `None` when it has no prompt argument to render (and is
+    /// not a count).
+    ///
+    /// # Errors
+    ///
+    /// A prompt that does not render.
+    pub(crate) fn of(c: &Ctx) -> Result<Option<PromptedCall>, RtError> {
+        let b = &*c.builtin;
+        let Some(param) = crate::host::bridge::prompt_param(b).filter(|_| b != "model.chat_as")
+        else {
+            return Ok(None);
+        };
+        let count = b == "model.count_tokens";
+        let v = util::arg(c, param).filter(|v| !v.is_none());
+        let labels = v.as_ref().map_or(Labels::NONE, Value::quick);
+        let rendered = match &v {
+            // Rendered as a program's prompt is, framing and all; a system prompt alone
+            // (`context.new`'s) needs no user content.
+            Some(v) if matches!(v.repr, crate::value::Repr::Prompt(_)) => {
+                let mut r = crate::prompt::render::Renderer::new(&c.p);
+                r.prompt(v).map_err(|e| util::render_error(c, e, labels))?;
+                Some((r.out, r.work))
+            }
+            // A conversation's count stays the engine operation it was.
+            Some(v) if count && v.as_text().is_none() => return Ok(None),
+            _ if count => None,
+            _ => return Ok(None),
+        };
+        Ok(Some(PromptedCall {
+            c: c.clone(),
+            st: PromptedSt::Begin(rendered),
+            labels,
+        }))
+    }
+
+    fn effect(&self, spec: ModelSpec) -> TaskStep {
+        TaskStep::Model(Box::new(Effect {
+            builtin: Arc::clone(&self.c.builtin),
+            args: self.c.args.clone(),
+            site: self.c.site,
+            spec: Arc::new(spec),
+        }))
+    }
+
+    /// A count's answer as a `TokenCount`.
+    fn token_count(&self, cx: &Cx<'_>, v: &Value) -> Result<Value, RtError> {
+        let Some(c) = crate::host::bridge::value_count(v) else {
+            return Err(util::invalid(
+                &self.c,
+                "the host's count is not `{ method, tokens }`",
+                self.labels,
+            ));
+        };
+        let fault = |f| util::fault(&self.c, f, self.labels);
+        let method = util::unit(&self.c.p, "CountMethod", c.method.name()).map_err(fault)?;
+        let tokens = Value::int(i64::try_from(c.tokens).unwrap_or(i64::MAX));
+        util::rec(cx.heap, vec![("tokens", tokens), ("method", method)])
+            .map(|r| r.with_labels(self.labels | v.quick()))
+            .map_err(fault)
+    }
+}
+
+impl Task for PromptedCall {
+    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+        let st = std::mem::replace(&mut self.st, PromptedSt::Over);
+        match (st, input) {
+            (PromptedSt::Begin(Some((r, work))), Resume::Start) => {
+                self.st = PromptedSt::Charging(Some(r));
+                Ok(TaskStep::Charge(steps_for(work)))
+            }
+            (PromptedSt::Begin(None), Resume::Start) => {
+                self.st = PromptedSt::Asking;
+                Ok(self.effect(ModelSpec::control(super::CallKind::Generate)))
+            }
+            (PromptedSt::Charging(r), Resume::Charged) => {
+                let mut spec = ModelSpec::control(super::CallKind::Generate);
+                if let Some(r) = r {
+                    let charge = cx.heap.alloc(r.len() as u64).map_err(|_| {
+                        util::fault(&self.c, crate::value::Fault::Heap, self.labels)
+                    })?;
+                    spec.rendered = Arc::new(r);
+                    spec.charge = Some(charge);
+                }
+                self.st = PromptedSt::Asking;
+                Ok(self.effect(spec))
+            }
+            (PromptedSt::Asking, Resume::Value(v)) => {
+                if &*self.c.builtin == "model.count_tokens" {
+                    self.token_count(cx, &v).map(TaskStep::Done)
+                } else {
+                    Ok(TaskStep::Done(v))
+                }
+            }
+            (_, Resume::Raised(e)) => Err(e),
+            _ => Err(util::invalid(
+                &self.c,
+                "a prompted call resumed out of order",
+                self.labels,
+            )),
+        }
+    }
 }

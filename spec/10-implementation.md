@@ -69,7 +69,7 @@ pub trait Host: Send + Sync + 'static {
     // Models
     fn generate(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, req: ModelRequest) -> HostFuture<Result<ModelResponse, HostError>>;
     fn embed(self: Arc<Self>, frame: FrameCtx, cx: EffectCtx, texts: Vec<Labelled<String>>, model: Option<ModelRef>) -> HostFuture<Result<Vec<Vec<f32>>, HostError>>;
-    fn count_tokens(self: Arc<Self>, frame: FrameCtx, what: Countable) -> HostFuture<Result<u64, HostError>>;
+    fn count_tokens(self: Arc<Self>, frame: FrameCtx, cx: Option<EffectCtx>, model: ModelRef, what: Countable) -> HostFuture<Result<TokenCount, HostError>>;
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError>;
     // Tools: every call carries the frame's scope and the arguments' secrecy flag;
     // the engine enforces both before its own checks
@@ -143,11 +143,19 @@ does not rely on them alone: it fails a `drain` call at its declared bound itsel
 one then releases the fence, recorded `failed`), and lets the scope of a cancelled `abort` call
 the host has not acknowledged within `ABORT_GRACE` (30 s) return (recorded `unacknowledged`,
 charged all its reservation held); each of these bounds is the earlier of the host's `timer` and
-the interpreter's own clock. `count_tokens`
-(asynchronous: an exact tokenizer may be; a failure is the model call's error) and the
-`ModelCard` from `resolve_model` (its maximum output, window and prices) are the inputs of
-admission by reservation (chapter 04), and are recorded with each admission; a replay takes the
-recorded count and never asks again. `conversation_digest` returns the head of a conversation's chained
+the interpreter's own clock. `count_tokens` counts a `Countable` (text, or a request rendered
+by the interpreter) for a given model, asynchronously (an exact tokenizer may be), and answers a
+`TokenCount { tokens, method: Exact | Calibrated | Estimated }`; equal input and model give an
+equal count. It has two callers, told apart by its effect context: **admission** counts a model
+call's input with `cx: None` (the count is the call's, has no effect of its own and is never
+recorded; a failure is the model call's error), and the count and the `ModelCard` from
+`resolve_model` (its maximum output, window, prices and decoding capabilities) are the inputs of
+admission by reservation (chapter 04), recorded with each admission, so a replay takes the
+recorded count and never asks again (a count without an effect context reaching the tape in
+replay is a `Replay` divergence); **a program's count** (`model.count_tokens`) passes
+`Some(cx)` with its own effect key, is an input-bearing effect, and is taped as a `count` entry
+(the request digest covers the model and what is counted) that a replay answers after checking
+the digest. `conversation_digest` returns the head of a conversation's chained
 digest (chapter 01). Stage 11a ships `HOST_API_VERSION` 1, validated by the `RatioHost` spike;
 the operations still carried by `operate` are typed by the stages that implement them, each a
 version bump. Stage 11b ships `HOST_API_VERSION` 2: the trait gains `wall_clock` (returning a
@@ -166,18 +174,34 @@ place of `prompt`, and gains `schema`, `attempt`, `temperature`, `logprobs` and 
 `FrameCtx` gains `main_system: Option<MainSystem>` (`Replace` from `system`, `Append` from
 `system_append`), an entry's `context: main` system prompt, and `Settings` gains
 `system_append`. It also ships
-`TAPE_VERSION` 3 and `IR_VERSION` 2 (below).
+`TAPE_VERSION` 3 and `IR_VERSION` 2 (below). Slice D ships `HOST_API_VERSION` 4, every change of
+the design `llm-control.md` in one bump: `Card` gains `structured` (`Structured`: `None`,
+`JsonSchema`, `Grammar`; what the backend can enforce of a schema, filled by the host per
+endpoint kind and model) and `logprobs`; `ModelRequest` gains `require_schema`
+(`GenOpts.decoding: constrained`: the host enforces the schema or fails before sending with
+`Unsupported`, nothing spent; never set without a schema; `prompted` is `schema: None`);
+`ModelResponse` gains `constrained` (`Option<Mechanism>`: `Native` or `Grammar`, the mechanism
+that enforced the schema; a claim for a request without a schema is refused); `count_tokens`
+becomes typed (above); and every prompt crosses the trait rendered (below): `ChatRequest` gains
+`instructions` (`model.chat_as`'s, a `Rendered`), `schema`, `require_schema` and `attempt`, and
+`Operation` gains `rendered` (its prompt-valued arguments, by name). The host contract suite
+checks that a `require_schema` request on a card that enforces no schema is refused before it is
+sent, that a reply to a request without a schema claims no mechanism, and that counts are
+deterministic.
 
 **No host renders a `Prompt`.** This is binding on every host: the interpreter renders every
 `Prompt` value by chapter 05's rules, framing rule 6 included, before it crosses the `Host` trait,
 and a host sends, counts and appends only what it is given rendered (a `Rendered`, each part with
 its trust and labels). A host never reads a `Prompt` value's sections or renders one with its own
 code, since it could not apply rules the interpreter keeps on the value (which sections an
-`include` brought, for one). Where a `Prompt` value still crosses the trait as an argument in
-`HOST_API_VERSION` 3, `model.chat_as`'s `instructions` above all, it moves to a `Rendered` in
-`HOST_API_VERSION` 4, as do the other `Prompt` arguments of engine built-ins
-(`context.append_user`'s `content`, `context.new`'s `system`, `context.fits`'s `extra`); until
-then a host refuses such a call rather than render the value.
+`include` brought, for one). Since `HOST_API_VERSION` 4 no `Prompt` value crosses the trait:
+`model.chat_as`'s `instructions` reach the host as `ChatRequest::instructions` (with the
+`format` part), `model.count_tokens`'s prompt as `Countable::Rendered`, and the `Prompt`
+arguments of engine built-ins (`context.new`'s `system`, `context.append_user`'s `content`,
+`context.fits`'s `extra`) as `Operation::rendered`, by parameter name, never among the
+arguments. The guard refuses (`Invalid`) any request that would still hand a host a `Prompt`
+value, in an argument or anywhere in the data of one. A request digest covers a rendered prompt
+by its canonical text.
 
 ## What it touches in Imperium
 
@@ -305,9 +329,17 @@ read (`Host::source_labels`).
   with another cap, a token list of more than 65,536 entries and a log probability that is not
   finite or is above 0 are refused. In replay the program's `budget` must equal the event's caps,
   each attempt's recorded admission must name the node, and a rated entry's `model` must be the
-  name the replaying host resolves. It is separate from `IR_VERSION`: a
-  tape is replayable only when both match, because its keys come from the IR and its encoding
-  from the tape format.
+  name the replaying host resolves;
+  `TAPE_VERSION` 5 (slice D) adds the card's decoding capabilities to an admission's `model`
+  record (`"structured": "none" | "json_schema" | "grammar"`, `"logprobs"`; another value is
+  refused on load), which replay checks against the card the replaying host resolves (a
+  difference is a `Replay` divergence); the mechanism on a model entry (`{ text, tokens?,
+  mechanism }`), checked in replay against the rebuilt request (a mechanism for a request that
+  sent no schema is a `Replay` divergence at its key); and `count` entries, a program's
+  `model.count_tokens` (`"q"`: the digest of the model and what is counted; `"v"`:
+  `{ method, tokens }`), answered in replay after the digest check. It is separate from
+  `IR_VERSION`: a tape is replayable only when both match, because its keys come from the IR and
+  its encoding from the tape format.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
   `IR_VERSION` with the hashes, and every tape's header records the `ratio-lang` version,
   `IR_VERSION` and `TAPE_VERSION`. After a bump that changes `IR_VERSION`, every pinned package

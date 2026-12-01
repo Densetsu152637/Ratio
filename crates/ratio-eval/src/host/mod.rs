@@ -59,6 +59,7 @@ pub(crate) use guard::Refused;
 pub use guard::{Guard, SinkRule, operation_rule, sink_rule};
 pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_script};
 
+pub use crate::frame::Structured;
 use crate::frame::{Card, FrameCtx, Location};
 use crate::labels::Labels;
 use crate::machine::CancelToken;
@@ -68,7 +69,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 3);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 4);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -86,7 +87,20 @@ use crate::value::Value;
 /// [`MainSystem`](crate::frame::MainSystem): `Replace` makes its text the whole system prompt,
 /// `Append` adds it as a trusted section after the host's own assembled prompt) and the
 /// configuration setting it is read from ([`Settings::system_append`](crate::frame::Settings)).
-pub const HOST_API_VERSION: u32 = 3;
+///
+/// Version 4 (slice D) adds the card's decoding capabilities
+/// ([`Card::structured`](crate::frame::Card), [`Card::logprobs`](crate::frame::Card),
+/// [`Structured`]), [`ModelRequest::require_schema`], [`ModelResponse::constrained`]
+/// ([`Mechanism`]), and a typed [`Host::count_tokens`] (the model, the effect context of a
+/// program's count, `None` for admission's own, and a [`TokenCount`] with its [`CountMethod`]).
+/// **No host renders a `Prompt` value:** every prompt crossing the trait is a
+/// [`Rendered`](crate::prompt::Rendered) the interpreter made, so the framing rules (rule 6 for
+/// an included prompt's `context`) stay in the interpreter: [`ChatRequest::instructions`] (with
+/// the structured request's [`ChatRequest::schema`], [`ChatRequest::require_schema`] and
+/// [`ChatRequest::attempt`], for `model.chat_as`), and [`Operation::rendered`] (`context.new`'s
+/// `system`, `context.append_user`'s `content`, `context.fits`'s `extra`). The guard refuses a
+/// `Prompt` value anywhere else in a request (`Invalid`).
+pub const HOST_API_VERSION: u32 = 4;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -380,6 +394,10 @@ pub struct ModelCard {
 /// data and prior turns as what they are), and nothing it builds from the program's values by
 /// itself.
 #[derive(Clone, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one request"
+)]
 pub struct ModelRequest {
     /// The built-in (`model.generate`, …).
     pub builtin: Arc<str>,
@@ -392,10 +410,18 @@ pub struct ModelRequest {
     /// inputs a built-in frames are in `rendered`, never only here.
     pub options: Vec<(Arc<str>, Value)>,
     /// Structured generation: the JSON Schema the reply must match. The host uses the
-    /// strongest mechanism the backend has (native schema output, constrained decoding) and may
-    /// then leave out the parts whose section is `format`; the interpreter validates the reply
-    /// whatever the host did.
+    /// strongest mechanism the backend has (native schema output, constrained decoding). The
+    /// rendered request always holds the schema in its `format` part, whatever the backend
+    /// (CD-4); a host that enforces the schema may leave that part out of what it sends. The
+    /// interpreter validates the reply whatever the host did. `None` for a plain call, and for
+    /// `GenOpts.decoding: prompted` (and an over-bound schema under `auto`, CD-6): the schema is
+    /// then only in the prompt.
     pub schema: Option<Arc<str>>,
+    /// `GenOpts.decoding: constrained` (CD-3): the host must enforce [`ModelRequest::schema`]
+    /// by native schema output or grammar-constrained decoding, or fail **before sending**
+    /// (`Unsupported`, nothing spent), and report what it used
+    /// ([`ModelResponse::constrained`]). Never set without a schema.
+    pub require_schema: bool,
     /// Which call of the built-in this is: 0 first, then repairs, retries and samples.
     pub attempt: u32,
     /// The temperature to use when neither the frame nor `opts` sets one (`generate_n`'s 0.8).
@@ -459,6 +485,34 @@ pub struct Usage {
     pub cost: u64,
 }
 
+/// How a backend enforced a structured request's schema (CD-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mechanism {
+    /// Native schema output.
+    Native,
+    /// Grammar-constrained decoding.
+    Grammar,
+}
+
+impl Mechanism {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Mechanism::Native => "native",
+            Mechanism::Grammar => "grammar",
+        }
+    }
+
+    #[must_use]
+    pub fn named(s: &str) -> Option<Mechanism> {
+        Some(match s {
+            "native" => Mechanism::Native,
+            "grammar" => Mechanism::Grammar,
+            _ => return None,
+        })
+    }
+}
+
 /// A model reply.
 #[derive(Clone, Debug, Default)]
 pub struct ModelResponse {
@@ -468,14 +522,61 @@ pub struct ModelResponse {
     /// them (`None` otherwise: `model.logprobs` then raises `Unsupported`).
     pub tokens: Option<Vec<TokenLogprob>>,
     pub finish: Finish,
+    /// The mechanism that enforced the request's schema, `None` when none did (CD-3). A host
+    /// claims one only for a request with a schema (a claim for one without is refused:
+    /// `Unsupported` live, `Replay` from a tape); a request with
+    /// [`ModelRequest::require_schema`] answered without one is refused (`Unsupported`, the call
+    /// charged as reported). A claim, never a validation: the reply is validated whatever it
+    /// says.
+    pub constrained: Option<Mechanism>,
 }
 
 /// What [`Host::count_tokens`] counts.
 #[derive(Clone, Debug)]
 pub enum Countable {
     Text(Labelled<String>),
-    /// A rendered request (a model call's input).
+    /// A rendered request (a model call's input, a program's prompt).
     Rendered(Arc<crate::prompt::Rendered>),
+}
+
+/// How a count was made (`CountMethod` in the language).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CountMethod {
+    /// The model's own tokenizer.
+    #[default]
+    Exact,
+    /// An estimate calibrated against the model's tokenizer.
+    Calibrated,
+    /// The engine's fallback rate (one token per four bytes).
+    Estimated,
+}
+
+impl CountMethod {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            CountMethod::Exact => "exact",
+            CountMethod::Calibrated => "calibrated",
+            CountMethod::Estimated => "estimated",
+        }
+    }
+
+    #[must_use]
+    pub fn named(s: &str) -> Option<CountMethod> {
+        Some(match s {
+            "exact" => CountMethod::Exact,
+            "calibrated" => CountMethod::Calibrated,
+            "estimated" => CountMethod::Estimated,
+            _ => return None,
+        })
+    }
+}
+
+/// What [`Host::count_tokens`] answers: the input tokens of what it counted, and how.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TokenCount {
+    pub tokens: u64,
+    pub method: CountMethod,
 }
 
 /// The most deltas one streamed reply may have, and the most bytes of text: a host that sends
@@ -598,13 +699,27 @@ impl Digest {
     }
 }
 
-/// A chat request on a conversation.
+/// A chat request on a conversation (`model.chat`, `model.chat_as`).
 #[derive(Clone, Debug)]
 pub struct ChatRequest {
     pub builtin: Arc<str>,
     pub model: Option<ModelRef>,
     pub max_tokens: Option<u64>,
+    /// The program's other arguments, by parameter name (`conv`, `tools`, `opts`). Never a
+    /// prompt: those are rendered ([`ChatRequest::instructions`]).
     pub options: Vec<(Arc<str>, Value)>,
+    /// `model.chat_as`'s `instructions`, rendered by the interpreter (chapter 05, rule 6 for an
+    /// included prompt's `context` included): the host appends them to the conversation as the
+    /// user's message, each part in the channel its trust says, and renders nothing itself. A
+    /// repair's instructions are the original's with the previous reply and its violations as
+    /// data. `None` when none were given.
+    pub instructions: Option<Arc<crate::prompt::Rendered>>,
+    /// `model.chat_as`'s schema, as [`ModelRequest::schema`].
+    pub schema: Option<Arc<str>>,
+    /// As [`ModelRequest::require_schema`].
+    pub require_schema: bool,
+    /// Which call of the built-in this is: 0 first, then repairs.
+    pub attempt: u32,
     pub secret: bool,
 }
 
@@ -639,15 +754,32 @@ impl OpFamily {
 }
 
 /// An engine operation not yet given a typed request of its own (agents, memory, session,
-/// context, eval, time): the built-in, its arguments by parameter name, and the secrecy flag.
-/// The stages that implement these built-ins type them (each such change bumps
-/// [`HOST_API_VERSION`]).
+/// context, eval, time): the built-in, its arguments by parameter name, its prompt-valued
+/// arguments rendered, and the secrecy flag. The stages that implement these built-ins type
+/// them (each such change bumps [`HOST_API_VERSION`]).
 #[derive(Clone, Debug)]
 pub struct Operation {
     pub family: OpFamily,
     pub builtin: Arc<str>,
+    /// The arguments that are not prompts, by parameter name.
     pub args: Vec<(Arc<str>, Value)>,
+    /// The prompt-valued arguments (`context.new`'s `system`, `context.append_user`'s
+    /// `content`, `context.fits`'s `extra`), by parameter name, rendered by the interpreter
+    /// (chapter 05): never in [`Operation::args`]. The host uses each part in the channel its
+    /// trust says and renders nothing itself.
+    pub rendered: Vec<(Arc<str>, Arc<crate::prompt::Rendered>)>,
     pub secret: bool,
+}
+
+impl Operation {
+    /// The rendered prompt argument named `name`.
+    #[must_use]
+    pub fn prompt(&self, name: &str) -> Option<&Arc<crate::prompt::Rendered>> {
+        self.rendered
+            .iter()
+            .find(|(n, _)| &**n == name)
+            .map(|(_, r)| r)
+    }
 }
 
 /// What an approval is for.
@@ -726,14 +858,24 @@ pub trait Host: Send + Sync + 'static {
         model: Option<ModelRef>,
     ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>>;
 
-    /// Counts the input tokens of `what` for `frame`'s model (asynchronously: an exact
-    /// tokenizer may be): an input of admission, recorded with it. A failure is the model
-    /// call's error.
+    /// Counts the input tokens of `what` for `model` (asynchronously: an exact tokenizer may
+    /// be), and says how ([`TokenCount::method`]). Equal input and model give an equal count.
+    ///
+    /// Two callers, told apart by `cx`:
+    ///
+    /// - **A program's count** (`model.count_tokens`): an input-bearing effect with its own
+    ///   key, `Some(cx)`; the tape records it as a `count` entry and a replay answers it from
+    ///   there after checking its digest (of the model and what is counted).
+    /// - **Admission's count** of a model call's input: `None`. It is the call's, has no effect
+    ///   of its own and is never recorded (the admission's recorded input stands for it); a
+    ///   replay never asks it. A failure is the model call's error.
     fn count_tokens(
         self: Arc<Self>,
         frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
         what: Countable,
-    ) -> HostFuture<Result<u64, HostError>>;
+    ) -> HostFuture<Result<TokenCount, HostError>>;
 
     /// The card of a model: its location, maximum output, window and prices.
     ///
@@ -942,9 +1084,16 @@ impl Host for NoHost {
     fn count_tokens(
         self: Arc<Self>,
         _: FrameCtx,
+        _: Option<EffectCtx>,
+        _: ModelRef,
         _: Countable,
-    ) -> HostFuture<Result<u64, HostError>> {
-        Box::pin(async { Ok(0) })
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        Box::pin(async {
+            Ok(TokenCount {
+                tokens: 0,
+                method: CountMethod::Estimated,
+            })
+        })
     }
 
     fn resolve_model(&self, _: &FrameCtx, m: &ModelRef) -> Result<ModelCard, HostError> {

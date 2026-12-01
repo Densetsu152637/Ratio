@@ -867,9 +867,11 @@ impl Host for TestingHost {
     fn count_tokens(
         self: Arc<Self>,
         frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
         what: Countable,
-    ) -> HostFuture<Result<u64, HostError>> {
-        Arc::clone(&self.inner).count_tokens(frame, what)
+    ) -> HostFuture<Result<crate::host::TokenCount, HostError>> {
+        Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
     }
 
     /// The test's models: a card the script set; else a model named `local` or `local:<name>`
@@ -894,6 +896,7 @@ impl Host for TestingHost {
                         output: 0,
                     }),
                     local,
+                    ..Card::default()
                 },
             };
             // The scripted host underneath answers the call and enforces the engine's sink

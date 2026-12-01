@@ -10,18 +10,20 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 4). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 5). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
 //!
 //! ```text
-//! {"tape":4,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
+//! {"tape":5,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
 //! {"blob":"<blake3 hex>","data":"<the encoded value>"}            a body above 1 KiB, once
 //! {"blob":"r:<redaction digest>","redacted":true}                  a labelled body, headless
 //! {"e":"<key>","q":"<request digest>","v":<value>}                 an entry (or "x": error,
-//!                                                                  or "b": blob name, "l": labels)
-//! {"seq":1,"ev":"admit","key":"…","frame":"turn","held":{…},"max":…,"model":{…}}
+//!                                                                  or "b": blob name, "l": labels;
+//!                                                                  a program's count is
+//!                                                                  `{"method":…,"tokens":…}`)
+//! {"seq":1,"ev":"admit","key":"…","frame":"turn","held":{…},"max":…,"model":{…,"structured":"none","logprobs":false}}
 //! {"seq":2,"ev":"cap","node":"<key>","frame":"turn","caps":{…}}   a cascade's budget node
 //! {"seq":3,"ev":"refuse","key":"…","frame":"<key>","which":"tokens","by":"cap"}
 //! {"out":"<key>","d":"<digest>"}                                   full mode: an output effect
@@ -45,11 +47,13 @@ use std::time::Instant;
 
 use json::J;
 
-use crate::frame::{Amounts, BudgetKind, Caps, Card, FrameCtx, Ledgers, ModelCall, NodeId, Prices};
+use crate::frame::{
+    Amounts, BudgetKind, Caps, Card, FrameCtx, Ledgers, ModelCall, NodeId, Prices, Structured,
+};
 use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
     FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, Operation, RatioEvent, ToolClass, ToolInvocation, ToolOutcome,
+    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
 };
 use crate::labels::Labels;
 use crate::machine::{EffectRequest, Outcome};
@@ -81,7 +85,17 @@ use crate::value::Value;
 /// attempt, `model.generate_rated`) is `{ text, tokens?, usage: { input, output, cost },
 /// model }`; on load, a token list of more than 65,536 entries, or a log probability that is not
 /// finite or is above 0, is refused.
-pub const TAPE_VERSION: u32 = 4;
+///
+/// Version 5 (slice D) adds the card's decoding capabilities to an admission's `model` record
+/// (`"structured": "none" | "json_schema" | "grammar"`, `"logprobs": bool`; another name is
+/// refused on load), checked in replay against the card the replaying host resolves; the
+/// mechanism that enforced a structured reply's schema on its model entry (`{ text, tokens?,
+/// mechanism: "native" | "grammar" }`), checked in replay against the rebuilt request (a claim
+/// for a request without a schema is a `Replay` divergence at its key); and **`count`
+/// entries**, a program's `model.count_tokens` (`"q"`: the digest of the model and what is
+/// counted, `"v"`: `{ method, tokens }`), which a replay answers after checking the digest. The
+/// admission's own count is never recorded, and a replay never asks for one.
+pub const TAPE_VERSION: u32 = 5;
 
 /// The most a tape may hold (chapter 07: 64 MiB per turn by default); recording stops beyond.
 pub const MAX_TAPE_BYTES: usize = 64 * 1024 * 1024;
@@ -1025,6 +1039,11 @@ fn model_j(c: &ModelCall) -> J {
         ("window".to_owned(), opt_j(c.card.window)),
         ("local".to_owned(), J::Bool(c.card.local)),
         ("min_reply".to_owned(), opt_j(Some(c.min_reply))),
+        (
+            "structured".to_owned(),
+            J::Str(c.card.structured.name().to_owned()),
+        ),
+        ("logprobs".to_owned(), J::Bool(c.card.logprobs)),
     ];
     if let Some(p) = c.card.prices {
         m.push(("price_in".to_owned(), opt_j(Some(p.input))));
@@ -1038,6 +1057,18 @@ fn model_from(j: &J) -> Result<ModelCall, String> {
         (Some(input), Some(output)) => Some(Prices { input, output }),
         _ => None,
     };
+    let structured = match j.get("structured") {
+        None => Structured::None,
+        Some(J::Str(s)) => {
+            Structured::named(s).ok_or_else(|| format!("an unknown `structured` {s:?}"))?
+        }
+        Some(_) => return Err("a `structured` that is not a name".to_owned()),
+    };
+    let logprobs = match j.get("logprobs") {
+        None | Some(J::Bool(false)) => false,
+        Some(J::Bool(true)) => true,
+        Some(_) => return Err("a `logprobs` that is not a Boolean".to_owned()),
+    };
     Ok(ModelCall {
         input: opt_from(j, "input")?.unwrap_or(0),
         max_tokens: opt_from(j, "requested")?,
@@ -1046,6 +1077,8 @@ fn model_from(j: &J) -> Result<ModelCall, String> {
             window: opt_from(j, "window")?,
             prices,
             local: matches!(j.get("local"), Some(J::Bool(true))),
+            structured,
+            logprobs,
         },
         min_reply: opt_from(j, "min_reply")?.unwrap_or(crate::frame::MIN_REPLY_TOKENS),
     })
@@ -1171,6 +1204,10 @@ pub trait Tape: Send + Sync {
     /// The divergence, which the tape also records.
     fn check_rated_model(&self, _key: &str, _model: &str) -> Result<(), String> {
         Ok(())
+    }
+    /// The model card recorded with the admission of `key` (replay; slice D).
+    fn admitted_card(&self, _key: &str) -> Option<Card> {
+        None
     }
 }
 
@@ -1338,6 +1375,8 @@ struct Loaded {
     caps: HashMap<String, (String, Caps)>,
     /// Refusals a cascade node gave itself, by key.
     cap_refusals: HashSet<String>,
+    /// The model card each model admission recorded, by key (slice D).
+    cards: HashMap<String, Card>,
 }
 
 #[derive(Debug, Default)]
@@ -1766,7 +1805,10 @@ impl Host for TapeHost {
         if self.replaying() {
             let args = crate::host::bridge::model_digest_args(&req);
             return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
-                Some(r) => self.replayed(r.map(|v| rated_response(&v))),
+                Some(r) => {
+                    let r = r.and_then(|v| self.checked_mechanism(&cx, req.schema.is_some(), v));
+                    self.replayed(r.map(|v| rated_response(&v)))
+                }
                 None if self.lenient() => Arc::clone(&self.inner).generate(frame, cx, req),
                 None => not_recorded(&req.builtin),
             };
@@ -1835,10 +1877,42 @@ impl Host for TapeHost {
     fn count_tokens(
         self: Arc<Self>,
         frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
         what: Countable,
-    ) -> HostFuture<Result<u64, HostError>> {
-        // In replay the count is the admission's recorded input, never asked again.
-        Arc::clone(&self.inner).count_tokens(frame, what)
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        if !self.replaying() {
+            // Recorded: a program's count as its `count` entry (by the scheduler, like every
+            // input-bearing effect); admission's own never (its input is on `admit`).
+            return Arc::clone(&self.inner).count_tokens(frame, cx, model, what);
+        }
+        // In replay admission takes its recorded input and never counts: a count without an
+        // effect reaching the tape is a divergence.
+        let Some(cx) = cx else {
+            self.diverge(
+                "a count without an effect context in replay: admission's input is the tape's"
+                    .to_owned(),
+            );
+            return not_recorded("an admission's count");
+        };
+        let args = crate::host::bridge::count_digest_args(&model, &what);
+        match self.answer(&cx, "model.count_tokens", &args, Labels::NONE) {
+            Some(Ok(v)) => {
+                if let Some(c) = crate::host::bridge::value_count(&v) {
+                    return self.replayed(Ok(c));
+                }
+                self.diverge(format!(
+                    "the tape's count at `{}` is not `{{ method, tokens }}`",
+                    cx.key
+                ));
+                not_recorded("model.count_tokens")
+            }
+            Some(Err(e)) => self.replayed(Err(e)),
+            None if self.lenient() => {
+                Arc::clone(&self.inner).count_tokens(frame, Some(cx), model, what)
+            }
+            None => not_recorded("model.count_tokens"),
+        }
     }
 
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
@@ -1896,7 +1970,10 @@ impl Host for TapeHost {
         if self.replaying() {
             let args = chat_args(conv, &req);
             return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
-                Some(r) => self.replayed(r.map(|v| crate::host::bridge::value_response(&v))),
+                Some(r) => {
+                    let r = r.and_then(|v| self.checked_mechanism(&cx, req.schema.is_some(), v));
+                    self.replayed(r.map(|v| crate::host::bridge::value_response(&v)))
+                }
                 None if self.lenient() => Arc::clone(&self.inner).chat(frame, cx, conv, req),
                 None => not_recorded(&req.builtin),
             };
@@ -1950,7 +2027,8 @@ impl Host for TapeHost {
         // rules (unattended, the host's recommendations).
         if self.replaying() && !crate::host::bridge::from_user(&op.builtin) {
             let extra = self.inner.source_labels(&frame, &op.builtin, &op.args);
-            return match self.answer(&cx, &op.builtin, &op.args, extra) {
+            let args = crate::host::bridge::op_digest_args(&op);
+            return match self.answer(&cx, &op.builtin, &args, extra) {
                 Some(r) => self.replayed(r),
                 None if self.lenient() => Arc::clone(&self.inner).operate(frame, cx, op),
                 None => not_recorded(&op.builtin),
@@ -2012,13 +2090,31 @@ fn embed_args(texts: &[Labelled<String>], model: Option<&ModelRef>) -> Vec<(Arc<
     a
 }
 
-/// The arguments a chat request's digest covers: its options and the conversation.
+/// The arguments a chat request's digest covers: its options and the conversation, and for a
+/// structured one (`model.chat_as`) its rendered instructions' canonical text as `p`, its
+/// schema and its attempt and switch (none of them for `model.chat`, whose digest is as before).
 fn chat_args(conv: ConvId, c: &ChatRequest) -> Vec<(Arc<str>, Value)> {
     let mut a = c.options.clone();
     a.push((
         Arc::from("~conv"),
         Value::int(i64::try_from(conv.0).unwrap_or(i64::MAX)),
     ));
+    if let Some(r) = &c.instructions {
+        a.push((
+            Arc::from("p"),
+            Value::text(&r.canonical()).with_labels(r.labels()),
+        ));
+    }
+    if let Some(s) = &c.schema {
+        a.push((Arc::from("~schema"), Value::text(s)));
+    }
+    if c.instructions.is_some() || c.schema.is_some() || c.attempt > 0 || c.require_schema {
+        let mut flags = format!("a{}", c.attempt);
+        if c.require_schema {
+            flags.push_str(" require_schema");
+        }
+        a.push((Arc::from("~call"), Value::text(&flags)));
+    }
     a.sort_by(|x, y| x.0.cmp(&y.0));
     a
 }
@@ -2126,7 +2222,14 @@ fn digest_args(req: &EffectRequest, key: &[u8; 32]) -> (String, Vec<(Arc<str>, V
     let call = crate::host::bridge::classify(req);
     match call {
         crate::host::bridge::Call::Tool(t, _) => (t.builtin.to_string(), t.args),
-        crate::host::bridge::Call::Op(o) => (o.builtin.to_string(), o.args),
+        crate::host::bridge::Call::Op(o) => (
+            o.builtin.to_string(),
+            crate::host::bridge::op_digest_args(&o),
+        ),
+        crate::host::bridge::Call::Count(model, what) => (
+            "model.count_tokens".to_owned(),
+            crate::host::bridge::count_digest_args(&model, &what),
+        ),
         crate::host::bridge::Call::Model(m) | crate::host::bridge::Call::Stream(m) => {
             let a = crate::host::bridge::model_digest_args(&m);
             (m.builtin.to_string(), a)
@@ -2162,6 +2265,30 @@ fn digest_args(req: &EffectRequest, key: &[u8; 32]) -> (String, Vec<(Arc<str>, V
 }
 
 impl TapeHost {
+    /// A replayed model answer's mechanism, checked against the rebuilt request (CD-3): a
+    /// claim for a request that sent no schema, or a mechanism this library does not know, is a
+    /// divergence at the key.
+    fn checked_mechanism(
+        &self,
+        cx: &EffectCtx,
+        schema: bool,
+        v: Value,
+    ) -> Result<Value, HostError> {
+        let why = match crate::host::bridge::answer_mechanism(&v) {
+            Ok(Some(m)) if !schema => format!(
+                "the tape's answer at `{}` says `{}` enforced a schema the request did not send",
+                cx.key,
+                m.name()
+            ),
+            Ok(_) => return Ok(v),
+            Err(e) => format!("the tape's answer at `{}`: {e}", cx.key),
+        };
+        self.diverge(why);
+        Err(HostError::Invalid {
+            message: "replay diverged".to_owned(),
+        })
+    }
+
     fn lenient(&self) -> bool {
         matches!(&self.mode, Mode::Replay(_, o) if o.lenient)
     }
@@ -2518,6 +2645,10 @@ impl Tape for TapeHost {
 
     fn cap_refused(&self, key: &str) -> bool {
         self.loaded().is_some_and(|l| l.cap_refusals.contains(key))
+    }
+
+    fn admitted_card(&self, key: &str) -> Option<Card> {
+        self.loaded()?.cards.get(key).copied()
     }
 
     fn check_rated_model(&self, key: &str, model: &str) -> Result<(), String> {
@@ -2887,8 +3018,11 @@ fn index(l: &mut Loaded) {
                 frame,
                 max,
                 held,
-                ..
+                model,
             } => {
+                if let Some(m) = model {
+                    l.cards.insert(key.clone(), m.card);
+                }
                 l.admissions.insert(key.clone(), Decision::Admit(*max));
                 l.admitted_in.insert(key.clone(), frame.clone());
                 l.held.insert(key.clone(), held.0);
