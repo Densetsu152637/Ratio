@@ -27,6 +27,8 @@ pub enum CallKind {
 pub struct ModelSpec {
     pub rendered: Arc<Rendered>,
     pub schema: Option<Arc<str>>,
+    /// `GenOpts.decoding: constrained` (slice D): the host must enforce `schema`.
+    pub require_schema: bool,
     pub attempt: u32,
     pub temperature: Option<f64>,
     pub logprobs: bool,
@@ -52,6 +54,7 @@ impl ModelSpec {
         ModelSpec {
             rendered: Arc::new(Rendered::default()),
             schema: None,
+            require_schema: false,
             attempt: 0,
             temperature: None,
             logprobs: false,

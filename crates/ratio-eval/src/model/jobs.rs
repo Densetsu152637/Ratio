@@ -73,7 +73,25 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
                 heap: heap.clone(),
             })
         }
-        "model.chat_as" | "model.loop" => {
+        // A structured reply on a conversation (slice D): the instructions are rendered here,
+        // with the `format` part, and sent as the chat request's `instructions` (no host renders
+        // a prompt); the host appends them and the reply to the conversation.
+        "model.chat_as" => {
+            let instructions = arg(c, "instructions").filter(|i| !i.is_none());
+            let t = ty(c, 0)?;
+            let repairs = util::repairs(c, 2)?;
+            simple(
+                c,
+                Plain,
+                repairs,
+                |r| match &instructions {
+                    Some(i) => r.prompt(i),
+                    None => Ok(()),
+                },
+                Some((t, Decode::At(t))),
+            )?
+        }
+        "model.loop" => {
             return Err(raise(
                 &c.p,
                 Kind::Unsupported,
@@ -1091,6 +1109,12 @@ impl Job for Rated {
         });
         let model = r.model.clone().unwrap_or_else(|| Value::text(""));
         let usage = usage_value(&self.heap, r.usage, &model).map_err(fault)?;
+        // The mechanism the host reported for the reply that validated (CD-3): a claim, kept for
+        // reporting, never for validation.
+        let mechanism = match r.mechanism {
+            Some(m) => util::unit(&c.p, "Mechanism", m.name()).map_err(fault)?,
+            None => Value::none(),
+        };
         let v = rec(
             &self.heap,
             vec![
@@ -1102,6 +1126,7 @@ impl Job for Rated {
                 ("model", model),
                 ("usage", usage),
                 ("attempts", Value::int(i64::from(r.calls))),
+                ("mechanism", mechanism),
             ],
         )
         .map_err(fault)?;

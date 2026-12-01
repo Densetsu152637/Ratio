@@ -208,6 +208,7 @@ fn local_model(h: &ScriptedHost) {
             window: Some(8000),
             prices: None,
             local: true,
+            ..Card::default()
         },
     })
     .reply("summary", Labels::NONE);

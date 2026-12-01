@@ -120,7 +120,7 @@ struct Pending {
     /// A model call's input tokens, once counted.
     input: Option<u64>,
     /// The host counting them.
-    count: Option<HostFuture<Result<u64, HostError>>>,
+    count: Option<HostFuture<Result<crate::host::TokenCount, HostError>>>,
 }
 
 enum State {
@@ -448,6 +448,9 @@ fn rated_value(v: Value, r: &crate::host::ModelResponse, model: &str) -> Value {
     if let Some(t) = v.field("tokens") {
         fields.push(("tokens", t));
     }
+    if let Some(m) = v.field("mechanism") {
+        fields.push(("mechanism", m));
+    }
     fields.push(("usage", usage));
     Value::record(fields).unwrap_or(v)
 }
@@ -735,7 +738,7 @@ impl Scheduler {
                             Poll::Ready(Ok(n)) => {
                                 progressed = true;
                                 let p = *p;
-                                self.start_call(id, p.req, p.call, p.class, cx, Some(n));
+                                self.start_call(id, p.req, p.call, p.class, cx, Some(n.tokens));
                             }
                             Poll::Ready(Err(e)) => {
                                 progressed = true;
@@ -1225,8 +1228,18 @@ impl Scheduler {
                 return;
             }
         };
+        // `decoding: constrained` on a card that cannot enforce a schema is refused before
+        // anything is counted, admitted or sent (CD-2), live and in replay alike.
+        if input.is_none()
+            && let Err(e) = self.decoding_check(&frame, &call)
+        {
+            let e = self.rt(id, e, loc);
+            self.resume(id, Err(e));
+            return;
+        }
         // A live model call's input is counted first (the host's tokenizer may be async); a
-        // replay takes the recorded admission instead.
+        // replay takes the recorded admission instead. Admission's own count has no effect
+        // context: it is the call's, never recorded (slice D).
         let input = match (&call, input) {
             (Call::Model(_) | Call::Stream(_) | Call::Embed(..), None) if !self.replaying() => {
                 let what = match &call {
@@ -1237,9 +1250,11 @@ impl Scheduler {
                     Call::Embed(texts, _) => Countable::Text(embed_input(texts)),
                     _ => Countable::Text(crate::host::Labelled::plain(String::new())),
                 };
-                let mut count = Arc::clone(&self.host).count_tokens(frame.clone(), what);
+                let model = model_ref(&call);
+                let mut count =
+                    Arc::clone(&self.host).count_tokens(frame.clone(), None, model, what);
                 match count.as_mut().poll(cx) {
-                    Poll::Ready(Ok(n)) => Some(n),
+                    Poll::Ready(Ok(n)) => Some(n.tokens),
                     Poll::Ready(Err(e)) => {
                         let e = self.rt(id, e, loc);
                         self.resume(id, Err(e));
@@ -1364,8 +1379,19 @@ impl Scheduler {
                     (v, actual)
                 })
             }
+            // A program's count (slice D): an input-bearing effect, admitted as nothing.
+            Call::Count(model, what) => {
+                answer(host.count_tokens(frame, Some(ecx), model, what), |c| {
+                    (bridge::count_value(c), Amounts::default())
+                })
+            }
             Call::Chat(conv, c) => answer(host.chat(frame, ecx, conv, c), |r| {
-                let v = Value::text(&r.text.value).with_labels(r.text.labels);
+                // `model.chat_as`'s reply carries the mechanism that enforced its schema (CD-3).
+                let v = if r.constrained.is_some() {
+                    bridge::response_value(&r)
+                } else {
+                    Value::text(&r.text.value).with_labels(r.text.labels)
+                };
                 let actual = Amounts {
                     tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
                     cost: r.usage.cost,
@@ -1482,6 +1508,18 @@ impl Scheduler {
                         },
                         loc,
                     ),
+                    Some(Decision::Admit(_))
+                        if i == 0 && self.card_differs(t.as_ref(), &k, frame, call) =>
+                    {
+                        self.diverged(
+                            id,
+                            &format!(
+                                "the decoding capabilities of the model card admitted at `{k}` \
+                                 differ from the tape's"
+                            ),
+                            loc,
+                        )
+                    }
                     Some(Decision::Admit(max)) => {
                         if let Some(slot) = model_max_tokens(call) {
                             *slot = max;
@@ -1653,10 +1691,56 @@ impl Scheduler {
             }
             Call::Approve(_)
             | Call::Op(_)
+            | Call::Count(..)
             | Call::Event(_)
             | Call::Unknown(_)
             | Call::StreamNext
             | Call::StreamCancel => Ok(Vec::new()),
+        }
+    }
+
+    /// CD-2: a request that requires its schema enforced (`decoding: constrained`) on a model
+    /// whose card says the backend can enforce none is `Unsupported`, before anything is
+    /// admitted or sent.
+    fn decoding_check(&self, frame: &FrameCtx, call: &Call) -> Result<(), HostError> {
+        let (model, required) = match call {
+            Call::Model(m) | Call::Stream(m) => (&m.model, m.require_schema),
+            Call::Chat(_, c) => match &c.model {
+                Some(m) => (m, c.require_schema),
+                None => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        if !required {
+            return Ok(());
+        }
+        let card = self.host.resolve_model(frame, model)?;
+        if card.card.structured == crate::frame::Structured::None {
+            return Err(HostError::unsupported(format!(
+                "`decoding: constrained` needs a backend that enforces a schema, and the model \
+                 `{}` enforces none (its card's `structured` is `none`)",
+                model.0
+            )));
+        }
+        Ok(())
+    }
+
+    /// In replay: whether the card capabilities recorded with a model call's admission
+    /// (`structured`, `logprobs`; slice D) differ from what the replaying host resolves now, so a
+    /// decision taken from them (CD-2) would not be the recording's. An embedding is not checked.
+    fn card_differs(&self, t: &dyn Tape, key: &str, frame: &FrameCtx, call: &Call) -> bool {
+        if !matches!(call, Call::Model(_) | Call::Stream(_) | Call::Chat(..)) {
+            return false;
+        }
+        let Some(recorded) = t.admitted_card(key) else {
+            return false;
+        };
+        match self.host.resolve_model(frame, &model_ref(call)) {
+            Ok(live) => {
+                live.card.structured != recorded.structured
+                    || live.card.logprobs != recorded.logprobs
+            }
+            Err(_) => true,
         }
     }
 

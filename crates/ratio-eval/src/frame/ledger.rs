@@ -107,7 +107,42 @@ pub struct Prices {
     pub output: u64,
 }
 
-/// What an admission reads from a model's card.
+/// What a backend can enforce of a structured request's schema (slice D, CD-1): the host fills
+/// it per endpoint kind and model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Structured {
+    /// Nothing: the schema is described in the prompt and the reply validated and repaired.
+    #[default]
+    None,
+    /// Native schema output (`response_format: { type: "json_schema", strict: true }`).
+    JsonSchema,
+    /// Grammar-constrained decoding (llama.cpp's `json_schema` field, vLLM's guided JSON).
+    Grammar,
+}
+
+impl Structured {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Structured::None => "none",
+            Structured::JsonSchema => "json_schema",
+            Structured::Grammar => "grammar",
+        }
+    }
+
+    #[must_use]
+    pub fn named(s: &str) -> Option<Structured> {
+        Some(match s {
+            "none" => Structured::None,
+            "json_schema" => Structured::JsonSchema,
+            "grammar" => Structured::Grammar,
+            _ => return None,
+        })
+    }
+}
+
+/// What an admission reads from a model's card, with the decoding capabilities a structured
+/// request is checked against (slice D, CD-1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Card {
     /// The most output tokens the model gives.
@@ -118,6 +153,11 @@ pub struct Card {
     pub prices: Option<Prices>,
     /// Location `local`: priced at zero.
     pub local: bool,
+    /// What the backend can enforce of a schema (`GenOpts.decoding: constrained` needs more
+    /// than [`Structured::None`]).
+    pub structured: Structured,
+    /// Whether the backend gives token log probabilities.
+    pub logprobs: bool,
 }
 
 /// The default reply floor (`ratio.limits.min_reply_tokens`, chapter 07).

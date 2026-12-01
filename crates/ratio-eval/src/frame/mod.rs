@@ -26,7 +26,7 @@ pub(crate) mod stack;
 pub use config::Settings;
 pub use ledger::{
     Admission, Amounts, Card, LedgerError, Ledgers, MIN_REPLY_TOKENS, ModelCall, NodeId, Prices,
-    Refused, Reservation,
+    Refused, Reservation, Structured,
 };
 pub use meta::gate;
 pub use scope::{

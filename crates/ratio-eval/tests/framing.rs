@@ -818,6 +818,7 @@ fn card(name: &str) -> ratio_eval::host::ModelCard {
             window: Some(1_000_000),
             prices: None,
             local: true,
+            ..Card::default()
         },
     }
 }

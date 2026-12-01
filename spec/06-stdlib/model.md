@@ -40,12 +40,13 @@ assistant message cut in the middle of a tool call would break the pairing of ca
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `model.chat` | `(conv: Conversation, tools: ToolSet? = none, opts: GenOpts = {}) -> ModelReply` | Runs a safe point on `conv` (steering, background notices, due compaction), sends the conversation with its system prompt and the offered tools (`tools`, default the frame's offered set, always intersected with the frame's tool set; `opts.tool_choice` as chapter 05), appends the assistant message to `conv`, and returns it. On the main conversation it streams `text_delta` to clients | `ModelFailed`, `Invalid` (`conv` has unanswered tool calls, belongs to another frame, or is the main conversation before the turn was appended) | `model ×1` |
-| `model.chat_as` | `<T>(conv: Conversation, instructions: Prompt? = none, opts: GenOpts = {}) -> Untrusted<T>` | A structured reply on a conversation: appends `instructions` (if given) as a user message, asks for a `T` with no tools offered, by the mechanisms of `generate_as`, appends the reply, and returns it decoded | `SchemaMismatch`, `ModelFailed`, `Invalid` (as `chat`) | `model ×1..1+repairs` |
+| `model.chat_as` | `<T>(conv: Conversation, instructions: Prompt? = none, opts: GenOpts = {}) -> Untrusted<T>` | A structured reply on a conversation: appends `instructions` (if given) as a user message, asks for a `T` with no tools offered, by the mechanisms of `generate_as`, appends the reply, and returns it decoded. The interpreter renders the instructions (chapter 05, rule 6 included) with the `format` part and sends them rendered; no host renders a prompt. A repair sends the instructions again with the reply and its violations as data | `SchemaMismatch`, `ModelFailed`, `Invalid` (as `chat`), `Unsupported` (`decoding: constrained` on a model that enforces no schema) | `model ×1..1+repairs` |
 | `model.loop` | `(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult` | The tool-using agent loop: `model.chat`; if the reply has no tool calls, stop; else `tools.dispatch_all` the calls (concurrently when `concurrent` and the engine allows) and repeat; stop early when `until` is given and holds after a step. Returns `{ text, steps, stopped: done \| max_steps \| until, last: ModelReply }` | `ModelFailed` | `model ×1..max_steps`, plus each dispatched tool's own permission |
 
 `model.loop` is the native loop's body in one built-in; `std:default` (chapter 08) shows it
-written out in Ratio, which is how a harness changes one part of it. `model.chat_as` and
-`model.loop` arrive with stage 13 (conversations); until then they raise `Unsupported`.
+written out in Ratio, which is how a harness changes one part of it. `model.loop` arrives with
+stage 13 (conversations); until then it raises `Unsupported`. `model.chat_as` is evaluated since
+slice D: its request reaches the host's `chat` with its rendered instructions and its schema.
 
 ## Language tasks
 
@@ -74,7 +75,9 @@ missing, more than 65,536, have a log probability that is not finite or is above
 concatenate to the reply. The tokens are charged `⌈t / 64⌉` steps for `t` tokens, before the span
 is computed, on top of the parse. The confidence carries the reply's labels; it is a trusted
 `Float` but model-derived for `C0039` and `C0053`. Under constrained decoding the probabilities are
-the backend's, uncalibrated, and comparable only within one backend.
+the backend's, uncalibrated, and comparable only within one backend. `Rated.mechanism` says which
+mechanism the host reports enforced the reply's schema (`native`, `grammar`; `none` when none
+did, or no schema was sent): a claim for reporting, never for validation (chapter 05).
 
 ## Judging, comparing, ranking
 
@@ -90,7 +93,7 @@ the backend's, uncalibrated, and comparable only within one backend.
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `model.embed` | `(texts: [Untrusted<Str>], model: ModelRef? = none) -> [Vector]` | Embeds each text with `model`, else `memory.embedding_model` (`docs/17-memory.md#configuration`), in batches of 16 through `POST /embeddings`, each batch admitted as one model call for its share of the counted input and one output token. `Vector` is `[Float]` normalised to unit length; the vectors of a labelled text carry its labels | `Unsupported` (no embedding model), `ModelFailed` | `model ×⌈n/16⌉` |
-| `model.count_tokens` | `(x: Countable, model: ModelRef? = none) -> TokenCount` | Counts a `Str`, `Prompt` or `Conversation` for a model: `{ tokens, method: exact \| calibrated \| estimated }`, by the same machinery as context breakdowns (`docs/03-agent-engine.md#context-management`). Never loads a model | — | `engine` |
+| `model.count_tokens` | `(x: Countable, model: ModelRef? = none) -> TokenCount` | Counts a `Str` or a `Prompt` (rendered by the interpreter) for a model (`model`, else the frame's): `{ tokens, method: exact \| calibrated \| estimated }`, through the host's typed count (chapter 10), by the same machinery as context breakdowns (`docs/03-agent-engine.md#context-management`). An input-bearing effect: taped as a `count` entry (the digest of the model and what is counted) and answered from it in replay. The count carries the labels of what it counted. Never loads a model. A `Conversation`, which the engine holds, is counted by the engine as before (an engine operation, as `context.tokens`) | — | `engine` |
 | `model.window` | `(model: ModelRef? = none) -> Int?` | The model's context window as Imperium knows it (the server's, the model table's, or a local model's planned window); `none` when unknown | — | `engine` |
 | `model.render` | `(p: Prompt, model: ModelRef? = none) -> Transcript` | The messages a prompt would send, after framing, without sending them | `Invalid` | `pure` |
 | `model.prompt_hash` | `(p: Prompt) -> Str` | `sha256:` of the canonical rendered prompt; equal prompts hash equal | — | `pure` |
