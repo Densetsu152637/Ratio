@@ -33,6 +33,7 @@ mod exhaust;
 mod expr;
 mod lint;
 mod pattern;
+mod quote;
 mod relate;
 pub mod report;
 mod schema;
@@ -49,8 +50,8 @@ pub use report::{
     HarnessCheck, HarnessInfo, PackageCheck, SiteInfo, harnesses_check, package_readings,
 };
 pub use schema::{
-    Digest, MAX_SCHEMA_BYTES, MAX_SCHEMA_DEPTH, SchemaError, canonical_form, digest, regex_problem,
-    schema, snake_case,
+    Digest, MAX_SCHEMA_BYTES, MAX_SCHEMA_DEPTH, QUOTE_DESCRIPTION, SchemaError, canonical_form,
+    digest, regex_problem, schema, snake_case,
 };
 pub use sha256::{hex, sha256};
 pub use tables::{
@@ -223,6 +224,7 @@ fn check_on(loaded: &Loaded, max_depth: usize, fuel: u64) -> Checked {
     checker.finish_tables();
     let results = checker.analyse();
     checker.authored_rules(&results);
+    checker.quote_rules();
     checker.lint(&results);
     // A budget spent after the last report still refuses the package.
     if checker.types.fuel == 0

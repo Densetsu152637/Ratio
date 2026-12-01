@@ -166,6 +166,23 @@ pub fn defuse_into(text: &str, own: &str, out: &mut String, cap: usize) -> bool 
     push(out, &text[last..], cap)
 }
 
+/// The byte offsets of `text` after which [`defuse_into`] inserts its `\`: each is just past an
+/// opener that was defused, in ascending order. Rendering changes no byte; this reports where
+/// the rendered text has a character the source does not (for the quote check, which maps a
+/// match in the rendered text back to the source).
+#[must_use]
+pub fn defuse_inserts(text: &str, own: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (i, c) in text.char_indices() {
+        if (TAG_OPENERS.contains(&c) || BRACKET_OPENERS.contains(&c))
+            && must_defuse(&text[i..], own)
+        {
+            out.push(i + c.len_utf8());
+        }
+    }
+    out
+}
+
 fn push(out: &mut String, s: &str, cap: usize) -> bool {
     if out.len().saturating_add(s.len()) > cap {
         return false;

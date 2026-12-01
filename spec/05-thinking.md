@@ -135,6 +135,10 @@ untrusted `context` renders as framed data (rule 6 above), so
 blocks, not as prior turns. Rule 6 protects against a prompt value from elsewhere, so
 `prioritize` never lifts the mark.
 
+**Evidence.** A text `data` section `model.fit` cut grounds a `Quote` only as far as the text it
+kept: the marker line is not evidence, and neither is a section it dropped (see "Quoted fields"
+under "Structured generation").
+
 **Units.** Each trimmable section is a **unit**; a `context` section is split into **turns**:
 a user message and the messages after it up to the next user message (messages before the first
 user message belong to the first turn), so a tool call is never separated from its result. The
@@ -336,6 +340,113 @@ at most 64 KiB of JSON and 1,024 enum members (the elements of every `enum` list
 `const`). Over either bound, `constrained` raises `Invalid` before any call and `auto` sends no
 schema (it stays in the prompt), with a warning once per call site, so a large enum cannot make
 a local server compile a grammar for minutes.
+
+### Quoted fields
+
+A `Quote` (chapter 03) in a type `T` asks the model to **copy** text from the evidence, and has the
+interpreter check that it did. In the schema it is a string (`minLength` 1, described as "Copy this
+exactly as written in the source text, word for word."); in the value it is the source's own
+characters and where they were found. The check applies to a reply of `model.generate_as`,
+`model.generate_rated`, `model.cascade` and `model.extract`; `model.chat_as` and `think.steps`
+refuse a `T` that holds a `Quote` (`C0056`, and `Invalid` if one reaches them): a conversation's
+messages and a step list's notes are not evidence.
+
+**Evidence.** For `model.extract` the one haystack is its `input`, labelled `"input"`. For the other
+calls the haystacks are the text `data` sections of the prompt (a `Str` or `Untrusted<Str>` body)
+whose label is named in `GenOpts.quote.ground`: `context` messages, `example`, `image`, `format`
+and non-text `data` sections, and every instruction section, are never evidence, and neither are
+the framing lines, which are no part of a section's text. `ground` is a list of labels **as the
+program wrote them** (before the sanitising of rule 5, so a label that sanitising would change
+still selects its section); an entry selects every section with that label. It is required when
+the prompt has two or more text `data` sections (`Invalid`, before any call is admitted); with
+exactly one it may be left out, and an entry that names no text `data` section is `Invalid`, as is
+a `Quote` in `T` with no text `data` section. Sections are in the order they render, an `include`d
+prompt's spliced in place at any depth; `source`, `found` and `matches` use that order. A section
+`model.fit` cut is evidence only as far as it was kept: the marker line is not text of the source.
+
+```ratio
+type QuoteOpts = {
+  ground?: [Str],      // the labels of the `data` sections that are evidence
+  exact?: Bool,        // true: compare code points as they are; false when absent
+  repair?: Bool,       // true: a quote not found costs a repair call while repairs remain; true when absent
+  min_chars?: Int,     // 4 when absent, counted on the trimmed quote in code points
+  max_chars?: Int,     // 400 when absent, at most 4,000
+}                      // GenOpts.quote; it is the interpreter's own and not part of a request's digest
+type QuoteCount = { checked: Int, missed: Int, repairs: Int }   // Rated.quotes
+```
+
+**The match.** A *quote* is the model's string; a *haystack* is the text of one section. Unless
+`exact` is set, both are normalised in this order:
+
+1. `U+200B`, `U+2063`, `U+3164`, `U+115F`, `U+1160` and `U+FFA0` (which render as nothing or as a
+   blank) are white space.
+2. Every other `Default_Ignorable_Code_Point` of rule 2 above is deleted, then each maximal run of
+   white space (`U+0009` to `U+000D`, `U+0020`, `U+0085`, `U+00A0`, `U+1680`, `U+2000` to
+   `U+200A`, `U+2028`, `U+2029`, `U+202F`, `U+205F`, `U+3000` and the six of step 1) becomes one
+   `U+0020`.
+3. One code point to one: `U+2018` to `U+201B` become `'`, `U+201C` to `U+201F` become `"`, and
+   `U+2010` to `U+2015` and `U+2212` become `-`.
+4. The quote only: leading and trailing `U+0020` are trimmed; an empty result is a miss.
+
+With `exact` none of the four applies, not even the trim. Case is never folded, and there is no
+Unicode normalisation (an NFD quote does not match NFC text), no word-boundary rule and no
+ellipsis rule: `…` and `...` differ. The normalised quote must occur as a contiguous run of the
+normalised haystack. Each haystack is searched in two forms, its text as the program has it and
+the text **as the model was shown it** (the `\` that framing inserts after an opener included), so
+a copy of what the model saw matches as well as a copy from memory; a hit in the second form maps
+back to the source by skipping the inserted characters. A quote cannot span two sections, and
+`Quote.text` is always the source's own slice, whichever form matched.
+
+**Offsets and hits.** `start` is the source offset, in characters, of the first matched *kept*
+character: one that was not deleted, is not white space and was not inserted by framing; `end` is
+just after the last. White space and ignorables next to the span are outside `[start, end)`, a
+collapsed run inside it is inside. With `exact`, every matched character of the source is kept.
+Every occurrence is found, overlapping ones included, by a linear search (never a regular
+expression), in each form of each section; a hit found in both forms is one hit, and hits are
+counted by their distinct start offsets, so `matches == 1` means the quote is unique. `source`,
+`label`, `start`, `end` and `text` describe the hit with the least start in the first section
+that has one. Several hits are not an error. A quote shorter than `min_chars` or longer than
+`max_chars` (after normalising and trimming) is a miss, whatever the evidence holds.
+
+**When a quote is not found.** The reply is parsed and validated against the schema as always;
+only a reply that validates has its quotes checked, so a reply is never repaired for a quote a
+schema failure hides. A quote not found is a violation (pointer and message: not found, empty,
+shorter than `min_chars`, or longer than `max_chars`, with the model's own quote cut at 200
+characters and never any text of the evidence), and the call repairs as above: the instructions
+again, the reply and its violations as `data`, one more call. A quote repair and a schema repair
+share the `repairs` count, so the worst case is `model ×1..1+repairs` as before; `quote.repair:
+false` makes a miss free of calls. A reply with more than 128 quotes is a violation too. After the
+last attempt, each quote still not found is replaced by the **absence its position can hold**,
+and the value is validated once more:
+
+| Position of the quote | Result |
+| --- | --- |
+| a field `q?: Quote`, or a `Quote?` | `none` |
+| an element of `[Quote]` | the element is left out |
+| a value of `Map<K, Quote>` | the entry is left out |
+| a field of an enum variant's payload | as a record field |
+| a required field, a tuple member, the whole `T` | `SchemaMismatch`, with the violations |
+
+There is no option that drops a whole value: the choice is in the type the author writes, and a
+harness that wants to drop a finding without its quote declares the field optional and filters on
+`f.quote.is_some()`. `Rated<T>.quotes` (present when `T` holds a `Quote`) says what the check
+did to the reply that was returned: `checked` quotes, of which `missed` were replaced by absence,
+and the `repairs` that quotes caused. `generate_as` returns the plain value; a harness that needs
+the counts calls `generate_rated`, and a `cascade` whose `accept` is
+`|r| (r.quotes?.missed ?? 0) == 0` moves to a stronger tier when a cheaper one could not ground.
+
+**Charge, replay and decoding.** Every haystack is normalised once per call, in both forms and
+before the first request, for `2 × (1 + ⌈H / 16⌉)` steps over `H` bytes of evidence in all (at most
+4 MiB, else `Invalid` before any call); each quote, in each attempt, costs `2 × (1 + ⌈(H + q) /
+64⌉)` steps for its two searches, over its `q` bytes. An input whose charge exceeds the steps left
+raises `Budget { which: steps }` before the work runs. Above the large-input threshold of chapter
+07 (T10) the work runs on the bounded pool, as a large `text` built-in does, with the same value,
+labels and charges as inline. A quote check is a pure function of the reply's text, the evidence and
+the options, so it writes no tape entry and its calls are the ordinary ones; `GenOpts.quote` is
+not part of a request's digest, so a replay that changes `ground`, the bounds or `exact` either
+asks a different repair request (`Replay` at its key) or gives a different value (`Replay` at the
+reply's digest). A constrained reply (`decoding: constrained`) is checked like any other: the
+schema sent is the string schema, and the check cannot be pushed into a grammar.
 
 Choosing among fixed options is the same mechanism with an enum: `model.classify::<Kind>(x)`
 constrains the output to the variant names (a trusted scalar); `model.choose(x, options: [...])`

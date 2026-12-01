@@ -206,6 +206,7 @@ Lengths and indexes count Unicode scalar values. Case mapping is Unicode's defau
 | `text.similarity` | `(a: S, b: S) -> Float` | 1 minus normalised Levenshtein distance, 0..1 | — |
 | `text.extract_json` | `(s: S) -> Json?` | The first complete JSON object or array in the text (code fences tolerated), trying at most the first 32 `{` or `[`; used by repair loops | — |
 | `text.code_blocks` | `(s: S, lang: Str? = none) -> [CodeBlock<S>]` | Fenced code blocks in Markdown, `{ lang?: S, code: S }`, optionally only one language | — |
+| `text.locate` | `(source: S, quote: Untrusted<Str>, exact: Bool = false, label: Str = "source") -> Quote?` | The `Quote` for `quote` in `source`, by the match rule of chapter 05, "Quoted fields" (white space, ignorables and curly quotes and dashes folded unless `exact`; case kept; the source as it is and as framing would show it), with `found` of one and `label` as the quote's `label`; `none` when the text is not there, is empty, or is shorter than 4 or longer than 400 characters after normalising. At most 4 MiB of `source` (`Invalid`). The labels of the result, `none` included, are those of `source` and `quote`; it is always untrusted | `Invalid` | — |
 | `text.quote` | `(s: S, label: Str = "data") -> Untrusted<Str>` | The text framed and defused exactly as a `data` section would render it, for building framed text by hand; the result is always untrusted | — |
 
 ## `re`

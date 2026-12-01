@@ -1,0 +1,9 @@
+// expect: check-error C0055 at 5:1
+
+// A package's `state` is read back from a store, which cannot check a `Quote`.
+
+state: { last: Quote? } = { last: none }
+
+fn read() -> Quote? {
+  state.get().last
+}

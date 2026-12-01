@@ -361,6 +361,16 @@ impl Writer<'_> {
                 let _ = writeln!(self.out, "prompts {} {}", quote(b), ratio_check::hex(&d));
             }
         }
+        // The texts a `Quote` adds to a request: only a package whose types name one has them
+        // in its form, so every other package's hash is as it was.
+        let quoted = self
+            .type_queue
+            .iter()
+            .any(|g| matches!(self.types.get(*g as usize), Some(Type::Quote)));
+        if quoted && let Some(p) = crate::prompts::of("quote") {
+            let d = crate::prompts::digest(p.texts);
+            let _ = writeln!(self.out, "prompts \"quote\" {}", ratio_check::hex(&d));
+        }
     }
 
     fn defs(&mut self) {
@@ -423,6 +433,7 @@ impl Writer<'_> {
             Type::UntrustedStr => simple("untrusted-str", &mut self.out),
             Type::Json => simple("json", &mut self.out),
             Type::Image => simple("image", &mut self.out),
+            Type::Quote => simple("quote", &mut self.out),
             Type::Prompt => simple("prompt", &mut self.out),
             Type::TrustedPrompt => simple("trusted-prompt", &mut self.out),
             Type::Transcript => simple("transcript", &mut self.out),

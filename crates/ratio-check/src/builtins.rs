@@ -176,6 +176,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @pure fn extract_json<S>(s: S) -> Json? {}
 @pure fn code_blocks<S>(s: S, lang: Str? = none) -> [CodeBlock<S>] {}
 @pure fn quote<S>(s: S, label: Str = "data") -> Untrusted<Str> {}
+@pure fn locate<S>(source: S, quote: Untrusted<Str>, exact: Bool = false, label: Str = "source") -> Quote? {}
 "#,
     ),
     (
@@ -968,6 +969,7 @@ pub(crate) fn primitive(name: &str) -> Option<Primitive> {
         "Brief" => TypeId::BRIEF,
         "Json" => TypeId::JSON,
         "Image" => TypeId::IMAGE,
+        "Quote" => TypeId::QUOTE,
         "Prompt" => TypeId::PROMPT,
         "TrustedPrompt" => TypeId::TRUSTED_PROMPT,
         "Transcript" => TypeId::TRANSCRIPT,

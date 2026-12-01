@@ -184,6 +184,12 @@ impl Checked {
                                 "the parameter `{}` is a `Secret`, which a model's JSON never is",
                                 p.name.name
                             ));
+                        } else if self.types.holds_quote(*t) {
+                            runnable = Err(format!(
+                                "the parameter `{}` holds a `Quote`, which a model's JSON cannot \
+                                 give: only checking a reply against its evidence makes one",
+                                p.name.name
+                            ));
                         } else if self.types.holds_trusted_text(*t) {
                             runnable = Err(format!(
                                 "the parameter `{}` holds trusted text (`{}`): take it \

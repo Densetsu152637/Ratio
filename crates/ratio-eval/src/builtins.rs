@@ -352,6 +352,14 @@ fn s_none(_: &Args) -> Sizes {
 fn s_first(a: &Args) -> Sizes {
     Sizes::n(sz(a, 0))
 }
+/// The quote resolver's working memory (both forms of the largest haystack); its steps are
+/// charged by the task that asks for it, before it asks.
+fn s_resolve_quotes(a: &Args) -> Sizes {
+    Sizes {
+        scratch: crate::model::quote_scratch(a),
+        ..Sizes::default()
+    }
+}
 fn s_two(a: &Args) -> Sizes {
     Sizes::n(sz(a, 0).saturating_add(sz(a, 1)))
 }
@@ -534,6 +542,9 @@ table! {
     "text.strip_suffix", Linear, A(s_two), OFFLOAD, Imp::Pure(t::strip_suffix);
     "text.trim_end_matches", Linear, A(s_two), OFFLOAD, Imp::Pure(t::trim_end_matches);
     "text.dedent", Linear, A(s_first), OFFLOAD, Imp::Pure(t::dedent);
+    // ---- slice G1: quoted fields ----
+    "text.locate", Linear, A(s_two), OFFLOAD, Imp::Pure(t::locate);
+    "model.resolve_quotes", Output, A(s_resolve_quotes), OFFLOAD, Imp::Pure(crate::model::resolve_quotes);
     "text.indent", Linear, A(s_two), OFFLOAD, Imp::Pure(t::indent);
     "text.wrap", Linear, A(s_first), OFFLOAD, Imp::Pure(t::wrap);
     "text.number_lines", Linear, A(s_first), OFFLOAD, Imp::Pure(t::number_lines);

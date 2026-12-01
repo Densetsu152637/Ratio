@@ -120,6 +120,9 @@ pub enum Ty {
     UntrustedStr,
     Json,
     Image,
+    /// `Quote`: a verified excerpt of the evidence a model was shown (chapter 03). An opaque
+    /// nominal built-in: a string in a schema, a record of read-only fields as a value.
+    Quote,
     Prompt,
     TrustedPrompt,
     Transcript,
@@ -359,6 +362,7 @@ fixed! {
     RANGE = 17 => Ty::Range,
     TOOL_NAME = 18 => Ty::ToolName,
     TOOL_SET = 19 => Ty::ToolSet,
+    QUOTE = 20 => Ty::Quote,
 }
 
 /// The work budget of one check: relations, substitutions and normalisations each cost a unit
@@ -641,7 +645,7 @@ impl Types {
             }
             Ty::Param(_) => flags |= HAS_PARAM | TAINTED,
             Ty::Var(_) => flags |= HAS_VAR,
-            Ty::UntrustedStr | Ty::Brief | Ty::Json | Ty::Image => flags |= TAINTED,
+            Ty::UntrustedStr | Ty::Brief | Ty::Json | Ty::Image | Ty::Quote => flags |= TAINTED,
             _ => {}
         }
         let depth = depth + 1;
@@ -742,6 +746,17 @@ impl Types {
             return TypeId::ERROR;
         }
         self.intern(Ty::Harness(params.into(), ret))
+    }
+
+    /// The type of the read-only field `name` of a `Quote` (chapter 03): `text` and `label` are
+    /// untrusted text, `found` a list of integers, the rest integers.
+    pub fn quote_field(&mut self, name: &str) -> Option<TypeId> {
+        Some(match name {
+            "text" | "label" => TypeId::UNTRUSTED_STR,
+            "source" | "start" | "end" | "matches" => TypeId::INT,
+            "found" => self.list(TypeId::INT),
+            _ => return None,
+        })
     }
 
     /// `Untrusted<T>`, mapped by structure (chapter 03, "`Untrusted<T>` is deep").
@@ -1043,6 +1058,41 @@ impl Types {
         false
     }
 
+    /// Whether `t` is or holds a `Quote` anywhere (an enum's payloads included). Fails closed:
+    /// out of budget, `true`.
+    pub fn holds_quote(&mut self, t: TypeId) -> bool {
+        let mut seen: HashSet<TypeId> = HashSet::new();
+        let mut work = vec![t];
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            if !self.burn() {
+                return true;
+            }
+            match self.get(x).clone() {
+                Ty::Quote => return true,
+                Ty::Enum(id, _) => {
+                    for i in 0..self.enum_def(id).variants.len() {
+                        if let Some(p) = self.payload(x, i) {
+                            work.push(p);
+                        }
+                    }
+                }
+                Ty::Untrusted(inner) if matches!(self.get(inner), Ty::Enum(..)) => {
+                    let id = self.as_enum(x).unwrap_or(EnumId(0));
+                    for i in 0..self.enum_def(id).variants.len() {
+                        if let Some(p) = self.payload(x, i) {
+                            work.push(p);
+                        }
+                    }
+                }
+                _ => work.extend(self.parts(x).into_iter().map(|(p, _)| p)),
+            }
+        }
+        false
+    }
+
     /// The payload record of variant `index` of the enum type `t` (an `Enum` or an
     /// `Untrusted` enum), with the enum's arguments substituted.
     pub fn payload(&mut self, t: TypeId, index: usize) -> Option<TypeId> {
@@ -1155,6 +1205,7 @@ impl Types {
             Ty::UntrustedStr => out.push_str("Untrusted<Str>"),
             Ty::Json => out.push_str("Json"),
             Ty::Image => out.push_str("Image"),
+            Ty::Quote => out.push_str("Quote"),
             Ty::Prompt => out.push_str("Prompt"),
             Ty::TrustedPrompt => out.push_str("TrustedPrompt"),
             Ty::Transcript => out.push_str("Transcript"),

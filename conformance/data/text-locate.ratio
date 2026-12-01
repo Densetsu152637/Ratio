@@ -1,0 +1,20 @@
+// arg: "The  cat\nsat on the mat; the cat sat on a rug."
+// expect: value ["cat\nsat on", "5", "15", "2", "[0]", "source", "none", "none", "cat sat", "4", "readme"]
+// expect: labels secret secret secret secret secret none secret secret none none none
+
+fn main(s: Str) -> [Untrusted<Str>] {
+  let found = text.locate(s, "cat sat on")
+  [
+    text.show(found?.text),
+    text.show(found?.start),
+    text.show(found?.end),
+    text.show(found?.matches),
+    text.show(found?.found),
+    text.show(text.locate("a cat sat", "cat sat")?.label),
+    text.show(text.locate(s, "the DOG sat")),
+    text.show(text.locate(s, "cat")),
+    text.show(text.locate("a cat sat", "cat\n sat")?.text),
+    text.show(text.locate("abc cat sat", "cat sat", exact: true)?.start),
+    text.show(text.locate("a cat sat", "cat sat", label: "readme")?.label),
+  ]
+}

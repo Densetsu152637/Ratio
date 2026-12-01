@@ -417,6 +417,7 @@ impl Lowerer<'_> {
             Ty::UntrustedStr => Type::UntrustedStr,
             Ty::Json => Type::Json,
             Ty::Image => Type::Image,
+            Ty::Quote => Type::Quote,
             Ty::Prompt => Type::Prompt,
             Ty::TrustedPrompt => Type::TrustedPrompt,
             Ty::Transcript => Type::Transcript,

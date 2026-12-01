@@ -14,6 +14,9 @@ RATIO_FAST_PATHS=off cargo test -p ratio-eval --locked
 PY="$(command -v python3 || command -v python)"
 "$PY" conformance/framing/gen.py --check
 
+# The shared quote vectors are what their reference generator writes (slice G1).
+"$PY" conformance/quote/gen.py --check
+
 # Every built-in package of std/ checks as the `std:` package of its folder's name (stage 23);
 # the facade's `builtin` test checks the embedded copies the same way.
 packages=()

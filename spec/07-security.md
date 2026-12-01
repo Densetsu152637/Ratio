@@ -85,7 +85,7 @@ a function, defined in chapter 06, `meta`). The rules for `run_harness` hold for
   is too, and every value carries the labels of the conversation the model wrote it on. A
   harness is refused before anything is decoded when it is private or an entry, or when a
   parameter type holds trusted text or has no JSON form a model could write (an `Image`, a
-  prompt, a handle, a task, a function, a secret; `ratio::offerable`).
+  prompt, a handle, a task, a function, a secret, a `Quote`; `ratio::offerable`): a model cannot write a verified quote through arguments.
 - **A harness with trusted text in its parameters is not offerable.** If any parameter's type
   contains `Str`, `UserText`, `Brief` or `TrustedPrompt` anywhere (inside records, lists, options
   and enums included), the harness is refused for `run_harness`: at check time
@@ -413,6 +413,7 @@ person's approvals; trusted versus untrusted harness sources.
 | T15 | A process reaching the daemon loads or changes harnesses (A5) | `harnesses.list`, `harnesses.check` and `harnesses.source` are read-only; selection uses existing authorised session methods; persisting an authored package and approving a plugin need the desktop app's native dialog | As for every daemon method |
 | T16 | Replay divergence hides a behaviour change | Strict replay fails on any request digest mismatch; the IR hash is recorded with every run | Lenient replay mixes live and recorded calls (listed in the output) |
 | T17 | Cancellation tears or reorders effects, or turns into consent (A4, A3) | Only tools the engine or the user vouches for are aborted (never on a server's own claim); every other call drains, and the drain fence holds later writes, the frame's close and the turn's end until it finishes; every drain has a finite bound; a pending approval is withdrawn atomically and its late answer is discarded, never remembered as consent, a session allowance or a denial; an extension install withdrawn before approval is not installed (chapter 03) | Writes in `defer` blocks are exempt from the fence; a remote side may still act on an `abandoned` call |
+| T18 | A model's fabricated or misattributed evidence is taken as grounded (A1 via A4) | A `Quote` is made only by the interpreter, which finds the model's string in the evidence as the model was shown it and gives the source's own characters; a `Quote` has no literal, spread, conversion or decoder, is refused in `json.decode`, state, entries and caches (`C0055`) and is never offered to a model; a quote not found is repaired or replaced by absence by its type, never accepted; the check never raises trust (a `Quote` is untrusted text, and attribution is not safety); evidence limits, a linear search, charges before the work and the bounded pool as T10 | A real excerpt that does not support the claim made about it (relevance is not entailment); a source that differs from the quote only by the folds of chapter 05 counts as the same text, by design |
 
 ## Redaction of events leaving the daemon
 

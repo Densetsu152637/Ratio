@@ -10,7 +10,7 @@
 //!
 //! - Object keys come in this order: `$ref`, `type`, `const`, `enum`, `anyOf`, `oneOf`,
 //!   `properties`, `required`, `additionalProperties`, `propertyNames`, `prefixItems`,
-//!   `items`, `pattern`, then a field's `description`, `minItems`, `maxItems`, `minimum`,
+//!   `items`, `pattern`, then a field's `description`, `minItems`, `maxItems`, `minLength`, `minimum`,
 //!   `maximum`, `pattern`, `examples`, and last, at the root only, `$defs`.
 //! - `()` is `{"type":"null"}`. Record properties are in field-name order; a field declared
 //!   `b?: B` or `b: B?` is not `required` and has `B`'s schema.
@@ -31,7 +31,7 @@
 //! `;#n=` and its definition:
 //!
 //! ```text
-//! bool  int  float  duration  money  str  user_text  brief  json  unit
+//! bool  int  float  duration  money  str  user_text  brief  json  quote  unit
 //! untrusted(T)  secret(T)  opt(T)  list(T)  map(K,V)  tuple(A,B,…)
 //! record("a":A,"b"?:B)       fields in name order, names as JSON strings
 //! #n                         the n-th enum met (its arguments substituted)
@@ -50,6 +50,10 @@ use crate::check::Checker;
 use crate::diag::Code;
 use crate::tables::Origin;
 use crate::types::{FieldMeta, Ty, TypeId, Types};
+
+/// The sentence every `Quote`'s schema starts its description with (chapter 03).
+pub const QUOTE_DESCRIPTION: &str =
+    "Copy this exactly as written in the source text, word for word.";
 
 /// The largest schema or canonical form written, in bytes.
 pub const MAX_SCHEMA_BYTES: usize = 1 << 20;
@@ -157,6 +161,7 @@ fn shape(types: &mut Types, t: TypeId) -> Shape {
         | Ty::UserText
         | Ty::Brief
         | Ty::UntrustedStr
+        | Ty::Quote
         | Ty::Json => Shape::Leaf,
         Ty::Option(a) | Ty::List(a) | Ty::Secret(a) => Shape::Parts(vec![a]),
         Ty::Map(k, v) => {
@@ -418,6 +423,11 @@ impl SchemaWriter<'_> {
                 ("type", J::Str("string".to_owned())),
                 ("pattern", J::Str("^\\$[0-9]+(\\.[0-9]{1,6})?$".to_owned())),
             ]),
+            Ty::Quote => J::Obj(vec![
+                ("type", J::Str("string".to_owned())),
+                ("description", J::Str(QUOTE_DESCRIPTION.to_owned())),
+                ("minLength", J::Raw("1".to_owned())),
+            ]),
             Ty::Json => J::Obj(Vec::new()),
             Ty::Untrusted(a) | Ty::Secret(a) if self.enum_key(t).is_none() => self.schema(a, d)?,
             Ty::Option(a) => J::Obj(vec![(
@@ -569,7 +579,14 @@ fn refine(schema: &mut J, m: &FieldMeta) {
         return;
     };
     if let Some(d) = &m.description {
-        pairs.push(("description", J::Str(d.clone())));
+        // A `Quote` already has its fixed sentence: the field's own description follows it.
+        match pairs.iter_mut().find(|(k, _)| *k == "description") {
+            Some((_, J::Str(fixed))) => {
+                fixed.push(' ');
+                fixed.push_str(d);
+            }
+            _ => pairs.push(("description", J::Str(d.clone()))),
+        }
     }
     if let Some((min, max)) = m.len {
         pairs.push(("minItems", J::Raw(min.to_string())));
@@ -693,6 +710,7 @@ impl FormWriter<'_> {
             Ty::Brief => self.push("brief"),
             Ty::UntrustedStr => self.push("untrusted(str)"),
             Ty::Json => self.push("json"),
+            Ty::Quote => self.push("quote"),
             Ty::Untrusted(a) => self.wrap("untrusted(", a, d),
             Ty::Secret(a) => self.wrap("secret(", a, d),
             Ty::Option(a) => self.wrap("opt(", a, d),

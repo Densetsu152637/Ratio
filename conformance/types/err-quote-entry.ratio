@@ -1,0 +1,16 @@
+// expect: check-error C0055 at 9:32
+// expect: check-error C0055 at 14:9
+
+// An entry's parameters and result cross the session, which cannot check a `Quote`.
+
+type Handoff = { quote: Quote }
+
+@task
+pub harness take(t: TaskInput, q: Quote) -> Report {
+  { text: "x", ok: true }
+}
+
+@turn
+harness give(t: Turn) -> Handoff {
+  give(t)
+}
