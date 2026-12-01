@@ -874,8 +874,10 @@ pub trait Host: Send + Sync + 'static {
     /// remote tokenizer or a provider's counting endpoint), whatever carries it: a labelled
     /// `Countable` here, or a labelled conversation counted through [`Host::operate`]
     /// (`model.count_tokens` of a conversation, `context.tokens`): it counts it locally, with
-    /// method `Calibrated` or `Estimated`. The guard refuses any count of a secret for a hosted
-    /// model before the host sees it (`Denied { by: secrecy }`), admission's included.
+    /// method `Calibrated` or `Estimated`. The guard refuses, before the host sees it
+    /// (`Denied { by: secrecy }`), every typed count of a secret for a hosted model (a
+    /// program's and admission's) and `model.count_tokens` of a labelled conversation for one;
+    /// `context.tokens` is held by this contract alone.
     fn count_tokens(
         self: Arc<Self>,
         frame: FrameCtx,
