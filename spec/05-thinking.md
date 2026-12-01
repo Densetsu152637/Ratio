@@ -106,6 +106,118 @@ untrusted text from landing in an instruction, and framing would be every author
 Rejected: a chat-message list as the only prompt type. Too low-level for the common case; still
 available through `context` sections and the `Conversation` API.
 
+## Fitting a prompt
+
+A prompt renders whole: every section, in written order. Nothing shortens it, so a prompt
+that is too large for a model's window fails at the backend or spends the budget (admission
+lowers `max_tokens` to what the budgets pay for, never the input). A program that must fit
+evidence, history and examples into a small local model's window would otherwise measure and
+cut by hand, with nothing recorded. `model.fit(p, tokens)` does it by a fixed rule and says what
+it cut; it is a built-in the author calls, never something done to a call silently.
+
+**Priorities.** A prompt section has a **priority** at run time: a field of the prompt value, not
+of the program's IR, and not part of the rendered form (so `model.prompt_hash` does not change).
+
+| Section | Default priority | May be trimmed |
+| --- | --- | --- |
+| `system`, `instruct`, `task` (every form), `format`, `steps`, `note` | none: **required** | Never |
+| `context` | 5 (its turns, oldest first) | Turns dropped, or summarised |
+| `data`, `image` | 5 | Dropped, or truncated (text `data` only) |
+| `example` | 4 | Dropped, never truncated |
+
+`model.prioritize(p, n)` sets `n` (1 to 9; 1 is dropped first, 9 last) on every trimmable section
+of `p`, those it holds by `include` too, and leaves a required section without one. Its result has
+the type of its argument (a `TrustedPrompt` stays one). A priority is a value, so its labels
+become the prompt's own labels: which sections are dropped depends on it. `include` copies a
+section's priority with the section, and the **included** mark with it: an included prompt's
+untrusted `context` renders as framed data (rule 6 above), so
+`include model.prioritize(prompt { context history }, 3)` shows the model the history as data
+blocks, not as prior turns. Rule 6 protects against a prompt value from elsewhere, so
+`prioritize` never lifts the mark.
+
+**Units.** Each trimmable section is a **unit**; a `context` section is split into **turns**:
+a user message and the messages after it up to the next user message (messages before the first
+user message belong to the first turn), so a tool call is never separated from its result. The
+required sections and their framing are the **remainder** `R`. Units are numbered from 0 in
+rendered order, at most 512 of them (`Invalid` beyond).
+
+**The rule** (fixed: the same counts give the same prompt).
+
+1. **Counting.** A unit is counted as the text it renders (framing included), `R` as the
+   rendered request of the required sections alone. With `count: exact` each is one count by the
+   host's tokenizer for `model` (chapter 10, the typed count): an effect at the call's site,
+   taped as a `count` entry and answered from the tape in replay. With `count: estimate` each
+   text is `⌈bytes / 4⌉`, the engine's fallback rate, `method: estimated`, with no host. A
+   prompt with an `image` section cannot be counted by `estimate` (`Invalid`), and none renders
+   yet (`Unsupported`).
+2. If `R` is over `tokens`, `Invalid`, naming `R`: a required section is never trimmed.
+3. **Removal order.** Ascending priority; within one priority, `context` turns first, oldest
+   first, then the other units, last written first. With `summarize`, the last `keep_turns` turns
+   of each `context` section are never removed. Units are removed in this order until `R` and
+   the units left fit. If none is left to remove, `Invalid`.
+4. **Truncation** (`truncate: true`). When the next unit to remove is a `data` section of text and
+   the excess is smaller than the unit, its raw text is cut instead, at the last line boundary
+   its own tokens-per-byte ratio says fits, and the line
+   `[… <n> characters omitted by model.fit]` is appended. The cut is made before framing, so
+   the section is framed and defused as usual and no cut can rebuild a tag. The cut section is
+   counted again; after two recounts still over, the unit is dropped (a unit with no line
+   boundary to cut at is dropped).
+5. **Summary** (`summarize`). When any `context` turns were dropped, one model call summarises
+   them, and only them. Its texts (the instruction, the label below, the marker line of
+   truncation) are part of the IR hash of every package that uses `model.fit`. The turns go to it
+   as framed `data` sections within `summarize.max_words` words (150 when absent). The summary
+   is placed as a **prior user turn holding a framed `data` block** labelled
+   `summary of earlier turns (written by a model)`, before the first kept turn of the first
+   `context` section that lost one: where a transcript's system message already goes (rule 6),
+   never an assistant message, so a model's earlier voice cannot be forged by its own summary. It
+   is counted; if it does not fit it is dropped, the turns it would have replaced are then
+   reported as dropped and no second call is made. The call is admitted and charged as any model
+   call, at the fit's site.
+6. **Final check.** The fitted prompt is counted once as a whole. If tokenising across unit
+   boundaries put it over `tokens`, the next unit in removal order is removed and it is counted
+   again, at most eight times, then `Invalid`.
+
+**The result.** `Fitted` (chapter 06, `model`): the prompt (`fitted`, a `Prompt` whatever `p` was:
+a summary is untrusted, and every required section, `system` included, is untouched), its final
+count, `method` (the weakest method any count had) and `trims` in the order the units went, each
+with its kind, a `data` section's label, its number, the tokens it freed and `how`: `dropped`,
+`truncated` or `summarised`. A prompt that already fits is returned as it is, with no trim.
+
+**Labels.** A kept section keeps its own labels. The fitted prompt also carries, as its own
+labels, the labels of **every** unit that was counted, kept or not, and of every priority and
+count: which units were dropped depended on their sizes, so a dropped secret still labels the
+prompt (a size flow), and fitting is never a way to make a labelled prompt sendable to a hosted
+model; leaving the secret out before the prompt is built is. `Trim.tokens` and `Fitted.tokens`
+carry the labels of what they count. A summary carries the labels of every turn it summarises.
+
+**Taint.** Trimming never changes a kept section's trust. A truncated `data` section stays framed,
+untrusted data. A summary is model output, `Untrusted<Str>` framed as data, even when every turn
+it summarises was the user's own, so summarising only ever lowers trust. Nothing here is a trust
+site (`trust`, `as_task` and `declassify` remain the only conversions), and trimming reaches no
+instruction position: the instructing sections are never trimmed.
+
+**Secrecy.** Counting is not a sink: the tokenizer is the host's, local, as for admission. A count
+of a secret for a hosted model is refused all the same (chapter 10, the typed count), and the
+summary call is a model call through the guard: labelled turns sent to a hosted summariser raise
+`Denied { by: secrecy }`, which propagates; the fit does not fall back to dropping them, since the
+author asked for the content to survive in some form.
+
+**Charge.** As `model.render` (linear in the prompt's weight), plus `1 + ⌈u / 64⌉` for ordering `u`
+units, before any count, and a re-rendering (a cut, a recount) before it is counted. Counts are
+`engine` effects and use no `model_calls` budget; the summary is one admitted model call.
+
+**On the tape.** Each count is a `count` entry at the call's key; the decision is also a `fit`
+event on the turn sequence (chapter 01): the number of units, `tokens`, the trims by unit and
+how, and the final count. Replay recomputes the decision from the recorded counts and compares: a
+changed budget, a changed priority, or any other difference is a `Replay` error naming the key,
+where without the event it would surface only as a request digest mismatch at the next model call.
+
+**Residual risk.** An attacker who controls the size of a `data` section (agent-controlled
+content) can push out other data, examples or history, never an instruction, a note or the
+format. Authors cap untrusted bulk (truncation, a lower priority) and give the evidence they
+need a higher one. A summary can carry text that steered the summariser, as `context.compact`'s
+does; it stays framed data.
+
 ## Thinking steps and scratchpads
 
 **Steps.** A `steps` section asks the model to work through named steps in order. With

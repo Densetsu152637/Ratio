@@ -201,6 +201,14 @@ number from a single turn-global sequence, in the order the events happen:
   each producer's success, failure or cancellation, and each promotion;
 - **ordering events**: which `race` branch won, which `par` branch failed first, whether and where
   a timeout fired, and `par_fold`'s deliveries in completion order;
+- **fit events**: each `model.fit`'s decision (chapter 05, *Fitting a prompt*): its key, the
+  number of units its prompt had, the `tokens` it was asked to fit into, the units it trimmed and
+  how (`dropped`, `truncated` or `summarised`), and the final count. The counts it took are
+  `count` entries at its site, which replay answers from the tape; replay recomputes the decision
+  from them and compares it with the event (a difference, or no event, is a `Replay` error
+  naming the key). On load, an event with more than 512 units, trim indexes that are not strictly
+  increasing and below `units`, another name than those three, a count over `tokens`, or a key
+  named twice is refused;
 - **readings**: each wall-clock reading (`time.now`, `time.since`, `time.today`), which replay
   answers from the tape, and, at the start of the turn, the digest of each package's stored state
   (keyed when labelled in a headless tape), which replay checks against the replaying session's
@@ -230,9 +238,10 @@ lift a limit on what the replay really consumes (chapter 07, T13).
 host compresses and decompresses the file, and the library reads and writes the uncompressed
 lines.
 
-- The format is `TAPE_VERSION` 2 since stage 11b, which added the cache, `par_fold` delivery,
-  clock, reading and stored-state events and the `cache` entries; a reader refuses a tape of
-  another version by its version.
+- The format is `TAPE_VERSION` 6 since slice C, which added the `fit` event (chapter 10,
+  *Versions*, lists what each version added: stage 11b the cache, `par_fold` delivery, clock,
+  reading and stored-state events and the `cache` entries); a reader refuses a tape of another
+  version by its version.
 - A response body above 1 KiB is stored once per tape, in a blob line named by its BLAKE3 digest,
   and entries refer to it; in the journal, a `ratio_effect` whose body is already journalled (a
   `tool_finished` payload, a conversation message) refers to that event instead of copying it.

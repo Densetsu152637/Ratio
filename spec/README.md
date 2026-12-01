@@ -1,12 +1,56 @@
 # The Ratio specification
 
-Version: draft 0.36 (2026-12-01). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.37 (2026-12-01). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.36.** Scored suites completed (slice E). Slice T had already built the suite
+**Changes in draft 0.37.** Context budgets (slice C). No grammar change; two built-ins, five shared
+types and the section priority are added, the `Host` trait stays version 4 and the tape format
+is version 6.
+
+- Chapter 05, a new section *Fitting a prompt*: the default priority of each section kind and
+  `model.prioritize`; the **units** of a prompt (a `data`, `image` or `example` section, each turn
+  of a `context` section) and the **remainder** (the required sections, never trimmed); the fixed
+  removal order; truncation of a text `data` section with a marker line; summarising dropped
+  turns into a framed `data` block in a prior user turn; the final check; the labels the fitted
+  prompt carries (every counted unit's, dropped or kept), taint, secrecy and charge.
+- Chapter 06, `model`: `model.prioritize` and `model.fit`; the shared types `Fitted`, `Trim`,
+  `TrimHow`, `CountMode` and `Summarize`; `P`, the prompt bound of a type parameter.
+- Chapters 01, 07 (T13) and 10: the `fit` event and `TAPE_VERSION` 6.
+- Library: `model.fit`'s counts are `count` entries (the typed count of draft 0.35); the
+  section priority is a field of the interpreter's prompt value, so `IR_VERSION` and the canonical
+  rendered form are unchanged; a package that uses `model.fit` has the texts of its summary and
+  its truncation marker in its IR hash (a package that does not is unchanged).
+- **Errata to the plan this slice was built from**, each a place where the specification's own
+  rules decided:
+  - the field of `Fitted` that holds the prompt is `fitted`, not `prompt`: a field of a shared
+    type is never given a keyword's name (chapter 06, *Naming and argument conventions*);
+  - a unit is counted as the text it renders, framing included (a `data` section's count includes
+    its data line and its tags), not as its bare text, so the sum of the counts is close to the
+    whole's before the final check;
+  - the `fit` event also names the `budget`, so a changed `tokens` always diverges in replay, and
+    load checks the final count against it;
+  - when the summary does not fit, the turns it would have replaced are reported `dropped`
+    (not `summarised`); with several `context` sections, one call summarises the turns of all of
+    them and the summary goes to the first section that lost a turn;
+  - a unit with no line boundary to cut at is dropped, not truncated to nothing; an `image`
+    section is `Unsupported` (as rendering it is), `Invalid` under `count: estimate`;
+  - `model.prioritize` is charged over the number of sections, as its row says, not the
+    prompt's weight;
+  - the texts the summary and the marker use are the `model.fit` group of the built-in prompts
+    (`ratio-ir`'s prompt table), the group name every built-in uses.
+- **Compatibility.** `TAPE_VERSION` 6: a version 5 tape is refused by its version. No
+  `IR_VERSION` or `HOST_API_VERSION` change; the IR hash of a package that does not call
+  `model.fit` is unchanged, but every closure hash changes (it names the digest of the built-in
+  table, which gained two entries), so a scorer hash saved in an earlier report no longer
+  matches. A prompt value is no longer equal to the same prompt with other
+  priorities. The prelude gains `Fitted`, `Trim`, `TrimHow`, `CountMode` and `Summarize`; a
+  program that declared one of those names itself is unaffected (its own declaration shadows
+  the shared one).
+
+**Changes in draft 0.36** (kept for reference). Scored suites completed (slice E). Slice T had already built the suite
 runner and the comparison (draft 0.32); this draft closes what remained for E and the gaps an
 audit found. No grammar change, no
 built-in added; the `Host` trait stays version 4 and the tape format version 5.

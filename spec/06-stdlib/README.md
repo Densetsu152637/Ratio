@@ -115,6 +115,11 @@ type Cascaded<T> = { value: Untrusted<T>, accepted: Bool, tier: Int, confidence?
 type CascadeAttempt = { tier: Int, model: Str, confidence?: Float, accepted: Bool,
                         error?: ErrorKind, usage: Usage }   // model: the tier as written when no reply came
 enum CascadeStop { accepted, exhausted, budget }
+type Fitted = { fitted: Prompt, tokens: Int, method: CountMethod, trims: [Trim] }   // model.fit
+type Trim = { kind: Str, label?: Untrusted<Str>, index: Int, tokens: Int, how: TrimHow }
+enum TrimHow { dropped, truncated, summarised }
+enum CountMode { exact, estimate }
+type Summarize = { model?: ModelRef, max_words?: Int, keep_turns?: Int }   // 150 and 2 when absent
 type ModelCard = { id: Str, spec: Str, location: Location, tier: Tier, tags: [Str], reasoning: Bool,
                    images: Bool, window?: Int, prices?: Prices, local: Bool, fits_now?: Bool,
                    card_text?: Untrusted<Str>, structured: Structured, logprobs: Bool }
@@ -225,8 +230,10 @@ particular, a `ToolCall`'s name and id are what the model wrote, and a plan's te
   neither is a field of a shared type: a record literal cannot write one.
 - An optional callback is written `f: fn(A) -> B = none`: it may be passed or left out, not
   passed as `none`. (`(fn(A) -> B)?` would be an option of a one-element tuple, chapter 02.)
-- A type parameter named `S` is always the text bound of `data`; other type parameters use
-  other names (`N` for the states of `think`'s searches, `State` for the package state).
+- A type parameter named `S` is always the text bound of `data`, and `P` the prompt bound of
+  `model.prioritize` (a `Prompt` or a `TrustedPrompt`, kept in the result's type); other type
+  parameters use other names (`N` for the states of `think`'s searches, `State` for the package
+  state).
 - Every rule a built-in imposes on its arguments also holds when it is used as a function value.
   A built-in whose rule can be checked only where it is called may only be called, never used as
   a value (the checker refuses naming one otherwise, `C0036`): every **trust site** (its type and

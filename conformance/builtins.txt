@@ -399,6 +399,8 @@ model.count_tokens	(x: Countable, model: ModelRef? = none) -> TokenCount	engine	
 model.window	(model: ModelRef? = none) -> Int?	engine	-
 model.render	(p: Prompt, model: ModelRef? = none) -> Transcript	pure	-
 model.prompt_hash	(p: Prompt) -> Str	pure	-
+model.prioritize	<P>(p: P, priority: Int) -> P	pure	-
+model.fit	(p: Prompt, tokens: Int, model: ModelRef? = none, count: CountMode = exact, summarize: Summarize? = none, truncate: Bool = false) -> Fitted	engine (counts), plus model ×0..1 with summarize	-
 model.route	(tier: Tier? = none, location: Location? = none, tags: [Str] = [], min_context: Int? = none) -> ModelRef	pure	-
 model.resolve	(m: ModelRef) -> ModelCard	engine	-
 model.list	(query: Str? = none, location: Location? = none, limit: Int = 20) -> [ModelCard]	tool:list_models	-
