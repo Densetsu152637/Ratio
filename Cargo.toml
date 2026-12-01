@@ -3,15 +3,15 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/Densetsu152637/Ratio"
 
 [workspace.dependencies]
-ratio-syntax = { path = "crates/ratio-syntax", version = "0.5.1" }
-ratio-names = { path = "crates/ratio-names", version = "0.5.1" }
+ratio-syntax = { path = "crates/ratio-syntax", version = "0.5.2" }
+ratio-names = { path = "crates/ratio-names", version = "0.5.2" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
