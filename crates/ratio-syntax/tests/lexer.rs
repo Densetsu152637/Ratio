@@ -88,7 +88,7 @@ fn the_reserved_words_are_the_specified_thirty_six() {
         let keyword = Keyword::from_word(word).unwrap_or_else(|| panic!("{word} is not reserved"));
         assert_eq!(keyword.as_str(), word);
     }
-    // The sixteen of chapter 02, and `where` (slice F, design FS-6).
+    // The sixteen of chapter 02, and `where` (slice F).
     assert_eq!(Contextual::ALL.len(), 17);
 }
 

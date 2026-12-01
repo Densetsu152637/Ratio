@@ -1,8 +1,8 @@
 // expect: check-ok
 
-// Slice F's forms check as what they lower to: comprehensions (FS-1), `_` closures (FS-2),
-// method stages (FS-3), `then` and `compose` (FS-4), `where` (FS-6), `unwrap_or` (R-2, E-8),
-// `?` (R-4) and chain blocks (R-5).
+// Slice F's forms check as what they lower to: comprehensions, `_` closures,
+// method stages, `then` and `compose`, `where`, `unwrap_or` (E-8),
+// `?` and chain blocks.
 type File = { path: Str, size: Int }
 
 fn names(files: [File]) -> [Str] { [f.path for f in files if f.size > 0] }

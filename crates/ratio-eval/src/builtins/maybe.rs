@@ -1,4 +1,4 @@
-//! The `maybe` built-ins of chapter 06 (`data`): combinators on options `T?` (design R-2).
+//! The `maybe` built-ins of chapter 06 (`data`): combinators on options `T?`.
 //!
 //! The receiver is the first parameter, so every row is also a method. An option is the value
 //! itself or `none`, so the receiver's labels `Lx` are the present value's own labels or the

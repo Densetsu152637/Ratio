@@ -28,7 +28,7 @@ pub(crate) struct Node {
 
 #[derive(Debug)]
 enum Kind {
-    /// A `Vec` so that a leaf this list holds alone can grow in place (LV-8); built at its
+    /// A `Vec` so that a leaf this list holds alone can grow in place; built at its
     /// exact size otherwise.
     Leaf(Vec<Value>),
     Branch(Arc<Node>, Arc<Node>),
@@ -184,7 +184,7 @@ fn into_last(heap: &Heap, n: &Arc<Node>, v: &Value) -> Result<Option<Arc<Node>>,
     }
 }
 
-/// What an in-place update displaced (LV-8): the charges of the nodes it reused, and the
+/// What an in-place update displaced: the charges of the nodes it reused, and the
 /// nodes and values the old list or map held alone that the update no longer holds. The
 /// machine drops it where the general walk drops the old value (the assignment that replaces
 /// it), so the ledger's live total and its peak are the copy's at every point.
@@ -213,14 +213,14 @@ impl Retired {
     }
 }
 
-/// Whether an update may reuse node `n` in place (LV-8): nothing else holds it (no other
+/// Whether an update may reuse node `n` in place: nothing else holds it (no other
 /// list, cursor, closure, branch, cache or host value), and its charge is to this run's ledger
 /// (never a host-built value's or another run's).
 fn held_alone(n: &Arc<Node>, heap: &Heap) -> bool {
     Arc::strong_count(n) == 1 && Arc::weak_count(n) == 0 && n.charge.is_of(heap)
 }
 
-/// The bottom of an in-place update of a list's right spine (LV-8).
+/// The bottom of an in-place update of a list's right spine.
 enum Bottom<'a> {
     /// The last leaf, grown in place by these elements to this meta and charge (`push`'s new
     /// leaf, or `join`'s merged one).
@@ -590,7 +590,7 @@ impl List {
         })
     }
 
-    /// [`List::push`] on this list itself (LV-8), for a list the caller owns: the nodes on the
+    /// [`List::push`] on this list itself, for a list the caller owns: the nodes on the
     /// path to the last leaf that only it holds ([`held_alone`]) are updated in place, the rest
     /// copied as `push` copies it. The result, its tree's shape, its errors and every charge are
     /// `push`'s: the charges are made in its order (the new leaf's, then one per node above it,
@@ -677,7 +677,7 @@ impl List {
         Ok(())
     }
 
-    /// [`List::concat`] onto this list itself (LV-8), for a list the caller owns: `join`'s
+    /// [`List::concat`] onto this list itself, for a list the caller owns: `join`'s
     /// descent along the right spine and its rebuilding of each node there are made in place
     /// when every node it rebuilds is held alone ([`held_alone`]) and none needs a rotation;
     /// otherwise the list is copied as `concat` copies it. The result, its tree's shape, its

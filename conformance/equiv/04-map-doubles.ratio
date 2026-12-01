@@ -6,7 +6,7 @@
 
 // Pair 4. A push loop and `list.map` give [2, 4, 6]; each element's labels are equal, and
 // the built-in's labels contain the loop's (E-1, E-3). The comprehension form of the
-// design's pair 4 waits for stage F (FS-1).
+// pair 4 waits for stage F.
 fn loop_map(xs: [Int]) -> [Int] {
   var out: [Int] = []
   for x in xs { out = out.push(x * 2) }

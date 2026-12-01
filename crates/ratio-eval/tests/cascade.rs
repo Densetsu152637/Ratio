@@ -1,6 +1,6 @@
-//! Slice R (design MR-1 to MR-3): `classify` and `choose` confidence from log probabilities,
+//! Slice R: `classify` and `choose` confidence from log probabilities,
 //! `model.generate_rated`, and `model.cascade` with its outcomes, escalation, `budget` node and
-//! tape. Every Ratio test here runs twice under the test runner (TS-3): recorded, then replayed
+//! tape. Every Ratio test here runs twice under the test runner: recorded, then replayed
 //! from its own tape under a permuted completion order, and must agree.
 
 mod support;
@@ -961,7 +961,7 @@ impl Gen {
     }
 }
 
-/// Acceptance (design MR-3): over random replies, token lists and caps, a cascade never spends
+/// Acceptance: over random replies, token lists and caps, a cascade never spends
 /// more than its node's caps or its frame's, and its replay reproduces its result exactly.
 #[test]
 fn a_cascade_never_spends_past_a_cap_and_replays_exactly() {

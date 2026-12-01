@@ -880,7 +880,7 @@ fn test_usage_errors_and_the_embedded_std_packages() {
     }
 }
 
-// ---- `ratio eval` (slice T, TS-4 and TS-5) ----
+// ---- `ratio eval` (slice T) ----
 
 #[test]
 fn a_scripted_suite_gives_its_expected_report_and_comparison() {

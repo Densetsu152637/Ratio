@@ -873,7 +873,7 @@ impl Checker<'_> {
             && d.name.is_none()
             && matches!(self.module_path(b, object), Some(ModRef::Std(s)) if self.std[s].name == "maybe")
         {
-            // `maybe.unwrap_or(x, d)` is `x ?? d` (design R-2).
+            // `maybe.unwrap_or(x, d)` is `x ?? d`.
             let want = expected.map(|t| self.types.option(t));
             let t = self.expr(b, &x.value, want);
             return self.unwrap_or(b, e.span, t, x.value.span, &d.value, expected);
@@ -903,14 +903,14 @@ impl Checker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         let left = self.expr(b, lhs, None);
-        // A method stage, `x |> .m(a)`: the method call with `x` as its object (design FS-3).
+        // A method stage, `x |> .m(a)`: the method call with `x` as its object.
         if stage_receiver(rhs) {
             b.stages.push(left);
             let t = self.expr(b, rhs, expected);
             b.stages.pop();
             return t;
         }
-        // A stage that is a closure (a `_` stage, design FS-2, or a closure literal) is called
+        // A stage that is a closure (a `_` stage, or a closure literal) is called
         // with the piped value, which gives its parameter's type.
         let mut stage = rhs;
         while let ExprKind::Paren(inner) = &stage.kind {
@@ -1047,7 +1047,7 @@ impl Checker<'_> {
             self.unchecked_args(b, args);
             return TypeId::ERROR;
         }
-        // `x.unwrap_or(d)` on an option is `x ?? d` (design R-2, E-8).
+        // `x.unwrap_or(d)` on an option is `x ?? d` (E-8).
         if !optional
             && name.name == "unwrap_or"
             && matches!(self.types.get(base), Ty::Option(_))
@@ -1057,7 +1057,7 @@ impl Checker<'_> {
         {
             return self.unwrap_or(b, e.span, base, object.span, &d.value, expected);
         }
-        // `f.then(g)` and `g.compose(f)` on a function value (design FS-4).
+        // `f.then(g)` and `g.compose(f)` on a function value.
         if !optional
             && matches!(name.name.as_str(), "then" | "compose")
             && let Ty::Fn(ps, ret) = self.types.get(base).clone()
@@ -1871,7 +1871,7 @@ impl Checker<'_> {
             );
         }
         // `model.cascade` without `accept` and without `min_confidence` would accept its first
-        // tier always (design MR-3): refused, as a call that leaves every one of them out.
+        // tier always: refused, as a call that leaves every one of them out.
         if !traits.one_of.is_empty() {
             let given = sig
                 .params

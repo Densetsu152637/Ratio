@@ -454,7 +454,7 @@ fn list_range_and_repeat_refuse_before_allocating() {
                 panic!("{name}({n}) returned")
             };
             assert_eq!(e.kind(&p), "Invalid", "{name}({n})");
-            // The machine's frame credit (LV-4b) may hold up to 4 KiB for the call's frame.
+            // The machine's frame credit may hold up to 4 KiB for the call's frame.
             let credit = if p.fast_paths() { 4096 } else { 0 };
             assert!(
                 f.heap_peak < 1024 + credit,

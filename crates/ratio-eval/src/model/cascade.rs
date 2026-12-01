@@ -1,4 +1,4 @@
-//! `model.cascade::<T>` (slice R, design MR-3): cheap tiers first, escalating on a failed check.
+//! `model.cascade::<T>` (slice R): cheap tiers first, escalating on a failed check.
 //!
 //! For each tier in order the cascade runs one attempt, `model.generate_rated::<T>` with
 //! `opts.model` set to the tier ([`super::jobs::rated_job`], an inner [`ModelTask`] whose model
@@ -294,7 +294,7 @@ pub(crate) fn start(c: Ctx, heap: &Heap) -> Result<Box<dyn Task>, RtError> {
     }))
 }
 
-/// Whether an attempt's error moves the cascade to its next tier (design Q2).
+/// Whether an attempt's error moves the cascade to its next tier.
 fn escalates(p: &crate::prepare::Prepared, e: &RtError) -> bool {
     e.class == Class::Catchable
         && matches!(

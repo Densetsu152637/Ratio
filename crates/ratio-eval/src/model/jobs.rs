@@ -975,7 +975,7 @@ pub(crate) fn replace(
     Ok(rec(heap, fields)?.with_labels(record.labels()))
 }
 
-/// Whether `opts.sampling.logprobs` asks for log probabilities (any value from 1; MR-1). It is
+/// Whether `opts.sampling.logprobs` asks for log probabilities (any value from 1). It is
 /// opt-in, so a request without it, its digest and its tape are as before.
 fn wants_logprobs(c: &Ctx) -> bool {
     arg(c, "opts")
@@ -994,7 +994,7 @@ fn no_tokens(c: &Ctx) -> String {
     )
 }
 
-/// The confidence MR-1 gives a reply's label, and the warning when log probabilities were
+/// The confidence a reply's label gets, and the warning when log probabilities were
 /// asked for and the reply's tokens are missing or do not spell it.
 fn label_conf(c: &Ctx, r: &Reply, label: &str, asked: bool) -> (Option<f64>, Option<String>) {
     if !asked {
@@ -1031,7 +1031,7 @@ fn with_confidence(
     })
 }
 
-/// `model.generate_rated::<T>` (MR-2), and each attempt of a cascade (MR-3, with `carried`, a
+/// `model.generate_rated::<T>`, and each attempt of a cascade (with `carried`, a
 /// rejected candidate's reply framed as data): `model.generate_as::<T>` with log
 /// probabilities asked, each answer carrying its usage and model.
 pub(crate) fn rated_job(
@@ -1076,7 +1076,7 @@ pub(crate) fn rated_job(
 struct Rated {
     req: Option<Req>,
     repairs: u32,
-    /// `T` is a unit-only enum: the confidence is MR-1's label confidence.
+    /// `T` is a unit-only enum: the confidence is the label confidence.
     label: bool,
     heap: Heap,
 }
@@ -1109,7 +1109,7 @@ impl Job for Rated {
         });
         let model = r.model.clone().unwrap_or_else(|| Value::text(""));
         let usage = usage_value(&self.heap, r.usage, &model).map_err(fault)?;
-        // The mechanism the host reported for the reply that validated (CD-3): a claim, kept for
+        // The mechanism the host reported for the reply that validated: a claim, kept for
         // reporting, never for validation.
         let mechanism = match r.mechanism {
             Some(m) => util::unit(&c.p, "Mechanism", m.name()).map_err(fault)?,
@@ -1167,7 +1167,7 @@ pub(crate) fn usage_value(
 struct Classify {
     req: Option<Req>,
     ty: u32,
-    /// `opts.sampling.logprobs` asked for log probabilities (MR-1).
+    /// `opts.sampling.logprobs` asked for log probabilities.
     logprobs: bool,
 }
 
@@ -1208,7 +1208,7 @@ struct Choose {
     req: Option<Req>,
     options: Vec<String>,
     heap: Heap,
-    /// `opts.sampling.logprobs` asked for log probabilities (MR-1).
+    /// `opts.sampling.logprobs` asked for log probabilities.
     logprobs: bool,
 }
 

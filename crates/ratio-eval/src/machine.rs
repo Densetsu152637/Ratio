@@ -388,14 +388,14 @@ fn slots_of(n: usize) -> u64 {
     crate::heap::cost::SLOT.saturating_mul(n as u64)
 }
 
-/// The bytes a frame credit draws from the ledger at a time (LV-4b).
+/// The bytes a frame credit draws from the ledger at a time.
 const CREDIT_CHUNK: u64 = 2048;
 
-/// The most a frame credit holds beyond what is in use (LV-4b): how far the ledger's live
+/// The most a frame credit holds beyond what is in use: how far the ledger's live
 /// total may run ahead of the walk's.
 pub(crate) const CREDIT_SLACK: u64 = 4096;
 
-/// The heap the values frames gather are charged from (LV-4b): drawn from the ledger ahead of
+/// The heap the values frames gather are charged from: drawn from the ledger ahead of
 /// use, [`CREDIT_CHUNK`] bytes at a time, so a gathered value costs no operation on the shared
 /// ledger; given back whenever more than [`CREDIT_SLACK`] bytes lie unused, and down to what
 /// is in use when the stack empties. Not at checkpoints: a pooled built-in runs across one,
@@ -622,7 +622,7 @@ enum K {
     Retry(Box<Retry>),
     /// A `retry` waits before its next attempt.
     RetrySleep(Box<Retry>),
-    /// A simple callback evaluated directly, stopped at a checkpoint (LV-3).
+    /// A simple callback evaluated directly, stopped at a checkpoint.
     Fast(Box<FastState>),
 }
 
@@ -786,7 +786,7 @@ pub struct Machine {
     p: Arc<Prepared>,
     ctl: Vec<K>,
     /// The locals of every call in progress, one stack for the machine (a branch has its own):
-    /// the current call's slots are `slots[base..]` (LV-2).
+    /// the current call's slots are `slots[base..]`.
     slots: Vec<Slot>,
     /// The bases of the calls below the current one.
     bases: Vec<usize>,
@@ -817,17 +817,17 @@ pub struct Machine {
     opening: u32,
     /// Where large pure built-ins run, if anywhere but here.
     offload: Option<PoolSession>,
-    /// The heap the frames' gathered values are charged from (LV-4b).
+    /// The heap the frames' gathered values are charged from.
     credit: Credit,
     /// The fast paths taken (simple callbacks evaluated directly, map entries bound without a
     /// tuple), for tests that check they ran.
     fast_count: u64,
-    /// What the last in-place update displaced (LV-8), held until the assignment that
+    /// What the last in-place update displaced, held until the assignment that
     /// replaces the old value, where the general walk drops it.
     retired: Retired,
-    /// The in-place updates made (LV-8), for tests that check they ran.
+    /// The in-place updates made, for tests that check they ran.
     in_place_count: u64,
-    /// The value and label stacks of a simple callback evaluated directly (LV-3), kept for
+    /// The value and label stacks of a simple callback evaluated directly, kept for
     /// their capacity.
     fast_stack: Vec<Value>,
     fast_labels: Vec<Labels>,
@@ -991,7 +991,7 @@ impl Machine {
         &self.heap
     }
 
-    /// How many times this machine took a fast path (LV-3, LV-5), for tests that compare the
+    /// How many times this machine took a fast path, for tests that compare the
     /// fast paths with the general walk.
     #[doc(hidden)]
     #[must_use]
@@ -1000,7 +1000,7 @@ impl Machine {
     }
 
     /// How many `s = list.push(s, x)` and `s = map.set(s, k, v)` calls this machine made on
-    /// the slot's own value (LV-8), for tests that check the in-place updates ran.
+    /// the slot's own value, for tests that check the in-place updates ran.
     #[doc(hidden)]
     #[must_use]
     pub fn in_place_count(&self) -> u64 {
@@ -1157,7 +1157,7 @@ impl Machine {
                     return Suspend::Effect(req);
                 }
                 Mode::Fork(info) => {
-                    // A machine waiting for its branches holds no unused credit (LV-4b).
+                    // A machine waiting for its branches holds no unused credit.
                     self.credit.settle();
                     self.frames.flush(self.steps);
                     return Suspend::Branches(info);
@@ -2004,7 +2004,7 @@ impl Machine {
                     return self.fail(e);
                 }
             };
-            // The callback. A simple one is evaluated directly (LV-3): its value resumes the
+            // The callback. A simple one is evaluated directly: its value resumes the
             // task at once, unless a checkpoint is due first.
             let end = if let Some(func) = self.fast_target(p, &f, &args) {
                 self.fast_call(p, func, &f, args, loc)
@@ -2493,7 +2493,7 @@ impl Machine {
                 AssignOp::Mul => BinOp::Mul,
                 _ => BinOp::Div,
             };
-            // `s += t` reads and writes the whole local: the last use of its value (LV-8).
+            // `s += t` reads and writes the whole local: the last use of its value.
             let made = if bop == BinOp::Add && path.is_empty() && p.fast_paths() {
                 self.add_in_place(p, *slot, old, &value, loc, false)
             } else {
@@ -2528,7 +2528,7 @@ impl Machine {
         }
         self.set(*slot, acc);
         // What an in-place update of this statement's call displaced is given back here, where
-        // the walk drops the old value (LV-8).
+        // the walk drops the old value.
         self.retired.clear();
         self.mode = Mode::Ret(Value::unit());
     }
@@ -3643,7 +3643,7 @@ impl Machine {
     }
 
     /// Binds a map entry to a `for` loop's pattern of two bindings or `_` without building the
-    /// tuple the walk would build to destructure (LV-5): the tuple's heap is charged from the
+    /// tuple the walk would build to destructure: the tuple's heap is charged from the
     /// frame credit while the pattern is tested, then the tuple pattern's step and each part's
     /// ([`Machine::test`], as [`Machine::matches`] would), each part carrying the map's own
     /// labels, as the tuple's elements do.
@@ -3907,7 +3907,7 @@ impl Machine {
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
     fn unwind(&mut self, p: &Prepared, mut s: Signal) {
-        // An in-place update is made only when nothing can fail before its assignment (LV-8).
+        // An in-place update is made only when nothing can fail before its assignment.
         debug_assert!(
             self.retired.is_empty(),
             "an unwind between an in-place update and its assignment"
@@ -5014,7 +5014,7 @@ enum Short {
 
 impl Short {
     /// Whether the left side `v` is the value (the walk's `K::And`, `K::Or` and `K::Coalesce`,
-    /// and the direct evaluation of simple callbacks, LV-3).
+    /// and the direct evaluation of simple callbacks).
     fn decides(self, v: &Value) -> bool {
         match self {
             Short::And => v.as_bool() == Some(false),
@@ -5032,8 +5032,8 @@ struct Pair {
     body: NodeId,
 }
 
-/// The pattern of the `for` loop `pn` when it binds a map entry without needing the tuple
-/// (LV-5), with the fast paths on: a tuple pattern of two bindings or `_`.
+/// The pattern of the `for` loop `pn` when it binds a map entry without needing the tuple,
+/// with the fast paths on: a tuple pattern of two bindings or `_`.
 fn pair_pattern(p: &Prepared, pn: &crate::prepare::PNode) -> Option<Pair> {
     if !p.fast_paths() {
         return None;

@@ -1,6 +1,6 @@
 // expect: parse-ok
 
-// Design FS-1: a `for` after the first element of a list literal makes a comprehension. A
+// A `for` after the first element of a list literal makes a comprehension. A
 // clause's source is a pipe expression, which `if` or `for` ends; several `if`s join with `and`.
 fn names(files: [File]) -> [Str] { [f.path for f in files if f.size > 0] }
 fn pairs(xs: [Int], ys: [Int]) -> [(Int, Int)] { [(a, b) for a in xs for b in ys if a < b] }

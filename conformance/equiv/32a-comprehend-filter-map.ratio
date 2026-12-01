@@ -5,7 +5,7 @@
 // case loop: value [4, 6, 8]
 // case vec: value [4, 6, 8]
 
-// FS-1 pairs 4 and 5: the comprehension `[x * 2 for x in xs if x > 1]` lowers to the internal
+// Pairs 4 and 5: the comprehension `[x * 2 for x in xs if x > 1]` lowers to the internal
 // `list.comprehend`, `list.filter` then `list.map` in one pass. It equals the loop with an `if`
 // in value and steps, and its labels contain the loop's (E-3): the `if` is decided by the
 // labelled element, which the loop does not track, and the built-in puts on the result

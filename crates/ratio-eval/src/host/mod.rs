@@ -411,13 +411,13 @@ pub struct ModelRequest {
     pub options: Vec<(Arc<str>, Value)>,
     /// Structured generation: the JSON Schema the reply must match. The host uses the
     /// strongest mechanism the backend has (native schema output, constrained decoding). The
-    /// rendered request always holds the schema in its `format` part, whatever the backend
-    /// (CD-4); a host that enforces the schema may leave that part out of what it sends. The
+    /// rendered request always holds the schema in its `format` part, whatever the backend;
+    /// a host that enforces the schema may leave that part out of what it sends. The
     /// interpreter validates the reply whatever the host did. `None` for a plain call, and for
-    /// `GenOpts.decoding: prompted` (and an over-bound schema under `auto`, CD-6): the schema is
+    /// `GenOpts.decoding: prompted` (and an over-bound schema under `auto`): the schema is
     /// then only in the prompt.
     pub schema: Option<Arc<str>>,
-    /// `GenOpts.decoding: constrained` (CD-3): the host must enforce [`ModelRequest::schema`]
+    /// `GenOpts.decoding: constrained`: the host must enforce [`ModelRequest::schema`]
     /// by native schema output or grammar-constrained decoding, or fail **before sending**
     /// (`Unsupported`, nothing spent), and report what it used
     /// ([`ModelResponse::constrained`]). Never set without a schema.
@@ -485,7 +485,7 @@ pub struct Usage {
     pub cost: u64,
 }
 
-/// How a backend enforced a structured request's schema (CD-3).
+/// How a backend enforced a structured request's schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mechanism {
     /// Native schema output.
@@ -522,7 +522,7 @@ pub struct ModelResponse {
     /// them (`None` otherwise: `model.logprobs` then raises `Unsupported`).
     pub tokens: Option<Vec<TokenLogprob>>,
     pub finish: Finish,
-    /// The mechanism that enforced the request's schema, `None` when none did (CD-3). A host
+    /// The mechanism that enforced the request's schema, `None` when none did. A host
     /// claims one only for a request with a schema (a claim for one without is refused:
     /// `Unsupported` live, `Replay` from a tape); a request with
     /// [`ModelRequest::require_schema`] answered without one is refused (`Unsupported`, the call

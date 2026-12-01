@@ -72,7 +72,7 @@ use crate::value::Value;
 /// system prompt: whether it replaces the host's or is appended to it, and its digest) and the entries of streamed model calls (`{ deltas, finish,
 /// usage }`, every delta with its boundaries, under the stream's key).
 ///
-/// Version 4 (slice R, MR-3) adds the `cap` event, a cascade's `budget` node: its name (the key
+/// Version 4 (slice R) adds the `cap` event, a cascade's `budget` node: its name (the key
 /// of the cascade's first model call), the frame it is opened under and its caps (`tokens`,
 /// `cost` and `model_calls` only). The cascade's admissions and refusals name the node as their
 /// `frame`; a refusal the node itself gave says `"by":"cap"`. On load the node is rebuilt under
@@ -2268,7 +2268,7 @@ fn digest_args(req: &EffectRequest, key: &[u8; 32]) -> (String, Vec<(Arc<str>, V
 }
 
 impl TapeHost {
-    /// A replayed model answer's mechanism, checked against the rebuilt request (CD-3): a
+    /// A replayed model answer's mechanism, checked against the rebuilt request: a
     /// claim for a request that sent no schema, or a mechanism this library does not know, is a
     /// divergence at the key.
     fn checked_mechanism(
@@ -2955,7 +2955,7 @@ fn list_j(j: &J) -> Option<&[J]> {
     }
 }
 
-/// The bounds on a model reply's tokens (MR-1): at most [`crate::model::MAX_TOKENS`], and
+/// The bounds on a model reply's tokens: at most [`crate::model::MAX_TOKENS`], and
 /// every log probability (the token's and its alternatives') finite and at most 0. Only an
 /// entry shaped as a model reply (a record with `text` and `tokens`) is checked.
 fn check_tokens(j: &J) -> Result<(), String> {

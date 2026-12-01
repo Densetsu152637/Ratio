@@ -1,6 +1,5 @@
 //! The functional syntax of slice F lowers to the Core IR a program writing out its desugared
-//! form lowers to (design `loops-and-vector-ops.md`, "Functional syntax" and "Result and
-//! monadic chains"): no IR node of its own, so the package hash of a program written with the
+//! form lowers to: no IR node of its own, so the package hash of a program written with the
 //! sugar equals the hash of the same program written out.
 
 use ratio_ir::{Program, canon};

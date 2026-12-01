@@ -420,7 +420,7 @@ struct Parser {
     /// The token index of the last error, so one bad token gives one diagnostic.
     last_error: Option<usize>,
     eof: TokenKind,
-    /// The spans of the `_`s read that no implicit closure has taken yet (design FS-2).
+    /// The spans of the `_`s read that no implicit closure has taken yet.
     holes: Vec<Span>,
 }
 
@@ -1117,7 +1117,7 @@ impl Parser {
         }
     }
 
-    /// `where { let …; … }` after an item's body (design FS-6). The token reader makes `where` a
+    /// `where { let …; … }` after an item's body. The token reader makes `where` a
     /// keyword only directly after the `}` of a `fn` or `harness` item's body.
     fn where_block(&mut self) -> Option<Block> {
         if !matches!(self.kind(), TokenKind::Contextual(Contextual::Where)) {
@@ -1681,8 +1681,8 @@ impl Parser {
     }
 
     /// `coalesce { "|>" ( postfix | "." MEMBER postfix ) }`: a stage that starts with `.` is a
-    /// method stage (design FS-3), its object the piped value. A stage holding a `_` is itself
-    /// the implicit closure, applied to the piped value (design FS-2).
+    /// method stage, its object the piped value. A stage holding a `_` is itself
+    /// the implicit closure, applied to the piped value.
     fn pipe(&mut self) -> Expr {
         let mut lhs = self.coalesce();
         let mut chain = 0;
@@ -2167,7 +2167,7 @@ impl Parser {
         }
     }
 
-    /// `[a, b]`, or a comprehension `[e for p in xs if c …]` (design FS-1): a `for` after the
+    /// `[a, b]`, or a comprehension `[e for p in xs if c …]`: a `for` after the
     /// first element, which no other list allows.
     fn list_or_comprehension(&mut self) -> ExprKind {
         self.bump();

@@ -1,5 +1,5 @@
 //! The bounded blocking pool large pure built-ins run on (chapter 01; chapter 07, "Resource
-//! limits"; design PC-6).
+//! limits").
 //!
 //! A [`Pool`] owns a fixed set of worker threads; the host's evaluation driver creates one and
 //! hands each session a [`PoolSession`]. A pure built-in without callbacks whose input passes a

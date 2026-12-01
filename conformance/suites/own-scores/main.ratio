@@ -1,6 +1,6 @@
 // expect: check-ok
 
-// TS-4, the `@task` entry and `"scorer": "self"`: a run is scored by the mean of the
+// The `@task` entry and `"scorer": "self"`: a run is scored by the mean of the
 // `eval.score`s it recorded (the report says so), and its labels and soft expectations are
 // recorded beside them. A score never depends on the reply, which may be
 // a secret. A task whose model call fails is a run error, which has no score.

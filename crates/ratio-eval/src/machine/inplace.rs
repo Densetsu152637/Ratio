@@ -1,4 +1,4 @@
-//! Last-use moves and in-place updates (design `loops-and-vector-ops`, LV-8).
+//! Last-use moves and in-place updates.
 //!
 //! In `xs = list.push(xs, x)`, `m = map.set(m, k, v)`, `s = s + t` and `s += t` (on lists) the
 //! operation is the last use of the value the local held: the statement overwrites the local
@@ -45,7 +45,7 @@ use crate::prepare::{InPlace, InPlaceOp, NodeId, Prepared};
 use crate::value::{Repr, Value};
 
 impl Machine {
-    /// The in-place update call `node` may be (LV-8), when the fast paths are on.
+    /// The in-place update call `node` may be, when the fast paths are on.
     pub(super) fn in_place_target(p: &Prepared, node: NodeId) -> Option<InPlace> {
         if !p.fast_paths() || p.in_place.is_empty() {
             return None;

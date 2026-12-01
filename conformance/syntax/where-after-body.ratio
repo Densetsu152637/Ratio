@@ -5,7 +5,7 @@
 // tokens: = ident:a ;! } ;! kw:fn ident:g ( ) {block kw:let ident:where = int:1 ;! ident:where ;!
 // tokens: } ;!
 
-// Design FS-6: `where` is a keyword only directly after the `}` of a `fn` or `harness` item's
+// `where` is a keyword only directly after the `}` of a `fn` or `harness` item's
 // body; a line starting with `where` continues the item only there. Everywhere else it is an
 // identifier.
 fn area(r: Float) -> Float { pi * r * r } where { let pi = 3.14159 }

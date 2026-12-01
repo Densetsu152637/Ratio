@@ -1,9 +1,8 @@
-//! Slice P2's fast paths against the general walk (design `loops-and-vector-ops`, LV-2 to
-//! LV-5): random simple callbacks give the same values, labels, errors, steps, step-limit
-//! points and yields either way (LV-3); a map loop's tuple-free binding keeps its labels and
-//! steps (LV-5); every precondition the fast paths rely on falls back to the walk when it does
+//! Slice P2's fast paths against the general walk: random simple callbacks give the same values, labels, errors, steps, step-limit
+//! points and yields either way; a map loop's tuple-free binding keeps its labels and
+//! steps; every precondition the fast paths rely on falls back to the walk when it does
 //! not hold; a yield or a cancellation lands on the same step; and branches the scheduler runs
-//! in different completion orders keep their own slots and the `var` restriction (LV-2).
+//! in different completion orders keep their own slots and the `var` restriction.
 
 mod support;
 
@@ -17,7 +16,7 @@ use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::{CancelToken, Limits, Machine, Outcome, Prepared, Suspend, Value};
 use support::SECRET;
 
-/// The frame credit's bound (LV-4b).
+/// The frame credit's bound.
 const CREDIT: u64 = 4096;
 
 /// A program prepared twice: with the fast paths on and off.
@@ -138,7 +137,7 @@ fn agree(source: &str, args: &[Value], what: &str) -> Run {
     a
 }
 
-// ---- LV-3: random simple callbacks ----
+// ---- random simple callbacks ----
 
 struct Rng(u64);
 
@@ -216,7 +215,7 @@ fn inputs() -> Vec<Value> {
     ]
 }
 
-/// LV-3: every random simple callback gives what the walk gives (values, labels, errors and
+/// Every random simple callback gives what the walk gives (values, labels, errors and
 /// their order, steps and where they run out, yields), and is evaluated directly.
 #[test]
 fn random_simple_callbacks_match_the_walk() {
@@ -260,7 +259,7 @@ fn random_simple_callbacks_match_the_walk() {
     );
 }
 
-/// LV-3 over the forms the random programs leave out: `??`, fields, text `+`, a labelled
+/// The same over the forms the random programs leave out: `??`, fields, text `+`, a labelled
 /// callee, a closure capturing a secret, `_` parameters, an item function, a call at the depth
 /// limit and long runs that yield and are cancelled mid-callback.
 #[test]
@@ -396,7 +395,7 @@ fn the_fast_paths_fall_back_to_the_walk() {
     assert_eq!(eval.machine().fast_count(), 0);
 }
 
-// ---- LV-5 ----
+// ---- tuple-free map loops ----
 
 /// A map loop with a pattern of two bindings or `_` binds each entry without the tuple: the
 /// same values, labels (the map's own on both parts), steps and errors as the walk; other
@@ -411,7 +410,7 @@ fn map_loops_bind_entries_as_the_walk_does() {
     }
 }
 
-// ---- LV-2 ----
+// ---- concurrent branches ----
 
 const BRANCHES: &str = r"
 fn helper(n: Int) -> Int {

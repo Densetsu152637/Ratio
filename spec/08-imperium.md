@@ -183,7 +183,7 @@ waits, stops and resumes happen inside `model.chat` as they do in the native loo
 
 **Decision R14: `std:default` replaces the native loop, after parity.** The user has decided that
 `std:default` becomes the default harness once the parity suite passes and one release cycle of
-opt-in use has gone by without regressions (chapter 11, Q1). Until then `harness.select` stays
+opt-in use has gone by without regressions. Until then `harness.select` stays
 `native`. **Parity** means: with the **default configuration** (in particular no secret sources,
 so no value or conversation is ever labelled, chapter 03), on every recorded headless task of the
 eval suites, run against the
@@ -207,7 +207,7 @@ illustrative; it is the Harnesses session's).
 
 | Item 64 requirement | In `std:consul_escalation` |
 | --- | --- |
-| A workflow, not a setting; no per-environment threshold; no off switch | A package with the threshold as a constant (`TAKEOVER_AFTER = 2`, a user decision, chapter 11); users opt in by selecting it for subagents, or replace it with their own package |
+| A workflow, not a setting; no per-environment threshold; no off switch | A package with the threshold as a constant (`TAKEOVER_AFTER = 2`, a user decision); users opt in by selecting it for subagents, or replace it with their own package |
 | Rejections: the user declines an approval; a critic or judge refuses a result; a tool or command fails | `tools.dispatch` results with `outcome: Denied { by: user }`; a critique that does not pass; results with `outcome: failed` (tool errors and non-zero command exits) |
 | Counted per subagent task, within a single turn | The counter is a local of the `@task` entry's call, which is one turn of one subagent |
 | Consul takes over after two rejections, continuing from the current state | Consul takes over the remaining work in the task's own frame, with the subagent's tools and permissions: Consul's worker framing (and its last review) is put into the same conversation, and every later `model.chat` of the turn runs on Princeps; nothing is restarted or summarised. The `consul` harness itself is a read-only critic (no tools, plan mode), used only for reviews |
@@ -279,7 +279,7 @@ can watch a method work as one watches a program step through its lines.
 
 ## Code mode and harnesses (roadmap item 65)
 
-**Decision pending (the user's, chapter 11 Q9).** Code mode lets a model write a short Python
+**Decision pending (the user's).** Code mode lets a model write a short Python
 program (`run_script`) in which every tool is a function, run in a confined Monty worker. The
 question is whether such a program may also call Ratio harnesses as functions.
 
@@ -472,7 +472,7 @@ of it (chapter 10, the repository split). For this chapter's subjects:
 | The default loop and parity | `std:default` | The parity suite and the default switch (R14) |
 | Hooks | Nothing: programs cannot register or run hooks | Every hook and its payloads |
 | Agents panel and live harness view | Site ids, source maps and the effect keys that name frames | Events, throttling, redaction, the panels |
-| Code mode (Q9) | Frame-path elements for frames opened from a program | `run_script`, its budgets, and the option the user chooses |
+| Code mode | Frame-path elements for frames opened from a program | `run_script`, its budgets, and the option the user chooses |
 | Headless evaluations | The tape format (`TAPE_VERSION`), the turn sequence and verified replay | `imperium run`'s flags and output, compressed tape files |
 | Suites and baselines | The suite file, the task file, the scorer contract, the report and its aggregation, the comparison (`ratio::suite`; `ratio eval` over scripted replies and tapes) | `imperium run --suite`: a headless session per run, the scoring ledger and its admissions, live models, `--jobs` |
 | Cancellation and budgets | Cancellation points, the drain fence, withdrawal on the tape, admission by reservation and the reply floor, the host contract tests | The class of each tool, the read-only command classifier, read-only MCP configuration, the drain bounds, deadlines in dispatch, atomic withdrawal in the broker, `BudgetGate`'s refusal of unpriced models, conversation digest chains |

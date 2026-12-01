@@ -153,7 +153,7 @@ impl Charge {
 
 impl Charge {
     /// Whether these bytes are charged to `heap`'s ledger (never true for an unmetered heap or
-    /// a charge of nothing): what an in-place update needs of every node it reuses (LV-8).
+    /// a charge of nothing): what an in-place update needs of every node it reuses.
     pub(crate) fn is_of(&self, heap: &Heap) -> bool {
         matches!((&self.ledger, &heap.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
     }

@@ -1,4 +1,4 @@
-//! Slice P2b (design `loops-and-vector-ops`, LV-8): `xs = list.push(xs, x)` and
+//! Slice P2b: `xs = list.push(xs, x)` and
 //! `m = map.set(m, k, v)` update the local's own value in place when nothing else holds it, and
 //! no update is ever seen through anything else that holds the value: another local, a closure,
 //! a concurrent branch, the package state, a cache, the session store or a tape. Each program

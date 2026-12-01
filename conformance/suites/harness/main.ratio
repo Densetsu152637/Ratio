@@ -1,6 +1,6 @@
 // expect: check-ok
 
-// TS-4: the package under test. Its `@turn` entry answers the turn's message with one model
+// The package under test. Its `@turn` entry answers the turn's message with one model
 // call; a suite runs it over the tasks of `evals/tasks.jsonl`, each answered from its own
 // `ratio_fixtures.model`.
 @turn

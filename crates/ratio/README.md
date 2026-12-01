@@ -105,11 +105,11 @@ embedded package; `tests/examples.rs` runs the `examples` conformance category
 (`conformance/examples/`, one folder per example of chapters 08 and 09, each equal to its
 specification block, checked as `std:<name>` or `user:<name>`).
 
-Slice R (design MR-1 to MR-4) adds `model.generate_rated`, `model.cascade` and `C0053`, and
+Slice R adds `model.generate_rated`, `model.cascade` and `C0053`, and
 bumps `TAPE_VERSION` to 4 for the cascade's `cap` event (the `Host` trait and
 `HOST_API_VERSION` are unchanged; `ratio-eval`'s README has the details). Spec draft 0.34.
 
-Slice D (design CD-1 to CD-4, CD-6, and CB-3's count route) bumps `HOST_API_VERSION` to 4 and
+Slice D bumps `HOST_API_VERSION` to 4 and
 `TAPE_VERSION` to 5, in one bump each: the model card's decoding capabilities
 (`Card::structured`, `Card::logprobs`), `GenOpts.decoding` with `ModelRequest::require_schema`,
 the mechanism a host reports (`ModelResponse::constrained`), a typed `Host::count_tokens` (the

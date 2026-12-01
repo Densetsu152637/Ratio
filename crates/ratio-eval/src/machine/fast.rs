@@ -1,4 +1,4 @@
-//! Direct evaluation of simple callbacks (design `loops-and-vector-ops`, LV-3).
+//! Direct evaluation of simple callbacks.
 //!
 //! A built-in that calls a function back (`list.map`, `filter`, `fold`, `map.map_values`, …)
 //! hands the machine a function value and its arguments ([`TaskStep::Invoke`]). When the

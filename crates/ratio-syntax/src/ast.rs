@@ -148,7 +148,7 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub body: Block,
-    /// `where { let … }` after the body (design FS-6): `let` statements only.
+    /// `where { let … }` after the body: `let` statements only.
     pub where_: Option<Block>,
 }
 
@@ -160,7 +160,7 @@ pub struct HarnessDecl {
     /// The configuration record after `with`.
     pub config: Option<RecordLit>,
     pub body: Block,
-    /// `where { let … }` after the body (design FS-6).
+    /// `where { let … }` after the body.
     pub where_: Option<Block>,
 }
 
@@ -271,7 +271,7 @@ pub enum StmtKind {
     },
     Defer(Block),
     Expr(Expr),
-    /// `pattern <- value`: a bind, directly in a `do` block only (a chain block, design R-5).
+    /// `pattern <- value`: a bind, directly in a `do` block only (a chain block).
     Bind {
         pattern: Pattern,
         value: Expr,
@@ -413,24 +413,24 @@ pub enum ExprKind {
     Break(Option<Box<Expr>>),
     Continue,
     Raise(Box<Expr>),
-    /// `[element for p in xs if c …]` (design FS-1); the first clause is a `for`.
+    /// `[element for p in xs if c …]`; the first clause is a `for`.
     Comprehension {
         element: Box<Expr>,
         clauses: Vec<CompClause>,
     },
     /// `_` in expression position: the parameter of the enclosing [`ExprKind::Implicit`].
     Placeholder,
-    /// The implicit one-parameter closure a `_` makes (design FS-2). It is not written: its
+    /// The implicit one-parameter closure a `_` makes. It is not written: its
     /// body is the smallest argument, pipe stage or call that properly contains the `_`, whose
     /// span is `hole`. The printer writes the body only.
     Implicit {
         hole: Span,
         body: Box<Expr>,
     },
-    /// The piped value at the start of a method stage, `x |> .m(a)` (design FS-3): the object
+    /// The piped value at the start of a method stage, `x |> .m(a)`: the object
     /// of the stage's first member. It prints as nothing; its span is the `.`.
     Receiver,
-    /// `e?`: the `Ok` value of a `Result`, or a raise of its error (design R-4).
+    /// `e?`: the `Ok` value of a `Result`, or a raise of its error.
     Propagate(Box<Expr>),
 }
 

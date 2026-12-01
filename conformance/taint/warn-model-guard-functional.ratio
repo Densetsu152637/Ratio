@@ -7,7 +7,7 @@
 // expect: check-warning C0039 at 64:11
 // expect: check-warning C0039 at 70:44
 
-// Design R-6: the new forms hide a branch inside a call, and the guarded-effect lint sees it.
+// The new forms hide a branch inside a call, and the guarded-effect lint sees it.
 type Verdict = { pass: Bool, reasons: [Str] }
 
 fn review(p: Prompt) -> Untrusted<Verdict> {

@@ -966,7 +966,7 @@ struct Same {
     params: &'static str,
     call: &'static str,
     /// How many heap bytes higher than before the peak may be: a buffer charged up front
-    /// (LV-4a) can raise it by a slot; every other row keeps its heap peak exactly.
+    /// can raise it by a slot; every other row keeps its heap peak exactly.
     slack: u64,
 }
 
@@ -1201,7 +1201,7 @@ fn seen_of(row: &Same) -> Seen {
 /// Reading lists by leaf slices and charging known-size buffers in one allocation change no
 /// value, label or step: each row gives what the cursor-and-push forms gave (captured on
 /// `main` before the change). The heap peak is the same too, except where a buffer is now
-/// paid for before the work (LV-4a), which may raise it by what the buffer holds.
+/// paid for before the work, which may raise it by what the buffer holds.
 #[test]
 fn built_ins_charge_and_give_what_they_did_before_the_leaf_walks() {
     let mut table = String::new();
@@ -1226,7 +1226,7 @@ fn built_ins_charge_and_give_what_they_did_before_the_leaf_walks() {
                         row.name
                     ));
                 }
-                // The machine's frame credit (LV-4b) may hold up to 4 KiB more.
+                // The machine's frame credit may hold up to 4 KiB more.
                 let slack = row.slack + if got.fast { FRAME_CREDIT } else { 0 };
                 if got.heap_peak < peak || got.heap_peak > peak + slack {
                     bad.push(format!(
@@ -1289,7 +1289,7 @@ fn the_heap_threshold_of_flatten_and_reverse_is_where_it_was() {
             REVERSE_STEPS,
         ),
     ];
-    // With the machine's frame credit (LV-4b) the threshold may be up to 4 KiB higher; with
+    // With the machine's frame credit the threshold may be up to 4 KiB higher; with
     // the fast paths off it is exactly where it was, and so are the steps around it.
     let mut fast = support::prepared(
         "fn flatten(m: [[Float]]) -> Int { list.len(list.flatten(m)) }
@@ -1332,7 +1332,7 @@ fn reverse(a: [Float]) -> Int { list.len(list.reverse(a)) }",
     }
 }
 
-/// The frame credit's bound (LV-4b): how far a machine's live heap may run ahead of the walk's.
+/// The frame credit's bound: how far a machine's live heap may run ahead of the walk's.
 const FRAME_CREDIT: u64 = 4096;
 
 const FLATTEN_LEAST: u64 = 1_039_936;
@@ -1668,7 +1668,7 @@ const GOLDEN: &[(&str, u64, u64, u64, &str)] = &[
     ),
 ];
 
-/// A buffer whose size is known is paid for before the callbacks run (LV-4a): over the heap
+/// A buffer whose size is known is paid for before the callbacks run: over the heap
 /// limit, `map_indexed` and the keyed forms raise `Budget { heap }` having run none of them
 /// (each callback would cost steps), and under a roomy limit they finish.
 #[test]

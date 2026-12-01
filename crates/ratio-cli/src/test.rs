@@ -1,4 +1,4 @@
-//! `ratio test` (slice T, TS-1): checks a package as `ratio check` does, then runs its `test`
+//! `ratio test` (slice T): checks a package as `ratio check` does, then runs its `test`
 //! blocks through the library's runner ([`ratio::test::run`]), each recorded and replayed
 //! against the testing host, and prints one line per test (or the JSON report).
 

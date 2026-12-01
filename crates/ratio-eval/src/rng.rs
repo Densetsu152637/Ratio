@@ -1,4 +1,4 @@
-//! Per-branch random generators (chapter 01, chapter 06 `rand`; design PC-1).
+//! Per-branch random generators (chapter 01, chapter 06 `rand`).
 //!
 //! Each branch draws from its own `ChaCha20` stream seeded with
 //! `BLAKE3(turn seed ‖ frame path ‖ 0 ‖ branch path)`, so a draw is a function of the branch's

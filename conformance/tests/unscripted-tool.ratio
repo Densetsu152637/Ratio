@@ -1,7 +1,7 @@
 // expect: test-pass 1
 // expect: test-fail "an unscripted tool" script
 
-// TS-1: tools never run in a test. A call takes the first queued result whose `when` its
+// Tools never run in a test. A call takes the first queued result whose `when` its
 // arguments contain; a tool call with no scripted result fails the test.
 test "scripted reads match their arguments" {
   eval.script_tool("read_file", [

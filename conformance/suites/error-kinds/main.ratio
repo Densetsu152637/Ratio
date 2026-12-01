@@ -1,6 +1,6 @@
 // expect: check-ok
 
-// TS-4: a scorer is given the kind a raised run failed with, payload included (`Denied { by }`,
+// A scorer is given the kind a raised run failed with, payload included (`Denied { by }`,
 // `Budget { which }`, `User { tag }`). The judge answers a different (scripted) usage for each
 // kind, so the scoring ledger shows which kind the scorer saw. A raised run has no score.
 pub fn probe(task: EvalTask, run: RunRecord) -> Float {

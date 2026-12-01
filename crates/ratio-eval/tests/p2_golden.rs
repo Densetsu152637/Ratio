@@ -1,6 +1,6 @@
-//! Slice P2's golden table (design `loops-and-vector-ops`, "Optimisations"): what every
+//! Slice P2's golden table: what every
 //! program of a broad corpus did on `main` at `8bca680`, before the machine's hot path was
-//! rewritten (LV-1 to LV-5). Each row holds the steps, the heap peak, the yields and a digest
+//! rewritten. Each row holds the steps, the heap peak, the yields and a digest
 //! of the outcome: the value as JSON with the labels of every node (own labels and summary),
 //! or the error's class, kind, budget, message and labels; for the rows of this file's own
 //! corpus also the outcome under a sweep of step limits, the least heap a run needs and the
@@ -8,7 +8,7 @@
 //!
 //! With the fast paths off (`RATIO_FAST_PATHS=off`, or [`Prepared::set_fast_paths`]) every
 //! column must be what it was. With them on, everything but the heap must be too; the heap
-//! peak and the least heap may be higher by at most the frame credit (LV-4b, 4 KiB per
+//! peak and the least heap may be higher by at most the frame credit (4 KiB per
 //! machine, so per branch of a concurrent construct), never lower, and the yields and
 //! cancellation points do not move.
 //!
@@ -17,11 +17,11 @@
 //! files in [`CHANGED_SINCE_BASE`] and nothing of the interpreter). Every row must match the
 //! second; every row of a file F did not change must also match the first.
 //!
-//! Slice P2b (LV-8, last-use moves and in-place updates) adds its own rows ([`p2b_rows`]) and
+//! Slice P2b (last-use moves and in-place updates) adds its own rows ([`p2b_rows`]) and
 //! two more tables, captured on `main` at `6f03989` before it, one with the fast paths on
 //! (`golden/p2b-6f03989-on.txt`) and one with them off (`golden/p2b-6f03989-off.txt`). Every
 //! row must match the table of its setting exactly, the heap peak and least heap included:
-//! LV-8 changes no charge and no charge point, so it states no heap bound.
+//! P2b changes no charge and no charge point, so it states no heap bound.
 //!
 //! `P2_GOLDEN_WRITE=1` rewrites `tests/golden/p2.txt` from this build instead of comparing;
 //! `P2_GOLDEN_WRITE=p2b` rewrites the `6f03989` table of this run's fast-path setting.
@@ -58,7 +58,7 @@ const CHANGED_SINCE_BASE: &[&str] = &[
     "equiv/32c-comprehend-error-order.ratio",
 ];
 
-/// The frame credit's bound (LV-4b): how far a machine's live heap may run ahead of the walk's.
+/// The frame credit's bound: how far a machine's live heap may run ahead of the walk's.
 const CREDIT: u64 = 4096;
 
 // ---- rendering ----
@@ -678,7 +678,7 @@ fn rows() -> Vec<Row> {
     .collect()
 }
 
-/// Slice P2b's rows (LV-8, last-use moves and in-place updates): push and `map.set` loops, and
+/// Slice P2b's rows (last-use moves and in-place updates): push and `map.set` loops, and
 /// every way the list or map being updated can be seen from elsewhere (another variable, a
 /// closure, a returned value, a concurrent branch, a `defer`, a condition's labels), with
 /// failures in the middle of the loop. Captured on `main` at `6f03989` (see [`compare_p2b`]).
@@ -1136,9 +1136,9 @@ fn p2b_file() -> &'static str {
     }
 }
 
-/// Compares every row with the table captured on `main` at `6f03989`, before slice P2b
-/// (LV-8), for this run's fast-path setting: exactly the same steps, yields, outcome, step
-/// sweep, cancellation points, heap peak and least heap. LV-8 states no heap bound: its
+/// Compares every row with the table captured on `main` at `6f03989`, before slice P2b,
+/// for this run's fast-path setting: exactly the same steps, yields, outcome, step
+/// sweep, cancellation points, heap peak and least heap. P2b states no heap bound: its
 /// in-place updates are charged as the copies were, at the same points.
 fn compare_p2b(got: &[Golden], bad: &mut Vec<String>) {
     let text = if fast_paths_on() {

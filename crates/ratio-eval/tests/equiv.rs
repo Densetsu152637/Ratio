@@ -33,7 +33,7 @@
 //! gives a value the secret label (source 0), so `secret []` is an empty list with a label of
 //! its own and `[1, secret 2]` has one labelled element. Plain values carry no label.
 //!
-//! Pairs 16, 17, 19 and 20 of the design run here with `either.or_raise` in place of `?` (and
+//! Pairs 16, 17, 19 and 20 run here with `either.or_raise` in place of `?` (and
 //! `either.and_then` in place of a chain block), and since slice F with `?` and the chain block
 //! themselves against those forms (`16g`, `16h`, `16i`, `17b`, `19d`, `20b`: one IR, so equal value,
 //! labels and steps); pair 18 (`unwrap_or` against `??`) likewise. Pair 21 (in-place fast

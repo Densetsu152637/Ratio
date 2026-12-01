@@ -2,8 +2,7 @@
 //! where a condition derived from an untrusted value (a model-derived scalar) is the only
 //! guard on an effect that writes, runs a command, delegates, reaches the network or runs a
 //! tool a model chooses. Taint tracks explicit flows only; this shows a reviewer each place
-//! where a model's output alone decides such an effect. The same analysis warns (`C0053`, design
-//! MR-4) where a trust site (`trust`, `as_task`, `declassify`) has only model-only guards, such
+//! where a model's output alone decides such an effect. The same analysis warns (`C0053`) where a trust site (`trust`, `as_task`, `declassify`) has only model-only guards, such
 //! as a model's confidence: the site is audited already, and the warning says a model's own
 //! signal decided it. `@allow(model_guard)` on the item silences both there (statements take
 //! no attributes, chapter 02).
@@ -93,7 +92,7 @@ struct St<'r> {
     fn_derived: HashMap<LocalId, bool>,
     /// For each enclosing closure body, whether a `return` in it gave a derived value.
     returned: Vec<bool>,
-    /// Whether the statement being walked holds a `?` on a derived `Result` (design R-6: the
+    /// Whether the statement being walked holds a `?` on a derived `Result`: the
     /// statements after it are guarded by it).
     propagated: bool,
     /// Whether the piped value of each enclosing method stage is derived.
@@ -263,7 +262,7 @@ impl Checker<'_> {
 
     /// A block. A bind of a chain block guards the statements after it by its source (the
     /// closure the rest becomes is the callback of `and_then`), and so does a `?` on a derived
-    /// `Result` (design R-6).
+    /// `Result`.
     /// An item's body with its `where` bindings first, as one list of statements (they are
     /// lowered so): a `?` in a binding guards the body.
     fn lint_body(&self, st: &mut St<'_>, body: &Block, where_: Option<&Block>) -> bool {
@@ -375,7 +374,7 @@ impl Checker<'_> {
         d
     }
 
-    /// Whether `r` is a combinator that calls its callback on one branch only (design R-6):
+    /// Whether `r` is a combinator that calls its callback on one branch only:
     /// the callback is guarded by the receiver.
     fn branching(&self, r: crate::tables::ItemRef) -> bool {
         let Origin::Std(s) = r.origin else {
@@ -396,7 +395,7 @@ impl Checker<'_> {
     }
 
     /// A comprehension: the `for` patterns bind as closure parameters do (derived), and each
-    /// `if` clause guards the element and every later clause (design R-6). Its value is
+    /// `if` clause guards the element and every later clause. Its value is
     /// derived when its source, element or any condition is (filter semantics).
     fn lint_comprehension(
         &self,
@@ -1053,7 +1052,7 @@ impl Checker<'_> {
 
     /// Walks a call's arguments; whether one is derived. A branching combinator's callback runs
     /// on one branch of its receiver: it is guarded by it, a model-only guard when the receiver
-    /// is derived (design R-6).
+    /// is derived.
     fn walk_args(
         &self,
         st: &mut St<'_>,
@@ -1210,7 +1209,7 @@ impl Checker<'_> {
         derived
     }
 
-    /// A trust site decided by a model's own signal (design MR-4, `C0053`): the site is audited
+    /// A trust site decided by a model's own signal (`C0053`): the site is audited
     /// already; this tells the reviewer what decided it.
     fn trust_site(st: &mut St<'_>, span: Span, kind: crate::builtins::TrustKind, model_only: bool) {
         if st.collect && model_only {
