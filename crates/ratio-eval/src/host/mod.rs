@@ -708,11 +708,12 @@ pub struct ChatRequest {
     /// The program's other arguments, by parameter name (`conv`, `tools`, `opts`). Never a
     /// prompt: those are rendered ([`ChatRequest::instructions`]).
     pub options: Vec<(Arc<str>, Value)>,
-    /// `model.chat_as`'s `instructions`, rendered by the interpreter (chapter 05, rule 6 for an
-    /// included prompt's `context` included): the host appends them to the conversation as the
-    /// user's message, each part in the channel its trust says, and renders nothing itself. A
-    /// repair's instructions are the original's with the previous reply and its violations as
-    /// data. `None` when none were given.
+    /// `model.chat_as`'s `instructions` and its `format` part, rendered by the interpreter
+    /// (chapter 05, rule 6 for an included prompt's `context` included): the host appends them to
+    /// the conversation as the user's message, each part in the channel its trust says, and
+    /// renders nothing itself. `chat_as` always sends the `format` part, even without
+    /// `instructions`. A repair's instructions are the original's with the previous reply and its
+    /// violations as data. `None` for `model.chat`, or when the rendered request is empty.
     pub instructions: Option<Arc<crate::prompt::Rendered>>,
     /// `model.chat_as`'s schema, as [`ModelRequest::schema`].
     pub schema: Option<Arc<str>>,
