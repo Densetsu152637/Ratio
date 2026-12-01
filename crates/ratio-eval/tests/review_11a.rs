@@ -876,7 +876,7 @@ fn s2_an_entry_opens_only_where_the_host_started_it() {
 
 fn crafted(caps: &str, events: &[String]) -> Option<String> {
     let header = format!(
-        "{{\"tape\":5,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{caps},\"width\":16}}",
+        "{{\"tape\":6,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{caps},\"width\":16}}",
         "0".repeat(64)
     );
     let mut text = header;
@@ -948,7 +948,7 @@ fn v1_path_fields_are_bounded_and_walked_in_linear_time() {
     let steps = |b: &str, n: u64| format!(r#""ev":"steps","branch":"{b}","steps":{n}"#);
     let load = |events: &[String]| {
         let header = format!(
-            "{{\"tape\":5,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{\"steps\":100000000}},\"width\":16}}",
+            "{{\"tape\":6,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{\"steps\":100000000}},\"width\":16}}",
             "0".repeat(64)
         );
         let mut text = header;
@@ -1008,7 +1008,7 @@ fn v1_branch_paths_stay_within_the_tape_bounds() {
 
 fn load_lines(lines: &[String]) -> Result<TapeHost, ratio_eval::tape::TapeError> {
     let header = format!(
-        "{{\"tape\":5,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{}},\"width\":16}}",
+        "{{\"tape\":6,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{}},\"width\":16}}",
         "0".repeat(64)
     );
     let mut text = header;
