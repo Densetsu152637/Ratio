@@ -116,6 +116,21 @@ fn read(path: &Path) -> Result<String, u8> {
     })
 }
 
+/// Reads the task file at `path`; one that does not parse, or holds no task, is refused here,
+/// naming the file.
+fn read_tasks(path: &Path) -> Result<String, u8> {
+    let text = read(path)?;
+    if let Err(e) = ratio::suite::parse_tasks(&text) {
+        eprintln!(
+            "ratio eval: {}: {}",
+            render::clean(&path.display().to_string()),
+            render::clean_text(&e)
+        );
+        return Err(crate::ERRORS);
+    }
+    Ok(text)
+}
+
 /// Loads and checks the package at `path`, printing its errors; with the folder its sources
 /// are read from, as the file system names it (two paths to one package give one folder).
 fn load(path: &str) -> Result<(ratio::Loaded, PathBuf), u8> {
@@ -170,17 +185,7 @@ fn run(args: &[String]) -> Result<(), u8> {
         .ok()
         .and_then(|d| d.file_name().map(|n| n == "evals"))
         .unwrap_or(false);
-    let tasks_path = dir.join(&suite.tasks);
-    let tasks_text = read(&tasks_path)?;
-    // A task file that does not parse, or holds no task, is refused here, naming the file.
-    if let Err(e) = ratio::suite::parse_tasks(&tasks_text) {
-        eprintln!(
-            "ratio eval: {}: {}",
-            render::clean(&tasks_path.display().to_string()),
-            render::clean_text(&e)
-        );
-        return Err(crate::ERRORS);
-    }
+    let tasks_text = read_tasks(&dir.join(&suite.tasks))?;
     let harness = match &a.harness {
         Some(h) => h.clone(),
         None if in_evals => dir.join("..").display().to_string(),
