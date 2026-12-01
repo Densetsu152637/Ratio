@@ -115,7 +115,7 @@ Slice D (design CD-1 to CD-4, CD-6, and CB-3's count route) bumps `HOST_API_VERS
 the mechanism a host reports (`ModelResponse::constrained`), a typed `Host::count_tokens` (the
 model, an `Option<EffectCtx>`, a `TokenCount` with its method) and `count` entries on the tape,
 and no `Prompt` value crossing the trait (`ChatRequest::instructions`, `Operation::rendered`).
-`ratio-eval`'s README has the details. Spec draft 0.35.
+`ratio-eval`'s README has the details. Spec draft 0.36.
 
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in

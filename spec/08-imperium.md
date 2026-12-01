@@ -391,6 +391,46 @@ program. Two runs compare directly only when both match. `--print-prompt` with a
 prints `context.system_default()` as the entry would see it, the offered tools, and the package
 hash. Harness variants (TOML) keep applying to the system prompt and tool list the engine builds.
 
+## Running a suite live
+
+`imperium run --suite <file> --harness <package> [--jobs <n>] [--baseline <report>]` scores a
+harness over a task set against live models. Ratio owns what the result is, the engine owns how
+a run is made (chapter 06, *Scored suites*, has the suite file, the scorer, the report and the
+comparison; this section is the contract between the two):
+
+- **One format.** The engine reads the suite and task files with `ratio::suite::Suite::parse`
+  and `ratio::suite::parse_tasks`, loads the scorer with `ratio::suite::scorer`, and builds the
+  report from the runs' results with `ratio::suite::SuiteReport` (its `to_json`, `to_text` and
+  `stats`) and compares with `ratio::suite::compare`; it formats no number itself, so a live
+  report, a `ratio eval --host scripted` report and a `ratio eval --replay` report of the same
+  suite have one form and compare with each other whenever chapter 06's conditions hold. A
+  baseline that does not compare is refused naming the field, exit status 1, as in `ratio eval`.
+- **A run.** Each of a task's `runs` is a headless session of its own (the engine's `imperium
+  run --headless` machinery) with the suite's `limits` and `budget` as the session's, unattended
+  and `sees` only `secrets`, starting the package's `@turn` entry with the task's text as the
+  turn's message, or its `@task` entry with it as the brief (the argument records `ratio eval`
+  builds). Its model calls go through `BudgetGate` like any other, so a hosted model without a
+  configured price is refused under a cost cap. The run's result is what chapter 06 lists:
+  score, pass, one token total (input and output together, as a tape completes them), cost in
+  micro-units, model and tool calls, steps, wall time, and the error kind or stop reason.
+- **The scorer.** The scorer's program is evaluated in a frame of its own with `tools: []` and
+  `sees` empty, given an `EvalTask` and a `RunRecord` built from the run (the reply, the scores,
+  expectations and labels the run recorded through `eval.score`, `eval.expect` and `eval.label`,
+  and its `Spent`); its model calls are admitted against a scoring ledger separate from the run's
+  and reported apart from it. The scorer's package hash is the closure hash, pinned in the report.
+  A labelled reply is not handed to a scorer (the run is an error, `Denied { by: sees }`), and a
+  report shows it as `[secret: <digest>]`, the substitution the daemon makes in every event and
+  method result it sends a client. Task files, `expected` and tapes are untrusted.
+- **Order.** Tasks are reported in id order and runs in index order whatever `--jobs` is, so a
+  report does not depend on the order runs finished in; each run's seed is derived from the
+  suite name, the task id and the run index, as in `ratio eval`.
+- **Tapes.** The engine may keep each run's tape as `<task id>.<run index>.jsonl`; `ratio eval
+  --replay <dir>` then reproduces the report from them with no model (a changed prompt diverges
+  at its first request).
+- **What stays Ratio's.** Ratio holds no model client and no budget gate (chapter 10, the repository split):
+  `ratio eval` answers from a script or a tape only, and a live run is a use of the engine's
+  authority, charged as the run it is.
+
 ## Protocol surface
 
 All additive, in one protocol minor version:
@@ -434,6 +474,7 @@ of it (chapter 10, the repository split). For this chapter's subjects:
 | Agents panel and live harness view | Site ids, source maps and the effect keys that name frames | Events, throttling, redaction, the panels |
 | Code mode (Q9) | Frame-path elements for frames opened from a program | `run_script`, its budgets, and the option the user chooses |
 | Headless evaluations | The tape format (`TAPE_VERSION`), the turn sequence and verified replay | `imperium run`'s flags and output, compressed tape files |
+| Suites and baselines | The suite file, the task file, the scorer contract, the report and its aggregation, the comparison (`ratio::suite`; `ratio eval` over scripted replies and tapes) | `imperium run --suite`: a headless session per run, the scoring ledger and its admissions, live models, `--jobs` |
 | Cancellation and budgets | Cancellation points, the drain fence, withdrawal on the tape, admission by reservation and the reply floor, the host contract tests | The class of each tool, the read-only command classifier, read-only MCP configuration, the drain bounds, deadlines in dispatch, atomic withdrawal in the broker, `BudgetGate`'s refusal of unpriced models, conversation digest chains |
 | Protocol | Nothing | Every method, event and tool |
 

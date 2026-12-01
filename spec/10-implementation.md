@@ -729,10 +729,20 @@ folder is a package whose header says `// expect: test-pass <n>` and one
 `// expect: test-fail "<name>" <kind>` line per test that does not pass (`<kind>` an `ErrorKind`
 name, or `expectation`, `golden`, `script` or `nondeterministic`), or lists the `check-error`
 lines that keep its tests from running; the report is the same for `--jobs 1` and `--jobs 4`.
-`ratio eval <suite.json>` (over `ratio::suite`; `--host scripted`, `--replay <dir>`,
-`--keep-tapes <dir>`, `--baseline <report>`, `--json`, `--no-wall`) runs `conformance/suites/`:
-a scripted suite of three tasks gives its expected report byte for byte (wall times left out),
-and its comparison with a baseline has one regressed task.
+`ratio eval <suite.json>` (slices T and E, over `ratio::suite`; `--harness`, `--host scripted`,
+`--replay <dir>`, `--keep-tapes <dir>`, `--baseline <report>`, `--json`, `--no-wall`; exit 0 when
+the suite ran, 1 when a package or scorer has errors or a baseline does not compare, 2 for a usage
+error or an unreadable file) runs `conformance/suites/`: each folder is a package under test
+with its `evals/`, or a scorer, or a set of suite files run with `--harness`, and each suite that
+has an `expected.json` (or `<name>.expected.json`) gives that report byte for byte, wall times
+left out. The corpus holds a scripted suite of three tasks over a separate scorer package and its
+comparison with a baseline of one regressed task; a `@task` entry scored by `"self"` with an error
+run and a secret reply; a scorer that calls `model.judge`; a labelled reply refused before the
+scorer; and scorers whose score is above 1, below 0 or `NaN`. The CLI tests (`crates/ratio-cli/tests/cli.rs`) also run every refusal of a baseline that does not compare (task set, scorer,
+scorer hash, runs, `pass_at`, limits, budget), the same report twice and its comparison with
+itself, a replay under a changed prompt, and a scorer inside the package under test. Live
+scoring is the engine's (chapter 08, *Running a suite live*): a host that builds `RunResult`s
+formats nothing itself.
 `conformance/spec-map.txt` names the chapters each directory tests (above). Three coverage checks
 keep the suite honest:
 
