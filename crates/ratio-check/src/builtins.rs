@@ -16,7 +16,7 @@
 //! guarded-effect lint and `harnesses.check`'s summary), `@secrecy_sink` the built-ins no
 //! statically secret value may reach, `@schema(T)` type parameters that must be schema-able,
 //! `@user` built-ins whose result is the person's answer, `@secret_answers` `session.ask`,
-//! `@loads` `meta.harness`, `@setting_key` `meta.setting`, `@state` the `state` built-ins (whose type parameter is the package's
+//! `@loads` `meta.harness`, `@setting_key` `meta.setting`, `@one_of(a, b)` optional parameters of which a call must give at least one (`model.cascade`), `@state` the `state` built-ins (whose type parameter is the package's
 //! declared `state` type, never inferred or given), and `@local` effectful built-ins that keep
 //! their arguments on the machine (not secrecy sinks; every `@local` entry is reviewed against
 //! the rule on `Traits::local`). A name that is a keyword in Ratio (`harness`, `loop`,
@@ -385,6 +385,8 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @effect(model) @schema(T) fn chat_as<T>(conv: Conversation, instructions: Prompt? = none, opts: GenOpts = {}) -> Untrusted<T> {}
 @effect(model) @effect(any_tool) fn loop_(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult {}
 @effect(model) fn choose(input: Untrusted<Str>, options: [Str], opts: GenOpts = {}) -> Chosen {}
+@effect(model) @schema(T) fn generate_rated<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T> {}
+@effect(model) @schema(T) @one_of(accept, min_confidence) fn cascade<T>(p: Prompt, tiers: [ModelRef], accept: fn(Rated<T>) -> Bool = none, min_confidence: Float? = none, carry: Bool = false, budget: Budget? = none, opts: GenOpts = {}) -> Cascaded<T> {}
 @effect(model) @schema(T) fn extract<T>(input: Untrusted<Str>, what: Str? = none, opts: GenOpts = {}) -> Untrusted<T> {}
 @effect(model) fn summarize(input: Untrusted<Str>, max_words: Int = 150, focus: Str? = none, opts: GenOpts = {}) -> Untrusted<Str> {}
 @effect(model) fn rewrite(input: Untrusted<Str>, instruction: Str, opts: GenOpts = {}) -> Untrusted<Str> {}
@@ -760,6 +762,10 @@ pub(crate) struct Traits {
     /// `@setting_key`: `meta.setting`, whose first argument, when written as a literal, must be
     /// a setting key ([`is_setting_key`]); any other key is refused when the call runs.
     pub(crate) setting_key: bool,
+    /// `@one_of(a, b)`: at least one of these optional parameters must be given at the call
+    /// (`model.cascade`'s `accept` and `min_confidence`); a call that leaves out every one is
+    /// refused (`C0012`).
+    pub(crate) one_of: Vec<String>,
 }
 
 /// The longest setting key, in characters (chapter 06, `meta.setting`).
@@ -816,6 +822,7 @@ impl Traits {
                 },
                 ("tool", [name]) => t.tools.push(name.clone()),
                 ("schema", names) if !names.is_empty() => t.schema.extend(names.iter().cloned()),
+                ("one_of", names) if names.len() >= 2 => t.one_of.extend(names.iter().cloned()),
                 (other, _) => internal.push(format!("unknown built-in attribute `@{other}`")),
             }
         }

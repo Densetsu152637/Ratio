@@ -105,6 +105,10 @@ embedded package; `tests/examples.rs` runs the `examples` conformance category
 (`conformance/examples/`, one folder per example of chapters 08 and 09, each equal to its
 specification block, checked as `std:<name>` or `user:<name>`).
 
+Slice R (design MR-1 to MR-4) adds `model.generate_rated`, `model.cascade` and `C0053`, and
+bumps `TAPE_VERSION` to 4 for the cascade's `cap` event (the `Host` trait and
+`HOST_API_VERSION` are unchanged; `ratio-eval`'s README has the details). Spec draft 0.34.
+
 `tests/spec.rs` keeps the implementation and the specification beside it in step: `SPEC_DRAFT`
 must match `spec/README.md`; every conformance directory must name, in
 `conformance/spec-map.txt`, chapters and headings that exist; `conformance/builtins.txt` must

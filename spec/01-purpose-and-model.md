@@ -188,8 +188,12 @@ number from a single turn-global sequence, in the order the events happen:
 
 - **ledger events** (chapter 04): each frame opening (`frame`, with its caps and width), each
   budget admission with its reservation and the inputs of its arithmetic, each refusal, each
-  completion with its actual charge, each `budget_left()` or `spent()` reading, and each branch's
-  step total when the branch ends or is cancelled;
+  completion with its actual charge, each `budget_left()` or `spent()` reading, each branch's
+  step total when the branch ends or is cancelled, and the opening of each `model.cascade`
+  `budget` node (a `cap` event: its name, the frame it is under and its caps; the cascade's
+  admissions name the node, and a refusal the node itself gave says so, all checked against the
+  rebuilt ledgers; in replay the node is opened under its frame, and the cascade's recorded
+  reservations and completions are held and charged on it);
 - **cancellation events** (chapter 03): each cancelled branch's cancellation point, each
   `aborted`, `abandoned`, `drained` and `withdrawn` call, and each re-parenting of an outstanding
   drain;
@@ -213,7 +217,7 @@ a cancellation point, a cache value), it takes the recorded one. Its own ledgers
 recorded admission's reservation and charge each recorded completion's actual amount, never what
 the replaying host reports (a replayed answer carries no usage); a completion the tape does not
 have is a divergence, and so is an admission or refusal recorded in another frame than the one
-its key names. A frame's budget meets the room its parent's ledgers have left (chapter
+its key names (a cascade's attempt names its `budget` node, which is under that frame). A frame's budget meets the room its parent's ledgers have left (chapter
 04), so in replay a frame opens with the room the model gives at its `frame` event (`steps` and
 `wall`, which the sequence does not carry, are the recorded caps), whatever order its siblings
 resolved in, and the caps it computes must equal the recorded ones. A failed check is a `Replay`

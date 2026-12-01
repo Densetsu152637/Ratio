@@ -143,6 +143,9 @@ impl Task for StreamTask {
                     logprobs: false,
                     raw: false,
                     kind: CallKind::Stream,
+                    cap: None,
+                    rated: false,
+                    once: false,
                     charge: Some(charge),
                 };
                 self.st = St::Item;

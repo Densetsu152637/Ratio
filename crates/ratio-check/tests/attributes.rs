@@ -233,6 +233,8 @@ const EFFECTS: &[(&str, &str)] = &[
     ("model.chat_as", "model secrecy_sink"),
     ("model.loop", "any_tool model secrecy_sink"),
     ("model.choose", "model secrecy_sink"),
+    ("model.generate_rated", "model secrecy_sink"),
+    ("model.cascade", "model secrecy_sink"),
     ("model.extract", "model secrecy_sink"),
     ("model.summarize", "model secrecy_sink"),
     ("model.rewrite", "model secrecy_sink"),

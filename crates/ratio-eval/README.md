@@ -674,7 +674,7 @@ first runs the call, a session stop drains). A host supplies a `Fixture`; `Scrip
 `ScriptedHost`'s. The scheduler's own cancellation cases (race and the fence, re-parenting,
 `defer`, a command killed by its timeout but not by a race) are `tests/scheduler.rs`.
 
-**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 3 since stage 12, which added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
+**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 4 since slice R, which added the `cap` event of a cascade's `budget` node; 3, stage 12, added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
 (uncompressed: `.jsonl.zst` compression is the host's, applied to the file): a header (tape and
 IR versions, the library version, the mode, the turn's seed, the session frame's caps and
 width), blob lines (a body above 1 KiB, once, named by its BLAKE3 digest; in a headless tape a
@@ -704,7 +704,7 @@ numbered without gaps; the ledgers rebuilt from the frame events reproduce every
 held amounts and effective `max_tokens`), refusal (by the same budget) and completion in
 sequence order, every frame event's path a frame path below its parent (the parent's, then
 branch segments, then one frame segment) and each admission and refusal in the frame its key
-names (and replay checks it again before holding on that frame's ledgers); and when the turn
+names, or a cascade's in its node under that frame (and replay checks it again before holding on that frame's ledgers); and when the turn
 starts, the header's root, root caps and width must be the replaying session's frame's; the step totals stay within the turn's limit; every outcome agrees with the
 entries. In replay, effects are answered by key after the request digest is checked (lenient
 mode falls through to a live call), answers wait permuted numbers of polls when asked,
@@ -967,6 +967,43 @@ event records `"system":{"kind":"replace"|"append","digest":"<blake3 hex>"}` (`T
 3); a tape whose record has another shape is refused when it loads, and replay verifies both the
 kind and the digest. `ScriptedHost::main_systems` returns each applied `MainSystem`.
 
+**Confidence, rated replies and cascades** (slice R, design MR-1 to MR-3,
+[`src/model/cascade.rs`](src/model/cascade.rs)). With `opts.sampling.logprobs` (any value
+from 1; opt-in, so a request without it, its digest and its tape are unchanged),
+`model.classify` and `model.choose` ask for log probabilities and keep the reply's tokens.
+`first_json_span` reports, with the decoded value, the raw byte range of a top-level JSON
+string's contents (between its quotes; code fences and leading whitespace count in the
+offsets) or of a bare word. The label's tokens are those whose byte range (cumulative token
+lengths, which must concatenate to the reply) overlaps it, and the confidence is
+`exp(Σ logprob)` over them, summed in index order with the deterministic `exp` of `math.exp`.
+It is `none` when the raw text there is not exactly the label (an escape such as `"b\u0075g"`),
+and `none` with one `log.warn` per site in the evaluation when the tokens are missing, more
+than 65,536, not finite or above 0, or do not spell the reply. The tokens are charged
+`⌈t / 64⌉` steps with the parse. `model.generate_rated::<T>` is `generate_as` with log
+probabilities asked: `Rated<T>` with the confidence `exp(mean logprob)` over the reply that
+validated (repairs' tokens excluded; a unit-only enum's is the label confidence), the model
+that answered, the usage summed over every call (repairs included; `cached_tokens`,
+`reasoning_tokens` and `duration` are not reported through the host, so 0, `none` and 0 s),
+and the number of calls. A rated call's taped entry is `{ text, tokens?, usage: { input,
+output, cost }, model }`; replay reads the usage back from it.
+
+`model.cascade::<T>` runs one rated attempt per tier, `opts.model` set to the tier, every call
+an effect at the cascade's site with its attempt number continuing across tiers. A candidate is
+accepted when its confidence reaches `min_confidence` (a candidate without one fails) and
+`accept`, asked only for a candidate past the threshold, returns `true`. `SchemaMismatch` after
+the repairs, `ModelFailed` and the attempt's own `Timeout` escalate; everything else propagates
+(an enclosing timeout and a frame's `Budget` are not catchable inside, so the cascade never sees
+them). The first accepted candidate is returned; with none, the most recent candidate
+(`exhausted`), or the last tier's error. `budget` (`tokens`, `cost`, `model_calls`) is a
+`CapNode`: the scheduler opens a ledger node under the frame's at the cascade's first call,
+records it as the tape's `cap` event (named by that call's key), admits every attempt against it
+and its ancestors, and marks a refusal the node itself gave, which it raises as a catchable
+`Budget`; the cascade then returns its most recent candidate (`stopped: budget`) or raises it.
+Replay checks the program's `budget` against the `cap` event and takes the node's refusals from
+`"by":"cap"`; loading a tape rebuilds the node and checks every admission and that marker.
+`carry: true` adds the rejected candidate's reply, framed as data, to the next tier's prompt.
+Tests: `tests/cascade.rs`.
+
 **Not in this stage** (they need the engine's conversations, stage 13): `model.chat_as` and
 `model.loop` raise `Unsupported`; `model.chat` reaches `Host::chat` and returns the reply text.
 `think.scratchpad`, `think.note` and `think.notes` arrive with a later stage
@@ -1053,7 +1090,8 @@ calls, and one opened beside a running sibling, replay with their recorded budge
 random sequential programs of tool, model, stream, embedding and harness calls in nested blocks
 whose budgets refuse some calls, the replay's ledgers equal the recording's at every point, in
 order and permuted; a crafted tape that moves an admission to a roomier frame, or into a fabricated frame
-whose path is a branch's, is refused when it loads; a header with roomier root caps or another
+whose path is a branch's, or a cascade's attempt (or its node) out of the cascade's frame, is
+refused when it loads; a header with roomier root caps or another
 width diverges); `tests/json_from_str.rs` (a host's `Json` read as `json.parse` would, its
 labels on every part, its limits, and its decode untrusted);
 `conformance/eval/width-nested-fanout.ratio`; and `src/rng.rs`'s `ChaCha20` vector.

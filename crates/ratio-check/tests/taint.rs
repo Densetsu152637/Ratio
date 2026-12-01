@@ -537,8 +537,11 @@ fn every_annotated_built_in_is_refused_as_a_value_or_covered() {
     // Rules that hold for values: effects, tools and purity count where a value is named;
     // `@user` and `@local` only relax the lint and the sink summary; `@schema(T)` is checked
     // at the type a value is named with; a secrecy sink without type parameters refuses
-    // secrets through its parameter types.
-    const VALUE_SAFE: &[&str] = &["pure", "effect", "tool", "user", "local", "schema"];
+    // secrets through its parameter types; `@one_of` is a convenience that the built-in
+    // repeats when it runs (`Invalid`), so a call through a value is refused there.
+    const VALUE_SAFE: &[&str] = &[
+        "pure", "effect", "tool", "user", "local", "schema", "one_of",
+    ];
     let rules = ratio_check::builtin_rules();
     assert!(rules.len() > 40, "{}", rules.len());
     let mut refused = 0;

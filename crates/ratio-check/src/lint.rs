@@ -2,8 +2,11 @@
 //! where a condition derived from an untrusted value (a model-derived scalar) is the only
 //! guard on an effect that writes, runs a command, delegates, reaches the network or runs a
 //! tool a model chooses. Taint tracks explicit flows only; this shows a reviewer each place
-//! where a model's output alone decides such an effect. `@allow(model_guard)` on the item
-//! silences it there (statements take no attributes, chapter 02).
+//! where a model's output alone decides such an effect. The same analysis warns (`C0053`, design
+//! MR-4) where a trust site (`trust`, `as_task`, `declassify`) has only model-only guards, such
+//! as a model's confidence: the site is audited already, and the warning says a model's own
+//! signal decided it. `@allow(model_guard)` on the item silences both there (statements take
+//! no attributes, chapter 02).
 //!
 //! **Derived** values, over-approximated (the safe direction for a warning):
 //!
@@ -73,6 +76,8 @@ struct St<'r> {
     /// Whether this walk reports (the last one).
     collect: bool,
     warnings: Vec<(Span, String)>,
+    /// Trust sites under model-only guards (`C0053`), silenced like `C0039`.
+    trust: Vec<(Span, String)>,
     /// Secrets passed where the callee cannot see their label (errors, not silenced).
     errors: Vec<(Span, String)>,
     depth: usize,
@@ -99,6 +104,7 @@ impl Checker<'_> {
     /// Runs the lint over every checked module.
     pub(crate) fn lint(&mut self, results: &Results) {
         let mut found: Vec<(ModuleId, Span, String)> = Vec::new();
+        let mut trusted: Vec<(ModuleId, Span, String)> = Vec::new();
         let mut errors: Vec<(ModuleId, Span, String)> = Vec::new();
         for m in 0..self.loaded.modules.len() {
             if !self.checked[m] {
@@ -130,6 +136,7 @@ impl Checker<'_> {
                     changed: false,
                     collect: false,
                     warnings: Vec::new(),
+                    trust: Vec::new(),
                     errors: Vec::new(),
                     depth: 0,
                     acc: Vec::new(),
@@ -162,11 +169,15 @@ impl Checker<'_> {
                 errors.extend(st.errors.into_iter().map(|(s, w)| (module, s, w)));
                 if !allowed {
                     found.extend(st.warnings.into_iter().map(|(s, w)| (module, s, w)));
+                    trusted.extend(st.trust.into_iter().map(|(s, w)| (module, s, w)));
                 }
             }
         }
         for (module, span, message) in found {
             self.report(Origin::Module(module), Code::ModelGuard, span, message);
+        }
+        for (module, span, message) in trusted {
+            self.report(Origin::Module(module), Code::ModelTrust, span, message);
         }
         // Generic declarations named as values at a type holding a secret.
         for (module, span, r, targs) in &results.value_uses {
@@ -1115,9 +1126,13 @@ impl Checker<'_> {
             d |= dc;
         }
         d |= self.walk_args(st, args, branching, has_receiver, from_receiver);
+        let model_only = !st.guards.is_empty() && st.guards.iter().all(|(_, model)| *model);
         let (effects, derived) = if let Some(r) = info.and_then(|i| i.callee) {
             match (r.origin, self.sig(r)) {
                 (Origin::Std(_), ItemSig::Fn(sig)) => {
+                    if let Some(kind) = sig.traits.audited {
+                        Self::trust_site(st, span, kind, model_only);
+                    }
                     let pure = matches!(sig.kind, FnKind::Builtin { pure: true });
                     (
                         sig.traits.effects,
@@ -1173,11 +1188,7 @@ impl Checker<'_> {
         if let Some(top) = st.acc.last_mut() {
             *top = top.union(effects);
         }
-        if st.collect
-            && effects.intersects(Effects::GUARDED)
-            && !st.guards.is_empty()
-            && st.guards.iter().all(|(_, model)| *model)
-        {
+        if st.collect && effects.intersects(Effects::GUARDED) && model_only {
             let kinds: Vec<&str> = effects
                 .names()
                 .into_iter()
@@ -1197,6 +1208,20 @@ impl Checker<'_> {
             self.secret_into_generic(st, span, callee, args, lhs, info);
         }
         derived
+    }
+
+    /// A trust site decided by a model's own signal (design MR-4, `C0053`): the site is audited
+    /// already; this tells the reviewer what decided it.
+    fn trust_site(st: &mut St<'_>, span: Span, kind: crate::builtins::TrustKind, model_only: bool) {
+        if st.collect && model_only {
+            st.trust.push((
+                span,
+                format!(
+                    "this `{}` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)",
+                    kind.name()
+                ),
+            ));
+        }
     }
 
     /// A statically secret value passed for a generic parameter of a declaration that may

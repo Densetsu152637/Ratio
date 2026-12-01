@@ -20,6 +20,10 @@ pub enum CallKind {
 
 /// A model call's rendered request.
 #[derive(Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one request"
+)]
 pub struct ModelSpec {
     pub rendered: Arc<Rendered>,
     pub schema: Option<Arc<str>>,
@@ -28,6 +32,15 @@ pub struct ModelSpec {
     pub logprobs: bool,
     pub raw: bool,
     pub kind: CallKind,
+    /// A cascade's `budget` node (slice R, MR-3): the call is admitted against it and its
+    /// ancestors, and the node's opening is the tape's `cap` event.
+    pub(crate) cap: Option<Arc<super::CapNode>>,
+    /// The answer carries the call's usage and its resolved model (`model.generate_rated` and
+    /// the cascade's attempts): `{ text, tokens?, usage, model }`, taped as such.
+    pub(crate) rated: bool,
+    /// A warning the task makes at most once per site in an evaluation (MR-1's missing
+    /// tokens): the scheduler answers a repeat `()` without emitting it.
+    pub(crate) once: bool,
     /// The rendered text's heap charge, held while the request lives.
     #[allow(dead_code, reason = "held for its drop, which credits the heap")]
     pub(crate) charge: Option<Charge>,
@@ -44,6 +57,9 @@ impl ModelSpec {
             logprobs: false,
             raw: false,
             kind,
+            cap: None,
+            rated: false,
+            once: false,
             charge: None,
         }
     }

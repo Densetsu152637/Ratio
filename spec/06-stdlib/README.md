@@ -105,6 +105,12 @@ type GenOpts = { model?: ModelRef, effort?: Effort, thinking?: Thinking, samplin
                  tool_choice?: ToolChoice, repairs?: Int, timeout?: Duration, title?: Str }
 type Usage = { prompt_tokens: Int, completion_tokens: Int, cached_tokens: Int,
                reasoning_tokens?: Int, cost?: Money, model: Str, duration: Duration }
+type Rated<T> = { value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int }
+type Cascaded<T> = { value: Untrusted<T>, accepted: Bool, tier: Int, confidence?: Float,
+                     attempts: [CascadeAttempt], stopped: CascadeStop }
+type CascadeAttempt = { tier: Int, model: Str, confidence?: Float, accepted: Bool,
+                        error?: ErrorKind, usage: Usage }   // model: the tier as written when no reply came
+enum CascadeStop { accepted, exhausted, budget }
 type ModelCard = { id: Str, spec: Str, location: Location, tier: Tier, tags: [Str], reasoning: Bool,
                    images: Bool, window?: Int, prices?: Prices, local: Bool, fits_now?: Bool,
                    card_text?: Untrusted<Str> }    // ids and specs come from the user's model table

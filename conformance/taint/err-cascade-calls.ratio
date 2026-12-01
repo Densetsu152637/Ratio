@@ -1,0 +1,25 @@
+// expect: check-error C0012 at 13:11
+// expect: check-error C0035 at 19:34
+// expect: check-error C0035 at 24:34
+
+// Design MR-3: a cascade with neither `accept` nor `min_confidence` would accept its first
+// tier always, so the call is refused. A cascade's value and a rated reply's value are model
+// output at every confidence: refused in an instruction position.
+
+type Patch = { file: Str, diff: Str }
+
+fn neither(p: Prompt) -> Untrusted<Patch> {
+  // Refused: `C0012`.
+  let c = model.cascade::<Patch>(p, tiers: ["local:small"])
+  c.value
+}
+
+fn into_system(p: Prompt) -> Untrusted<Str> {
+  let c = model.cascade::<Str>(p, tiers: ["local:small"], min_confidence: 0.99)
+  model.generate(prompt { system c.value; task "go on" })
+}
+
+fn rated_into_system(p: Prompt) -> Untrusted<Str> {
+  let r = model.generate_rated::<Str>(p)
+  model.generate(prompt { system r.value; task "go on" })
+}

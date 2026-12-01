@@ -39,6 +39,8 @@ struct Snap {
     reserved: Amounts,
     left: Caps,
     caps: Option<Caps>,
+    /// Every live node of the tree (slot, spent, reserved): a cascade's `budget` node too.
+    tree: Vec<(u32, Amounts, Amounts)>,
 }
 
 /// Forwards every call to the tape host, snapshotting the ledgers first.
@@ -57,6 +59,7 @@ impl Probe {
             reserved: l.reserved(frame.node),
             left: l.remaining(frame.node),
             caps,
+            tree: l.live_nodes(),
         });
     }
 
@@ -438,6 +441,7 @@ fn a_frame_opened_beside_running_siblings_replays_with_its_recorded_budgets() {
                     .map(|x| Snap {
                         reserved: Amounts::default(),
                         left: Caps::NONE,
+                        tree: Vec::new(),
                         ..x.clone()
                     })
                     .chain(
@@ -447,6 +451,7 @@ fn a_frame_opened_beside_running_siblings_replays_with_its_recorded_budgets() {
                                 spent: Amounts::default(),
                                 reserved: Amounts::default(),
                                 left: Caps::NONE,
+                                tree: Vec::new(),
                                 ..x.clone()
                             }),
                     )
@@ -503,7 +508,7 @@ fn main() -> [Str] {{
 
 /// One statement's block (a `Str`), nesting at most two deep.
 fn block(next: &mut impl FnMut(u64) -> u64, i: u64, depth: u32) -> String {
-    let kinds = if depth < 2 { 6 } else { 5 };
+    let kinds = if depth < 2 { 7 } else { 6 };
     match next(kinds) {
         0 => format!("tools.read_file(\"f{i}\"); \"t\""),
         1 => format!("ask(\"q{i}\"); \"m\""),
@@ -517,6 +522,16 @@ fn block(next: &mut impl FnMut(u64) -> u64, i: u64, depth: u32) -> String {
             format!("model.embed([{}]); \"e\"", texts.join(", "))
         }
         4 => "helper()".to_owned(),
+        // A cascade (slice R) with its own `budget` node: its attempts hold and charge on the
+        // node, so the node's ledger is the recording's too. The scripted replies carry no
+        // log probabilities, so every candidate fails the threshold and each tier is tried.
+        5 => {
+            let calls = [0, 1, 3][usize::try_from(next(3)).unwrap()];
+            let tokens = [60, 400, 3000][usize::try_from(next(3)).unwrap()];
+            format!(
+                "let c = model.cascade::<Str>(prompt {{ task \"c{i}\" }}, tiers: [\"m\", \"m\", \"m\"], min_confidence: 0.5, opts: {{ repairs: 0 }}, budget: {{ model_calls: {calls}, tokens: {tokens} }}); \"c\""
+            )
+        }
         _ => {
             let tokens = [50, 150, 400, 2000][usize::try_from(next(4)).unwrap()];
             let tools = [0, 1, 3][usize::try_from(next(3)).unwrap()];
@@ -536,18 +551,43 @@ fn block(next: &mut impl FnMut(u64) -> u64, i: u64, depth: u32) -> String {
 }
 
 /// The property: for random sequential programs whose budgets refuse some calls, the replay's
-/// ledgers equal the recording's at every effect, frame opening and frame close, in order and
-/// under permuted resolution.
+/// ledgers (every node of the tree, cascade nodes included) equal the recording's at every
+/// effect, frame opening and frame close, in order and under permuted resolution.
 #[test]
 fn replay_ledgers_equal_the_recordings_at_every_point() {
     let mut refused = 0;
+    let mut cascades = 0;
     for seed in 1..=40u64 {
         let src = program(seed);
+        cascades += src.matches("model.cascade").count();
         let p = support::prepared(&src);
         let out = same_ledgers(&p, models, seed * 104_729, &src);
         refused += out.matches("\"no\"").count();
     }
     assert!(refused > 0, "some budgets refuse");
+    assert!(cascades > 0, "some programs run a cascade");
+}
+
+/// A cascade whose node refuses after one candidate, under a frame budget: the node's and the
+/// frame's ledgers are the recording's at every point.
+#[test]
+fn a_cascades_node_replays_with_its_recorded_ledger() {
+    let p = support::prepared(
+        r#"
+fn main() -> Int {
+  with { budget: { tokens: 5000, cost: $10, model_calls: 6 } } {
+    let c = model.cascade::<Str>(prompt { task "fix it" }, tiers: ["m", "m", "m"],
+      min_confidence: 0.5, budget: { model_calls: 2, tokens: 2000 })
+    c.tier
+  }
+}
+"#,
+    );
+    let out = same_ledgers(&p, models, 0, "cascade");
+    assert_eq!(
+        out, "1",
+        "the node stops the cascade after its second attempt"
+    );
 }
 
 /// A crafted tape that records a call's admission in another frame (a roomier parent) would
@@ -574,6 +614,56 @@ fn an_admission_moved_to_another_frame_is_refused_at_load() {
     );
     let crafted = text.replace(line, &moved);
     refused_at_load(&p, &crafted, &["not its own frame"]);
+}
+
+/// A cascade in a `with` block: its attempts' admissions name its node (under the block's
+/// frame) and replay honestly; a crafted tape that moves one into another frame (the turn's),
+/// or that opens the node under that other frame, is refused when it loads.
+#[test]
+fn a_cascade_admission_moved_to_another_frame_is_refused_at_load() {
+    let p = support::prepared(
+        r#"
+fn main() -> Int {
+  with { budget: { tokens: 5000, cost: $10, model_calls: 6 } } {
+    let c = model.cascade::<Str>(prompt { task "fix it" }, tiers: ["m", "m", "m"],
+      min_confidence: 0.5, budget: { model_calls: 2, tokens: 2000 })
+    c.tier
+  }
+}
+"#,
+    );
+    let (rec, text) = record(&p, models, 0);
+    let honest = replay(&p, models, &text, None);
+    assert_eq!(shown(&p, &honest.finished), shown(&p, &rec.finished));
+    let cap = text
+        .lines()
+        .find(|l| l.contains("\"ev\":\"cap\""))
+        .expect("a cap event");
+    let node = cap
+        .split("\"node\":\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("the node's name");
+    let frame = cap
+        .split("\"frame\":\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("the node's frame");
+    assert_ne!(frame, "turn", "the cascade runs in the block's frame");
+    let line = text
+        .lines()
+        .find(|l| l.contains("\"ev\":\"admit\"") && l.contains(&format!("\"frame\":\"{node}\"")))
+        .expect("an attempt admitted against the node");
+    // An attempt admitted in the turn's frame instead of its node.
+    let moved = line.replace(&format!("\"frame\":\"{node}\""), "\"frame\":\"turn\"");
+    refused_at_load(&p, &text.replace(line, &moved), &["not its own frame"]);
+    // The node itself opened under the turn's frame, its attempts still naming it.
+    let reopened = cap.replace(&format!("\"frame\":\"{frame}\""), "\"frame\":\"turn\"");
+    refused_at_load(
+        &p,
+        &text.replace(cap, &reopened),
+        &["is not a call of", "not its own frame"],
+    );
 }
 
 /// Loads `crafted`: it must be refused before anything runs, with one of `why`, and a replay
