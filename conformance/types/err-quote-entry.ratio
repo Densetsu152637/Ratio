@@ -1,5 +1,5 @@
-// expect: check-error C0055 at 9:32
-// expect: check-error C0055 at 14:9
+// expect: check-error C0054 at 9:32
+// expect: check-error C0054 at 14:9
 
 // An entry's parameters and result cross the session, which cannot check a `Quote`.
 

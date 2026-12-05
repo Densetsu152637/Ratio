@@ -147,10 +147,12 @@ type Quoted<T> = { value: T, quote: Quote }   // a claim with its evidence (an o
 
 - **Opaque and nominal.** A `Quote` has its own type digest (`quote`), read-only fields, no
   literal, no spread and no conversion from or to a record, and it is never the same type as a
-  user record that happens to have its fields. It has no decoder: `C0055` refuses a type that
+  user record that happens to have its fields. It has no decoder: `C0054` refuses a type that
   holds one in `json.decode`, in a package's `state`, in an entry's parameters and result, and in
   the value of `cached`, `memo` and `once` (a hit restored from a tape or a store is checked for
-  its shape only, so it could carry a `Quote` nobody checked), and refuses to spread one;
+  its shape only, so it could carry a `Quote` nobody checked), and refuses to spread one. A
+  generic function whose body may reach one of these at a type parameter is refused where it is
+  instantiated at a type holding a `Quote`, called or named as a value;
   `run_harness` never offers a model a harness that takes one (chapter 07). `json.encode` writes a
   `Quote` as its record, for logs and events; that JSON does not decode back.
 - **Taint.** `Untrusted<Quote>` is `Quote`: `text` and `label` are untrusted text, the integers

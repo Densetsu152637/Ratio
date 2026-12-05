@@ -1,5 +1,5 @@
-// expect: check-error C0056 at 10:3
-// expect: check-error C0056 at 14:3
+// expect: check-error C0055 at 10:3
+// expect: check-error C0055 at 14:3
 
 // A conversation's messages and a step list's notes are no evidence a `Quote` can be checked
 // against: `model.chat_as` and `think.steps` refuse a type that holds one.

@@ -1,4 +1,4 @@
-//! Where a `Quote` may not appear (`C0055`; chapter 03, `Quote`).
+//! Where a `Quote` may not appear (`C0054`; chapter 03, `Quote`).
 //!
 //! A `Quote` is made only by checking a model's reply against the evidence it was shown, so no
 //! place that keeps a value past the call that checked it, or reads it from outside, may hold
@@ -15,7 +15,7 @@ use crate::tables::{ItemRef, Origin};
 use crate::types::Ty;
 
 impl Checker<'_> {
-    /// `C0055` on the `state` declarations and the entries of every checked module.
+    /// `C0054` on the `state` declarations and the entries of every checked module.
     pub(crate) fn quote_rules(&mut self) {
         for m in 0..self.loaded.modules.len() {
             if !self.checked[m] {

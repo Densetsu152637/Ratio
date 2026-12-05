@@ -378,8 +378,11 @@ struct Pending {
 #[derive(Debug)]
 struct QuoteRun {
     plan: Arc<Plan>,
-    /// Whether the evidence's normalisation was charged (once per call, repairs reuse it).
+    /// Whether the evidence's normalisation was charged up front (the first check's).
     charged: bool,
+    /// The checks charged so far: each one after the first normalises the evidence again, and
+    /// is charged for it.
+    checks: u32,
     stats: QuoteStats,
 }
 
@@ -422,6 +425,7 @@ impl ModelTask {
         let quotes = job.quotes().map(|plan| QuoteRun {
             plan,
             charged: false,
+            checks: 0,
             stats: QuoteStats::default(),
         });
         ModelTask {
@@ -550,8 +554,8 @@ impl ModelTask {
             ));
         }
         let mut steps = steps_for(req.work);
-        // The evidence is normalised once for the whole call, in both forms, before the first
-        // reply is asked for.
+        // The evidence is normalised for the first check, in both forms, before the first reply
+        // is asked for; each repair's check normalises it again and is charged for that.
         if let Some(q) = self.quotes.as_mut()
             && !q.charged
         {
@@ -800,10 +804,15 @@ impl ModelTask {
             // Quotes to check: charged, then resolved by the pure built-in (on the pool when
             // large), then the value is decoded again with them.
             (Ok(_), Some((json, ty, strings))) if !strings.is_empty() => {
-                let steps = self
-                    .quotes
-                    .as_ref()
-                    .map_or(0, |q| q.plan.attempt_steps(&strings));
+                let steps = self.quotes.as_mut().map_or(0, |q| {
+                    let again = if q.checks == 0 {
+                        0
+                    } else {
+                        quote::normalise_steps(q.plan.bytes)
+                    };
+                    q.checks = q.checks.saturating_add(1);
+                    q.plan.attempt_steps(&strings).saturating_add(again)
+                });
                 self.st = St::Quoting(Box::new(Pending {
                     req,
                     text,

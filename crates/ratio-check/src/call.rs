@@ -760,7 +760,7 @@ impl Checker<'_> {
         }
     }
 
-    /// `C0055` and `C0056`: a `Quote` in the type argument of a built-in that cannot check one
+    /// `C0054` and `C0055`: a `Quote` in the type argument of a built-in that cannot check one
     /// (chapter 03, `Quote`; chapter 05, "Quoted fields"). `named` are the call's type
     /// arguments with the names the built-in's signature gives them.
     fn quote_call_rules(
@@ -803,6 +803,11 @@ impl Checker<'_> {
             return;
         };
         let t = self.types.resolve(*t);
+        if t != TypeId::ERROR && self.types.has_params(t) {
+            // A generic body: what the type holds depends on the call site that instantiates
+            // it, which `quote_instances` refuses once the summaries are known.
+            self.records.quote_params.push((b.module, span));
+        }
         if t != TypeId::ERROR && !self.types.has_vars(t) && self.types.holds_quote(t) {
             let shown = self.types.display(t);
             self.report(

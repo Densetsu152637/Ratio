@@ -348,7 +348,7 @@ interpreter check that it did. In the schema it is a string (`minLength` 1, desc
 exactly as written in the source text, word for word."); in the value it is the source's own
 characters and where they were found. The check applies to a reply of `model.generate_as`,
 `model.generate_rated`, `model.cascade` and `model.extract`; `model.chat_as` and `think.steps`
-refuse a `T` that holds a `Quote` (`C0056`, and `Invalid` if one reaches them): a conversation's
+refuse a `T` that holds a `Quote` (`C0055`, and `Invalid` if one reaches them): a conversation's
 messages and a step list's notes are not evidence.
 
 **Evidence.** For `model.extract` the one haystack is its `input`, labelled `"input"`. For the other
@@ -435,9 +435,10 @@ and the `repairs` that quotes caused. `generate_as` returns the plain value; a h
 the counts calls `generate_rated`, and a `cascade` whose `accept` is
 `|r| (r.quotes?.missed ?? 0) == 0` moves to a stronger tier when a cheaper one could not ground.
 
-**Charge, replay and decoding.** Every haystack is normalised once per call, in both forms and
-before the first request, for `2 × (1 + ⌈H / 16⌉)` steps over `H` bytes of evidence in all (at most
-4 MiB, else `Invalid` before any call); each quote, in each attempt, costs `2 × (1 + ⌈(H + q) /
+**Charge, replay and decoding.** Every haystack is normalised in both forms for `2 × (1 + ⌈H /
+16⌉)` steps over `H` bytes of evidence in all (at most 4 MiB, else `Invalid` before any call),
+charged before the first request for the first check; each repair's check normalises the evidence
+again and is charged the same again. Each quote, in each attempt, costs `2 × (1 + ⌈(H + q) /
 64⌉)` steps for its two searches, over its `q` bytes. An input whose charge exceeds the steps left
 raises `Budget { which: steps }` before the work runs. Above the large-input threshold of chapter
 07 (T10) the work runs on the bounded pool, as a large `text` built-in does, with the same value,

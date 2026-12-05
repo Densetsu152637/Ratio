@@ -1,5 +1,7 @@
-// expect: check-warning C0039 at 14:13
-// expect: check-warning C0053 at 21:12
+// expect: check-warning C0039 at 16:13
+// expect: check-warning C0053 at 23:12
+// expect: check-warning C0039 at 30:13
+// expect: check-warning C0053 at 36:12
 
 // A quote's numbers (`start`, `end`, `source`, `matches`) depend on where a model pointed, so a
 // condition on them is model-derived, like a model's confidence: it warns when it is the only
@@ -19,6 +21,19 @@ fn trust_if_unique(p: Prompt) -> Str? {
   let r = model.generate_as::<Finding>(p, opts: { quote: { ground: ["artifact"] } })
   if r.quote?.matches == 1 {
     return trust(r.note, because: "its quote is unique")
+  }
+  none
+}
+
+fn write_if_quote_early(q: Quote, file: Str) -> () {
+  if q.start < 10 {
+    let _ = tools.write_file(file, "patched")
+  }
+}
+
+fn trust_if_quote_unique(q: Quote, note: Untrusted<Str>) -> Str? {
+  if q.matches == 1 {
+    return trust(note, because: "its quote is unique")
   }
   none
 }

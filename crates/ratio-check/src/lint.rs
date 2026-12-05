@@ -48,7 +48,7 @@ use ratio_syntax::ast::{
 use crate::analysis::{Effects, Results};
 use crate::check::{Checker, FnKind, ItemSig};
 use crate::diag::Code;
-use crate::tables::{ArgSource, Key, LocalId, Origin, PatRes, Res};
+use crate::tables::{ArgSource, ItemRef, Key, LocalId, Origin, PatRes, Res};
 use crate::types::{EnumId, Ty, TypeId};
 
 /// Why a generic declaration instantiated at a secret is refused.
@@ -79,6 +79,9 @@ struct St<'r> {
     trust: Vec<(Span, String)>,
     /// Secrets passed where the callee cannot see their label (errors, not silenced).
     errors: Vec<(Span, String)>,
+    /// Calls of a declaration that may restore a value of its type parameters, with their
+    /// type arguments (`C0054` where one holds a `Quote`).
+    quotes: Vec<(Span, Vec<TypeId>)>,
     depth: usize,
     /// What the calls written in each enclosing closure body may do, innermost last.
     acc: Vec<Effects>,
@@ -105,6 +108,7 @@ impl Checker<'_> {
         let mut found: Vec<(ModuleId, Span, String)> = Vec::new();
         let mut trusted: Vec<(ModuleId, Span, String)> = Vec::new();
         let mut errors: Vec<(ModuleId, Span, String)> = Vec::new();
+        let mut quotes: Vec<(ModuleId, Span, Vec<TypeId>)> = Vec::new();
         for m in 0..self.loaded.modules.len() {
             if !self.checked[m] {
                 continue;
@@ -137,6 +141,7 @@ impl Checker<'_> {
                     warnings: Vec::new(),
                     trust: Vec::new(),
                     errors: Vec::new(),
+                    quotes: Vec::new(),
                     depth: 0,
                     acc: Vec::new(),
                     closures: HashMap::new(),
@@ -166,6 +171,7 @@ impl Checker<'_> {
                 st.collect = true;
                 self.lint_item(&mut st, &item.kind);
                 errors.extend(st.errors.into_iter().map(|(s, w)| (module, s, w)));
+                quotes.extend(st.quotes.into_iter().map(|(s, t)| (module, s, t)));
                 if !allowed {
                     found.extend(st.warnings.into_iter().map(|(s, w)| (module, s, w)));
                     trusted.extend(st.trust.into_iter().map(|(s, w)| (module, s, w)));
@@ -189,6 +195,38 @@ impl Checker<'_> {
             };
             if may_sink && targs.iter().any(|t| self.types.secret_inside(*t)) {
                 errors.push((*module, *span, SECRET_INSTANCE.to_owned()));
+            }
+        }
+        // Generic declarations that restore a value of their type parameters, instantiated at a
+        // type holding a `Quote`: by a call, or named as a value.
+        for (module, span, r, targs) in &results.value_uses {
+            let Origin::Module(m) = r.origin else {
+                continue;
+            };
+            if results
+                .summaries
+                .get(&(m, r.index))
+                .is_some_and(|s| s.quote_generic)
+            {
+                quotes.push((*module, *span, targs.clone()));
+            }
+        }
+        quotes.sort_by_key(|(m, s, _)| (*m, s.start, s.end));
+        quotes.dedup_by_key(|(m, s, _)| (*m, s.start, s.end));
+        for (module, span, targs) in quotes {
+            if let Some(t) = targs.iter().find(|t| self.types.holds_quote(**t)) {
+                let shown = self.types.display(*t);
+                self.report(
+                    Origin::Module(module),
+                    Code::QuoteUnchecked,
+                    span,
+                    format!(
+                        "a generic function that may keep a value of its type parameter past the call \
+                         that checked it (`cached`, `memo`, `once`, `json.decode`, a model's structured \
+                         reply) cannot be instantiated at `{shown}`, which holds a `Quote`: nothing there \
+                         can check one"
+                    ),
+                );
             }
         }
         errors.sort_by_key(|(m, s, _)| (*m, s.start, s.end));
@@ -1205,6 +1243,21 @@ impl Checker<'_> {
         }
         if st.collect && effects.intersects(Effects::SINK) {
             self.secret_into_generic(st, span, callee, args, lhs, info);
+        }
+        if st.collect
+            && let Some(info) = info
+            && let Some(ItemRef {
+                origin: Origin::Module(m),
+                index,
+            }) = info.callee
+            && !info.type_args.is_empty()
+            && st
+                .results
+                .summaries
+                .get(&(m, index))
+                .is_some_and(|s| s.quote_generic)
+        {
+            st.quotes.push((span, info.type_args.clone()));
         }
         derived
     }

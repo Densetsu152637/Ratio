@@ -945,7 +945,7 @@ mod tests {
     }
 
     /// A `Quote` has no JSON a program can decode: the decoder says so (the checker refuses it
-    /// first, `C0055`; this is the interpreter's own refusal for a value restored from a tape
+    /// first, `C0054`; this is the interpreter's own refusal for a value restored from a tape
     /// or a store).
     #[test]
     fn a_quote_is_never_decoded_from_json() {

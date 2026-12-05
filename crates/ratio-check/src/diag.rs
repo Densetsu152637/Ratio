@@ -175,10 +175,10 @@ codes! {
     /// A `Quote` where nothing can check one: a type holding it decoded from JSON
     /// (`json.decode`), in a package's `state`, an entry's parameter or result, a `cached`,
     /// `memo` or `once` value, or built by a spread of a `Quote` (chapter 03, `Quote`).
-    QuoteUnchecked => "C0055",
+    QuoteUnchecked => "C0054",
     /// A `Quote` in the result type of a call that has no evidence to check it against
     /// (`model.chat_as`, `think.steps`; chapter 05, "Quoted fields").
-    QuoteNoEvidence => "C0056",
+    QuoteNoEvidence => "C0055",
 }
 
 impl Code {

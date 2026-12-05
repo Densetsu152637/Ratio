@@ -28,7 +28,7 @@ README); the `Host` trait stays version 4, the tape format version 6 and the IR 
   `GenOpts.quote` and `Rated.quotes`; the quote clauses of `generate_as`, `generate_rated`,
   `cascade`, `extract`, `chat_as` and `think.steps`.
 - Chapters 07 and 10: threat T18; a `Quote` is never offered to a model by `run_harness`; the
-  checker codes `C0055` (a `Quote` where nothing can check one) and `C0056` (no evidence to check
+  checker codes `C0054` (a `Quote` where nothing can check one) and `C0055` (no evidence to check
   it against); the shared quote vectors.
 - Library: a package whose types name a `Quote` has the texts a quote adds to a request in its IR
   hash (a package that does not is unchanged); the checker's built-in tables, hence closure hashes,

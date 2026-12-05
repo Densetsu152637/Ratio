@@ -942,6 +942,67 @@ fn a_secret_section_makes_the_quote_secret_and_a_hosted_model_refuses_it() {
     );
 }
 
+/// A quote carries the labels of every evidence section the check examined, one that held no hit
+/// included, and of the reply (the reply as a whole carries the prompt's, so those of a section
+/// that is no evidence ride along on a model's quote). `text.locate` has only its source and
+/// its quote to carry.
+#[test]
+fn a_quote_carries_its_evidence_sections_labels_and_the_replys() {
+    let src = r#"
+type T = { quote?: Quote }
+fn main(hit: Str, miss: Str, other: Str) -> Untrusted<T> {
+  model.generate_as::<T>(
+    prompt { data hit as "a"; data miss as "b"; data other as "c" },
+    opts: { model: "m", repairs: 0, quote: { ground: ["a", "b"] } })
+}
+fn locate(source: Str, said: Str, other: Str) -> Quote? {
+  text.locate(source, said)
+}
+"#;
+    let (hit, miss, other, reply) = (
+        Labels::source(1),
+        Labels::source(2),
+        Labels::source(3),
+        Labels::source(4),
+    );
+    let p = support::prepared(src);
+    let h = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    h.card(card("m", Location::Local));
+    h.reply(r#"{"quote":"the cat"}"#, reply);
+    let f = run_with(
+        &p,
+        "main",
+        vec![
+            Value::text("the cat sat").with_labels(hit),
+            Value::text("a dog").with_labels(miss),
+            Value::text("unrelated").with_labels(other),
+        ],
+        Limits::default(),
+        &h,
+    );
+    let Outcome::Returned(v) = &f.outcome else {
+        panic!("{}", shown(&p, &f))
+    };
+    let own = v.field("quote").expect("a quote field").scan();
+    assert_eq!(own, hit | miss | other | reply, "the model's quote");
+    // Locating in one source: its labels and the quote's, and nothing else.
+    let f = run_with(
+        &p,
+        "locate",
+        vec![
+            Value::text("the cat sat").with_labels(hit),
+            Value::text("the cat").with_labels(miss),
+            Value::text("unrelated").with_labels(other),
+        ],
+        Limits::default(),
+        &h,
+    );
+    let Outcome::Returned(v) = &f.outcome else {
+        panic!("{}", shown(&p, &f))
+    };
+    assert_eq!(v.scan(), hit | miss, "the located quote");
+}
+
 // ---- replay ----
 
 fn record(src: &str, replies: &[&str]) -> (String, String, Arc<Prepared>) {
@@ -1077,6 +1138,40 @@ fn main(s: Str) -> Json {
     let got = shown(&q, &f);
     assert!(got.starts_with("raise Budget"), "{got}");
     assert!(h.model_calls().is_empty(), "refused before the call");
+}
+
+#[test]
+fn a_repairs_check_normalises_the_evidence_again_and_is_charged_for_it() {
+    let src = r#"
+type T = { quote: Quote }
+fn main(s: Str) -> Json {
+  json.encode(model.generate_as::<T>(prompt { data s as "a" }, opts: { repairs: 1 }))
+}
+"#;
+    let p = support::prepared(src);
+    let big = "word ".repeat(32_000);
+    // 160,000 bytes: normalising both forms costs 2 × (1 + 10,000) = 20,002 steps, a quote of 9
+    // bytes 2 × (1 + ⌈160,009 / 64⌉) = 5,002. The second reply's check costs both (the first
+    // check's normalisation is charged before the first request, in both runs); a repair not
+    // charged for the normalisation would add about 5,000 steps, not 25,000.
+    let steps = |replies: &[&str]| {
+        let h = host(replies);
+        let f = run_with(&p, "main", vec![Value::text(&big)], Limits::default(), &h);
+        assert!(
+            matches!(f.outcome, Outcome::Returned(_)),
+            "{}",
+            shown(&p, &f)
+        );
+        (f.steps, h.model_calls().len())
+    };
+    let (once, calls_once) = steps(&[r#"{"quote":"word word"}"#]);
+    let (twice, calls_twice) =
+        steps(&[r#"{"quote":"nowhere at all"}"#, r#"{"quote":"word word"}"#]);
+    assert_eq!((calls_once, calls_twice), (1, 2));
+    assert!(
+        twice - once >= 20_002 + 5_002,
+        "a repair's check is charged its normalisation: {once} then {twice}"
+    );
 }
 
 #[test]

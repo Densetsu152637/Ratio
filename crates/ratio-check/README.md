@@ -463,8 +463,8 @@ refuses nesting beyond 12.
 | `C0046` | `system_append` outside a harness's declared configuration that sets `context: main` (written as the variant), or beside `system` there (stage 12 erratum; chapter 04, `context: main`; a proposed erratum adds it to chapter 10's table) |
 | `C0047` | A `..` spread in a configuration record (declared `with`, call override, `with` block) or in a record literal built as a `ToolSet`: its fields would not reach the frame, so it is refused rather than dropped; the interpreter raises `Invalid` for either in IR that skipped the checker (stage 12 erratum; chapter 04, "The configuration record"; a proposed erratum adds it to chapter 10's table) |
 | `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) whose only guards are model-derived conditions, such as a model's confidence (lint `model_guard`; slice R; a proposed erratum adds it to chapter 10's table) |
-| `C0055` | A `Quote` where nothing can check one: in `json.decode`, a package's `state`, an entry's parameters or result, a `cached`, `memo` or `once` value, or spread with `..` (slice G1) |
-| `C0056` | A `Quote` in the result type of `model.chat_as` or `think.steps`, which have no evidence to check it against (slice G1) |
+| `C0054` | A `Quote` where nothing can check one: in `json.decode`, a package's `state`, an entry's parameters or result, a `cached`, `memo` or `once` value, or spread with `..` (slice G1) |
+| `C0055` | A `Quote` in the result type of `model.chat_as` or `think.steps`, which have no evidence to check it against (slice G1) |
 
 ## Tests
 

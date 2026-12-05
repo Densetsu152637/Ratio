@@ -141,6 +141,10 @@ pub struct Summary {
     pub trust_sites: Arc<[usize]>,
     /// The `meta.harness` loads it reaches, by index into [`crate::Checked::loads`], sorted.
     pub loads: Arc<[usize]>,
+    /// Whether it may reach a built-in that cannot check a `Quote` (`json.decode`, `cached`,
+    /// `memo`, `once`, `model.chat_as`, `think.steps`) at a type that mentions a type
+    /// parameter: instantiated at a type holding a `Quote`, it would hold one there (`C0054`).
+    pub quote_generic: bool,
 }
 
 /// The entries of trust-site and load sets the analysis builds before it gives up and lists
@@ -158,6 +162,9 @@ pub(crate) struct Records {
     pub(crate) main_calls: Vec<(ModuleId, Span)>,
     /// Generic declarations named as values: where, which, and their type arguments.
     pub(crate) value_uses: Vec<(ModuleId, Span, ItemRef, Vec<TypeId>)>,
+    /// Calls of a built-in that cannot check a `Quote`, at a type that mentions a type
+    /// parameter of the enclosing declaration.
+    pub(crate) quote_params: Vec<(ModuleId, Span)>,
 }
 
 /// The analysis's results.
@@ -205,6 +212,7 @@ impl Checker<'_> {
         let mut sites: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         let mut loads: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut quote_generic = vec![false; n];
         for (m, table) in self.tables.iter().enumerate() {
             if !self.checked[m] {
                 continue;
@@ -272,6 +280,11 @@ impl Checker<'_> {
                 effects[from] = Effects::ALL;
             }
         }
+        for (module, span) in &records.quote_params {
+            if let Some((from, _)) = node(*module, span.start) {
+                quote_generic[from] = true;
+            }
+        }
         for (module, span, kind, ty, reason) in records.trust_sites {
             let Some((from, item)) = node(module, span.start) else {
                 continue;
@@ -323,6 +336,16 @@ impl Checker<'_> {
                 }
             }
         }
+        // Quote-restoring reach: a caller of a declaration that reaches one does too.
+        let mut work: Vec<usize> = (0..n).filter(|i| quote_generic[*i]).collect();
+        while let Some(i) = work.pop() {
+            for &c in &callers[i] {
+                if !quote_generic[c] {
+                    quote_generic[c] = true;
+                    work.push(c);
+                }
+            }
+        }
         // Trust sites and loads: over the strongly connected components of the call graph,
         // callees first, each component's set is its members' own and its callees' sets,
         // within a work bound.
@@ -351,6 +374,7 @@ impl Checker<'_> {
                     tools: tools[i].iter().cloned().collect(),
                     trust_sites: final_sites[i].clone(),
                     loads: final_loads[i].clone(),
+                    quote_generic: quote_generic[i],
                 },
             );
         }
