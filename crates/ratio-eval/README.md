@@ -1056,6 +1056,17 @@ cannot). `Rated.quotes` carries the counts; `GenOpts.quote` is left out of a req
 built-in. Tests: `tests/quote.rs`, the shared vectors of `conformance/quote/`, and the unit tests
 of `quote.rs`.
 
+### Answering from passages (slice G2)
+
+`think.answer_from` is a task of its own ([`src/model/answer.rs`](src/model/answer.rs)) that drives
+smaller ones, as `model.fit` drives its summary: a nested `model.fit` (with `truncate`) when
+`tokens` is given, a `ModelTask` for the answer (a fixed schema; the excerpts are plain strings),
+the quote resolver of `quote.rs` over the passages that were shown, at most one repair call for
+excerpts, and with `verify` a `ModelTask` for `think.verify` over the excerpts. The priorities, the
+abstention order and the derived `cites` are in chapter 06, `think`. `passages` is among the
+arguments `host::bridge` keeps out of a request's options, so a passage's `id` and `source` reach
+no host. Tests: `tests/answer_from.rs`, `conformance/eval/grounding/`.
+
 ## The test runner and scored suites (slice T)
 
 [`src/testing.rs`](src/testing.rs) is `ratio test`'s library half: the **testing host** (a

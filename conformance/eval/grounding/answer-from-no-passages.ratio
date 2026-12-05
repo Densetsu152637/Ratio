@@ -1,0 +1,11 @@
+// expect: value {"shown": [], "why": "no_passages"}
+
+// No passages: the answer is `Insufficient` without a model call (this file has no host, so a
+// call would fail), and nothing is shown.
+fn main() -> Untrusted<Json> {
+  let a = think.answer_from([], "What is the capital of France?")
+  match a {
+    Answered { .. } => json.encode(["answered"]),
+    Insufficient { why, shown, .. } => json.encode({ why: why, shown: shown }),
+  }
+}

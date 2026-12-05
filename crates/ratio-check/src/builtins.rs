@@ -622,6 +622,7 @@ fn span<T>(name: Str, f: fn() -> T) -> T {}
 @effect(model) fn revise(work: Untrusted<Str>, critique: Untrusted<Critique>, opts: GenOpts = {}) -> Untrusted<Str> {}
 @pure fn refine<T>(draft: T, critique: fn(T) -> Untrusted<Critique>, revise: fn(T, Untrusted<Critique>) -> T, stop: Stop = { max_rounds: 3 }) -> Refined<T> {}
 @effect(model) fn verify(claim: Untrusted<Str>, evidence: [Untrusted<Str>], opts: GenOpts = {}) -> Untrusted<Verification> {}
+@effect(model) fn answer_from(passages: [Passage], question: Untrusted<Str>, tokens: Int? = none, max_quotes: Int = 3, verify: Bool = false, opts: GenOpts = {}) -> Untrusted<PassageAnswer> {}
 @pure fn check<T>(value: T, checks: [Check<T>]) -> CheckReport {}
 @effect(model) fn counterexample(claim: Untrusted<Str>, context: Prompt? = none, opts: GenOpts = {}) -> Untrusted<Counterexample?> {}
 @pure fn vote<T>(candidates: [T], key: fn(T) -> Untrusted<Str>) -> Vote<T> {}

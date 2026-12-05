@@ -231,6 +231,14 @@ type Critique = { pass: Bool, issues: [Issue], summary: Str }
 type Refined<T> = { value: T, rounds: Int, history: [Untrusted<Critique>], stopped: StopReason }
 enum VerificationStatus { supported, refuted, unknown }
 type Verification = { status: VerificationStatus, citations: [Int], reasons: Str }
+// Slice G2: answering from passages (`think.answer_from`). `Passage.id` and `.source` are the
+// caller's: they are echoed back by the caller's own indexes and never shown to a model.
+type Passage = { id: Untrusted<Str>, text: Untrusted<Str>, source?: Untrusted<Str> }
+enum InsufficientWhy { no_passages, model_abstained, no_quote, unverified }
+enum PassageAnswer {
+  Answered { answer: Str, cites: [Int], quotes: [Quote], shown: [Int] },
+  Insufficient { why: InsufficientWhy, missing?: Str, shown: [Int] },
+}
 type Check<T> = { name: Str, run: fn(T) -> Bool }
 type CheckResult = { name: Str, ok: Bool, error?: Error }
 type CheckReport = { passed: Bool, results: [CheckResult] }

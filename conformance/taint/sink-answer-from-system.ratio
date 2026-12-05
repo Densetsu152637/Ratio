@@ -1,0 +1,27 @@
+// expect: check-error C0035 at 10:14
+// expect: check-error C0035 at 21:14
+
+// What `think.answer_from` returns is untrusted, however well grounded: an answer, and an
+// excerpt of a passage (even one that says to ignore instructions), cannot be a `system` section.
+
+fn answer_as_system(ps: [Passage]) -> Prompt {
+  match think.answer_from(ps, "What do the passages say?") {
+    Answered { answer, .. } => prompt {
+      system answer
+    },
+    Insufficient { .. } => prompt {
+      instruct "No answer."
+    },
+  }
+}
+
+fn quote_as_system(ps: [Passage]) -> Prompt {
+  match think.answer_from(ps, "What do the passages say?") {
+    Answered { quotes, .. } => prompt {
+      system quotes[0].text
+    },
+    Insufficient { .. } => prompt {
+      instruct "No answer."
+    },
+  }
+}

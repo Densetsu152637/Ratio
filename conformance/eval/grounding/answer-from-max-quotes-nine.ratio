@@ -1,0 +1,10 @@
+// expect: runtime-error Invalid
+
+// `max_quotes` is from 1 to 8: 9 is refused before any call.
+fn main() -> Int {
+  let a = think.answer_from([{ id: "a", text: "Paris is the capital of France." }], "Capital?", max_quotes: 9)
+  match a {
+    Answered { .. } => 1,
+    Insufficient { .. } => 0,
+  }
+}

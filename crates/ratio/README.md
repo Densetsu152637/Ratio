@@ -105,6 +105,9 @@ embedded package; `tests/examples.rs` runs the `examples` conformance category
 (`conformance/examples/`, one folder per example of chapters 08 and 09, each equal to its
 specification block, checked as `std:<name>` or `user:<name>`).
 
+Slice G2 adds `think.answer_from` with the `Passage`, `PassageAnswer` and `InsufficientWhy` shared
+types; no `HOST_API_VERSION`, `TAPE_VERSION` or `IR_VERSION` change. Spec draft 0.39.
+
 Slice G1 adds the `Quote` type, `GenOpts.quote`, `text.locate`, `Rated.quotes` and the checker
 codes `C0054` and `C0055`; no `HOST_API_VERSION`, `TAPE_VERSION` or `IR_VERSION` change. Spec
 draft 0.38 (`ratio-eval`'s README has the details).

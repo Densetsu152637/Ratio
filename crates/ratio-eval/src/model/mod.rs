@@ -13,6 +13,7 @@
 //! too ([`think`]), and those that fan out start the scheduler's constructs (`par`, `par_fold`)
 //! with function values the interpreter makes itself ([`native`]).
 
+mod answer;
 mod ask;
 mod cascade;
 mod fit;
@@ -114,6 +115,9 @@ pub(crate) fn effect_task(
     }
     if &**builtin == "model.fit" {
         return fit::start(c, heap).map(Some);
+    }
+    if &**builtin == "think.answer_from" {
+        return answer::start(c, heap).map(Some);
     }
     // A prompt argument of a call that is not a model call is rendered here (slice D).
     if let Some(t) = ask::PromptedCall::of(&c)? {

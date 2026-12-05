@@ -1,12 +1,36 @@
 # The Ratio specification
 
-Version: draft 0.38 (2026-12-02). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.39 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.38.** Quote-checked extraction (slice G1). No grammar change; one type, one
+**Changes in draft 0.39.** Answering from passages (slice G2). No grammar change; one built-in,
+`think.answer_from`, and three shared types (`Passage`, `PassageAnswer`, `InsufficientWhy`) are
+added, 507 built-ins in all (chapter 06 README). No `HOST_API_VERSION`, `TAPE_VERSION` or
+`IR_VERSION` changed: the `Host` trait stays version 4, the tape format version 6 and the IR
+version 2.
+
+- Chapter 06, `think`: a new section *Answering from evidence* with the `answer_from` row: the
+  fixed reply schema, the order of decisions (no passages, the model's own abstention, the
+  excerpt check with at most one repair, the cap, the optional `think.verify` pass), `cites`
+  derived from verified excerpts and never claimed, the fitting priorities (question 9, passages
+  8 down to 2) with stable passage numbers and `shown`, the bounds (64 passages, 4 MiB of
+  evidence), labels and charging. The README gains the shared types and the counts (`think` 31).
+- Chapter 07: passages are data; a passage's `id` and `source` are never rendered, sent to a host
+  or put in a digest.
+- Library: the built-in's instruction and repair texts join the interpreter's prompt texts (a
+  package that does not use `think.answer_from` keeps its IR hash); `Passage.id` and `.source`
+  are left out of a request's options, so no request digest of an existing call changes.
+- **Readings in this draft.** A question that was cut, not only dropped, is `Invalid`. The fit
+  counts with the frame's model, as a bare `model.fit` call does. `opts.quote.ground` is `Invalid`
+  here (the evidence is the passages shown); `exact`, `min_chars`, `max_chars` and `repair` apply.
+  A returned quote's `source` and `found` index the passages shown, not `passages` (they are the
+  same when nothing was cut); `cites` index `passages`. A type a program declares itself named
+  `Passage`, `PassageAnswer` or `InsufficientWhy` is that program's own type in its module.
+
+**Changes in draft 0.38** (kept for reference). Quote-checked extraction (slice G1). No grammar change; one type, one
 built-in, one option, one report and two checker codes are added, 506 built-ins in all (chapter 06
 README); the `Host` trait stays version 4, the tape format version 6 and the IR version 2.
 
