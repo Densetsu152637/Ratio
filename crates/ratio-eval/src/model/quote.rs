@@ -547,10 +547,7 @@ pub(crate) fn holds_quote(p: &Prepared, ty: u32) -> bool {
 
 /// The call's `opts.quote`: the options of the check, whether a miss costs a repair call, and
 /// `ground` when given.
-fn read_options(
-    c: &Ctx,
-    labels: Labels,
-) -> Result<(Opts, bool, Option<Vec<String>>), RtError> {
+fn read_options(c: &Ctx, labels: Labels) -> Result<(Opts, bool, Option<Vec<String>>), RtError> {
     let bad = |m: &str| invalid(c, m, labels);
     let opts_arg = arg(c, "opts")
         .and_then(|o| o.field("quote"))

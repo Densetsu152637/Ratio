@@ -153,9 +153,7 @@ pub(crate) fn start(c: Ctx, heap: &Heap) -> Result<Box<dyn Task>, RtError> {
         .filter(|q| q.as_text().is_some())
         .ok_or_else(|| bad("`think.answer_from` takes a question"))?;
     let max_quotes = util::int_in(&c, "max_quotes", 3, 1, MAX_ASKED)?;
-    let verify = arg(&c, "verify")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let verify = arg(&c, "verify").and_then(|v| v.as_bool()).unwrap_or(false);
     let repairs = util::repairs(&c, 1)?;
     let tokens = arg(&c, "tokens").filter(|t| !t.is_none());
     Ok(Box::new(AnswerFrom {
@@ -197,7 +195,8 @@ impl AnswerFrom {
     /// question, the passages, and the format as the last (required) section.
     fn build(&self) -> Result<Value, RtError> {
         let heap = &self.heap;
-        let instruct = ratio_ir::prompts::of("think.answer_from").map_or("", |b| b.text("instruct"));
+        let instruct =
+            ratio_ir::prompts::of("think.answer_from").map_or("", |b| b.text("instruct"));
         let text = |s: &str| Value::new_text(heap, s.to_owned());
         let mut sections: Vec<Section> = Vec::with_capacity(self.passages.len() + 3);
         let mut push = |s: Result<Section, crate::value::Fault>| -> Result<(), RtError> {
@@ -302,7 +301,8 @@ impl AnswerFrom {
             if s.kind != SectionKind::Data {
                 continue;
             }
-            let (Some(x), Some(label)) = (s.values.first(), s.values.get(1).and_then(Value::as_text))
+            let (Some(x), Some(label)) =
+                (s.values.first(), s.values.get(1).and_then(Value::as_text))
             else {
                 continue;
             };
@@ -344,16 +344,17 @@ impl AnswerFrom {
         let plan = quote::plan_of(&self.c, hays)?;
         // The request: the instruction, the question and the passages as they were kept, the
         // format.
-        let render = |c: &Ctx| -> Result<(crate::prompt::Rendered, u64), crate::prompt::RenderError> {
-            let mut pr = Prompt::new(&c.p, "think.answer_from")?;
-            pr.part("instruct", &[], Labels::NONE)?;
-            pr.data("question", &question)?;
-            for (i, v) in &shown {
-                pr.data(&format!("passage {}", i + 1), v)?;
-            }
-            pr.schema(ANSWER_SCHEMA)?;
-            pr.finish()
-        };
+        let render =
+            |c: &Ctx| -> Result<(crate::prompt::Rendered, u64), crate::prompt::RenderError> {
+                let mut pr = Prompt::new(&c.p, "think.answer_from")?;
+                pr.part("instruct", &[], Labels::NONE)?;
+                pr.data("question", &question)?;
+                for (i, v) in &shown {
+                    pr.data(&format!("passage {}", i + 1), v)?;
+                }
+                pr.schema(ANSWER_SCHEMA)?;
+                pr.finish()
+            };
         let rendered = render(&self.c).map_err(|e| util::render_error(&self.c, e, self.labels))?;
         let req = Req::json(rendered, ANSWER_SCHEMA.to_owned(), Decode::Custom);
         self.plan = Some(plan);
@@ -536,7 +537,11 @@ impl AnswerFrom {
             .with_labels(self.labels);
         let c = Ctx {
             builtin: Arc::from("think.verify"),
-            args: vec![Some(answer.clone()), Some(list.clone()), arg(&self.c, "opts")],
+            args: vec![
+                Some(answer.clone()),
+                Some(list.clone()),
+                arg(&self.c, "opts"),
+            ],
             type_args: Vec::new(),
             ..self.c.clone()
         };
@@ -758,7 +763,9 @@ impl Job for AnswerJob {
         }
         let optional = |s: Option<String>| -> Result<Value, Vec<String>> {
             match s {
-                Some(s) => Ok(Value::new_text(cx.heap, s).map_err(built)?.with_labels(labels)),
+                Some(s) => Ok(Value::new_text(cx.heap, s)
+                    .map_err(built)?
+                    .with_labels(labels)),
                 None => Ok(Value::none()),
             }
         };
@@ -767,7 +774,10 @@ impl Job for AnswerJob {
             vec![
                 ("status", Value::text(&status)),
                 ("answer", optional(answer)?),
-                ("quotes", Value::list(list).map_err(built)?.with_labels(labels)),
+                (
+                    "quotes",
+                    Value::list(list).map_err(built)?.with_labels(labels),
+                ),
                 ("missing", optional(missing)?),
             ],
         )
@@ -800,9 +810,14 @@ impl AnswerVerify {
             pr.schema(VERIFY_SCHEMA)?;
             pr.finish()
         };
-        let rendered = render().map_err(|e| util::render_error(c, e, util::args_labels(&c.args)))?;
+        let rendered =
+            render().map_err(|e| util::render_error(c, e, util::args_labels(&c.args)))?;
         Ok(AnswerVerify {
-            req: Some(Req::json(rendered, VERIFY_SCHEMA.to_owned(), Decode::Custom)),
+            req: Some(Req::json(
+                rendered,
+                VERIFY_SCHEMA.to_owned(),
+                Decode::Custom,
+            )),
             n,
             repairs: util::repairs(c, 1)?,
         })
