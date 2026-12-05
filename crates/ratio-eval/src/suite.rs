@@ -37,7 +37,7 @@ use crate::frame::{Caps, FrameOrigin, Scope, Sees, Session, ToolSet};
 use crate::host::Host;
 use crate::machine::Outcome;
 use crate::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
-use crate::testing::{Counted, HeadlessTask, TestFiles, TestingHost};
+use crate::testing::{Counted, HeadlessTask, RunNotes, TestFiles, TestingHost};
 use crate::value::{Repr, Value};
 use crate::{CancelToken, Entry, Limits, Prepared};
 
@@ -415,13 +415,58 @@ pub enum RunHost {
     Scripted { keep: bool },
     /// Recorded tapes, replayed strictly: `tapes(task id, run index)` gives each one's text.
     Replay(Tapes),
+    /// A host of the caller's own, one per run (a live engine's): `make` is called once for each
+    /// run, in task id then run index order, and gives the host the run's entry evaluates
+    /// against. Ratio records the run's tape over it, so usage is read as for the scripted
+    /// path, and does everything else itself: the entry's argument, the outcome, the scoring
+    /// and the report. With `keep`, each run's tape is returned in its result.
+    Live { make: LiveHosts, keep: bool },
 }
+
+/// What a live run is: the facts a host needs to set up the run's host, as the scripted path
+/// sets up its own.
+#[derive(Clone, Debug)]
+pub struct LiveRun<'a> {
+    pub suite: &'a Suite,
+    pub task: &'a Task,
+    /// The run's index, from 0.
+    pub index: u32,
+    /// The run's seed: [`run_seed`] of the suite's name, the task's id and `index`.
+    pub seed: [u8; 32],
+    /// The scope the entry's session runs in: unattended, `sees` only `secrets`, and the
+    /// suite's `budget`. A host that makes its own session gives it no more than this.
+    pub scope: Scope,
+    /// The origin of the entry that is about to start (what [`ScriptedHost::start_entry`]
+    /// takes).
+    ///
+    /// [`ScriptedHost::start_entry`]: crate::scripted::ScriptedHost::start_entry
+    pub origin: FrameOrigin,
+}
+
+/// The host a caller gives one live run.
+///
+/// It answers the whole host contract, including the headless task's operations: `eval.task`
+/// (an `EvalTask` of the task's `id`, `text` and `raw`), `eval.is_headless` (true),
+/// `eval.fixture` from the task's `ratio_fixtures`, and `eval.score`, `eval.label` and
+/// `eval.expect`, which it records for [`LiveHost::notes`]. `TestingHost::headless` is the
+/// reference.
+pub struct LiveHost {
+    pub host: Arc<dyn Host>,
+    /// The session the entry runs in.
+    pub session: Session,
+    /// Called once, after the run: what the run recorded through the `eval` built-ins.
+    pub notes: Box<dyn FnOnce() -> RunNotes + Send>,
+}
+
+/// Makes the host of each live run.
+pub type LiveHosts = Arc<dyn Fn(&LiveRun<'_>) -> Result<LiveHost, String> + Send + Sync>;
 
 impl std::fmt::Debug for RunHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RunHost::Scripted { keep } => write!(f, "Scripted {{ keep: {keep} }}"),
             RunHost::Replay(_) => f.write_str("Replay"),
+            RunHost::Live { keep, .. } => write!(f, "Live {{ keep: {keep} }}"),
         }
     }
 }
@@ -917,13 +962,25 @@ fn entry_arg(p: &Prepared, kind: EntryKind, ty: u32, task: &Task) -> Result<Valu
     }
 }
 
-fn seed_of(suite: &str, task: &str, run: u32) -> [u8; 32] {
+/// The seed of a suite run: SHA-256 of `"ratio-suite"`, the suite's name, a zero byte, the
+/// task's id and the run's index as four little-endian bytes. It seeds the run's random
+/// generators (`ScriptedHost::with_seed`), so a host that seeds its own the same way draws the
+/// same numbers a scripted run does.
+#[must_use]
+pub fn run_seed(suite: &str, task: &str, run: u32) -> [u8; 32] {
     let mut s = b"ratio-suite".to_vec();
     s.extend_from_slice(suite.as_bytes());
     s.push(0);
     s.extend_from_slice(task.as_bytes());
     s.extend_from_slice(&run.to_le_bytes());
     ratio_check::sha256(&s)
+}
+
+/// The seed of a task's scorer: [`run_seed`] with the suite name `"score"` and run index 0, so
+/// every run of a task is scored from one seed, whatever the suite is called.
+#[must_use]
+pub fn scorer_seed(task: &str) -> [u8; 32] {
+    run_seed("score", task, 0)
 }
 
 /// What a run gave its scorer.
@@ -952,45 +1009,57 @@ fn run_task(
 ) -> Result<(Ran, Option<String>, Option<String>), String> {
     let (entry, ty, origin) = entry_of(p, package, suite.entry)?;
     let arg = entry_arg(p, suite.entry, ty, task)?;
-    let testing = Arc::new(
-        TestingHost::new(
-            p,
-            "turn",
-            run_scope(suite.budget),
-            seed_of(&suite.name, &task.id, index),
-            TestFiles::None,
-            false,
-        )
-        .headless(HeadlessTask {
-            id: task.id.clone(),
-            text: task.text.clone(),
-            raw: task.raw.clone(),
-            fixtures: task.fixtures.clone(),
-        }),
-    );
-    testing.scripted().start_entry(origin);
-    if let RunHost::Scripted { .. } = host
-        && let Some((_, model)) = task.fixtures.iter().find(|(n, _)| n == "model")
-    {
-        testing
-            .script_json(model)
-            .map_err(|e| format!("task `{}`: its `ratio_fixtures.model`: {e:?}", task.id))?;
-    }
+    let seed = run_seed(&suite.name, &task.id, index);
+    let scope = run_scope(suite.budget);
+    let (inner, session, notes): (Arc<dyn Host>, Session, Box<dyn FnOnce() -> RunNotes + Send>) =
+        if let RunHost::Live { make, .. } = host {
+            let live = make(&LiveRun {
+                suite,
+                task,
+                index,
+                seed,
+                scope,
+                origin,
+            })
+            .map_err(|e| format!("task `{}` run {index}: {e}", task.id))?;
+            (live.host, live.session, live.notes)
+        } else {
+            let testing = Arc::new(
+                TestingHost::new(p, "turn", scope, seed, TestFiles::None, false).headless(
+                    HeadlessTask {
+                        id: task.id.clone(),
+                        text: task.text.clone(),
+                        raw: task.raw.clone(),
+                        fixtures: task.fixtures.clone(),
+                    },
+                ),
+            );
+            testing.scripted().start_entry(origin);
+            if let RunHost::Scripted { .. } = host
+                && let Some((_, model)) = task.fixtures.iter().find(|(n, _)| n == "model")
+            {
+                testing.script_json(model).map_err(|e| {
+                    format!("task `{}`: its `ratio_fixtures.model`: {e:?}", task.id)
+                })?;
+            }
+            let session = testing.session();
+            (
+                Arc::clone(&testing) as Arc<dyn Host>,
+                session,
+                Box::new(move || testing.recorded()),
+            )
+        };
     let tape = match host {
-        RunHost::Scripted { .. } => Arc::new(TapeHost::record(
-            Arc::clone(&testing) as Arc<dyn Host>,
+        RunHost::Scripted { .. } | RunHost::Live { .. } => Arc::new(TapeHost::record(
+            inner,
             RecordOptions::new(TAPE_KEY).map_err(|e| e.0)?,
         )),
         RunHost::Replay(tapes) => {
             let text = tapes(&task.id, index)
                 .ok_or_else(|| format!("no tape for task `{}` run {index}", task.id))?;
             Arc::new(
-                TapeHost::replay(
-                    Arc::clone(&testing) as Arc<dyn Host>,
-                    &text,
-                    ReplayOptions::default(),
-                )
-                .map_err(|e| format!("task `{}` run {index}: {}", task.id, e.0))?,
+                TapeHost::replay(inner, &text, ReplayOptions::default())
+                    .map_err(|e| format!("task `{}` run {index}: {}", task.id, e.0))?,
             )
         }
     };
@@ -998,7 +1067,6 @@ fn run_task(
         steps: suite.steps.unwrap_or(Limits::default().steps),
         ..Limits::default()
     };
-    let session = testing.session();
     let started = Instant::now();
     let eval = crate::evaluate_with(
         Arc::clone(p),
@@ -1052,12 +1120,12 @@ fn run_task(
     };
     // What the run used, from its tape's completions: the same whether recorded or replayed.
     let text = match host {
-        RunHost::Scripted { .. } => tape.tape(),
+        RunHost::Scripted { .. } | RunHost::Live { .. } => tape.tape(),
         RunHost::Replay(tapes) => tapes(&task.id, index).unwrap_or_default(),
     };
     let counted = tape_spent(&text);
     let kept = match host {
-        RunHost::Scripted { keep: true } => Some(text),
+        RunHost::Scripted { keep: true } | RunHost::Live { keep: true, .. } => Some(text),
         _ => None,
     };
     Ok((
@@ -1066,7 +1134,7 @@ fn run_task(
             ok,
             error,
             detail,
-            notes: testing.recorded(),
+            notes: notes(),
             counted,
             steps: finished.steps,
             wall_ms,
@@ -1287,7 +1355,7 @@ fn score(
         &s.program,
         "score",
         scope,
-        seed_of("score", &task.id, 0),
+        scorer_seed(&task.id),
         TestFiles::None,
         false,
     ));
@@ -1759,6 +1827,36 @@ mod tests {
             strip_walls("{\"a\":1,\"wall_ms\":12,\"b\":2}"),
             "{\"a\":1,\"b\":2}"
         );
+    }
+
+    #[test]
+    fn seeds_are_pinned() {
+        // Test vectors: a host that derives the seeds itself must get these.
+        let hex = |s: [u8; 32]| ratio_check::hex(&s);
+        assert_eq!(
+            hex(run_seed("s", "a", 0)),
+            "e8c52566b5a005872362360a4da20a26bcd0b022c4d28865efa148d3252d6a32"
+        );
+        assert_eq!(
+            hex(run_seed("s", "a", 1)),
+            "010bd5d793c6891e28c275862eb416c86c42179426c1a5219826cdc40b5d1156"
+        );
+        assert_eq!(
+            hex(run_seed("demo", "task-1", 19)),
+            "352361a88811285dcad3dcb13fcb108aa23400cc3e0a093dd4ea0c5fe4bcdaea"
+        );
+        assert_eq!(
+            hex(run_seed("", "", 0)),
+            "997721c111e31eb5dc27449a97d28cbfc3170ea1f82b8314ed09d424b55031bc"
+        );
+        assert_eq!(
+            hex(scorer_seed("a")),
+            "f327fbdd0c4e25a61ad9891e7436a283886c0dab0a443a1b711d636b5534a3d2"
+        );
+        assert_eq!(scorer_seed("a"), run_seed("score", "a", 0));
+        // The suite name and the task id are separated, the run index is not a text.
+        assert_ne!(run_seed("ab", "c", 0), run_seed("a", "bc", 0));
+        assert_ne!(run_seed("s", "a", 0), run_seed("s", "a", 1));
     }
 
     #[test]

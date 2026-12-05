@@ -321,6 +321,27 @@ journal sealed in one epoch is refused by a store of another even under the same
 `SessionStore::new`, and seals as it always did. None of the three changes a hash, the tape or
 journal format, or a version.
 
+A host that runs a suite makes its runs with `ratio::suite::run` and a `RunHost`: `Scripted`
+(each task's `ratio_fixtures.model`), `Replay` (recorded tapes) or `Live { make, keep }`. For a
+live run `make` is called once per run, in task id then run index order, with a `LiveRun` (the
+suite, the task, the run's index and seed, the scope its session runs in and the origin of the
+entry about to start) and gives back a `LiveHost`: the `Host` the entry runs against, its
+`Session`, and a closure that returns the run's `RunNotes` (its `eval.score`, `eval.label` and
+`eval.expect` records) once it ends. The host answers the headless task's operations itself
+(chapter 06, *Scored suites*; `TestingHost::headless` is the reference) and tells the session
+the entry has started. Ratio records the run's tape over that host, so a live run's usage is the
+tape's completions, as in a scripted or replayed run, and does the rest: the entry's argument,
+the outcome, the scoring and the report. The report, its `expected.json` form and its comparison
+with a baseline are therefore the same code on every path, and a live run of the same replies
+gives the scripted report byte for byte. The seam is one enum variant and three small types
+rather than a result builder, because a builder would hand the host the scorer's arguments, the
+labelled-reply refusal and the report's rounding to rebuild, and any difference would break
+comparison. A host that seeds its own generators, or checks one, derives the seeds with
+`ratio::suite::run_seed(suite, task, run)` (SHA-256 of `ratio-suite`, the suite's name, a zero
+byte, the task's id and the run index as four little-endian bytes) and the scorer's with
+`ratio::suite::scorer_seed(task)`, which is `run_seed("score", task, 0)`; the test vectors in
+`crates/ratio-eval/src/suite.rs` pin both.
+
 ### Versions
 
 - **Semantic versioning** of `ratio-lang`. Before 1.0, a minor bump (`0.x` to `0.x+1`) may break

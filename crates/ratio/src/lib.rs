@@ -262,15 +262,19 @@ pub mod test {
 /// Slice T: scored suites and baseline comparisons ([`interp::suite`] has the
 /// rules). A host loads the package under test and the scorer's package as it loads any
 /// package; [`suite::prepare_loaded`] and [`suite::scorer`] make them runnable, and
-/// [`suite::run`] runs the suite with a host per run.
+/// [`suite::run`] runs the suite with a host per run: scripted, replayed from tapes, or a live
+/// host of the caller's own ([`suite::RunHost::Live`]). [`suite::run_seed`] and
+/// [`suite::scorer_seed`] give the seeds a run and its scorer are seeded with.
 pub mod suite {
     use std::sync::Arc;
 
     pub use ratio_eval::suite::{
-        Comparison, EntryKind, MAX_RUNS, RESAMPLES, RunHost, RunResult, Scorer, ScorerSpec, Stats,
-        Suite, SuiteReport, Summary, Task, TaskResult, compare, parse_tasks, run, sign_test,
-        wilson,
+        Comparison, EntryKind, LiveHost, LiveHosts, LiveRun, MAX_RUNS, RESAMPLES, RunHost,
+        RunResult, Scorer, ScorerSpec, Stats, Suite, SuiteReport, Summary, Task, TaskResult,
+        compare, parse_tasks, run, run_seed, scorer_seed, sign_test, wilson,
     };
+
+    pub use ratio_eval::testing::RunNotes;
 
     use crate::test::RunError;
 
