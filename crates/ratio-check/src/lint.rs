@@ -231,9 +231,17 @@ impl Checker<'_> {
                 continue;
             };
             let shown = self.types.display(*t);
-            for (bit, code) in [
-                (crate::analysis::QUOTE_UNCHECKED, Code::QuoteUnchecked),
-                (crate::analysis::QUOTE_NO_EVIDENCE, Code::QuoteNoEvidence),
+            for (bit, code, keepers) in [
+                (
+                    crate::analysis::QUOTE_UNCHECKED,
+                    Code::QuoteUnchecked,
+                    "`cached`, `memo`, `once` or `json.decode`",
+                ),
+                (
+                    crate::analysis::QUOTE_NO_EVIDENCE,
+                    Code::QuoteNoEvidence,
+                    "`model.chat_as` or `think.steps`",
+                ),
             ] {
                 if kinds & bit == 0 {
                     continue;
@@ -243,7 +251,7 @@ impl Checker<'_> {
                     code,
                     span,
                     format!(
-                        "a generic function that may keep a value of its type parameter past the call                          that checked it (`cached`, `memo`, `once`, `json.decode`, a model's structured                          reply) cannot be instantiated at `{shown}`, which holds a `Quote`: nothing there                          can check one"
+                        "a generic function that may pass a value of its type parameter to {keepers}                          cannot be instantiated at `{shown}`, which holds a `Quote`: nothing there                          can check one"
                     ),
                 );
             }
