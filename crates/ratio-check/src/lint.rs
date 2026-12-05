@@ -197,8 +197,21 @@ impl Checker<'_> {
                 errors.push((*module, *span, SECRET_INSTANCE.to_owned()));
             }
         }
-        // Generic declarations that restore a value of their type parameters, instantiated at a
-        // type holding a `Quote`: by a call, or named as a value.
+        self.quote_instances(results, quotes);
+        errors.sort_by_key(|(m, s, _)| (*m, s.start, s.end));
+        errors.dedup_by_key(|(m, s, _)| (*m, s.start, s.end));
+        for (module, span, message) in errors {
+            self.report(Origin::Module(module), Code::Secret, span, message);
+        }
+    }
+
+    /// `C0054` where a generic declaration that may restore a value of its type parameters is
+    /// instantiated at a type holding a `Quote`: by a call (`quotes`), or named as a value.
+    fn quote_instances(
+        &mut self,
+        results: &Results,
+        mut quotes: Vec<(ModuleId, Span, Vec<TypeId>)>,
+    ) {
         for (module, span, r, targs) in &results.value_uses {
             let Origin::Module(m) = r.origin else {
                 continue;
@@ -228,11 +241,6 @@ impl Checker<'_> {
                     ),
                 );
             }
-        }
-        errors.sort_by_key(|(m, s, _)| (*m, s.start, s.end));
-        errors.dedup_by_key(|(m, s, _)| (*m, s.start, s.end));
-        for (module, span, message) in errors {
-            self.report(Origin::Module(module), Code::Secret, span, message);
         }
     }
 
@@ -1130,6 +1138,10 @@ impl Checker<'_> {
 
     /// A call: walks its parts, reports it if it is a watched effect under model-only guards,
     /// and says whether its result is derived.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one walk of a call: effects, derived, guards, then the instance rules"
+    )]
     fn lint_call(
         &self,
         st: &mut St<'_>,
@@ -1241,11 +1253,19 @@ impl Checker<'_> {
                 ),
             ));
         }
-        if st.collect && effects.intersects(Effects::SINK) {
-            self.secret_into_generic(st, span, callee, args, lhs, info);
+        if st.collect {
+            if effects.intersects(Effects::SINK) {
+                self.secret_into_generic(st, span, callee, args, lhs, info);
+            }
+            Self::note_quote_instance(st, span, info);
         }
-        if st.collect
-            && let Some(info) = info
+        derived
+    }
+
+    /// Notes a call of a generic declaration that may restore a value of its type parameters,
+    /// for [`Checker::quote_instances`].
+    fn note_quote_instance(st: &mut St<'_>, span: Span, info: Option<&crate::tables::CallInfo>) {
+        if let Some(info) = info
             && let Some(ItemRef {
                 origin: Origin::Module(m),
                 index,
@@ -1259,7 +1279,6 @@ impl Checker<'_> {
         {
             st.quotes.push((span, info.type_args.clone()));
         }
-        derived
     }
 
     /// A trust site decided by a model's own signal (`C0053`): the site is audited
