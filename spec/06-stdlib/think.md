@@ -54,6 +54,72 @@ Functions that take another function (`sample`, `expand`, `score`, …) accept h
 | `think.reconcile` | `(answers: [Untrusted<Str>], question: Untrusted<Str>, opts: GenOpts = {}) -> Untrusted<Str>` | Writes one answer consistent with the points the answers agree on, and states the points of disagreement it could not settle | `ModelFailed` | `model ×1` |
 | `think.debate` | `(question: Untrusted<Str>, sides: [fn(DebateTurn) -> Untrusted<Str>], judge: fn(DebateRecord) -> Untrusted<Judgement>, rounds: Int = 2) -> DebateResult` | Each round, each side gets `DebateTurn { question: Untrusted<Str>, round: Int, record: DebateRecord }` (every earlier argument as data) and argues; after the last round the judge gets the whole record. Sides of a round run in parallel. Returns `{ record, verdict, winner?: Int }`; `winner` is `none`, since nothing derives it from the verdict yet. At most 20 rounds. Sides are typically harnesses with different models or system prompts | Errors of callbacks; `Invalid` (fewer than 2 sides) | as callbacks |
 
+## Answering from evidence
+
+| Built-in | Signature | Semantics | Fails with | Needs |
+| --- | --- | --- | --- | --- |
+| `think.answer_from` | `(passages: [Passage], question: Untrusted<Str>, tokens: Int? = none, max_quotes: Int = 3, verify: Bool = false, opts: GenOpts = {}) -> Untrusted<PassageAnswer>` | Answers `question` from the numbered passages only, and returns either `Answered { answer, cites, quotes, shown }` or `Insufficient { why, missing?, shown }`. A `match` on the result must write what happens on `Insufficient`, so an answer cannot be read without it. The rules are below | `Invalid` (more than 64 passages, `max_quotes` outside 1 to 8, a question that does not fit `tokens`, evidence over 4 MiB, `opts.quote.ground`), `SchemaMismatch`, `ModelFailed`, `Denied` | `model ×0..2` |
+
+`Passage` is `{ id, text, source? }`. Only `text` is shown to a model; `id` and `source` are the
+caller's own handles (a document id, a URL) and are never rendered, sent to a host or put in a
+request's digest. The caller maps `cites` and `shown` back to `passages[i].id`.
+
+**The request.** Passages are numbered from 1 in list order and rendered as `data` sections
+labelled `passage 1`, `passage 2`, and so on; the question is a `data` section labelled
+`question`. The instruction (a built-in text, part of the IR hash of a package that uses the
+built-in) tells the model to answer from the passages only, to copy the shortest excerpts that
+show the answer word for word, and to say what is missing when they do not contain the answer.
+The reply has a fixed schema: a status (`answered` or `insufficient`), the answer, up to eight
+excerpts as plain strings, and what is missing. The excerpts are asked for without a quote clause,
+so a reply that abstains is never repaired for excerpts it should not have sent.
+
+**Order of decisions.**
+
+- **No passages** gives `Insufficient { why: no_passages }` with no model call and no tape entry.
+- **The model's own abstention** is honoured first: `Insufficient { why: model_abstained, missing }`,
+  its excerpts unread, no repair and no verification.
+- **Excerpts are checked** with the rule of chapter 05, *Quoted fields*, against the passages the
+  model was shown, in both forms, exactly as a `Quote` field is. An answered reply of which no
+  excerpt is found, or which has none, costs one repair call when `opts.repairs` (default 1 here)
+  leaves one, with the problems as data. An answer that still has no verified excerpt, or is
+  blank, is dropped: `Insufficient { why: no_quote }`. The caller can tell `no_quote` (asserted
+  without support), `model_abstained` and `unverified` apart. `opts.quote` may set `exact`,
+  `min_chars`, `max_chars` and `repair`; it may not name sections.
+- **`cites` are derived, not claimed.** They are the indexes into `passages`, ascending, of every
+  passage that contains a verified excerpt. The model is never asked for passage numbers, so a
+  wrong one cannot exist. `cites` means "contains the quoted text", not "the answer relied on
+  this passage": an excerpt found in two passages cites both. `quotes` are the verified excerpts
+  in the model's order, at most `max_quotes`; each one's `source` and `found` index the passages
+  that were shown (`shown`), which are the passages themselves when nothing was cut.
+- **Entailment is opt-in.** An excerpt shows the model read something that is there, not that it
+  supports the answer. With `verify: true`, one `think.verify` call over the excerpt texts alone
+  (so it cannot lean on text the model did not quote) turns any verdict but `supported` into
+  `Insufficient { why: unverified }`. A support number mismatch (the answer says 45, the excerpt
+  says 30) is not caught without it.
+
+**Fitting.** With `tokens`, the prompt goes through `model.fit(..., truncate: true)` (chapter 05,
+*Fitting a prompt*). The question has priority 9 and passage `i` of `n` (0-based, best first: the
+caller's order is the rank) has `8 - min(6, ⌊6i / (n - 1)⌋)`, 8 when `n` is 1, so the last passage
+is cut or dropped first. Passage numbers do not change when others are dropped. `shown` lists the
+passages (indexes into `passages`) the model saw, any part of them, so a caller can tell evidence
+that was cut from evidence that was absent; an excerpt from a dropped or cut-off span is not
+found. A question that was dropped or cut is `Invalid`: an answer without its question is not an
+answer. Counts are the typed count of `model.fit`; the fit counts with the frame's model. Without
+`tokens` the passages go whole, bounded by 64 passages and the 4 MiB of evidence a `Quote` is
+checked against.
+
+**Labels.** The result carries the labels of every passage, shown or not (which were cut
+depended on sizes), of the question and of the replies. A secret passage that is shown to a hosted
+model is refused as for any call (`Denied`). Nothing is trusted: a passage is data, an excerpt of
+it is data, and an answer derived from hostile evidence is still `Untrusted`. `answer_from` does
+not judge how reliable a passage is; the caller weighs passages by `source` before passing them.
+
+**Charge.** `model ×0..2` without `verify`: none for no passages, otherwise one to `1 + repairs`
+calls, at most one of them for excerpts; `verify` adds the `think.verify` call (`×1..2`). The
+fit's counts and the excerpt check (chapter 05) are charged as there. No summarisation is
+offered. The check is a pure function of the recorded replies, so replay needs no new tape
+entry.
+
 ## Search
 
 | Built-in | Signature | Semantics | Fails with | Needs |

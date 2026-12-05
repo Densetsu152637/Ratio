@@ -545,29 +545,16 @@ pub(crate) fn holds_quote(p: &Prepared, ty: u32) -> bool {
     walk(p, ty, &[], &mut Vec::new())
 }
 
-/// The plan of a call whose result type is `ty`, or `None` when `ty` holds no `Quote`.
-///
-/// # Errors
-///
-/// `Invalid`, before any model call: a call that cannot check a quote with a `Quote` in its
-/// type, evidence that is missing or not named, options out of range, or too much evidence.
-pub(crate) fn plan(
+/// The call's `opts.quote`: the options of the check, whether a miss costs a repair call, and
+/// `ground` when given.
+fn read_options(
     c: &Ctx,
-    heap: &Heap,
-    ty: u32,
-    evidence: &Evidence<'_>,
-) -> Result<Option<Arc<Plan>>, RtError> {
-    if !holds_quote(&c.p, ty) {
-        return Ok(None);
-    }
-    let name = &*c.builtin;
+    labels: Labels,
+) -> Result<(Opts, bool, Option<Vec<String>>), RtError> {
+    let bad = |m: &str| invalid(c, m, labels);
     let opts_arg = arg(c, "opts")
         .and_then(|o| o.field("quote"))
         .filter(|q| !q.is_none());
-    let labels = util::args_labels(&c.args);
-    let bad = |m: &str| invalid(c, m, labels);
-    let resolver = crate::builtins::lookup(RESOLVE)
-        .ok_or_else(|| bad("the quote resolver is missing from the built-ins"))?;
     let mut o = Opts::default();
     let mut repair = true;
     let mut ground: Option<Vec<String>> = None;
@@ -614,6 +601,30 @@ pub(crate) fn plan(
             ground = Some(names);
         }
     }
+    Ok((o, repair, ground))
+}
+
+/// The plan of a call whose result type is `ty`, or `None` when `ty` holds no `Quote`.
+///
+/// # Errors
+///
+/// `Invalid`, before any model call: a call that cannot check a quote with a `Quote` in its
+/// type, evidence that is missing or not named, options out of range, or too much evidence.
+pub(crate) fn plan(
+    c: &Ctx,
+    heap: &Heap,
+    ty: u32,
+    evidence: &Evidence<'_>,
+) -> Result<Option<Arc<Plan>>, RtError> {
+    if !holds_quote(&c.p, ty) {
+        return Ok(None);
+    }
+    let name = &*c.builtin;
+    let labels = util::args_labels(&c.args);
+    let bad = |m: &str| invalid(c, m, labels);
+    let resolver = crate::builtins::lookup(RESOLVE)
+        .ok_or_else(|| bad("the quote resolver is missing from the built-ins"))?;
+    let (o, repair, ground) = read_options(c, labels)?;
     let mut hays: Vec<Hay> = Vec::new();
     match evidence {
         Evidence::Refused => {
@@ -697,10 +708,7 @@ pub(crate) fn plan(
             }
         }
     }
-    let bytes: u64 = hays
-        .iter()
-        .map(|h| h.text.as_text().map_or(0, str::len) as u64)
-        .sum();
+    let bytes = hays_bytes(&hays);
     if bytes > MAX_HAYSTACK_BYTES {
         return Err(bad(&format!(
             "the evidence is {bytes} bytes, over the {MAX_HAYSTACK_BYTES} a `Quote` is checked \
@@ -714,6 +722,48 @@ pub(crate) fn plan(
         bytes,
         resolver,
     })))
+}
+
+/// The plan of a call whose evidence is these sections already chosen (`think.answer_from`'s
+/// shown passages): the caller's `opts.quote` may change `exact`, `min_chars`, `max_chars` and
+/// `repair`, and may not name sections (`ground`).
+///
+/// # Errors
+///
+/// `Invalid`: options out of range, `ground`, or more evidence than a `Quote` is checked
+/// against.
+pub(crate) fn plan_of(c: &Ctx, hays: Vec<Hay>) -> Result<Arc<Plan>, RtError> {
+    let labels = util::args_labels(&c.args);
+    let bad = |m: &str| invalid(c, m, labels);
+    let resolver = crate::builtins::lookup(RESOLVE)
+        .ok_or_else(|| bad("the quote resolver is missing from the built-ins"))?;
+    let (opts, repair, ground) = read_options(c, labels)?;
+    if ground.is_some() {
+        return Err(bad(&format!(
+            "`quote.ground` is not allowed for `{}`: its evidence is the passages it shows",
+            c.builtin
+        )));
+    }
+    let bytes = hays_bytes(&hays);
+    if bytes > MAX_HAYSTACK_BYTES {
+        return Err(bad(&format!(
+            "the evidence is {bytes} bytes, over the {MAX_HAYSTACK_BYTES} a `Quote` is checked              against"
+        )));
+    }
+    Ok(Arc::new(Plan {
+        hays,
+        opts,
+        repair,
+        bytes,
+        resolver,
+    }))
+}
+
+/// The bytes of text the sections hold.
+fn hays_bytes(hays: &[Hay]) -> u64 {
+    hays.iter()
+        .map(|h| h.text.as_text().map_or(0, str::len) as u64)
+        .sum()
 }
 
 impl Plan {

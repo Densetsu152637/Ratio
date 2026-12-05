@@ -8,7 +8,7 @@ module has its own page.
 | Module | Page | What it covers | Built-ins |
 | --- | --- | --- | --- |
 | `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 29 |
-| `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification | 30 |
+| `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages | 31 |
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
 | `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents | 20 |
 | `memory` | [memory.md](memory.md) | Memory entries by scope, and session search | 12 |
@@ -19,7 +19,7 @@ module has its own page.
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
 | `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **506** |
+| **Total** | | | **507** |
 
 ## How entries are written
 
@@ -108,6 +108,12 @@ type GenOpts = { model?: ModelRef, effort?: Effort, thinking?: Thinking, samplin
 type QuoteOpts = { ground?: [Str], exact?: Bool, repair?: Bool, min_chars?: Int, max_chars?: Int }
 type QuoteCount = { checked: Int, missed: Int, repairs: Int }   // Rated.quotes
 type Quoted<T> = { value: T, quote: Quote }   // `Quote`: chapter 03, a built-in type
+type Passage = { id: Untrusted<Str>, text: Untrusted<Str>, source?: Untrusted<Str> }   // think.answer_from
+enum InsufficientWhy { no_passages, model_abstained, no_quote, unverified }
+enum PassageAnswer {
+  Answered { answer: Str, cites: [Int], quotes: [Quote], shown: [Int] },
+  Insufficient { why: InsufficientWhy, missing?: Str, shown: [Int] },
+}
 enum Decoding { auto, constrained, prompted }   // auto when absent
 type Usage = { prompt_tokens: Int, completion_tokens: Int, cached_tokens: Int,
                reasoning_tokens?: Int, cost?: Money, model: Str, duration: Duration }

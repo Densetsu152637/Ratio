@@ -590,6 +590,9 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
         "items",
         "context",
         "instructions",
+        // `think.answer_from`'s passages: their text is in the rendered request, and their
+        // `id` and `source` are the caller's, never sent to a host or a model.
+        "passages",
     ];
     let (dropped, mut options): (Vec<_>, Vec<_>) =
         args.into_iter().partition(|(n, _)| framed.contains(&&**n));

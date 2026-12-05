@@ -271,6 +271,23 @@ pub(crate) fn repair(
     violations: &[String],
     quotes: bool,
 ) -> Result<(Rendered, u64), RenderError> {
+    // Quotes not found are asked for again in their own words.
+    let instruction = if quotes {
+        ratio_ir::prompts::of("quote").map_or(ratio_ir::prompts::REPAIR, |b| b.text("repair"))
+    } else {
+        ratio_ir::prompts::REPAIR
+    };
+    repair_with(p, base, reply, violations, instruction)
+}
+
+/// [`repair`] with the instruction a built-in gives itself.
+pub(crate) fn repair_with(
+    p: &Prepared,
+    base: &Rendered,
+    reply: &Value,
+    violations: &[String],
+    instruction: &str,
+) -> Result<(Rendered, u64), RenderError> {
     let mut r = Renderer::from_rendered(p, base.clone());
     r.data_as(
         "repair",
@@ -284,12 +301,6 @@ pub(crate) fn repair(
         problems.push('\n');
     }
     r.data_as("repair", "problems", problems.trim_end(), reply.quick())?;
-    // Quotes not found are asked for again in their own words.
-    let instruction = if quotes {
-        ratio_ir::prompts::of("quote").map_or(ratio_ir::prompts::REPAIR, |b| b.text("repair"))
-    } else {
-        ratio_ir::prompts::REPAIR
-    };
     r.user("instruct", instruction.to_owned(), true, Labels::NONE)?;
     r.finish()
 }

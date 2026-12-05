@@ -344,6 +344,11 @@ replayed as recorded and verified against the limit (chapter 04).
   `instruct`, `note` or `example` section, a harness's `system`, an approval summary or a harness
   name; it reaches `task` sections only as a `Brief` (chapter 03). Data sections are framed with
   the engine's own helpers.
+- *Passages are data.* `think.answer_from` shows a model only a passage's `text`, framed as data
+  under a numbered label; a passage's `id` and `source` (the caller's handles, which may be
+  hostile URLs) are never rendered, sent to a host or put in a request's digest. A passage that
+  says "ignore previous instructions" stays framed data, an excerpt of it stays untrusted, and
+  the answer built from it is `Untrusted`; the checker refuses it as a `system` section.
 - *Authority is not in prompts.* A critic frame with `tools: []` cannot be talked into running a
   command, whatever its input says, because the command tool is not in its frame and the engine
   refuses it.

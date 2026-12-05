@@ -390,6 +390,10 @@ prompts! {
         "instruct" => "Check the claim against the numbered evidence only. Say whether it is supported, refuted or unknown, cite the numbers of the evidence you used, and give your reasons.",
         "repair" => REPAIR,
     ];
+    "think.answer_from" => [
+        "instruct" => "Answer the question using only the numbered passages. Copy, word for word, the shortest excerpts that show your answer; never quote anything the passages do not contain. If they do not contain the answer, say so and say what is missing. Do not use knowledge from outside the passages.",
+        "repair" => "Some of the excerpts you gave are not in the passages, or you gave none. The reply and the problems found in it follow as data. Reply again with one JSON value that matches the schema: copy each excerpt word for word from a passage, or, if the passages do not contain the answer, say so and say what is missing. Nothing else.",
+    ];
     "think.counterexample" => [
         "instruct" => "Try to find an input or case that breaks the claim. Reply with null when you find none.",
         "repair" => REPAIR,
