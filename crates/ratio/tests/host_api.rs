@@ -105,7 +105,7 @@ fn constant_texts_list_what_the_source_fixes() {
                 "You review code."
             ),
             (
-                "review.instruct[1]".to_owned(),
+                "main.ratio::review.instruct[1]".to_owned(),
                 "Find the cause of the failure."
             ),
             (
