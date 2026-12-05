@@ -782,3 +782,282 @@ fn a_labelled_reply_never_reaches_the_scorer_or_the_report() {
     assert!(secret.reply.starts_with("[secret: "), "{json}");
     assert!(!json.contains("s3cret"), "{json}");
 }
+
+/// The live seam: a run with a host of the caller's own gives the report the scripted path gives
+/// for the same replies, tapes kept included.
+#[test]
+fn a_live_host_gives_the_scripted_report() {
+    use ratio_eval::suite::{LiveHost, LiveRun, RunHost, Suite, run, run_seed};
+    use ratio_eval::testing::{HeadlessTask, TestFiles, TestingHost};
+    use std::sync::{Arc, Mutex};
+
+    let harness = support::program_of(&[(
+        "main.ratio",
+        "@turn\npub harness turn(turn: Turn) -> Reply {\n  let text = model.generate(prompt { task turn.message })\n  eval.score(\"len\", 0.5)\n  { text: text, status: done }\n}\n",
+    )]);
+    let harness = ratio_eval::prepare(&harness).unwrap();
+    let suite = Suite::parse(
+        r#"{ "suite": "live", "entry": "turn", "tasks": "t.jsonl", "runs": 2, "scorer": "self", "pass_at": 0.5 }"#,
+    )
+    .unwrap();
+    let tasks = concat!(
+        r#"{"id": "a", "text": "q", "ratio_fixtures": {"model": [{"text": "one"}]}}"#,
+        "\n",
+        r#"{"id": "b", "text": "r", "ratio_fixtures": {"model": [{"text": "two"}]}}"#,
+        "\n"
+    );
+    let scripted = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        None,
+        &RunHost::Scripted { keep: true },
+    )
+    .unwrap();
+
+    // The caller's host: here the testing host, answering from the task's fixture as a live
+    // engine would from its model. It sees the seeds the run gives it.
+    let seeds = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&seeds);
+    let p = Arc::clone(&harness);
+    let make = Arc::new(move |r: &LiveRun<'_>| {
+        seen.lock()
+            .unwrap()
+            .push((r.task.id.clone(), r.index, r.seed));
+        let testing = Arc::new(
+            TestingHost::new(&p, "turn", r.scope.clone(), r.seed, TestFiles::None, false).headless(
+                HeadlessTask {
+                    id: r.task.id.clone(),
+                    text: r.task.text.clone(),
+                    raw: r.task.raw.clone(),
+                    fixtures: r.task.fixtures.clone(),
+                },
+            ),
+        );
+        testing.scripted().start_entry(r.origin.clone());
+        let (_, model) = r.task.fixtures.iter().find(|(n, _)| n == "model").unwrap();
+        testing.script_json(model).map_err(|e| format!("{e:?}"))?;
+        Ok(LiveHost::new(testing as Arc<dyn ratio_eval::host::Host>))
+    });
+    let live = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        None,
+        &RunHost::Live { make, keep: true },
+    )
+    .unwrap();
+    assert_eq!(live.to_json(false), scripted.to_json(false));
+    assert_eq!(
+        live.to_text(false, &|s| s.to_owned()),
+        scripted.to_text(false, &|s| s.to_owned())
+    );
+    assert!(live.tasks[0].runs[0].tape.is_some());
+    assert_eq!(live.tasks[0].runs[0].tape, scripted.tasks[0].runs[0].tape);
+    let seeds = seeds.lock().unwrap();
+    let order: Vec<_> = seeds.iter().map(|(t, i, _)| (t.as_str(), *i)).collect();
+    assert_eq!(order, [("a", 0), ("a", 1), ("b", 0), ("b", 1)]);
+    for (t, i, s) in seeds.iter() {
+        assert_eq!(*s, run_seed("live", t, *i));
+    }
+}
+
+/// A live host that cannot be made stops the suite, naming the run.
+#[test]
+fn a_live_host_that_fails_stops_the_suite() {
+    use ratio_eval::suite::{RunHost, Suite, run};
+    use std::sync::Arc;
+
+    let harness = support::program_of(&[(
+        "main.ratio",
+        "@turn\npub harness turn(turn: Turn) -> Reply { { text: \"x\", status: done } }\n",
+    )]);
+    let harness = ratio_eval::prepare(&harness).unwrap();
+    let suite = Suite::parse(
+        r#"{ "suite": "s", "entry": "turn", "tasks": "t.jsonl", "runs": 1, "scorer": "self", "pass_at": 0.5 }"#,
+    )
+    .unwrap();
+    let make = Arc::new(|_: &ratio_eval::suite::LiveRun<'_>| Err("no model".to_owned()));
+    let err = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        "{\"id\":\"a\",\"text\":\"q\"}\n",
+        None,
+        &RunHost::Live { make, keep: false },
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("task `a` run 0") && err.contains("no model"),
+        "{err}"
+    );
+}
+
+/// A live host cannot widen the scope or budget Ratio gives the run: here the host's own record
+/// is unlimited, and the suite's budget still stops the run, as it does a scripted one.
+#[test]
+fn a_live_host_cannot_widen_the_scope_or_budget() {
+    use ratio_eval::frame::Scope;
+    use ratio_eval::suite::{LiveHost, LiveRun, RunHost, Suite, run};
+    use ratio_eval::testing::{HeadlessTask, TestFiles, TestingHost};
+    use std::sync::Arc;
+
+    let harness = support::program_of(&[(
+        "main.ratio",
+        "@turn
+pub harness turn(turn: Turn) -> Reply {
+  let text = model.generate(prompt { task turn.message })
+  { text: text, status: done }
+}
+",
+    )]);
+    let harness = ratio_eval::prepare(&harness).unwrap();
+    let suite = Suite::parse(
+        r#"{ "suite": "w", "entry": "turn", "tasks": "t.jsonl", "runs": 1, "scorer": "self", "pass_at": 0.5, "budget": { "tokens": 1 } }"#,
+    )
+    .unwrap();
+    let tasks = concat!(
+        r#"{"id": "a", "text": "q", "ratio_fixtures": {"model": [{"text": "one", "usage": {"input": 40, "output": 40}}]}}"#,
+        "
+"
+    );
+    let scripted = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        None,
+        &RunHost::Scripted { keep: false },
+    )
+    .unwrap();
+    assert!(
+        scripted.tasks[0].runs[0].error.is_some(),
+        "{}",
+        scripted.to_json(false)
+    );
+    let p = Arc::clone(&harness);
+    let make = Arc::new(move |r: &LiveRun<'_>| {
+        // The host's own scope: wider than the run's, with no cap.
+        let testing = Arc::new(
+            TestingHost::new(&p, "turn", Scope::session(), r.seed, TestFiles::None, false)
+                .headless(HeadlessTask {
+                    id: r.task.id.clone(),
+                    text: r.task.text.clone(),
+                    raw: r.task.raw.clone(),
+                    fixtures: r.task.fixtures.clone(),
+                }),
+        );
+        testing.scripted().start_entry(r.origin.clone());
+        let (_, model) = r.task.fixtures.iter().find(|(n, _)| n == "model").unwrap();
+        testing.script_json(model).map_err(|e| format!("{e:?}"))?;
+        Ok(LiveHost::new(testing as Arc<dyn ratio_eval::host::Host>))
+    });
+    let live = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        None,
+        &RunHost::Live { make, keep: false },
+    )
+    .unwrap();
+    assert_eq!(live.to_json(false), scripted.to_json(false));
+}
+
+/// The tapes of a live run replay, with no host of the caller's, to the same report. (A replay
+/// does not call the host again, so the run's `eval.score`s are not re-recorded: this suite
+/// scores with a package, not `"self"`.)
+#[test]
+fn live_tapes_replay_to_the_same_report() {
+    use ratio_eval::suite::{LiveHost, LiveRun, RunHost, Scorer, Suite, run};
+    use ratio_eval::testing::{HeadlessTask, TestFiles, TestingHost};
+    use std::sync::Arc;
+
+    let harness = support::program_of(&[(
+        "main.ratio",
+        "@turn
+pub harness turn(turn: Turn) -> Reply {
+  let text = model.generate(prompt { task turn.message })
+  { text: text, status: done }
+}
+",
+    )]);
+    let harness = ratio_eval::prepare(&harness).unwrap();
+    let scorer = support::prepared(
+        "pub fn score(task: EvalTask, run: RunRecord) -> Float { if run.ok { 0.75 } else { 0.0 } }
+",
+    );
+    let scorer = Scorer {
+        entry: scorer.find("main.ratio", "score").unwrap(),
+        program: scorer,
+        path: "scorer.ratio".into(),
+        function: "score".into(),
+        hash: [3; 32],
+    };
+    let suite = Suite::parse(
+        r#"{ "suite": "r", "entry": "turn", "tasks": "t.jsonl", "runs": 2, "scorer": "scorer.ratio#score", "pass_at": 0.5 }"#,
+    )
+    .unwrap();
+    let tasks = concat!(
+        r#"{"id": "a", "text": "q", "ratio_fixtures": {"model": [{"text": "one"}]}}"#,
+        "
+"
+    );
+    let p = Arc::clone(&harness);
+    let make = Arc::new(move |r: &LiveRun<'_>| {
+        let testing = Arc::new(
+            TestingHost::new(&p, "turn", r.scope.clone(), r.seed, TestFiles::None, false).headless(
+                HeadlessTask {
+                    id: r.task.id.clone(),
+                    text: r.task.text.clone(),
+                    raw: r.task.raw.clone(),
+                    fixtures: r.task.fixtures.clone(),
+                },
+            ),
+        );
+        testing.scripted().start_entry(r.origin.clone());
+        let (_, model) = r.task.fixtures.iter().find(|(n, _)| n == "model").unwrap();
+        testing.script_json(model).map_err(|e| format!("{e:?}"))?;
+        Ok(LiveHost::new(testing as Arc<dyn ratio_eval::host::Host>))
+    });
+    let live = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        Some(&scorer),
+        &RunHost::Live { make, keep: true },
+    )
+    .unwrap();
+    let tapes: std::collections::HashMap<(String, u32), String> = live
+        .tasks
+        .iter()
+        .flat_map(|t| {
+            t.runs
+                .iter()
+                .map(|r| ((t.id.clone(), r.index), r.tape.clone().unwrap()))
+        })
+        .collect();
+    let replayed = run(
+        &harness,
+        "user:app",
+        [0; 32],
+        &suite,
+        tasks,
+        Some(&scorer),
+        &RunHost::Replay(Arc::new(move |id: &str, i: u32| {
+            tapes.get(&(id.to_owned(), i)).cloned()
+        })),
+    )
+    .unwrap();
+    assert!(live.tasks[0].runs[0].pass, "{}", live.to_json(false));
+    assert_eq!(replayed.to_json(false), live.to_json(false));
+}
