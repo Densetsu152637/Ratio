@@ -161,6 +161,13 @@ fn snapshot(question: &str, passages: &[(usize, &str)]) -> String {
     out
 }
 
+fn denied_by(p: &Prepared, f: &Finished) -> Option<String> {
+    match &f.outcome {
+        Outcome::Raised(e) => e.denied_by(p),
+        Outcome::Returned(_) => None,
+    }
+}
+
 fn run_with(p: &Arc<Prepared>, name: &str, args: Vec<Value>, h: &Arc<ScriptedHost>) -> Finished {
     h.load(p);
     let session = h.session();
@@ -494,6 +501,10 @@ fn local(s: Str) -> Json {
 fn hosted(s: Str) -> Json {
   view(think.answer_from([{ id: "a", text: s }], "q", opts: { model: "cloud" }))
 }
+fn dropped_hosted(s: Str) -> Json {
+  view(think.answer_from([{ id: "a", text: text.repeat("A short public passage. ", 10) }, { id: "b", text: s }],
+    "q", tokens: 320, opts: { model: "cloud" }))
+}
 fn dropped(s: Str) -> Json {
   view(think.answer_from([{ id: "a", text: text.repeat("A short public passage. ", 10) }, { id: "b", text: s }],
     "q", tokens: 320, opts: { model: "m" }))
@@ -514,6 +525,7 @@ fn a_secret_passage_is_refused_for_a_hosted_model_and_labels_the_result_even_whe
     let f = run_with(&p, "hosted", vec![secret], &h);
     let s = shown(&p, &f);
     assert!(s.starts_with("raise Denied"), "{s}");
+    assert_eq!(denied_by(&p, &f).as_deref(), Some("secrecy"), "{s}");
     assert!(h.model_calls().is_empty());
     // A small secret passage that the fit drops entire still labels the result (a hosted model
     // is refused it too, since the request's inputs carry the label): the budget is found by trying, as the
@@ -539,6 +551,27 @@ fn a_secret_passage_is_refused_for_a_hosted_model_and_labels_the_result_even_whe
             "a dropped secret still labels: {}",
             shown(&p, &f)
         );
+        // The same call to a hosted model is refused as `Denied { by: secrecy }`, though the
+        // secret passage was dropped: any secret passage given refuses a hosted model.
+        let src = src.replace("tokens: 320", &format!("tokens: {tokens}"));
+        let p = support::prepared(&format!(
+            "{BASE}
+{src}"
+        ));
+        let h = host(&[&answered("short", &["A short public passage"])]);
+        let f = run_with(
+            &p,
+            "dropped_hosted",
+            vec![support::secret("hush hush hush")],
+            &h,
+        );
+        assert_eq!(
+            denied_by(&p, &f).as_deref(),
+            Some("secrecy"),
+            "{}",
+            shown(&p, &f)
+        );
+        assert!(h.model_calls().is_empty());
         break;
     }
     assert!(checked, "some budget drops the secret passage whole");
@@ -647,4 +680,9 @@ fn main() -> Json {
     let (again, inner) = replay(&p, &tape);
     assert_eq!(again, live);
     assert!(inner.model_calls().is_empty(), "replay makes no live call");
+    // The caller's handles are on no tape.
+    assert!(
+        !tape.contains("SECRET-ID") && !tape.contains("hostile.example"),
+        "{tape}"
+    );
 }

@@ -819,7 +819,7 @@ impl AnswerVerify {
                 Decode::Custom,
             )),
             n,
-            repairs: util::repairs(c, 1)?,
+            repairs: util::repairs(c, 1)?.min(1),
         })
     }
 }

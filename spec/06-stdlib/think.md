@@ -58,7 +58,7 @@ Functions that take another function (`sample`, `expand`, `score`, …) accept h
 
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
-| `think.answer_from` | `(passages: [Passage], question: Untrusted<Str>, tokens: Int? = none, max_quotes: Int = 3, verify: Bool = false, opts: GenOpts = {}) -> Untrusted<PassageAnswer>` | Answers `question` from the numbered passages only, and returns either `Answered { answer, cites, quotes, shown }` or `Insufficient { why, missing?, shown }`. A `match` on the result must write what happens on `Insufficient`, so an answer cannot be read without it. The rules are below | `Invalid` (more than 64 passages, `max_quotes` outside 1 to 8, a question that does not fit `tokens`, evidence over 4 MiB, `opts.quote.ground`), `SchemaMismatch`, `ModelFailed`, `Denied` | `model ×0..2` |
+| `think.answer_from` | `(passages: [Passage], question: Untrusted<Str>, tokens: Int? = none, max_quotes: Int = 3, verify: Bool = false, opts: GenOpts = {}) -> Untrusted<PassageAnswer>` | Answers `question` from the numbered passages only, and returns either `Answered { answer, cites, quotes, shown }` or `Insufficient { why, missing?, shown }`. A `match` on the result must write what happens on `Insufficient`, so an answer cannot be read without it. The rules are below | `Invalid` (more than 64 passages, `max_quotes` outside 1 to 8, a question that does not fit `tokens`, evidence over 4 MiB, `opts.quote.ground`), `SchemaMismatch`, `ModelFailed`, `Denied` | `model ×0..2`, plus `×1..2` with `verify` |
 
 `Passage` is `{ id, text, source? }`. Only `text` is shown to a model; `id` and `source` are the
 caller's own handles (a document id, a URL) and are never rendered, sent to a host or put in a
@@ -109,8 +109,8 @@ answer. Counts are the typed count of `model.fit`; the fit counts with the frame
 checked against.
 
 **Labels.** The result carries the labels of every passage, shown or not (which were cut
-depended on sizes), of the question and of the replies. A secret passage that is shown to a hosted
-model is refused as for any call (`Denied`). Nothing is trusted: a passage is data, an excerpt of
+depended on sizes), of the question and of the replies. Any secret passage given to a hosted
+model, shown or dropped by the fit, is refused as for any call (`Denied { by: secrecy }`). Nothing is trusted: a passage is data, an excerpt of
 it is data, and an answer derived from hostile evidence is still `Untrusted`. `answer_from` does
 not judge how reliable a passage is; the caller weighs passages by `source` before passing them.
 

@@ -5,6 +5,7 @@
 
 type Passage = { x: Int }
 enum InsufficientWhy { a, b }
+enum PassageAnswer { Yes, No }
 
 fn main() -> Int {
   let p: Passage = { x: 1 }
