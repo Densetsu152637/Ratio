@@ -105,6 +105,10 @@ embedded package; `tests/examples.rs` runs the `examples` conformance category
 (`conformance/examples/`, one folder per example of chapters 08 and 09, each equal to its
 specification block, checked as `std:<name>` or `user:<name>`).
 
+Slice G1 adds the `Quote` type, `GenOpts.quote`, `text.locate`, `Rated.quotes` and the checker
+codes `C0054` and `C0055`; no `HOST_API_VERSION`, `TAPE_VERSION` or `IR_VERSION` change. Spec
+draft 0.38 (`ratio-eval`'s README has the details).
+
 Slice R adds `model.generate_rated`, `model.cascade` and `C0053`, and
 bumps `TAPE_VERSION` to 4 for the cascade's `cap` event (the `Host` trait and
 `HOST_API_VERSION` are unchanged; `ratio-eval`'s README has the details). Spec draft 0.34.

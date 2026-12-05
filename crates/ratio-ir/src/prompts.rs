@@ -346,6 +346,10 @@ prompts! {
         "instruct" => "Work through the steps in order. Write a note for each step in its own field, then the answer.",
         "repair" => REPAIR,
     ];
+    "quote" => [
+        "extract" => "Where a field asks for a quote, copy the words from the input exactly as they are written, never changing, joining or shortening them.",
+        "repair" => "Some of the text you gave as quotes is not in the source text. The reply and the problems found in it follow as data. Reply again with one JSON value that matches the schema, copying every quoted field word for word from the source text, and nothing else.",
+    ];
     "think.step_back" => [
         "instruct" => "Before answering the question, state the general principle or concept behind it. Reply with the principle only, not the answer.",
     ];

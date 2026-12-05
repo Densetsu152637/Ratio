@@ -661,6 +661,30 @@ pub(crate) fn encode(
             }
             Json::Object(entries.into_boxed_slice())
         }
+        // A `Quote` encodes as its record (for logs and events); it never decodes back.
+        (Type::Quote, Repr::Record(r)) => {
+            let mut entries = Vec::new();
+            for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
+                let node = match &x.repr {
+                    Repr::Str(s) => Json::Str(s.clone()),
+                    Repr::Int(i) => Json::Int(*i),
+                    Repr::List(l) => {
+                        let mut items = Vec::new();
+                        for e in l.to_vec() {
+                            let Repr::Int(i) = e.repr else {
+                                return Err(Fault::Invalid("a malformed `Quote`".to_owned()));
+                            };
+                            items.push(Value::new_json(heap, Json::Int(i))?);
+                        }
+                        Json::Array(List::from_vec(heap, items)?)
+                    }
+                    _ => return Err(Fault::Invalid("a malformed `Quote`".to_owned())),
+                };
+                let k = Value::new_text(heap, name.to_string())?;
+                entries.push((k, Value::new_json(heap, node)?.with_labels(x.labels)));
+            }
+            Json::Object(entries.into_boxed_slice())
+        }
         (Type::Map(_, vt), Repr::Map(m)) => {
             let mut entries = Vec::new();
             let mut pairs = Vec::new();
@@ -745,6 +769,36 @@ struct Decoder<'a> {
     /// Where the walk is, as segments: rendered into a JSON pointer only for a violation, so
     /// decoding costs nothing per element for its paths (a key may be megabytes long).
     path: Vec<Seg>,
+    /// How a `Quote` is read.
+    quotes: QuoteMode,
+    /// The violation of a quote that was not found and may be replaced by absence: set when a
+    /// value could not be made for that reason alone, and taken by whatever holds the value
+    /// (an optional field, a list or map element, an option) or reported by what cannot.
+    absent: Option<String>,
+}
+
+/// How a `Quote` in a type is decoded: never from a program's own JSON, only from a model's
+/// reply, in the steps of the reply's check (chapter 05, "Quoted fields").
+#[derive(Debug)]
+pub(crate) enum QuoteMode {
+    /// Refused: a `Quote` has no JSON a program can decode.
+    Off,
+    /// The shape of a reply: each quote's string is collected, and stands for the `Quote` it
+    /// will become.
+    Shape(Vec<Value>),
+    /// The outcome of the check for each quote, in the order the quotes are met: the `Quote`,
+    /// or the code of why it was not found.
+    Resolve {
+        outcomes: Vec<Value>,
+        strings: Vec<Value>,
+        next: usize,
+        opts: crate::model::QuoteOpts,
+        /// A quote not found is replaced by absence where its position allows it, and is a
+        /// violation only where it does not.
+        forgive: bool,
+        /// How many quotes were not found.
+        missed: u64,
+    },
 }
 
 /// One step of a JSON pointer.
@@ -765,23 +819,40 @@ pub(crate) fn decode(
     j: &Value,
     ty: u32,
 ) -> Result<Result<Value, Vec<String>>, Fault> {
+    decode_quoted(p, heap, j, ty, QuoteMode::Off).map(|(r, _)| r)
+}
+
+/// [`decode`] with `Quote`s read as `mode` says; the mode comes back with what it counted.
+pub(crate) fn decode_quoted(
+    p: &Prepared,
+    heap: &Heap,
+    j: &Value,
+    ty: u32,
+    mode: QuoteMode,
+) -> Result<(Result<Value, Vec<String>>, QuoteMode), Fault> {
     let mut d = Decoder {
         p,
         heap,
         violations: Vec::new(),
         path: Vec::new(),
+        quotes: mode,
+        absent: None,
     };
     let v = d.value(j, ty, &[], 0)?;
-    Ok(match v {
+    if v.is_none() {
+        d.fatal_absent();
+    }
+    let out = match v {
         Some(v) if d.violations.is_empty() => Ok(v),
         _ => Err(d.violations),
-    })
+    };
+    Ok((out, d.quotes))
 }
 
 impl Decoder<'_> {
-    /// Records a violation at the current path (plus `extra`, a missing or unknown field).
-    fn bad_at(&mut self, extra: Option<&str>, what: &str) -> Option<Value> {
-        if self.violations.len() < 100 {
+    /// The JSON pointer of the current path (plus `extra`, a missing or unknown field).
+    fn pointer(&self, extra: Option<&str>) -> String {
+        {
             let mut at = String::new();
             let shown = |s: &str, at: &mut String| {
                 at.push('/');
@@ -806,9 +877,82 @@ impl Decoder<'_> {
             if at.is_empty() {
                 at.push('/');
             }
+            at
+        }
+    }
+
+    /// Records a violation at the current path (plus `extra`, a missing or unknown field).
+    fn bad_at(&mut self, extra: Option<&str>, what: &str) -> Option<Value> {
+        if self.violations.len() < 100 {
+            let at = self.pointer(extra);
             self.violations.push(format!("{at}: {what}"));
         }
         None
+    }
+
+    /// Reports the violation of a forgivable quote that nothing forgave.
+    fn fatal_absent(&mut self) {
+        if let Some(v) = self.absent.take()
+            && self.violations.len() < 100
+        {
+            self.violations.push(v);
+        }
+    }
+
+    /// A `Quote` read from the string `s`.
+    fn quote(&mut self, s: &crate::value::Str, labels: Labels) -> Option<Value> {
+        let text = Value::from_str(s.clone()).with_labels(labels);
+        let (code, shown, opts, forgive) = match &mut self.quotes {
+            QuoteMode::Off => {
+                return self
+                    .bad("a `Quote` cannot be decoded: only a model's reply is checked into one");
+            }
+            QuoteMode::Shape(list) => {
+                list.push(text.clone());
+                return Some(text);
+            }
+            QuoteMode::Resolve {
+                outcomes,
+                strings,
+                next,
+                opts,
+                forgive,
+                missed,
+            } => {
+                let i = *next;
+                *next += 1;
+                match outcomes.get(i) {
+                    Some(v) if matches!(v.repr, Repr::Record(_)) => {
+                        return Some(v.clone().with_labels(labels));
+                    }
+                    Some(v) => {
+                        *missed += 1;
+                        (
+                            v.as_int(),
+                            strings
+                                .get(i)
+                                .and_then(Value::as_text)
+                                .unwrap_or("")
+                                .to_owned(),
+                            *opts,
+                            *forgive,
+                        )
+                    }
+                    None => (None, String::new(), *opts, *forgive),
+                }
+            }
+        };
+        let Some(miss) = code.and_then(crate::model::QuoteMiss::from_code) else {
+            return self.bad("the quote was not checked");
+        };
+        let message = miss.message(&shown, &opts);
+        if forgive {
+            let at = self.pointer(None);
+            self.absent = Some(format!("{at}: {message}"));
+            None
+        } else {
+            self.bad(&message)
+        }
     }
 
     fn bad(&mut self, what: &str) -> Option<Value> {
@@ -854,7 +998,15 @@ impl Decoder<'_> {
                 return self.value(j, *inner, env, depth);
             }
             (Type::Option(_), Json::Null) => Some(Value::none().with_labels(labels)),
-            (Type::Option(inner), _) => return self.value(j, *inner, env, depth),
+            (Type::Option(inner), _) => {
+                let got = self.value(j, *inner, env, depth)?;
+                // A quote that was not found, where an option can hold nothing instead.
+                if got.is_none() && self.absent.take().is_some() {
+                    return Ok(Some(Value::none().with_labels(labels)));
+                }
+                return Ok(got);
+            }
+            (Type::Quote, Json::Str(s)) => self.quote(s, labels),
             (Type::Unit, Json::Null) => Some(Value::unit().with_labels(labels)),
             (Type::Bool, Json::Bool(b)) => Some(Value::bool(*b).with_labels(labels)),
             (Type::Int, Json::Int(i)) => Some(Value::int(*i).with_labels(labels)),
@@ -890,6 +1042,8 @@ impl Decoder<'_> {
                     i += 1;
                     match got {
                         Some(v) => items.push(v),
+                        // A quote not found is left out of a list.
+                        None if self.absent.take().is_some() => {}
                         None => ok = false,
                     }
                 }
@@ -905,15 +1059,18 @@ impl Decoder<'_> {
                     let mut items = Vec::new();
                     let mut ok = true;
                     for (i, (x, t)) in xs.iter().zip(ts.iter()).enumerate() {
-                        match self.child(
+                        let got = self.child(
                             Seg::Index(i),
                             &x.clone().with_labels(labels),
                             *t,
                             env,
                             depth + 1,
-                        )? {
-                            Some(v) => items.push(v),
-                            None => ok = false,
+                        )?;
+                        if let Some(v) = got {
+                            items.push(v);
+                        } else {
+                            self.fatal_absent();
+                            ok = false;
                         }
                     }
                     if ok {
@@ -957,6 +1114,8 @@ impl Decoder<'_> {
                         depth + 1,
                     )? {
                         Some(v) => m = m.insert(heap, key, v)?,
+                        // A quote not found is left out of a map.
+                        None if self.absent.take().is_some() => {}
                         None => ok = false,
                     }
                 }
@@ -1060,7 +1219,14 @@ impl Decoder<'_> {
                     let x = x.clone().with_labels(labels | key.labels);
                     match self.child(Seg::Key(key.clone()), &x, f.ty, env, depth + 1)? {
                         Some(v) => items.push(v),
-                        None => ok = false,
+                        // A quote not found is absent from an optional field.
+                        None if f.optional && self.absent.take().is_some() => {
+                            items.push(Value::none());
+                        }
+                        None => {
+                            self.fatal_absent();
+                            ok = false;
+                        }
                     }
                 }
                 None if f.optional => items.push(Value::none()),

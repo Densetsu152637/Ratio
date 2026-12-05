@@ -72,6 +72,7 @@ impl Form<'_> {
             Type::Brief => self.push("brief"),
             Type::UntrustedStr => self.push("untrusted(str)"),
             Type::Json => self.push("json"),
+            Type::Quote => self.push("quote"),
             Type::Untrusted(a) => self.wrap("untrusted(", a, env, d),
             Type::Secret(a) => self.wrap("secret(", a, env, d),
             Type::Option(a) => self.wrap("opt(", a, env, d),
@@ -233,6 +234,8 @@ fn trusted_walk(p: &Prepared, ty: u32, json_untrusted: bool) -> bool {
             | Type::Money
             | Type::Never
             | Type::UntrustedStr
+            // A `Quote`'s text and label are untrusted, its numbers are not text.
+            | Type::Quote
             | Type::Untrusted(_) => false,
             Type::Json | Type::Image if json_untrusted => false,
             Type::Secret(a) | Type::Option(a) | Type::List(a) => {

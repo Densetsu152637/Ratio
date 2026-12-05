@@ -1,0 +1,54 @@
+// expect: check-ok
+
+// A `Quote` where something can check it: in the result type of `model.generate_as`,
+// `model.generate_rated`, `model.cascade` and `model.extract`, optional, in a list, in a map,
+// in a variant's payload; its fields are read-only values; `text.locate` makes one from a
+// source; `Quoted<T>` pairs a value with its evidence.
+
+type Where = { quote: Quote, why?: Str }
+type Finding = { note: Str, quote?: Quote, more: [Quote], by: Map<Str, Quote> }
+enum Evidence { Seen { quote: Quote }, Unseen { why: Str } }
+
+fn one(p: Prompt) -> Untrusted<Where> {
+  model.generate_as::<Where>(p, opts: { quote: { ground: ["artifact"], min_chars: 12, repair: false } })
+}
+
+fn rated(p: Prompt) -> Int {
+  let r = model.generate_rated::<Finding>(p, opts: { quote: { ground: ["artifact"] } })
+  let counts = r.quotes
+  (counts?.missed ?? 0) + r.attempts
+}
+
+fn escalate(p: Prompt) -> Cascaded<Finding> {
+  model.cascade::<Finding>(p, tiers: ["local:small", "local:large"],
+    accept: |r| (r.quotes?.missed ?? 0) == 0, opts: { quote: { ground: ["artifact"] } })
+}
+
+fn pulled(body: Untrusted<Str>) -> Untrusted<Evidence> {
+  model.extract::<Evidence>(body)
+}
+
+fn reads(q: Quote) -> [Untrusted<Str>] {
+  let first: Int = q.start + q.end + q.source + q.matches
+  [q.text, q.label, text.show(first), text.show(q.found)]
+}
+
+fn locate(source: Untrusted<Str>, said: Untrusted<Str>) -> Quote? {
+  text.locate(source, said)
+}
+
+fn locate_exact(source: Str, said: Untrusted<Str>) -> Quote? {
+  text.locate(source, said, exact: true, label: "readme")
+}
+
+fn pair(q: Quote) -> Quoted<Int> {
+  { value: 1, quote: q }
+}
+
+fn same(a: Quote, b: Quote) -> Bool {
+  a == b
+}
+
+fn json_of(q: Quote) -> Json {
+  json.encode(q)
+}

@@ -1,0 +1,26 @@
+// expect: check-error C0054 at 13:3
+// expect: check-error C0054 at 21:3
+
+// A generic function that keeps a value of its type parameter in `cached`, `memo` or `once`
+// is refused where it is instantiated at a type holding a `Quote`: its body is checked at
+// the parameter, which holds none.
+
+fn keep<T>(f: fn() -> T) -> T {
+  cached("k", f, scope: session)
+}
+
+fn use_it(text_in: Untrusted<Str>) -> Quote? {
+  keep(|| text.locate(text_in, "abcd"))
+}
+
+fn relay<T>(f: fn() -> T) -> T {
+  keep(f)
+}
+
+fn through(text_in: Untrusted<Str>) -> Quote? {
+  relay(|| text.locate(text_in, "abcd"))
+}
+
+fn fine(n: Int) -> Int {
+  keep(|| n + 1)
+}

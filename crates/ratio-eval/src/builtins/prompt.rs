@@ -142,6 +142,7 @@ pub(super) fn prioritize(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError>
             .map_err(|f| cx.fault(f, labels))?
             .with_priority(if trimmable { Some(level) } else { None });
         c.included = s.included;
+        c.kept = s.kept;
         sections.push(c);
     }
     Value::new_prompt(cx.heap, sections)

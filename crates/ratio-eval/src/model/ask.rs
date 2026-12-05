@@ -34,10 +34,12 @@ use std::sync::Arc;
 
 use ratio_ir::Loc;
 
+use super::quote::{self, Plan};
 use super::util::{self, mismatch};
 use super::{Effect, Fork, ModelSpec};
 use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::{Kind, RtError, raise};
+use crate::json::QuoteMode;
 use crate::labels::Labels;
 use crate::machine::Cx;
 use crate::ops::steps_for;
@@ -288,6 +290,17 @@ pub(crate) struct Reply {
     pub mechanism: Option<crate::host::Mechanism>,
     /// The model calls the task made so far.
     pub calls: u32,
+    /// What the reply's quotes came to (`None` when the call has no `Quote` in its type).
+    pub quotes: Option<QuoteStats>,
+}
+
+/// What a reply's quotes came to (`Rated.quotes`): the quotes in the final reply, how many were
+/// not found, and the repair calls quotes caused.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct QuoteStats {
+    pub checked: u64,
+    pub missed: u64,
+    pub repairs: u64,
 }
 
 /// What a built-in asks, and what it makes of the answers.
@@ -318,6 +331,10 @@ pub(crate) trait Job: Send + std::fmt::Debug {
     fn extra_steps(&self) -> u64 {
         0
     }
+    /// What the reply's quotes are checked against, when its type holds a `Quote`.
+    fn quotes(&self) -> Option<Arc<Plan>> {
+        None
+    }
 }
 
 #[derive(Debug)]
@@ -335,7 +352,38 @@ enum St {
     Calling,
     /// The job's own work is being charged before the result is given.
     Finishing(Value),
+    /// A reply's quotes are being charged, before they are checked.
+    Quoting(Box<Pending>),
+    /// A reply's quotes are being checked (a pure built-in, on the pool when large).
+    Checking(Box<Pending>),
     Over,
+}
+
+/// A structured reply whose quotes are being checked.
+#[derive(Debug)]
+struct Pending {
+    req: Req,
+    text: Value,
+    tokens: Option<Value>,
+    span: Option<(usize, usize)>,
+    /// The reply's JSON, decoded again once the quotes are resolved.
+    json: Value,
+    /// The type it is decoded at.
+    ty: u32,
+    /// The quote strings, in the order they are met.
+    strings: Vec<Value>,
+}
+
+/// What a task with quotes to check keeps (see [`quote`]).
+#[derive(Debug)]
+struct QuoteRun {
+    plan: Arc<Plan>,
+    /// Whether the evidence's normalisation was charged up front (the first check's).
+    charged: bool,
+    /// The checks charged so far: each one after the first normalises the evidence again, and
+    /// is charged for it.
+    checks: u32,
+    stats: QuoteStats,
 }
 
 /// A model-asking built-in as a task (see the module documentation).
@@ -366,12 +414,20 @@ pub(crate) struct ModelTask {
     sent: (bool, bool),
     /// The mechanism of the last answer.
     mechanism: Option<crate::host::Mechanism>,
+    /// The quotes of the reply, when the result type holds any.
+    quotes: Option<QuoteRun>,
 }
 
 impl ModelTask {
     pub(crate) fn new(c: Ctx, job: Box<dyn Job>) -> ModelTask {
         let labels = util::args_labels(&c.args);
         let decoding = decoding_of(&c);
+        let quotes = job.quotes().map(|plan| QuoteRun {
+            plan,
+            charged: false,
+            checks: 0,
+            stats: QuoteStats::default(),
+        });
         ModelTask {
             c,
             job,
@@ -388,6 +444,7 @@ impl ModelTask {
             warned: false,
             sent: (false, false),
             mechanism: None,
+            quotes,
         }
     }
 
@@ -496,7 +553,15 @@ impl ModelTask {
                 self.c.loc,
             ));
         }
-        let steps = steps_for(req.work);
+        let mut steps = steps_for(req.work);
+        // The evidence is normalised for the first check, in both forms, before the first reply
+        // is asked for; each repair's check normalises it again and is charged for that.
+        if let Some(q) = self.quotes.as_mut()
+            && !q.charged
+        {
+            q.charged = true;
+            steps = steps.saturating_add(quote::normalise_steps(q.plan.bytes));
+        }
         self.st = St::Charging(req);
         Ok(TaskStep::Charge(steps))
     }
@@ -641,6 +706,7 @@ impl ModelTask {
             model: self.model.clone(),
             mechanism: self.mechanism,
             calls: self.made,
+            quotes: self.quotes.as_ref().map(|q| q.stats),
         }
     }
 
@@ -678,10 +744,35 @@ impl ModelTask {
         };
         let mut span = None;
         let raw = text.as_text().unwrap_or_default();
+        // For a type holding quotes: the reply's JSON and type, and the quote strings met.
+        let mut quoted: Option<(Value, u32, Vec<Value>)> = None;
         let decoded = match first_json_span(cx, raw, *bare, self.labels) {
             Ok((j, s)) => {
                 span = s;
                 match decode {
+                    // The shape first: the quotes are checked only once the reply is valid
+                    // without them, so a reply is never repaired for a quote a schema failure
+                    // hides.
+                    Decode::At(ty) if self.quotes.is_some() => {
+                        match crate::json::decode_quoted(
+                            cx.p,
+                            cx.heap,
+                            &j,
+                            *ty,
+                            QuoteMode::Shape(Vec::new()),
+                        ) {
+                            Ok((Ok(v), mode)) => {
+                                let strings = match mode {
+                                    QuoteMode::Shape(list) => list,
+                                    _ => Vec::new(),
+                                };
+                                quoted = Some((j, *ty, strings));
+                                Ok(v)
+                            }
+                            Ok((Err(v), _)) => Err(v),
+                            Err(f) => return Err(util::fault(&self.c, f, self.labels)),
+                        }
+                    }
                     Decode::At(ty) => match crate::json::decode(cx.p, cx.heap, &j, *ty) {
                         Ok(Ok(v)) => Ok(v),
                         Ok(Err(v)) => Err(v),
@@ -701,20 +792,160 @@ impl ModelTask {
                 Err(problems)
             }
         });
-        match decoded {
-            Ok(v) => {
+        let decoded = decoded.and_then(|v| match &quoted {
+            Some((_, _, strings)) if strings.len() > quote::MAX_QUOTES => Err(vec![format!(
+                "/: {} quotes, more than the {} a reply may hold",
+                strings.len(),
+                quote::MAX_QUOTES
+            )]),
+            _ => Ok(v),
+        });
+        match (decoded, quoted) {
+            // Quotes to check: charged, then resolved by the pure built-in (on the pool when
+            // large), then the value is decoded again with them.
+            (Ok(_), Some((json, ty, strings))) if !strings.is_empty() => {
+                let steps = self.quotes.as_mut().map_or(0, |q| {
+                    let again = if q.checks == 0 {
+                        0
+                    } else {
+                        quote::normalise_steps(q.plan.bytes)
+                    };
+                    q.checks = q.checks.saturating_add(1);
+                    q.plan.attempt_steps(&strings).saturating_add(again)
+                });
+                self.st = St::Quoting(Box::new(Pending {
+                    req,
+                    text,
+                    tokens,
+                    span,
+                    json,
+                    ty,
+                    strings,
+                }));
+                Ok(TaskStep::Charge(steps))
+            }
+            (Ok(v), _) => {
+                if let Some(q) = self.quotes.as_mut() {
+                    q.stats.checked = 0;
+                    q.stats.missed = 0;
+                }
                 let r = self.reply(text, v.with_labels(self.labels), tokens, span);
                 let n = self.job.reply(cx, &self.c, r)?;
                 self.next(n)
             }
-            Err(violations) if self.repaired < self.job.repairs() => {
-                self.repaired += 1;
-                let rendered = util::repair(cx.p, &req.rendered, &text, &violations)
-                    .map_err(|e| util::render_error(&self.c, e, self.labels))?;
-                let mut again = req;
-                again.work = rendered.1;
-                again.rendered = rendered.0;
-                self.ask(again)
+            (Err(violations), _) => self.repair(cx, req, &text, &violations, false),
+        }
+    }
+
+    /// Asks again with the reply and its violations, when a repair remains; else
+    /// `SchemaMismatch`. `quote`: the violations are quotes not found (counted, and not
+    /// repaired when `quote.repair` is off).
+    fn repair(
+        &mut self,
+        cx: &mut Cx<'_>,
+        req: Req,
+        text: &Value,
+        violations: &[String],
+        quote: bool,
+    ) -> Result<TaskStep, RtError> {
+        let wanted = !quote || self.quotes.as_ref().is_some_and(|q| q.plan.repair);
+        if wanted && self.repaired < self.job.repairs() {
+            self.repaired += 1;
+            if quote && let Some(q) = self.quotes.as_mut() {
+                q.stats.repairs += 1;
+            }
+            let rendered = util::repair(cx.p, &req.rendered, text, violations, quote)
+                .map_err(|e| util::render_error(&self.c, e, self.labels))?;
+            let mut again = req;
+            again.work = rendered.1;
+            again.rendered = rendered.0;
+            return self.ask(again);
+        }
+        Err(mismatch(&self.c, violations, self.labels))
+    }
+
+    /// The reply's quotes are paid for: asks the built-in that checks them.
+    fn check_quotes(&mut self, cx: &mut Cx<'_>, pending: Pending) -> Result<TaskStep, RtError> {
+        let Some(plan) = self.quotes.as_ref().map(|q| Arc::clone(&q.plan)) else {
+            return Err(util::invalid(
+                &self.c,
+                "quotes to check without a plan",
+                self.labels,
+            ));
+        };
+        let args = plan
+            .call_args(cx.heap, &pending.strings)
+            .map_err(|f| util::fault(&self.c, f, self.labels))?;
+        self.st = St::Checking(Box::new(pending));
+        Ok(TaskStep::Call(Value::builtin(plan.resolver), args))
+    }
+
+    /// The outcome of each quote of the reply is in: decodes the reply with them. A quote not
+    /// found is a violation, repaired like any while repairs remain; after the last attempt it
+    /// is replaced by the absence its position can hold, and a position that cannot hold one
+    /// is `SchemaMismatch`.
+    fn resolved(
+        &mut self,
+        cx: &mut Cx<'_>,
+        pending: Pending,
+        outcomes: &Value,
+    ) -> Result<TaskStep, RtError> {
+        self.labels |= outcomes.quick();
+        let Some(plan) = self.quotes.as_ref().map(|q| Arc::clone(&q.plan)) else {
+            return Err(util::invalid(&self.c, "quotes without a plan", self.labels));
+        };
+        let list = outcomes
+            .elements()
+            .filter(|l| l.len() == pending.strings.len())
+            .ok_or_else(|| util::invalid(&self.c, "a malformed quote check", self.labels))?;
+        let mode = |forgive| QuoteMode::Resolve {
+            outcomes: list.clone(),
+            strings: pending.strings.clone(),
+            next: 0,
+            opts: plan.opts,
+            forgive,
+            missed: 0,
+        };
+        let checked = pending.strings.len() as u64;
+        let first =
+            crate::json::decode_quoted(cx.p, cx.heap, &pending.json, pending.ty, mode(false))
+                .map_err(|f| util::fault(&self.c, f, self.labels))?;
+        let (done, missed) = match first {
+            (Ok(v), _) => (Ok(v), 0),
+            (Err(violations), _) if plan.repair && self.repaired < self.job.repairs() => {
+                return self.repair(cx, pending.req, &pending.text, &violations, true);
+            }
+            // After the last attempt: absence by type, then the value as it stands.
+            (Err(_), _) => {
+                match crate::json::decode_quoted(
+                    cx.p,
+                    cx.heap,
+                    &pending.json,
+                    pending.ty,
+                    mode(true),
+                )
+                .map_err(|f| util::fault(&self.c, f, self.labels))?
+                {
+                    (Ok(v), QuoteMode::Resolve { missed, .. }) => (Ok(v), missed),
+                    (Ok(v), _) => (Ok(v), 0),
+                    (Err(e), _) => (Err(e), 0),
+                }
+            }
+        };
+        match done {
+            Ok(v) => {
+                if let Some(q) = self.quotes.as_mut() {
+                    q.stats.checked = checked;
+                    q.stats.missed = missed;
+                }
+                let r = self.reply(
+                    pending.text,
+                    v.with_labels(self.labels),
+                    pending.tokens,
+                    pending.span,
+                );
+                let n = self.job.reply(cx, &self.c, r)?;
+                self.next(n)
             }
             Err(violations) => Err(mismatch(&self.c, &violations, self.labels)),
         }
@@ -732,6 +963,8 @@ impl Task for ModelTask {
             (St::Charging(req), Resume::Charged) => self.send(cx, req),
             (St::Asking(req), Resume::Value(v)) => self.answered(cx, req, &v),
             (St::Parsing(req, text, tokens), Resume::Charged) => self.parsed(cx, req, text, tokens),
+            (St::Quoting(pending), Resume::Charged) => self.check_quotes(cx, *pending),
+            (St::Checking(pending), Resume::Value(v)) => self.resolved(cx, *pending, &v),
             (St::Warning(then), Resume::Value(_)) => self.next(*then),
             (St::Finishing(v), Resume::Charged) => Ok(TaskStep::Done(v.with_labels(self.labels))),
             (St::Calling, Resume::Value(v)) => {

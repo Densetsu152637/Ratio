@@ -1,0 +1,24 @@
+// expect: check-error C0054 at 14:11
+// expect: check-error C0054 at 15:11
+// expect: check-error C0054 at 16:11
+// expect: check-error C0054 at 17:11
+// expect: check-error C0054 at 18:11
+
+// A `Quote` is made only by checking a model's reply against the evidence it was shown, so no
+// call that restores a value from JSON, a tape or a store may produce one: `json.decode`,
+// `cached`, `memo` and `once`.
+
+type Finding = { note: Str, quote: Quote }
+
+fn restored(j: Json, p: Prompt) -> Int {
+  let a = json.decode::<{ q: Quote }>(j)
+  let b = json.decode::<Quote>(j)
+  let c = cached("finding", || ask(p), scope: session)
+  let d = once("finding", || ask(p))
+  let e = memo(|n: Int| ask(p))
+  0
+}
+
+fn ask(p: Prompt) -> Untrusted<Finding> {
+  model.generate_as::<Finding>(p)
+}

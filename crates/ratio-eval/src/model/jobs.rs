@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::ask::{self, Ctx, Decode, Job, Next, Out, Reply, Req};
+use super::quote::{self, Evidence, Plan as QuotePlan};
 use super::util::{self, Prompt, arg, invalid, rec, text_of, unit, variant_of};
 use super::{Fork, NativeKind};
 use crate::error::{Kind, RtError, raise};
@@ -24,18 +25,20 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
     let job: Box<dyn Job> = match b {
         "model.generate" => {
             let p = prompt_arg(c, "p")?;
-            simple(c, Plain, 0, |r| r.prompt(&p), None)?
+            simple(c, Plain, 0, |r| r.prompt(&p), None, None)?
         }
         "model.generate_as" => {
             let p = prompt_arg(c, "p")?;
             let t = ty(c, 0)?;
             let repairs = util::repairs(c, 2)?;
+            let plan = quote::plan(c, heap, t, &Evidence::Prompt(&p))?;
             simple(
                 c,
                 Plain,
                 repairs,
                 |pr| pr.prompt(&p),
                 Some((t, Decode::At(t))),
+                plan,
             )?
         }
         "model.generate_rated" => rated_job(c, heap, None)?,
@@ -80,6 +83,8 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
             let instructions = arg(c, "instructions").filter(|i| !i.is_none());
             let t = ty(c, 0)?;
             let repairs = util::repairs(c, 2)?;
+            // A conversation's messages are no evidence: a `Quote` in `T` is refused.
+            quote::plan(c, heap, t, &Evidence::Refused)?;
             simple(
                 c,
                 Plain,
@@ -89,6 +94,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
                     None => Ok(()),
                 },
                 Some((t, Decode::At(t))),
+                None,
             )?
         }
         "model.loop" => {
@@ -175,8 +181,12 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
             let input = arg(c, "input").unwrap_or_default();
             let what = arg(c, "what").filter(|w| !w.is_none());
             let (schema, w) = schema(c, t)?;
+            let plan = quote::plan(c, heap, t, &Evidence::Input(&input))?;
             let mut pr = builtin_prompt(c)?;
             rerr(c, pr.part("instruct", &[], Labels::NONE))?;
+            if plan.is_some() {
+                rerr(c, quote_part(&mut pr))?;
+            }
             if let Some(what) = &what {
                 let wt = what.as_text().unwrap_or_default();
                 rerr(c, pr.part("what", &[("what", wt)], what.quick()))?;
@@ -185,7 +195,9 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
             rerr(c, pr.schema(&schema))?;
             let mut req = Req::json(rerr(c, pr.finish())?, schema, Decode::At(t));
             req.work += w;
-            Box::new(Simple::new(req, Plain, util::repairs(c, 2)?))
+            let mut job = Simple::new(req, Plain, util::repairs(c, 2)?);
+            job.quotes = plan;
+            Box::new(job)
         }
         "model.summarize" => {
             let max = util::int_in(c, "max_words", 150, 1, 100_000)?;
@@ -301,6 +313,8 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
                 ));
             }
             let a = ty(c, 0)?;
+            // The steps' notes are no evidence: a `Quote` in the answer is refused.
+            quote::plan(c, heap, a, &Evidence::Refused)?;
             let (answer_schema, w) = schema(c, a)?;
             let mut schema = String::from("{\"type\":\"object\",\"properties\":{");
             for i in 0..steps.len() {
@@ -523,6 +537,12 @@ pub(crate) fn schema(c: &Ctx, t: u32) -> Result<(String, u64), RtError> {
         .map_err(|f| util::fault(c, f, Labels::NONE))
 }
 
+/// The instruction `model.extract` adds when its result holds a `Quote`.
+fn quote_part(pr: &mut Prompt<'_>) -> Result<(), RenderError> {
+    let text = ratio_ir::prompts::of("quote").map_or("", |b| b.text("extract"));
+    pr.trusted(text.to_owned(), Labels::NONE)
+}
+
 fn set_bare(req: &mut Req) {
     if let Out::Json { bare, .. } = &mut req.out {
         *bare = true;
@@ -537,6 +557,7 @@ fn simple(
     repairs: u32,
     build: impl FnOnce(&mut crate::prompt::render::Renderer<'_>) -> Result<(), RenderError>,
     typed: Option<(u32, Decode)>,
+    quotes: Option<Arc<QuotePlan>>,
 ) -> Result<Box<dyn Job>, RtError> {
     let mut r = crate::prompt::render::Renderer::new(&c.p);
     rerr(c, build(&mut r))?;
@@ -556,7 +577,9 @@ fn simple(
                 req
             }
         };
-    Ok(Box::new(Simple::new(req, kind, repairs)))
+    let mut job = Simple::new(req, kind, repairs);
+    job.quotes = quotes;
+    Ok(Box::new(job))
 }
 
 /// A job over a built-in prompt whose reply is decoded at the call's result type.
@@ -720,6 +743,8 @@ struct Simple {
     req: Option<Req>,
     shape: Shape,
     repairs: u32,
+    /// What the reply's quotes are checked against, when its type holds a `Quote`.
+    quotes: Option<Arc<QuotePlan>>,
 }
 
 impl Simple {
@@ -728,6 +753,7 @@ impl Simple {
             req: Some(req),
             shape,
             repairs,
+            quotes: None,
         }
     }
 }
@@ -752,6 +778,10 @@ impl Job for Simple {
 
     fn repairs(&self) -> u32 {
         self.repairs
+    }
+
+    fn quotes(&self) -> Option<Arc<QuotePlan>> {
+        self.quotes.clone()
     }
 
     fn check(&self, c: &Ctx, v: &Value) -> Vec<String> {
@@ -1042,6 +1072,7 @@ pub(crate) fn rated_job(
     let p = prompt_arg(c, "p")?;
     let t = ty(c, 0)?;
     let repairs = util::repairs(c, 2)?;
+    let quotes = quote::plan(c, heap, t, &Evidence::Prompt(&p))?;
     let (schema, w) = schema(c, t)?;
     let mut r = crate::prompt::render::Renderer::new(&c.p);
     rerr(c, r.prompt(&p))?;
@@ -1068,6 +1099,7 @@ pub(crate) fn rated_job(
         repairs,
         label,
         heap: heap.clone(),
+        quotes,
     }))
 }
 
@@ -1079,6 +1111,8 @@ struct Rated {
     /// `T` is a unit-only enum: the confidence is the label confidence.
     label: bool,
     heap: Heap,
+    /// What the reply's quotes are checked against, when `T` holds a `Quote`.
+    quotes: Option<Arc<QuotePlan>>,
 }
 
 impl Job for Rated {
@@ -1091,6 +1125,10 @@ impl Job for Rated {
 
     fn repairs(&self) -> u32 {
         self.repairs
+    }
+
+    fn quotes(&self) -> Option<Arc<QuotePlan>> {
+        self.quotes.clone()
     }
 
     fn reply(&mut self, _: &mut Cx<'_>, c: &Ctx, r: Reply) -> Result<Next, RtError> {
@@ -1115,6 +1153,23 @@ impl Job for Rated {
             Some(m) => util::unit(&c.p, "Mechanism", m.name()).map_err(fault)?,
             None => Value::none(),
         };
+        // What the reply's quotes came to: present when `T` holds a `Quote`.
+        let quotes = match r.quotes {
+            Some(q) => {
+                let n = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
+                rec(
+                    &self.heap,
+                    vec![
+                        ("checked", n(q.checked)),
+                        ("missed", n(q.missed)),
+                        ("repairs", n(q.repairs)),
+                    ],
+                )
+                .map_err(fault)?
+                .with_labels(labels)
+            }
+            None => Value::none(),
+        };
         let v = rec(
             &self.heap,
             vec![
@@ -1127,6 +1182,7 @@ impl Job for Rated {
                 ("usage", usage),
                 ("attempts", Value::int(i64::from(r.calls))),
                 ("mechanism", mechanism),
+                ("quotes", quotes),
             ],
         )
         .map_err(fault)?;

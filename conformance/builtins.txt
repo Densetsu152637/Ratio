@@ -133,6 +133,7 @@ text.parse_float	(s: S) -> Float?	pure	linear
 text.similarity	(a: S, b: S) -> Float	pure	product
 text.extract_json	(s: S) -> Json?	pure	linear
 text.code_blocks	(s: S, lang: Str? = none) -> [CodeBlock<S>]	pure	linear
+text.locate	(source: S, quote: Untrusted<Str>, exact: Bool = false, label: Str = "source") -> Quote?	pure	linear
 text.quote	(s: S, label: Str = "data") -> Untrusted<Str>	pure	linear
 re.is_match	(pattern: Str, s: S) -> Bool	pure	product
 re.find	(pattern: Str, s: S) -> Match<S>?	pure	product

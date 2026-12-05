@@ -1,0 +1,76 @@
+// expect: test-pass 5
+// expect: test-fail "a quote that is never found, in a required field" SchemaMismatch
+// expect: test-fail "two sections and no ground" Invalid
+
+// Quote-checked fields under the test runner: the scripted model's replies are checked against
+// the evidence in the prompt, a quote found is the source's own text, a repair asks again, a
+// quote still not found is absent where the type allows it and `SchemaMismatch` where it does
+// not, and the evidence has to be named when there are two text sections.
+
+type Finding = { note: Str, quote: Quote }
+type Maybe = { quote?: Quote, more: [Quote] }
+
+test "a quote found is the source's own text and where it was found" {
+  eval.script_model([{ text: "\{\"note\":\"n\",\"quote\":\"cat   sat\"\}" }])
+  let r = model.generate_as::<Finding>(prompt {
+    instruct "Find the cat."
+    data "The cat\nsat on the mat." as "artifact"
+  })
+  assert_eq(r.quote.text, "cat\nsat", "the source's characters, not the model's")
+  assert_eq(r.quote.start, 4, "its character offset")
+  assert_eq(r.quote.end, 11, "and where it ends")
+  assert_eq(r.quote.label, "artifact", "the label of the section")
+}
+
+test "a quote not found is repaired once" {
+  eval.script_model([
+    { text: "\{\"note\":\"n\",\"quote\":\"the dog sat\"\}" },
+    { text: "\{\"note\":\"n\",\"quote\":\"the cat sat\"\}" },
+  ])
+  let r = model.generate_rated::<Finding>(prompt { data "the cat sat" as "artifact" })
+  assert_eq(r.attempts, 2, "one repair")
+  assert_eq(r.quotes?.repairs ?? 0, 1, "caused by the quote")
+  assert_eq(r.quotes?.missed ?? 0, 0, "and it was found")
+}
+
+test "an optional quote not found is dropped without a repair when asked" {
+  eval.script_model([{ text: "\{\"quote\":\"no such words\",\"more\":[\"the cat\",\"no such\"]\}" }])
+  let r = model.generate_rated::<Maybe>(prompt { data "the cat sat" as "artifact" },
+    opts: { quote: { repair: false } })
+  assert_eq(r.attempts, 1, "no repair call")
+  assert(r.value.quote == none, "the optional quote is absent")
+  assert_eq(list.len(r.value.more), 1, "the missing element is left out")
+  assert_eq(r.quotes?.missed ?? 0, 2, "and counted")
+}
+
+test "extract checks against its input" {
+  eval.script_model([{ text: "\{\"note\":\"n\",\"quote\":\"line two\"\}" }])
+  let r = model.extract::<Finding>("line one\nline two")
+  assert_eq(r.quote.start, 9, "offsets in the input")
+  assert_eq(r.quote.label, "input", "labelled as the input")
+}
+
+test "text.locate is the same check as a built-in" {
+  let q = text.locate("The  cat’s  hat", "cat's hat")
+  assert(q != none, "folds and white space")
+  assert_eq(q?.start ?? 0, 5, "the first kept character")
+  assert(text.locate("The cat", "THE CAT") == none, "case is kept")
+  assert(text.locate("the cat sat", "cat") == none, "shorter than four characters")
+}
+
+test "a quote that is never found, in a required field" {
+  eval.script_model([
+    { text: "\{\"note\":\"n\",\"quote\":\"nowhere\"\}" },
+    { text: "\{\"note\":\"n\",\"quote\":\"nowhere\"\}" },
+    { text: "\{\"note\":\"n\",\"quote\":\"nowhere\"\}" },
+  ])
+  let _ = model.generate_as::<Finding>(prompt { data "the cat sat" as "artifact" })
+}
+
+test "two sections and no ground" {
+  eval.script_model([{ text: "\{\"note\":\"n\",\"quote\":\"the cat\"\}" }])
+  let _ = model.generate_as::<Finding>(prompt {
+    data "the cat sat" as "a"
+    data "the dog ran" as "b"
+  })
+}

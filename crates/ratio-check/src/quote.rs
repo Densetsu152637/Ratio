@@ -1,0 +1,91 @@
+//! Where a `Quote` may not appear (`C0054`; chapter 03, `Quote`).
+//!
+//! A `Quote` is made only by checking a model's reply against the evidence it was shown, so no
+//! place that keeps a value past the call that checked it, or reads it from outside, may hold
+//! one: a package's `state`, an entry's parameters and result (`@turn` and `@task`). The call
+//! sites that restore a value (`json.decode`, `cached`, `memo`, `once`) are checked at the call
+//! (`call.rs`); a `run_harness` argument is refused at run time (`ratio::offerable`).
+
+use ratio_names::ModuleId;
+use ratio_syntax::ast::ItemKind;
+
+use crate::check::Checker;
+use crate::diag::Code;
+use crate::tables::{ItemRef, Origin};
+use crate::types::Ty;
+
+impl Checker<'_> {
+    /// `C0054` on the `state` declarations and the entries of every checked module.
+    pub(crate) fn quote_rules(&mut self) {
+        for m in 0..self.loaded.modules.len() {
+            if !self.checked[m] {
+                continue;
+            }
+            let module = ModuleId(m);
+            let loaded = self.loaded;
+            for (index, item) in loaded.modules[m].ast.items.iter().enumerate() {
+                match &item.kind {
+                    ItemKind::State(_) => {
+                        let r = ItemRef {
+                            origin: Origin::Module(module),
+                            index,
+                        };
+                        let ty = self.state_type(r);
+                        if ty != crate::types::TypeId::ERROR && self.types.holds_quote(ty) {
+                            self.report(
+                                Origin::Module(module),
+                                Code::QuoteUnchecked,
+                                item.span,
+                                "a package's `state` cannot hold a `Quote`: it is read back from \
+                                 a store, which cannot check one"
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                    ItemKind::Harness(decl) => {
+                        let entry = item
+                            .attrs
+                            .iter()
+                            .any(|a| matches!(a.name.name.as_str(), "turn" | "task"));
+                        if !entry {
+                            continue;
+                        }
+                        let Some(ty) = self
+                            .tables
+                            .get(m)
+                            .and_then(|t| t.items.get(index).copied().flatten())
+                        else {
+                            continue;
+                        };
+                        let Ty::Harness(params, ret) = self.types.get(ty).clone() else {
+                            continue;
+                        };
+                        let spans = decl.params.iter().map(|p| p.span);
+                        let held: Vec<_> = params
+                            .iter()
+                            .copied()
+                            .zip(spans)
+                            .chain(std::iter::once((ret, decl.name.span)))
+                            .collect();
+                        for (t, span) in held {
+                            if self.types.holds_quote(t) {
+                                self.report(
+                                    Origin::Module(module),
+                                    Code::QuoteUnchecked,
+                                    span,
+                                    format!(
+                                        "an entry's parameters and result cannot hold a \
+                                         `Quote` (`{}`): they cross the session, which cannot \
+                                         check one",
+                                        decl.name.name
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}

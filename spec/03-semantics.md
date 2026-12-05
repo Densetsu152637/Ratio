@@ -43,7 +43,10 @@ be generic.
 Records are structural: two record types with the same fields are the same type. A record value
 must have exactly the declared fields (no width subtyping), and a required field may stand
 where the same field is declared optional; spread against a declared record type takes only the
-fields it declares, so it builds narrower records explicitly. Enums are nominal.
+fields it declares, so it builds narrower records explicitly. Enums are nominal. `Quote` (below)
+is an opaque built-in: it has its own type digest, its fields are read-only, it cannot be built
+by a literal, a spread or a conversion, and it is never equal in type to a record with the same
+fields; the record rule above does not apply to it.
 
 **Subtyping** is deliberately small:
 
@@ -81,6 +84,7 @@ structured generation constrains the model to (chapter 05).
 | `Bool`, `Int`, `Float`, `Str` (and every text type) | `boolean`, `integer`, `number`, `string` |
 | `Duration` | `string`, pattern `^[0-9]+(ms\|s\|m\|h)$` |
 | `Money` | `string`, pattern `^\$[0-9]+(\.[0-9]{1,6})?$` |
+| `Quote` | `string`, `minLength` 1, and a `description` that starts with the sentence "Copy this exactly as written in the source text, word for word." (a field's own description follows it, in the same `description`); the value form differs from the schema form, as `Duration`'s does |
 | `()` | `null` |
 | `T?` (field), and a field `b?: T` | the field is not `required`, and has `T`'s schema (`null` is not a value of it) |
 | `T?` (elsewhere) | `anyOf: [T, null]` |
@@ -104,8 +108,8 @@ anchors, and `\`-escapes of punctuation and `d`, `w`, `s`, `D`, `W`, `S`, `n`, `
 canonical JSON and is part of the IR hash: no whitespace; a schema object's keys in the fixed
 order `$ref`, `type`, `const`, `enum`, `anyOf`, `oneOf`, `properties`, `required`,
 `additionalProperties`, `propertyNames`, `prefixItems`, `items`, `pattern`, then a field's
-`description`, `minItems`, `maxItems`, `minimum`, `maximum`, `pattern`, `examples`, and `$defs`
-last at the root; `properties` and `required` in field-name order (by UTF-8 bytes); `enum`
+`description`, `minItems`, `maxItems`, `minLength`, `minimum`, `maximum`, `pattern`, `examples`,
+and `$defs` last at the root; `properties` and `required` in field-name order (by UTF-8 bytes); `enum`
 values, `oneOf` cases and `$defs` in declaration and first-met order.
 
 **Type digests.** Every schema-able type also has a **type digest**: `sha256` over its canonical
@@ -115,11 +119,56 @@ form leaves out field descriptions and refinements, which change the schema but 
 the type has. The canonical form is `ratio-type-1;` followed by the type's form, then the
 definition of each enum met, numbered from 0 in the order first met (depth first, left to
 right):
-`bool`, `int`, `float`, `duration`, `money`, `str`, `user_text`, `brief`, `json`, `unit`,
+`bool`, `int`, `float`, `duration`, `money`, `str`, `user_text`, `brief`, `json`, `quote`, `unit`,
 `untrusted(T)`, `secret(T)`, `opt(T)`, `list(T)`, `map(K,V)`, `tuple(A,B,…)`,
 `record("a":A,"b"?:B)` (fields in name order by UTF-8 bytes, names as JSON strings), and `#n` for the n-th enum
 (with its type arguments substituted), defined as `;#n="Name"{"v1","v2":record(…),…}` with the
 variants in declaration order.
+
+### Quote: a verified excerpt
+
+`Quote` is a built-in type for text a model **copied** from the evidence it was shown. Only the
+interpreter makes one: by finding the model's string in the evidence (chapter 05, "Quoted
+fields"), or `text.locate` (chapter 06, `data`), which runs the same check. So every `Quote` that
+exists was found, and a function that takes a `Quote` or a `Quoted<T>` states that requirement in
+its signature.
+
+```ratio
+type Quote = {              // opaque: its fields can be read, and it cannot be built
+  text: Untrusted<Str>,     // the source's own characters [start, end), never the model's copy
+  label: Untrusted<Str>,    // the label of the first section with a hit: "artifact", "input", "source"
+  source: Int,              // that section's index among the call's evidence sections, from 0
+  start: Int, end: Int,     // character offsets in that section's text; end is exclusive
+  found: [Int],             // every section with a hit, ascending; `source` is `found[0]`
+  matches: Int,             // distinct start offsets of hits over all sections, at most 1,000
+}
+type Quoted<T> = { value: T, quote: Quote }   // a claim with its evidence (an ordinary record)
+```
+
+- **Opaque and nominal.** A `Quote` has its own type digest (`quote`), read-only fields, no
+  literal, no spread and no conversion from or to a record, and it is never the same type as a
+  user record that happens to have its fields. It has no decoder: `C0054` refuses a type that
+  holds one in `json.decode`, in a package's `state`, in an entry's parameters and result, and in
+  the value of `cached`, `memo` and `once` (a hit restored from a tape or a store is checked for
+  its shape only, so it could carry a `Quote` nobody checked), and refuses to spread one. A
+  generic function whose body may reach one of these at a type that mentions a type parameter is
+  refused where it is instantiated at a type holding a `Quote`, called or named as a value, with
+  the code of the built-in it reaches (`C0054`, or `C0055` for `model.chat_as` and
+  `think.steps`). A generic function reaches what it calls only if it is itself generic: a
+  callee without type parameters carries none forward, and a generic caller of a generic callee
+  counts whatever its type arguments are, so the rule may refuse more than it must;
+  `run_harness` never offers a model a harness that takes one (chapter 07). `json.encode` writes a
+  `Quote` as its record, for logs and events; that JSON does not decode back.
+- **Taint.** `Untrusted<Quote>` is `Quote`: `text` and `label` are untrusted text, the integers
+  are trusted scalars. A quote is a statement of **attribution** (the text is in the evidence),
+  never of safety: grounded text is still data, and nothing converts a `Quote` to trusted text but
+  `trust`, `as_task` and `declassify`.
+- **Model-derived numbers.** Where a model pointed decides `start`, `end`, `source`, `found` and
+  `matches`, and whether an optional `Quote` is present: they are model-derived for `C0039` and
+  `C0053`, as a model's confidence is.
+- **Labels.** A `Quote` carries the labels of every section the check examined and of the
+  reply, a section that held no hit included (whether it held one is a fact the result depends
+  on); the labels of `text.locate`'s result are those of its source and its quote.
 
 ## Taint: `Untrusted<T>`
 
@@ -163,7 +212,7 @@ pull-request comments and issue bodies that automation prompts embed. It is untr
 | `[A]`, `A?`, `(A, B)`, `Map<K, V>` | `[Untrusted<A>]`, `Untrusted<A>?`, … (map keys follow the same rule) |
 | `{ a: A, b: B }` | `{ a: Untrusted<A>, b: Untrusted<B> }` |
 | other enum | the same variants with untrusted payloads |
-| `Json`, `Image` | itself, already untrusted by construction |
+| `Json`, `Image`, `Quote` | itself, already untrusted by construction (`Quote`'s `text` and `label` are untrusted, its other fields are scalars) |
 | `Untrusted<A>` | `Untrusted<A>` |
 | a type parameter `T` | `Untrusted<T>`, kept abstract until instantiated |
 
@@ -239,7 +288,8 @@ same analysis, `C0053` warns when a trust site (`trust`, `as_task`, `declassify`
 by model-derived conditions, as in `if (c.confidence ?? 0.0) > 0.9 { trust(c.value, because:
 "confident") }`: the site is audited already, and the warning tells the reviewer that a model's
 own signal decided it. `@allow(model_guard)` silences it too. No built-in takes a confidence to
-widen anything.
+widen anything. A `Quote`'s `start`, `end`, `source`, `found` and `matches`, and whether an
+optional `Quote` is present, are model-derived in the same way.
 
 Rejected: dynamic taint tracking at run time only. It finds the mistake after a turn has spent
 tokens, and cannot be listed for review before a package is enabled. Rejected: no taint, framing
@@ -529,7 +579,7 @@ type Error = {
 | `ToolFailed` | A tool ran and reported failure (`data`: tool, exit code, output excerpt) | Yes |
 | `ModelFailed` | An endpoint error, an empty reply, a refusal, or a reply that could not be parsed as tool calls | Yes |
 | `RateLimited` | A usage limit the session's resume policy chose not to wait out | Yes |
-| `SchemaMismatch` | Structured output or `json.decode` did not match the schema after repairs (`data`: violations) | Yes |
+| `SchemaMismatch` | Structured output or `json.decode` did not match the schema after repairs (`data`: violations; a violation may be a `Quote` not found in the evidence, with a pointer and a fixed message, chapter 05) | Yes |
 | `Budget { which }` | `tokens`, `cost`, `steps`, `wall`, `model_calls`, `tool_calls`, `depth`, `call_depth`, `heap`, `width` ran out | Only outside the scope whose budget ran out |
 | `Timeout` | A `with timeout` or a `timeout:` argument elapsed | Yes |
 | `Cancelled` | The session was stopped for good, a `race` sibling won, a `par` sibling failed, or a `par_fold` stopped | No (observed by `defer`) |

@@ -90,6 +90,10 @@ type WebText = Untrusted<Str>
 type Labelled = Secret<Untrusted<Str>>
 type Briefed = { brief: Brief, user: UserText }
 type Results = Result<[Int]>
+type Cited = { plain: Quote, @len(0, 3) more: [Quote], /// Where it is
+  said: Quote? }
+type Evidence = Untrusted<Quote>
+type Excerpt = Quote
 fn f() -> Int { 1 }
 "#;
 
@@ -130,6 +134,19 @@ fn schemas_are_derived_canonically() {
         ("WebText", r#"{"type":"string"}"#),
         ("Labelled", r#"{"type":"string"}"#),
         (
+            "Cited",
+            concat!(
+                r#"{"type":"object","properties":{"more":{"type":"array","items":{"type":"string","description":"Copy this exactly as written in the source text, word for word.","minLength":1},"minItems":0,"maxItems":3},"#,
+                r#""plain":{"type":"string","description":"Copy this exactly as written in the source text, word for word.","minLength":1},"#,
+                r#""said":{"type":"string","description":"Copy this exactly as written in the source text, word for word. Where it is","minLength":1}},"#,
+                r#""required":["more","plain"],"additionalProperties":false}"#
+            ),
+        ),
+        (
+            "Excerpt",
+            r#"{"type":"string","description":"Copy this exactly as written in the source text, word for word.","minLength":1}"#,
+        ),
+        (
             "Results",
             concat!(
                 r#"{"oneOf":[{"type":"object","properties":{"kind":{"const":"ok"},"value":{"type":"array","items":{"type":"integer"}}},"required":["kind","value"],"additionalProperties":false},"#,
@@ -167,6 +184,11 @@ fn digests_keep_labels_and_are_fixed() {
         (
             "Briefed",
             r#"ratio-type-1;record("brief":brief,"user":user_text)"#,
+        ),
+        ("Evidence", "ratio-type-1;quote"),
+        (
+            "Cited",
+            r#"ratio-type-1;record("more":list(quote),"plain":quote,"said":opt(quote))"#,
         ),
         (
             "Tree",
@@ -718,4 +740,27 @@ pub harness run(x: Untrusted<Str>) -> Untrusted<Str> {
         !done.complete,
         "the load's name is computed, so its sites are unknown"
     );
+}
+
+#[test]
+fn a_harness_taking_a_quote_is_not_runnable_by_models() {
+    let (loaded, checked) = check(
+        r"
+pub harness takes(q: Quote) -> Int { q.start }
+pub harness plain(n: Int) -> Int { n }
+",
+    );
+    let mut checked = checked;
+    let report = checked.harness_check(&loaded);
+    let takes = &report.harnesses[0];
+    assert!(
+        takes
+            .runnable_by_models
+            .as_ref()
+            .unwrap_err()
+            .contains("`Quote`"),
+        "{:?}",
+        takes.runnable_by_models
+    );
+    assert!(report.harnesses[1].runnable_by_models.is_ok());
 }

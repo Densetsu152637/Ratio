@@ -15,11 +15,11 @@ module has its own page.
 | `context` | [context.md](context.md) | Conversations, transcripts, pins, compaction, notices, token budgets, safe points, large inputs | 35 |
 | `session` | [session.md](session.md) | The user, approvals, notifications, plans, checkpoints, branches | 22 |
 | `state` | [session.md](session.md#state-package-state) | The package's declared state | 4 |
-| `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators (17 submodules) | 238 |
+| `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators (17 submodules) | 239 |
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
 | `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **505** |
+| **Total** | | | **506** |
 
 ## How entries are written
 
@@ -103,12 +103,17 @@ type Sampling = { }  // fields: chapter 05
 enum ToolChoice { auto, no_tools, required, Named { name: Str } }
 type GenOpts = { model?: ModelRef, effort?: Effort, thinking?: Thinking, sampling?: Sampling,
                  tool_choice?: ToolChoice, repairs?: Int, timeout?: Duration, title?: Str,
-                 decoding?: Decoding }   // decoding: chapter 05, Structured generation
+                 decoding?: Decoding,    // decoding: chapter 05, Structured generation
+                 quote?: QuoteOpts }     // quote: chapter 05, Quoted fields (not part of a request's digest)
+type QuoteOpts = { ground?: [Str], exact?: Bool, repair?: Bool, min_chars?: Int, max_chars?: Int }
+type QuoteCount = { checked: Int, missed: Int, repairs: Int }   // Rated.quotes
+type Quoted<T> = { value: T, quote: Quote }   // `Quote`: chapter 03, a built-in type
 enum Decoding { auto, constrained, prompted }   // auto when absent
 type Usage = { prompt_tokens: Int, completion_tokens: Int, cached_tokens: Int,
                reasoning_tokens?: Int, cost?: Money, model: Str, duration: Duration }
 type Rated<T> = { value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int,
-                  mechanism?: Mechanism }   // what the host says enforced the schema
+                  mechanism?: Mechanism,    // what the host says enforced the schema
+                  quotes?: QuoteCount }     // present when T holds a Quote (chapter 05, Quoted fields)
 enum Mechanism { native, grammar }
 type Cascaded<T> = { value: Untrusted<T>, accepted: Bool, tier: Int, confidence?: Float,
                      attempts: [CascadeAttempt], stopped: CascadeStop }

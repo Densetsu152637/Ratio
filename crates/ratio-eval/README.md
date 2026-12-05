@@ -1037,6 +1037,25 @@ anywhere else in a request (`Invalid`). The contract suite ([`src/host_tests.rs`
 `decoding`) checks a host's side. Tests: `tests/decoding.rs` (which also pins the request digests
 of the calls that existed before, and of the `conformance/tests/` cases).
 
+### Quoted fields (slice G1)
+
+A `Quote` in a structured reply's type is checked against the evidence by
+[`src/model/quote.rs`](src/model/quote.rs): the match rule (normalising white space, ignorables
+and quote and dash forms; a Knuth-Morris-Pratt search over code points, in the text as the program
+has it and as the model was shown it, whose inserted `\` come from
+`prompt::framing::defuse_inserts`), the plan of a call (its evidence sections, `ground`, the
+bounds) and `model.resolve_quotes`, an internal pure built-in that does the work of one reply's
+quotes so a large check offloads to the pool like any large built-in, with the same value, labels
+and charges. `ModelTask` runs the reply in three steps: decode its shape (the quote strings are
+collected, a schema failure repairs as before), charge and resolve the quotes, decode again with
+the outcomes (`json::QuoteMode`: a quote not found is a violation, repaired while repairs remain;
+after the last attempt it is absent where its position can be, and `SchemaMismatch` where it
+cannot). `Rated.quotes` carries the counts; `GenOpts.quote` is left out of a request's digest
+(`host::bridge::model_digest_args`). A prompt section keeps the length `model.fit` cut it to
+(`Section::kept`), so the marker is no evidence. `text.locate` is the same check as a pure
+built-in. Tests: `tests/quote.rs`, the shared vectors of `conformance/quote/`, and the unit tests
+of `quote.rs`.
+
 ## The test runner and scored suites (slice T)
 
 [`src/testing.rs`](src/testing.rs) is `ratio test`'s library half: the **testing host** (a

@@ -48,7 +48,7 @@ use ratio_syntax::ast::{
 use crate::analysis::{Effects, Results};
 use crate::check::{Checker, FnKind, ItemSig};
 use crate::diag::Code;
-use crate::tables::{ArgSource, Key, LocalId, Origin, PatRes, Res};
+use crate::tables::{ArgSource, ItemRef, Key, LocalId, Origin, PatRes, Res};
 use crate::types::{EnumId, Ty, TypeId};
 
 /// Why a generic declaration instantiated at a secret is refused.
@@ -79,6 +79,9 @@ struct St<'r> {
     trust: Vec<(Span, String)>,
     /// Secrets passed where the callee cannot see their label (errors, not silenced).
     errors: Vec<(Span, String)>,
+    /// Calls of a declaration that may restore a value of its type parameters, with their
+    /// type arguments (`C0054` where one holds a `Quote`).
+    quotes: Vec<(Span, Vec<TypeId>, u8)>,
     depth: usize,
     /// What the calls written in each enclosing closure body may do, innermost last.
     acc: Vec<Effects>,
@@ -105,6 +108,7 @@ impl Checker<'_> {
         let mut found: Vec<(ModuleId, Span, String)> = Vec::new();
         let mut trusted: Vec<(ModuleId, Span, String)> = Vec::new();
         let mut errors: Vec<(ModuleId, Span, String)> = Vec::new();
+        let mut quotes: Vec<(ModuleId, Span, Vec<TypeId>, u8)> = Vec::new();
         for m in 0..self.loaded.modules.len() {
             if !self.checked[m] {
                 continue;
@@ -137,6 +141,7 @@ impl Checker<'_> {
                     warnings: Vec::new(),
                     trust: Vec::new(),
                     errors: Vec::new(),
+                    quotes: Vec::new(),
                     depth: 0,
                     acc: Vec::new(),
                     closures: HashMap::new(),
@@ -166,6 +171,7 @@ impl Checker<'_> {
                 st.collect = true;
                 self.lint_item(&mut st, &item.kind);
                 errors.extend(st.errors.into_iter().map(|(s, w)| (module, s, w)));
+                quotes.extend(st.quotes.into_iter().map(|(s, t, k)| (module, s, t, k)));
                 if !allowed {
                     found.extend(st.warnings.into_iter().map(|(s, w)| (module, s, w)));
                     trusted.extend(st.trust.into_iter().map(|(s, w)| (module, s, w)));
@@ -191,10 +197,64 @@ impl Checker<'_> {
                 errors.push((*module, *span, SECRET_INSTANCE.to_owned()));
             }
         }
+        self.quote_instances(results, quotes);
         errors.sort_by_key(|(m, s, _)| (*m, s.start, s.end));
         errors.dedup_by_key(|(m, s, _)| (*m, s.start, s.end));
         for (module, span, message) in errors {
             self.report(Origin::Module(module), Code::Secret, span, message);
+        }
+    }
+
+    /// `C0054` where a generic declaration that may restore a value of its type parameters is
+    /// instantiated at a type holding a `Quote`: by a call (`quotes`), or named as a value.
+    fn quote_instances(
+        &mut self,
+        results: &Results,
+        mut quotes: Vec<(ModuleId, Span, Vec<TypeId>, u8)>,
+    ) {
+        for (module, span, r, targs) in &results.value_uses {
+            let Origin::Module(m) = r.origin else {
+                continue;
+            };
+            let kinds = results
+                .summaries
+                .get(&(m, r.index))
+                .map_or(0, |s| s.quote_generic);
+            if kinds != 0 {
+                quotes.push((*module, *span, targs.clone(), kinds));
+            }
+        }
+        quotes.sort_by_key(|(m, s, _, k)| (*m, s.start, s.end, *k));
+        quotes.dedup_by_key(|(m, s, _, k)| (*m, s.start, s.end, *k));
+        for (module, span, targs, kinds) in quotes {
+            let Some(t) = targs.iter().find(|t| self.types.holds_quote(**t)) else {
+                continue;
+            };
+            let shown = self.types.display(*t);
+            for (bit, code, keepers) in [
+                (
+                    crate::analysis::QUOTE_UNCHECKED,
+                    Code::QuoteUnchecked,
+                    "`cached`, `memo`, `once` or `json.decode`",
+                ),
+                (
+                    crate::analysis::QUOTE_NO_EVIDENCE,
+                    Code::QuoteNoEvidence,
+                    "`model.chat_as` or `think.steps`",
+                ),
+            ] {
+                if kinds & bit == 0 {
+                    continue;
+                }
+                self.report(
+                    Origin::Module(module),
+                    code,
+                    span,
+                    format!(
+                        "a generic function that may pass a value of its type parameter to {keepers}                          cannot be instantiated at `{shown}`, which holds a `Quote`: nothing there                          can check one"
+                    ),
+                );
+            }
         }
     }
 
@@ -1092,6 +1152,10 @@ impl Checker<'_> {
 
     /// A call: walks its parts, reports it if it is a watched effect under model-only guards,
     /// and says whether its result is derived.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one walk of a call: effects, derived, guards, then the instance rules"
+    )]
     fn lint_call(
         &self,
         st: &mut St<'_>,
@@ -1203,10 +1267,33 @@ impl Checker<'_> {
                 ),
             ));
         }
-        if st.collect && effects.intersects(Effects::SINK) {
-            self.secret_into_generic(st, span, callee, args, lhs, info);
+        if st.collect {
+            if effects.intersects(Effects::SINK) {
+                self.secret_into_generic(st, span, callee, args, lhs, info);
+            }
+            Self::note_quote_instance(st, span, info);
         }
         derived
+    }
+
+    /// Notes a call of a generic declaration that may restore a value of its type parameters,
+    /// for [`Checker::quote_instances`].
+    fn note_quote_instance(st: &mut St<'_>, span: Span, info: Option<&crate::tables::CallInfo>) {
+        if let Some(info) = info
+            && let Some(ItemRef {
+                origin: Origin::Module(m),
+                index,
+            }) = info.callee
+            && !info.type_args.is_empty()
+            && let Some(kinds) = st
+                .results
+                .summaries
+                .get(&(m, index))
+                .map(|s| s.quote_generic)
+            && kinds != 0
+        {
+            st.quotes.push((span, info.type_args.clone(), kinds));
+        }
     }
 
     /// A trust site decided by a model's own signal (`C0053`): the site is audited

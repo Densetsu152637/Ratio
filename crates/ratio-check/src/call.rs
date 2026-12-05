@@ -262,6 +262,14 @@ impl Checker<'_> {
                         );
                     }
                 }
+                if let Origin::Std(s) = r.origin {
+                    let named: Vec<(String, TypeId)> = pairs
+                        .iter()
+                        .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
+                        .collect();
+                    let module = self.std[s].name;
+                    self.quote_call_rules(b, module, &name, &named, span);
+                }
                 if matches!(r.origin, Origin::Module(_)) {
                     let targs = pairs.iter().map(|(_, t)| *t).collect();
                     self.records.value_uses.push((b.module, span, r, targs));
@@ -752,8 +760,75 @@ impl Checker<'_> {
         }
     }
 
+    /// `C0054` and `C0055`: a `Quote` in the type argument of a built-in that cannot check one
+    /// (chapter 03, `Quote`; chapter 05, "Quoted fields"). `named` are the call's type
+    /// arguments with the names the built-in's signature gives them.
+    fn quote_call_rules(
+        &mut self,
+        b: &Body,
+        module: &str,
+        fname: &str,
+        named: &[(String, TypeId)],
+        span: Span,
+    ) {
+        let (param, code, why) = match (module, fname) {
+            ("json", "decode") => (
+                "T",
+                Code::QuoteUnchecked,
+                "a `Quote` is made only by checking a model's reply against its evidence, never decoded from JSON",
+            ),
+            ("control", "cached" | "once") => (
+                "T",
+                Code::QuoteUnchecked,
+                "a cached value may be restored from a tape or a store, which cannot check a `Quote`",
+            ),
+            ("control", "memo") => (
+                "R",
+                Code::QuoteUnchecked,
+                "a memoised value may be restored from a tape, which cannot check a `Quote`",
+            ),
+            ("model", "chat_as") => (
+                "T",
+                Code::QuoteNoEvidence,
+                "a conversation's messages are not evidence a `Quote` can be checked against",
+            ),
+            ("think", "steps") => (
+                "A",
+                Code::QuoteNoEvidence,
+                "the steps' notes are not evidence a `Quote` can be checked against",
+            ),
+            _ => return,
+        };
+        let Some((_, t)) = named.iter().find(|(n, _)| n == param) else {
+            return;
+        };
+        let t = self.types.resolve(*t);
+        if t != TypeId::ERROR && self.types.has_params(t) {
+            // A generic body: what the type holds depends on the call site that instantiates
+            // it, which `quote_instances` refuses once the summaries are known.
+            let bit = if code == Code::QuoteUnchecked {
+                crate::analysis::QUOTE_UNCHECKED
+            } else {
+                crate::analysis::QUOTE_NO_EVIDENCE
+            };
+            self.records.quote_params.push((b.module, span, bit));
+        }
+        if t != TypeId::ERROR && !self.types.has_vars(t) && self.types.holds_quote(t) {
+            let shown = self.types.display(t);
+            self.report(
+                b.origin(),
+                code,
+                span,
+                format!("`{module}.{fname}` cannot take `{shown}`, which holds a `Quote`: {why}"),
+            );
+        }
+    }
+
     /// The type a read of field `name` of a value of type `t` gives.
     fn field_type(&mut self, t: TypeId, name: &str) -> Option<TypeId> {
+        if matches!(self.types.get(t), Ty::Quote) {
+            return self.types.quote_field(name);
+        }
         let Ty::Record(fields) = self.types.get(t).clone() else {
             return None;
         };
@@ -1863,6 +1938,15 @@ impl Checker<'_> {
             if traits.schema.contains(&pname) {
                 self.require_schema(b, t, span, &format!("`{name}`'s type argument `{pname}`"));
             }
+        }
+        if let Some((module, fname)) = &std_name {
+            let named: Vec<(String, TypeId)> = sig
+                .type_params
+                .iter()
+                .zip(targs.iter())
+                .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
+                .collect();
+            self.quote_call_rules(b, module, fname, &named, span);
         }
         if traits.secret_answers && !plain_questions(args, &slots) {
             // Answers are secret unless every question is written out without `secret: true`.
