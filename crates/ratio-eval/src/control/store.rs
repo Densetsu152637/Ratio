@@ -14,7 +14,9 @@
 //! session's key, over its kind, package, key, type digest, expiry and payload. A record whose
 //! seal does not verify is refused, so a journal edited or replaced outside the daemon (a value
 //! with its labels stripped, a value moved to another key or type) is never read back; a host
-//! that loses or replaces its storage loses entries, never labels.
+//! that loses or replaces its storage loses entries, never labels. The seal's domain includes the
+//! store's epoch ([`SessionStore::with_epoch`]; 0 for [`SessionStore::new`]), so records sealed in
+//! one epoch are refused by a store of another.
 //!
 //! **Bounds.** Cache records hold at most [`MAX_CACHE_BYTES`] of payload per session (the oldest
 //! are evicted first; a larger value is not stored); a state record at most

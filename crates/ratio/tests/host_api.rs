@@ -99,15 +99,24 @@ fn constant_texts_list_what_the_source_fixes() {
     assert_eq!(
         named,
         vec![
-            ("GREETING".to_owned(), "Hello, world."),
-            ("review.system[0]".to_owned(), "You review code."),
+            ("main.ratio::GREETING".to_owned(), "Hello, world."),
+            (
+                "main.ratio::review.system[0]".to_owned(),
+                "You review code."
+            ),
             (
                 "review.instruct[1]".to_owned(),
                 "Find the cause of the failure."
             ),
-            ("review.note[2]".to_owned(), "No issue was given."),
-            ("review.note[3]".to_owned(), "Be brief."),
-            ("review.instruct[4]".to_owned(), "Reply in English."),
+            (
+                "main.ratio::review.note[2]".to_owned(),
+                "No issue was given."
+            ),
+            ("main.ratio::review.note[3]".to_owned(), "Be brief."),
+            (
+                "main.ratio::review.instruct[4]".to_owned(),
+                "Reply in English."
+            ),
         ],
         "a number, an interpolated constant and the `task issue` section are not fixed texts"
     );
@@ -145,4 +154,26 @@ fn the_store_epoch_is_part_of_the_seal() {
     // An empty store's snapshot has nothing to refuse; the record-level tests are in the
     // store's own unit tests (`seals_of_different_epochs_never_verify_against_each_other`).
     assert_eq!(one.snapshot().len(), 0);
+}
+
+#[test]
+fn render_prompt_keeps_the_labels_of_a_secret_value() {
+    let (_, prepared) = load(SOURCE);
+    let entry = prepared.find("main.ratio", "build").unwrap();
+    let secret = ratio::Value::text("token").with_labels(ratio::Labels::source(0));
+    let eval = ratio::evaluate(
+        Arc::clone(&prepared),
+        entry,
+        vec![secret],
+        ratio::Limits::default(),
+        ratio::CancelToken::new(),
+    )
+    .unwrap();
+    let ratio::Outcome::Returned(prompt) = ratio::block_on(eval).outcome else {
+        panic!("raised")
+    };
+    let rendered = ratio::render_prompt(&prepared, &prompt).expect("renders");
+    assert_ne!(rendered.labels(), ratio::Labels::NONE);
+    let plain = ratio::render_prompt(&prepared, &run(&prepared, "build", "ok")).unwrap();
+    assert_eq!(plain.labels(), ratio::Labels::NONE);
 }

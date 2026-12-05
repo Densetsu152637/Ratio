@@ -26,6 +26,7 @@ pub struct ConstText {
     pub module: String,
     /// The item's name: the constant, or the prompt.
     pub item: String,
+    /// Whether the text is a constant or which section of a prompt it is.
     pub kind: TextKind,
     /// For a prompt section, its position among the prompt's fixed texts, in source order
     /// (0 for a constant); with `item` and `kind` it names the text.
@@ -34,17 +35,23 @@ pub struct ConstText {
 }
 
 impl ConstText {
-    /// A stable name for the text: `item` for a constant, `item.kind[index]` for a section
-    /// (`greet.instruct[0]`).
+    /// A stable name, unique in the package: `module::item` for a constant,
+    /// `module::item.kind[index]` for a section (`main.ratio::greet.instruct[0]`).
     #[must_use]
     pub fn name(&self) -> String {
         match self.kind {
-            TextKind::Const => self.item.clone(),
-            TextKind::Section(k) => format!("{}.{}[{}]", self.item, k.name(), self.index),
+            TextKind::Const => format!("{}::{}", self.module, self.item),
+            TextKind::Section(k) => format!(
+                "{}::{}.{}[{}]",
+                self.module,
+                self.item,
+                k.name(),
+                self.index
+            ),
         }
     }
 
-    /// `sha256:` and the hex digest of the text's bytes.
+    /// `sha256:<hex>` of the text's UTF-8 bytes.
     #[must_use]
     pub fn hash(&self) -> String {
         format!(
