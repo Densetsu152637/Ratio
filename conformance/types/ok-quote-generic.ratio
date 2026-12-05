@@ -1,0 +1,21 @@
+// expect: check-ok
+
+// A function without type parameters cannot carry one forward: `g` is generic, but what it
+// restores goes through `f`, which restores an `Int`, so `g` may be instantiated at a `Quote`.
+
+fn keep<T>(f: fn() -> T) -> T {
+  cached("k", f, scope: session)
+}
+
+fn f() -> Int {
+  keep(|| 1)
+}
+
+fn g<T>(x: T) -> T {
+  let n = f()
+  x
+}
+
+fn use_g(text_in: Untrusted<Str>) -> Quote? {
+  g(text.locate(text_in, "abcd"))
+}

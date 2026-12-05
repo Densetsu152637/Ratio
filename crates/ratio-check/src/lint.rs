@@ -81,7 +81,7 @@ struct St<'r> {
     errors: Vec<(Span, String)>,
     /// Calls of a declaration that may restore a value of its type parameters, with their
     /// type arguments (`C0054` where one holds a `Quote`).
-    quotes: Vec<(Span, Vec<TypeId>)>,
+    quotes: Vec<(Span, Vec<TypeId>, u8)>,
     depth: usize,
     /// What the calls written in each enclosing closure body may do, innermost last.
     acc: Vec<Effects>,
@@ -108,7 +108,7 @@ impl Checker<'_> {
         let mut found: Vec<(ModuleId, Span, String)> = Vec::new();
         let mut trusted: Vec<(ModuleId, Span, String)> = Vec::new();
         let mut errors: Vec<(ModuleId, Span, String)> = Vec::new();
-        let mut quotes: Vec<(ModuleId, Span, Vec<TypeId>)> = Vec::new();
+        let mut quotes: Vec<(ModuleId, Span, Vec<TypeId>, u8)> = Vec::new();
         for m in 0..self.loaded.modules.len() {
             if !self.checked[m] {
                 continue;
@@ -171,7 +171,7 @@ impl Checker<'_> {
                 st.collect = true;
                 self.lint_item(&mut st, &item.kind);
                 errors.extend(st.errors.into_iter().map(|(s, w)| (module, s, w)));
-                quotes.extend(st.quotes.into_iter().map(|(s, t)| (module, s, t)));
+                quotes.extend(st.quotes.into_iter().map(|(s, t, k)| (module, s, t, k)));
                 if !allowed {
                     found.extend(st.warnings.into_iter().map(|(s, w)| (module, s, w)));
                     trusted.extend(st.trust.into_iter().map(|(s, w)| (module, s, w)));
@@ -210,34 +210,40 @@ impl Checker<'_> {
     fn quote_instances(
         &mut self,
         results: &Results,
-        mut quotes: Vec<(ModuleId, Span, Vec<TypeId>)>,
+        mut quotes: Vec<(ModuleId, Span, Vec<TypeId>, u8)>,
     ) {
         for (module, span, r, targs) in &results.value_uses {
             let Origin::Module(m) = r.origin else {
                 continue;
             };
-            if results
+            let kinds = results
                 .summaries
                 .get(&(m, r.index))
-                .is_some_and(|s| s.quote_generic)
-            {
-                quotes.push((*module, *span, targs.clone()));
+                .map_or(0, |s| s.quote_generic);
+            if kinds != 0 {
+                quotes.push((*module, *span, targs.clone(), kinds));
             }
         }
-        quotes.sort_by_key(|(m, s, _)| (*m, s.start, s.end));
-        quotes.dedup_by_key(|(m, s, _)| (*m, s.start, s.end));
-        for (module, span, targs) in quotes {
-            if let Some(t) = targs.iter().find(|t| self.types.holds_quote(**t)) {
-                let shown = self.types.display(*t);
+        quotes.sort_by_key(|(m, s, _, k)| (*m, s.start, s.end, *k));
+        quotes.dedup_by_key(|(m, s, _, k)| (*m, s.start, s.end, *k));
+        for (module, span, targs, kinds) in quotes {
+            let Some(t) = targs.iter().find(|t| self.types.holds_quote(**t)) else {
+                continue;
+            };
+            let shown = self.types.display(*t);
+            for (bit, code) in [
+                (crate::analysis::QUOTE_UNCHECKED, Code::QuoteUnchecked),
+                (crate::analysis::QUOTE_NO_EVIDENCE, Code::QuoteNoEvidence),
+            ] {
+                if kinds & bit == 0 {
+                    continue;
+                }
                 self.report(
                     Origin::Module(module),
-                    Code::QuoteUnchecked,
+                    code,
                     span,
                     format!(
-                        "a generic function that may keep a value of its type parameter past the call \
-                         that checked it (`cached`, `memo`, `once`, `json.decode`, a model's structured \
-                         reply) cannot be instantiated at `{shown}`, which holds a `Quote`: nothing there \
-                         can check one"
+                        "a generic function that may keep a value of its type parameter past the call                          that checked it (`cached`, `memo`, `once`, `json.decode`, a model's structured                          reply) cannot be instantiated at `{shown}`, which holds a `Quote`: nothing there                          can check one"
                     ),
                 );
             }
@@ -1271,13 +1277,14 @@ impl Checker<'_> {
                 index,
             }) = info.callee
             && !info.type_args.is_empty()
-            && st
+            && let Some(kinds) = st
                 .results
                 .summaries
                 .get(&(m, index))
-                .is_some_and(|s| s.quote_generic)
+                .map(|s| s.quote_generic)
+            && kinds != 0
         {
-            st.quotes.push((span, info.type_args.clone()));
+            st.quotes.push((span, info.type_args.clone(), kinds));
         }
     }
 

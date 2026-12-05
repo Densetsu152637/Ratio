@@ -1,0 +1,26 @@
+// expect: check-error C0054 at 20:41
+// expect: check-error C0054 at 25:3
+
+// A generic function is refused where it is instantiated at a type holding a `Quote` when it
+// may reach a restorer at its type parameter: named as a value, and through mutual recursion.
+
+fn keep<T>(f: fn() -> T) -> T {
+  cached("k", f, scope: session)
+}
+
+fn ping<T>(f: fn() -> T, n: Int) -> T {
+  if n == 0 { keep(f) } else { pong(f, n - 1) }
+}
+
+fn pong<T>(f: fn() -> T, n: Int) -> T {
+  ping(f, n)
+}
+
+fn by_value() -> Int {
+  let k: fn(fn() -> Quote?) -> Quote? = keep
+  0
+}
+
+fn recursive(text_in: Untrusted<Str>) -> Quote? {
+  ping(|| text.locate(text_in, "abcd"), 3)
+}

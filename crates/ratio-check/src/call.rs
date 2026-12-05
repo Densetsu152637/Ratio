@@ -806,7 +806,12 @@ impl Checker<'_> {
         if t != TypeId::ERROR && self.types.has_params(t) {
             // A generic body: what the type holds depends on the call site that instantiates
             // it, which `quote_instances` refuses once the summaries are known.
-            self.records.quote_params.push((b.module, span));
+            let bit = if code == Code::QuoteUnchecked {
+                crate::analysis::QUOTE_UNCHECKED
+            } else {
+                crate::analysis::QUOTE_NO_EVIDENCE
+            };
+            self.records.quote_params.push((b.module, span, bit));
         }
         if t != TypeId::ERROR && !self.types.has_vars(t) && self.types.holds_quote(t) {
             let shown = self.types.display(t);

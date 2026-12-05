@@ -131,6 +131,11 @@ pub struct Load {
     pub name: Option<String>,
 }
 
+/// [`Summary::quote_generic`]: a restorer that has no checker (`C0054`).
+pub const QUOTE_UNCHECKED: u8 = 1;
+/// [`Summary::quote_generic`]: a restorer that has no evidence (`C0055`).
+pub const QUOTE_NO_EVIDENCE: u8 = 2;
+
 /// What one item of a checked module may do, its own and through everything it names.
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
@@ -141,10 +146,12 @@ pub struct Summary {
     pub trust_sites: Arc<[usize]>,
     /// The `meta.harness` loads it reaches, by index into [`crate::Checked::loads`], sorted.
     pub loads: Arc<[usize]>,
-    /// Whether it may reach a built-in that cannot check a `Quote` (`json.decode`, `cached`,
-    /// `memo`, `once`, `model.chat_as`, `think.steps`) at a type that mentions a type
-    /// parameter: instantiated at a type holding a `Quote`, it would hold one there (`C0054`).
-    pub quote_generic: bool,
+    /// Whether a generic declaration may reach a built-in that cannot check a `Quote` at a type
+    /// that mentions a type parameter, so that instantiated at a type holding a `Quote` it would
+    /// hold one there: [`QUOTE_UNCHECKED`] for `json.decode`, `cached`, `memo` and `once`
+    /// (`C0054`), [`QUOTE_NO_EVIDENCE`] for `model.chat_as` and `think.steps` (`C0055`). It
+    /// spreads from a callee only into generic callers.
+    pub quote_generic: u8,
 }
 
 /// The entries of trust-site and load sets the analysis builds before it gives up and lists
@@ -164,7 +171,7 @@ pub(crate) struct Records {
     pub(crate) value_uses: Vec<(ModuleId, Span, ItemRef, Vec<TypeId>)>,
     /// Calls of a built-in that cannot check a `Quote`, at a type that mentions a type
     /// parameter of the enclosing declaration.
-    pub(crate) quote_params: Vec<(ModuleId, Span)>,
+    pub(crate) quote_params: Vec<(ModuleId, Span, u8)>,
 }
 
 /// The analysis's results.
@@ -212,7 +219,7 @@ impl Checker<'_> {
         let mut sites: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         let mut loads: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let mut quote_generic = vec![false; n];
+        let mut quote_generic = vec![0u8; n];
         for (m, table) in self.tables.iter().enumerate() {
             if !self.checked[m] {
                 continue;
@@ -280,9 +287,9 @@ impl Checker<'_> {
                 effects[from] = Effects::ALL;
             }
         }
-        for (module, span) in &records.quote_params {
+        for (module, span, bit) in &records.quote_params {
             if let Some((from, _)) = node(*module, span.start) {
-                quote_generic[from] = true;
+                quote_generic[from] |= bit;
             }
         }
         for (module, span, kind, ty, reason) in records.trust_sites {
@@ -336,12 +343,22 @@ impl Checker<'_> {
                 }
             }
         }
-        // Quote-restoring reach: a caller of a declaration that reaches one does too.
-        let mut work: Vec<usize> = (0..n).filter(|i| quote_generic[*i]).collect();
+        // Quote-restoring reach: a generic caller of a declaration that reaches one does too (a
+        // declaration without type parameters cannot carry one forward).
+        let generic: Vec<bool> = nodes
+            .iter()
+            .map(|(m, index)| {
+                matches!(
+                    self.sig(ItemRef { origin: Origin::Module(*m), index: *index }),
+                    ItemSig::Fn(sig) if !sig.type_params.is_empty()
+                )
+            })
+            .collect();
+        let mut work: Vec<usize> = (0..n).filter(|i| quote_generic[*i] != 0).collect();
         while let Some(i) = work.pop() {
             for &c in &callers[i] {
-                if !quote_generic[c] {
-                    quote_generic[c] = true;
+                if generic[c] && quote_generic[c] | quote_generic[i] != quote_generic[c] {
+                    quote_generic[c] |= quote_generic[i];
                     work.push(c);
                 }
             }

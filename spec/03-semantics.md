@@ -151,8 +151,12 @@ type Quoted<T> = { value: T, quote: Quote }   // a claim with its evidence (an o
   holds one in `json.decode`, in a package's `state`, in an entry's parameters and result, and in
   the value of `cached`, `memo` and `once` (a hit restored from a tape or a store is checked for
   its shape only, so it could carry a `Quote` nobody checked), and refuses to spread one. A
-  generic function whose body may reach one of these at a type parameter is refused where it is
-  instantiated at a type holding a `Quote`, called or named as a value;
+  generic function whose body may reach one of these at a type that mentions a type parameter is
+  refused where it is instantiated at a type holding a `Quote`, called or named as a value, with
+  the code of the built-in it reaches (`C0054`, or `C0055` for `model.chat_as` and
+  `think.steps`). A generic function reaches what it calls only if it is itself generic: a
+  callee without type parameters carries none forward, and a generic caller of a generic callee
+  counts whatever its type arguments are, so the rule may refuse more than it must;
   `run_harness` never offers a model a harness that takes one (chapter 07). `json.encode` writes a
   `Quote` as its record, for logs and events; that JSON does not decode back.
 - **Taint.** `Untrusted<Quote>` is `Quote`: `text` and `label` are untrusted text, the integers
