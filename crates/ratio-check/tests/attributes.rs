@@ -416,6 +416,7 @@ const EFFECTS: &[(&str, &str)] = &[
     ("think.critique", "model secrecy_sink"),
     ("think.revise", "model secrecy_sink"),
     ("think.verify", "model secrecy_sink"),
+    ("think.answer_from", "model secrecy_sink"),
     ("think.counterexample", "model secrecy_sink"),
     ("think.consensus", "model secrecy_sink"),
     ("think.reconcile", "model secrecy_sink"),
