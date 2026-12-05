@@ -274,8 +274,6 @@ pub mod suite {
         compare, parse_tasks, run, run_seed, scorer_seed, sign_test, wilson,
     };
 
-    pub use ratio_eval::testing::RunNotes;
-
     use crate::test::RunError;
 
     /// Checks, lowers and prepares the package `loaded` loaded: its program, its qualified
