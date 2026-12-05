@@ -37,7 +37,7 @@ use crate::frame::{Caps, FrameOrigin, Scope, Sees, Session, ToolSet};
 use crate::host::Host;
 use crate::machine::Outcome;
 use crate::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
-use crate::testing::{Counted, HeadlessTask, TestFiles, TestingHost};
+use crate::testing::{Counted, HeadlessTask, RunNotes, TestFiles, TestingHost};
 use crate::value::{Repr, Value};
 use crate::{CancelToken, Entry, Limits, Prepared};
 
@@ -409,19 +409,82 @@ pub type Tapes = Arc<dyn Fn(&str, u32) -> Option<String> + Send + Sync>;
 
 /// Where each run's host answers from.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum RunHost {
     /// The testing host, from the task's `ratio_fixtures.model`; with `keep`, each run's tape is
     /// returned in its result.
     Scripted { keep: bool },
     /// Recorded tapes, replayed strictly: `tapes(task id, run index)` gives each one's text.
     Replay(Tapes),
+    /// A host of the caller's own, one per run (a live engine's).
+    ///
+    /// `run` makes its runs **one at a time**, in task id then run index order, and calls `make`
+    /// once for each, just before the run starts. An engine that wants parallel runs builds the
+    /// `RunResult`s itself (that is not supported through this variant yet).
+    ///
+    /// Ratio builds the run's `Session` itself, with the scope of [`LiveRun::scope`] and the root
+    /// `turn`: the host cannot widen the scope or the budget, which Ratio's ledgers enforce. Ratio
+    /// records the run's tape over the host, so usage is read as for the scripted path, and
+    /// captures the run's `eval.score`, `eval.label` and `eval.expect` calls as the program makes
+    /// them, so a host cannot forge them. It does everything else itself too: the entry's
+    /// argument, the outcome, the scoring and the report. With `keep`, each run's tape is
+    /// returned in its result.
+    ///
+    /// A replay of the tape labels replies by the testing host's source rules, so a live host
+    /// whose rules label differently can give a replay report that differs from the live one.
+    Live { make: LiveHosts, keep: bool },
 }
+
+/// What a live run is: the facts a host needs to set up the run's host, as the scripted path
+/// sets up its own.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct LiveRun<'a> {
+    /// The suite being run (its name, limits and budget).
+    pub suite: &'a Suite,
+    /// The task this run answers: its id, text, raw line and `ratio_fixtures`.
+    pub task: &'a Task,
+    /// The run's index, from 0.
+    pub index: u32,
+    /// The run's seed: [`run_seed`] of the suite's name, the task's id and `index`.
+    pub seed: [u8; 32],
+    /// The scope the run's session has: unattended, `sees` only `secrets`, and the suite's
+    /// `budget`. Ratio builds the session with it; a host's own records must be within it.
+    pub scope: Scope,
+    /// The origin of the entry that is about to start. The host must tell its session the entry
+    /// has started (for `ScriptedHost`, `start_entry(origin)`), or the entry cannot open its
+    /// frame.
+    pub origin: FrameOrigin,
+}
+
+/// The host a caller gives one live run.
+///
+/// It answers the whole host contract, including the headless task's operations: `eval.task`
+/// (an `EvalTask` of the task's `id`, `text` and `raw`), `eval.is_headless` (true) and
+/// `eval.fixture` from the task's `ratio_fixtures`. `TestingHost::headless` is the reference.
+/// Ratio captures `eval.score`, `eval.label` and `eval.expect` itself, on their way to the host.
+pub struct LiveHost {
+    /// The host the entry runs against.
+    pub host: Arc<dyn Host>,
+}
+
+impl LiveHost {
+    /// A live run's host.
+    #[must_use]
+    pub fn new(host: Arc<dyn Host>) -> LiveHost {
+        LiveHost { host }
+    }
+}
+
+/// Makes the host of each live run.
+pub type LiveHosts = Arc<dyn Fn(&LiveRun<'_>) -> Result<LiveHost, String> + Send + Sync>;
 
 impl std::fmt::Debug for RunHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RunHost::Scripted { keep } => write!(f, "Scripted {{ keep: {keep} }}"),
             RunHost::Replay(_) => f.write_str("Replay"),
+            RunHost::Live { keep, .. } => write!(f, "Live {{ keep: {keep} }}"),
         }
     }
 }
@@ -917,13 +980,249 @@ fn entry_arg(p: &Prepared, kind: EntryKind, ty: u32, task: &Task) -> Result<Valu
     }
 }
 
-fn seed_of(suite: &str, task: &str, run: u32) -> [u8; 32] {
+/// The seed of a suite run: SHA-256 of `"ratio-suite"`, the suite's name, a zero byte, the
+/// task's id and the run's index as four little-endian bytes. It seeds the run's random
+/// generators (`ScriptedHost::with_seed`), so a host that seeds its own the same way draws the
+/// same numbers a scripted run does.
+#[must_use]
+pub fn run_seed(suite: &str, task: &str, run: u32) -> [u8; 32] {
     let mut s = b"ratio-suite".to_vec();
     s.extend_from_slice(suite.as_bytes());
     s.push(0);
     s.extend_from_slice(task.as_bytes());
     s.extend_from_slice(&run.to_le_bytes());
     ratio_check::sha256(&s)
+}
+
+/// The seed of a task's scorer: [`run_seed`] with the suite name `"score"` and run index 0, so
+/// every run of a task is scored from one seed, whatever the suite is called.
+#[must_use]
+pub fn scorer_seed(task: &str) -> [u8; 32] {
+    run_seed("score", task, 0)
+}
+
+/// A host that forwards everything to the host under it and, on the way, notes the run's
+/// `eval.score`, `eval.label` and `eval.expect` calls that the host answers, so a live run's
+/// notes are the program's own calls, as a scripted run's are, never the host's report.
+struct NoteHost {
+    inner: Arc<dyn Host>,
+    notes: std::sync::Mutex<RunNotes>,
+}
+
+impl NoteHost {
+    fn new(inner: Arc<dyn Host>) -> NoteHost {
+        NoteHost {
+            inner,
+            notes: std::sync::Mutex::new(RunNotes::default()),
+        }
+    }
+
+    fn notes(&self) -> RunNotes {
+        self.notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn note(&self, op: &crate::host::Operation) {
+        let text = |n: &str| {
+            op.args
+                .iter()
+                .find(|(k, _)| &**k == n)
+                .and_then(|(_, v)| v.as_text())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let arg = |n: &str| op.args.iter().find(|(k, _)| &**k == n).map(|(_, v)| v);
+        let mut notes = self
+            .notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*op.builtin {
+            "eval.score" => {
+                if let Some(v) = arg("value").and_then(Value::as_float)
+                    && (0.0..=1.0).contains(&v)
+                {
+                    notes.scores.push((text("name"), v));
+                }
+            }
+            "eval.label" => notes.labels.push((text("key"), text("value"))),
+            "eval.expect" => {
+                let cond = arg("cond").and_then(Value::as_bool).unwrap_or(false);
+                notes.expectations.push((text("name"), cond));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Host for NoteHost {
+    fn generate(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: crate::host::EffectCtx,
+        req: crate::host::ModelRequest,
+    ) -> crate::host::HostFuture<Result<crate::host::ModelResponse, crate::host::HostError>> {
+        Arc::clone(&self.inner).generate(frame, cx, req)
+    }
+
+    fn stream(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: crate::host::EffectCtx,
+        req: crate::host::ModelRequest,
+    ) -> Box<dyn crate::host::ModelStream> {
+        Arc::clone(&self.inner).stream(frame, cx, req)
+    }
+
+    fn embed(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: crate::host::EffectCtx,
+        texts: Vec<crate::host::Labelled<String>>,
+        model: Option<crate::host::ModelRef>,
+    ) -> crate::host::HostFuture<Result<Vec<Vec<f32>>, crate::host::HostError>> {
+        Arc::clone(&self.inner).embed(frame, cx, texts, model)
+    }
+
+    fn count_tokens(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: Option<crate::host::EffectCtx>,
+        model: crate::host::ModelRef,
+        what: crate::host::Countable,
+    ) -> crate::host::HostFuture<Result<crate::host::TokenCount, crate::host::HostError>> {
+        Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
+    }
+
+    fn resolve_model(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        model: &crate::host::ModelRef,
+    ) -> Result<crate::host::ModelCard, crate::host::HostError> {
+        self.inner.resolve_model(frame, model)
+    }
+
+    fn call_tool(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: crate::host::EffectCtx,
+        call: crate::host::ToolInvocation,
+    ) -> crate::host::HostFuture<Result<crate::host::ToolOutcome, crate::host::HostError>> {
+        Arc::clone(&self.inner).call_tool(frame, cx, call)
+    }
+
+    fn tool_class(&self, frame: &crate::frame::FrameCtx, tool: &str) -> crate::host::ToolClass {
+        self.inner.tool_class(frame, tool)
+    }
+
+    fn is_secret_path(&self, frame: &crate::frame::FrameCtx, path: &str) -> bool {
+        self.inner.is_secret_path(frame, path)
+    }
+
+    fn source_labels(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        builtin: &str,
+        args: &[(Arc<str>, Value)],
+    ) -> crate::labels::Labels {
+        self.inner.source_labels(frame, builtin, args)
+    }
+
+    fn conversation(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        which: crate::host::ConvSelector,
+    ) -> Result<crate::host::ConvId, crate::host::HostError> {
+        self.inner.conversation(frame, which)
+    }
+
+    fn conversation_digest(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        conv: crate::host::ConvId,
+    ) -> Result<crate::host::Digest, crate::host::HostError> {
+        self.inner.conversation_digest(frame, conv)
+    }
+
+    fn conversation_labels(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        conv: crate::host::ConvId,
+    ) -> Result<crate::labels::Labels, crate::host::HostError> {
+        self.inner.conversation_labels(frame, conv)
+    }
+
+    fn chat(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: crate::host::EffectCtx,
+        conv: crate::host::ConvId,
+        req: crate::host::ChatRequest,
+    ) -> crate::host::HostFuture<Result<crate::host::ModelResponse, crate::host::HostError>> {
+        Arc::clone(&self.inner).chat(frame, cx, conv, req)
+    }
+
+    fn open_frame(
+        &self,
+        parent: &crate::frame::FrameCtx,
+        child: &crate::frame::FrameCtx,
+    ) -> Result<(), crate::host::HostError> {
+        self.inner.open_frame(parent, child)
+    }
+
+    fn close_frame(&self, frame: &crate::frame::FrameCtx, outcome: crate::host::FrameOutcome) {
+        self.inner.close_frame(frame, outcome);
+    }
+
+    fn operate(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: crate::host::EffectCtx,
+        op: crate::host::Operation,
+    ) -> crate::host::HostFuture<Result<Value, crate::host::HostError>> {
+        let fut = Arc::clone(&self.inner).operate(frame, cx, op.clone());
+        Box::pin(async move {
+            let r = fut.await;
+            if r.is_ok() {
+                self.note(&op);
+            }
+            r
+        })
+    }
+
+    fn approve(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: crate::host::EffectCtx,
+        req: crate::host::ApprovalRequest,
+    ) -> crate::host::HostFuture<Result<bool, crate::host::HostError>> {
+        Arc::clone(&self.inner).approve(frame, cx, req)
+    }
+
+    fn now(&self) -> Instant {
+        self.inner.now()
+    }
+
+    fn wall_clock(&self) -> crate::host::WallClock {
+        self.inner.wall_clock()
+    }
+
+    fn seed(&self) -> [u8; 32] {
+        self.inner.seed()
+    }
+
+    fn timer(&self, at: Instant) -> crate::host::HostFuture<()> {
+        self.inner.timer(at)
+    }
+
+    fn emit(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        event: crate::host::RatioEvent,
+    ) -> Result<(), crate::host::HostError> {
+        self.inner.emit(frame, event)
+    }
 }
 
 /// What a run gave its scorer.
@@ -952,45 +1251,63 @@ fn run_task(
 ) -> Result<(Ran, Option<String>, Option<String>), String> {
     let (entry, ty, origin) = entry_of(p, package, suite.entry)?;
     let arg = entry_arg(p, suite.entry, ty, task)?;
-    let testing = Arc::new(
-        TestingHost::new(
-            p,
-            "turn",
-            run_scope(suite.budget),
-            seed_of(&suite.name, &task.id, index),
-            TestFiles::None,
-            false,
-        )
-        .headless(HeadlessTask {
-            id: task.id.clone(),
-            text: task.text.clone(),
-            raw: task.raw.clone(),
-            fixtures: task.fixtures.clone(),
-        }),
-    );
-    testing.scripted().start_entry(origin);
-    if let RunHost::Scripted { .. } = host
-        && let Some((_, model)) = task.fixtures.iter().find(|(n, _)| n == "model")
-    {
-        testing
-            .script_json(model)
-            .map_err(|e| format!("task `{}`: its `ratio_fixtures.model`: {e:?}", task.id))?;
-    }
+    let seed = run_seed(&suite.name, &task.id, index);
+    let scope = run_scope(suite.budget);
+    let session = Session {
+        scope: scope.clone(),
+        root: "turn".into(),
+    };
+    let (inner, notes): (Arc<dyn Host>, Box<dyn FnOnce() -> RunNotes + Send>) =
+        if let RunHost::Live { make, .. } = host {
+            let live = make(&LiveRun {
+                suite,
+                task,
+                index,
+                seed,
+                scope,
+                origin,
+            })
+            .map_err(|e| format!("task `{}` run {index}: {e}", task.id))?;
+            let recorder = Arc::new(NoteHost::new(live.host));
+            (
+                Arc::clone(&recorder) as Arc<dyn Host>,
+                Box::new(move || recorder.notes()),
+            )
+        } else {
+            let testing = Arc::new(
+                TestingHost::new(p, "turn", scope, seed, TestFiles::None, false).headless(
+                    HeadlessTask {
+                        id: task.id.clone(),
+                        text: task.text.clone(),
+                        raw: task.raw.clone(),
+                        fixtures: task.fixtures.clone(),
+                    },
+                ),
+            );
+            testing.scripted().start_entry(origin);
+            if let RunHost::Scripted { .. } = host
+                && let Some((_, model)) = task.fixtures.iter().find(|(n, _)| n == "model")
+            {
+                testing.script_json(model).map_err(|e| {
+                    format!("task `{}`: its `ratio_fixtures.model`: {e:?}", task.id)
+                })?;
+            }
+            (
+                Arc::clone(&testing) as Arc<dyn Host>,
+                Box::new(move || testing.recorded()),
+            )
+        };
     let tape = match host {
-        RunHost::Scripted { .. } => Arc::new(TapeHost::record(
-            Arc::clone(&testing) as Arc<dyn Host>,
+        RunHost::Scripted { .. } | RunHost::Live { .. } => Arc::new(TapeHost::record(
+            inner,
             RecordOptions::new(TAPE_KEY).map_err(|e| e.0)?,
         )),
         RunHost::Replay(tapes) => {
             let text = tapes(&task.id, index)
                 .ok_or_else(|| format!("no tape for task `{}` run {index}", task.id))?;
             Arc::new(
-                TapeHost::replay(
-                    Arc::clone(&testing) as Arc<dyn Host>,
-                    &text,
-                    ReplayOptions::default(),
-                )
-                .map_err(|e| format!("task `{}` run {index}: {}", task.id, e.0))?,
+                TapeHost::replay(inner, &text, ReplayOptions::default())
+                    .map_err(|e| format!("task `{}` run {index}: {}", task.id, e.0))?,
             )
         }
     };
@@ -998,7 +1315,6 @@ fn run_task(
         steps: suite.steps.unwrap_or(Limits::default().steps),
         ..Limits::default()
     };
-    let session = testing.session();
     let started = Instant::now();
     let eval = crate::evaluate_with(
         Arc::clone(p),
@@ -1052,12 +1368,12 @@ fn run_task(
     };
     // What the run used, from its tape's completions: the same whether recorded or replayed.
     let text = match host {
-        RunHost::Scripted { .. } => tape.tape(),
+        RunHost::Scripted { .. } | RunHost::Live { .. } => tape.tape(),
         RunHost::Replay(tapes) => tapes(&task.id, index).unwrap_or_default(),
     };
     let counted = tape_spent(&text);
     let kept = match host {
-        RunHost::Scripted { keep: true } => Some(text),
+        RunHost::Scripted { keep: true } | RunHost::Live { keep: true, .. } => Some(text),
         _ => None,
     };
     Ok((
@@ -1066,7 +1382,7 @@ fn run_task(
             ok,
             error,
             detail,
-            notes: testing.recorded(),
+            notes: notes(),
             counted,
             steps: finished.steps,
             wall_ms,
@@ -1287,7 +1603,7 @@ fn score(
         &s.program,
         "score",
         scope,
-        seed_of("score", &task.id, 0),
+        scorer_seed(&task.id),
         TestFiles::None,
         false,
     ));
@@ -1759,6 +2075,36 @@ mod tests {
             strip_walls("{\"a\":1,\"wall_ms\":12,\"b\":2}"),
             "{\"a\":1,\"b\":2}"
         );
+    }
+
+    #[test]
+    fn seeds_are_pinned() {
+        // Test vectors: a host that derives the seeds itself must get these.
+        let hex = |s: [u8; 32]| ratio_check::hex(&s);
+        assert_eq!(
+            hex(run_seed("s", "a", 0)),
+            "e8c52566b5a005872362360a4da20a26bcd0b022c4d28865efa148d3252d6a32"
+        );
+        assert_eq!(
+            hex(run_seed("s", "a", 1)),
+            "010bd5d793c6891e28c275862eb416c86c42179426c1a5219826cdc40b5d1156"
+        );
+        assert_eq!(
+            hex(run_seed("demo", "task-1", 19)),
+            "352361a88811285dcad3dcb13fcb108aa23400cc3e0a093dd4ea0c5fe4bcdaea"
+        );
+        assert_eq!(
+            hex(run_seed("", "", 0)),
+            "997721c111e31eb5dc27449a97d28cbfc3170ea1f82b8314ed09d424b55031bc"
+        );
+        assert_eq!(
+            hex(scorer_seed("a")),
+            "f327fbdd0c4e25a61ad9891e7436a283886c0dab0a443a1b711d636b5534a3d2"
+        );
+        assert_eq!(scorer_seed("a"), run_seed("score", "a", 0));
+        // The suite name and the task id are separated, the run index is not a text.
+        assert_ne!(run_seed("ab", "c", 0), run_seed("a", "bc", 0));
+        assert_ne!(run_seed("s", "a", 0), run_seed("s", "a", 1));
     }
 
     #[test]

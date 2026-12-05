@@ -127,8 +127,10 @@ it. In this repository `ratio eval` answers each task from its `ratio_fixtures.m
 default) or replays tapes kept as `<task id>.<run>.jsonl` (`--replay <dir>`). A replay is strict:
 a changed prompt, or limits or a budget other than those the tape was recorded under, diverges at
 the first request or the first frame and makes that run an error (`Replay`), which shows that a
-change reaches the model; a run with no tape stops the suite. Live scoring is the engine's
-(chapter 08, *Running a suite live*).
+change reaches the model; a run with no tape stops the suite. A host of the caller's own, one per
+run (`RunHost::Live`), gives the same report: Ratio records the run's tape over it and scores and
+reports the run as it does a scripted one (chapter 10, *The public API*). Live scoring is the
+engine's (chapter 08, *Running a suite live*).
 
 **Comparing with a baseline.** Two reports compare only when the task set's digest, the scorer
 (both `self`, or both a package's function: the function's name and the package's closure hash,

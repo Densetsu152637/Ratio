@@ -23,6 +23,7 @@ mod ir;
 mod lower;
 pub mod prompts;
 mod stack;
+pub mod texts;
 
 pub use ir::*;
 pub use lower::{FRAME_ENUMS, LowerError, RUNTIME_ENUMS, lower, lower_tests};

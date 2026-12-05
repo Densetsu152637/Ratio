@@ -300,6 +300,57 @@ integers and every other number a finite `Float`), on a heap of `JSON_FROM_STR_H
 are its secrecy labels, on every node, key and string, as the host's source rules label what it
 read (`Host::source_labels`).
 
+A host shows or snapshots a prompt with `ratio::render_prompt(&prepared, &value)`: the messages
+and text a plain text request sends for that `Prompt` value (`model.generate`, `generate_n`,
+`logprobs`, `model.stream` and `model.render`, by the same framing rules, so its `Rendered::hash`
+is `model.prompt_hash`), with no model call and nothing charged. It is not every request: a typed
+call (`generate_as`, `chat_as`) adds a `format` part for its schema, a built-in with prompt texts
+of its own builds its own request, and a repair changes the attempts after the first. There is no
+frame, so the interpreter's secrecy refusal is not applied: the result carries each part's labels
+(`Rendered::labels`), and a host that displays or stores it applies its own secrecy rule. A host
+prints and hashes a package's frozen texts with `ratio::constant_texts(&program, package)`: the
+top-level `const` texts and the `system`, `instruct`, `task` and `note` texts of its `prompt` items
+that the source fixes (a text that interpolates a run-time value has no one text and is not
+listed), each with its module, item and position (`ConstText::name` is `module::item` for a
+constant and `module::item.kind[n]` for a section, unique in the package) and a hash,
+`sha256:<hex of the text's UTF-8 bytes>` (`ConstText::hash`). There is no hash of the whole list:
+a host hashes the names and per-text hashes in the order given. A host that rotates
+a session's key, or forks a session, gives its `SessionStore` an epoch
+(`SessionStore::with_epoch(key, epoch)`): the epoch is part of every record's seal, so a
+journal sealed in one epoch is refused by a store of another even under the same key. Epoch 0 is
+`SessionStore::new`, and seals as it always did. None of the three changes a hash, the tape or
+journal format, or a version.
+
+A host that runs a suite makes its runs with `ratio::suite::run` and a `RunHost` (non-exhaustive):
+`Scripted` (each task's `ratio_fixtures.model`), `Replay` (recorded tapes) or `Live { make, keep }`.
+`run` makes its runs one at a time, in task id then run index order; an engine that wants parallel
+runs would build the `RunResult`s itself, which this release does not support through `Live`. For
+a live run `make` is called once per run, just before it starts, with a `LiveRun` (non-exhaustive:
+the suite, the task, the run's index and seed, the scope of its session and the origin of the
+entry about to start) and gives back a `LiveHost`: the `Host` the entry runs against. Ratio builds
+the run's `Session` itself, from that scope and the root `turn`, so a host cannot widen the scope
+or the budget; the host answers the headless task's operations itself (chapter 06, *Scored
+suites*; `TestingHost::headless` is the reference) and tells its session the entry has started
+(`start_entry(origin)` on a `ScriptedHost`). Ratio wraps the host in a recording host that
+captures the run's `eval.score`, `eval.label` and `eval.expect` calls (the only notes the scorer
+reads) as the program makes them and the host answers them, so scores, expectations and labels
+come from the same source as in a scripted run and a host cannot forge them; no part of the
+report is trusted host output. Ratio records the run's tape over the host, so usage is the tape's
+completions, as in a scripted or replayed run, and does the rest: the entry's argument, the
+outcome, the scoring and the report. The report, its `expected.json` form and its comparison with
+a baseline are therefore the same code on every path, and a live run of the same replies gives the
+scripted report byte for byte. A replay of a live run's tapes gives the live report when the
+replaying host labels as the live one did; replay labels replies by `TestingHost`'s source rules,
+so a live host whose rules label differently can give a replay report that differs. A replay does
+not call the host again, so a `"self"`-scored suite has no `eval.score`s to read on replay; score
+with a package to replay. The seam is one enum variant rather than a result builder, because a
+builder would hand the host the scorer's arguments, the labelled-reply refusal and the report's
+rounding to rebuild, and any difference would break comparison. A host that seeds its own
+generators, or checks one, derives the seeds with `ratio::suite::run_seed(suite, task, run)`
+(SHA-256 of `ratio-suite`, the suite's name, a zero byte, the task's id and the run index as four
+little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, which is
+`run_seed("score", task, 0)`; the test vectors in `crates/ratio-eval/src/suite.rs` pin both.
+
 ### Versions
 
 - **Semantic versioning** of `ratio-lang`. Before 1.0, a minor bump (`0.x` to `0.x+1`) may break

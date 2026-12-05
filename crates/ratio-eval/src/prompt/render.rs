@@ -774,3 +774,29 @@ pub(crate) fn render(p: &Prepared, v: &Value) -> Result<(Rendered, u64), RenderE
     r.prompt(v)?;
     r.finish()
 }
+
+/// Renders a `Prompt` value to the messages and text a plain text request sends, without
+/// sending anything: what `model.generate`, `generate_n`, `logprobs`, `model.stream` and
+/// `model.render` render for it, by the same framing rules, so a host can show or snapshot a
+/// harness's prompt. `p` is the prepared program the value came from. The result's
+/// [`Rendered::hash`] is what `model.prompt_hash` returns for the same value.
+///
+/// It is not every request: a typed call (`generate_as`, `chat_as`) adds a `format` part for its
+/// schema, a built-in that has prompt texts of its own (`model.judge`, `think.*`, ...) builds its
+/// own request, and a repair changes the attempts after the first.
+///
+/// **Secrecy.** There is no frame here, so the interpreter's secrecy refusal at a model sink is
+/// not applied. The result carries each part's labels ([`Rendered::labels`]); a host that
+/// displays or stores it applies its own secrecy rule.
+///
+/// Rendering is pure and deterministic. It does not charge an evaluation's steps or heap: a
+/// host bounds the value it passes (a `Prompt` is at most [`MAX_RENDERED_BYTES`] once rendered).
+///
+/// # Errors
+///
+/// [`RenderError::Invalid`] when `v` is not a prompt, holds no user content, is malformed or
+/// renders over [`MAX_RENDERED_BYTES`]; [`RenderError::Unsupported`] for an image or a
+/// conversation handle.
+pub fn render_prompt(p: &Prepared, v: &Value) -> Result<Rendered, RenderError> {
+    render(p, v).map(|(rendered, _work)| rendered)
+}

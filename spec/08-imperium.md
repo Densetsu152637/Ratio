@@ -421,9 +421,14 @@ comparison; this section is the contract between the two):
   A labelled reply is not handed to a scorer (the run is an error, `Denied { by: sees }`), and a
   report shows it as `[secret: <digest>]`, the substitution the daemon makes in every event and
   method result it sends a client. Task files, `expected` and tapes are untrusted.
-- **Order.** Tasks are reported in id order and runs in index order whatever `--jobs` is, so a
-  report does not depend on the order runs finished in; each run's seed is derived from the
-  suite name, the task id and the run index, as in `ratio eval`.
+- **Order.** Tasks are reported in id order and runs in index order, so a report does not
+  depend on the order runs finished in. `ratio::suite::run` (and so `RunHost::Live`) makes its
+  runs one at a time in that order; an engine that runs `--jobs` in parallel builds the
+  `RunResult`s itself, which `Live` does not support yet; each run's seed is derived from the
+  suite name, the task id and the run index, as in `ratio eval` (`ratio::suite::run_seed`, and
+  `ratio::suite::scorer_seed` for the scorer's; chapter 10, *The public API*). An engine that
+  runs the suite through `ratio::suite::run` with `RunHost::Live` gets this, the scoring and the
+  report from Ratio; one that builds `RunResult`s itself derives the seeds with those functions.
 - **Tapes.** The engine may keep each run's tape as `<task id>.<run index>.jsonl`; `ratio eval
   --replay <dir>` then reproduces the report from them with no model (a changed prompt diverges
   at its first request).

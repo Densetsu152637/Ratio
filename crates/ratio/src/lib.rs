@@ -100,6 +100,14 @@ pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 pub use ratio_eval::control;
 pub use ratio_eval::control::SessionStore;
 
+/// Rendering a `Prompt` value without a model call ([`prompt::render_prompt`]): the messages and
+/// text a host would send, by the interpreter's own framing rules, and the constant texts of a
+/// package ([`texts::constant_texts`]) a host prints and hashes as a harness's frozen prompts.
+pub use ratio_eval::prompt;
+pub use ratio_eval::prompt::{Rendered, render_prompt};
+pub use ratio_ir::texts;
+pub use ratio_ir::texts::{ConstText, TextKind, constant_texts};
+
 /// Stage 23 (Ratio's part): the built-in packages `std:<name>` embedded from `std/`, and the
 /// registry a loader takes for them.
 pub mod builtin;
@@ -254,14 +262,16 @@ pub mod test {
 /// Slice T: scored suites and baseline comparisons ([`interp::suite`] has the
 /// rules). A host loads the package under test and the scorer's package as it loads any
 /// package; [`suite::prepare_loaded`] and [`suite::scorer`] make them runnable, and
-/// [`suite::run`] runs the suite with a host per run.
+/// [`suite::run`] runs the suite with a host per run: scripted, replayed from tapes, or a live
+/// host of the caller's own ([`suite::RunHost::Live`]). [`suite::run_seed`] and
+/// [`suite::scorer_seed`] give the seeds a run and its scorer are seeded with.
 pub mod suite {
     use std::sync::Arc;
 
     pub use ratio_eval::suite::{
-        Comparison, EntryKind, MAX_RUNS, RESAMPLES, RunHost, RunResult, Scorer, ScorerSpec, Stats,
-        Suite, SuiteReport, Summary, Task, TaskResult, compare, parse_tasks, run, sign_test,
-        wilson,
+        Comparison, EntryKind, LiveHost, LiveHosts, LiveRun, MAX_RUNS, RESAMPLES, RunHost,
+        RunResult, Scorer, ScorerSpec, Stats, Suite, SuiteReport, Summary, Task, TaskResult,
+        compare, parse_tasks, run, run_seed, scorer_seed, sign_test, wilson,
     };
 
     use crate::test::RunError;
