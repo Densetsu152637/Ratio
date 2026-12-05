@@ -14,7 +14,9 @@
 //! session's key, over its kind, package, key, type digest, expiry and payload. A record whose
 //! seal does not verify is refused, so a journal edited or replaced outside the daemon (a value
 //! with its labels stripped, a value moved to another key or type) is never read back; a host
-//! that loses or replaces its storage loses entries, never labels.
+//! that loses or replaces its storage loses entries, never labels. The seal's domain includes the
+//! store's epoch ([`SessionStore::with_epoch`]; 0 for [`SessionStore::new`]), so records sealed in
+//! one epoch are refused by a store of another.
 //!
 //! **Bounds.** Cache records hold at most [`MAX_CACHE_BYTES`] of payload per session (the oldest
 //! are evicted first; a larger value is not stored); a state record at most
@@ -403,6 +405,7 @@ impl Inner {
 /// A session's persistent cache entries and package states (see the module documentation).
 pub struct SessionStore {
     key: [u8; 32],
+    epoch: u64,
     inner: Mutex<Inner>,
 }
 
@@ -417,9 +420,18 @@ impl fmt::Debug for SessionStore {
     }
 }
 
-/// What a seal covers: the record's fields, each length-prefixed, after a domain tag.
-fn sealed_text(fields: &[&str]) -> Vec<u8> {
-    let mut out = b"ratio-store-1\0".to_vec();
+/// What a seal covers: the record's fields, each length-prefixed, after a domain tag. Epoch 0
+/// is the tag every journal written before epochs existed carries (`ratio-store-1`); a later
+/// epoch has a tag of its own that names the epoch, so a seal made in one epoch never verifies
+/// in another, and the journal's format is unchanged.
+fn sealed_text(epoch: u64, fields: &[&str]) -> Vec<u8> {
+    let mut out = if epoch == 0 {
+        b"ratio-store-1\0".to_vec()
+    } else {
+        let mut d = b"ratio-store-1e\0".to_vec();
+        d.extend_from_slice(&epoch.to_le_bytes());
+        d
+    };
     for f in fields {
         out.extend_from_slice(&(f.len() as u64).to_le_bytes());
         out.extend_from_slice(f.as_bytes());
@@ -439,8 +451,29 @@ impl SessionStore {
         }
         Ok(SessionStore {
             key,
+            epoch: 0,
             inner: Mutex::new(Inner::default()),
         })
+    }
+
+    /// An empty store whose seals are in `epoch` (a host's counter for a key it rotates, a
+    /// session it forks, or any boundary across which journals must not be exchanged): a
+    /// record sealed in one epoch is refused by a store of another, even under the same key.
+    /// Epoch 0 is [`SessionStore::new`]'s, and seals exactly as it always did.
+    ///
+    /// # Errors
+    ///
+    /// An all-zero key, which seals nothing.
+    pub fn with_epoch(key: [u8; 32], epoch: u64) -> Result<SessionStore, StoreError> {
+        let mut store = SessionStore::new(key)?;
+        store.epoch = epoch;
+        Ok(store)
+    }
+
+    /// The epoch this store's seals are made and verified in.
+    #[must_use]
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -448,7 +481,7 @@ impl SessionStore {
     }
 
     fn seal(&self, fields: &[&str]) -> String {
-        crate::tape::redaction_digest(&self.key, &sealed_text(fields)).hex()
+        crate::tape::redaction_digest(&self.key, &sealed_text(self.epoch, fields)).hex()
     }
 
     fn cache_line(&self, r: &CacheRecord) -> String {
@@ -789,6 +822,60 @@ mod tests {
         assert_eq!(e[0].0.labels, Labels::source(5));
         assert_eq!(e[0].1.labels, Labels::source(1));
         assert_eq!(text_labels(&text), v.scan());
+    }
+
+    #[test]
+    fn epoch_zero_seals_as_the_store_always_did() {
+        let key = [9; 32];
+        let fields = ["cache", "user:app", "ab", "cd", "", "[[\"n\",4]]"];
+        let mut legacy = b"ratio-store-1\0".to_vec();
+        for f in fields {
+            legacy.extend_from_slice(&(f.len() as u64).to_le_bytes());
+            legacy.extend_from_slice(f.as_bytes());
+        }
+        let expect = crate::tape::redaction_digest(&key, &legacy).hex();
+        assert_eq!(SessionStore::new(key).unwrap().seal(&fields), expect);
+        assert_eq!(
+            SessionStore::with_epoch(key, 0).unwrap().seal(&fields),
+            expect
+        );
+        assert_eq!(SessionStore::with_epoch(key, 0).unwrap().epoch(), 0);
+    }
+
+    #[test]
+    fn seals_of_different_epochs_never_verify_against_each_other() {
+        let key = [9; 32];
+        let a = SessionStore::with_epoch(key, 1).unwrap();
+        a.cache_put("user:app", "ab", "cd", None, "[[\"n\",4]]".to_owned());
+        a.state_put(
+            "user:app",
+            StateRecord {
+                ty: "t".to_owned(),
+                value: Some("[[\"n\",0]]".to_owned()),
+            },
+        );
+        let lines = a.take_journal();
+        assert_eq!(lines.len(), 2);
+        // The same epoch and key restores them.
+        let same = SessionStore::with_epoch(key, 1).unwrap();
+        for l in &lines {
+            same.restore(l).unwrap();
+        }
+        assert_eq!(same.cache_len(), 1);
+        // Another epoch, or the unversioned epoch 0, refuses every record, under the same key.
+        for epoch in [0, 2, u64::MAX] {
+            let other = SessionStore::with_epoch(key, epoch).unwrap();
+            for l in &lines {
+                assert!(other.restore(l).is_err(), "epoch {epoch} accepted {l}");
+            }
+            assert_eq!(other.cache_len(), 0);
+        }
+        // And an epoch 0 record is refused by epoch 1.
+        let zero = SessionStore::new(key).unwrap();
+        zero.cache_put("user:app", "ab", "cd", None, "[[\"n\",4]]".to_owned());
+        let zl = zero.take_journal();
+        assert!(a.restore(&zl[0]).is_err());
+        assert!(SessionStore::with_epoch([0; 32], 1).is_err());
     }
 
     #[test]

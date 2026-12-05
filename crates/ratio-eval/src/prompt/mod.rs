@@ -7,6 +7,7 @@ pub mod render;
 
 pub use render::{
     MAX_RENDERED_BYTES, Message, Part, Plain, RenderError, Rendered, Role, render_plain,
+    render_prompt,
 };
 
 #[cfg(test)]

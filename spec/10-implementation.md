@@ -300,6 +300,27 @@ integers and every other number a finite `Float`), on a heap of `JSON_FROM_STR_H
 are its secrecy labels, on every node, key and string, as the host's source rules label what it
 read (`Host::source_labels`).
 
+A host shows or snapshots a prompt with `ratio::render_prompt(&prepared, &value)`: the messages
+and text a plain text request sends for that `Prompt` value (`model.generate`, `generate_n`,
+`logprobs`, `model.stream` and `model.render`, by the same framing rules, so its `Rendered::hash`
+is `model.prompt_hash`), with no model call and nothing charged. It is not every request: a typed
+call (`generate_as`, `chat_as`) adds a `format` part for its schema, a built-in with prompt texts
+of its own builds its own request, and a repair changes the attempts after the first. There is no
+frame, so the interpreter's secrecy refusal is not applied: the result carries each part's labels
+(`Rendered::labels`), and a host that displays or stores it applies its own secrecy rule. A host
+prints and hashes a package's frozen texts with `ratio::constant_texts(&program, package)`: the
+top-level `const` texts and the `system`, `instruct`, `task` and `note` texts of its `prompt` items
+that the source fixes (a text that interpolates a run-time value has no one text and is not
+listed), each with its module, item and position (`ConstText::name` is `module::item` for a
+constant and `module::item.kind[n]` for a section, unique in the package) and a hash,
+`sha256:<hex of the text's UTF-8 bytes>` (`ConstText::hash`). There is no hash of the whole list:
+a host hashes the names and per-text hashes in the order given. A host that rotates
+a session's key, or forks a session, gives its `SessionStore` an epoch
+(`SessionStore::with_epoch(key, epoch)`): the epoch is part of every record's seal, so a
+journal sealed in one epoch is refused by a store of another even under the same key. Epoch 0 is
+`SessionStore::new`, and seals as it always did. None of the three changes a hash, the tape or
+journal format, or a version.
+
 ### Versions
 
 - **Semantic versioning** of `ratio-lang`. Before 1.0, a minor bump (`0.x` to `0.x+1`) may break
