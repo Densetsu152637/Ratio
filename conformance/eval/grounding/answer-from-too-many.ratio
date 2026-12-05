@@ -1,8 +1,12 @@
 // expect: runtime-error Invalid
 
 // At most 64 passages: 65 are refused before any call.
+fn piece(t: Str) -> Passage {
+  { id: "p", text: t }
+}
+
 fn main() -> Int {
-  let ps = list.map(list.range(0, 65), |i| { id: "p", text: "A passage of text." })
+  let ps: [Passage] = list.map(list.range(0, 65), |i| piece("A passage of text."))
   let a = think.answer_from(ps, "Anything?")
   match a {
     Answered { .. } => 1,

@@ -1,0 +1,12 @@
+// expect: check-ok
+
+// A program may declare types named like the prelude's `Passage` and `InsufficientWhy`: its own
+// declaration is the one it sees in its module.
+
+type Passage = { x: Int }
+enum InsufficientWhy { a, b }
+
+fn main() -> Int {
+  let p: Passage = { x: 1 }
+  p.x
+}
