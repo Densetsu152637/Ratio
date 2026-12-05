@@ -122,7 +122,7 @@ fn constant_texts_list_what_the_source_fixes() {
         )
     );
     // A package that is not there lists nothing.
-    assert!(ratio::constant_texts(&program, 7).is_empty());
+    assert_eq!(ratio::constant_texts(&program, 7).len(), 0);
 }
 
 #[test]
@@ -144,5 +144,5 @@ fn the_store_epoch_is_part_of_the_seal() {
     assert!(ratio::SessionStore::with_epoch([0; 32], 1).is_err());
     // An empty store's snapshot has nothing to refuse; the record-level tests are in the
     // store's own unit tests (`seals_of_different_epochs_never_verify_against_each_other`).
-    assert!(one.snapshot().is_empty());
+    assert_eq!(one.snapshot().len(), 0);
 }
