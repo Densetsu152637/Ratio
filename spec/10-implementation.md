@@ -300,6 +300,20 @@ integers and every other number a finite `Float`), on a heap of `JSON_FROM_STR_H
 are its secrecy labels, on every node, key and string, as the host's source rules label what it
 read (`Host::source_labels`).
 
+A host shows or snapshots a prompt with `ratio::render_prompt(&prepared, &value)`: the messages
+and text the interpreter itself would send for that `Prompt` value (the same rendering and
+framing rules as `model.render`, so its `Rendered::hash` is `model.prompt_hash`), with no model
+call and nothing charged. It prints and hashes a package's frozen texts with
+`ratio::constant_texts(&program, package)`: the top-level `const` texts and the `system`,
+`instruct`, `task` and `note` texts of its `prompt` items that the source fixes (a text that
+interpolates a run-time value has no one text and is not listed), each with its module, item
+and position, so a hash of the list changes exactly when a frozen text does. A host that rotates
+a session's key, or forks a session, gives its `SessionStore` an epoch
+(`SessionStore::with_epoch(key, epoch)`): the epoch is part of every record's seal, so a
+journal sealed in one epoch is refused by a store of another even under the same key. Epoch 0 is
+`SessionStore::new`, and seals as it always did. None of the three changes a hash, the tape or
+journal format, or a version.
+
 ### Versions
 
 - **Semantic versioning** of `ratio-lang`. Before 1.0, a minor bump (`0.x` to `0.x+1`) may break
