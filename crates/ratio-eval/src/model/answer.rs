@@ -580,9 +580,9 @@ impl AnswerFrom {
         ints(&self.shown).map_err(|f| self.fault(f))
     }
 
-    fn done(&mut self, v: Value) -> Result<TaskStep, RtError> {
+    fn done(&mut self, v: Value) -> TaskStep {
         self.st = St::Over;
-        Ok(TaskStep::Done(v.with_labels(self.labels)))
+        TaskStep::Done(v.with_labels(self.labels))
     }
 
     fn insufficient(&mut self, why: &str, missing: Option<Value>) -> Result<TaskStep, RtError> {
@@ -597,7 +597,7 @@ impl AnswerFrom {
             vec![missing.unwrap_or_else(Value::none), shown, why],
         )
         .map_err(|f| self.fault(f))?;
-        self.done(v)
+        Ok(self.done(v))
     }
 
     fn answered(
@@ -617,7 +617,7 @@ impl AnswerFrom {
             vec![answer.clone(), cites, quotes, shown],
         )
         .map_err(|f| self.fault(f))?;
-        self.done(v)
+        Ok(self.done(v))
     }
 
     fn relabel(&self, mut e: RtError) -> RtError {
@@ -706,7 +706,7 @@ impl Job for AnswerJob {
             },
             _ => return Err(vec!["/: must be an object".to_owned()]),
         };
-        for (k, _) in fields.iter() {
+        for (k, _) in &fields {
             let key = k.as_text().unwrap_or_default();
             if !["status", "answer", "quotes", "missing"].contains(&key) {
                 violations.push(format!("/{key}: not a field of the answer"));
@@ -738,7 +738,7 @@ impl Job for AnswerJob {
         match get("quotes").and_then(|q| q.elements()) {
             None => violations.push("/quotes: must be a list of strings".to_owned()),
             Some(items) => {
-                if items.len() > MAX_ASKED as usize {
+                if items.len() > usize::try_from(MAX_ASKED).unwrap_or(8) {
                     violations.push(format!("/quotes: at most {MAX_ASKED} excerpts"));
                 }
                 for (i, q) in items.iter().enumerate() {
