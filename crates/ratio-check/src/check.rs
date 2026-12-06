@@ -222,6 +222,9 @@ pub(crate) struct Checker<'a> {
     pub(crate) records: crate::analysis::Records,
     /// The declaration of each enum, by [`EnumId`] (for stage 6's lowering).
     pub(crate) enum_items: Vec<ItemRef>,
+    /// The stated analysis's walk budget over the call graph, when a test sets one (the lint's
+    /// own bound otherwise).
+    pub(crate) stated_budget: Option<usize>,
 }
 
 /// How deep on-demand checks of constants and prompts (and alias lowering) may nest.
@@ -269,6 +272,7 @@ impl<'a> Checker<'a> {
             variant_index: HashMap::new(),
             records: crate::analysis::Records::default(),
             enum_items: Vec::new(),
+            stated_budget: None,
         }
     }
 

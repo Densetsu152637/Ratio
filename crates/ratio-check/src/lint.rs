@@ -85,6 +85,12 @@ struct Global {
     /// Each package's `state`, by the index of its first module: stated when any assignment to
     /// it is.
     state: HashMap<usize, (Dep, Dep)>,
+    /// Each module's package, by the index of the package's first module.
+    packages: Vec<usize>,
+    /// Whether any checked module calls or names `formal.eval` or `think.formalise`. Without
+    /// one nothing reaches an input of a formal evaluation, so a summary that fails closed makes
+    /// no parameter reach one (and no `C0058` floods a program that never evaluates).
+    formal: bool,
 }
 
 /// The lint's state over one item.
@@ -150,9 +156,10 @@ struct St<'r> {
     cb_params: HashMap<(usize, usize), Vec<(Dep, Dep)>>,
     /// Every expression's flow in the last round, by its span.
     seen: HashMap<Key, Flow>,
-    /// Locals bound directly from `think.formalise` or a quote-making built-in, by `let` or
-    /// `var`: matching on them is no stated choice, unless they are reassigned.
-    exempt: HashSet<LocalId>,
+    /// Locals bound directly from `think.formalise`, `think.answer_from` or another
+    /// quote-making built-in, by `let` or `var`, and which made them: matching on them may be no
+    /// stated choice ([`Checker::exempt`]), unless they are reassigned.
+    exempt: HashMap<LocalId, Maker>,
     reassigned: HashSet<LocalId>,
     /// Parameters whose fields are stated except these (a scorer's `run`).
     clean_fields: HashMap<LocalId, &'static [&'static str]>,
@@ -162,6 +169,9 @@ struct St<'r> {
     result: Flow,
     /// What the item assigns to its package's `state`.
     state_writes: (Dep, Dep),
+    /// Whether the item's stated bits did not settle within [`MAX_ROUNDS`]: what it exports
+    /// fails closed.
+    unsettled: bool,
     /// `C0058`, reported by the last walk.
     stated_errors: Vec<(Span, String)>,
     /// Declarations of a checked module named as values (not called).
@@ -207,12 +217,13 @@ impl<'r> St<'r> {
             cb_known: HashSet::new(),
             cb_params: HashMap::new(),
             seen: HashMap::new(),
-            exempt: HashSet::new(),
+            exempt: HashMap::new(),
             reassigned: HashSet::new(),
             clean_fields: HashMap::new(),
             reach: Dep::NONE,
             result: Flow::CLEAN,
             state_writes: (Dep::NONE, Dep::NONE),
+            unsettled: false,
             stated_errors: Vec::new(),
             fn_values: Vec::new(),
         }
@@ -308,6 +319,40 @@ fn callback_exprs<'e>(e: &'e Expr, field: Option<&str>) -> Vec<&'e Expr> {
         .collect()
 }
 
+/// The built-ins whose result's tag may be no stated choice (FM-6's narrowing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Maker {
+    Formalise,
+    AnswerFrom,
+    /// Another built-in that makes quotes (a row of the haystack table).
+    Quotes,
+}
+
+/// The types whose tag may be no stated choice, by what made the value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TagKind {
+    Formalised,
+    PassageAnswer,
+    OptionalQuote,
+}
+
+/// Whether `e` never gives a value: a `return` or a `raise`, or a block with one among its
+/// statements. `break` and `continue` do not count: a loop's later state still depends on which
+/// iterations took them. Missing one only makes more choices, the safe direction.
+fn diverges(e: &Expr) -> bool {
+    match &bare(e).kind {
+        ExprKind::Return(_) | ExprKind::Raise(_) => true,
+        ExprKind::Block(b) | ExprKind::Do(b) => block_diverges(b),
+        _ => false,
+    }
+}
+
+fn block_diverges(b: &Block) -> bool {
+    b.stmts
+        .iter()
+        .any(|s| matches!(&s.kind, StmtKind::Expr(e) if diverges(e)))
+}
+
 /// Which `data` sections `opts.quote.ground` names.
 enum Ground {
     /// No `ground`: the one text `data` section.
@@ -363,7 +408,7 @@ impl Checker<'_> {
                         let reach = global
                             .summaries
                             .get(&(om, r.index))
-                            .map_or(Dep::NONE, |s| s.reach);
+                            .map_or_else(|| self.reach_all(r, global.formal), |s| s.reach);
                         if reach.has_params() {
                             stated_errors.push((
                                 module,
@@ -503,13 +548,70 @@ impl Checker<'_> {
                 for params in st.cb_params.values_mut() {
                     params.fill((Dep::STATED, Dep::STATED));
                 }
+                st.unsettled = true;
             }
         }
         if collect {
             st.collect = true;
             self.lint_item(&mut st, item);
         }
+        if st.unsettled {
+            // What the item exports fails closed: its result and `state` writes are stated,
+            // and every parameter reaches an input.
+            st.result = Flow {
+                d: st.result.d,
+                s: Dep::STATED,
+                q: Dep::STATED,
+            };
+            st.reach |= self.reach_all(
+                ItemRef {
+                    origin: Origin::Module(module),
+                    index,
+                },
+                global.formal,
+            );
+            st.state_writes = (Dep::STATED, Dep::STATED);
+        }
         st
+    }
+
+    /// Every parameter bit of `r`, for a summary that fails closed (missing, unsettled, or past
+    /// the budget); none when the program makes no formal evaluation (`formal`), as nothing
+    /// can reach one then.
+    fn reach_all(&self, r: ItemRef, formal: bool) -> Dep {
+        let mut reach = Dep::NONE;
+        if !formal {
+            return reach;
+        }
+        let n = match self.sig(r) {
+            ItemSig::Fn(sig) => sig.params.len(),
+            _ => 0,
+        };
+        for i in 0..n {
+            reach |= Dep::value_of(i) | Dep::quote_of(i);
+        }
+        reach
+    }
+
+    /// Whether any checked module calls or names `formal.eval` or `think.formalise`.
+    fn uses_formal(&self) -> bool {
+        let formal = |r: &ItemRef| {
+            matches!(
+                self.builtin_names(*r),
+                Some(("formal", "eval") | ("think", "formalise"))
+            )
+        };
+        self.tables.iter().enumerate().any(|(m, table)| {
+            self.checked[m]
+                && (table
+                    .res
+                    .values()
+                    .any(|r| matches!(r, Res::Item(r) if formal(r)))
+                    || table
+                        .calls
+                        .values()
+                        .any(|i| i.callee.as_ref().is_some_and(formal)))
+        })
     }
 
     /// Each item's [`StatedSummary`] and each package's `state` bits, over the call graph: a
@@ -523,7 +625,11 @@ impl Checker<'_> {
         binds: &[Vec<(usize, usize, LocalId)>],
         packages: &[usize],
     ) -> Global {
-        let mut global = Global::default();
+        let mut global = Global {
+            packages: packages.to_vec(),
+            formal: self.uses_formal(),
+            ..Global::default()
+        };
         let mut nodes: Vec<(ModuleId, usize)> = Vec::new();
         let mut node_of: HashMap<(ModuleId, usize), usize> = HashMap::new();
         let mut starts: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.loaded.modules.len()];
@@ -573,7 +679,9 @@ impl Checker<'_> {
         let in_package: Vec<usize> = nodes.iter().map(|(m, _)| packages[m.0]).collect();
         let mut queued = vec![true; nodes.len()];
         let mut work: VecDeque<usize> = (0..nodes.len()).collect();
-        let budget = nodes.len().saturating_mul(MAX_WALKS_PER_ITEM) + 1024;
+        let budget = self
+            .stated_budget
+            .unwrap_or_else(|| nodes.len().saturating_mul(MAX_WALKS_PER_ITEM) + 1024);
         let mut spent = 0usize;
         while let Some(i) = work.pop_front() {
             queued[i] = false;
@@ -629,21 +737,15 @@ impl Checker<'_> {
         global
     }
 
-    /// The analysis did not settle within its budget: everything counts as stated.
+    /// The analysis did not settle within its budget: everything counts as stated, and every
+    /// parameter reaches an input when the program makes a formal evaluation at all.
     fn give_up(&self, global: &mut Global, nodes: &[(ModuleId, usize)]) {
         for (module, index) in nodes {
             let r = ItemRef {
                 origin: Origin::Module(*module),
                 index: *index,
             };
-            let n = match self.sig(r) {
-                ItemSig::Fn(sig) => sig.params.len(),
-                _ => 0,
-            };
-            let mut reach = Dep::NONE;
-            for i in 0..n {
-                reach |= Dep::value_of(i) | Dep::quote_of(i);
-            }
+            let reach = self.reach_all(r, global.formal);
             global.summaries.insert(
                 (*module, *index),
                 StatedSummary {
@@ -973,20 +1075,20 @@ impl Checker<'_> {
                     Self::bind(st, pattern.span, f);
                     self.bind_fn_value(st, pattern.span, value);
                     if matches!(pattern.kind, PatternKind::Name(_))
-                        && self.exempt_call(st, value)
+                        && let Some(m) = self.maker_call(st, value)
                         && let Some(l) = self.pattern_local(st, pattern.span)
                     {
-                        st.exempt.insert(l);
+                        st.exempt.insert(l, m);
                     }
                     Flow::CLEAN
                 }
                 StmtKind::Var { name, value, .. } => {
                     let f = self.ex(st, value);
                     Self::bind(st, name.span, f);
-                    if self.exempt_call(st, value)
+                    if let Some(m) = self.maker_call(st, value)
                         && let Some(l) = self.pattern_local(st, name.span)
                     {
-                        st.exempt.insert(l);
+                        st.exempt.insert(l, m);
                     }
                     Flow::CLEAN
                 }
@@ -1297,11 +1399,21 @@ impl Checker<'_> {
     /// The arms of a `match` or `catch` over a scrutinee that is derived or not, and whose
     /// choice of arm has the stated bits `choice` (none for one arm without a guard, or for
     /// the tag of a `Formalised` straight from `think.formalise`). A bound variable has the
-    /// scrutinee's bits and the choice's; the value has the arms' and the choice's.
-    fn arms(&self, st: &mut St<'_>, scrutinee: Flow, choice: Dep, arms: &[ast::Arm]) -> Flow {
+    /// scrutinee's bits and `bind`'s (the choice's, except where the tag says only whether a
+    /// value exists); the value has the arms' and, when more than one arm gives a value, the
+    /// choice's. An arm that returns or raises gives no value: what it hands on is chosen
+    /// where it goes (the item's result, the enclosing `try`).
+    fn arms(
+        &self,
+        st: &mut St<'_>,
+        scrutinee: Flow,
+        (choice, bind): (Dep, Dep),
+        arms: &[ast::Arm],
+    ) -> Flow {
         let mut d = Flow::derived(scrutinee.d);
+        let giving = arms.iter().filter(|a| !diverges(&a.body)).count();
         for arm in arms {
-            Self::bind(st, arm.pattern.span, scrutinee.chosen(choice));
+            Self::bind(st, arm.pattern.span, scrutinee.chosen(bind));
             let catch_all = self.catch_all(st, &arm.pattern);
             let guard = arm.guard.as_ref().map(|g| self.cond(st, g));
             let pushed = match (catch_all, guard) {
@@ -1311,13 +1423,19 @@ impl Checker<'_> {
                 (false, Some((gd, gm, _))) => Some((scrutinee.d || gd, scrutinee.d && gm)),
             };
             let by = choice | guard.map_or(Dep::NONE, |(_, _, f)| f.choice());
-            d |= Self::sguarded(st, by, |st| match pushed {
+            let v = Self::sguarded(st, by, |st| match pushed {
                 Some(g) => Self::guarded(st, g, |st| self.ex(st, &arm.body)),
                 None => self.ex(st, &arm.body),
-            })
-            .chosen(by);
+            });
+            d |= if diverges(&arm.body) {
+                Flow::derived(v.d)
+            } else if giving > 1 {
+                v.chosen(by)
+            } else {
+                v
+            };
         }
-        d.chosen(choice)
+        if giving > 1 { d.chosen(choice) } else { d }
     }
 
     /// Whether choosing among these arms is a choice (more than one arm, or a guard).
@@ -1524,24 +1642,41 @@ impl Checker<'_> {
                     Condition::Let { pattern, value } => {
                         let f = self.ex(st, value);
                         let by = self.choice_of(st, value, f);
-                        Self::bind(st, pattern.span, f.chosen(by));
+                        let bind = if self.bind_exempt(st, value) {
+                            Dep::NONE
+                        } else {
+                            by
+                        };
+                        Self::bind(st, pattern.span, f.chosen(bind));
                         (f.d, f.d, by)
                     }
                 };
+                // A branch that returns or raises gives no value: the other is no choice.
+                let gives = |b: Flow, div: bool| if div { Flow::derived(b.d) } else { b };
+                let (then_div, else_div) = match else_.as_deref() {
+                    Some(Else::Block(b)) => (block_diverges(then), block_diverges(b)),
+                    Some(Else::If(x)) => (block_diverges(then), diverges(x)),
+                    None => (false, false),
+                };
                 let inner = Self::guarded(st, (gd, gm), |st| {
                     Self::sguarded(st, by, |st| {
-                        let a = self.lint_block(st, then);
+                        let a = gives(self.lint_block(st, then), then_div);
                         let b = match else_.as_deref() {
                             Some(Else::If(x)) => self.ex(st, x),
                             Some(Else::Block(b)) => self.lint_block(st, b),
                             None => Flow::CLEAN,
                         };
-                        a | b
+                        a | gives(b, else_div)
                     })
                 });
+                let chosen = if then_div || else_div {
+                    inner
+                } else {
+                    inner.chosen(by)
+                };
                 Flow {
                     d: inner.d || gd,
-                    ..inner.chosen(by)
+                    ..chosen
                 }
             }
             ExprKind::Match { scrutinee, arms } => {
@@ -1551,7 +1686,12 @@ impl Checker<'_> {
                 } else {
                     Dep::NONE
                 };
-                self.arms(st, s, choice, arms)
+                let bind = if self.bind_exempt(st, scrutinee) {
+                    Dep::NONE
+                } else {
+                    choice
+                };
+                self.arms(st, s, (choice, bind), arms)
             }
             ExprKind::For {
                 pattern,
@@ -1613,20 +1753,36 @@ impl Checker<'_> {
                     *top |= raised;
                 }
                 // A caught error comes from an effect: what it says is derived, and stated.
-                let c = match catch {
-                    Catch::Arms(arms) => self.arms(st, Flow::stated(true), by, arms),
+                let (c, catch_gives) = match catch {
+                    Catch::Arms(arms) => (
+                        self.arms(st, Flow::stated(true), (by, by), arms),
+                        arms.iter().any(|a| !diverges(&a.body)),
+                    ),
                     Catch::Bind { name, body } => {
                         Self::bind(st, name.span, Flow::stated(true));
                         let b = Self::guarded(st, (true, true), |st| {
                             Self::sguarded(st, by, |st| self.lint_block(st, body))
                         });
-                        Flow { d: true, ..b }
+                        if block_diverges(body) {
+                            (Flow::derived(true), false)
+                        } else {
+                            (Flow { d: true, ..b }, true)
+                        }
                     }
+                };
+                // Whether the body raised chooses between values only when both the body and
+                // a catch give one: a catch that returns or raises is no choice.
+                let body_gives = !block_diverges(body);
+                let d = if body_gives { d } else { Flow::derived(d.d) };
+                let choice = if body_gives && catch_gives {
+                    by
+                } else {
+                    Dep::NONE
                 };
                 Flow {
                     d: d.d || c.d,
-                    s: d.s | c.s | by,
-                    q: d.q | c.q | by,
+                    s: d.s | c.s | choice,
+                    q: d.q | c.q | choice,
                 }
             }
             ExprKind::WithTimeout {
@@ -1845,43 +2001,95 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether the call `e` (a call or a pipe) calls `think.formalise` or a built-in that makes
-    /// quotes: matching on its result says whether a value exists, not which one.
-    fn exempt_call(&self, st: &St<'_>, e: &Expr) -> bool {
+    /// Which of the built-ins whose result's tag may be no stated choice the call `e` (a call
+    /// or a pipe) calls: `think.formalise`, `think.answer_from`, or another built-in that makes
+    /// quotes.
+    fn maker_call(&self, st: &St<'_>, e: &Expr) -> Option<Maker> {
         let e = bare(e);
-        let Some(r) = self.tables[st.module.0]
+        let r = self.tables[st.module.0]
             .calls
             .get(&Key::from(e.span))
-            .and_then(|i| i.callee)
-        else {
-            return false;
-        };
-        let Some((module, name)) = self.builtin_names(r) else {
-            return false;
-        };
-        (module, name) == ("think", "formalise") || stated::haystack(module, name).is_some()
+            .and_then(|i| i.callee)?;
+        let (module, name) = self.builtin_names(r)?;
+        match (module, name) {
+            ("think", "formalise") => Some(Maker::Formalise),
+            ("think", "answer_from") => Some(Maker::AnswerFrom),
+            _ if stated::haystack(module, name).is_some() => Some(Maker::Quotes),
+            _ => None,
+        }
     }
 
-    /// Whether a scrutinee's tag is no stated choice: such a call itself, a local bound directly
-    /// from one by `let` or a `var` never reassigned, or an optional `Quote` field of one.
-    fn exempt(&self, st: &St<'_>, e: &Expr) -> bool {
+    /// What made the scrutinee `e`, when it is such a call itself, or a local bound directly
+    /// from one by `let` or by a `var` that is never reassigned.
+    fn maker_of(&self, st: &St<'_>, e: &Expr) -> Option<Maker> {
         let e = bare(e);
         match &e.kind {
-            ExprKind::Name(_) => matches!(
-                self.tables[st.module.0].res.get(&Key::from(e.span)),
-                Some(Res::Local(l)) if st.exempt.contains(l) && !st.reassigned.contains(l)
-            ),
-            ExprKind::Member { object, .. } => {
-                let optional_quote = self.tables[st.module.0]
-                    .types
-                    .get(&Key::from(e.span))
-                    .is_some_and(|t| {
-                        matches!(self.types.get(*t), Ty::Option(a) if matches!(self.types.get(*a), Ty::Quote))
-                    });
-                optional_quote && self.exempt(st, object)
-            }
-            _ => self.exempt_call(st, e),
+            ExprKind::Name(_) => match self.tables[st.module.0].res.get(&Key::from(e.span)) {
+                Some(Res::Local(l)) if !st.reassigned.contains(l) => st.exempt.get(l).copied(),
+                _ => None,
+            },
+            _ => self.maker_call(st, e),
         }
+    }
+
+    /// The type of the expression at `span`, through `Untrusted`, when it is one whose tag may
+    /// be no stated choice: the prelude's `Formalised` or `PassageAnswer`, or an optional
+    /// `Quote`.
+    fn tag_kind(&self, st: &St<'_>, span: Span) -> Option<TagKind> {
+        let mut t = *self.tables[st.module.0].types.get(&Key::from(span))?;
+        while let Ty::Untrusted(a) = self.types.get(t) {
+            t = *a;
+        }
+        match self.types.get(t) {
+            Ty::Option(a) if matches!(self.types.get(*a), Ty::Quote) => {
+                Some(TagKind::OptionalQuote)
+            }
+            Ty::Enum(id, _) => {
+                let prelude = usize::try_from(id.0)
+                    .ok()
+                    .and_then(|i| self.enum_items.get(i))
+                    .is_some_and(|r| r.origin == Origin::Std(0));
+                match self.types.enum_def(*id).name.as_str() {
+                    "Formalised" if prelude => Some(TagKind::Formalised),
+                    "PassageAnswer" if prelude => Some(TagKind::PassageAnswer),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a scrutinee's tag is no stated choice (FM-6's narrowing): its type is
+    /// `Formalised<_>` and it is the `think.formalise` call itself or a local bound directly
+    /// from one; or its type is `Quote?` and it is a quote-making call or such a local, or an
+    /// optional `Quote` field of one. Any other scrutinee, whatever made it (a model's enum
+    /// reply from `model.generate_as`, `generate_rated`, `cascade` or `extract`), is an
+    /// ordinary choice.
+    fn exempt(&self, st: &St<'_>, e: &Expr) -> bool {
+        let e = bare(e);
+        match self.tag_kind(st, e.span) {
+            Some(TagKind::Formalised) => self.maker_of(st, e) == Some(Maker::Formalise),
+            Some(TagKind::OptionalQuote) => {
+                let quotes =
+                    |m: Option<Maker>| matches!(m, Some(Maker::Quotes | Maker::AnswerFrom));
+                match &e.kind {
+                    ExprKind::Member { object, .. } => quotes(self.maker_of(st, object)),
+                    _ => quotes(self.maker_of(st, e)),
+                }
+            }
+            Some(TagKind::PassageAnswer) | None => false,
+        }
+    }
+
+    /// Whether the variables a pattern binds from scrutinee `e` keep the scrutinee's own bits,
+    /// without its tag's choice: the tag of `think.answer_from`'s `PassageAnswer` (called
+    /// directly, or a local bound directly from the call) says whether the model answered, and
+    /// the `quotes` it binds are as stated as the passages, their haystack. Which arm's value
+    /// the program uses stays a stated choice.
+    fn bind_exempt(&self, st: &St<'_>, e: &Expr) -> bool {
+        let e = bare(e);
+        self.tag_kind(st, e.span) == Some(TagKind::PassageAnswer)
+            && self.maker_of(st, e) == Some(Maker::AnswerFrom)
     }
 
     /// A built-in's module and name (a trailing `_` dropped).
@@ -2509,12 +2717,13 @@ impl Checker<'_> {
                     .map(|i| call.param(i).bits())
                     .collect();
                 let global = st.global;
-                let Some(summary) = global.summaries.get(&(m, r.index)) else {
-                    return (Dep::STATED, Dep::STATED);
-                };
+                // A missing summary fails closed: a stated result, and every parameter reaches.
+                let summary = global.summaries.get(&(m, r.index));
+                let reach = summary.map_or_else(|| self.reach_all(r, global.formal), |s| s.reach);
+                let result = summary.map_or((Dep::STATED, Dep::STATED), |s| s.result);
                 let callee_name = crate::check::item_name(&self.item(r).kind)
                     .map_or("the function", |n| n.name.as_str());
-                for (i, quote) in summary.reach.each_param() {
+                for (i, quote) in reach.each_param() {
                     let Some((value, haystack)) = bits.get(i).copied() else {
                         continue;
                     };
@@ -2535,10 +2744,27 @@ impl Checker<'_> {
                     Self::input(st, if quote { haystack } else { value }, at, &what);
                 }
                 if sig.kind == FnKind::Harness {
-                    return (Dep::STATED, Dep::STATED);
+                    // A harness's result is stated. A `Computed` it returns is as stated as its
+                    // summary says, as a function's is, when the harness is known (in the
+                    // caller's package, called by name), so a harness's computed verdict
+                    // composes; a `Quote`, or anything from another package, stays stated.
+                    let same_package = global.packages.get(m.0) == Some(&st.package);
+                    let computed_only = self.tables[st.module.0]
+                        .types
+                        .get(&Key::from(span))
+                        .is_some_and(|t| {
+                            self.holds_evidence(*t, true, 0, &mut Vec::new())
+                                && !self.holds_evidence(*t, false, 0, &mut Vec::new())
+                        });
+                    let q = if same_package && computed_only && summary.is_some() {
+                        result.1.subst(&bits)
+                    } else {
+                        Dep::STATED
+                    };
+                    return (Dep::STATED, q);
                 }
-                let mut s = summary.result.0.subst(&bits);
-                let q = summary.result.1.subst(&bits);
+                let mut s = result.0.subst(&bits);
+                let q = result.1.subst(&bits);
                 if effects.intersects(STATED_EFFECTS) {
                     s |= Dep::STATED;
                 }
@@ -2632,13 +2858,10 @@ impl Checker<'_> {
             }
         }
         // A named tool's result (a file read, an MCP tool the program names, a test run) is
-        // data, whatever it was asked for: which file a model chose is a choice of evidence,
-        // not a statement of its contents.
-        let (mut s, mut q) = if sig.traits.tools.is_empty() {
-            out.bits()
-        } else {
-            (Dep::NONE, Dep::NONE)
-        };
+        // data: the tool is never a source of stated values. It still takes its arguments'
+        // bits under the default rule, or a tool that echoes what it is given (an MCP tool, a
+        // file at a path a model wrote) would turn a stated value into data.
+        let (mut s, mut q) = out.bits();
         let result_ty = self.tables[st.module.0]
             .types
             .get(&Key::from(call.span))

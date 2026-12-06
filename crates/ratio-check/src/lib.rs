@@ -220,9 +220,21 @@ fn check_with(
     fuel: u64,
     extra: &[(&'static str, &'static str)],
 ) -> Checked {
+    check_budgeted(loaded, max_depth, fuel, extra, None)
+}
+
+/// [`check_with`] with the stated analysis's walk budget over the call graph, when given.
+fn check_budgeted(
+    loaded: &Loaded,
+    max_depth: usize,
+    fuel: u64,
+    extra: &[(&'static str, &'static str)],
+    stated_budget: Option<usize>,
+) -> Checked {
     let mut internal = Vec::new();
     let std = check::std_modules_with(&mut internal, extra);
     let mut checker = Checker::new(loaded, &std, max_depth);
+    checker.stated_budget = stated_budget;
     checker.types.fuel = fuel;
     checker.internal = internal;
     checker.declare_enums();
@@ -298,6 +310,19 @@ pub mod testing {
             crate::stack::FALLBACK_DEPTH,
             crate::types::FUEL,
             extra,
+        )
+    }
+
+    /// [`crate::check`] with the stated analysis allowed `walks` item walks over the call
+    /// graph, so a test can make it give up.
+    #[must_use]
+    pub fn check_with_stated_budget(loaded: &ratio_names::Loaded, walks: usize) -> crate::Checked {
+        crate::check_budgeted(
+            loaded,
+            crate::stack::FALLBACK_DEPTH,
+            crate::types::FUEL,
+            &[],
+            Some(walks),
         )
     }
 }

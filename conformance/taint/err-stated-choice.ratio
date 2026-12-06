@@ -1,19 +1,22 @@
-// expect: check-error C0058 at 26:43
-// expect: check-error C0058 at 37:43
-// expect: check-error C0058 at 47:43
-// expect: check-error C0058 at 58:40
-// expect: check-error C0058 at 63:88
-// expect: check-error C0058 at 67:84
-// expect: check-error C0058 at 74:57
-// expect: check-error C0058 at 76:79
-// expect: check-error C0058 at 84:47
+// expect: check-error C0058 at 29:43
+// expect: check-error C0058 at 40:43
+// expect: check-error C0058 at 50:43
+// expect: check-error C0058 at 61:40
+// expect: check-error C0058 at 66:88
+// expect: check-error C0058 at 70:84
+// expect: check-error C0058 at 77:57
+// expect: check-error C0058 at 79:79
+// expect: check-error C0058 at 87:47
+// expect: check-error C0058 at 99:45
+// expect: check-error C0058 at 111:39
 
 // A stated condition that chooses between values makes the chosen value stated, even when every
 // choice is a `Computed` or a clean `Quote`: the model chose which one the program uses. The tag of
 // a `Formalised` is no such choice only when the scrutinee is the `think.formalise` call, or a local
 // bound directly from one and never reassigned. A fold's accumulator is as stated as its initial
 // value and as the callback's result; `par_fold`'s step sees `f`'s results, and `par_map`'s
-// results are its callback's.
+// results are its callback's. A `try` whose body and catch both give a value is a choice when a
+// model could make the body raise. A harness's `Computed` is as stated as its body made it.
 
 type Reply = { total: Float, flag: Bool }
 type Figures = { a: Quote, b: Quote }
@@ -82,4 +85,28 @@ fn folded_in_parallel(p: Prompt) -> Folded<Float> {
 fn mapped_in_parallel(p: Prompt) -> Computed<Float> {
   let ys = par_map([1.0, 2.0], |x| model.generate_as::<Reply>(p).total)
   formal.eval::<Float>(expr, "sum(ys)", { ys: ys })
+}
+
+fn caught_with_a_value(p: Prompt) -> Computed<Bool> {
+  let g = try {
+    match think.formalise::<Float>(p, expr, { a: 1.0 }) {
+      Done { value, .. } => value,
+      Failed { .. } => raise fail("unformalised", "no formula"),
+    }
+  } catch {
+    _ => formal.eval::<Float>(expr, "0", {}),
+  }
+  formal.eval::<Bool>(expr, "g > 0.1", { g: g })
+}
+
+harness chosen_verdict(p: Prompt) -> Computed<Bool> {
+  let r = model.generate_as::<Reply>(p)
+  let yes = formal.eval::<Bool>(expr, "1 > 0", {})
+  let no = formal.eval::<Bool>(expr, "1 < 0", {})
+  if r.flag { yes } else { no }
+}
+
+fn uses_chosen_verdict(p: Prompt) -> Computed<Bool> {
+  let v = chosen_verdict(p)
+  formal.eval::<Bool>(expr, "v", { v: v })
 }

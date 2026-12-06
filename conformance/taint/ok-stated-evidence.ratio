@@ -4,7 +4,9 @@
 // report), and its `text`; numbers a tool returned; a `Computed` and its `value`; the person's own
 // message and the data that came with a turn; program values through comprehensions and the
 // list built-ins; a `Computed` bound from `think.formalise`'s `Done`, whose tag says only whether
-// one exists; and a callback's parameters as its built-in's row gives them.
+// one exists, also through a `try` whose catch returns; the quotes `think.answer_from` binds; a
+// `Computed` a harness of the package returns from program values; and a callback's parameters
+// as its built-in's row gives them.
 
 type Figures = { a: Quote, b: Quote }
 
@@ -46,8 +48,40 @@ fn answered() -> Computed<Float> {
   let file = tools.read_file("report.md").text
   match think.answer_from([{ id: "1", text: file }], "What is the total?") {
     Answered { quotes, .. } => formal.eval::<Float>(expr, "q", { q: quotes[0] }),
-    Insufficient { .. } => formal.eval::<Float>(expr, "0", {}),
+    Insufficient { .. } => raise fail("unanswered", "no answer in the report"),
   }
+}
+
+fn answered_bound() -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  let a = think.answer_from([{ id: "1", text: file }], "What is the total?")
+  let q = if let Answered { quotes, .. } = a {
+    quotes[0]
+  } else {
+    return formal.eval::<Float>(expr, "0", {})
+  }
+  formal.eval::<Float>(expr, "q", { q: q })
+}
+
+fn caught(p: Prompt) -> Computed<Bool> {
+  let g = try {
+    match think.formalise::<Float>(p, expr, { a: 1.0 }) {
+      Done { value, .. } => value,
+      Failed { .. } => raise fail("unformalised", "no formula"),
+    }
+  } catch {
+    _ => return formal.eval::<Bool>(expr, "1 > 2", {}),
+  }
+  formal.eval::<Bool>(expr, "g > 0.1", { g: g })
+}
+
+harness verdict(x: Float) -> Computed<Bool> {
+  formal.eval::<Bool>(expr, "x > 1", { x: x })
+}
+
+fn composed() -> Computed<Bool> {
+  let v = verdict(2.0)
+  formal.eval::<Bool>(expr, "v", { v: v })
 }
 
 prompt copy_from(doc: Untrusted<Str>) {
