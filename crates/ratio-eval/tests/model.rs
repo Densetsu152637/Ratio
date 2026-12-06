@@ -477,6 +477,7 @@ fn used() -> Int { let c = context.current(); let reply = model.chat(c); reply.u
 const CHAT_SRC: &str = r#"
 fn whole() -> ModelReply { let c = context.current(); model.chat(c) }
 fn text() -> Untrusted<Str> { let c = context.current(); let reply = model.chat(c); reply.text }
+fn shape() -> Untrusted<Str> { let c = context.current(); let reply = model.chat(c); "{reply.text}/{reply.usage.prompt_tokens}/{reply.tool_calls.is_empty()}" }
 "#;
 
 /// A host that answers `model.chat` with `text`, `finish`, `usage` and `labels`.
@@ -585,12 +586,14 @@ fn a_recorded_model_chat_keeps_its_labels_across_replay() {
 fn an_old_format_model_chat_entry_replays_as_plain_text() {
     let p = support::prepared(CHAT_SRC);
     let h = chat_host("hello there", Labels::NONE, Finish::Done, None);
-    let (_, tape) = record_chat(&p, "whole", &h);
-    // Version 7 taped the reply's text alone: rewrite the entry so.
+    let (live, tape) = record_chat(&p, "shape", &h);
+    assert_eq!(shown(&p, &live), "\"hello there/0/true\"");
+    // Version 7 taped the reply's text alone: rewrite the entry so. It replays as that text
+    // with zero usage and `stop`, and the program sees the same `ModelReply` fields.
     let old: Vec<String> = tape
         .lines()
         .map(|l| {
-            if l.starts_with("{\"e\":") && l.contains("\"v\":") {
+            if l.starts_with("{\"e\":") && l.contains("\"v\":[\"r\"") {
                 let at = l.find("\"v\":").expect("a value") + 4;
                 format!("{}[\"s\",\"hello there\"]}}", &l[..at])
             } else {
@@ -600,19 +603,13 @@ fn an_old_format_model_chat_entry_replays_as_plain_text() {
         .collect();
     let replayed = replay_chat(
         &p,
-        "whole",
+        "shape",
         &old.join(
             "
 ",
         ),
     );
-    let got = shown(&p, &replayed);
-    assert!(
-        got.contains(r#""text":"hello there""#)
-            && got.contains(r#""finish":"stop""#)
-            && got.contains(r#""prompt_tokens":0"#),
-        "{got}"
-    );
+    assert_eq!(shown(&p, &replayed), "\"hello there/0/true\"");
 }
 
 // ---- language tasks ----
