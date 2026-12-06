@@ -31,6 +31,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The decision script's own tests, as changed by this pull request. A failure fails this
+      # job, which runs the full CI and fails the CI gate.
+      - name: Test the decision script
+        run: bash scripts/ci/docs-only-test.sh
       - name: Documentation only, on a green base?
         id: decide
         env:
@@ -41,7 +45,22 @@ jobs:
           PUSH_AFTER: ${{ github.sha }}
           CI_WORKFLOW: ci.yml
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/docs-only.sh
+        # On a pull request the base revision's script decides, so a pull request cannot change
+        # its own classification; a base without the script runs the full CI.
+        run: |
+          script=scripts/ci/docs-only.sh
+          if [ "$EVENT_NAME" = pull_request ]; then
+            dir="$(mktemp -d)"
+            if mb="$(git merge-base "$PR_BASE" "$PR_HEAD")" && git show "$mb:$script" > "$dir/docs-only.sh"; then
+              script="$dir/docs-only.sh"
+            else
+              echo "no $script at the base: full CI"
+              echo "docs_only=false" >> "$GITHUB_OUTPUT"
+              echo "base_green=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          bash "$script"
 
   # fmt, clippy -D warnings and every test, on the three platforms Imperium ships for.
   rust:
@@ -134,3 +153,38 @@ jobs:
         uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
         with:
           args: -color
+
+  # The one check to require. Heavy jobs may be skipped only by the documentation fast path;
+  # any other skip, a failure or a cancellation fails the gate.
+  gate:
+    name: CI gate
+    if: always()
+    needs: [changes, rust, conformance, msrv, docs, license, workflows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FAST_PATH: ${{ needs.changes.outputs.docs_only == 'true' && needs.changes.outputs.base_green == 'true' }}
+      HEAVY: rust=${{ needs.rust.result }} conformance=${{ needs.conformance.result }} msrv=${{ needs.msrv.result }}
+      ALWAYS: changes=${{ needs.changes.result }} docs=${{ needs.docs.result }} license=${{ needs.license.result }} workflows=${{ needs.workflows.result }}
+    steps:
+      - name: Fail if any check failed
+        run: |
+          status=0
+          for job in $HEAVY; do
+            case "${job#*=}" in
+              success) ;;
+              skipped)
+                if [ "$FAST_PATH" != true ]; then
+                  echo "::error::${job%%=*} was skipped outside the documentation fast path"
+                  status=1
+                fi ;;
+              *) echo "::error::${job%%=*}: ${job#*=}"; status=1 ;;
+            esac
+          done
+          for job in $ALWAYS; do
+            if [ "${job#*=}" != success ]; then
+              echo "::error::${job%%=*}: ${job#*=}"
+              status=1
+            fi
+          done
+          exit "$status"
