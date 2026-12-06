@@ -1,0 +1,7 @@
+// expect: runtime-error Invalid
+
+// `think.needs_lookup` takes from 2 to 64 closed-book answers: one has no agreement to read,
+// and is refused before any call (this file has no host, so a call would be `Unsupported`).
+fn main() -> Bool {
+  think.needs_lookup("What is the capital of France?", n: 1).needed
+}

@@ -46,7 +46,8 @@ fn sampled(p: Prompt) -> Untrusted<Str> {
   let merged = think.reconcile(answers, "What is the answer?")
   let spread = think.uncertainty(answers)
   let conf = think.confidence("What is the answer?", v.winner, method: samples, n: 3)
-  if conf.value > 0.8 and spread < 0.5 { sc.winner } else { merged }
+  let need = think.needs_lookup("What is the answer?", n: 3, min_confidence: 0.7)
+  if conf.value > 0.8 and spread < 0.5 and not need.needed { sc.winner } else { need.answer ?? merged }
 }
 
 harness pro(t: DebateTurn) -> Untrusted<Str> { model.generate(prompt { data t.question as "proposition" }) }

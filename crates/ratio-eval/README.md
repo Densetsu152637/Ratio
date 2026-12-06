@@ -1067,6 +1067,20 @@ abstention order and the derived `cites` are in chapter 06, `think`. `passages` 
 arguments `host::bridge` keeps out of a request's options, so a passage's `id` and `source` reach
 no host. Tests: `tests/answer_from.rs`, `conformance/eval/grounding/`.
 
+### The knowledge-gap probe (slice NL)
+
+`think.needs_lookup` is a job of the model task (`NeedsLookup` in
+[`src/model/think.rs`](src/model/think.rs)): `n` closed-book text requests made one after another
+(the built-in instruction and the question as data, temperature 0.8), each asking for log
+probabilities only under `min_confidence`. A text request that asks for them keeps the reply's
+tokens for its job and is no error without them (`Out::Text` in `ask.rs`), unlike
+`model.logprobs`, which is `Unsupported` without. The job groups the answers' normalised keys as
+`think.uncertainty` does, takes the most common (the earliest on ties) and its first answer's
+`exp(mean logprob)` (`ask::mean_confidence`), decides `unknown`, `disagree`, `unconfident` or
+`known` in that order, and charges the grouping and the tokens it read before giving the result.
+No tape entry of its own: replay reads back the recorded replies. Tests: `tests/model.rs`
+(`think_needs_lookup_*`), `conformance/tests/needs-lookup.ratio`, `conformance/eval/needs-lookup-*`.
+
 ## The test runner and scored suites (slice T)
 
 [`src/testing.rs`](src/testing.rs) is `ratio test`'s library half: the **testing host** (a

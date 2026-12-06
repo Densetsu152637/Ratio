@@ -488,6 +488,7 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
         }
         "think.consensus" => Box::new(super::think::Consensus::new(c, heap.clone())?),
         "think.confidence" => Box::new(super::think::Confidence::new(c, heap.clone())?),
+        "think.needs_lookup" => Box::new(super::think::NeedsLookup::new(c, heap.clone())?),
         _ => return Ok(None),
     };
     Ok(Some(job))

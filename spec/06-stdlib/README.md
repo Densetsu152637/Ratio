@@ -8,7 +8,7 @@ module has its own page.
 | Module | Page | What it covers | Built-ins |
 | --- | --- | --- | --- |
 | `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 33 |
-| `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages, formal objects | 32 |
+| `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages, formal objects, knowledge-gap probes | 33 |
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
 | `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents | 20 |
 | `memory` | [memory.md](memory.md) | Memory entries by scope, and session search | 12 |
@@ -19,7 +19,7 @@ module has its own page.
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
 | `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **517** |
+| **Total** | | | **518** |
 
 ## How entries are written
 
@@ -114,6 +114,9 @@ enum PassageAnswer {
   Answered { answer: Str, cites: [Int], quotes: [Quote], shown: [Int] },
   Insufficient { why: InsufficientWhy, missing?: Str, shown: [Int] },
 }
+enum LookupWhy { known, unknown, disagree, unconfident }   // think.needs_lookup
+type LookupNeed = { needed: Bool, why: LookupWhy, answer?: Untrusted<Str>, uncertainty: Float,
+                    confidence?: Float }
 enum Decoding { auto, constrained, prompted }   // auto when absent
 type Usage = { prompt_tokens: Int, completion_tokens: Int, cached_tokens: Int,
                reasoning_tokens?: Int, cost?: Money, model: Str, duration: Duration }

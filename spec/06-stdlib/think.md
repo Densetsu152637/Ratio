@@ -145,4 +145,63 @@ operand record that does not fit `Operands`, as `C0015`.
 | --- | --- | --- | --- | --- |
 | `think.confidence` | `(question: Untrusted<Str>, answer: Untrusted<Str>, method: ConfidenceMethod = self_report, n: Int = 5, opts: GenOpts = {}) -> Confidence` | An estimate in 0..1 with its method: `self_report` (asks the model to rate, calibrated by nothing: a weak signal), `samples` (agreement of `n` fresh answers with `answer`), `logprob` (the arithmetic mean of the token probabilities of `answer` given the question; not `model.generate_rated`'s `exp(mean logprob)`) | `Unsupported` (`logprob` without logprobs), `ModelFailed` | `model ×1` or `×n` |
 | `think.uncertainty` | `(keys: [Untrusted<Str>]) -> Float` | Normalised entropy of the distribution of keys, 0 (all equal) to 1 (all different) | `Invalid` (empty) | `pure` |
+| `think.needs_lookup` | `(question: Untrusted<Str>, n: Int = 5, max_uncertainty: Float = 0.5, min_confidence: Float? = none, opts: GenOpts = {}) -> LookupNeed` | A knowledge-gap probe: asks the model `n` times for a short answer to `question` from its own knowledge, with nothing else in the request, and reads how far the answers agree. Returns `{ needed, why, answer?, uncertainty, confidence? }`: `needed` is `false` only when `why` is `known`, and then the closed-book `answer` may stand; otherwise the caller looks the answer up (a tool, `think.answer_from`) or escalates (`model.cascade`). The rules are below | `Invalid` (`n` outside 2 to 64, a threshold outside 0 to 1), `ModelFailed`, `Denied` | `model ×n` |
 | `think.clarify` | `(missing_parameter: Str, options: [Untrusted<Str>], question: Str? = none, confidence: Float? = none) -> UserText?` | Asks the user about one missing piece, through Imperium's `request_clarification` (`docs/05-tools-and-isolation.md#request_clarification`); untrusted options are shown wrapped as quoted choices. Returns what the user typed or chose (the user's own act, so `UserText`), or `none` when the user left it blank or the prompt timed out; a timeout never selects an option. In an unattended frame, or in a subagent, it raises `Question` instead, so the dispatcher can answer | `Question` (unattended) | `user` |
+
+**The probe.** Each of the `n` calls is one single-shot generation (temperature 0.8) of a request
+holding the built-in instruction (answer as briefly as possible, from the model's own knowledge,
+or reply with the single word `unknown`) and `question` as a `data` section labelled `question`;
+no context, tools, passages or conversation, so the answers show what the model knows without
+looking anything up. The calls are made one after another and numbered by attempt, from 0.
+
+**Keys.** Each answer's key is its text with every run of whitespace made one space, trimmed,
+lower-cased, and one trailing full stop dropped, so `Paris`, ` paris. ` and `PARIS` agree.
+`uncertainty` is `think.uncertainty` over the keys: the normalised entropy of their distribution,
+0 when all agree and 1 when all differ. The **most common** key, the earliest on ties, gives
+`answer`: the text of the first answer with that key, trimmed. `answer` is absent when that key
+is `unknown`.
+
+**Confidence.** With `min_confidence`, every call asks for log probabilities, and `confidence` is
+the confidence of the answer returned: `exp(mean logprob)` over the tokens of the first answer
+with the most common key, as `model.generate_rated` computes it. It is absent when the host gave
+no tokens, or tokens that do not spell that answer (a warning, once per site, says so); without
+`min_confidence` it is never asked for and always absent.
+
+**Order of decisions.** The first that holds gives `why`:
+
+- `unknown`: the most common key is the abstention `unknown`;
+- `disagree`: `uncertainty` is above `max_uncertainty`;
+- `unconfident`: `min_confidence` is given and `confidence` is absent or below it (a missing signal
+  never counts as knowing);
+- `known`: none of these, and `needed` is `false`.
+
+**Feeding a lookup or a cascade.** The result decides what runs next, as a program writes it:
+
+```ratio
+fn closed_book(q: Untrusted<Str>) -> Untrusted<Str> {
+  let need = think.needs_lookup(q, min_confidence: 0.7, opts: { model: "local:small" })
+  if need.needed {
+    let c = model.cascade::<Str>(prompt { data q as "question" }, tiers: ["local:large"],
+      min_confidence: 0.8)
+    c.value
+  } else {
+    need.answer ?? "unknown"
+  }
+}
+```
+
+A caller with sources passes them to `think.answer_from` instead of escalating, and one with
+neither answers "unknown". `needs_lookup` never looks anything up itself.
+
+**Labels and taint.** The result carries the labels of `question` and of every reply; a secret
+question given to a hosted model is refused as for any call (`Denied { by: secrecy }`). `answer`
+is `Untrusted` whatever the probe found: agreement and confidence are the model's own signals,
+which text injected into the question can move, so `needed: false` widens nothing. `needed`,
+`why`, `uncertainty` and `confidence` are model-derived for `C0039` and `C0053`, like a
+cascade's `accepted`.
+
+**Charge and replay.** `model ×n`: each call is admitted, charged and taped as a model call of
+its own, with its attempt number. Grouping the keys is charged `⌈w / 64⌉` steps for `w` the sum,
+over the answers, of each key's bytes plus one times the number of groups before it plus one, and
+reading an answer's tokens `⌈t / 64⌉` steps for `t` tokens, both before the result is given. The
+decisions are a pure function of the recorded replies, so replay needs no new tape entry.

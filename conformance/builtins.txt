@@ -470,6 +470,7 @@ think.beam_search	<N>(init: [N], expand: fn(N) -> [N], score: fn(N) -> Float, wi
 think.mcts	<N>(root: N, expand: fn(N) -> [N], rollout: fn(N) -> Float, iterations: Int = 32, exploration: Float = 1.4) -> SearchResult<N>	as callbacks	-
 think.confidence	(question: Untrusted<Str>, answer: Untrusted<Str>, method: ConfidenceMethod = self_report, n: Int = 5, opts: GenOpts = {}) -> Confidence	model ×1 or ×n	-
 think.uncertainty	(keys: [Untrusted<Str>]) -> Float	pure	-
+think.needs_lookup	(question: Untrusted<Str>, n: Int = 5, max_uncertainty: Float = 0.5, min_confidence: Float? = none, opts: GenOpts = {}) -> LookupNeed	model ×n	-
 think.clarify	(missing_parameter: Str, options: [Untrusted<Str>], question: Str? = none, confidence: Float? = none) -> UserText?	user	-
 tools.read_file	(path: Untrusted<Str>, offset: Int? = none, limit: Int? = none) -> FileText	tool:read_file	-
 tools.write_file	(path: Untrusted<Str>, content: Untrusted<Str>) -> Written	tool:write_file	-

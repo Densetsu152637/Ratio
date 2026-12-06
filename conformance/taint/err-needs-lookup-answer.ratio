@@ -1,0 +1,11 @@
+// expect: check-error C0035 at 10:34
+
+// A closed-book probe's answer is model output, whatever the probe found: `needed: false`
+// does not make it trusted, so it is refused in an instruction position.
+
+fn answered(q: Untrusted<Str>) -> Untrusted<Str> {
+  let need = think.needs_lookup(q, min_confidence: 0.8)
+  let a = need.answer ?? "unknown"
+  // Refused: `C0035`.
+  model.generate(prompt { system a; task "go on" })
+}
