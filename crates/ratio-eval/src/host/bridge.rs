@@ -700,6 +700,37 @@ fn tokens_value(r: &super::ModelResponse) -> Value {
     }
 }
 
+/// A `Finish` as the tape and the language name it (`stop`, `length`, `cancelled`).
+pub(crate) fn finish_name(f: super::Finish) -> &'static str {
+    match f {
+        super::Finish::Done => "stop",
+        super::Finish::MaxTokens => "length",
+        super::Finish::Cancelled => "cancelled",
+    }
+}
+
+/// What a plain `model.chat` records: the host's reply facts, `{ text, usage: { input, output,
+/// cost }, finish, model }` (`finish` a plain string), never the program's `ModelReply`, which
+/// both live and replay build from this ([`value_response`] reads it back).
+pub(crate) fn chat_tape_value(r: &super::ModelResponse, model: &str) -> Value {
+    let int = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
+    let text = Value::text(&r.text.value).with_labels(r.text.labels);
+    let Ok(usage) = Value::record(vec![
+        ("cost", int(r.usage.cost)),
+        ("input", int(r.usage.input_tokens)),
+        ("output", int(r.usage.output_tokens)),
+    ]) else {
+        return text;
+    };
+    Value::record(vec![
+        ("finish", Value::text(finish_name(r.finish))),
+        ("model", Value::text(model)),
+        ("text", text.clone()),
+        ("usage", usage),
+    ])
+    .unwrap_or(text)
+}
+
 /// The reply a taped model answer holds ([`response_value`] read back).
 pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
     let (text, tokens) = if let Some(t) = v.as_text() {
@@ -737,11 +768,35 @@ pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
             tokens,
         )
     };
+    // A `model.chat` entry also holds the usage and finish the host reported; an older one (a
+    // plain text) has the defaults.
+    let usage = v
+        .field("usage")
+        .filter(|u| !u.is_none())
+        .map(|u| {
+            let n = |k: &str| {
+                u.field(k)
+                    .and_then(|x| x.as_int())
+                    .and_then(|x| u64::try_from(x).ok())
+                    .unwrap_or(0)
+            };
+            super::Usage {
+                input_tokens: n("input"),
+                output_tokens: n("output"),
+                cost: n("cost"),
+            }
+        })
+        .unwrap_or_default();
+    let finish = match v.field("finish").as_ref().and_then(Value::as_text) {
+        Some("length") => super::Finish::MaxTokens,
+        Some("cancelled") => super::Finish::Cancelled,
+        _ => super::Finish::Done,
+    };
     super::ModelResponse {
         text,
-        usage: super::Usage::default(),
+        usage,
         tokens,
-        finish: super::Finish::Done,
+        finish,
         constrained: answer_mechanism(v).ok().flatten(),
     }
 }

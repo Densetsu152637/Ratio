@@ -1,0 +1,1562 @@
+# Vectors of the `expr` evaluator (`formal.eval`), run by crates/ratio-eval/tests/formal_expr.rs.
+# Blocks are separated by blank lines. Keys: name, kind (expr when absent), t (the result type: Float,
+# Int or Bool), operand (`name = <Ratio expression>`, as many as the call has), object (the rest of
+# the line, `\t` and `\n` for white space, or a macro: `@nodes N`, `@nest N`, `@chars N`) and expect:
+#   float <number>      the result, compared as a binary64 by value
+#   int <digits>        the result's JSON text
+#   bool true|false
+#   invalid <words>     raises Invalid, and the message holds these words
+#   raises <Kind>       raises this kind of error
+# Helpers every program has: quote(text) (a Quote of itself), third() (a Computed<Float> of 1 / 3),
+# yes() (a Computed<Bool> of true), many(n) (a list of n ones).
+
+
+name: decimal-sum
+t: Float
+object: 0.1 + 0.2
+expect: float 0.3
+
+name: decimal-sum-equals
+t: Bool
+object: 0.1 + 0.2 == 0.3
+expect: bool true
+
+name: decimal-product
+t: Float
+object: 4.35 * 100
+expect: float 435.0
+
+name: decimal-sum-2
+t: Float
+object: 0.7 + 0.1
+expect: float 0.8
+
+name: decimal-scale
+t: Float
+object: 100 * 1.1
+expect: float 110.0
+
+name: decimal-square
+t: Float
+object: 1.1 * 1.1
+expect: float 1.21
+
+name: third
+t: Float
+object: 1 / 3
+expect: float 0.3333333333333333
+
+name: two-thirds
+t: Float
+object: 2 / 3
+expect: float 0.6666666666666666
+
+name: tenth
+t: Float
+object: 1 / 10
+expect: float 0.1
+
+name: seventh
+t: Float
+object: 22 / 7
+expect: float 3.142857142857143
+
+name: negative-fraction
+t: Float
+object: -22 / 7
+expect: float -3.142857142857143
+
+name: third-times-three
+t: Float
+object: 1 / 3 * 3
+expect: float 1.0
+
+name: big-integer-tie-down
+# 2^53 + 1 is halfway between two binary64 values: ties to even
+t: Float
+object: 9007199254740993
+expect: float 9007199254740992.0
+
+name: big-integer-tie-up
+# 2^53 + 3: the even neighbour is above
+t: Float
+object: 9007199254740995
+expect: float 9007199254740996.0
+
+name: big-integer-no-tie
+t: Float
+object: 9007199254740994
+expect: float 9007199254740994.0
+
+name: long-decimal
+t: Float
+object: 3.14159265358979323846
+expect: float 3.141592653589793
+
+name: tiny-decimal
+t: Float
+object: 0.000000000000000000000000000001
+expect: float 1e-30
+
+name: large-power
+t: Float
+object: 10 ^ 38
+expect: float 1e+38
+
+name: power-of-two
+t: Float
+object: 2 ^ 64
+expect: float 1.8446744073709552e+19
+
+name: negative-power
+t: Float
+object: 2 ^ -2
+expect: float 0.25
+
+name: fraction-power
+t: Float
+object: (1 / 3) ^ 3
+expect: float 0.037037037037037035
+
+name: power-zero
+t: Float
+object: 0 ^ 0
+expect: float 1.0
+
+name: negation-binds-looser-than-power
+t: Float
+object: -2 ^ 2
+expect: float -4.0
+
+name: power-is-right-associative
+t: Float
+object: 2 ^ 3 ^ 2
+expect: float 512.0
+
+name: power-of-negative
+t: Float
+object: (-2) ^ 3
+expect: float -8.0
+
+name: precedence
+t: Float
+object: 2 + 3 * 4
+expect: float 14.0
+
+name: parentheses
+t: Float
+object: (2 + 3) * 4
+expect: float 20.0
+
+name: division-left-associative
+t: Float
+object: 100 / 10 / 5
+expect: float 2.0
+
+name: subtraction-left-associative
+t: Float
+object: 10 - 3 - 2
+expect: float 5.0
+
+name: unary-minus-in-product
+t: Float
+object: 3 * -2
+expect: float -6.0
+
+name: minus-zero
+t: Float
+object: -0
+expect: float 0.0
+
+name: white-space
+t: Float
+object:   1 \t+\n 2  
+expect: float 3.0
+
+name: round-half-away
+t: Float
+object: round(2.5, 0)
+expect: float 3.0
+
+name: round-half-away-negative
+t: Float
+object: round(-2.5, 0)
+expect: float -3.0
+
+name: round-exact-decimal
+# 1.005 is exactly 1005/1000 here, so the half rounds away from zero
+t: Float
+object: round(1.005, 2)
+expect: float 1.01
+
+name: round-half
+t: Float
+object: round(0.5, 0)
+expect: float 1.0
+
+name: round-negative-half
+t: Float
+object: round(-0.5, 0)
+expect: float -1.0
+
+name: round-digits
+t: Float
+object: round(1 / 3, 4)
+expect: float 0.3333
+
+name: round-negative-digits
+t: Float
+object: round(1234.5678, -2)
+expect: float 1200.0
+
+name: round-two-digits
+t: Float
+object: round(1234.5678, 2)
+expect: float 1234.57
+
+name: round-to-tens
+t: Float
+object: round(15, -1)
+expect: float 20.0
+
+name: floor-positive
+t: Float
+object: floor(7 / 2)
+expect: float 3.0
+
+name: floor-negative
+t: Float
+object: floor(-7 / 2)
+expect: float -4.0
+
+name: ceil-positive
+t: Float
+object: ceil(7 / 2)
+expect: float 4.0
+
+name: ceil-negative
+t: Float
+object: ceil(-7 / 2)
+expect: float -3.0
+
+name: floor-integer
+t: Float
+object: floor(5)
+expect: float 5.0
+
+name: abs-negative
+t: Float
+object: abs(-0.25)
+expect: float 0.25
+
+name: abs-positive
+t: Float
+object: abs(0.25)
+expect: float 0.25
+
+name: clamp-above
+t: Float
+object: clamp(5, 0, 3)
+expect: float 3.0
+
+name: clamp-below
+t: Float
+object: clamp(-1, 0, 3)
+expect: float 0.0
+
+name: clamp-inside
+t: Float
+object: clamp(2, 0, 3)
+expect: float 2.0
+
+name: min-of-numbers
+t: Float
+object: min(3, 1, 2)
+expect: float 1.0
+
+name: max-of-numbers
+t: Float
+object: max(3, 1, 2)
+expect: float 3.0
+
+name: min-of-two
+t: Float
+object: min(0.5, 0.25)
+expect: float 0.25
+
+name: list-sum
+t: Float
+operand: xs = [1.0, 2.0, 4.0]
+object: sum(xs)
+expect: float 7.0
+
+name: list-mean
+t: Float
+operand: xs = [1.0, 2.0, 4.0]
+object: mean(xs)
+expect: float 2.3333333333333335
+
+name: list-count
+t: Int
+operand: xs = [1.0, 2.0, 4.0]
+object: count(xs)
+expect: int 3
+
+name: list-min
+t: Float
+operand: xs = [1.0, 2.0, 4.0]
+object: min(xs)
+expect: float 1.0
+
+name: list-max
+t: Float
+operand: xs = [1.0, 2.0, 4.0]
+object: max(xs)
+expect: float 4.0
+
+name: list-sum-of-decimals
+t: Float
+operand: ys = [0.1, 0.2, 0.3]
+object: sum(ys)
+expect: float 0.6
+
+name: list-sum-of-binary-floats-is-not-decimal
+# a Float list holds binary64 values, exactly
+t: Bool
+operand: ys = [0.1, 0.2, 0.3]
+object: sum(ys) == 0.6
+expect: bool false
+
+name: list-in-expression
+t: Float
+operand: xs = [1.0, 2.0, 4.0]
+object: sum(xs) * 2 - count(xs)
+expect: float 11.0
+
+name: empty-sum
+t: Int
+operand: xs = list.take([1.0], 0)
+object: sum(xs)
+expect: int 0
+
+name: empty-count
+t: Int
+operand: xs = list.take([1.0], 0)
+object: count(xs)
+expect: int 0
+
+name: int-list-sum
+t: Int
+operand: xs = [1, 2, 3]
+object: sum(xs)
+expect: int 6
+
+name: two-lists
+t: Float
+operand: xs = [1.0, 2.0, 3.0]
+operand: ys = [7, 8]
+object: sum(xs) / count(ys)
+expect: float 3.0
+
+name: if-then-else
+t: Float
+object: if 1 < 2 then 10 else 20
+expect: float 10.0
+
+name: if-else-branch
+t: Float
+object: if 2 < 1 then 10 else 20
+expect: float 20.0
+
+name: if-nested
+t: Float
+object: if 1 > 2 then 1 else if 2 > 1 then 5 else 9
+expect: float 5.0
+
+name: if-lazy-division
+# the untaken branch is not evaluated
+t: Float
+operand: a = 0
+object: if a > 0 then 1 / a else 0
+expect: float 0.0
+
+name: if-with-operand
+t: Float
+operand: a = 4
+object: if a > 0 then 1 / a else 0
+expect: float 0.25
+
+name: and-short-circuits
+t: Bool
+object: false and 1 / 0 > 1
+expect: bool false
+
+name: or-short-circuits
+t: Bool
+object: true or 1 / 0 > 1
+expect: bool true
+
+name: and-or-precedence
+t: Bool
+object: true or false and false
+expect: bool true
+
+name: not-binds-over-comparison
+t: Bool
+object: not 1 > 2
+expect: bool true
+
+name: not-with-and
+t: Bool
+object: not 1 > 2 and 3 > 2
+expect: bool true
+
+name: comparison-less
+t: Bool
+object: 1 < 2
+expect: bool true
+
+name: comparison-less-equal
+t: Bool
+object: 2 <= 2
+expect: bool true
+
+name: comparison-greater
+t: Bool
+object: 2 > 3
+expect: bool false
+
+name: comparison-greater-equal
+t: Bool
+object: 3 >= 4
+expect: bool false
+
+name: comparison-equal-fractions
+t: Bool
+object: 1 / 3 == 2 / 6
+expect: bool true
+
+name: comparison-not-equal
+t: Bool
+object: 0.1 != 0.10
+expect: bool false
+
+name: bool-equality
+t: Bool
+object: (1 < 2) == (3 < 4)
+expect: bool true
+
+name: bool-inequality
+t: Bool
+object: (1 < 2) != (3 > 4)
+expect: bool true
+
+name: exact-product-comparison
+t: Bool
+object: 1 / 3 * 3 == 1
+expect: bool true
+
+name: big-comparison
+t: Bool
+object: 170141183460469231731687303715884105727 > 170141183460469231731687303715884105726
+expect: bool true
+
+name: tiny-comparison
+t: Bool
+object: 1 / 170141183460469231731687303715884105727 < 1 / 170141183460469231731687303715884105726
+expect: bool true
+
+name: int-and-float
+t: Float
+operand: a = 3
+operand: b = 0.5
+object: a * b
+expect: float 1.5
+
+name: int-operand
+t: Int
+operand: a = 2
+operand: b = 3
+object: a + b
+expect: int 5
+
+name: bool-operand
+t: Bool
+operand: flag = true
+operand: a = 2
+object: flag and a > 1
+expect: bool true
+
+name: bool-operand-false
+t: Bool
+operand: flag = false
+operand: a = 2
+object: flag or a > 5
+expect: bool false
+
+name: operand-float-exact
+# the Float 1.0 / 3.0 is its binary64 value, so f * 3 is not exactly 1
+t: Float
+operand: f = 1.0 / 3.0
+object: f * 3
+expect: float 1.0
+
+name: operand-float-not-third
+t: Bool
+operand: f = 1.0 / 3.0
+object: f * 3 == 1
+expect: bool false
+
+name: float-operand-exact-sum
+# Float operands are binary64 values, exactly: 0.1 + 0.2 over Floats is not 0.3
+t: Bool
+operand: f = 0.1
+operand: g = 0.2
+object: f + g == 0.3
+expect: bool false
+
+name: negative-zero-operand
+t: Float
+operand: f = -0.0
+object: f + 1
+expect: float 1.0
+
+name: subnormal-free-small
+t: Float
+operand: f = math.pow(2.0, -60.0)
+object: f * 1000000
+expect: float 8.673617379884035e-13
+
+name: float-operand-2-to-the-126
+t: Float
+operand: f = math.pow(2.0, 126.0)
+object: f
+expect: float 8.507059173023462e+37
+
+name: float-operand-1e38
+# below 2^127
+t: Float
+operand: f = math.pow(10.0, 38.0)
+object: f
+expect: float 1e+38
+
+name: float-operand-largest-below-2-to-the-127
+t: Float
+operand: f = math.pow(2.0, 127.0) - math.pow(2.0, 74.0)
+object: f
+expect: float 1.7014118346046921e+38
+
+name: float-operand-2-to-the-127
+t: Float
+operand: f = math.pow(2.0, 127.0)
+object: f
+expect: invalid operand `f`
+
+name: computed-exact-reentry
+# a Computed<Float> of 1 / 3 re-enters exactly
+t: Bool
+operand: g = third()
+object: g * 3 == 1
+expect: bool true
+
+name: computed-exact-reentry-value
+t: Float
+operand: g = third()
+object: g * 3
+expect: float 1.0
+
+name: computed-bool-operand
+t: Bool
+operand: ok = yes()
+operand: a = 1
+object: ok and a > 0
+expect: bool true
+
+name: computed-int-operand
+t: Bool
+operand: n = formal.eval::<Int>(FormalKind.expr, "1 + 2", {})
+object: n == 3
+expect: bool true
+
+name: computed-in-a-list-of-float
+t: Float
+operand: g = third()
+object: g + 1
+expect: float 1.3333333333333333
+
+name: quote-integer
+t: Float
+operand: q = quote("12.00")
+object: q + 1
+expect: float 13.0
+
+name: quote-decimal
+t: Float
+operand: q = quote("12.5")
+object: q * 2
+expect: float 25.0
+
+name: quote-thousands
+t: Float
+operand: q = quote("1,234,567")
+object: q
+expect: float 1234567.0
+
+name: quote-thousands-fraction
+t: Float
+operand: q = quote("1,234.50")
+object: q
+expect: float 1234.5
+
+name: quote-negative
+t: Float
+operand: q = quote("-5.00")
+object: q
+expect: float -5.0
+
+name: quote-plus
+t: Float
+operand: q = quote("+3.00")
+object: q
+expect: float 3.0
+
+name: quote-unicode-minus
+t: Float
+operand: q = quote("−7.50")
+object: q
+expect: float -7.5
+
+name: quote-leading-zeros
+t: Float
+operand: q = quote("0007")
+object: q
+expect: float 7.0
+
+name: quote-exact
+t: Bool
+operand: q = quote("0.100")
+object: q + 0.2 == 0.3
+expect: bool true
+
+name: quote-in-list
+t: Int
+operand: xs = [quote("1.00"), quote("2.00")]
+object: count(xs)
+expect: int 2
+
+name: quote-list-sum
+t: Float
+operand: xs = [quote("1.00"), quote("2.00")]
+object: sum(xs)
+expect: float 3.0
+
+name: quote-refused-0
+t: Float
+operand: q = quote("1.5e3")
+object: q
+expect: invalid not a number
+
+name: quote-refused-1
+t: Float
+operand: q = quote("12.5%")
+object: q
+expect: invalid not a number
+
+name: quote-refused-2
+t: Float
+operand: q = quote("$5.00")
+object: q
+expect: invalid not a number
+
+name: quote-refused-3
+t: Float
+operand: q = quote("1.234,5")
+object: q
+expect: invalid not a number
+
+name: quote-refused-4
+t: Float
+operand: q = quote("1,23")
+object: q
+expect: invalid not a number
+
+name: quote-refused-5
+t: Float
+operand: q = quote("1234,567")
+object: q
+expect: invalid not a number
+
+name: quote-refused-6
+t: Float
+operand: q = quote(",123")
+object: q
+expect: invalid not a number
+
+name: quote-refused-7
+t: Float
+operand: q = quote("1,,234")
+object: q
+expect: invalid not a number
+
+name: quote-refused-8
+t: Float
+operand: q = quote("100.")
+object: q
+expect: invalid not a number
+
+name: quote-refused-9
+t: Float
+operand: q = quote(".500")
+object: q
+expect: invalid not a number
+
+name: quote-refused-10
+t: Float
+operand: q = quote("1 000")
+object: q
+expect: invalid not a number
+
+name: quote-refused-11
+t: Float
+operand: q = quote("0x10")
+object: q
+expect: invalid not a number
+
+name: quote-refused-12
+t: Float
+operand: q = quote("--100")
+object: q
+expect: invalid not a number
+
+name: quote-refused-13
+t: Float
+operand: q = quote("1,234,56")
+object: q
+expect: invalid not a number
+
+name: quote-refused-14
+t: Float
+operand: q = quote("five")
+object: q
+expect: invalid not a number
+
+name: quote-refused-15
+t: Float
+operand: q = quote("1.5.5")
+object: q
+expect: invalid not a number
+
+name: quote-too-large
+t: Float
+operand: q = quote("999999999999999999999999999999999999999")
+object: q
+expect: invalid exact rational
+
+name: nan-operand
+t: Float
+operand: f = math.sqrt(-1.0)
+object: f + 1
+expect: invalid NaN
+
+name: infinite-operand
+t: Float
+operand: f = math.exp(1000.0)
+object: f + 1
+expect: invalid infinity
+
+name: huge-float-operand
+t: Float
+operand: f = math.pow(10.0, 300.0)
+object: f + 1
+expect: invalid operand `f`
+
+name: tiny-float-operand
+t: Float
+operand: f = math.pow(10.0, -300.0)
+object: f + 1
+expect: invalid operand `f`
+
+name: nan-in-list
+t: Float
+operand: xs = [1.0, math.sqrt(-1.0)]
+object: sum(xs)
+expect: invalid operand `xs[1]`
+
+name: too-many-elements
+t: Float
+operand: xs = many(10001)
+object: sum(xs)
+expect: invalid list elements
+
+name: elements-at-the-bound
+t: Int
+operand: xs = many(10000)
+object: sum(xs)
+expect: int 10000
+
+name: elements-over-the-bound-in-all
+t: Float
+operand: xs = many(6000)
+operand: ys = many(4001)
+object: sum(xs) + sum(ys)
+expect: invalid list elements
+
+name: elements-split-across-lists-at-the-bound
+t: Float
+operand: xs = many(6000)
+operand: ys = many(4000)
+object: sum(xs) + sum(ys)
+expect: float 10000.0
+
+name: fields-at-the-bound
+t: Int
+operand: f0 = 1
+operand: f1 = 1
+operand: f2 = 1
+operand: f3 = 1
+operand: f4 = 1
+operand: f5 = 1
+operand: f6 = 1
+operand: f7 = 1
+operand: f8 = 1
+operand: f9 = 1
+operand: f10 = 1
+operand: f11 = 1
+operand: f12 = 1
+operand: f13 = 1
+operand: f14 = 1
+operand: f15 = 1
+operand: f16 = 1
+operand: f17 = 1
+operand: f18 = 1
+operand: f19 = 1
+operand: f20 = 1
+operand: f21 = 1
+operand: f22 = 1
+operand: f23 = 1
+operand: f24 = 1
+operand: f25 = 1
+operand: f26 = 1
+operand: f27 = 1
+operand: f28 = 1
+operand: f29 = 1
+operand: f30 = 1
+operand: f31 = 1
+operand: f32 = 1
+operand: f33 = 1
+operand: f34 = 1
+operand: f35 = 1
+operand: f36 = 1
+operand: f37 = 1
+operand: f38 = 1
+operand: f39 = 1
+operand: f40 = 1
+operand: f41 = 1
+operand: f42 = 1
+operand: f43 = 1
+operand: f44 = 1
+operand: f45 = 1
+operand: f46 = 1
+operand: f47 = 1
+operand: f48 = 1
+operand: f49 = 1
+operand: f50 = 1
+operand: f51 = 1
+operand: f52 = 1
+operand: f53 = 1
+operand: f54 = 1
+operand: f55 = 1
+operand: f56 = 1
+operand: f57 = 1
+operand: f58 = 1
+operand: f59 = 1
+operand: f60 = 1
+operand: f61 = 1
+operand: f62 = 1
+operand: f63 = 1
+object: f0 + f63
+expect: int 2
+
+name: nodes-at-the-bound
+t: Int
+operand: x = 1
+object: @nodes 512
+expect: int 254
+
+name: nodes-over-the-bound
+t: Int
+operand: x = 1
+object: @nodes 513
+expect: invalid more than 512 nodes
+
+name: nodes-below-the-bound
+t: Int
+operand: x = 1
+object: @nodes 511
+expect: int 256
+
+name: depth-at-the-bound
+t: Int
+operand: x = 1
+object: @nest 63
+expect: int 1
+
+name: depth-over-the-bound
+t: Int
+operand: x = 1
+object: @nest 64
+expect: invalid nested more than 64
+
+name: chars-at-the-bound
+t: Int
+operand: x = 1
+object: @chars 4000
+expect: int 1
+
+name: chars-over-the-bound
+t: Int
+operand: x = 1
+object: @chars 4001
+expect: invalid longer than 4000
+
+name: int-sum
+t: Int
+object: 2 + 3
+expect: int 5
+
+name: int-exact-division
+t: Int
+object: 10 / 2
+expect: int 5
+
+name: int-fraction-to-integer
+t: Int
+object: 1.50 + 0.5
+expect: int 2
+
+name: int-max
+t: Int
+object: 9223372036854775807
+expect: int 9223372036854775807
+
+name: int-min-by-subtraction
+t: Int
+object: -9223372036854775807 - 1
+expect: int -9223372036854775808
+
+name: int-min-literal
+# -2^63 is accepted
+t: Int
+object: -9223372036854775808
+expect: int -9223372036854775808
+
+name: int-power
+t: Int
+object: 2 ^ 62
+expect: int 4611686018427387904
+
+name: int-floor
+t: Int
+object: floor(7 / 2)
+expect: int 3
+
+name: int-negative-count
+t: Int
+operand: xs = [1, 2, 3]
+object: 0 - count(xs)
+expect: int -3
+
+name: int-not-integral
+t: Int
+object: 7 / 2
+expect: invalid not an integer
+
+name: int-just-over
+# 2^63 is not an Int
+t: Int
+object: 9223372036854775808
+expect: invalid outside the range of an Int
+
+name: int-power-over
+t: Int
+object: 2 ^ 63
+expect: invalid outside the range of an Int
+
+name: int-just-under
+t: Int
+object: -9223372036854775809
+expect: invalid outside the range of an Int
+
+name: int-of-a-boolean
+t: Int
+object: 1 < 2
+expect: invalid result_type
+
+name: float-of-a-boolean
+t: Float
+object: 1 < 2
+expect: invalid result_type
+
+name: bool-of-a-number
+t: Bool
+object: 1 + 1
+expect: invalid result_type
+
+name: bool-of-a-float-operand
+t: Bool
+operand: a = 1.5
+object: a
+expect: invalid result_type
+
+name: division-by-zero
+t: Float
+object: 1 / 0
+expect: invalid evaluation
+
+name: division-by-zero-computed
+t: Float
+object: 1 / (2 - 2)
+expect: invalid evaluation
+
+name: zero-to-negative-power
+t: Float
+object: 0 ^ -1
+expect: invalid evaluation
+
+name: exponent-too-large
+t: Float
+object: 2 ^ 65
+expect: invalid evaluation
+
+name: exponent-too-negative
+t: Float
+object: 2 ^ -65
+expect: invalid evaluation
+
+name: exponent-not-integer
+t: Float
+object: 2 ^ 0.5
+expect: invalid evaluation
+
+name: exponent-fraction-of-int
+t: Float
+object: 2 ^ (1 / 2)
+expect: invalid evaluation
+
+name: power-overflow
+t: Float
+object: 10 ^ 39
+expect: invalid evaluation
+
+name: sum-overflow
+t: Float
+object: 170141183460469231731687303715884105727 + 1
+expect: invalid evaluation
+
+name: product-overflow
+t: Float
+object: 100000000000000000000 * 10000000000000000000
+expect: invalid evaluation
+
+name: denominator-overflow
+t: Float
+object: 1 / 10000000000000000000 / 10000000000000000000 / 10000000000000000000
+expect: invalid evaluation
+
+name: clamp-bounds-swapped
+t: Float
+object: clamp(1, 3, 2)
+expect: invalid evaluation
+
+name: round-digits-too-many
+t: Float
+object: round(1, 39)
+expect: invalid evaluation
+
+name: round-digits-fraction
+t: Float
+object: round(1, 0.5)
+expect: invalid evaluation
+
+name: round-overflow
+t: Float
+object: round(10000000000000000000000, 20)
+expect: invalid evaluation
+
+name: mean-of-empty
+t: Float
+operand: xs = list.take([1.0], 0)
+object: mean(xs)
+expect: invalid evaluation
+
+name: min-of-empty
+t: Float
+operand: xs = list.take([1.0], 0)
+object: min(xs)
+expect: invalid evaluation
+
+name: max-of-empty
+t: Float
+operand: xs = list.take([1.0], 0)
+object: max(xs)
+expect: invalid evaluation
+
+name: overflow-names-the-operation
+t: Float
+operand: a = 1.0e30
+object: a * a * a
+expect: invalid `*` leaves the exact range
+
+name: zero-division-names-the-operation
+t: Float
+operand: a = 0
+object: 1 / a
+expect: invalid division by zero in `/`
+
+name: literal-too-large
+t: Float
+object: 170141183460469231731687303715884105728
+expect: invalid does not fit
+
+name: syntax-0
+t: Float
+object: 
+expect: invalid syntax
+
+name: syntax-1
+t: Float
+object: 1 +
+expect: invalid syntax
+
+name: syntax-2
+t: Float
+object: 1 1
+expect: invalid syntax
+
+name: syntax-3
+t: Float
+object: (1
+expect: invalid syntax
+
+name: syntax-4
+t: Float
+object: 1)
+expect: invalid syntax
+
+name: syntax-5
+t: Float
+object: 1..2
+expect: invalid syntax
+
+name: syntax-6
+t: Float
+object: 1.
+expect: invalid syntax
+
+name: syntax-7
+t: Float
+object: .5
+expect: invalid syntax
+
+name: syntax-8
+t: Float
+object: 1e3
+expect: invalid syntax
+
+name: syntax-9
+t: Float
+operand: a = 1
+operand: b = 2
+object: a b
+expect: invalid syntax
+
+name: syntax-10
+t: Float
+object: --1
+expect: invalid syntax
+
+name: syntax-11
+t: Float
+object: 1 < 2 < 3
+expect: invalid syntax
+
+name: syntax-12
+t: Float
+object: not not true
+expect: invalid syntax
+
+name: syntax-13
+t: Float
+object: if true then 1
+expect: invalid syntax
+
+name: syntax-14
+t: Float
+object: 1 +* 2
+expect: invalid syntax
+
+name: syntax-15
+t: Float
+object: x = 1
+expect: invalid syntax
+
+name: syntax-16
+t: Float
+object: 1 & 2
+expect: invalid syntax
+
+name: syntax-17
+t: Float
+operand: a = 1
+operand: b = 2
+object: 'a'
+expect: invalid syntax
+
+name: syntax-18
+t: Float
+object: #
+expect: invalid syntax
+
+name: syntax-19
+t: Float
+object: if
+expect: invalid syntax
+
+name: syntax-20
+t: Float
+object: then
+expect: invalid syntax
+
+name: syntax-21
+t: Float
+object: 1 +
+expect: invalid syntax
+
+name: syntax-22
+t: Float
+object: * 2
+expect: invalid syntax
+
+name: syntax-23
+t: Float
+object: ()
+expect: invalid syntax
+
+name: syntax-24
+t: Float
+object: min(
+expect: invalid syntax
+
+name: syntax-25
+t: Float
+object: min(1,
+expect: invalid syntax
+
+name: syntax-26
+t: Float
+object: 1,2
+expect: invalid syntax
+
+name: syntax-27
+t: Float
+object: 1 2 3
+expect: invalid syntax
+
+name: syntax-28
+t: Float
+operand: a = 1
+operand: b = 2
+object: true false
+expect: invalid syntax
+
+name: syntax-29
+t: Float
+object: 1 else 2
+expect: invalid syntax
+
+name: syntax-30
+t: Float
+object: not
+expect: invalid syntax
+
+name: syntax-31
+t: Float
+object: -
+expect: invalid syntax
+
+name: syntax-32
+t: Float
+object: 1 ^
+expect: invalid syntax
+
+name: syntax-33
+t: Float
+object: 1 ^ ^ 2
+expect: invalid syntax
+
+name: syntax-34
+t: Float
+operand: a = 1
+operand: b = 2
+object: a.b
+expect: invalid syntax
+
+name: unknown-name
+t: Float
+operand: a = 1
+object: z + 1
+expect: invalid unknown_name
+
+name: unknown-name-names-it
+t: Float
+operand: a = 1
+object: a + zz
+expect: invalid `zz` is not an operand
+
+name: function-as-name
+t: Float
+operand: a = 1
+object: abs + a
+expect: invalid unknown_name
+
+name: operand-as-function
+t: Float
+operand: a = 1
+object: a(1)
+expect: invalid unknown_function
+
+name: unknown-function-0
+t: Float
+operand: a = 1
+object: sqrt(a)
+expect: invalid unknown_function
+
+name: unknown-function-1
+t: Float
+operand: a = 1
+object: ln(a)
+expect: invalid unknown_function
+
+name: unknown-function-2
+t: Float
+operand: a = 1
+object: exp(a)
+expect: invalid unknown_function
+
+name: unknown-function-3
+t: Float
+operand: a = 1
+object: sin(a)
+expect: invalid unknown_function
+
+name: unknown-function-4
+t: Float
+operand: a = 1
+object: cos(a)
+expect: invalid unknown_function
+
+name: unknown-function-5
+t: Float
+operand: a = 1
+object: pow(a)
+expect: invalid unknown_function
+
+name: unknown-function-6
+t: Float
+operand: a = 1
+object: avg(a)
+expect: invalid unknown_function
+
+name: unknown-function-7
+t: Float
+operand: a = 1
+object: log(a)
+expect: invalid unknown_function
+
+name: unknown-function-8
+t: Float
+operand: a = 1
+object: tan(a)
+expect: invalid unknown_function
+
+name: unknown-function-9
+t: Float
+operand: a = 1
+object: len(a)
+expect: invalid unknown_function
+
+name: operand-type-0
+t: Float
+operand: a = 1
+object: a + (a > 1)
+expect: invalid operand_type
+
+name: operand-type-1
+t: Float
+operand: xs = [1.0]
+object: xs + 1
+expect: invalid operand_type
+
+name: operand-type-2
+t: Float
+operand: a = 1
+object: sum(a)
+expect: invalid operand_type
+
+name: operand-type-3
+t: Float
+operand: a = 1
+object: min(a)
+expect: invalid operand_type
+
+name: operand-type-4
+t: Float
+operand: a = 1
+object: abs(a, a)
+expect: invalid operand_type
+
+name: operand-type-5
+t: Float
+operand: a = 1
+object: count(1)
+expect: invalid operand_type
+
+name: operand-type-6
+t: Float
+operand: a = 1
+object: round(a)
+expect: invalid operand_type
+
+name: operand-type-7
+t: Float
+operand: a = 1
+object: clamp(a, 1)
+expect: invalid operand_type
+
+name: operand-type-8
+t: Float
+operand: a = 1
+object: not a
+expect: invalid operand_type
+
+name: operand-type-9
+t: Float
+operand: a = 1
+object: a and a
+expect: invalid operand_type
+
+name: operand-type-10
+t: Float
+operand: a = 1
+object: if a then 1 else 2
+expect: invalid operand_type
+
+name: operand-type-11
+t: Float
+operand: a = 1
+object: if a > 0 then 1 else (a > 0)
+expect: invalid operand_type
+
+name: operand-type-12
+t: Float
+operand: xs = [1.0]
+object: sum(xs, xs)
+expect: invalid operand_type
+
+name: operand-type-13
+t: Float
+operand: xs = [1.0]
+object: xs
+expect: invalid operand_type
+
+name: operand-type-14
+t: Float
+operand: a = 1
+object: -(a > 0)
+expect: invalid operand_type
+
+name: operand-type-15
+t: Float
+operand: a = 1
+object: a == (a > 0)
+expect: invalid operand_type
+
+name: operand-type-16
+t: Float
+operand: xs = [1.0]
+object: min(xs, xs)
+expect: invalid operand_type
+
+name: operand-type-17
+t: Float
+operand: a = 1
+object: abs()
+expect: invalid operand_type
+
+name: operand-type-18
+t: Float
+operand: xs = [1.0]
+object: floor(xs)
+expect: invalid operand_type
+
+name: operand-type-19
+t: Float
+operand: a = 1
+object: sum(a > 0)
+expect: invalid operand_type
+
+name: operand-type-20
+t: Float
+operand: a = 1
+object: mean(1, 2)
+expect: invalid operand_type
+
+name: operand-type-21
+t: Float
+operand: xs = [1.0]
+object: if xs then 1 else 2
+expect: invalid operand_type
+
+name: operand-type-22
+t: Float
+operand: a = 1
+object: (a > 0) < (a > 1)
+expect: invalid operand_type
+
+name: no-operand-used
+t: Float
+operand: a = 1
+object: 1 + 1
+expect: invalid no_operand
+
+name: no-operand-in-a-constant-condition
+t: Float
+operand: a = 1
+object: if 1 < 2 then 3 else 4
+expect: invalid no_operand
+
+name: no-operand-needed-without-operands
+t: Float
+object: 1 + 1
+expect: float 2.0
+
+name: every-unused-operand-is-allowed-when-one-is-used
+t: Float
+operand: a = 1
+operand: b = 2
+object: a + 1
+expect: float 2.0
+
+name: regex-unsupported
+kind: regex
+t: Bool
+operand: s = "abc"
+object: a
+expect: raises Unsupported
+
+name: constraint-unsupported
+kind: constraint
+t: Bool
+operand: a = 1
+object: a
+expect: raises Unsupported

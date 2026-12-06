@@ -245,6 +245,10 @@ enum Evaluator { local, Mcp { server: Str, tool: Str } }   // server and tool: p
   JSON does not decode back.
 - **Taint.** `Untrusted<Computed<T>>` is `Computed<T>`: `value`, `kind`, `by` and `used` are
   trusted scalars or program text, `object` is untrusted text.
+- **Exact re-entry.** An `expr` result also holds, beside its fields, the exact rational it was
+  converted from. It is not a field, is not written by `json.encode` or `text.show`, and is used
+  only when the `Computed` is an operand of a later evaluation, so a chain of evaluations rounds
+  once, at the end. Other kinds hold no rational.
 - **No keyed digest.** A `Verified` binds a proof to other text and needs a per-process keyed
   digest as a second line. A `Computed` carries its own value and is never read back from a
   store, a cache or a decoder, so the refusals above are enough, as they are for `Quote`.

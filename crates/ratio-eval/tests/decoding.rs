@@ -502,7 +502,7 @@ fn card_capabilities_are_taped_and_checked_in_replay() {
     let h = decoding_host(&[ITEM]);
     let (f, tape) = record_args(&p, &h, args("gram", "auto"));
     assert_eq!(shown(&p, &f), SHOWN);
-    assert!(tape.starts_with("{\"tape\":7,"), "{tape}");
+    assert!(tape.starts_with("{\"tape\":8,"), "{tape}");
     assert!(
         tape.contains("\"structured\":\"grammar\",\"logprobs\":false"),
         "{tape}"
@@ -513,7 +513,7 @@ fn card_capabilities_are_taped_and_checked_in_replay() {
     other.card(card_with("gram", Structured::JsonSchema));
     let r = replay(&p, &other, &tape, args("gram", "auto"));
     assert_eq!(kind(&p, &r), "Replay", "{}", shown(&p, &r));
-    let old = tape.replacen("{\"tape\":7,", "{\"tape\":5,", 1);
+    let old = tape.replacen("{\"tape\":8,", "{\"tape\":5,", 1);
     let e = TapeHost::replay(
         decoding_host(&[]) as Arc<dyn Host>,
         &old,
