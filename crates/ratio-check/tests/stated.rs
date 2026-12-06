@@ -3,6 +3,8 @@
 //! the callback table does not name gives that function stated parameters. Each case registers a
 //! test built-in beside the standard ones, then the same program over a built-in with a row.
 
+use std::fmt::Write as _;
+
 use ratio_check::Code;
 use ratio_names::{
     Loaded, Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
@@ -148,10 +150,10 @@ fn found(checked: &ratio_check::Checked) -> Vec<(u32, Code)> {
 fn churn() -> String {
     let mut s = String::from("fn churn(x: Float) -> Float {\n");
     for i in 0..12 {
-        s.push_str(&format!("  var a{i} = 0.0\n"));
+        let _ = writeln!(s, "  var a{i} = 0.0");
     }
     for i in 0..11 {
-        s.push_str(&format!("  a{i} = a{}\n", i + 1));
+        let _ = writeln!(s, "  a{i} = a{}", i + 1);
     }
     s.push_str("  a11 = x\n  1.0\n}\n");
     s
@@ -234,12 +236,13 @@ fn a_ten_thousand_statement_program_checks_within_the_limit() {
     // (so the reach crosses the whole call graph), and two stated inputs to find.
     let mut source = String::from("type Reply = { total: Float, flag: Bool }\n");
     for k in 0..100 {
-        source.push_str(&format!("fn f{k}(x: Float, p: Prompt) -> Float {{\n"));
+        let _ = writeln!(source, "fn f{k}(x: Float, p: Prompt) -> Float {{");
         source.push_str("  var a = x\n  var c = 1.0\n");
         for i in 0..31 {
-            source.push_str(&format!(
-                "  let b{i} = a + {i}.0\n  a = b{i} * 2.0\n  c = c + 1.0\n"
-            ));
+            let _ = writeln!(
+                source,
+                "  let b{i} = a + {i}.0\n  a = b{i} * 2.0\n  c = c + 1.0"
+            );
         }
         source.push_str("  let r = model.generate_as::<Reply>(p)\n");
         source.push_str("  let g = if r.flag { c } else { a }\n");
@@ -249,7 +252,7 @@ fn a_ten_thousand_statement_program_checks_within_the_limit() {
                 "  let t = formal.eval::<Float>(expr, \"t\", { t: r.total })\n  e.value\n}\n",
             );
         } else {
-            source.push_str(&format!("  f{}(a, p) + e.value\n}}\n", k - 1));
+            let _ = writeln!(source, "  f{}(a, p) + e.value\n}}", k - 1);
         }
     }
     source.push_str("fn top(p: Prompt) -> Float {\n  let r = model.generate_as::<Reply>(p)\n  f99(r.total, p)\n}\n");
