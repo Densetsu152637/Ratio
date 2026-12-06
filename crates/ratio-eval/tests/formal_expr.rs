@@ -100,15 +100,15 @@ fn vectors() -> Vec<Vector> {
             let (key, value) = line.split_once(':').expect("a key");
             let value = value.strip_prefix(' ').unwrap_or(value);
             match key {
-                "name" => v.name = value.to_owned(),
-                "kind" => v.kind = value.to_owned(),
-                "t" => v.t = value.to_owned(),
+                "name" => value.clone_into(&mut v.name),
+                "kind" => value.clone_into(&mut v.kind),
+                "t" => value.clone_into(&mut v.t),
                 "operand" => {
                     let (n, src) = value.split_once(" = ").expect("name = source");
                     v.operands.push((n.to_owned(), src.to_owned()));
                 }
                 "object" => v.object = object_of(value),
-                "expect" => v.expect = value.to_owned(),
+                "expect" => value.clone_into(&mut v.expect),
                 other => panic!("unknown key {other}"),
             }
         }
