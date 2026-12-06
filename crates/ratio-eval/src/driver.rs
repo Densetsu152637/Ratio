@@ -1425,13 +1425,13 @@ impl Scheduler {
                     .model
                     .as_ref()
                     .map_or_else(String::new, |m| m.0.to_string());
-                let prepared = Arc::clone(self.machine_of(0).prepared());
                 answer(host.chat(frame, ecx, conv, c), move |r| {
                     // `model.chat_as`'s reply carries the mechanism that enforced its schema;
-                    // `model.chat`'s is the `ModelReply` record its signature promises.
+                    // `model.chat` records the host's reply facts (the program's `ModelReply`
+                    // is built from them in `effect_done`, live and in replay alike).
                     let text = Value::text(&r.text.value).with_labels(r.text.labels);
                     let v = if plain_chat {
-                        crate::model::chat_reply_value(&prepared, &r, &model).unwrap_or(text)
+                        bridge::chat_tape_value(&r, &model)
                     } else if r.constrained.is_some() {
                         bridge::response_value(&r)
                     } else {
@@ -1947,6 +1947,22 @@ impl Scheduler {
             self.abort = Some(self.diverged(id, &msg, loc));
             return;
         }
+        // A plain `model.chat` was taped as the host's reply facts: the program gets the
+        // `ModelReply` built from them.
+        let result = match result {
+            Ok(v) if &*f.req.builtin == "model.chat" => {
+                let reply = bridge::value_response(&v);
+                let model = v
+                    .field("model")
+                    .and_then(|m| m.as_text().map(str::to_owned))
+                    .unwrap_or_default();
+                crate::model::chat_reply_value(self.machine_of(id).prepared(), &reply, &model)
+                    .map_err(|fault| HostError::Invalid {
+                        message: format!("`model.chat`'s reply could not be built: {fault:?}"),
+                    })
+            }
+            other => other,
+        };
         let r = result.map_err(|e| self.rt(id, e, loc));
         self.resume(id, r);
     }

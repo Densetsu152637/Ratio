@@ -10,13 +10,13 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 7). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 8). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
 //!
 //! ```text
-//! {"tape":7,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
+//! {"tape":8,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
 //! {"blob":"<blake3 hex>","data":"<the encoded value>"}            a body above 1 KiB, once
 //! {"blob":"r:<redaction digest>","redacted":true}                  a labelled body, headless
 //! {"e":"<key>","q":"<request digest>","v":<value>}                 an entry (or "x": error,
@@ -117,7 +117,7 @@ use crate::value::Value;
 /// replay the call recomputes the choice from the recorded embeddings and a difference, or no
 /// recorded event, is a `Replay` divergence naming the key. A tape of any other version is
 /// refused by its version, whatever events it holds.
-pub const TAPE_VERSION: u32 = 7;
+pub const TAPE_VERSION: u32 = 8;
 
 /// The most examples a pool holds (`model.example_pool`).
 pub const MAX_POOL: u32 = 10_000;

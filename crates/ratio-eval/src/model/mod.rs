@@ -69,9 +69,10 @@ pub(crate) struct Effect {
     pub spec: Arc<ModelSpec>,
 }
 
-/// The `ModelReply` an unconstrained `model.chat` returns: `{ text, tool_calls, usage, finish }`.
-/// The host's response carries no tool calls (a call this host makes is not a `tool_calls`
-/// reply), so `tool_calls` is empty, and `finish` is `stop`, or `length` at `max_tokens`.
+/// The `ModelReply` an unconstrained `model.chat` returns: `{ text, tool_calls, usage, finish }`,
+/// built from the host's reply facts (live, or read back from the tape: both build it here).
+/// The host's response carries no tool calls, so `tool_calls` is empty, and `finish` is `stop`,
+/// or `length` at `max_tokens`.
 ///
 /// # Errors
 ///
@@ -88,6 +89,7 @@ pub(crate) fn chat_reply_value(
         vec![
             ("prompt_tokens", int(r.usage.input_tokens)),
             ("completion_tokens", int(r.usage.output_tokens)),
+            // Placeholder until the host reports cached tokens.
             ("cached_tokens", Value::int(0)),
             ("reasoning_tokens", Value::none()),
             (
@@ -95,14 +97,10 @@ pub(crate) fn chat_reply_value(
                 Value::money(i64::try_from(r.usage.cost).unwrap_or(i64::MAX)),
             ),
             ("model", Value::text(model)),
+            // Placeholder until the host reports the call's duration.
             ("duration", Value::duration(0)),
         ],
     )?;
-    let finish = match r.finish {
-        crate::host::Finish::Done => "stop",
-        crate::host::Finish::MaxTokens => "length",
-        crate::host::Finish::Cancelled => "cancelled",
-    };
     util::rec(
         &heap,
         vec![
@@ -112,7 +110,10 @@ pub(crate) fn chat_reply_value(
             ),
             ("tool_calls", Value::list(Vec::new())?),
             ("usage", usage),
-            ("finish", util::unit(p, "Finish", finish)?),
+            (
+                "finish",
+                util::unit(p, "Finish", crate::host::bridge::finish_name(r.finish))?,
+            ),
         ],
     )
 }

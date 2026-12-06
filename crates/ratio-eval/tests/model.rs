@@ -15,8 +15,8 @@ mod support;
 use std::sync::Arc;
 
 use ratio_eval::frame::{Card, FrameOrigin, Location, MainSystem, Prices, Scope};
-use ratio_eval::host::{Host, ModelCard, TokenLogprob, Usage};
-use ratio_eval::scripted::{ScriptedHost, StreamEnding};
+use ratio_eval::host::{Finish, Host, ModelCard, TokenLogprob, Usage};
+use ratio_eval::scripted::{Scripted, ScriptedHost, StreamEnding};
 use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio_eval::{CancelToken, Finished, Labels, Limits, Outcome, Prepared, Value};
 
@@ -472,6 +472,147 @@ fn used() -> Int { let c = context.current(); let reply = model.chat(c); reply.u
     h.op("context.current", Ok(Value::int(3)));
     let used = shown(&p, &run(&p, "used", &h));
     assert!(used.parse::<u64>().is_ok(), "{used}");
+}
+
+const CHAT_SRC: &str = r#"
+fn whole() -> ModelReply { let c = context.current(); model.chat(c) }
+fn text() -> Untrusted<Str> { let c = context.current(); let reply = model.chat(c); reply.text }
+"#;
+
+/// A host that answers `model.chat` with `text`, `finish`, `usage` and `labels`.
+fn chat_host(
+    text: &str,
+    labels: Labels,
+    finish: Finish,
+    usage: Option<Usage>,
+) -> Arc<ScriptedHost> {
+    let h = host(&[]);
+    h.op("context.current", Ok(Value::int(3)));
+    let mut r = Scripted::text(text, labels);
+    r.finish = finish;
+    r.usage = usage;
+    h.script(r);
+    h
+}
+
+/// Records `name` of `CHAT_SRC` over `inner`: the finished run and the tape's text.
+fn record_chat(p: &Arc<Prepared>, name: &str, inner: &Arc<ScriptedHost>) -> (Finished, String) {
+    inner.load(p);
+    let session = inner.session();
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(inner) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = start(
+        p,
+        name,
+        Vec::new(),
+        Arc::clone(&tape) as Arc<dyn Host>,
+        &session,
+    )
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    let f = support::with_timeout(move || ratio_eval::block_on(eval));
+    (f, tape.tape())
+}
+
+/// Replays `text` for `name` of `CHAT_SRC` over a host that has no reply of its own: whatever
+/// the program sees comes from the tape.
+fn replay_chat(p: &Arc<Prepared>, name: &str, text: &str) -> Finished {
+    let inner = host(&[]);
+    inner.op("context.current", Ok(Value::int(3)));
+    inner.load(p);
+    let session = inner.session();
+    let replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&inner) as Arc<dyn Host>,
+            text,
+            ReplayOptions::default(),
+        )
+        .expect("loads"),
+    );
+    let eval = start(
+        p,
+        name,
+        Vec::new(),
+        Arc::clone(&replay) as Arc<dyn Host>,
+        &session,
+    )
+    .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
+    support::with_timeout(move || ratio_eval::block_on(eval))
+}
+
+#[test]
+fn a_recorded_model_chat_replays_with_its_usage_and_finish() {
+    let p = support::prepared(CHAT_SRC);
+    let usage = Usage {
+        input_tokens: 11,
+        output_tokens: 7,
+        cost: 4242,
+    };
+    let h = chat_host("hello there", Labels::NONE, Finish::MaxTokens, Some(usage));
+    let (live, tape) = record_chat(&p, "whole", &h);
+    let live_text = shown(&p, &live);
+    assert!(
+        live_text.contains(r#""finish":"length""#)
+            && live_text.contains(r#""prompt_tokens":11"#)
+            && live_text.contains(r#""completion_tokens":7"#),
+        "{live_text}"
+    );
+    assert!(tape.starts_with("{\"tape\":8,"), "{}", &tape[..30]);
+    let replayed = replay_chat(&p, "whole", &tape);
+    assert_eq!(shown(&p, &replayed), live_text);
+}
+
+#[test]
+fn a_recorded_model_chat_keeps_its_labels_across_replay() {
+    let p = support::prepared(CHAT_SRC);
+    let secret = Labels::source(1);
+    let h = chat_host("hush", secret, Finish::Done, None);
+    let (live, tape) = record_chat(&p, "text", &h);
+    let Outcome::Returned(lv) = &live.outcome else {
+        panic!("{}", shown(&p, &live));
+    };
+    assert!(lv.labels().bits() & secret.bits() != 0);
+    let replayed = replay_chat(&p, "text", &tape);
+    let Outcome::Returned(rv) = &replayed.outcome else {
+        panic!("{}", shown(&p, &replayed));
+    };
+    assert!(rv.labels().bits() & secret.bits() != 0, "labels lost");
+    assert_eq!(shown(&p, &replayed), shown(&p, &live));
+}
+
+#[test]
+fn an_old_format_model_chat_entry_replays_as_plain_text() {
+    let p = support::prepared(CHAT_SRC);
+    let h = chat_host("hello there", Labels::NONE, Finish::Done, None);
+    let (_, tape) = record_chat(&p, "whole", &h);
+    // Version 7 taped the reply's text alone: rewrite the entry so.
+    let old: Vec<String> = tape
+        .lines()
+        .map(|l| {
+            if l.starts_with("{\"e\":") && l.contains("\"v\":") {
+                let at = l.find("\"v\":").expect("a value") + 4;
+                format!("{}[\"s\",\"hello there\"]}}", &l[..at])
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    let replayed = replay_chat(
+        &p,
+        "whole",
+        &old.join(
+            "
+",
+        ),
+    );
+    let got = shown(&p, &replayed);
+    assert!(
+        got.contains(r#""text":"hello there""#)
+            && got.contains(r#""finish":"stop""#)
+            && got.contains(r#""prompt_tokens":0"#),
+        "{got}"
+    );
 }
 
 // ---- language tasks ----
