@@ -48,11 +48,15 @@ starts with `ratio-ir <IR_VERSION>` and `stdlib <STDLIB_VERSION>` and ends with 
 for each group of built-in prompt texts the package uses (`ratio_ir::prompts`, stage 12), so a
 changed text changes the hash of the packages that use it and of no other. The lowering marks a
 `task` section whose value is a `Brief` (`SectionKind::TaskBrief`), resolves a `format`
-section's type, and appends the result type of every model built-in that decodes its reply to
-its type arguments. The interpreter's prepared form (`ratio-eval`) is built from the IR and never
-hashed, so `IR_VERSION` does not cover it. `IR_VERSION` is 2 since stage 12, whose `prompts`
-lines, `task-brief` section kind and result-typed model effects changed the form (every hash of
-version 1 differs).
+section's type, lowers a section's `priority` clause to an `include-inline` of
+`model.prioritize` (`SectionKind::IncludeInline`: an `include` that adds no included mark, so
+the section renders as written in place) and an `examples` section to an `include` of the
+built-in the checker chose, and appends the result type of every model built-in that decodes its
+reply to its type arguments. The interpreter's prepared form (`ratio-eval`) is built from the IR
+and never hashed, so `IR_VERSION` does not cover it. `IR_VERSION` was 2 from stage 12, whose
+`prompts` lines, `task-brief` section kind and result-typed model effects changed the form
+(every hash of version 1 differs), and is 3 since slice S (provisional until it merges), whose
+`include-inline` section kind changed it again (every hash of version 2 differs).
 
 ## Closure hashes
 
