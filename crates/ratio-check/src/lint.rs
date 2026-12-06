@@ -289,6 +289,25 @@ fn record_field<'e>(e: &'e Expr, name: &str) -> Option<&'e Expr> {
     })
 }
 
+/// The closures written in place for a callback: the argument itself, or its record field
+/// `field` (`Stop.until`), in each element when the argument is a list literal (`Check.run` in
+/// `[Check<T>]`).
+fn callback_exprs<'e>(e: &'e Expr, field: Option<&str>) -> Vec<&'e Expr> {
+    let items: Vec<&Expr> = match &bare(e).kind {
+        ExprKind::List(items) if field.is_some() => items.iter().map(|i| &i.expr).collect(),
+        _ => vec![e],
+    };
+    items
+        .into_iter()
+        .filter_map(|i| match field {
+            Some(f) => record_field(i, f),
+            None => Some(i),
+        })
+        .filter(|c| is_closure(c))
+        .map(bare)
+        .collect()
+}
+
 /// Which `data` sections `opts.quote.ground` names.
 enum Ground {
     /// No `ground`: the one text `data` section.
@@ -2312,12 +2331,8 @@ impl Checker<'_> {
                 else {
                     continue;
                 };
-                let e = match cb.field {
-                    Some(f) => record_field(e, f),
-                    None => Some(e),
-                };
-                if let Some(e) = e.filter(|e| is_closure(e)) {
-                    st.cb_known.insert(span_key(bare(e)));
+                for c in callback_exprs(e, cb.field) {
+                    st.cb_known.insert(span_key(c));
                 }
             }
         }
@@ -2556,12 +2571,8 @@ impl Checker<'_> {
                 if let Some(e) = Self::param_named(sig, cb.param)
                     .and_then(|i| Self::param_expr(call.info, i, call.args, call.receiver))
                 {
-                    let target = match cb.field {
-                        Some(f) => record_field(e, f),
-                        None => Some(e),
-                    };
-                    if let Some(c) = target.filter(|e| is_closure(e)) {
-                        let key = span_key(bare(c));
+                    for c in callback_exprs(e, cb.field) {
+                        let key = span_key(c);
                         let entry = st.cb_params.entry(key).or_default();
                         if entry.len() < bits.len() {
                             entry.resize(bits.len(), (Dep::NONE, Dep::NONE));

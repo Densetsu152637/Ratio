@@ -345,6 +345,22 @@ pub(crate) fn callbacks(module: &str, name: &str) -> Option<Row> {
             false,
         ),
         ("think", "formalise") => Row::Callbacks(&[cb!("validate", &[Minted])], false),
+        ("think", "check") => Row::Callbacks(
+            &[Callback {
+                param: "checks",
+                field: Some("run"),
+                params: &[Arg("value")],
+            }],
+            false,
+        ),
+        ("model", "verify_example") => Row::Callbacks(
+            &[Callback {
+                param: "checks",
+                field: Some("run"),
+                params: &[Arg("example")],
+            }],
+            false,
+        ),
         ("model", "stream" | "loop" | "rank")
         | (
             "think",
