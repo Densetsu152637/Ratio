@@ -258,7 +258,7 @@ pub(crate) enum Row {
 
 /// A callback held by the parameter itself (not a field of it).
 macro_rules! cb {
-    ($param:expr, $params:expr) => {
+    ($param:expr, $params:expr $(,)?) => {
         Callback {
             param: $param,
             field: None,

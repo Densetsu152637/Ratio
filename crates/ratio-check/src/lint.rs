@@ -1342,7 +1342,12 @@ impl Checker<'_> {
             ExprKind::Implicit { hole, body } => {
                 let p = Self::cb_param(st, e, 0);
                 Self::bind(st, *hole, Flow { d: true, ..p });
-                self.closure_body(st, e, |this, st| this.ex(st, body));
+                self.closure_body(st, e, |this, st| {
+                    let outer = std::mem::take(&mut st.propagated);
+                    let gives = this.ex(st, body);
+                    st.propagated = outer;
+                    gives
+                });
                 Flow::CLEAN
             }
             ExprKind::Placeholder | ExprKind::Name(_) => self.name_flow(st, e, true),
