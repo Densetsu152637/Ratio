@@ -253,6 +253,112 @@ enum Evaluator { local, Mcp { server: Str, tool: Str } }   // server and tool: p
   digest as a second line. A `Computed` carries its own value and is never read back from a
   store, a cache or a decoder, so the refusals above are enough, as they are for `Quote`.
 
+### Stated values
+
+A `Computed` came out of an evaluator, but an evaluator fed a number a model stated would turn
+that number into a "computed" one (`formal.eval(expr, "x", { x: reply.total })`). So the checker
+tracks which values are **stated**: written by a model or another agent. `C0058` refuses a
+stated value as an input of a formal evaluation: an operand of `formal.eval` or
+`think.formalise`, the haystack of a `Quote` operand, an element of `consts`, the `object` of
+`formal.eval` (a string interpolating a stated number is stated), or `via`. Stated is
+provenance, not trust: no trust decision reads it, a `Computed` is never an argument of `trust`,
+`as_task` or `declassify`, and the guarded-effect lint (`C0039`, `C0053`) treats a `Computed` a
+model's object made as derived, exactly as before. It is computed by the same walk as the lint's
+derived values, without changing them.
+
+- **Sources.** The result of a built-in whose effect kinds include `model`, `delegate` or
+  `any_tool`; of a harness call; of a call of a function value; and of a function that makes
+  such effects. Data an effect returned is derived but **not** stated: a figure read from a file
+  (`tools.read_file`), an MCP tool the program names (`tools.mcp_call`) or a test run
+  (`eval.run_tests`) is data, not a model's claim. A tool is never a source of stated values,
+  but its result keeps the bits of the arguments it was given, as any built-in's does: an MCP
+  tool that echoes `reply.total`, or a file read at a path built from a stated value, is as
+  stated as that value.
+- **Flow.** As derived values flow: through computation, locals, `var`s, record fields, list
+  elements, options, pattern variables, function results and returns, and implicit flow: a value
+  that a stated condition chooses (`if`, `match` arms and guards, `if let`, the `catch` of a
+  body whose raising a model or a stated value could decide, a `var` assigned or a value
+  returned under a stated condition, a loop over a stated collection) is stated. A condition
+  chooses between values only where more than one branch gives one: a branch, arm or `catch`
+  that returns or raises gives none (what it returns or raises is chosen where it goes, the
+  item's result or the enclosing `try`), so `let g = try { … } catch { _ => return … }` binds
+  the body's value, unchosen. (`break` and `continue` still choose: a loop's later state
+  depends on which iterations took them.)
+- **`Quote`.** A quote's characters are its source's, so a `Quote` and its `text` are not stated
+  by origin; they are exactly as stated as the quote's **haystack**, a bit the value carries
+  with it. `start`, `end`, `source`, `found` and `matches` say where a model pointed and stay
+  stated. Each built-in that makes quotes names its haystack: `text.locate`'s `source`; the text
+  `data` sections of the prompt that `GenOpts.quote.ground` names (the one text section when
+  `ground` is absent) for `model.generate_as`, `model.generate_rated` and `model.cascade`;
+  `model.extract`'s `input`; and the passages' text for `think.answer_from`. A prompt the call
+  cannot see (a parameter, a variable) makes stated quotes; a call of a named prompt item is
+  seen, its sections' bits taken at the call's arguments. A built-in that makes quotes and names
+  no haystack makes stated quotes.
+- **`Computed`.** A `Computed` and its `value` are not stated by origin, only when a stated
+  condition chose the value (`if s { c1 } else { c2 }`). The tag of a scrutinee of type
+  `Formalised<_>` is no such choice when the scrutinee is the `think.formalise` call itself, or
+  a local bound directly from one by `let` or by a `var` that is never reassigned: the tag says
+  whether a `Computed` exists, not which one. The same holds for a scrutinee of type `Quote?`
+  straight from a quote-making call (or such a local, or an optional `Quote` field of one):
+  whether the quote is present. The exemption goes by the scrutinee's type, not by the call
+  that made it: a model's enum reply (`match model.generate_as::<YesNo>(p) { … }`, likewise
+  from `model.generate_rated`, `model.cascade` or `model.extract`, by `match` or `if let`) is the
+  model's verdict, an ordinary stated choice. Any other `Formalised` scrutinee is an ordinary
+  choice too. `think.answer_from`'s tag says whether the model answered: the `quotes` an
+  `Answered` arm binds keep only their haystack's bit (the passages), but a value its arms
+  choose between is stated, so `Answered { .. } => c1, Insufficient { .. } => c2` is refused
+  while `Insufficient { .. } => return …` is not a choice.
+- **Callbacks.** A closure written as the argument of a built-in that calls it gets its
+  parameters' bits from the built-in's row: an element of the list it is given
+  (`list.map`, `filter`, `sort_by`, comprehensions, `par_map`, …), a fold's accumulator from
+  its initial value and the callback's own result to a fixpoint (`list.fold`, `scan`, `reduce`,
+  `par_fold`, `think.until`), `par_fold`'s `step` from `f`'s results (its index is not stated),
+  `state.update`'s from the package's `state`, a `Check`'s `run` (`think.check`,
+  `model.verify_example`) from the value checked. A built-in's result has the bits of every data
+  argument and of every callback's result. The results of `cached` and `once` are stated (a hit
+  may come from an earlier turn), as are the callbacks and results of the built-ins that run
+  models over states (`model.stream`, `model.loop`, `model.rank`, `think.refine`, `think.vote`,
+  `think.best_of`, the searches and `think.consensus`). Any other closure's parameters, and a
+  callback built-in without a row, are stated.
+- **Functions.** Which of a function's, private harness's or prompt item's parameters reach an
+  input of a formal evaluation, directly or as a quote's haystack, and what its result holds,
+  are computed over the call graph; every call passing a stated argument for a reaching
+  parameter is `C0058`, and so is naming such a function as a value, whose calls' arguments
+  cannot be seen. A `pub fn`'s reach is part of what its package exports: an importer's call is
+  checked as a local one. A harness call's result is stated, but a `Computed` returned by a
+  harness of the caller's own package, called by name, is as stated as that harness's body made
+  it, as a function's is, so a harness's computed verdict (`{ ok: Computed<Bool>, … }`) composes;
+  a `Quote` from a harness, and anything from another package's harness or a harness value,
+  stays stated.
+- **No call site.** A `pub` harness's parameters are stated (another package, or a model through
+  `run_harness`, may call it; a harness that computes over its parameters is kept private, or
+  takes them as `Quote`s), and so are a `@task` entry's (another agent wrote the brief). A
+  `@turn` entry's `Turn` is not: `message` is the person's own words, and `attachments` and
+  `payloads` are data. A suite scorer's `task` is the suite's own; its `run` is stated (the
+  package under test wrote it), except `spent` and `error`, the engine's measurements. Data a
+  model wrote outside the program (an automated reviewer's comment in `payloads`, an attachment)
+  is treated as data: Ratio cannot tell who wrote it.
+- **Storage.** A package's `state` is stated wherever it is read when any assignment to it, in
+  any module (`state.set`, and `state.update` with its callback's result), assigns a stated value
+  or sits under a stated condition.
+
+The checker's tables record the analysis for every stated expression, so a lint does not
+derive it again. It over-approximates, the safe direction for an error, and fails closed: an
+item whose bits do not settle within its walks exports a stated result and `state` writes, and
+every parameter reaching an input; a call graph that does not settle within its budget does the
+same for every item; a callee with no summary counts as such an item. Only a program that calls
+`formal.eval` or `think.formalise` somewhere can have a parameter reach an input, so a program
+without one gets no `C0058` from a summary that failed closed.
+
+**Residuals.** The analysis sees the program, not the world. A program that writes a stated
+value out and reads it back (`tools.write_file("n.txt", "{reply.total}")`, then
+`tools.read_file("n.txt")` at a path the program wrote) gets data: the round trip goes through
+storage the checker cannot follow, as data another model wrote outside the program does. The
+same holds for any external system the program feeds and later queries. Beyond the analysis, a
+`Computed` certifies the computation, not the formalisation (a wrong formula, a choice among
+real quotes, a tautology over operands), and a model's abstention (`Failed`, a missing `Quote?`)
+may still decide which program-written value a `Formalised` or `Quote?` tag chooses.
+
 ## Taint: `Untrusted<T>`
 
 ### Decision R6

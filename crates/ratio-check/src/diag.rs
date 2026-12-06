@@ -187,6 +187,11 @@ codes! {
     /// `cached`, `memo` or `once`; spread with `..`; or a generic function that may reach one of
     /// these, instantiated at a type holding one (chapter 03, `Computed`).
     ComputedUnminted => "C0057",
+    /// A value a model or another agent stated as an input of a formal evaluation: an operand,
+    /// the haystack of a `Quote` operand, an element of `consts`, the `object` of `formal.eval`,
+    /// or `via`; an argument for a parameter that reaches one; a function with such a parameter
+    /// named as a value (chapter 03, *Stated values*).
+    StatedInput => "C0058",
 }
 
 impl Code {

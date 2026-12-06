@@ -1,0 +1,81 @@
+// expect: check-error C0058 at 31:44
+// expect: check-error C0058 at 36:40
+// expect: check-error C0058 at 42:44
+// expect: check-error C0058 at 48:44
+// expect: check-error C0058 at 52:40
+// expect: check-error C0058 at 60:40
+// expect: check-error C0058 at 76:19
+// expect: check-error C0058 at 78:28
+// expect: check-error C0058 at 79:11
+
+// A quote's stated haystack goes with the value: through a function's result, a record field, a
+// list element and an option. A quote from a function value or a harness is stated, since what
+// made it cannot be seen. A function whose parameter reaches an input of a formal evaluation is
+// checked at each call, and cannot be named as a value.
+
+type Note = { text: Str }
+type Reply = { total: Float }
+
+fn stated_quote(p: Prompt) -> Quote? {
+  let r = model.generate_as::<Note>(p)
+  text.locate(r.text, "1")
+}
+
+fn clean_quote() -> Quote? {
+  text.locate(tools.read_file("report.md").text, "1")
+}
+
+fn returned(p: Prompt) -> Computed<Float> {
+  let q = ensure(stated_quote(p), "none")
+  let c = ensure(clean_quote(), "none")
+  formal.eval::<Float>(expr, "q + c", { q: q, c: c })
+}
+
+fn in_a_record(p: Prompt) -> Computed<Float> {
+  let held = { q: ensure(stated_quote(p), "none"), c: ensure(clean_quote(), "none") }
+  formal.eval::<Float>(expr, "q", { q: held.q })
+}
+
+fn in_a_list(p: Prompt) -> Computed<Float> {
+  let qs = [ensure(stated_quote(p), "none")]
+  let cs = [ensure(clean_quote(), "none")]
+  formal.eval::<Float>(expr, "q + c", { q: qs[0], c: cs[0] })
+}
+
+fn in_an_option(p: Prompt) -> Computed<Float> {
+  let q = stated_quote(p) ?? ensure(clean_quote(), "none")
+  let c = clean_quote() ?? ensure(clean_quote(), "none")
+  formal.eval::<Float>(expr, "q + c", { q: q, c: c })
+}
+
+fn from_a_value(f: fn() -> Quote) -> Computed<Float> {
+  formal.eval::<Float>(expr, "q", { q: f() })
+}
+
+harness quoter() -> Quote {
+  ensure(clean_quote(), "none")
+}
+
+fn from_a_harness() -> Computed<Float> {
+  formal.eval::<Float>(expr, "q", { q: quoter() })
+}
+
+fn twice(x: Float) -> Computed<Float> {
+  formal.eval::<Float>(expr, "2 * x", { x: x })
+}
+
+fn locate_in(s: Untrusted<Str>) -> Computed<Float> {
+  let q = ensure(text.locate(s, "1"), "none")
+  formal.eval::<Float>(expr, "q", { q: q })
+}
+
+fn calls(p: Prompt) -> Float {
+  let r = model.generate_as::<Reply>(p)
+  let n = model.generate_as::<Note>(p)
+  let ok = twice(3.0)
+  let bad = twice(r.total)
+  let in_file = locate_in(tools.read_file("report.md").text)
+  let in_reply = locate_in(n.text)
+  let f = twice
+  ok.value
+}

@@ -1,0 +1,27 @@
+// expect: check-error C0058 at 11:40
+// expect: check-error C0058 at 17:48
+// expect: check-error C0058 at 23:48
+// expect: check-error C0058 at 24:49
+
+// Where no call can be seen, a parameter is stated: a `pub` harness's (another package, or a model
+// through `run_harness`, may call it), a `@task` entry's (another agent wrote the brief), and a
+// suite scorer's `run` (the package under test wrote it), except `run.spent` and `run.error`.
+
+pub harness offered(x: Float) -> Float {
+  formal.eval::<Float>(expr, "x", { x: x }).value
+}
+
+@task
+pub harness take(t: TaskInput) -> Report {
+  let n = text.parse_float(t.title) ?? 0.0
+  let c = formal.eval::<Float>(expr, "n", { n: n })
+  { text: "done", ok: true }
+}
+
+pub fn score(task: EvalTask, run: RunRecord) -> Float {
+  let n = text.parse_float(run.reply) ?? 0.0
+  let a = formal.eval::<Float>(expr, "n", { n: n })
+  let b = formal.eval::<Bool>(expr, "ok", { ok: run.ok })
+  let c = formal.eval::<Int>(expr, "s", { s: run.spent.steps })
+  a.value
+}

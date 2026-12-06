@@ -1,0 +1,15 @@
+// expect: check-ok
+
+// A package's `state` assigned only program values is no model's statement, and may be an input of
+// a formal evaluation.
+
+state: { total: Float } = { total: 0.0 }
+
+fn remember() -> () {
+  state.set({ total: 1.0 })
+  let _ = state.update(|s| { total: s.total + 1.0 })
+}
+
+fn recall() -> Computed<Float> {
+  formal.eval::<Float>(expr, "t", { t: state.get().total })
+}

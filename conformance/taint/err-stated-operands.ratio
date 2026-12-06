@@ -1,0 +1,75 @@
+// expect: check-error C0058 at 22:40
+// expect: check-error C0058 at 28:40
+// expect: check-error C0058 at 35:40
+// expect: check-error C0058 at 40:41
+// expect: check-error C0058 at 44:44
+// expect: check-error C0058 at 49:30
+// expect: check-error C0058 at 55:40
+// expect: check-error C0058 at 60:60
+// expect: check-error C0058 at 65:57
+// expect: check-error C0058 at 74:38
+
+// A number a model stated cannot become an input of a formal evaluation (`C0058`): not as an
+// operand, directly or through a local, a `var`, a closure's parameter or a choice made by a
+// stated condition, not interpolated into the object, not as a constant or the solver. A
+// `Quote`'s `start` is where a model pointed, so it is stated too.
+
+type Reply = { total: Float, flag: Bool, server: Str }
+type Figures = { a: Quote, b: Quote }
+
+fn direct(p: Prompt) -> Computed<Float> {
+  let r = model.generate_as::<Reply>(p)
+  formal.eval::<Float>(expr, "x", { x: r.total })
+}
+
+fn through_local(p: Prompt) -> Computed<Float> {
+  let r = model.generate_as::<Reply>(p)
+  let n = r.total * 2.0
+  formal.eval::<Float>(expr, "x", { x: n })
+}
+
+fn through_var(p: Prompt) -> Computed<Float> {
+  var n = 0.0
+  let r = model.generate_as::<Reply>(p)
+  n = r.total
+  formal.eval::<Float>(expr, "x", { x: n })
+}
+
+fn through_shorthand(p: Prompt) -> Computed<Float> {
+  let x = model.generate_as::<Reply>(p).total
+  formal.eval::<Float>(expr, "x + y", { x, y: 1.0 })
+}
+
+fn free_closure() -> fn(Float) -> Computed<Float> {
+  |v| formal.eval::<Float>(expr, "v", { v: v })
+}
+
+fn interpolated(p: Prompt) -> Computed<Float> {
+  let r = model.generate_as::<Reply>(p)
+  formal.eval::<Float>(expr, "{r.total} * 2", {})
+}
+
+fn chosen(p: Prompt) -> Computed<Float> {
+  let r = model.generate_as::<Reply>(p)
+  let n = if r.flag { 1.0 } else { 2.0 }
+  formal.eval::<Float>(expr, "x", { x: n })
+}
+
+fn solver(p: Prompt) -> Computed<Sat> {
+  let r = trust(model.generate_as::<Reply>(p), because: "a test")
+  formal.eval::<Sat>(constraint, "(assert true)", {}, via: { server: r.server, tool: "solve" })
+}
+
+fn constants(p: Prompt, q: Quote) -> Formalised<Float> {
+  let r = model.generate_as::<Reply>(p)
+  think.formalise::<Float>(p, expr, { q: q }, { consts: [r.total] })
+}
+
+fn quote_start(p: Prompt) -> Computed<Int> {
+  let file = tools.read_file("report.md").text
+  let f = model.generate_as::<Figures>(prompt {
+    instruct "Copy the two figures."
+    data file as "report"
+  }, { quote: { ground: ["report"] } })
+  formal.eval::<Int>(expr, "s", { s: f.a.start })
+}

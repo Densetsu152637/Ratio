@@ -39,6 +39,7 @@ pub mod report;
 mod schema;
 mod sha256;
 mod stack;
+mod stated;
 mod tables;
 mod types;
 
@@ -56,7 +57,7 @@ pub use schema::{
 pub use sha256::{hex, sha256};
 pub use tables::{
     ArgSource, CallInfo, Coercion, ItemRef, Key, LocalId, LocalInfo, ModuleTable, Origin, PatRes,
-    Res, Sugar,
+    Res, Stated, Sugar,
 };
 pub use types::{
     Bound, EnumDef, EnumId, Field, FieldMeta, Handle, MAX_TYPE_DEPTH, ParamDef, ParamId, Ty,
@@ -209,9 +210,31 @@ pub fn tables_digest<'a>(tables: impl IntoIterator<Item = (&'a str, &'a str)>) -
 /// The passes, on the current thread, following expressions, patterns and types at most
 /// `max_depth` deep.
 fn check_on(loaded: &Loaded, max_depth: usize, fuel: u64) -> Checked {
+    check_with(loaded, max_depth, fuel, &[])
+}
+
+/// [`check_on`] with further built-in tables after the checker's own (tests only).
+fn check_with(
+    loaded: &Loaded,
+    max_depth: usize,
+    fuel: u64,
+    extra: &[(&'static str, &'static str)],
+) -> Checked {
+    check_budgeted(loaded, max_depth, fuel, extra, None)
+}
+
+/// [`check_with`] with the stated analysis's walk budget over the call graph, when given.
+fn check_budgeted(
+    loaded: &Loaded,
+    max_depth: usize,
+    fuel: u64,
+    extra: &[(&'static str, &'static str)],
+    stated_budget: Option<usize>,
+) -> Checked {
     let mut internal = Vec::new();
-    let std = check::std_modules(&mut internal);
+    let std = check::std_modules_with(&mut internal, extra);
     let mut checker = Checker::new(loaded, &std, max_depth);
+    checker.stated_budget = stated_budget;
     checker.types.fuel = fuel;
     checker.internal = internal;
     checker.declare_enums();
@@ -267,6 +290,40 @@ fn check_on(loaded: &Loaded, max_depth: usize, fuel: u64) -> Checked {
             })
             .collect(),
         internal: checker.internal,
+    }
+}
+
+/// The check with further built-in declarations, appended to the standard modules' tables:
+/// a test registers a built-in the checker's rules do not name, to see the safe default apply
+/// (a quote-making built-in with no haystack row, a callback built-in with no callback row).
+/// For tests only.
+#[doc(hidden)]
+pub mod testing {
+    /// [`crate::check`] with `extra` `(module, source)` tables after the built-in ones.
+    #[must_use]
+    pub fn check_with_builtins(
+        loaded: &ratio_names::Loaded,
+        extra: &[(&'static str, &'static str)],
+    ) -> crate::Checked {
+        crate::check_with(
+            loaded,
+            crate::stack::FALLBACK_DEPTH,
+            crate::types::FUEL,
+            extra,
+        )
+    }
+
+    /// [`crate::check`] with the stated analysis allowed `walks` item walks over the call
+    /// graph, so a test can make it give up.
+    #[must_use]
+    pub fn check_with_stated_budget(loaded: &ratio_names::Loaded, walks: usize) -> crate::Checked {
+        crate::check_budgeted(
+            loaded,
+            crate::stack::FALLBACK_DEPTH,
+            crate::types::FUEL,
+            &[],
+            Some(walks),
+        )
     }
 }
 

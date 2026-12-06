@@ -21,6 +21,20 @@ the next free at the time of writing; it is assigned at merge.)
   `suggested` fixes, `W0901` for unused configuration entries and `--deny model_guard` over an
   `@allow(model_guard)` site.
 
+**Changes in draft 0.43** (kept for reference). Formal objects, part three: the checker's *stated* analysis and
+`C0058` (slice F). No grammar change, no new built-in or type; one checker code. `TAPE_VERSION`
+stays 7, the `Host` trait version 4 and the IR version 2.
+
+- Chapter 03, a new section *Stated values*: which values a model or another agent stated
+  (their sources, flow, the haystack a `Quote` carries, when a `Computed` is chosen by a stated
+  condition and when a `Formalised` tag is no choice, callbacks, functions and their reach, the
+  parameters no call can be seen for, and `state`), and that it is provenance, not trust.
+- Chapter 10: `C0058`, a stated value as an input of a formal evaluation, an argument for a
+  parameter that reaches one, or such a function named as a value.
+- Library: the checker's tables gain `stated`, the analysis per expression, for lints to read.
+- **Compatibility.** A package that calls neither `formal.eval` nor `think.formalise` checks as
+  before; the guarded-effect lint's warnings are unchanged.
+
 **Changes in draft 0.42** (kept for reference). Formal objects, second part: the `expr` evaluator and `formal.eval`
 (slice F). No grammar change, no new built-in, no new type and no new checker code; the
 `formal.eval` row now runs. `TAPE_VERSION` stays 7, the `Host` trait version 4 and the IR

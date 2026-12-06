@@ -413,9 +413,11 @@ pub harness chain() -> (Float, Bool, Float) {
 
 #[test]
 fn a_computed_result_composes_into_a_gate() {
+    // The harness is private: a `pub` harness's parameters are stated (another package or a
+    // model may call it), and the checker refuses them as operands (`C0058`).
     let p = support::prepared(
         r#"
-pub harness gate(before: Float, after: Float) -> Bool {
+harness gate(before: Float, after: Float) -> Bool {
   let growth = formal.eval::<Float>(FormalKind.expr, "(b - a) / a", { a: before, b: after })
   formal.eval::<Bool>(FormalKind.expr, "abs(g - 0.1) <= 0.005", { g: growth }).value
 }
@@ -433,12 +435,13 @@ pub harness gate(before: Float, after: Float) -> Bool {
 
 #[test]
 fn labels_of_every_operand_reach_the_result() {
+    // Private harnesses, so their parameters are not stated (`C0058`), as above.
     let p = support::prepared(
         r#"
-pub harness used(a: Float, b: Float) -> Float {
+harness used(a: Float, b: Float) -> Float {
   formal.eval::<Float>(FormalKind.expr, "a * 2", { a: a, b: b }).value
 }
-pub harness plain(a: Float, b: Float) -> Float {
+harness plain(a: Float, b: Float) -> Float {
   formal.eval::<Float>(FormalKind.expr, "a * 2", { a: a, b: b }).value
 }
 "#,
@@ -457,7 +460,7 @@ pub harness plain(a: Float, b: Float) -> Float {
     assert!(clean.scan().is_empty());
     let object = support::prepared(
         r#"
-pub harness by_object(o: Str) -> Float {
+harness by_object(o: Str) -> Float {
   formal.eval::<Float>(FormalKind.expr, o, { a: 1 }).value
 }
 "#,

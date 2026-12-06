@@ -1,0 +1,17 @@
+// expect: check-error C0058 at 16:40
+
+// An assignment to `state` under a condition a model stated is the model's choice.
+
+state: { total: Float } = { total: 0.0 }
+
+type Reply = { big: Bool }
+
+fn remember(p: Prompt) -> () {
+  if model.generate_as::<Reply>(p).big {
+    state.set({ total: 100.0 })
+  }
+}
+
+fn recall() -> Computed<Float> {
+  formal.eval::<Float>(expr, "t", { t: state.get().total })
+}

@@ -1,0 +1,76 @@
+// expect: check-error C0058 at 22:39
+// expect: check-error C0058 at 31:39
+// expect: check-error C0058 at 39:39
+// expect: check-error C0058 at 48:39
+// expect: check-error C0058 at 57:39
+// expect: check-error C0058 at 66:39
+// expect: check-error C0058 at 75:39
+
+// A model's enum reply is the model's verdict, whichever built-in made it: matching on it is a
+// stated choice, so a `Computed` chosen by its arms is stated. Only a `Formalised` straight from
+// `think.formalise`, or a `Quote?` straight from a quote-making call, has a tag that says whether a
+// value exists rather than which one. `think.answer_from`'s tag says whether the model answered:
+// the quotes it binds keep their passages' bit, but a value chosen by it is stated.
+
+enum YesNo { yes, no }
+
+fn direct(p: Prompt) -> Computed<Bool> {
+  let v = match model.generate_as::<YesNo>(p) {
+    YesNo.yes => formal.eval::<Bool>(expr, "1 > 0", {}),
+    YesNo.no => formal.eval::<Bool>(expr, "1 < 0", {}),
+  }
+  formal.eval::<Bool>(expr, "v", { v: v })
+}
+
+fn bound(p: Prompt) -> Computed<Bool> {
+  let r = model.generate_as::<YesNo>(p)
+  let v = match r {
+    YesNo.yes => formal.eval::<Bool>(expr, "1 > 0", {}),
+    YesNo.no => formal.eval::<Bool>(expr, "1 < 0", {}),
+  }
+  formal.eval::<Bool>(expr, "v", { v: v })
+}
+
+fn rated(p: Prompt) -> Computed<Bool> {
+  let v = match model.generate_rated::<YesNo>(p) {
+    { value: YesNo.yes, .. } => formal.eval::<Bool>(expr, "1 > 0", {}),
+    _ => formal.eval::<Bool>(expr, "1 < 0", {}),
+  }
+  formal.eval::<Bool>(expr, "v", { v: v })
+}
+
+fn cascaded(p: Prompt) -> Computed<Bool> {
+  let c = model.cascade::<YesNo>(p, tiers: ["local:small"], min_confidence: 0.9)
+  let v = match c {
+    { value: YesNo.yes, .. } => formal.eval::<Bool>(expr, "1 > 0", {}),
+    _ => formal.eval::<Bool>(expr, "1 < 0", {}),
+  }
+  formal.eval::<Bool>(expr, "v", { v: v })
+}
+
+fn extracted() -> Computed<Bool> {
+  let file = tools.read_file("report.md").text
+  let v = match model.extract::<YesNo>(file) {
+    YesNo.yes => formal.eval::<Bool>(expr, "1 > 0", {}),
+    YesNo.no => formal.eval::<Bool>(expr, "1 < 0", {}),
+  }
+  formal.eval::<Bool>(expr, "v", { v: v })
+}
+
+fn if_let(p: Prompt) -> Computed<Bool> {
+  let v = if let YesNo.yes = model.generate_as::<YesNo>(p) {
+    formal.eval::<Bool>(expr, "1 > 0", {})
+  } else {
+    formal.eval::<Bool>(expr, "1 < 0", {})
+  }
+  formal.eval::<Bool>(expr, "v", { v: v })
+}
+
+fn answered_or_not() -> Computed<Bool> {
+  let file = tools.read_file("report.md").text
+  let v = match think.answer_from([{ id: "1", text: file }], "Is the total above 10?") {
+    Answered { .. } => formal.eval::<Bool>(expr, "1 > 0", {}),
+    Insufficient { .. } => formal.eval::<Bool>(expr, "1 < 0", {}),
+  }
+  formal.eval::<Bool>(expr, "v", { v: v })
+}

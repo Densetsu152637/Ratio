@@ -156,6 +156,22 @@ pub struct ModuleTable {
     /// The type of each item, by its index: a function's or harness's type, a constant's, an
     /// alias's target, an enum's type with its parameters; `None` for imports, `state` and tests.
     pub items: Vec<Option<TypeId>>,
+    /// What the stated analysis found for each expression that is or may be stated (chapter
+    /// 03, *Stated values*), by its span; an expression not listed is not stated.
+    pub stated: HashMap<Key, Stated>,
+}
+
+/// What the checker's stated analysis found for an expression: whether a model or another
+/// agent wrote it (chapter 03, *Stated values*). The lint's `model_stated_gate` reads this.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stated {
+    /// Its plain content (a number, a text, a flag) is stated.
+    pub value: bool,
+    /// A `Quote` or `Computed` it holds is stated: a quote's haystack was stated, or a stated
+    /// condition chose the value.
+    pub quote: bool,
+    /// It is stated whenever an argument of the enclosing declaration is, at that call.
+    pub from_params: bool,
 }
 
 impl ModuleTable {
