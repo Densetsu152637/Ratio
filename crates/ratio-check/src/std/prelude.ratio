@@ -263,6 +263,11 @@ enum SearchStop { goal, max_nodes, max_depth, exhausted, iterations }
 type SearchResult<N> = { best: N, path: [N], goal_reached: Bool, expanded: Int, stopped: SearchStop }
 enum ConfidenceMethod { self_report, samples, logprob }
 type Confidence = { value: Float, method: ConfidenceMethod }
+// Slice NL: what a closed-book probe found (`think.needs_lookup`).
+enum LookupWhy { known, unknown, disagree, unconfident }
+type LookupNeed = {
+  needed: Bool, why: LookupWhy, answer?: Untrusted<Str>, uncertainty: Float, confidence?: Float,
+}
 
 // tools (fields as each row of chapter 06 gives them; a row's result is `Untrusted` where the
 // row says so, and its text fields are untrusted through it)

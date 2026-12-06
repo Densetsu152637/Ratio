@@ -1,0 +1,7 @@
+// expect: runtime-error Invalid
+
+// `max_uncertainty` and `min_confidence` are from 0 to 1: a threshold outside is refused
+// before any call (this file has no host, so a call would be `Unsupported`).
+fn main() -> Bool {
+  think.needs_lookup("What is the capital of France?", max_uncertainty: 1.5).needed
+}

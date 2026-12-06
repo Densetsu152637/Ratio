@@ -1,0 +1,23 @@
+// expect: check-warning C0053 at 13:12
+// expect: check-warning C0039 at 21:13
+
+// A closed-book probe's result is the model's own signal: `needed`, `why`, `uncertainty` and
+// `confidence` are model-derived. A trust site guarded only by them warns `C0053`, and an effect
+// guarded only by them warns `C0039`, as a cascade's `accepted` does. Agreement among a model's
+// answers is not evidence that they are right.
+
+fn trusted_if_known(q: Untrusted<Str>) -> Str? {
+  let need = think.needs_lookup(q, min_confidence: 0.8)
+  if not need.needed {
+    // The probe's own verdict is the only guard: `C0053`.
+    return trust(need.answer ?? "unknown", because: "the probe agreed")
+  }
+  none
+}
+
+fn write_if_known(q: Untrusted<Str>, file: Str) -> () {
+  let need = think.needs_lookup(q)
+  if need.why is known {
+    let _ = tools.write_file(file, "known")
+  }
+}

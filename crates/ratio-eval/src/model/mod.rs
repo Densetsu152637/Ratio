@@ -131,7 +131,8 @@ pub(crate) struct Fork {
 }
 
 /// The task an effectful `model` or `think` built-in runs as, or `None` for one that is a
-/// plain host call (`model.chat`, `model.embed`, the engine reads).
+/// plain host call (`model.chat`, `model.embed`, the engine reads). `sampling` is the frame's
+/// `Sampling` setting, which `think.needs_lookup` reads to tell whether its samples can differ.
 ///
 /// # Errors
 ///
@@ -146,6 +147,7 @@ pub(crate) fn effect_task(
     node: NodeId,
     site: u32,
     secrets: bool,
+    sampling: Option<&Value>,
     loc: Loc,
 ) -> Result<Option<Box<dyn Task>>, RtError> {
     let c = Ctx {
@@ -184,6 +186,10 @@ pub(crate) fn effect_task(
     }
     if &**builtin == "think.answer_from" {
         return answer::start(c, heap).map(Some);
+    }
+    if &**builtin == "think.needs_lookup" {
+        let job = think::NeedsLookup::new(&c, heap.clone(), sampling)?;
+        return Ok(Some(Box::new(ask::ModelTask::new(c, Box::new(job)))));
     }
     // A prompt argument of a call that is not a model call is rendered here (slice D).
     if let Some(t) = ask::PromptedCall::of(&c)? {

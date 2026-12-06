@@ -524,7 +524,7 @@ constrains it to a list of strings and returns the chosen option as untrusted te
 | Verification | `think.verify`, `think.check`, `eval.run_tests` | Check a claim against evidence, a value against predicates, code against its tests |
 | Debate | `think.debate` | Two or more sides argue for rounds; a judge decides |
 | Search | `think.tree_search`, `think.beam_search`, `think.mcts` | Expand partial solutions, score them, keep the promising ones |
-| Uncertainty | `think.confidence`, `think.uncertainty`, `think.clarify` | Estimate confidence; ask instead of guessing below a threshold |
+| Uncertainty | `think.confidence`, `think.uncertainty`, `think.needs_lookup`, `think.clarify` | Estimate confidence; probe closed-book agreement for a knowledge gap and look up or escalate instead of answering from memory; ask instead of guessing below a threshold |
 
 ## Stopping criteria
 
