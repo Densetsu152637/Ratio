@@ -1,5 +1,5 @@
-//! Slice F, the type: a `Computed<T>` against the interpreter. No evaluator exists yet, so the
-//! two built-ins that make one raise `Unsupported`, and a harness that takes one is never
+//! Slice F, the type: a `Computed<T>` against the interpreter. `think.formalise` has no loop yet and
+//! `formal.eval` has only the `expr` kind, so they raise `Unsupported`, and a harness that takes one is never
 //! offered to a model.
 
 mod support;
@@ -8,11 +8,11 @@ use ratio_eval::Limits;
 use ratio_eval::args::{ArgumentsError, offerable};
 
 #[test]
-fn formal_eval_raises_unsupported_until_an_evaluator_exists() {
+fn formal_eval_of_a_kind_without_an_evaluator_raises_unsupported() {
     let p = support::prepared(
         r#"
-fn main() -> Float {
-  formal.eval::<Float>(FormalKind.expr, "1 + 1", {}).value
+fn main() -> Bool {
+  formal.eval::<Bool>(FormalKind.constraint, "x", {}).value
 }
 "#,
     );

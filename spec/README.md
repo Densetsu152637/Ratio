@@ -1,12 +1,33 @@
 # The Ratio specification
 
-Version: draft 0.41 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.42 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.41.** Formal objects: the opaque type `Computed<T>` and the checker's
+**Changes in draft 0.42.** Formal objects, second part: the `expr` evaluator and `formal.eval`
+(slice F). No grammar change, no new built-in, no new type and no new checker code; the
+`formal.eval` row now runs. `TAPE_VERSION` stays 7, the `Host` trait version 4 and the IR
+version 2. (The number is the next free at the time of writing; it is assigned at merge.)
+
+- Chapter 06, `data`, `formal`: the `expr` kind is evaluated locally by exact arithmetic over
+  `i128` rationals, the same on every platform (the grammar, the functions, the operand
+  preparation and its bounds, the `Quote` number grammar, the conversion to `Int`, `Float` and
+  `Bool`, the literal policy a model's object will be held to, the bounds, the codes and the step
+  charges). `regex`, `constraint` and `via` still raise `Unsupported`.
+- Effects: `formal.eval` over the local evaluator is `@pure` and no longer a secrecy sink; the
+  solver route is a tool call and the sink. Every closure hash changes (the table's attribute
+  digest does), so a scorer hash saved in an earlier report no longer matches.
+- Library: `Evaluator` joins the enums the interpreter builds values of; a package that does not
+  name it keeps its canonical IR. A `Computed` made by `expr` keeps, beside its fields, the exact
+  rational it was converted from; it is not a field and `json.encode` and `text.show` do not
+  write it.
+- **Readings in this draft.** A result beyond the binary64 range is `result_type`, though no
+  `i128` rational reaches it. A numerator of exactly `-2^127` is outside the exact range (the
+  magnitude bound is `i128::MAX`).
+
+**Changes in draft 0.41** (kept for reference). Formal objects: the opaque type `Computed<T>` and the checker's
 signatures for `think.formalise` and `formal.eval` (slice F, first part). No grammar change; two
 built-ins, the built-in type `Computed<T>`, the bound `Operands`, the submodule `formal` of
 `data`, eleven shared types and enums (`FormalKind`, `Literals`, `Solver`, `FormalOpts`,

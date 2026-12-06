@@ -196,6 +196,10 @@ pub(crate) struct RecordData {
     pub layout: Arc<Layout>,
     pub items: Box<[Value]>,
     pub meta: Meta,
+    /// For a `Computed` of an `expr` evaluation: the exact rational (numerator, denominator) its
+    /// `value` was converted from. Not a field: it is never written, only read back when the
+    /// `Computed` is an operand of a later evaluation (chapter 03, "Computed").
+    pub exact: Option<Box<(i128, i128)>>,
     _charge: Charge,
 }
 
@@ -558,6 +562,7 @@ impl Value {
             layout,
             items: items.into_boxed_slice(),
             meta,
+            exact: None,
             _charge: charge,
         }))))
     }
@@ -566,10 +571,8 @@ impl Value {
     /// (`kind`, a `FormalKind`), the object as evaluated (`object`, text), who evaluated it
     /// (`by`, an `Evaluator`), and the program operands it used (`used`, a list of names). Only
     /// an evaluator calls this; a record a program writes has another layout.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "the evaluators of formal objects mint one")
-    )]
+    ///
+    /// `exact` is the rational an `expr` result was converted from, kept for re-entry.
     pub(crate) fn computed(
         heap: &Heap,
         value: Value,
@@ -577,11 +580,11 @@ impl Value {
         object: Value,
         by: Value,
         used: Value,
+        exact: Option<(i128, i128)>,
     ) -> Result<Value, Fault> {
-        Value::computed_of(heap, vec![by, kind, object, used, value])
+        Value::computed_of(heap, vec![by, kind, object, used, value], exact)
     }
 
-    /// A `Computed` of these items, in the layout's order.
     /// A `Quote` of this record's fields (the one place a record becomes one).
     pub(crate) fn quote_of(
         heap: &Heap,
@@ -595,11 +598,30 @@ impl Value {
         }
     }
 
-    fn computed_of(heap: &Heap, items: Vec<Value>) -> Result<Value, Fault> {
+    /// A `Computed` of these items, in the layout's order.
+    fn computed_of(
+        heap: &Heap,
+        items: Vec<Value>,
+        exact: Option<(i128, i128)>,
+    ) -> Result<Value, Fault> {
         let v = Value::new_record(heap, Arc::clone(computed_layout()), items)?;
         match v.repr {
-            Repr::Record(r) => Ok(plain(Repr::Computed(r))),
+            Repr::Record(mut r) => {
+                if let Some(data) = Arc::get_mut(&mut r) {
+                    data.exact = exact.map(Box::new);
+                }
+                Ok(plain(Repr::Computed(r)))
+            }
             other => Ok(plain(other)),
+        }
+    }
+
+    /// The exact rational a `Computed` was converted from, if an `expr` evaluation made it.
+    #[must_use]
+    pub(crate) fn exact(&self) -> Option<(i128, i128)> {
+        match &self.repr {
+            Repr::Computed(r) => r.exact.as_deref().copied(),
+            _ => None,
         }
     }
 
@@ -912,7 +934,7 @@ impl Value {
                     .iter()
                     .map(|c| f(c, heap))
                     .collect::<Result<_, _>>()?;
-                Value::computed_of(heap, items)?
+                Value::computed_of(heap, items, r.exact.as_deref().copied())?
             }
             Repr::Quote(r) => {
                 let items = r
