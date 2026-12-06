@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! ratio-closure 1
-//! ratio-ir 3
+//! ratio-ir 2
 //! stdlib 1
 //! builtins <sha256 of the checker's built-in tables and prelude>
 //! authored-rules 1

@@ -797,7 +797,7 @@ fn r3_bounds_hold_against_a_host_whose_timer_never_fires() {
 #[test]
 fn r4_sub_call_admissions_share_their_effects_answer() {
     let held = r#"{"tokens":0,"cost":0,"steps":0,"model_calls":0,"tool_calls":1}"#;
-    let header = r#"{"tape":8,"ratio":"0.1.0","ir":3,"mode":"default","headless":false,"seed":"0000000000000000000000000000000000000000000000000000000000000000","root":"turn","caps":{},"width":16}"#;
+    let header = r#"{"tape":8,"ratio":"0.1.0","ir":2,"mode":"default","headless":false,"seed":"0000000000000000000000000000000000000000000000000000000000000000","root":"turn","caps":{},"width":16}"#;
     let text = format!(
         "{header}\n{{\"e\":\"turn/e1#0\",\"q\":\"x\",\"v\":[\"u\"]}}\n\
          {{\"seq\":1,\"ev\":\"admit\",\"key\":\"turn/e1#0\",\"frame\":\"turn\",\"held\":{held},\"max\":null}}\n\
@@ -876,7 +876,7 @@ fn s2_an_entry_opens_only_where_the_host_started_it() {
 
 fn crafted(caps: &str, events: &[String]) -> Option<String> {
     let header = format!(
-        "{{\"tape\":8,\"ratio\":\"0.1.0\",\"ir\":3,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{caps},\"width\":16}}",
+        "{{\"tape\":8,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{caps},\"width\":16}}",
         "0".repeat(64)
     );
     let mut text = header;
@@ -948,7 +948,7 @@ fn v1_path_fields_are_bounded_and_walked_in_linear_time() {
     let steps = |b: &str, n: u64| format!(r#""ev":"steps","branch":"{b}","steps":{n}"#);
     let load = |events: &[String]| {
         let header = format!(
-            "{{\"tape\":8,\"ratio\":\"0.1.0\",\"ir\":3,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{\"steps\":100000000}},\"width\":16}}",
+            "{{\"tape\":8,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{\"steps\":100000000}},\"width\":16}}",
             "0".repeat(64)
         );
         let mut text = header;
@@ -1008,7 +1008,7 @@ fn v1_branch_paths_stay_within_the_tape_bounds() {
 
 fn load_lines(lines: &[String]) -> Result<TapeHost, ratio_eval::tape::TapeError> {
     let header = format!(
-        "{{\"tape\":8,\"ratio\":\"0.1.0\",\"ir\":3,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{}},\"width\":16}}",
+        "{{\"tape\":8,\"ratio\":\"0.1.0\",\"ir\":2,\"mode\":\"default\",\"headless\":false,\"seed\":\"{}\",\"root\":\"turn\",\"caps\":{{}},\"width\":16}}",
         "0".repeat(64)
     );
     let mut text = header;

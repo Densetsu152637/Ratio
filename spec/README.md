@@ -9,11 +9,10 @@ and `ratio check`) are built in this repository.
 **Changes in the next draft (slice S; its number is assigned at merge).** Section sugar: the
 `priority n` clause and the `examples` section. One grammar change, no new built-in (517 in
 all), one parse code (`P0014`) and one checker code (`C0059`), both provisional numbers.
-`TAPE_VERSION` stays 8 and the `Host` trait version 4. The Core IR gains one section kind,
-`include-inline`, which only a program using the clause lowers to, so `IR_VERSION` becomes 3
-(provisional, like `C0059`, until the slice merges). The canonical form starts with the IR version, so every package's IR hash and closure
-hash changes, and with them each test's seed; pinned packages must be re-selected and tapes of
-IR version 2 no longer replay (chapter 10, "Versions").
+`TAPE_VERSION` stays 8, the `Host` trait version 4 and the IR version 2. The Core IR gains one
+section kind, `include-inline`, which only a program using the clause lowers to: only a package
+that uses the clause gets a new hash, every other package keeps its IR hash, closure hash and
+test seeds, and no pin needs re-selecting (chapter 10, "Versions").
 
 - Chapter 02: `examples` joins the section words, `priority` is a keyword only after a complete
   section (rule 16), and the grammar gains both. A second clause on a section, or one after a
@@ -23,7 +22,8 @@ IR version 2 no longer replay (chapter 10, "Versions").
   section (the checker picks `model.examples` or `model.examples_framed` by the pool's type).
 - Chapter 10: `P0014`, `C0059` (which counts a negated literal such as `-1` as a literal), the
   `C0052` row names `model.prioritize_inline` (no built-in: naming the unmarked include the
-  clause lowers to is refused), and `IR_VERSION` 3 joins the versions.
+  clause lowers to is refused), and "Versions" says why an additive IR kind such as
+  `include-inline` does not bump `IR_VERSION`.
 
 **Changes in draft 0.42.** Formal objects, second part: the `expr` evaluator and `formal.eval`
 (slice F). No grammar change, no new built-in, no new type and no new checker code; the

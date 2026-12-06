@@ -53,10 +53,11 @@ section's type, lowers a section's `priority` clause to an `include-inline` of
 the section renders as written in place) and an `examples` section to an `include` of the
 built-in the checker chose, and appends the result type of every model built-in that decodes its
 reply to its type arguments. The interpreter's prepared form (`ratio-eval`) is built from the IR
-and never hashed, so `IR_VERSION` does not cover it. `IR_VERSION` was 2 from stage 12, whose
+and never hashed, so `IR_VERSION` does not cover it. `IR_VERSION` is 2 since stage 12, whose
 `prompts` lines, `task-brief` section kind and result-typed model effects changed the form
-(every hash of version 1 differs), and is 3 since slice S (provisional until it merges), whose
-`include-inline` section kind changed it again (every hash of version 2 differs).
+(every hash of version 1 differs). Slice S's `include-inline` kind did not bump it: only a
+package using the `priority` clause lowers to it, so every other package's form and hash are
+unchanged (chapter 10, "Versions").
 
 ## Closure hashes
 

@@ -35,10 +35,7 @@ pub use lower::{FRAME_ENUMS, LowerError, RUNTIME_ENUMS, lower, lower_tests};
 /// Version 2 (stage 12) adds the `prompts` lines (the digests of the built-in prompt texts and
 /// framing rules a package uses), the `task-brief` section kind, and the result type a decoding
 /// model built-in's effect carries last among its type arguments.
-///
-/// Version 3 (slice S; the number is provisional until the slice merges) adds the
-/// `include-inline` section kind, what a section's `priority` clause lowers to.
-pub const IR_VERSION: u32 = 3;
+pub const IR_VERSION: u32 = 2;
 
 /// The version of the built-in functions' semantics that the hash covers ("plus the standard
 /// library's version", chapter 01): bumped whenever a built-in changes what it computes.
