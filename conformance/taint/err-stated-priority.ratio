@@ -1,0 +1,18 @@
+// expect: check-error C0058 at 17:45
+
+// A `priority` outside 1 to 9 raises `Invalid`, so a priority a model stated decides whether a
+// `try` body that builds the prompt raises: the value the `catch` gives instead is chosen by the
+// model, as with `include model.prioritize(prompt { … }, n)` written out.
+
+type Reply = { level: Int }
+
+fn caught_priority(p: Prompt, doc: Untrusted<Str>) -> Computed<Bool> {
+  let r = model.generate_as::<Reply>(p)
+  let g = try {
+    let _ = prompt { data doc as "doc" priority r.level }
+    formal.eval::<Float>(expr, "1", {})
+  } catch {
+    _ => formal.eval::<Float>(expr, "0", {}),
+  }
+  formal.eval::<Bool>(expr, "g > 0.1", { g: g })
+}

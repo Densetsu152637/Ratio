@@ -1342,8 +1342,7 @@ impl Checker<'_> {
                 .priority
                 .as_ref()
                 .map_or(Flow::CLEAN, |p| self.ex(st, &p.value));
-            d |= level;
-            d |= match &section.kind {
+            let flow = match &section.kind {
                 S::System(e)
                 | S::Instruct(e)
                 | S::Task(e)
@@ -1365,7 +1364,13 @@ impl Checker<'_> {
                     if let Some(top) = st.raised.last_mut() {
                         *top |= raises;
                     }
-                    Flow::stated(true)
+                    // `builtin_stated` for a model effect with a `Prompt` result: stated, and no
+                    // quotes (`holds_evidence` is false for a prompt).
+                    Flow {
+                        d: true,
+                        s: Dep::STATED,
+                        q: Dep::NONE,
+                    }
                 }
                 S::Data { value, label } | S::Image { value, label } => {
                     let v = self.ex(st, value);
@@ -1410,6 +1415,18 @@ impl Checker<'_> {
                     }
                 }
             };
+            d |= level | flow;
+            // `include model.prioritize(prompt { S }, n)` written out: a priority outside 1 to
+            // 9 raises `Invalid`, so whether it raises depends on the priority and the section,
+            // as a call on what it is given. A literal in range cannot raise.
+            if let Some(p) = &section.priority
+                && !matches!(p.value.kind, ExprKind::Lit(ast::Lit::Int(1..=9)))
+            {
+                let raises = (level | flow).choice() | st.sguard();
+                if let Some(top) = st.raised.last_mut() {
+                    *top |= raises;
+                }
+            }
         }
         d
     }
