@@ -598,6 +598,8 @@ pub struct Prepared {
     pub(crate) task_entries: std::collections::HashSet<(Arc<str>, Arc<str>)>,
     pub(crate) rt: Runtime,
     by_name: HashMap<(String, String), u32>,
+    /// As `by_name`, by package too: two packages may each have a `main.ratio`.
+    by_package: HashMap<(String, String, String), u32>,
     /// Each package's `state` item, by package name.
     pub(crate) states: HashMap<Arc<str>, u32>,
     /// Type digests already computed, by type index (`crate::control::digest`).
@@ -747,6 +749,15 @@ impl Prepared {
     pub fn find(&self, path: &str, name: &str) -> Option<Entry> {
         self.by_name
             .get(&(path.to_owned(), name.to_owned()))
+            .map(|&i| Entry(i))
+    }
+
+    /// As [`Prepared::find`], in the package called `package`: what a program of several
+    /// packages that share a module path needs (each has its own `main.ratio`).
+    #[must_use]
+    pub fn find_in(&self, package: &str, path: &str, name: &str) -> Option<Entry> {
+        self.by_package
+            .get(&(package.to_owned(), path.to_owned(), name.to_owned()))
             .map(|&i| Entry(i))
     }
 
@@ -923,6 +934,7 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
             task_entries: std::collections::HashSet::new(),
             rt,
             by_name: HashMap::new(),
+            by_package: HashMap::new(),
             states: HashMap::new(),
             digests: std::sync::Mutex::new(HashMap::new()),
             in_place: HashMap::new(),
@@ -979,6 +991,10 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
             p.out
                 .by_name
                 .insert((m.path.clone(), item.name.clone()), index);
+            p.out.by_package.insert(
+                (m.package.clone(), m.path.clone(), item.name.clone()),
+                index,
+            );
             let _ = module;
             p.out.items.push(PItem { kind });
         }

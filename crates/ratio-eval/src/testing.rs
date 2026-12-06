@@ -1226,7 +1226,7 @@ pub fn run(
             if opts.filter.as_deref().is_some_and(|f| !name.contains(f)) {
                 continue;
             }
-            if let Some(entry) = p.find(&module.path, &item.name) {
+            if let Some(entry) = p.find_in(&module.package, &module.path, &item.name) {
                 cases.push(Case { name, entry });
             }
         }
