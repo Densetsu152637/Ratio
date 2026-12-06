@@ -1,0 +1,9 @@
+// expect: check-error C0056 at 8:3
+
+// A cached value may be restored from a tape or a store, which cannot check a `Verified`.
+fn make() -> Example<Str> {
+  model.verify_example({ input: "a", output: "b", tags: [] }, [{ name: "t", run: |e: Example<Str>| true }])
+}
+fn main() -> Example<Str> {
+  cached("k", make)
+}

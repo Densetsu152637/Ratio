@@ -108,8 +108,10 @@ use crate::value::Value;
 /// naming the key. The counts a fit takes are `count` entries at its site.
 ///
 /// Version 7 (slice X) adds the `select` event, a `model.examples`'s (or `examples_framed`'s)
-/// choice: `{ key, pool, n, chosen: [index, …] }`, `key` the call's key, `pool` the blake3
-/// digest (hex, 64 digits) of the pool it chose from, `n` the pool's size (1 to 10,000) and
+/// choice: `{ key, pool, n, chosen: [index, …] }`, `key` the call's key, `pool` the digest of
+/// the pool it chose from, named as the tape names any digest over its data (plain BLAKE3, 64
+/// hex digits, or `k:` and 64 digits keyed with the redaction key in a headless tape when the
+/// pool holds labelled data), `n` the pool's size (1 to 10,000) and
 /// `chosen` the indexes of the examples it took, in the order they were rendered (at most 16,
 /// distinct, each below `n`). On load any other shape, and a key named twice, is refused; in
 /// replay the call recomputes the choice from the recorded embeddings and a difference, or no
@@ -506,6 +508,17 @@ pub struct SelectRec {
 }
 
 impl SelectRec {
+    /// Whether `other` is the same choice: the same pool size and indexes, and the same pool
+    /// digest, unless either is keyed with a key the other side lacks (`k:?`, a headless tape
+    /// replayed without its redaction key), which cannot be compared.
+    #[must_use]
+    pub fn same_choice(&self, other: &SelectRec) -> bool {
+        let unkeyed = |d: &str| d == "k:?";
+        self.n == other.n
+            && self.chosen == other.chosen
+            && (self.pool == other.pool || unkeyed(&self.pool) || unkeyed(&other.pool))
+    }
+
     fn to_j(&self) -> J {
         J::Obj(vec![
             ("pool".to_owned(), J::Str(self.pool.clone())),
@@ -520,8 +533,13 @@ impl SelectRec {
     /// Reads and checks the shape of a `select` event's fields.
     fn from_j(j: &J) -> Result<SelectRec, String> {
         let bad = |what: &str| format!("a malformed `select` event: {what}");
+        // Plain BLAKE3 (64 hex digits), or, in a headless tape over labelled data, the keyed
+        // form `k:` and 64 hex digits (`k:?` where no key was given).
+        let digest = |d: &str| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit());
         let pool = match j.get("pool") {
-            Some(J::Str(d)) if d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            Some(J::Str(d))
+                if digest(d) || d == "k:?" || d.strip_prefix("k:").is_some_and(digest) =>
+            {
                 d.clone()
             }
             _ => return Err(bad("`pool` is not a digest")),

@@ -1,12 +1,16 @@
 //! `model.example_pool`, `model.examples` and `model.examples_framed` (chapter 06, `model`;
 //! chapter 05, "Dynamic examples"): dynamic few-shot examples, as tasks.
 //!
-//! **Pools are verified.** An example enters a pool only with a passed check report
-//! (`Example.report`, a `CheckReport` whose `passed` is true and none of whose results failed);
-//! `model.example_pool` refuses any other (`Invalid`, naming the example), and so does a
-//! selection from a pool whose examples were written by hand (a pool is a plain record), before
-//! anything is embedded or scored. A *clean* example, one whose output says nothing is wrong
-//! (an empty or a "no problems" output), is an example like any other and needs the same report.
+//! **Pools are verified.** An example enters a pool only with the `Verified` that
+//! `model.verify_example` binds to it: that built-in runs the example's checks (at least one,
+//! all of which must pass) and returns the example with a digest of its `input`, `output` and
+//! `tags`. `Verified` is an opaque type no program can write, spread, convert or decode, so a
+//! pool of examples nobody checked cannot be built; as a second line, `model.example_pool` and
+//! every selection check each example's digest against its own text (`Invalid`, naming the
+//! example), before anything is embedded or scored, so an example edited after its checks
+//! (or a record decoded from data) is refused too. A *clean* example, one whose output says
+//! nothing is wrong (an empty or a "no problems" output), is an example like any other and
+//! needs the same proof.
 //!
 //! **`model.example_pool`.** Embeds every example's `input` as one `model.embed` (the host's
 //! batches of 16, admitted and taped as that call is) and keeps the vectors and the model.
@@ -53,35 +57,41 @@ struct Ex {
     tags: Vec<String>,
 }
 
-/// Why an example is not verified, or `Ok` when its report passed.
-fn verified(e: &Value) -> Result<(), String> {
-    let Some(r) = e.field("report").filter(|r| !r.is_none()) else {
-        return Err("it has no check report (`report`)".to_owned());
+/// The digest (hex) a `Verified` binds an example to: its `input`, `output` and `tags`, each
+/// length-prefixed. Nothing else about the example counts, so a copy with the same three
+/// fields verifies and any other does not.
+fn example_digest(input: &str, output: &str, tags: &[String]) -> String {
+    let mut b: Vec<u8> = Vec::new();
+    let put = |b: &mut Vec<u8>, s: &str| {
+        b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+        b.extend_from_slice(s.as_bytes());
     };
-    let malformed = || "`report` is not a `CheckReport`".to_owned();
-    match r.field("passed").and_then(|p| p.as_bool()) {
-        Some(true) => {}
-        Some(false) => return Err("its check report did not pass".to_owned()),
-        None => return Err(malformed()),
+    put(&mut b, "ratio verified example 1");
+    put(&mut b, input);
+    put(&mut b, output);
+    b.extend_from_slice(&(tags.len() as u64).to_le_bytes());
+    for t in tags {
+        put(&mut b, t);
     }
-    let results = r
-        .field("results")
-        .and_then(|x| x.elements())
-        .ok_or_else(malformed)?;
-    for res in results {
-        match res.field("ok").and_then(|ok| ok.as_bool()) {
-            Some(true) => {}
-            Some(false) => {
-                let name = res
-                    .field("name")
-                    .and_then(|n| n.as_text().map(str::to_owned))
-                    .unwrap_or_default();
-                return Err(format!("the check `{name}` of its report failed"));
-            }
-            None => return Err(malformed()),
-        }
+    ratio_check::hex(&crate::builtins::blake3::hash(&b))
+}
+
+/// Why an example is not verified, or `Ok` when its `Verified` binds its own fields.
+fn verified(e: &Value, input: &str, output: &str, tags: &[String]) -> Result<(), String> {
+    let Some(v) = e.field("verified").filter(|v| !v.is_none()) else {
+        return Err("it carries no `Verified` (make one with `model.verify_example`)".to_owned());
+    };
+    let bound = v
+        .field("digest")
+        .and_then(|d| d.as_text().map(str::to_owned));
+    if bound.as_deref() == Some(example_digest(input, output, tags).as_str()) {
+        Ok(())
+    } else {
+        Err(
+            "its `Verified` was made for other text (the example changed after it was checked)"
+                .to_owned(),
+        )
     }
-    Ok(())
 }
 
 /// The examples of `list`, each read and verified.
@@ -128,10 +138,10 @@ fn read_examples(c: &Ctx, list: &Value, labels: Labels) -> Result<Vec<Ex>, RtErr
                 tags
             }
         };
-        verified(&e).map_err(|why| {
+        verified(&e, &input, &output, &tags).map_err(|why| {
             invalid(
                 c,
-                &format!("example {i} is not verified: {why}; a pool takes only examples with a passed check report"),
+                &format!("example {i} is not verified: {why}; a pool takes only examples that passed their checks"),
                 labels | e.quick(),
             )
         })?;
@@ -199,6 +209,146 @@ fn embed_effect(c: &Ctx, texts: Value, model: Option<Value>) -> TaskStep {
         site: c.site,
         spec: Arc::new(ModelSpec::control(CallKind::Generate)),
     }))
+}
+
+// ---- model.verify_example ----
+
+/// `model.verify_example(example, checks)`: runs `checks` (at least one) on `example`, all of
+/// them, and returns the example with the `Verified` of its text when every one passed.
+pub(crate) fn verify_example(
+    cx: &mut Cx<'_>,
+    args: &[Option<Value>],
+) -> Result<Box<dyn Task>, RtError> {
+    let bad = |cx: &Cx<'_>, msg: &str, l: Labels| {
+        crate::error::raise(cx.p, crate::error::Kind::Invalid, msg, l, cx.loc)
+    };
+    let example = args.first().cloned().flatten().unwrap_or_default();
+    let labels = example.quick();
+    let (Some(input), Some(output)) = (
+        example
+            .field("input")
+            .and_then(|v| v.as_text().map(str::to_owned)),
+        example
+            .field("output")
+            .and_then(|v| v.as_text().map(str::to_owned)),
+    ) else {
+        return Err(bad(cx, "`model.verify_example` takes an `Example`", labels));
+    };
+    let tags: Option<Vec<String>> = match example.field("tags").filter(|t| !t.is_none()) {
+        None => Some(Vec::new()),
+        Some(t) => t.elements().and_then(|v| {
+            v.iter()
+                .map(|t| t.as_text().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+        }),
+    };
+    let Some(tags) = tags else {
+        return Err(bad(cx, "an example's `tags` are a list of text", labels));
+    };
+    let todo: Vec<Value> = args
+        .get(1)
+        .cloned()
+        .flatten()
+        .and_then(|c| c.elements())
+        .unwrap_or_default();
+    if todo.is_empty() {
+        return Err(bad(
+            cx,
+            "`model.verify_example` needs at least one check: an example no check ran on proves nothing",
+            labels,
+        ));
+    }
+    Ok(Box::new(Verify {
+        example,
+        digest: example_digest(&input, &output, &tags),
+        todo: todo.into(),
+        current: None,
+        failed: Vec::new(),
+        labels,
+    }))
+}
+
+#[derive(Debug)]
+struct Verify {
+    example: Value,
+    digest: String,
+    todo: std::collections::VecDeque<Value>,
+    current: Option<Value>,
+    failed: Vec<String>,
+    labels: Labels,
+}
+
+impl Verify {
+    fn name(&mut self) -> String {
+        self.current
+            .take()
+            .and_then(|c| c.field("name"))
+            .and_then(|n| n.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+
+impl Task for Verify {
+    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+        match input {
+            Resume::Value(v) => {
+                self.labels |= v.quick();
+                let name = self.name();
+                if v.as_bool() != Some(true) {
+                    self.failed.push(name);
+                }
+            }
+            Resume::Raised(e) => {
+                self.labels |= e.value.quick();
+                let name = self.name();
+                self.failed.push(name);
+            }
+            Resume::Start | Resume::Charged => {}
+        }
+        if let Some(c) = self.todo.pop_front() {
+            let run = c.field("run").unwrap_or_default();
+            self.current = Some(c);
+            return Ok(TaskStep::Call(run, vec![self.example.clone()]));
+        }
+        let heap = cx.heap;
+        let fault =
+            |cx: &Cx<'_>, f: Fault, l: Labels| crate::machine::fault_pub(cx.p, f, l, cx.loc);
+        if !self.failed.is_empty() {
+            return Err(crate::error::raise(
+                cx.p,
+                crate::error::Kind::Invalid,
+                &format!(
+                    "the example did not pass its checks: {}",
+                    self.failed
+                        .iter()
+                        .map(|n| format!("`{n}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                self.labels,
+                cx.loc,
+            ));
+        }
+        let get = |n: &str| self.example.field(n).unwrap_or_default();
+        let proof = Value::new_text(heap, self.digest.clone())
+            .and_then(|d| rec(heap, vec![("digest", d)]))
+            .map_err(|f| fault(cx, f, self.labels))?;
+        let out = rec(
+            heap,
+            vec![
+                ("input", get("input")),
+                ("output", get("output")),
+                ("tags", get("tags")),
+                ("verified", proof),
+            ],
+        )
+        .map_err(|f| fault(cx, f, self.labels))?;
+        Ok(TaskStep::Done(out.with_labels(self.labels)))
+    }
+
+    fn catches(&self) -> bool {
+        true
+    }
 }
 
 // ---- model.example_pool ----
@@ -371,6 +521,7 @@ pub(crate) struct Select {
     /// Their values, for labels.
     vector_values: Vec<Value>,
     pool_model: Option<Value>,
+    pool_labelled: bool,
     digest: String,
     query: Value,
     k: usize,
@@ -541,6 +692,7 @@ pub(crate) fn start_select(c: Ctx, heap: &Heap, framed: bool) -> Result<Box<dyn 
         vectors,
         vector_values,
         pool_model,
+        pool_labelled: !pool.quick().is_empty(),
         digest,
         query,
         k,
@@ -731,6 +883,7 @@ impl Select {
         self.st = SelSt::AwaitRecord;
         TaskStep::Select(Box::new(SelectStep {
             site: self.c.site,
+            labelled: self.pool_labelled,
             rec: SelectRec {
                 pool: self.digest.clone(),
                 n: u32::try_from(self.exs.len()).unwrap_or(u32::MAX),

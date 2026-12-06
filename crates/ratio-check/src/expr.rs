@@ -1192,6 +1192,16 @@ impl Checker<'_> {
                                     .to_owned(),
                             );
                         }
+                        // A spread would build a record that looks like a `Verified` nobody made.
+                        Ty::Verified => {
+                            self.report(
+                                b.origin(),
+                                Code::VerifiedUnminted,
+                                x.span,
+                                "a `Verified` cannot be spread: only `model.verify_example` makes one"
+                                    .to_owned(),
+                            );
+                        }
                         _ => {
                             let shown = self.types.display(t);
                             self.report(

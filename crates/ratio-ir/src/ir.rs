@@ -592,6 +592,9 @@ pub enum Type {
     Image,
     /// A verified excerpt (chapter 03, `Quote`): a string in a schema, an opaque value.
     Quote,
+    /// A proof that an example passed its checks (slice X, `model.verify_example`): an opaque
+    /// value no program can write, spread, convert or decode.
+    Verified,
     Prompt,
     TrustedPrompt,
     Transcript,

@@ -32,6 +32,7 @@ use ratio_ir::Loc;
 
 pub(crate) use ask::{Ctx, MAX_TOKENS};
 pub(crate) use cascade::CapNode;
+pub(crate) use examples::verify_example;
 pub(crate) use native::{NativeKind, native_task};
 pub(crate) use quote::MAX_HAYSTACK_BYTES as QUOTE_MAX_HAYSTACK_BYTES;
 pub(crate) use quote::{

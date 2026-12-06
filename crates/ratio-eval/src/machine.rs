@@ -1982,8 +1982,11 @@ impl Machine {
                     });
                     self.frames.flush(self.steps);
                     let at = self.at_site(f.site, loc);
-                    self.mode =
-                        Mode::Control(crate::control::ControlReq::Select { at, rec: f.rec });
+                    self.mode = Mode::Control(crate::control::ControlReq::Select {
+                        at,
+                        rec: f.rec,
+                        labelled: f.labelled,
+                    });
                     return;
                 }
                 Ok(TaskStep::Fork(f)) => {

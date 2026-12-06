@@ -1,11 +1,9 @@
 // expect: runtime-error NotFound
 
-// A clean example (nothing wrong, so an empty output) with a passed report is a good example:
-// it passes verification, and the pool then needs an embedding model, which this run has not (no host answers for a model).
+// A clean example (nothing wrong, so an empty output) with a proof is a good example: it
+// passes verification, and the pool then needs an embedding model, which this run has not (no
+// host answers for a model).
 fn main() -> Int {
-  let clean: Example<Str> = {
-    input: "add two numbers", output: "", tags: ["clean"],
-    report: { passed: true, results: [{ name: "compiles", ok: true }] },
-  }
+  let clean = model.verify_example({ input: "add two numbers", output: "", tags: ["clean"] }, [{ name: "compiles", run: |e: Example<Str>| true }])
   list.len(model.example_pool([clean]).examples)
 }

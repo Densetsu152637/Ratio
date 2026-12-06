@@ -179,6 +179,9 @@ codes! {
     /// A `Quote` in the result type of a call that has no evidence to check it against
     /// (`model.chat_as`, `think.steps`; chapter 05, "Quoted fields").
     QuoteNoEvidence => "C0055",
+    /// A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's
+    /// parameter or result, or the value of `cached`, `memo` or `once` (chapter 03, `Verified`).
+    VerifiedUnminted => "C0056",
 }
 
 impl Code {

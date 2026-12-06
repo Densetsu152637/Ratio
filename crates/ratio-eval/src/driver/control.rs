@@ -231,14 +231,20 @@ impl Scheduler {
                     m.fit_answer();
                 }
             }
-            ControlReq::Select { at, rec } => {
+            ControlReq::Select { at, rec, labelled } => {
                 let key = at.to_string();
+                // The pool's digest as the tape names it: keyed in a headless tape when the
+                // pool holds labelled data, so a guess cannot be checked against a secret.
+                let mut rec = rec;
+                if let Some(t) = self.tape.as_ref() {
+                    rec.pool = t.name(&rec.pool, labelled);
+                }
                 if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
                     let msg = match t.select(&key) {
                         None => Some(format!("the tape has no example choice for `{key}`")),
-                        Some(r) if r == rec => None,
+                        Some(r) if r.same_choice(&rec) => None,
                         Some(r) => Some(format!(
-                            "the choice of examples at `{key}` is {rec:?}, but the tape                              recorded {r:?}"
+                            "the choice of examples at `{key}` is {rec:?}, but the tape recorded {r:?}"
                         )),
                     };
                     if let Some(msg) = msg {

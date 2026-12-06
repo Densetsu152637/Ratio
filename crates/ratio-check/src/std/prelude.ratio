@@ -204,8 +204,8 @@ type Summarize = { model?: ModelRef, max_words?: Int, keep_turns?: Int }
 type Trim = { kind: Str, label?: Untrusted<Str>, index: Int, tokens: Int, how: TrimHow }
 type Fitted = { fitted: Prompt, tokens: Int, method: CountMethod, trims: [Trim] }
 // Slice X: dynamic few-shot examples (`model.example_pool`, `model.examples`). An example enters
-// a pool only with a passed `CheckReport`.
-type Example<S> = { input: S, output: S, tags: [S], report?: CheckReport }
+// a pool only with the `Verified` proof `model.verify_example` binds to it.
+type Example<S> = { input: S, output: S, tags: [S], verified?: Verified }
 type ExamplePool<S> = { examples: [Example<S>], vectors?: [Vector], model?: Str }
 enum ExampleSelect { similar, tagged }
 enum ExampleOrder { ranked, pool }

@@ -763,6 +763,7 @@ the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 | `C0052` | `list.comprehend` named in source (what comprehensions lower to), or `maybe.unwrap_or` used other than called |
 | `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) guarded only by conditions derived from model or tool output, such as a model's confidence (lint `model_guard`) |
 | `C0054` | A `Quote` where nothing can check one: a type holding it in `json.decode`, a package's `state`, an entry's parameters or result (`@turn`, `@task`), or the value of `cached`, `memo` or `once`; a `Quote` spread with `..`; a generic function that may reach one of these at a type parameter, instantiated at a type holding a `Quote` (it reaches only through generic callers) |
+| `C0056` | A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's parameters or result, or the value of `cached`, `memo` or `once` (slice X) |
 | `C0055` | A `Quote` in the result type of a call with no evidence to check it against: `model.chat_as`, `think.steps`; a generic function that may reach one at a type parameter, instantiated at a type holding a `Quote` |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax

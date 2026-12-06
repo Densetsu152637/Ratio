@@ -170,6 +170,21 @@ type Quoted<T> = { value: T, quote: Quote }   // a claim with its evidence (an o
   reply, a section that held no hit included (whether it held one is a fact the result depends
   on); the labels of `text.locate`'s result are those of its source and its quote.
 
+### Verified: the proof of a checked example
+
+`Verified` is the type of the proof `model.verify_example` binds to an example (chapter 05,
+*Dynamic examples*). It is opaque and nominal as `Quote` is: its own type digest (`verified`), no
+field, no literal, no spread and no conversion from or to a record or `Json`, and never the same
+type as a user record with the same fields. It has no schema, so a type holding one is refused
+wherever a schema is needed (`json.decode`, a model's reply, an entry's parameters and result),
+and `C0056` refuses to spread one and refuses one in a package's `state`, in an entry's
+parameters and result, and in the value of `cached`, `memo` and `once`. As a second line the
+interpreter never decodes one: a `Verified` read back from JSON, a store or a tape is refused,
+and `model.example_pool`, `model.examples` and `model.examples_framed` compare the digest in it
+with the example's own text, so a `Verified` that reached a program by any path nobody checked
+still binds nothing but the text it was made for. A `Verified` is not text and carries no trust;
+it says only that the checks passed on this text.
+
 ## Taint: `Untrusted<T>`
 
 ### Decision R6

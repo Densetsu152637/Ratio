@@ -275,10 +275,23 @@ fn record(
     embedder: Embedder,
     replies: &[Scripted],
 ) -> Recorded {
+    record_with(p, args, embedder, replies, false)
+}
+
+/// A recording, headless (labelled digests keyed with the session's redaction key) or not.
+fn record_with(
+    p: &Arc<Prepared>,
+    args: Vec<Value>,
+    embedder: Embedder,
+    replies: &[Scripted],
+    headless: bool,
+) -> Recorded {
     let env = env(embedder, replies);
     env.scripted.load(p);
     let session = env.session();
-    let opts = RecordOptions::new([7; 32]).expect("a key");
+    let opts = RecordOptions::new([7; 32])
+        .expect("a key")
+        .headless(headless);
     let tape = Arc::new(TapeHost::record(
         Arc::clone(&env.hosted) as Arc<dyn Host>,
         opts,
@@ -294,6 +307,26 @@ fn record(
 }
 
 /// A replay of `tape`: the run (or why the tape was refused) and the host it ran against.
+fn replay_with(
+    p: &Arc<Prepared>,
+    args: Vec<Value>,
+    embedder: Embedder,
+    replies: &[Scripted],
+    tape: &str,
+    options: ReplayOptions,
+) -> (Result<Finished, String>, Env) {
+    let env = env(embedder, replies);
+    env.scripted.load(p);
+    let session = env.session();
+    let host = match TapeHost::replay(Arc::clone(&env.hosted) as Arc<dyn Host>, tape, options) {
+        Ok(h) => Arc::new(h),
+        Err(e) => return (Err(e.to_string()), env),
+    };
+    let eval = start(p, args, Arc::clone(&host) as Arc<dyn Host>, &session)
+        .with_tape(Arc::clone(&host) as Arc<dyn Tape>);
+    (Ok(ratio_eval::block_on(eval)), env)
+}
+
 fn replay(
     p: &Arc<Prepared>,
     args: Vec<Value>,
@@ -301,20 +334,7 @@ fn replay(
     replies: &[Scripted],
     tape: &str,
 ) -> (Result<Finished, String>, Env) {
-    let env = env(embedder, replies);
-    env.scripted.load(p);
-    let session = env.session();
-    let host = match TapeHost::replay(
-        Arc::clone(&env.hosted) as Arc<dyn Host>,
-        tape,
-        ReplayOptions::default(),
-    ) {
-        Ok(h) => Arc::new(h),
-        Err(e) => return (Err(e.to_string()), env),
-    };
-    let eval = start(p, args, Arc::clone(&host) as Arc<dyn Host>, &session)
-        .with_tape(Arc::clone(&host) as Arc<dyn Tape>);
-    (Ok(ratio_eval::block_on(eval)), env)
+    replay_with(p, args, embedder, replies, tape, ReplayOptions::default())
 }
 
 fn shown(p: &Prepared, f: &Finished) -> String {
@@ -358,9 +378,11 @@ fn xy(text: &str) -> Vec<f32> {
 }
 
 const LIB: &str = r#"
-fn rep(ok: Bool) -> CheckReport { { passed: ok, results: [{ name: "t", ok: ok }] } }
-fn ex(i: Str, o: Str, t: [Str]) -> Example<Str> { { input: i, output: o, tags: t, report: rep(true) } }
-fn failed(i: Str) -> Example<Str> { { input: i, output: "o", tags: [], report: rep(false) } }
+fn pass() -> Check<Example<Str>> { { name: "pass", run: |e: Example<Str>| true } }
+fn fail() -> Check<Example<Str>> { { name: "fail", run: |e: Example<Str>| false } }
+fn ex(i: Str, o: Str, t: [Str]) -> Example<Str> {
+  model.verify_example({ input: i, output: o, tags: t }, [pass()])
+}
 fn bare(i: Str) -> Example<Str> { { input: i, output: "o", tags: [] } }
 fn six() -> [Example<Str>] {
   [ex("1,0", "out0", ["a"]), ex("0,1", "out1", ["b"]), ex("1,1", "out2", ["a", "b"]),
@@ -428,12 +450,20 @@ fn main_program() -> Arc<Prepared> {
 
 // ---- pools are verified ----
 
-/// An example without a passed check report is refused, before anything is embedded.
+/// An example without the `Verified` its checks earn is refused, before anything is embedded:
+/// one never checked, and one edited after it was.
 #[test]
 fn an_unchecked_example_is_refused_and_nothing_is_embedded() {
     for (what, ex) in [
-        ("a failed report", "failed(\"1,0\")"),
-        ("no report", "bare(\"1,0\")"),
+        ("never checked", "bare(\"1,0\")"),
+        (
+            "edited after its checks",
+            "{ ..ex(\"1,0\", \"o\", []), output: \"other\" }",
+        ),
+        (
+            "a clean example borrowing another's proof",
+            "{ ..ex(\"1,0\", \"o\", []), tags: [\"x\"] }",
+        ),
     ] {
         let p = program(&format!(
             "fn main() -> Int {{ list.len(model.example_pool([ex(\"0,1\", \"o\", []), {ex}]).examples) }}"
@@ -452,22 +482,32 @@ fn an_unchecked_example_is_refused_and_nothing_is_embedded() {
         );
         assert_eq!(r.env.embeds(), 0, "{what}");
     }
-    // A report whose own results failed does not pass either, whatever `passed` says.
+    // A check that fails earns no proof, and neither does an empty list of checks.
     let p = program(
         r#"
-fn main() -> Int {
-  let lie: Example<Str> = { input: "1,0", output: "o", tags: [], report: { passed: true, results: [{ name: "t", ok: false }] } }
-  list.len(model.example_pool([lie]).examples)
-}
+fn failing() -> Example<Str> { model.verify_example({ input: "1,0", output: "o", tags: [] }, [pass(), fail()]) }
+fn nochecks() -> Example<Str> { model.verify_example({ input: "1,0", output: "o", tags: [] }, []) }
+fn main() -> Int { list.len(model.example_pool([failing()]).examples) }
 "#,
     );
     let r = record(&p, Vec::new(), xy, &[]);
     assert_eq!(kind(&p, &r.finished), "Invalid");
     assert!(
-        message(&r.finished).contains("failed"),
+        message(&r.finished).contains("`fail`"),
         "{}",
         message(&r.finished)
     );
+    let q = support::run(&p, "nochecks", Vec::new());
+    match &q.outcome {
+        Outcome::Raised(e) => assert!(
+            e.message()
+                .unwrap_or_default()
+                .contains("at least one check"),
+            "{:?}",
+            e.message()
+        ),
+        Outcome::Returned(_) => panic!("no checks verified an example"),
+    }
     // An empty pool, and one of more than 10,000 examples.
     let p = program("fn main() -> Int { list.len(model.example_pool::<Str>([]).examples) }");
     assert_eq!(
@@ -876,4 +916,167 @@ fn a_tape_of_another_version_is_refused() {
         let e = r.err().expect("refused");
         assert!(e.contains("version"), "{e}");
     }
+}
+
+// ---- secrecy, trust and bits ----
+
+fn ok(text: &str) -> Scripted {
+    Scripted::text(text, Labels::NONE)
+}
+
+/// A hosted embedding model refuses a secret pool, and a secret query; a prompt that a secret
+/// query chose is labelled, so a hosted model refuses it too.
+#[test]
+fn a_hosted_model_refuses_what_a_secret_decided() {
+    // A secret example's input, embedded by a hosted model.
+    let p = program(
+        r#"
+fn main(s: Str) -> Int {
+  list.len(model.example_pool([ex("1,0", "a", []), ex(s, "b", [])], model: "cloud:m").examples)
+}
+"#,
+    );
+    let r = record(&p, vec![support::secret("0,1")], xy, &[]);
+    assert_eq!(
+        kind(&p, &r.finished),
+        "Denied",
+        "{}",
+        shown(&p, &r.finished)
+    );
+    assert_eq!(r.env.embeds(), 0, "the host never saw the secret");
+    // A secret query, embedded by the pool's hosted model.
+    let q = program(
+        r#"
+fn main(q: Str) -> Transcript {
+  let pool = model.example_pool([ex("1,0", "a", [])], model: "cloud:m")
+  model.render(model.examples(pool, q, k: 1))
+}
+"#,
+    );
+    let r = record(&q, vec![support::secret("1,0")], xy, &[]);
+    assert_eq!(
+        kind(&q, &r.finished),
+        "Denied",
+        "{}",
+        shown(&q, &r.finished)
+    );
+    assert_eq!(r.env.embeds(), 1, "only the public pool was embedded");
+    // A secret query on a local model chooses; the prompt it returns is labelled, and sending
+    // it to a hosted model is refused.
+    let g = program(
+        r#"
+fn main(q: Str, hosted: Bool) -> Untrusted<Str> {
+  let pool = model.example_pool([ex("1,0", "a", [])], model: "local:m")
+  let p = model.examples(pool, q, k: 1)
+  let name = if hosted { "cloud:m" } else { "local:m" }
+  model.generate(p, opts: { model: ModelRef.Named { id: name } })
+}
+"#,
+    );
+    let local = record(
+        &g,
+        vec![support::secret("1,0"), Value::bool(false)],
+        xy,
+        &[ok("fine")],
+    );
+    assert_eq!(
+        kind(&g, &local.finished),
+        "none",
+        "{}",
+        shown(&g, &local.finished)
+    );
+    assert!(returned(&local.finished).quick().contains(support::SECRET));
+    let hosted = record(
+        &g,
+        vec![support::secret("1,0"), Value::bool(true)],
+        xy,
+        &[ok("fine")],
+    );
+    assert_eq!(
+        kind(&g, &hosted.finished),
+        "Denied",
+        "{}",
+        shown(&g, &hosted.finished)
+    );
+    assert!(hosted.env.scripted.model_calls().is_empty());
+}
+
+/// The vectors a pool keeps are the host's `f32` values, bit for bit, in the pool and after a
+/// replay from the tape.
+#[test]
+fn f32_vectors_round_trip_bit_for_bit() {
+    fn odd(_: &str) -> Vec<f32> {
+        vec![0.1, 1.0 / 3.0, f32::MIN_POSITIVE, 123_456.79]
+    }
+    let p = program(
+        r#"
+fn main() -> [Float] {
+  let pool = model.example_pool([ex("a", "b", [])])
+  let v: [Vector] = pool.vectors ?? []
+  v[0]
+}
+"#,
+    );
+    let want: Vec<u64> = odd("").iter().map(|x| f64::from(*x).to_bits()).collect();
+    let bits = |f: &Finished| -> Vec<u64> {
+        returned(f)
+            .elements()
+            .expect("a list")
+            .iter()
+            .map(|x| x.as_float().expect("a float").to_bits())
+            .collect()
+    };
+    let rec = record(&p, Vec::new(), odd, &[]);
+    assert_eq!(bits(&rec.finished), want, "{}", shown(&p, &rec.finished));
+    let (again, h) = replay(&p, Vec::new(), odd, &[], &rec.tape);
+    assert_eq!(bits(&again.expect("loads")), want);
+    assert_eq!(h.embeds(), 0, "answered from the tape");
+}
+
+/// In a headless tape a labelled pool's digest is keyed (`k:` and the HMAC), an unlabelled one
+/// is plain BLAKE3, and the keyed form loads and replays.
+#[test]
+fn a_headless_tape_keys_the_digest_of_a_labelled_pool() {
+    let p = program(
+        r#"
+fn main(s: Str) -> Transcript {
+  let pool = model.example_pool([ex("1,0", "a", []), ex(s, "b", [])], model: "local:m")
+  model.render(model.examples(pool, "1,0", k: 1))
+}
+"#,
+    );
+    let rec = record_with(&p, vec![support::secret("0,1")], xy, &[], true);
+    assert_eq!(
+        kind(&p, &rec.finished),
+        "none",
+        "{}",
+        shown(&p, &rec.finished)
+    );
+    let line = select_line(&rec.tape);
+    assert!(line.contains("\"pool\":\"k:"), "{line}");
+    assert!(!rec.tape.contains("0,1"), "the secret is not on the tape");
+    // Replayed with the session's key, the keyed digest is the one recomputed.
+    let keyed = ReplayOptions {
+        redaction_key: Some([7; 32]),
+        lenient: true,
+        ..ReplayOptions::default()
+    };
+    let (again, _) = replay_with(&p, vec![support::secret("0,1")], xy, &[], &rec.tape, keyed);
+    let f = again.expect("the keyed event loads");
+    assert_eq!(kind(&p, &f), "none", "{}", shown(&p, &f));
+    // A public pool, headless, is named plainly.
+    let q = program(
+        r#"
+fn main() -> Transcript {
+  let pool = model.example_pool([ex("1,0", "a", [])], model: "local:m")
+  model.render(model.examples(pool, "1,0", k: 1))
+}
+"#,
+    );
+    let rec = record_with(&q, Vec::new(), xy, &[], true);
+    assert!(
+        !select_line(&rec.tape).contains("\"pool\":\"k:"),
+        "{}",
+        select_line(&rec.tape)
+    );
 }

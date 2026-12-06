@@ -1,0 +1,6 @@
+// expect: runtime-error Invalid
+
+// A check that fails earns no proof.
+fn main() -> Example<Str> {
+  model.verify_example({ input: "a", output: "b", tags: [] }, [{ name: "t", run: |e: Example<Str>| false }])
+}

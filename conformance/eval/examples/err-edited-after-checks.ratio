@@ -1,0 +1,8 @@
+// expect: runtime-error Invalid
+
+// The proof binds the example's text: an example changed after its checks no longer verifies.
+fn main() -> Int {
+  let good = model.verify_example({ input: "a", output: "b", tags: [] }, [{ name: "t", run: |e: Example<Str>| true }])
+  let edited = { ..good, output: "c" }
+  list.len(model.example_pool([edited]).examples)
+}

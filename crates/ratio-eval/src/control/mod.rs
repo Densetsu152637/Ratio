@@ -216,6 +216,7 @@ pub(crate) enum ControlReq {
     Select {
         at: EffectKey,
         rec: crate::tape::SelectRec,
+        labelled: bool,
     },
 }
 

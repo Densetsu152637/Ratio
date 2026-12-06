@@ -402,6 +402,7 @@ model.render	(p: Prompt, model: ModelRef? = none) -> Transcript	pure	-
 model.prompt_hash	(p: Prompt) -> Str	pure	-
 model.prioritize	<P>(p: P, priority: Int) -> P	pure	-
 model.fit	(p: Prompt, tokens: Int, model: ModelRef? = none, count: CountMode = exact, summarize: Summarize? = none, truncate: Bool = false) -> Fitted	model ×0..1 (with summarize); the counts are engine effects, which the checker's table declares with the model effect kind, so model.fit is refused where a model call is	-
+model.verify_example	<S>(example: Example<S>, checks: [Check<Example<S>>]) -> Example<S>	pure	-
 model.example_pool	<S>(examples: [Example<S>], model: ModelRef? = none) -> ExamplePool<S>	model ×⌈n/16⌉	-
 model.examples	(pool: ExamplePool<Str>, query: Untrusted<Str>, k: Int = 3, by: ExampleSelect = similar, tags: [Str] = [], order: ExampleOrder = ranked, diversity: Float = 0.0) -> TrustedPrompt	model ×1 (similar), pure (tagged, or no candidate); the checker's table declares the model effect kind	-
 model.examples_framed	<S>(pool: ExamplePool<S>, query: Untrusted<Str>, k: Int = 3, by: ExampleSelect = similar, tags: [Str] = [], order: ExampleOrder = ranked, diversity: Float = 0.0) -> Prompt	model ×1 (similar), pure (tagged, or no candidate); the checker's table declares the model effect kind	-

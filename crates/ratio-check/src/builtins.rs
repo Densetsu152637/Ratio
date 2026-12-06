@@ -390,6 +390,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 @effect(model) @schema(T) fn generate_rated<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T> {}
 @pure fn prioritize<P>(p: P, priority: Int) -> P {}
 @effect(model) fn fit(p: Prompt, tokens: Int, model: ModelRef? = none, count: CountMode = exact, summarize: Summarize? = none, truncate: Bool = false) -> Fitted {}
+@pure fn verify_example<S>(example: Example<S>, checks: [Check<Example<S>>]) -> Example<S> {}
 @effect(model) fn example_pool<S>(examples: [Example<S>], model: ModelRef? = none) -> ExamplePool<S> {}
 @effect(model) fn examples(pool: ExamplePool<Str>, query: Untrusted<Str>, k: Int = 3, by: ExampleSelect = similar, tags: [Str] = [], order: ExampleOrder = ranked, diversity: Float = 0.0) -> TrustedPrompt {}
 @effect(model) fn examples_framed<S>(pool: ExamplePool<S>, query: Untrusted<Str>, k: Int = 3, by: ExampleSelect = similar, tags: [Str] = [], order: ExampleOrder = ranked, diversity: Float = 0.0) -> Prompt {}
@@ -974,6 +975,7 @@ pub(crate) fn primitive(name: &str) -> Option<Primitive> {
         "Json" => TypeId::JSON,
         "Image" => TypeId::IMAGE,
         "Quote" => TypeId::QUOTE,
+        "Verified" => TypeId::VERIFIED,
         "Prompt" => TypeId::PROMPT,
         "TrustedPrompt" => TypeId::TRUSTED_PROMPT,
         "Transcript" => TypeId::TRANSCRIPT,

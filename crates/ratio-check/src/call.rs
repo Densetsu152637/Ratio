@@ -269,6 +269,7 @@ impl Checker<'_> {
                         .collect();
                     let module = self.std[s].name;
                     self.quote_call_rules(b, module, &name, &named, span);
+                    self.verified_call_rules(b, module, &name, &named, span);
                 }
                 if matches!(r.origin, Origin::Module(_)) {
                     let targs = pairs.iter().map(|(_, t)| *t).collect();
@@ -760,6 +761,38 @@ impl Checker<'_> {
         }
     }
 
+    /// `C0056`: a `Verified` in the type argument of a built-in that keeps a value past the call
+    /// that made it (chapter 03, `Verified`).
+    fn verified_call_rules(
+        &mut self,
+        b: &Body,
+        module: &str,
+        fname: &str,
+        named: &[(String, TypeId)],
+        span: Span,
+    ) {
+        let param = match (module, fname) {
+            ("control", "cached" | "once") => "T",
+            ("control", "memo") => "R",
+            _ => return,
+        };
+        let Some((_, t)) = named.iter().find(|(n, _)| n == param) else {
+            return;
+        };
+        let t = self.types.resolve(*t);
+        if t != TypeId::ERROR && !self.types.has_vars(t) && self.types.holds_verified(t) {
+            let shown = self.types.display(t);
+            self.report(
+                b.origin(),
+                Code::VerifiedUnminted,
+                span,
+                format!(
+ "`{module}.{fname}` cannot take `{shown}`, which holds a `Verified`: a kept                      value may be restored from a tape or a store, which cannot check one"
+                ),
+            );
+        }
+    }
+
     /// `C0054` and `C0055`: a `Quote` in the type argument of a built-in that cannot check one
     /// (chapter 03, `Quote`; chapter 05, "Quoted fields"). `named` are the call's type
     /// arguments with the names the built-in's signature gives them.
@@ -828,6 +861,9 @@ impl Checker<'_> {
     fn field_type(&mut self, t: TypeId, name: &str) -> Option<TypeId> {
         if matches!(self.types.get(t), Ty::Quote) {
             return self.types.quote_field(name);
+        }
+        if matches!(self.types.get(t), Ty::Verified) {
+            return None;
         }
         let Ty::Record(fields) = self.types.get(t).clone() else {
             return None;
@@ -1947,6 +1983,7 @@ impl Checker<'_> {
                 .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
                 .collect();
             self.quote_call_rules(b, module, fname, &named, span);
+            self.verified_call_rules(b, module, fname, &named, span);
         }
         if traits.secret_answers && !plain_questions(args, &slots) {
             // Answers are secret unless every question is written out without `secret: true`.
