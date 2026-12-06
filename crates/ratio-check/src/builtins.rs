@@ -237,7 +237,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
     (
         "formal",
         r"
-fn eval<T, Operands>(kind: FormalKind, object: Str, operands: Operands, via: Solver? = none) -> Computed<T> {}
+@local fn eval<T, Operands>(kind: FormalKind, object: Str, operands: Operands, via: Solver? = none) -> Computed<T> {}
 ",
     ),
     (

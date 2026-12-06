@@ -40,6 +40,9 @@ const LOCAL: &[&str] = &[
     "model.list",
     "model.current",
     "model.can_reason",
+    // The local evaluator takes numbers, quotes and computed values, and computes on the machine;
+    // its solver route is a tool call, which the engine's own guard refuses labelled values at.
+    "formal.eval",
     "tools.read_file",
     "tools.list_dir",
     "tools.glob",
@@ -421,8 +424,9 @@ const EFFECTS: &[(&str, &str)] = &[
     ("think.verify", "model secrecy_sink"),
     ("think.answer_from", "model secrecy_sink"),
     ("think.formalise", "model secrecy_sink"),
-    // May call a solver (`via`): an effect of no listed kind, a sink, until its rows are refined.
-    ("formal.eval", "other secrecy_sink"),
+    // The local evaluator keeps its arguments on the machine (`@local`); a solver (`via`) is
+    // reached through the engine's `tools.mcp_call` path, which is the secrecy sink.
+    ("formal.eval", "other"),
     ("think.counterexample", "model secrecy_sink"),
     ("think.consensus", "model secrecy_sink"),
     ("think.reconcile", "model secrecy_sink"),

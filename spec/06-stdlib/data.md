@@ -659,4 +659,89 @@ otherwise a call that does not fit is `Invalid` before any evaluation.
 The shared types are in the [README](README.md): `FormalKind`, `FormalOpts`, `Solver`,
 `Literals`, `FormalCode`, `FormalError`, `FormalWhy`, `Formalised`, `Sat`, `Span` and
 `Evaluator`. The evaluators of the kinds are specified with the built-ins that use them as each
-is built; until a kind's evaluator exists its calls raise `Unsupported`.
+is built; until a kind's evaluator exists its calls raise `Unsupported`: `regex`, `constraint`
+and `via` do so in this draft.
+
+**Secrecy and effects.** `formal.eval` over the local evaluator keeps its arguments on the
+machine and is no secrecy sink; the solver route (`via`) is a tool call and so a sink, refused
+labelled values by the engine as any `tools.mcp_call` is. The result carries the labels of the
+object and of **every** operand, used or not.
+
+### The `expr` evaluator
+
+The `expr` kind is evaluated locally, by exact arithmetic, the same on every platform: no
+floating-point library is called, and no result depends on the machine.
+
+**Grammar** (built-in text; `if` is a form of the whole object or of a parenthesised part):
+
+```ebnf
+expr  = "if" , expr , "then" , expr , "else" , expr | or ;
+or    = and , { "or" , and } ;           and = not , { "and" , not } ;
+not   = [ "not" ] , cmp ;                cmp = sum , [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) , sum ] ;
+sum   = prod , { ( "+" | "-" ) , prod } ; prod = unary , { ( "*" | "/" ) , unary } ;
+unary = [ "-" ] , pow ;                  pow = atom , [ "^" , unary ] ;
+atom  = number | "true" | "false" | name | name , "(" , [ expr , { "," , expr } ] , ")" | "(" , expr , ")" ;
+number = digit , { digit } , [ "." , digit , { digit } ] ;
+```
+
+White space separates tokens and is otherwise ignored. A name is an ASCII letter or `_` followed
+by letters, digits and `_`; the words `if`, `then`, `else`, `or`, `and`, `not`, `true` and
+`false` are not names. A comparison does not chain, and `-x ^ 2` is `-(x ^ 2)`.
+
+**Functions.** `abs(x)`, `floor(x)`, `ceil(x)`, `round(x, digits)` (half away from zero, as
+`math.round`, with `digits` an integer from -38 to 38), `clamp(x, lo, hi)` (`lo` above `hi` is an
+`evaluation` error), `min` and `max` (a list, or two or more numbers), and `sum`, `mean` and
+`count` of a list operand. A list operand is only ever the argument of these. `^` takes an
+integer exponent of magnitude at most 64. There is no `sqrt`, `ln`, `exp` or trigonometry: their
+results are not exact rationals, and a platform's library would differ.
+
+**Arithmetic is exact.** A number is a rational over `i128`: a numerator of magnitude at most
+`i128::MAX` and a positive denominator, reduced after every operation. A result that is
+representable is never refused for an intermediate that is not (sums and comparisons use 256-bit
+intermediates). A numerator or denominator that no longer fits is an `evaluation` error naming
+the operation, never a rounding. Division by zero, `mean` and `min` or `max` of an empty list, a
+zero to a negative power, an exponent that is not an integer of magnitude at most 64, and
+`clamp` with `lo > hi` are `evaluation` errors. `and`, `or` and `if` read only the branch they
+need, so a division by zero in an untaken branch is not an error. A decimal written in the
+object or in a `Quote` is exact, so `0.1 + 0.2 == 0.3` is `true`.
+
+**Operands.** Each operand is converted once, before anything is evaluated, and bounded; a value
+that breaks a bound alone is `Invalid` here, naming the field. An `Int` is itself; a `Float` is
+the exact dyadic rational it is, and a `NaN`, an infinity, or a `Float` whose numerator or
+denominator does not fit 127 bits (`1e300`, `1e-300`) is refused; a `Bool` is a boolean; a list
+holds numbers; more than 64 fields or 10,000 list elements in all is refused; a `Computed`
+number enters with the exact rational it was converted from, so a chain of evaluations rounds
+once, at the end (`g * 3` over the `Computed<Float>` of `1 / 3` is exactly `1`). A `Quote` is
+read as a number by one grammar over its `text`: an optional sign (`-`, `+` or U+2212), digits
+with optional thousands separators `,` in groups of three (the first group of one to three
+digits), an optional `.` and fraction digits, and nothing else (no exponent, `%`, currency sign
+or white space). A quote that is not a number is `Invalid`: the program chose the operand.
+
+**The result** converts to `T`. `Float`: the nearest binary64, ties to even. `Int`: only an
+integral result within the 64-bit signed range (`-2^63` is accepted, `2^63` is not; nothing wraps
+or saturates). `Bool`: only a comparison or boolean. Any other pairing is a `result_type` error.
+
+**Bounds.** An object has at most 4,000 characters (`FormalOpts.max_chars`), 512 nodes (every
+literal, name, operator, call and `if`), and nests at most 64 deep (the object is level 1; each
+parenthesis, call argument, `if` part and exponent is one deeper). Over a bound is `too_large`.
+
+**Checks and errors.** An object is checked before it runs, and every error found is reported
+with a `FormalCode` and the character offsets of the object it is about: `syntax`,
+`unknown_name`, `unknown_function`, `operand_type` (a type or an arity that does not fit),
+`stated_literal` (only for a model's object), `no_operand` (the program gave operands and the
+object names none), `too_large`, `evaluation` and `result_type`. For `formal.eval` the errors are
+listed in the message of an `Invalid`. A model's object (`think.formalise`) is also checked
+against the literal policy: `true` and `false` are `stated_literal` under every policy; under
+`small` the numbers `0` to `10`, `100` and `1000` and the `consts` are allowed, under `listed`
+only the `consts`, under `none` none (a literal matches a constant when the binary64 nearest to
+the decimal it is written as is that constant).
+
+**`Computed`.** The result's `object` is the text evaluated, `kind` is `expr`, `by` is `local`
+and `used` lists the operand names the object refers to, in first-use order (an operand in an
+untaken branch included).
+
+**Steps.** Before anything runs: operand preparation, `1 + n + E + ⌈Q / 16⌉` over `n` fields,
+`E` list elements and `Q` bytes of `Quote` text, and the parse, `1 + ⌈L / 16⌉` over the object's
+`L` bytes. Once the object is parsed and before it is evaluated: `4 × nodes + E`. An operand
+record that already breaks a bound costs nothing. A charge the steps left cannot pay is
+`Budget { which: steps }` before the work.

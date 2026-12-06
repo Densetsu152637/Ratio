@@ -34,6 +34,7 @@ fn half() -> Value {
         Value::new_list(
             crate::plist::List::from_vec(&Heap::unmetered(), vec![Value::text("a")]).unwrap(),
         ),
+        None,
     )
     .unwrap()
 }
@@ -87,6 +88,7 @@ fn it_digests_by_its_fields_but_is_never_restored() {
         Value::new_list(
             crate::plist::List::from_vec(&Heap::unmetered(), vec![Value::text("a")]).unwrap(),
         ),
+        None,
     )
     .unwrap();
     // Two different values give different request digests (a request holding one is not a

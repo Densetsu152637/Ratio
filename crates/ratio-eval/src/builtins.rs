@@ -499,7 +499,7 @@ table! {
     "ensure", Const, A(s_none), NONE, Imp::Pure(ensure);
     "fallback", Const, A(s_none), NONE, Imp::Task(fallback);
     // ---- stage 11b: the pure half of `time` ----
-    // ---- slice F: formal objects (the evaluators arrive with later changes) ----
+    // ---- slice F: formal objects (`expr` here; `regex` and solvers arrive with later changes) ----
     "formal.eval", Const, A(s_none), NONE, Imp::Pure(formal_eval);
     "time.add", Const, A(s_none), NONE, Imp::Pure(time::add);
     "time.diff", Const, A(s_none), NONE, Imp::Pure(time::diff);
@@ -1068,16 +1068,12 @@ fn fallback(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
 
 // ---- formal ----
 
-/// `formal.eval`: the evaluators of formal objects are a later change; until then every call
-/// raises `Unsupported`, as the built-in of a stage not yet built does.
-fn formal_eval(cx: &mut Cx<'_>, _args: &Args) -> Result<Value, RtError> {
-    Err(raise(
-        cx.p,
-        Kind::Unsupported,
-        "`formal.eval` has no evaluator yet",
-        Labels::NONE,
-        cx.loc,
-    ))
+/// `formal.eval`: the program's own formal object over its operands, by the local evaluator
+/// (`crate::formal`). Its steps are its own (chapter 06, "Budgets and step charges"): each part
+/// is paid, or refused with `Budget`, before the work it pays for.
+fn formal_eval(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
+    let (kind, object, operands) = (arg(cx, args, 0)?, arg(cx, args, 1)?, arg(cx, args, 2)?);
+    crate::formal::eval(cx, kind, object, operands, opt(args, 3))
 }
 
 // ---- list ----
