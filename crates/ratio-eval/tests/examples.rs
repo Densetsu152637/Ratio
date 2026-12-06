@@ -1080,3 +1080,41 @@ fn main() -> Transcript {
         select_line(&rec.tape)
     );
 }
+
+/// A `Verified`'s digest is keyed with a secret of the process, so no writer of values shows it:
+/// `text.show`, interpolation and `hash.stable` give a fixed token, and the replay of a program
+/// that shows one is exact.
+#[test]
+fn a_verified_is_shown_as_a_fixed_token() {
+    let p = program(
+        r#"
+fn main() -> [Untrusted<Str>] {
+  let e = ex("1,0", "o", ["t"])
+  [text.show(e), "{e}", text.show(e.verified), hash.blake3(text.show(e))]
+}
+"#,
+    );
+    let rec = record(&p, Vec::new(), xy, &[]);
+    assert_eq!(
+        kind(&p, &rec.finished),
+        "none",
+        "{}",
+        shown(&p, &rec.finished)
+    );
+    let out = shown(&p, &rec.finished);
+    assert!(out.contains("<verified>"), "{out}");
+    // No run of 64 hex digits (the digest) is written anywhere, nor on the tape.
+    let has_digest = |t: &str| {
+        t.as_bytes()
+            .windows(64)
+            .any(|w| w.iter().all(u8::is_ascii_hexdigit))
+    };
+    let items = returned(&rec.finished).elements().expect("a list");
+    for i in &items[..3] {
+        let t = i.as_text().expect("text");
+        assert!(!has_digest(t), "{t}");
+    }
+    assert_eq!(items[0].as_text(), items[1].as_text());
+    let (again, _) = replay(&p, Vec::new(), xy, &[], &rec.tape);
+    assert_eq!(shown(&p, &again.expect("loads")), out);
+}

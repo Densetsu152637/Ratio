@@ -189,7 +189,10 @@ not authenticate. The price is that a `Verified` does not outlive its process: a
 another process re-runs `model.verify_example` (its checks are answered from the tape as any
 call is) and holds a proof of its own, and nothing a tape holds names one, so replay stays
 exact; a program that returns an example holding one from its entry is refused by `C0056` for
-the same reason. A `Verified` read back from JSON, a store or a tape is refused,
+the same reason. No writer of values shows the digest: `text.show`, interpolation,
+`hash.stable`, the tape's encoding of an effect's arguments and the debug form all write a
+fixed token, `<verified>`, in its place, so it never reaches a prompt, a tool argument, a log
+or a digest a tape holds. A `Verified` read back from JSON, a store or a tape is refused,
 and `model.example_pool`, `model.examples` and `model.examples_framed` compare the digest in it
 with the example's own text, so a `Verified` that reached a program by any path nobody checked
 still binds nothing but the text it was made for. A `Verified` is not text and carries no trust;

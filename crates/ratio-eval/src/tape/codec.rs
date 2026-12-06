@@ -59,6 +59,15 @@ pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
                     .collect::<Result<_, _>>()?,
             )],
         ),
+        // A `Verified` is written as a fixed token (its digest is keyed per process, and
+        // decoding the token gives a proof that authenticates nothing).
+        Repr::Record(r) if r.is_verified() => tag(
+            "r",
+            [J::Obj(vec![(
+                crate::value::VERIFIED_FIELD.to_owned(),
+                J::Str(crate::value::VERIFIED_TOKEN.to_owned()),
+            )])],
+        ),
         Repr::Record(r) => tag(
             "r",
             [J::Obj(

@@ -191,12 +191,39 @@ pub(crate) struct Agg {
     _charge: Charge,
 }
 
-#[derive(Debug)]
+/// The one field of the record that carries a `Verified` (`model.verify_example`): not an
+/// identifier, so no program can name it or write a record with it.
+pub(crate) const VERIFIED_FIELD: &str = "<verified>";
+/// What every writer of values shows in place of a `Verified`'s digest, which is keyed with a
+/// secret of the process and so must never reach a prompt, a tool argument, a log or a digest a
+/// tape holds.
+pub(crate) const VERIFIED_TOKEN: &str = "<verified>";
+
 pub(crate) struct RecordData {
     pub layout: Arc<Layout>,
     pub items: Box<[Value]>,
     pub meta: Meta,
     _charge: Charge,
+}
+
+impl RecordData {
+    /// Whether this record is a `Verified`'s.
+    pub(crate) fn is_verified(&self) -> bool {
+        matches!(&*self.layout.names, [n] if &**n == VERIFIED_FIELD)
+    }
+}
+
+impl std::fmt::Debug for RecordData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_verified() {
+            return f.write_str("RecordData(<verified>)");
+        }
+        f.debug_struct("RecordData")
+            .field("layout", &self.layout)
+            .field("items", &self.items)
+            .field("meta", &self.meta)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]

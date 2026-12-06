@@ -107,7 +107,7 @@ fn verified(e: &Value, input: &str, output: &str, tags: &[String]) -> Result<(),
         return Err("it carries no `Verified` (make one with `model.verify_example`)".to_owned());
     };
     let bound = v
-        .field("digest")
+        .field(crate::value::VERIFIED_FIELD)
         .and_then(|d| d.as_text().map(str::to_owned));
     if bound.as_deref() == Some(example_digest(input, output, tags).as_str()) {
         Ok(())
@@ -356,7 +356,7 @@ impl Task for Verify {
         }
         let get = |n: &str| self.example.field(n).unwrap_or_default();
         let proof = Value::new_text(heap, self.digest.clone())
-            .and_then(|d| rec(heap, vec![("digest", d)]))
+            .and_then(|d| rec(heap, vec![(crate::value::VERIFIED_FIELD, d)]))
             .map_err(|f| fault(cx, f, self.labels))?;
         let out = rec(
             heap,
@@ -1000,7 +1000,7 @@ mod tests {
         if let Some(d) = digest {
             fields.push((
                 "verified",
-                Value::record(vec![("digest", Value::text(&d))]).unwrap(),
+                Value::record(vec![(crate::value::VERIFIED_FIELD, Value::text(&d))]).unwrap(),
             ));
         }
         Value::record(fields).unwrap()
