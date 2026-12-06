@@ -780,6 +780,13 @@ impl Checker<'_> {
             return;
         };
         let t = self.types.resolve(*t);
+        if t != TypeId::ERROR && self.types.has_params(t) {
+            // A generic body: refused where the call site that instantiates it is known
+            // (`quote_instances`).
+            self.records
+                .quote_params
+                .push((b.module, span, crate::analysis::VERIFIED_UNCHECKED));
+        }
         if t != TypeId::ERROR && !self.types.has_vars(t) && self.types.holds_verified(t) {
             let shown = self.types.display(t);
             self.report(

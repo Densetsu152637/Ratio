@@ -57,11 +57,36 @@ struct Ex {
     tags: Vec<String>,
 }
 
+/// The engine's own key for the digests of `Verified`s: random per process, never written to a
+/// tape, a store or a log. A `Verified` is minted, and checked, under the process that runs
+/// the program, so a `{ digest }` restored from a crafted tape or store (or computed by hand
+/// from the example's text) does not authenticate. The price is that a `Verified` does not
+/// outlive its process: a replay in another process re-runs `model.verify_example`, and so its
+/// checks, which replay answers from the tape as it answers any call, and gets a proof of its
+/// own; nothing a tape holds names a `Verified`.
+fn engine_key() -> &'static [u8; 32] {
+    use std::hash::{BuildHasher, Hasher};
+    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let mut seed: Vec<u8> = Vec::with_capacity(64);
+        for _ in 0..4 {
+            // `RandomState` is seeded from the operating system's randomness.
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u8(0);
+            seed.extend_from_slice(&h.finish().to_le_bytes());
+        }
+        if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            seed.extend_from_slice(&t.as_nanos().to_le_bytes());
+        }
+        crate::builtins::blake3::hash(&seed)
+    })
+}
+
 /// The digest (hex) a `Verified` binds an example to: its `input`, `output` and `tags`, each
-/// length-prefixed. Nothing else about the example counts, so a copy with the same three
-/// fields verifies and any other does not.
+/// length-prefixed, under the engine's key. Nothing else about the example counts, so a copy
+/// with the same three fields verifies and any other does not.
 fn example_digest(input: &str, output: &str, tags: &[String]) -> String {
-    let mut b: Vec<u8> = Vec::new();
+    let mut b: Vec<u8> = engine_key().to_vec();
     let put = |b: &mut Vec<u8>, s: &str| {
         b.extend_from_slice(&(s.len() as u64).to_le_bytes());
         b.extend_from_slice(s.as_bytes());
@@ -959,5 +984,43 @@ impl Task for Select {
 
     fn catches(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example(digest: Option<String>) -> Value {
+        let mut fields = vec![
+            ("input", Value::text("a")),
+            ("output", Value::text("b")),
+            ("tags", Value::list(Vec::new()).unwrap()),
+        ];
+        if let Some(d) = digest {
+            fields.push((
+                "verified",
+                Value::record(vec![("digest", Value::text(&d))]).unwrap(),
+            ));
+        }
+        Value::record(fields).unwrap()
+    }
+
+    #[test]
+    fn only_the_engines_keyed_digest_authenticates() {
+        let good = example_digest("a", "b", &[]);
+        assert!(verified(&example(Some(good.clone())), "a", "b", &[]).is_ok());
+        // Another text under the same proof.
+        assert!(verified(&example(Some(good)), "a", "c", &[]).is_err());
+        // The unkeyed digest of the same fields, as a crafted store or tape could hold it.
+        let mut b: Vec<u8> = Vec::new();
+        for s in ["ratio verified example 1", "a", "b"] {
+            b.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        }
+        b.extend_from_slice(&0u64.to_le_bytes());
+        let forged = ratio_check::hex(&crate::builtins::blake3::hash(&b));
+        assert!(verified(&example(Some(forged)), "a", "b", &[]).is_err());
+        assert!(verified(&example(None), "a", "b", &[]).is_err());
     }
 }

@@ -29,9 +29,12 @@ are added, 515 built-ins in all. `TAPE_VERSION` is 7; the `Host` trait stays ver
   `output` and `tags`. The `select` event's `chosen` is in the order rendered, and its pool
   digest is keyed in a headless tape over a labelled pool. A pool of no example is `Invalid`; the
   query is embedded with the pool's own model, so a query whose vector has another size than
-  the pool's is `Invalid`. Generic functions are not tracked for `C0056` as they are for
-  `C0054`: a `Verified` that reaches `json.decode`, a store or a tape through one is refused at
-  run time, where the type has no decoder.
+  the pool's is `Invalid`. Generic functions are tracked for `C0056` as they are for
+  `C0054` (a generic function reaching `cached`, `memo` or `once` is refused at an instantiation
+  that holds a `Verified`). A `Verified`'s digest is keyed with a per-process secret the engine
+  makes and never writes out, so a restored or hand-made `{ digest }` does not authenticate; a
+  replay in another process re-runs `model.verify_example` and mints its own proof, which
+  keeps replay exact because no tape names a `Verified`.
 - **Compatibility.** `TAPE_VERSION` 7: a version 6 tape is refused by its version. No
   `IR_VERSION` or `HOST_API_VERSION` change. Every closure hash changes (it names the digest of
   the built-in table, which gained four entries), so a scorer hash saved in an earlier report no

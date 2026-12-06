@@ -227,6 +227,19 @@ impl Checker<'_> {
         quotes.sort_by_key(|(m, s, _, k)| (*m, s.start, s.end, *k));
         quotes.dedup_by_key(|(m, s, _, k)| (*m, s.start, s.end, *k));
         for (module, span, targs, kinds) in quotes {
+            if kinds & crate::analysis::VERIFIED_UNCHECKED != 0
+                && let Some(t) = targs.iter().find(|t| self.types.holds_verified(**t))
+            {
+                let shown = self.types.display(*t);
+                self.report(
+                    Origin::Module(module),
+                    Code::VerifiedUnminted,
+                    span,
+                    format!(
+                        "a generic function that may pass a value of its type parameter to `cached`, `memo` or `once` cannot be instantiated at `{shown}`, which holds a `Verified`: nothing there can check one"
+                    ),
+                );
+            }
             let Some(t) = targs.iter().find(|t| self.types.holds_quote(**t)) else {
                 continue;
             };
