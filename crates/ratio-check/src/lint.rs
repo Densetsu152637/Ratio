@@ -787,13 +787,21 @@ impl Checker<'_> {
                 .map_or(Dep::STATED, Flow::choice)
         };
         for section in &body.sections {
+            // A `priority n` is an include of `model.prioritize(prompt { … }, n)`: its bits join
+            // the section's.
+            let level = section
+                .priority
+                .as_ref()
+                .map_or(Dep::NONE, |p| flow(&p.value));
             match &section.kind {
                 S::Data { value, label } => {
                     if self.text_at(st, value.span) {
-                        out.push((label.as_ref().and_then(literal_text), flow(value)));
+                        out.push((label.as_ref().and_then(literal_text), flow(value) | level));
                     }
                 }
-                S::Include(e) => out.push((None, flow(e))),
+                S::Include(e) => out.push((None, flow(e) | level)),
+                // `include model.examples(…)`: the result of a model effect is stated.
+                S::Examples { .. } => out.push((None, Dep::STATED)),
                 S::If { then, else_, .. } => {
                     self.sections(st, then, out);
                     if let Some(e) = else_ {
@@ -1333,7 +1341,7 @@ impl Checker<'_> {
             let level = section
                 .priority
                 .as_ref()
-                .is_some_and(|p| self.ex(st, &p.value));
+                .map_or(Flow::CLEAN, |p| self.ex(st, &p.value));
             d |= level;
             d |= match &section.kind {
                 S::System(e)
@@ -1344,11 +1352,20 @@ impl Checker<'_> {
                 | S::Context(e)
                 | S::Include(e) => self.ex(st, e),
                 S::Examples { pool, args } => {
-                    let mut derived = self.ex(st, pool);
+                    // `include model.examples(…)` written out: a model effect where it runs, a
+                    // raise that may depend on its arguments, and a stated result.
+                    let mut given = self.ex(st, pool);
                     for arg in args {
-                        derived |= self.ex(st, &arg.value);
+                        given |= self.ex(st, &arg.value);
                     }
-                    derived
+                    if let Some(top) = st.acc.last_mut() {
+                        *top = top.union(Effects::MODEL);
+                    }
+                    let raises = given.choice() | st.sguard();
+                    if let Some(top) = st.raised.last_mut() {
+                        *top |= raises;
+                    }
+                    Flow::stated(true)
                 }
                 S::Data { value, label } | S::Image { value, label } => {
                     let v = self.ex(st, value);
