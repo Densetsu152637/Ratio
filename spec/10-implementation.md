@@ -788,7 +788,10 @@ runner also checks `conformance/taint/`: one refused program per sink, one accep
 allowed flow, trust sites, static secrets, schema-ability and the guarded-effect lint. Every `C`
 code has at least one file in the two directories.
 From slice T, `ratio test <path>` (the CLI over `ratio::test::run`; `--filter`, `--update-golden`,
-`--json`, `--keep-tapes`, `--strict-script`, `--jobs`, and `--std` with a folder or an embedded
+`--json`, `--keep-tapes`, `--strict-script`, `--jobs`, `--with <path>` (repeatable: other packages registered
+beside the one under test so its imports resolve; they are checked, a check error in one blocks the
+run, their tests do not run; one named like the target or an earlier one is registered as `<name>_2`; refused with an embedded `--std` name; a folder named like an
+embedded built-in package overlays it), and `--std` with a folder or an embedded
 package's name; exit 0 when every selected test passed, 1 when one did not or the package has
 check errors, 2 for a usage error or an unreadable path) runs `conformance/tests/`: each file or
 folder is a package whose header says `// expect: test-pass <n>` and one

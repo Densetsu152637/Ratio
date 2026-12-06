@@ -1088,3 +1088,42 @@ test "a consumed script keeps the tool present" {
     passes(&r, "a failed call does not make a tool present");
     passes(&r, "a consumed script keeps the tool present");
 }
+
+#[test]
+fn a_headless_run_keeps_tools_has_unanswered() {
+    use ratio_eval::testing::{HeadlessTask, TestingHost};
+    let p = support::prepared("pub fn main() -> Bool { tools.has(\"web_search\") }\n");
+    let host = Arc::new(
+        TestingHost::new(
+            &p,
+            "turn",
+            Scope::session(),
+            [0; 32],
+            TestFiles::None,
+            false,
+        )
+        .headless(HeadlessTask {
+            id: "t".into(),
+            text: "t".into(),
+            raw: "{}".into(),
+            fixtures: Vec::new(),
+        }),
+    );
+    let session = host.session();
+    let entry = p.find("main.ratio", "main").unwrap();
+    let eval = ratio_eval::evaluate_with(
+        Arc::clone(&p),
+        entry,
+        Vec::new(),
+        Limits::default(),
+        CancelToken::new(),
+        &session,
+        Arc::clone(&host) as Arc<dyn Host>,
+    )
+    .unwrap();
+    let f = ratio_eval::block_on(eval);
+    let Outcome::Raised(e) = &f.outcome else {
+        panic!("a headless run answers no `tools.has`: {:?}", f.outcome);
+    };
+    assert_eq!(e.kind(&p), "Unsupported");
+}

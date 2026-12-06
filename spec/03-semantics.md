@@ -945,7 +945,7 @@ hash, the closure hash and every effect key are those of the build without tests
 nodes are numbered after every node of the package (from its last index plus one, modules in the
 canonical order of their paths, blocks in source order), so every package node keeps its site
 id. Adding or editing a test never changes a package hash. The overlay has its own digest; the
-**build hash** is `sha256(IR hash ‖ overlay digest)`. Tests of a module other than the entry
+**build hash** is `sha256(IR hash ‖ closure hash ‖ overlay digest)`. Tests of a module other than the entry
 are collected too, and named `<module path>::<name>`; tests are reported in module order, then
 source order.
 

@@ -409,7 +409,7 @@ impl TestingHost {
                 "cancelled" => Finish::Cancelled,
                 other => {
                     return Err(invalid(format!(
-                        "a scripted reply cannot finish as `{other}` (host API 3 has no such ending)"
+                        "a scripted reply cannot finish as `{other}` (`HOST_API_VERSION` 4 has no such ending)"
                     )));
                 }
             },
@@ -696,7 +696,7 @@ impl TestingHost {
             // The testing host's tool set is the tools the test has scripted: a tool is there
             // once `eval.script_tool` names it (an empty list of results suffices), and no
             // other is. Deterministic, and set by the test alone.
-            "tools.has" => {
+            "tools.has" if self.headless.is_none() => {
                 let name = arg(args, "name")
                     .and_then(Value::as_text)
                     .unwrap_or_default();
@@ -1198,6 +1198,9 @@ pub fn run(
         .ok_or_else(|| TestError::NoPackage(package.to_owned()))?;
     let mut build = Vec::with_capacity(64);
     build.extend_from_slice(&pk.hash);
+    // The closure hash folds in every package the entry imports, so editing one (a `--with`
+    // package, say) changes the build hash and with it every test's seed.
+    build.extend_from_slice(&pk.closure_hash);
     build.extend_from_slice(&pk.overlay_hash);
     let build_hash = ratio_check::sha256(&build);
     let p = crate::prepare(program).map_err(|e| TestError::Prepare(e.to_string()))?;

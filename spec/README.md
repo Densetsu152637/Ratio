@@ -364,7 +364,7 @@ change class.
 - **Deviations, accepted:** a test's frame sees `secrets` (not empty); a test runs as a session entry, not a frame of a new kind; `ScriptedReply.tool_calls`
   is refused until a host API carries tool calls in a model reply; in a branch a reply named by
   `attempt` or `sample` names its call; a routed model reference reaches no host as its route
-  under host API 3 (slice D's to carry); a suite reports tokens as one total (a tape keeps no
+  under host API 4 (a later host API's to carry); a suite reports tokens as one total (a tape keeps no
   split) and labelled replies as `[secret: <digest>]`.
 - **Compatibility.** No `IR_VERSION`, `TAPE_VERSION` or `HOST_API_VERSION` change; package hashes
   do not change. A host must answer the script operations with `Invalid`.

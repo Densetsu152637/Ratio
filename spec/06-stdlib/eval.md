@@ -56,7 +56,10 @@ contract suite checks it). Being effects, they are refused in constants, configu
 **`tools.has` in tests.** The testing host's tool set is the tools the test has scripted:
 `tools.has(name)` answers `true` once `eval.script_tool(name, …)` has named the tool (an empty
 list of results suffices, and using up the results does not remove the tool) and `false` for
-every other name, however often it has been asked or called. The answer is the test's own, so a
+every other name, however often it has been asked or called. The testing host ignores the
+frame's tool scope, for `has` and for calls alike: a scripted tool is present and callable
+whatever the frame's `tools` allow. A headless suite run (`ratio eval`) scripts no tools, so
+there `tools.has` has no answer and raises `Unsupported`, as before. The answer is the test's own, so a
 test of a harness that branches on `tools.has` scripts the tools it wants present and leaves
 the rest out.
 
