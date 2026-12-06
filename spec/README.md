@@ -1,14 +1,15 @@
 # The Ratio specification
 
-Version: draft 0.42 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.43 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in the next draft (slice S; its number is assigned at merge).** Section sugar: the
-`priority n` clause and the `examples` section. One grammar change, no new built-in (517 in
-all), one parse code (`P0014`) and one checker code (`C0059`), both provisional numbers.
+**Changes in the next draft (slice S; the draft after 0.43, its number assigned at merge).**
+Section sugar: the `priority n` clause and the `examples` section. One grammar change, no new
+built-in (517 in all), one parse code (`P0014`) and one checker code (`C0059`), both provisional
+numbers.
 `TAPE_VERSION` stays 8, the `Host` trait version 4 and the IR version 2. The Core IR gains one
 section kind, `include-inline`, which only a program using the clause lowers to: only a package
 that uses the clause gets a new hash, every other package keeps its IR hash, closure hash and
@@ -25,7 +26,21 @@ test seeds, and no pin needs re-selecting (chapter 10, "Versions").
   clause lowers to is refused), and "Versions" says why an additive IR kind such as
   `include-inline` does not bump `IR_VERSION`.
 
-**Changes in draft 0.42.** Formal objects, second part: the `expr` evaluator and `formal.eval`
+**Changes in draft 0.43.** Formal objects, part three: the checker's *stated* analysis and
+`C0058` (slice F). No grammar change, no new built-in or type; one checker code. `TAPE_VERSION`
+stays 7, the `Host` trait version 4 and the IR version 2.
+
+- Chapter 03, a new section *Stated values*: which values a model or another agent stated
+  (their sources, flow, the haystack a `Quote` carries, when a `Computed` is chosen by a stated
+  condition and when a `Formalised` tag is no choice, callbacks, functions and their reach, the
+  parameters no call can be seen for, and `state`), and that it is provenance, not trust.
+- Chapter 10: `C0058`, a stated value as an input of a formal evaluation, an argument for a
+  parameter that reaches one, or such a function named as a value.
+- Library: the checker's tables gain `stated`, the analysis per expression, for lints to read.
+- **Compatibility.** A package that calls neither `formal.eval` nor `think.formalise` checks as
+  before; the guarded-effect lint's warnings are unchanged.
+
+**Changes in draft 0.42** (kept for reference). Formal objects, second part: the `expr` evaluator and `formal.eval`
 (slice F). No grammar change, no new built-in, no new type and no new checker code; the
 `formal.eval` row now runs. `TAPE_VERSION` stays 7, the `Host` trait version 4 and the IR
 version 2. (The number is the next free at the time of writing; it is assigned at merge.)

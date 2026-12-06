@@ -1,0 +1,16 @@
+// expect: check-error C0058 at 15:40
+
+// `state.update` is an assignment: its callback's result is what `state` holds next.
+
+state: { total: Float, n: Int } = { total: 0.0, n: 0 }
+
+type Reply = { total: Float }
+
+fn remember(p: Prompt) -> () {
+  let r = model.generate_as::<Reply>(p)
+  let _ = state.update(|s| { ..s, total: r.total })
+}
+
+fn recall() -> Computed<Float> {
+  formal.eval::<Float>(expr, "t", { t: state.get().total })
+}
