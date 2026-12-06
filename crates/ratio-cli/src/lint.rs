@@ -243,8 +243,8 @@ fn list(json: bool) {
         } else {
             let _ = writeln!(
                 out,
-                "{}  {:<30} {:<5} {:<7} {:<9} {}",
-                c.code, c.name, "warn", "checker", "none", c.summary
+                "{}  {:<30} warn  checker none      {}",
+                c.code, c.name, c.summary
             );
         }
     }
@@ -481,10 +481,11 @@ fn run(a: &Args) -> u8 {
                     let text = if a.json {
                         format!("{}\n", lint_json(&wrapped, f))
                     } else {
-                        let mut line = render::human_as(&wrapped, word(f.level), Some(f.rule.name));
+                        let mut rendered =
+                            render::human_as(&wrapped, word(f.level), Some(f.rule.name));
                         if let Some(fix) = &f.fix {
                             let _ = writeln!(
-                                line,
+                                rendered,
                                 "  help: a {} fix is available (`--fix{}`)",
                                 fix.applicability.as_str(),
                                 if fix.applicability == Applicability::Suggested {
@@ -494,18 +495,17 @@ fn run(a: &Args) -> u8 {
                                 }
                             );
                         }
-                        line
+                        rendered
                     };
                     open = emit(&mut out, &text);
                 }
             }
-            if a.fix {
-                if let Err(problem) =
+            if a.fix
+                && let Err(problem) =
                     fix_package(a, t, &options[i], &loaded, &checked, &report, &mut counts)
-                {
-                    eprintln!("ratio lint: {problem}");
-                    abandoned = true;
-                }
+            {
+                eprintln!("ratio lint: {problem}");
+                abandoned = true;
             }
         }
     }
@@ -668,8 +668,7 @@ fn fix_package(
         return Err("the package cannot be registered".to_owned());
     }
     let embedded = StdRegistry::embedded();
-    let qualified =
-        QualifiedName::parse(&format!("user:{}", names[0].as_str())).map_err(|e| e.to_string())?;
+    let qualified = QualifiedName::parse(&format!("user:{}", names[0].as_str()))?;
     let mut report = report.clone();
     let mut last = None;
     let mut rounds = 0;
@@ -791,16 +790,16 @@ fn apply_round(
         let Some(fixing) = files.get_mut(&file.path) else {
             continue;
         };
-        let fixes: Vec<&rl::Fix> = file
+        let to_apply: Vec<&rl::Fix> = file
             .findings
             .iter()
             .filter_map(|f| f.fix.as_ref())
             .filter(|f| f.applicability == Applicability::Safe || a.fix_suggested)
             .collect();
-        if fixes.is_empty() {
+        if to_apply.is_empty() {
             continue;
         }
-        let Some(done) = rl::apply(&fixing.now, &fixes) else {
+        let Some(done) = rl::apply(&fixing.now, &to_apply) else {
             return Err(format!(
                 "{}: the fixes would not parse; no file of the package was changed",
                 render::clean(&check::display_file(&t.root_shown, &file.path))
