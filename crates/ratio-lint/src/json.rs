@@ -68,10 +68,11 @@ impl Reader<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Result<Json, String> {
-        if depth > self.max_depth {
+        let next = self.bytes.get(self.at).copied();
+        // Depth counts containers: `[[1]]` is two levels deep, the scalar inside adds none.
+        if matches!(next, Some(b'{' | b'[')) && depth > self.max_depth {
             return Err(self.fail("nested too deeply"));
         }
-        let next = self.bytes.get(self.at).copied();
         match next {
             Some(b'{') => self.object(depth),
             Some(b'[') => self.array(depth),
