@@ -1,0 +1,16 @@
+// expect: value [0]
+
+// The `priority` clause sets a section's priority where it is written: `first` has 3, below the
+// default 5 of `second`, so `model.fit` drops it (unit 0) although `second` is written last.
+// Without the clause the last written unit would be the one to go.
+fn blob(c: Str) -> Str { text.repeat(c, 400) }
+
+fn main() -> [Int] {
+  let p = prompt {
+    instruct "Continue."
+    data blob("a") as "first" priority 3
+    data blob("b") as "second"
+  }
+  let f = model.fit(p, 150, count: estimate)
+  list.map(f.trims, |t| t.index)
+}

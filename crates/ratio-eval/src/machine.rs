@@ -3880,9 +3880,13 @@ impl Machine {
         let mut built: Vec<Section> = Vec::new();
         // `include` splices the included prompt's sections: copying them is charged, steps in
         // proportion to what it copies and heap for each section. Each is marked as included,
-        // so its `context` renders framed as data (chapter 05, framing rule 6), however deep.
-        if *kind == ratio_ir::SectionKind::Include
-            && let Some(Repr::Prompt(inner)) = vals.first().map(|v| &v.repr)
+        // so its `context` renders framed as data (chapter 05, framing rule 6), however deep. A
+        // `priority` clause's splice adds no mark and removes none: a section the clause wraps
+        // renders as written in place, and an included one stays as it was.
+        if matches!(
+            kind,
+            ratio_ir::SectionKind::Include | ratio_ir::SectionKind::IncludeInline
+        ) && let Some(Repr::Prompt(inner)) = vals.first().map(|v| &v.repr)
         {
             let labels = vals.first().map_or(Labels::NONE, |v| v.labels);
             let work = inner
@@ -3899,12 +3903,15 @@ impl Machine {
                     .map(|v| v.clone().with_labels(labels))
                     .collect();
                 match Section::new(&self.heap, s.kind, s.format.clone(), values) {
-                    Ok(section) => built.push(
-                        section
-                            .with_priority(s.priority)
-                            .with_kept(s.kept)
-                            .into_included(),
-                    ),
+                    Ok(section) => {
+                        let section = section.with_priority(s.priority).with_kept(s.kept);
+                        let mark = *kind == ratio_ir::SectionKind::Include || s.included;
+                        built.push(if mark {
+                            section.into_included()
+                        } else {
+                            section
+                        });
+                    }
                     Err(f) => return self.fault_at(f, labels, loc),
                 }
             }

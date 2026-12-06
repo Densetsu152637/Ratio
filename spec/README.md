@@ -8,7 +8,7 @@ and `ratio check`) are built in this repository.
 
 **Changes in draft 0.44.** A knowledge-gap probe, `think.needs_lookup` (slice NL, a follow-up to
 slice R). No grammar change, no new checker code; one built-in and two shared types (`LookupNeed`,
-`LookupWhy`) are added, 518 built-ins in all (chapter 06 README). `TAPE_VERSION` stays 7, the
+`LookupWhy`) are added, 518 built-ins in all (chapter 06 README). `TAPE_VERSION` stays 8, the
 `Host` trait version 4 and the IR version 2. (The number is the next free at the time of
 writing; it is assigned at merge.)
 
@@ -29,6 +29,26 @@ writing; it is assigned at merge.)
 - **Compatibility.** No tape, host or IR change: the probe's calls are ordinary model calls, and
   its decisions a pure function of the recorded replies. A type a program declares itself named
   `LookupNeed` or `LookupWhy` is that program's own type in its module.
+
+**Changes in draft 0.44, continued (slice S, which merged first without a number of its own).**
+Section sugar: the `priority n` clause and the `examples` section. One grammar change, no new
+built-in (517 in all), one parse code (`P0014`) and one checker code (`C0059`), both provisional
+numbers.
+`TAPE_VERSION` stays 8, the `Host` trait version 4 and the IR version 2. The Core IR gains one
+section kind, `include-inline`, which only a program using the clause lowers to: only a package
+that uses the clause gets a new hash, every other package keeps its IR hash, closure hash and
+test seeds, and no pin needs re-selecting (chapter 10, "Versions").
+
+- Chapter 02: `examples` joins the section words, `priority` is a keyword only after a complete
+  section (rule 16), and the grammar gains both. A second clause on a section, or one after a
+  prompt `if` or `for`, is `P0014`.
+- Chapter 05: *Fitting a prompt* gains the `priority` clause (the section renders as written in
+  place: the splice adds no included mark and removes none), and *Dynamic examples* the `examples`
+  section (the checker picks `model.examples` or `model.examples_framed` by the pool's type).
+- Chapter 10: `P0014`, `C0059` (which counts a negated literal such as `-1` as a literal), the
+  `C0052` row names `model.prioritize_inline` (no built-in: naming the unmarked include the
+  clause lowers to is refused), and "Versions" says why an additive IR kind such as
+  `include-inline` does not bump `IR_VERSION`.
 
 **Changes in draft 0.43** (kept for reference). Formal objects, part three: the checker's *stated* analysis and
 `C0058` (slice F). No grammar change, no new built-in or type; one checker code. `TAPE_VERSION`

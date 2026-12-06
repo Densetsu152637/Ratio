@@ -866,7 +866,9 @@ transcript's system message a prior user turn holding it framed as data; a `cont
 argument's sections are rendered in place, each keeping its trust). An **included** prompt's
 `context` is never a prior turn (framing rule 6): sections an `include` copies are marked as
 included (`Section::included`, kept through nested includes, copies and relabelling, and part
-of prompt equality), and the renderer frames each message of an included `context` as data
+of prompt equality; the splice of a `priority` clause, the section kind `include-inline`, adds
+no mark and removes none, so the section the clause follows renders as written), and the
+renderer frames each message of an included `context` as data
 labelled with its role (`included_turn_label`; a system message once, as `system`), in place in
 the final user message. A `context: Prompt` argument (`Renderer::include_prompt`) is rendered
 by the same path, every `context` of it treated as included; its system text becomes trusted

@@ -1,0 +1,9 @@
+// expect: parse-error P0014 at 7:34
+
+// A prompt `if` or `for` takes no `priority`: the clause belongs on the sections inside it.
+fn m(q: Untrusted<Str>, more: Bool) -> Prompt {
+  prompt {
+    instruct "Answer."
+    if more { data q as "more" } priority 3
+  }
+}

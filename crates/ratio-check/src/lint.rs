@@ -787,13 +787,21 @@ impl Checker<'_> {
                 .map_or(Dep::STATED, Flow::choice)
         };
         for section in &body.sections {
+            // A `priority n` is an include of `model.prioritize(prompt { … }, n)`: its bits join
+            // the section's.
+            let level = section
+                .priority
+                .as_ref()
+                .map_or(Dep::NONE, |p| flow(&p.value));
             match &section.kind {
                 S::Data { value, label } => {
                     if self.text_at(st, value.span) {
-                        out.push((label.as_ref().and_then(literal_text), flow(value)));
+                        out.push((label.as_ref().and_then(literal_text), flow(value) | level));
                     }
                 }
-                S::Include(e) => out.push((None, flow(e))),
+                S::Include(e) => out.push((None, flow(e) | level)),
+                // `include model.examples(…)`: the result of a model effect is stated.
+                S::Examples { .. } => out.push((None, Dep::STATED)),
                 S::If { then, else_, .. } => {
                     self.sections(st, then, out);
                     if let Some(e) = else_ {
@@ -1329,7 +1337,12 @@ impl Checker<'_> {
         use ast::SectionKind as S;
         let mut d = Flow::CLEAN;
         for section in &body.sections {
-            d |= match &section.kind {
+            // A `priority n` decides what `model.fit` drops, so it is read as the section is.
+            let level = section
+                .priority
+                .as_ref()
+                .map_or(Flow::CLEAN, |p| self.ex(st, &p.value));
+            let flow = match &section.kind {
                 S::System(e)
                 | S::Instruct(e)
                 | S::Task(e)
@@ -1337,6 +1350,28 @@ impl Checker<'_> {
                 | S::Steps(e)
                 | S::Context(e)
                 | S::Include(e) => self.ex(st, e),
+                S::Examples { pool, args } => {
+                    // `include model.examples(…)` written out: a model effect where it runs, a
+                    // raise that may depend on its arguments, and a stated result.
+                    let mut given = self.ex(st, pool);
+                    for arg in args {
+                        given |= self.ex(st, &arg.value);
+                    }
+                    if let Some(top) = st.acc.last_mut() {
+                        *top = top.union(Effects::MODEL);
+                    }
+                    let raises = given.choice() | st.sguard();
+                    if let Some(top) = st.raised.last_mut() {
+                        *top |= raises;
+                    }
+                    // `builtin_stated` for a model effect with a `Prompt` result: stated, and no
+                    // quotes (`holds_evidence` is false for a prompt).
+                    Flow {
+                        d: true,
+                        s: Dep::STATED,
+                        q: Dep::NONE,
+                    }
+                }
                 S::Data { value, label } | S::Image { value, label } => {
                     let v = self.ex(st, value);
                     match label {
@@ -1380,6 +1415,18 @@ impl Checker<'_> {
                     }
                 }
             };
+            d |= level | flow;
+            // `include model.prioritize(prompt { S }, n)` written out: a priority outside 1 to
+            // 9 raises `Invalid`, so whether it raises depends on the priority and the section,
+            // as a call on what it is given. A literal in range cannot raise.
+            if let Some(p) = &section.priority
+                && !matches!(p.value.kind, ExprKind::Lit(ast::Lit::Int(1..=9)))
+            {
+                let raises = (level | flow).choice() | st.sguard();
+                if let Some(top) = st.raised.last_mut() {
+                    *top |= raises;
+                }
+            }
         }
         d
     }

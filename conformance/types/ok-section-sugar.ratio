@@ -1,0 +1,34 @@
+// expect: check-ok
+
+// The section sugar of slice S: `priority n` after a section, and the `examples` section, which
+// the checker resolves to `model.examples` for a pool of trusted text and to
+// `model.examples_framed` for any other pool.
+fn pick(pool: ExamplePool<Str>, q: Untrusted<Str>) -> TrustedPrompt {
+  prompt {
+    instruct "Classify the review."
+    examples pool, query: q, k: 4
+    examples pool, query: q, by: ExampleSelect.tagged, tags: ["short"], order: ExampleOrder.pool
+  }
+}
+
+fn framed(pool: ExamplePool<Untrusted<Str>>, q: Untrusted<Str>) -> Prompt {
+  prompt {
+    instruct "Classify the review."
+    examples pool, query: q priority 2
+    data q as "review"
+  }
+}
+
+fn clauses(t: Transcript, q: Untrusted<Str>, level: Int) -> Prompt {
+  let base = prompt { data q as "base" }
+  prompt {
+    instruct "Answer from the evidence."
+    data q as "evidence" priority 7
+    context t priority 3
+    include base priority level + 1
+    example "a" -> "b" priority 4
+    if level > 2 {
+      data q as "more" priority 6
+    }
+  }
+}

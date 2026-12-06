@@ -1,0 +1,5 @@
+// expect: check-error C0052 at 5:33
+
+// `model.prioritize_inline` is no built-in: a section's `priority` clause lowers to an unmarked
+// `include` of `model.prioritize`, and programs do not name the internal form.
+fn named(p: Prompt) -> Prompt { model.prioritize_inline(p, 3) }
