@@ -89,18 +89,15 @@ pub(crate) fn measure(record: &Value) -> Option<(u64, u64, u64)> {
     }
     let (mut elements, mut bytes) = (0u64, 0u64);
     for v in &r.items {
-        if let Repr::List(_) = &v.repr {
-            let items = v.elements().unwrap_or_default();
-            elements += items.len() as u64;
+        if let Repr::List(l) = &v.repr {
+            // The length is read before any element is.
+            elements += l.len();
             if elements > MAX_ELEMENTS as u64 {
                 return None;
             }
-            bytes += items
-                .iter()
-                .map(|x| quote_text(x).map_or(0, |t| t.len() as u64))
-                .sum::<u64>();
+            l.for_each(&mut |x| bytes += quote_len(x));
         } else {
-            bytes += quote_text(v).map_or(0, |t| t.len() as u64);
+            bytes += quote_len(v);
         }
     }
     Some((r.items.len() as u64, elements, bytes))
@@ -109,6 +106,18 @@ pub(crate) fn measure(record: &Value) -> Option<(u64, u64, u64)> {
 /// The steps operand preparation costs: `1 + n + E + ⌈Q / 16⌉`.
 pub(crate) fn charge(n: u64, elements: u64, quote_bytes: u64) -> u64 {
     1 + n + elements + quote_bytes.div_ceil(16)
+}
+
+/// The bytes of a `Quote`'s text (0 for anything else), read in place.
+fn quote_len(v: &Value) -> u64 {
+    let Repr::Quote(r) = &v.repr else {
+        return 0;
+    };
+    r.layout
+        .index("text")
+        .and_then(|i| r.items.get(i))
+        .and_then(Value::as_text)
+        .map_or(0, |t| t.len() as u64)
 }
 
 /// The text of a `Quote` value, if it is one.

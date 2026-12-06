@@ -261,29 +261,72 @@ fn floats(n: usize) -> Value {
 #[test]
 fn the_charge_is_paid_before_any_work() {
     let p = support::prepared(SUM);
-    // 9,000 elements cost `1 + 1 + 9,000 + ...` to prepare alone: a limit below that raises
-    // `Budget` before anything is converted.
-    let limits = Limits {
-        steps: 5_000,
-        ..Limits::default()
+    let run = |n: usize, steps: u64| {
+        support::run_with(
+            &p,
+            "main",
+            vec![floats(n)],
+            Limits {
+                steps,
+                ..Limits::default()
+            },
+        )
     };
+    // A limit below the preparation alone: `Budget`, before anything is converted.
     assert_eq!(
-        support::raised(&p, "main", vec![floats(9_000)], limits),
+        support::raised(
+            &p,
+            "main",
+            vec![floats(9_000)],
+            Limits {
+                steps: 5_000,
+                ..Limits::default()
+            }
+        ),
         "Budget"
     );
-    // A limit that pays the preparation and the parse but not the evaluation: still `Budget`,
-    // and before the evaluation runs.
-    let (_, log) = support::run_logged(&p, "main", vec![floats(9_000)], limits);
-    let _ = log;
-    // With enough steps it runs, and the evaluation's charge is `4 × nodes + E`.
-    let small = support::run(&p, "main", vec![floats(0)]);
-    let big = support::run(&p, "main", vec![floats(1_000)]);
-    // Each list element is paid for twice: once to prepare it and once to read it.
-    assert_eq!(big.steps - small.steps, 2_000);
-    match big.outcome {
-        Outcome::Returned(v) => assert_eq!(ratio_eval::to_json_text(&p, &v), "1000.0"),
-        Outcome::Raised(e) => panic!("raised {}", e.kind(&p)),
+    // With enough steps it runs. The call's charge is the preparation (`1 + 1 + E`), the parse
+    // (`1 + ⌈7 / 16⌉`) and the evaluation (`4 × 2 + E`), so with E = 1,000 it is 1,004 before
+    // the evaluation and 2,012 in all; the rest is the program's own steps.
+    let whole = run(1_000, 5_000_000);
+    let Outcome::Returned(v) = &whole.outcome else {
+        panic!("raised");
+    };
+    assert_eq!(ratio_eval::to_json_text(&p, v), "1000.0");
+    let rest = whole.steps - 2_012;
+    // A limit that pays the preparation and the parse but not the evaluation: `Budget`, with
+    // only the first part charged and no evaluation done.
+    let cut = run(1_000, rest + 1_500);
+    match &cut.outcome {
+        Outcome::Raised(e) => assert_eq!(e.kind(&p), "Budget"),
+        Outcome::Returned(_) => panic!("the evaluation was not refused"),
     }
+    assert_eq!(
+        cut.steps,
+        rest + 1_004,
+        "only the arguments' charge is paid"
+    );
+    // Each list element is paid for twice: once to prepare it and once to read it.
+    let small = support::run(&p, "main", vec![floats(0)]);
+    assert_eq!(whole.steps - small.steps, 2_000);
+}
+
+#[test]
+fn a_list_is_charged_for_each_call_that_reads_it() {
+    let p = support::prepared(
+        r#"
+fn once(xs: [Float]) -> Float {
+  formal.eval::<Float>(FormalKind.expr, "sum(xs)", { xs: xs }).value
+}
+fn thrice(xs: [Float]) -> Float {
+  formal.eval::<Float>(FormalKind.expr, "sum(xs) + sum(xs) + sum(xs)", { xs: xs }).value
+}
+"#,
+    );
+    let steps = |name: &str, n: usize| support::run(&p, name, vec![floats(n)]).steps;
+    // Preparing a list is paid once; each call reads it again: 1 + 3 per element against 1 + 1.
+    assert_eq!(steps("once", 1_000) - steps("once", 0), 2_000);
+    assert_eq!(steps("thrice", 1_000) - steps("thrice", 0), 4_000);
 }
 
 #[test]

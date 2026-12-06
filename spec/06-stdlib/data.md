@@ -742,6 +742,6 @@ untaken branch included).
 
 **Steps.** Before anything runs: operand preparation, `1 + n + E + ⌈Q / 16⌉` over `n` fields,
 `E` list elements and `Q` bytes of `Quote` text, and the parse, `1 + ⌈L / 16⌉` over the object's
-`L` bytes. Once the object is parsed and before it is evaluated: `4 × nodes + E`. An operand
+`L` bytes. Once the object is parsed and before it is evaluated: `4 × nodes + E`, where `E` is the list elements the object's list calls read (each call counts its whole list, so `sum(xs) + sum(xs)` reads it twice, and a list the object never reads costs nothing here). An operand
 record that already breaks a bound costs nothing. A charge the steps left cannot pay is
 `Budget { which: steps }` before the work.

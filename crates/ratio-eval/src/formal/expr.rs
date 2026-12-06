@@ -175,6 +175,8 @@ pub(crate) struct Parsed {
     root: Node,
     nodes: usize,
     used: Vec<String>,
+    /// The list elements the object's list calls read, each call counting its whole list.
+    reads: u64,
 }
 
 impl Parsed {
@@ -196,8 +198,8 @@ pub(crate) fn charge_parse(bytes: usize) -> u64 {
 }
 
 /// The steps the evaluation costs, before it runs: `4 × nodes + E` over the list elements read.
-pub(crate) fn charge_eval(parsed: &Parsed, operands: &OperandSet) -> u64 {
-    (4 * parsed.nodes as u64).saturating_add(operands.elements() as u64)
+pub(crate) fn charge_eval(parsed: &Parsed) -> u64 {
+    (4 * parsed.nodes as u64).saturating_add(parsed.reads)
 }
 
 // ---- errors ----
@@ -615,6 +617,7 @@ struct Checker<'a> {
     policy: &'a Policy,
     errors: Vec<FormalError>,
     used: Vec<String>,
+    reads: u64,
 }
 
 impl Checker<'_> {
@@ -845,7 +848,14 @@ impl Checker<'_> {
 
     fn list_arg(&mut self, n: &Node, name: &str, args: &[Node], tys: &[Option<Ty>]) -> Option<Ty> {
         match tys[0]? {
-            Ty::List => Some(Ty::Num),
+            Ty::List => {
+                if let Kind::Name(nm) = &args[0].kind
+                    && let Some(Operand::List(xs)) = self.operands.get(nm)
+                {
+                    self.reads += xs.len() as u64;
+                }
+                Some(Ty::Num)
+            }
             // `min(x)` and `max(x)` of one number are the number's own.
             Ty::Num if matches!(name, "min" | "max") => {
                 self.report(err(
@@ -903,6 +913,7 @@ pub(crate) fn parse(
         policy,
         errors: Vec::new(),
         used: Vec::new(),
+        reads: 0,
     };
     let ty = checker.ty(&root);
     if checker.errors.is_empty() && operands.len() > 0 && checker.used.is_empty() {
@@ -923,6 +934,7 @@ pub(crate) fn parse(
                 root,
                 nodes: parser.nodes,
                 used: checker.used,
+                reads: checker.reads,
             })
         }
         _ => Err(checker.errors),

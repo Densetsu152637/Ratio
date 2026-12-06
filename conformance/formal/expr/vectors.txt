@@ -527,6 +527,31 @@ operand: f = math.pow(2.0, -60.0)
 object: f * 1000000
 expect: float 8.673617379884035e-13
 
+name: float-operand-2-to-the-126
+t: Float
+operand: f = math.pow(2.0, 126.0)
+object: f
+expect: float 8.507059173023462e+37
+
+name: float-operand-1e38
+# below 2^127
+t: Float
+operand: f = math.pow(10.0, 38.0)
+object: f
+expect: float 1e+38
+
+name: float-operand-largest-below-2-to-the-127
+t: Float
+operand: f = math.pow(2.0, 127.0) - math.pow(2.0, 74.0)
+object: f
+expect: float 1.7014118346046921e+38
+
+name: float-operand-2-to-the-127
+t: Float
+operand: f = math.pow(2.0, 127.0)
+object: f
+expect: invalid operand `f`
+
 name: computed-exact-reentry
 # a Computed<Float> of 1 / 3 re-enters exactly
 t: Bool

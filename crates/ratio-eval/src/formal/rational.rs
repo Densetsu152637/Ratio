@@ -447,7 +447,7 @@ impl Rat {
         let m = i128::from(m);
         let r = if e >= 0 {
             // m < 2^53: the shifted value must stay under 2^127.
-            if 128 - m.leading_zeros() + e.unsigned_abs() > 126 {
+            if 128 - m.leading_zeros() + e.unsigned_abs() > 127 {
                 return None;
             }
             Rat { n: m << e, d: 1 }

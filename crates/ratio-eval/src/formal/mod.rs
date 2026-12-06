@@ -222,7 +222,7 @@ pub(crate) fn eval(
     cx.work += parsed.nodes() as u64 + text.len() as u64;
 
     // The evaluation is charged before it runs.
-    let owed = pre.saturating_add(expr::charge_eval(&parsed, &set));
+    let owed = pre.saturating_add(expr::charge_eval(&parsed));
     if owed > cx.steps_left {
         return Err(budget(cx));
     }

@@ -813,7 +813,21 @@ fn charges_are_by_bytes_and_nodes() {
     let p = parse("sum(xs)", &set, &Policy::program()).unwrap();
     // `sum(xs)` is two nodes (a name and a call); 4 per node, plus the 10 elements.
     assert_eq!(p.nodes(), 2);
-    assert_eq!(charge_eval(&p, &set), 4 * 2 + 10);
+    assert_eq!(charge_eval(&p), 4 * 2 + 10);
+    // Each call reads its whole list: three calls over ten elements read thirty.
+    let p = parse("sum(xs) + mean(xs) + count(xs)", &set, &Policy::program()).unwrap();
+    assert_eq!(charge_eval(&p), 4 * 6 + 30);
+    // A list the object never reads costs nothing to evaluate.
+    let p = parse(
+        "xs_unused + 1",
+        &OperandSet::of(vec![
+            ("xs_unused", Operand::Num(Rat::ZERO)),
+            ("ys", Operand::List(vec![Rat::ZERO; 5])),
+        ]),
+        &Policy::program(),
+    )
+    .unwrap();
+    assert_eq!(charge_eval(&p), 4 * 3);
 }
 
 #[test]
