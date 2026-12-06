@@ -1,0 +1,12 @@
+// expect: lint W0005 at 7:10
+// config: {"options": {"deep_nesting": {"max_depth": 2}}}
+// only: W0005
+
+pub fn f(a: Bool) -> Int {
+  if a {
+    if a {
+      ()
+    }
+  }
+  1
+}

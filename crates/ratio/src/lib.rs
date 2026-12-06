@@ -54,6 +54,10 @@ pub use ratio_names::{
 pub use ratio_check as checker;
 pub use ratio_check::{Checked, PackageCheck, check, harnesses_check};
 
+/// Stage L: the linter (`ratio lint`): the `W` diagnostic series, configuration, `@allow`
+/// suppression and the fix engine. It is advisory: it never changes what [`check`] accepts.
+pub use ratio_lint as lint;
+
 /// Stage 6: the Ratio Core IR, its lowering, canonical serialisation and IR hash.
 pub use ratio_ir as ir;
 pub use ratio_ir::{IR_VERSION, LowerError, lower, lower_tests};
@@ -381,7 +385,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.42";
+pub const SPEC_DRAFT: &str = "0.44";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
 /// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are

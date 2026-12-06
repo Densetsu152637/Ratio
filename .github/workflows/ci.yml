@@ -47,6 +47,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Conformance corpus
         run: cargo test --locked -p ratio-syntax --test conformance
+      - name: Lint corpus
+        run: cargo test --locked -p ratio-lint --test conformance
       - name: Corpus and specification agree
         run: cargo test --locked -p ratio-lang --test spec
 

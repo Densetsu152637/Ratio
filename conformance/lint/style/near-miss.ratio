@@ -1,0 +1,16 @@
+// expect: lint-ok
+// near-miss: W0001 W0002 W0003 W0004 W0005 W0006
+
+/// A documented, conventional function.
+pub fn f(ok: Bool, other: Bool) -> Int {
+  let same = ok == other
+  if ok {
+    return 1
+  }
+  let n = if same { 2 } else { 3 }
+  n
+}
+
+fn private_without_docs() -> Int {
+  1
+}

@@ -1,12 +1,24 @@
 # The Ratio specification
 
-Version: draft 0.42 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.44 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.42.** Formal objects, second part: the `expr` evaluator and `formal.eval`
+**Changes in draft 0.44.** Stage L, `ratio lint` (the engine and its first rules). No grammar change, no
+new built-in, no new type and no new checker code; a new diagnostic series, `W`, which only
+`ratio lint` emits. `TAPE_VERSION` stays 7, the `Host` trait version 4 and the IR version 2. (The number is
+the next free at the time of writing; it is assigned at merge.)
+
+- Chapter 10: stage L's text (the `W` codes and lint names, levels, `@allow` suppression,
+  `ratio-lint.json`, `--fix` and its hash rule, the command line and exit status, `conformance/lint/`).
+- Chapter 02: the naming sentence now says `ratio lint` warns on other spellings (`W0001`); the
+  checker never did.
+- **Readings in this draft.** `W0201` (the rule about a model-stated number gating an accept
+  decision) is planned and not yet registered.
+
+**Changes in draft 0.42** (kept for reference). Formal objects, second part: the `expr` evaluator and `formal.eval`
 (slice F). No grammar change, no new built-in, no new type and no new checker code; the
 `formal.eval` row now runs. `TAPE_VERSION` stays 7, the `Host` trait version 4 and the IR
 version 2. (The number is the next free at the time of writing; it is assigned at merge.)

@@ -1,0 +1,25 @@
+// expect: lint-ok
+// near-miss: W0101 W0102 W0103 W0105 W0107 W0202 W0203
+
+pub fn f(c: Bool, n: Int) -> Int {
+  let a = if c { 1 } else { 2 }
+  var i = 0
+  loop {
+    if i > 3 {
+      break
+    }
+    i += 1
+  }
+  try {
+    assert(n > 0)
+  } catch e {
+    raise e
+  }
+  a + i
+}
+
+pub fn g(x: Untrusted<Str>, y: Untrusted<Str>) -> Str {
+  let first = trust(x, because: "the first page is our own published text")
+  let second = trust(y, because: "the second page is our own published text")
+  "{first}{second}"
+}

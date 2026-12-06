@@ -1,0 +1,9 @@
+// expect: lint W0105 at 5:3
+// only: W0105
+
+pub fn f(n: Int) -> () {
+  try {
+    assert(n > 0)
+  } catch e {
+  }
+}

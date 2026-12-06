@@ -43,6 +43,16 @@ dependencies = [
  "ratio-check",
  "ratio-eval",
  "ratio-ir",
+ "ratio-lint",
+ "ratio-names",
+ "ratio-syntax",
+]
+
+[[package]]
+name = "ratio-lint"
+version = "0.6.0"
+dependencies = [
+ "ratio-check",
  "ratio-names",
  "ratio-syntax",
 ]

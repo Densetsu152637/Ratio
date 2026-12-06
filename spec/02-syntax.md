@@ -27,8 +27,8 @@ its text begins with the fourth `/`.
 
 **Identifiers.** `[A-Za-z_][A-Za-z0-9_]*`. By convention types are `UpperCamel`; variants of
 option-like enums (unit variants only, such as `Effort.high`) are `snake_case`, because they are
-also their JSON spelling; other variants are `UpperCamel`; everything else is `snake_case`. The
-checker warns on other spellings. `_` alone is the wildcard pattern, and in expression position
+also their JSON spelling; other variants are `UpperCamel`; everything else is `snake_case`. `ratio lint`
+warns on other spellings (`W0001`, chapter 10). `_` alone is the wildcard pattern, and in expression position
 the placeholder of an implicit closure (rule 12).
 
 **Keywords** (reserved everywhere except after `.` and `::`, see below): `and as break catch const

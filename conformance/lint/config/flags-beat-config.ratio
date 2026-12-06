@@ -1,0 +1,8 @@
+// expect: lint W0013 at 6:4 level warn
+// config: {"levels": {"unused_item": "allow"}}
+// flags: --warn unused_item
+// only: W0013
+
+fn helper() -> Int {
+  1
+}

@@ -1401,3 +1401,178 @@ fn a_task_file_with_no_task_is_refused_naming_the_file() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn lint_lists_and_explains_its_rules() {
+    let o = ratio(&["lint", "--list"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    for code in ["W0001", "W0004", "W0010", "W0901", "C0031", "C0039"] {
+        assert!(stdout(&o).contains(code), "{code}");
+    }
+    let o = ratio(&["lint", "--list", "--json"]);
+    assert_eq!(o.status.code(), Some(0));
+    for line in stdout(&o).lines() {
+        assert!(
+            line.starts_with("{\"code\":\"") && line.ends_with('}'),
+            "{line}"
+        );
+        assert!(
+            field(line, "lint").is_some() && field(line, "kind").is_some(),
+            "{line}"
+        );
+    }
+    let o = ratio(&["lint", "--explain", "bool_literal_compare"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(stdout(&o).contains("W0004"));
+    let o = ratio(&["lint", "--explain", "W0004"]);
+    assert_eq!(o.status.code(), Some(0));
+    let o = ratio(&["lint", "--explain", "no_such_lint"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = ratio(&["help", "lint"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(stdout(&o).contains("--max-warnings"));
+}
+
+#[test]
+fn lint_reports_findings_with_levels_and_exit_statuses() {
+    let file = "conformance/lint/style/w0006-redundant-else.ratio";
+    // `info` by default: printed, exit 0.
+    let o = ratio(&["lint", file]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("info W0006 [redundant_else]"),
+        "{}",
+        stdout(&o)
+    );
+    // A `deny` makes the exit status 1, by name or by code.
+    for flag in ["redundant_else", "W0006"] {
+        let o = ratio(&["lint", "--deny", flag, file]);
+        assert_eq!(o.status.code(), Some(1), "{flag}");
+        assert!(stdout(&o).contains("error W0006"), "{}", stdout(&o));
+    }
+    // `allow` hides it.
+    let o = ratio(&["lint", "--allow", "redundant_else", file]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(!stdout(&o).contains("W0006"));
+    // Warnings within and over `--max-warnings`.
+    let file = "conformance/lint/usage/w0013-unused-item.ratio";
+    let o = ratio(&["lint", "--max-warnings", "1", file]);
+    assert_eq!(o.status.code(), Some(0), "{}", stdout(&o));
+    let o = ratio(&["lint", "--max-warnings", "0", file]);
+    assert_eq!(o.status.code(), Some(1));
+    // JSON: one object per finding and a final summary.
+    let o = ratio(&["lint", "--json", file]);
+    let text = stdout(&o);
+    let last = text.lines().last().unwrap();
+    assert!(last.starts_with("{\"summary\":"), "{last}");
+    assert!(
+        text.lines()
+            .next()
+            .unwrap()
+            .contains("\"lint\":\"unused_item\"")
+    );
+    // Usage errors.
+    for args in [
+        &["lint", "--fix", "--std", "x"][..],
+        &["lint", "--dry-run", file],
+        &["lint", "--deny", "no_such_lint", file],
+        &["lint", "--max-warnings", "many", file],
+        &["lint"],
+    ] {
+        let o = ratio(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+    }
+}
+
+#[test]
+fn lint_says_nothing_more_on_a_package_with_errors() {
+    let o = ratio(&["lint", "conformance/lint/config/blocked-by-error.ratio"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stdout(&o).contains("C0004"), "{}", stdout(&o));
+    assert!(!stdout(&o).contains("W0"), "{}", stdout(&o));
+}
+
+#[test]
+fn lint_configuration_is_read_from_the_package_and_refused_when_bad() {
+    let dir = scratch("lint-config");
+    fs::write(dir.join("main.ratio"), "fn helper() -> Int {\n  1\n}\n").unwrap();
+    fs::write(
+        dir.join("ratio-lint.json"),
+        "{\"levels\": {\"unused_item\": \"deny\"}}",
+    )
+    .unwrap();
+    let path = dir.to_string_lossy().into_owned();
+    let o = ratio(&["lint", &path]);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    assert!(stdout(&o).contains("error W0013"));
+    // `--no-config` shows the defaults.
+    let o = ratio(&["lint", "--no-config", &path]);
+    assert_eq!(o.status.code(), Some(0));
+    // A bad configuration is a usage error.
+    fs::write(
+        dir.join("ratio-lint.json"),
+        "{\"levels\": {\"nope\": \"deny\"}}",
+    )
+    .unwrap();
+    let o = ratio(&["lint", &path]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("not a lint name"), "{}", stderr(&o));
+}
+
+#[test]
+fn lint_fix_writes_the_golden_text_and_a_second_run_changes_nothing() {
+    let fix_dir = repo().join("conformance/lint/fix");
+    for (name, golden) in [
+        ("w0003-needless-return", "w0003-needless-return.fixed.ratio"),
+        ("w0004-bool-compare", "w0004-bool-compare.fixed.ratio"),
+        (
+            "w0901-unused-suppression",
+            "w0901-unused-suppression.fixed.ratio",
+        ),
+    ] {
+        let dir = scratch(&format!("lint-fix-{name}"));
+        let file = dir.join("main.ratio");
+        fs::copy(fix_dir.join(format!("{name}.ratio")), &file).unwrap();
+        let want = fs::read_to_string(fix_dir.join(golden)).unwrap();
+        let path = file.to_string_lossy().into_owned();
+        // A dry run prints a diff and writes nothing.
+        let before = fs::read_to_string(&file).unwrap();
+        let o = ratio(&["lint", "--fix", "--dry-run", &path]);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", stderr(&o));
+        assert!(stdout(&o).contains("@@"), "{name}: {}", stdout(&o));
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        let o = ratio(&["lint", "--fix", &path]);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", stderr(&o));
+        assert_eq!(fs::read_to_string(&file).unwrap(), want, "{name}");
+        let o = ratio(&["lint", "--fix", &path]);
+        assert_eq!(o.status.code(), Some(0));
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            want,
+            "{name}: a second run"
+        );
+        // The package still checks clean.
+        let o = ratio(&["check", &path]);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", stdout(&o));
+    }
+}
+
+#[test]
+fn lint_fix_removes_an_unused_import_and_reports_the_summary() {
+    let src = repo().join("conformance/lint/fix/w0010-unused-import");
+    let dir = scratch("lint-fix-import");
+    for f in ["main.ratio", "helper.ratio"] {
+        fs::copy(src.join(f), dir.join(f)).unwrap();
+    }
+    let path = dir.to_string_lossy().into_owned();
+    let o = ratio(&["lint", "--fix", "--json", &path]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = stdout(&o);
+    let last = text.lines().last().unwrap();
+    assert!(last.contains("\"fixed\":1"), "{last}");
+
+    let want =
+        fs::read_to_string(repo().join("conformance/lint/fix/w0010-unused-import.fixed.ratio"))
+            .unwrap();
+    assert_eq!(fs::read_to_string(dir.join("main.ratio")).unwrap(), want);
+}

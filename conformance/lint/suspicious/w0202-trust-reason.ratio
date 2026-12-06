@@ -1,0 +1,15 @@
+// expect: lint W0202 at 6:21
+// expect: lint W0202 at 14:21
+// only: W0202
+
+pub fn f(x: Untrusted<Str>) -> Str {
+  trust(x, because: "ok")
+}
+
+pub fn g(x: Untrusted<Str>) -> Str {
+  trust(x, because: "a reason long enough to mean something")
+}
+
+pub fn h(x: Untrusted<Str>) -> Str {
+  trust(x, because: "a reason long enough to mean something")
+}
