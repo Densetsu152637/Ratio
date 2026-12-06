@@ -67,6 +67,7 @@ words! {
         System => "system", Instruct => "instruct", Task => "task", Data => "data",
         Example => "example", Format => "format", Steps => "steps", Context => "context",
         Note => "note", Include => "include", Image => "image", Where => "where",
+        Examples => "examples",
     }
 }
 

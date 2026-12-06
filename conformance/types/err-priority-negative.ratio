@@ -1,0 +1,8 @@
+// expect: check-error C0059 at 6:35
+
+// A negated integer literal is a literal: `priority -1` is outside 1 to 9.
+fn main(q: Untrusted<Str>) -> Prompt {
+  prompt {
+    data q as "question" priority -1
+  }
+}

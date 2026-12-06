@@ -166,7 +166,9 @@ codes! {
     /// A warning: `x<-y` (a comparison) in a block nested in a `do` block, where it cannot bind.
     BindNotAtTop => "C0051",
     /// An internal built-in named in source: `list.comprehend` (what comprehensions lower to),
-    /// or `maybe.unwrap_or` other than called (it is `x ?? d`).
+    /// `model.prioritize_inline` (no built-in: what a section's `priority` clause lowers to is
+    /// an unmarked `include` of `model.prioritize`), or `maybe.unwrap_or` other than called (it
+    /// is `x ?? d`).
     InternalBuiltin => "C0052",
     /// A warning: a trust site (`trust`, `as_task`, `declassify`) whose only guards are
     /// conditions derived from model or tool output, such as a model's confidence (lint
@@ -192,6 +194,10 @@ codes! {
     /// or `via`; an argument for a parameter that reaches one; a function with such a parameter
     /// named as a value (chapter 03, *Stated values*).
     StatedInput => "C0058",
+    /// A `priority` clause on a section that is never trimmed (`system`, `instruct`, `task`,
+    /// `format`, `steps`, `note`), or whose value is a literal outside 1 to 9 (chapter 05,
+    /// "Fitting a prompt"). The number is a placeholder that root assigns at merge.
+    PriorityClause => "C0059",
 }
 
 impl Code {

@@ -1980,7 +1980,7 @@ impl Lowerer<'_> {
         self.enter()?;
         let mut out = Vec::with_capacity(body.sections.len());
         for s in &body.sections {
-            out.push(match &s.kind {
+            let part = match &s.kind {
                 S::System(x) => PromptPart::Section(SectionKind::System, vec![self.expr(x)?]),
                 S::Instruct(x) => PromptPart::Section(SectionKind::Instruct, vec![self.expr(x)?]),
                 S::Task(x) => {
@@ -2002,6 +2002,12 @@ impl Lowerer<'_> {
                 S::Context(x) => PromptPart::Section(SectionKind::Context, vec![self.expr(x)?]),
                 S::Note(x) => PromptPart::Section(SectionKind::Note, vec![self.expr(x)?]),
                 S::Include(x) => PromptPart::Section(SectionKind::Include, vec![self.expr(x)?]),
+                S::Examples { pool, args } => {
+                    // `include model.examples(…)` or `include model.examples_framed(…)`, which
+                    // of them the checker chose by the pool's type.
+                    let call = self.examples_call(s.span, pool, args)?;
+                    PromptPart::Section(SectionKind::Include, vec![call])
+                }
                 S::Data { value, label } | S::Image { value, label } => {
                     let kind = if matches!(s.kind, S::Data { .. }) {
                         SectionKind::Data
@@ -2046,10 +2052,50 @@ impl Lowerer<'_> {
                         body: self.prompt_parts(body)?,
                     }
                 }
+            };
+            out.push(match &s.priority {
+                None => part,
+                Some(priority) => self.prioritised(part, priority, s.span)?,
             });
         }
         self.leave();
         Ok(out)
+    }
+
+    /// The call an `examples` section lowers to, as the checker recorded it at the section's
+    /// span: the pool is the receiver, the named arguments follow in the order written.
+    fn examples_call(&mut self, span: Span, pool: &ast::Expr, args: &[Arg]) -> Res_<Expr> {
+        let Some(info) = self.table().calls.get(&Key::from(span)).cloned() else {
+            return internal(format!(
+                "an `examples` section at {}:{} the checker did not record",
+                span.line, span.col
+            ));
+        };
+        let receiver = self.expr(pool)?;
+        self.finish_call(
+            span,
+            pool,
+            info.callee,
+            &info.type_args,
+            &info.args,
+            Some(receiver),
+            args,
+        )
+    }
+
+    /// `S priority n`: an `include-inline` of `model.prioritize(prompt { S }, n)`, the call as the
+    /// checker recorded it at the word `priority`. The splice adds no included mark, so `S`
+    /// renders as written in place (chapter 05, "Fitting a prompt").
+    fn prioritised(
+        &mut self,
+        part: PromptPart,
+        priority: &ast::Priority,
+        span: Span,
+    ) -> Res_<PromptPart> {
+        let prompt = self.expr_of(ExprKind::Prompt(vec![part]), span);
+        let level = self.expr(&priority.value)?;
+        let call = self.sugar_builtin(priority.at, span, vec![prompt, level])?;
+        Ok(PromptPart::Section(SectionKind::IncludeInline, vec![call]))
     }
 
     // ---- patterns ----

@@ -1329,6 +1329,12 @@ impl Checker<'_> {
         use ast::SectionKind as S;
         let mut d = Flow::CLEAN;
         for section in &body.sections {
+            // A `priority n` decides what `model.fit` drops, so it is read as the section is.
+            let level = section
+                .priority
+                .as_ref()
+                .is_some_and(|p| self.ex(st, &p.value));
+            d |= level;
             d |= match &section.kind {
                 S::System(e)
                 | S::Instruct(e)
@@ -1337,6 +1343,13 @@ impl Checker<'_> {
                 | S::Steps(e)
                 | S::Context(e)
                 | S::Include(e) => self.ex(st, e),
+                S::Examples { pool, args } => {
+                    let mut derived = self.ex(st, pool);
+                    for arg in args {
+                        derived |= self.ex(st, &arg.value);
+                    }
+                    derived
+                }
                 S::Data { value, label } | S::Image { value, label } => {
                     let v = self.ex(st, value);
                     match label {

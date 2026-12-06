@@ -1,0 +1,9 @@
+// expect: parse-error P0014 at 7:57
+
+// A prompt `if … else` takes no `priority` either, after its `else` body.
+fn m(q: Untrusted<Str>, more: Bool) -> Prompt {
+  prompt {
+    instruct "Answer."
+    if more { data q as "more" } else { note "Brief." } priority 3
+  }
+}

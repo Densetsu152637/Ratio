@@ -1,0 +1,26 @@
+// expect: check-error C0059 at 17:24
+// expect: check-error C0059 at 18:24
+// expect: check-error C0059 at 19:19
+// expect: check-error C0059 at 20:17
+// expect: check-error C0059 at 21:22
+// expect: check-error C0059 at 22:22
+// expect: check-error C0059 at 23:35
+// expect: check-error C0059 at 24:24
+
+// A `priority` clause belongs to a section that may be trimmed. The instructing sections
+// (`system`, `instruct`, `task`, `format`, `steps`, `note`) are never trimmed, so they have no
+// priority to set; a literal priority is an integer from 1 to 9.
+type Plan = { goal: Str }
+
+fn main(t: Transcript, q: Untrusted<Str>) -> Prompt {
+  prompt {
+    system "You help." priority 2
+    instruct "Answer." priority 2
+    task "Do it." priority 2
+    format Plan priority 2
+    steps ["Think."] priority 2
+    note "Be brief." priority 2
+    data q as "question" priority 0
+    context t priority 10
+  }
+}

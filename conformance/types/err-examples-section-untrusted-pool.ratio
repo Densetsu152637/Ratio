@@ -1,0 +1,10 @@
+// expect: check-error C0035 at 9:17
+
+// `examples` chooses its built-in by the pool's type: a pool of untrusted text goes through
+// `model.examples_framed`, whose prompt is not a `TrustedPrompt`; a pool of trusted text is.
+fn needs_trusted(p: TrustedPrompt) -> Str { model.prompt_hash(p) }
+
+fn main(own: ExamplePool<Str>, theirs: ExamplePool<Untrusted<Str>>, q: Untrusted<Str>) -> Str {
+  let fine = needs_trusted(prompt { examples own, query: q })
+  needs_trusted(prompt { examples theirs, query: q })
+}

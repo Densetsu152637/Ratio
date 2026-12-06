@@ -16,7 +16,7 @@ use ratio_syntax::ast::{
     Arg, Arm, AssignOp, Attribute, BinaryOp, Block, Catch, ClosureParam, Condition, ConstDecl, Doc,
     Else, EnumDecl, Expr, ExprKind, FieldInit, FieldPattern, FieldType, FnDecl, HarnessDecl, Ident,
     Import, ImportPath, Item, ItemKind, ListItem, ListPattern, Lit, Meta, Module, Param, Pattern,
-    PatternKind, PromptBody, PromptDecl, RecordLit, RecordPattern, Section, SectionKind,
+    PatternKind, Priority, PromptBody, PromptDecl, RecordLit, RecordPattern, Section, SectionKind,
     SourceName, StateDecl, Stmt, StmtKind, StrPart, StringLit, TestDecl, Type, TypeDecl, TypeKind,
     UnaryOp, Variant,
 };
@@ -1218,40 +1218,68 @@ impl Gen {
         PromptBody { sections, span: Z }
     }
 
+    fn section_expr(&mut self, d: u32, simple: bool) -> Expr {
+        if simple { self.simple(d) } else { self.expr(d) }
+    }
+
     fn section(&mut self, d: u32) -> Section {
-        let kind = match self.rng.below(15) {
-            0 => SectionKind::System(self.expr(d)),
-            1 => SectionKind::Instruct(self.expr(d)),
-            2 => SectionKind::Task(self.expr(d)),
+        // With a `priority` clause the section's expressions are `simple`: an expression that ends
+        // in a bare `return` or `break` would read the clause's word as its value.
+        let prio = self.rng.chance(1, 4);
+        let kind = match self.rng.below(17) {
+            0 => SectionKind::System(self.section_expr(d, prio)),
+            1 => SectionKind::Instruct(self.section_expr(d, prio)),
+            2 => SectionKind::Task(self.section_expr(d, prio)),
             3 => SectionKind::Data {
-                value: self.expr(d),
-                label: self.opt(1, 2, |g| g.expr(d)),
+                value: self.section_expr(d, prio),
+                label: self.opt(1, 2, |g| g.section_expr(d, prio)),
             },
             4 => SectionKind::Image {
-                value: self.expr(d),
-                label: self.opt(1, 2, |g| g.expr(d)),
+                value: self.section_expr(d, prio),
+                label: self.opt(1, 2, |g| g.section_expr(d, prio)),
             },
             5 => SectionKind::Example {
                 input: self.simple(d),
-                output: self.expr(d),
+                output: self.section_expr(d, prio),
             },
             6 | 7 => SectionKind::Format(self.ty(2)),
-            8 => SectionKind::Steps(self.expr(d)),
-            9 => SectionKind::Context(self.expr(d)),
-            10 => SectionKind::Note(self.expr(d)),
-            11 => SectionKind::Include(self.expr(d)),
+            8 => SectionKind::Steps(self.section_expr(d, prio)),
+            9 => SectionKind::Context(self.section_expr(d, prio)),
+            10 => SectionKind::Note(self.section_expr(d, prio)),
+            11 => SectionKind::Include(self.section_expr(d, prio)),
             12 | 13 => SectionKind::If {
                 cond: self.simple(d),
                 then: self.prompt_body(d),
                 else_: self.opt(1, 3, |g| g.prompt_body(d)),
             },
-            _ => SectionKind::For {
+            14 => SectionKind::For {
                 pattern: self.pattern(d),
                 iter: self.simple(d),
                 body: self.prompt_body(d),
             },
+            _ => SectionKind::Examples {
+                pool: self.simple(d),
+                args: self.many(0, 2, |g| Arg {
+                    name: Some(g.lower()),
+                    value: g.simple(d),
+                }),
+            },
         };
-        Section { kind, span: Z }
+        // `priority n` follows a section that is not a prompt `if` or `for`.
+        let priority = if prio && !matches!(kind, SectionKind::If { .. } | SectionKind::For { .. })
+        {
+            Some(Priority {
+                at: Z,
+                value: self.simple(d),
+            })
+        } else {
+            None
+        };
+        Section {
+            kind,
+            priority,
+            span: Z,
+        }
     }
 
     // ---- items ----
@@ -1526,6 +1554,8 @@ const EVERY_TAG: &[&str] = &[
     "context",
     "note",
     "include",
+    "examples",
+    "priority",
     "if-section",
     "for-section",
 ];
