@@ -101,7 +101,12 @@ pub(crate) fn holds_prompt(v: &Value) -> bool {
     use crate::value::Repr;
     match &v.repr {
         Repr::Prompt(_) => true,
-        Repr::Tuple(_) | Repr::Record(_) | Repr::List(_) | Repr::Map(_) | Repr::VariantP(_) => {
+        Repr::Tuple(_)
+        | Repr::Record(_)
+        | Repr::Computed(_)
+        | Repr::List(_)
+        | Repr::Map(_)
+        | Repr::VariantP(_) => {
             let mut found = false;
             v.for_each_child(&mut |c| found = found || holds_prompt(c));
             found
@@ -188,7 +193,7 @@ pub(crate) fn redact(v: &Value) -> Value {
         }
         Repr::Tuple(a) => Value::tuple(a.items.iter().map(redact).collect())
             .unwrap_or_else(|_| Value::text(&placeholder(v.scan()))),
-        Repr::Record(r) => {
+        Repr::Record(r) | Repr::Computed(r) => {
             let fields: Vec<(&str, Value)> = r
                 .layout
                 .names

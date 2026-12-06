@@ -91,7 +91,7 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
         }
         Repr::Tuple(a) => array(p, a.items.iter(), out),
         Repr::List(l) => list_array(p, l, out),
-        Repr::Record(r) => {
+        Repr::Record(r) | Repr::Computed(r) => {
             out.push('{');
             for (i, (n, x)) in r.layout.names.iter().zip(r.items.iter()).enumerate() {
                 if full(out) {
@@ -688,7 +688,7 @@ pub(crate) fn encode(
             Json::Object(entries.into_boxed_slice())
         }
         // A `Computed` encodes as its record (for logs and events); it never decodes back.
-        (Type::Computed(inner), Repr::Record(r)) if r.is_computed() => {
+        (Type::Computed(inner), Repr::Computed(r)) => {
             let mut entries = Vec::new();
             for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
                 let labelled = x.clone().with_labels(x.labels | labels);

@@ -86,3 +86,20 @@ fn main() -> Int {
         "4"
     );
 }
+
+#[test]
+fn literals_none_is_the_variant_not_an_absent_option() {
+    // `none` where a `Literals` is expected is its variant (the policy that allows no number);
+    // leaving the field out is the absent option (the `small` default).
+    let p = support::prepared(
+        r"
+fn strict() -> Json { json.encode::<FormalOpts>({ literals: none }) }
+fn absent() -> Json { json.encode::<FormalOpts>({}) }
+fn listed() -> Json { json.encode::<FormalOpts>({ literals: listed }) }
+",
+    );
+    let show = |name: &str| ratio_eval::to_json_text(&p, &support::value(&p, name, Vec::new()));
+    assert_eq!(show("strict"), r#"{"literals":"none"}"#);
+    assert_eq!(show("absent"), "{}");
+    assert_eq!(show("listed"), r#"{"literals":"listed"}"#);
+}

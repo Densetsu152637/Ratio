@@ -62,11 +62,20 @@ pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
         // A `Verified` is written as a fixed token (its digest is keyed per process); the
         // token decodes to nothing, so no proof comes back from a tape.
         Repr::Verified(_) => tag("v", [J::Str(crate::value::VERIFIED_TOKEN.to_owned())]),
-        // A `Computed` is never recorded: no tape, store or cache can check one on its way
-        // back, so what keeps a value past its call (`cached`, `memo`, `once`) refuses it.
-        Repr::Record(r) if r.is_computed() => {
-            return Err("a `Computed` cannot be recorded: only an evaluator makes one".to_owned());
-        }
+        // A `Computed` is written under a tag of its own, so that a request holding one (a
+        // log's data, an effect's argument) digests its fields: but it is never restored, no
+        // tape, store or cache can check one on its way back (`decode` refuses the tag).
+        Repr::Computed(r) => tag(
+            "c",
+            [J::Obj(
+                r.layout
+                    .names
+                    .iter()
+                    .zip(r.items.iter())
+                    .map(|(n, x)| Ok((n.to_string(), encode(x, labels)?)))
+                    .collect::<Result<_, String>>()?,
+            )],
+        ),
         Repr::Record(r) => tag(
             "r",
             [J::Obj(
@@ -181,6 +190,9 @@ pub(crate) fn decode(j: &J) -> Result<Value, String> {
             } else {
                 Value::tuple(items).map_err(fault)?
             }
+        }
+        "c" => {
+            return Err("a `Computed` cannot be restored: only an evaluator makes one".to_owned());
         }
         "r" => {
             let J::Obj(m) = arg(1)? else {

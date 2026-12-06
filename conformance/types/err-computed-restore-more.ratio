@@ -1,0 +1,38 @@
+// expect: check-error C0057 at 19:11
+// expect: check-error C0057 at 20:11
+// expect: check-error C0057 at 21:11
+// expect: check-error C0057 at 32:11
+// expect: check-error C0057 at 33:11
+// expect: check-error C0057 at 38:41
+
+// A model reply may not hold a `Computed` in `model.chat_as`, `model.cascade` or `think.steps`
+// either, and a generic function that decodes or asks for a reply at its type parameter is
+// refused where it is instantiated at a type holding one: called, or named as a value.
+
+type Figure = { n: Computed<Float> }
+
+fn replies(c: Conversation, p: Prompt) -> Int {
+  let a = model.chat_as::<Figure>(c)
+  let b = model.cascade::<Figure>(p, tiers: ["local:small"], min_confidence: 0.5)
+  let d = think.steps::<Figure>(p, ["one"])
+  0
+}
+
+fn decode_as<T>(j: Json) -> Untrusted<T> {
+  json.decode::<T>(j)
+}
+
+fn ask_as<T>(p: Prompt) -> Untrusted<T> {
+  model.generate_as::<T>(p)
+}
+
+fn instantiated(j: Json, p: Prompt) -> Int {
+  let a = decode_as::<Figure>(j)
+  let b = ask_as::<Figure>(p)
+  0
+}
+
+fn by_value() -> Int {
+  let k: fn(Json) -> Untrusted<Figure> = decode_as
+  0
+}

@@ -15,7 +15,7 @@ checker code `C0057` are added, 517 built-ins in all. `TAPE_VERSION` stays 7, th
 version 4 and the IR version 2.
 
 - Chapter 03, a new section *Computed*: the opaque type only an evaluator makes (its own type
-  digest `computed<…>`, read-only fields `value`, `kind`, `object`, `by` and `used`, no literal,
+  digest `computed(T)`, read-only fields `value`, `kind`, `object`, `by` and `used`, no literal,
   spread, conversion or decoder), why it is a type and not a run-time label, its taint, and that
   it has no keyed digest because nothing reads one back.
 - Chapter 06: the `think.formalise` row (*Formal objects*), a new `formal` submodule of `data`
@@ -28,11 +28,12 @@ version 4 and the IR version 2.
   the digest of the built-in table, which gained two entries), so a scorer hash saved in an
   earlier report no longer matches. The prelude gains the shared types, declared last so that no
   earlier enum's index moves.
-- **Readings in this draft.** `Literals`' `none` variant is written `none_` in the checker's
-  prelude (it is a keyword), read as `none`. `think.formalise` and `formal.eval` check and
-  type, and raise `Unsupported` when run: the evaluators and the repair loop arrive with the
-  later changes of the slice, and their rules are written with them. A `Computed` is never
-  recorded by the tape's encoding of a value.
+- **Readings in this draft.** `think.formalise` and `formal.eval` check and type, and raise
+  `Unsupported` when run: the evaluators and the repair loop arrive with the later changes of
+  the slice, and their rules are written with them. A `Computed` is written by the tape's
+  encoding under a tag of its own, so a request holding one digests its fields, and is never
+  restored from a tape, a store or JSON. `Literals` has the variants `small`, `listed` and
+  `none`.
 - **Compatibility.** Additive. No `TAPE_VERSION`, `IR_VERSION` or `HOST_API_VERSION` change. A
   user declaration named like one of the new shared types shadows it in its own module, as for
   every other shared type.

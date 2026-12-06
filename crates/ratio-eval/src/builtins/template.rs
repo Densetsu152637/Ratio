@@ -261,7 +261,7 @@ struct Render {
 /// labels of what was consulted added to `acc` on a miss and to the value on a hit.
 fn child(v: &Value, key: &str, acc: &mut Labels, work: &mut u64) -> Option<Value> {
     match &v.repr {
-        Repr::Record(_) => {
+        Repr::Record(_) | Repr::Computed(_) => {
             let found = v.field(key);
             if found.is_none() {
                 *acc |= v.labels;

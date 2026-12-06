@@ -455,6 +455,25 @@ impl Checker<'_> {
             root = object;
         }
         let place = self.expr(b, target, None);
+        // An assignment through a `Computed` would rebuild one nobody evaluated.
+        let mut walk = target;
+        while let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
+            &walk.kind
+        {
+            let held = self.tables[b.module.0]
+                .type_at(object.span)
+                .map(|t| self.types.resolve(t));
+            if held.is_some_and(|t| matches!(self.types.get(t), crate::types::Ty::Computed(_))) {
+                self.report(
+                    origin,
+                    Code::ComputedUnminted,
+                    target.span,
+                    "a `Computed` cannot be assigned into: only an evaluator makes one".to_owned(),
+                );
+                break;
+            }
+            walk = object;
+        }
         if let ast::ExprKind::Name(name) = &root.kind {
             match b.local(&name.name) {
                 Some(id) if !self.local_info(b, id).mutable => self.report(

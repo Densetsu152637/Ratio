@@ -437,8 +437,8 @@ enum Mechanism { native, grammar }
 // Slice F: formal objects (`think.formalise`, `formal.eval`). `Computed<T>` is a built-in type
 // that only an evaluator makes. Declared last so that no earlier enum's index moves.
 enum FormalKind { expr, regex, constraint }
-// `none` is a keyword: written `none_`, which the checker reads as `none` (as for functions).
-enum Literals { small, listed, none_ }
+// `Literals`' `none` is a keyword: the checker adds it, as it does for `ContextMode`'s.
+enum Literals { small, listed }
 type Solver = { server: Str, tool: Str }
 type FormalOpts = {
   literals?: Literals, consts?: [Float], via?: Solver, show_values?: Bool, max_chars?: Int,

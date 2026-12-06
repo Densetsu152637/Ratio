@@ -46,7 +46,7 @@ fn take_value(v: Value, stack: &mut Vec<Garbage>) {
                 take_values(&mut a.items, stack);
             }
         }
-        Repr::Record(r) => {
+        Repr::Record(r) | Repr::Computed(r) => {
             if let Some(mut r) = Arc::into_inner(r) {
                 take_values(&mut r.items, stack);
             }

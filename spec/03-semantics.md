@@ -120,7 +120,7 @@ the type has. The canonical form is `ratio-type-1;` followed by the type's form,
 definition of each enum met, numbered from 0 in the order first met (depth first, left to
 right):
 `bool`, `int`, `float`, `duration`, `money`, `str`, `user_text`, `brief`, `json`, `quote`, `unit`,
-`untrusted(T)`, `secret(T)`, `opt(T)`, `list(T)`, `map(K,V)`, `tuple(A,B,…)`,
+`untrusted(T)`, `secret(T)`, `computed(T)`, `opt(T)`, `list(T)`, `map(K,V)`, `tuple(A,B,…)`,
 `record("a":A,"b"?:B)` (fields in name order by UTF-8 bytes, names as JSON strings), and `#n` for the n-th enum
 (with its type arguments substituted), defined as `;#n="Name"{"v1","v2":record(…),…}` with the
 variants in declaration order.
@@ -224,7 +224,7 @@ enum Evaluator { local, Mcp { server: Str, tool: Str } }   // server and tool: p
   `C0015`. None of them holds text, so `value` never carries untrusted text; `object` is
   `Untrusted<Str>` even when the program wrote it, so a model's object never reaches an
   instruction position through a `Computed`.
-- **Opaque and nominal.** A `Computed` has its own type digest (`computed<…>` over `T`'s), read-only
+- **Opaque and nominal.** A `Computed` has its own type digest (`computed(T)`, over `T`'s), read-only
   fields, no literal, no spread and no conversion from or to a record or `Json`, and it is never
   the same type as a user record with its fields. A program that writes a record with the same
   fields has a record, which no function that takes a `Computed` accepts. Adding the type does

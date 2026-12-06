@@ -199,9 +199,9 @@ pub(crate) struct RecordData {
     _charge: Charge,
 }
 
-/// The field names of a `Computed` (slice F), in name order: the one layout every `Computed`
-/// shares, so that a record a program wrote, whatever its fields, is never one (a `Computed` is
-/// told by this layout alone, never by its field names).
+/// The field names of a `Computed` (slice F), in name order. A `Computed` is a value of its own
+/// kind (`Repr::Computed`), so no record a program wrote is one, and no field write or rebuild
+/// of a record can give one back.
 fn computed_layout() -> &'static Arc<Layout> {
     static LAYOUT: std::sync::OnceLock<Arc<Layout>> = std::sync::OnceLock::new();
     LAYOUT.get_or_init(|| {
@@ -212,14 +212,6 @@ fn computed_layout() -> &'static Arc<Layout> {
                 .collect(),
         })
     })
-}
-
-impl RecordData {
-    /// Whether this record is a `Computed`, which only an evaluator makes
-    /// ([`Value::computed`]).
-    pub(crate) fn is_computed(&self) -> bool {
-        Arc::ptr_eq(&self.layout, computed_layout())
-    }
 }
 
 /// What every writer of values shows in place of a `Verified`'s digest, which is keyed with a
@@ -424,6 +416,9 @@ pub(crate) enum Repr {
     Tool(Str),
     /// A `Verified`: the proof an example passed its checks (slice X).
     Verified(Proof),
+    /// A `Computed` (slice F): what an evaluator produced, with its kind, object, evaluator and
+    /// operand names. Its fields are read, never written.
+    Computed(Arc<RecordData>),
 }
 
 /// A run-time value with its own secrecy labels.
@@ -579,11 +574,16 @@ impl Value {
         by: Value,
         used: Value,
     ) -> Result<Value, Fault> {
-        Value::new_record(
-            heap,
-            Arc::clone(computed_layout()),
-            vec![by, kind, object, used, value],
-        )
+        Value::computed_of(heap, vec![by, kind, object, used, value])
+    }
+
+    /// A `Computed` of these items, in the layout's order.
+    fn computed_of(heap: &Heap, items: Vec<Value>) -> Result<Value, Fault> {
+        let v = Value::new_record(heap, Arc::clone(computed_layout()), items)?;
+        match v.repr {
+            Repr::Record(r) => Ok(plain(Repr::Computed(r))),
+            other => Ok(plain(other)),
+        }
     }
 
     pub(crate) fn new_list(list: List) -> Value {
@@ -799,7 +799,7 @@ impl Value {
     pub(crate) fn for_each_child(&self, f: &mut dyn FnMut(&Value)) {
         match &self.repr {
             Repr::Tuple(a) => a.items.iter().for_each(f),
-            Repr::Record(r) => r.items.iter().for_each(f),
+            Repr::Record(r) | Repr::Computed(r) => r.items.iter().for_each(f),
             Repr::List(l) => l.for_each(f),
             Repr::Map(m) => m.for_each(&mut |k, v| {
                 f(k);
@@ -828,7 +828,7 @@ impl Value {
     pub(crate) fn meta(&self) -> Option<Meta> {
         Some(match &self.repr {
             Repr::Tuple(a) => a.meta,
-            Repr::Record(r) => r.meta,
+            Repr::Record(r) | Repr::Computed(r) => r.meta,
             Repr::List(l) => l.meta(),
             Repr::Map(m) => m.meta(),
             Repr::VariantP(v) => v.meta,
@@ -888,6 +888,14 @@ impl Value {
                     .map(|c| f(c, heap))
                     .collect::<Result<_, _>>()?;
                 Value::new_record(heap, Arc::clone(&r.layout), items)?
+            }
+            Repr::Computed(r) => {
+                let items = r
+                    .items
+                    .iter()
+                    .map(|c| f(c, heap))
+                    .collect::<Result<_, _>>()?;
+                Value::computed_of(heap, items)?
             }
             Repr::List(l) => {
                 let mut items = Vec::with_capacity(usize::try_from(l.len()).unwrap_or(0));
@@ -1079,7 +1087,7 @@ impl Value {
     #[must_use]
     pub fn field(&self, name: &str) -> Option<Value> {
         match &self.repr {
-            Repr::Record(r) => r
+            Repr::Record(r) | Repr::Computed(r) => r
                 .layout
                 .index(name)
                 .and_then(|i| r.items.get(i))
@@ -1133,6 +1141,7 @@ impl Value {
             Repr::Prompt(_) => "Prompt",
             Repr::Tool(_) => "ToolName",
             Repr::Verified(_) => "Verified",
+            Repr::Computed(_) => "Computed",
         }
     }
 }

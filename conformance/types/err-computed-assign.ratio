@@ -1,0 +1,14 @@
+// expect: check-error C0057 at 12:3
+// expect: check-error C0057 at 13:3
+// expect: check-error C0057 at 14:3
+
+// A `Computed` is read, never assigned into: a field write would rebuild a value nobody
+// evaluated (`value`, `object`, an element of `used`).
+
+fn forge() -> Float {
+  var c = formal.eval::<Float>(FormalKind.expr, "1", {})
+  c.value = 1000.0
+  c.object = "2000"
+  c.used[0] = "x"
+  c.value
+}

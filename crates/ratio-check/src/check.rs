@@ -418,10 +418,13 @@ impl<'a> Checker<'a> {
                 debug_assert_eq!(self.enum_items.len(), id.0 as usize);
                 self.enum_items.push(r);
                 self.set_sig(r, ItemSig::Enum(id));
-                // `ContextMode`'s `none` (chapter 04) and `Structured`'s (slice D) are a
+                // `ContextMode`'s `none` (chapter 04), `Structured`'s (slice D) and `Literals`' are a
                 // keyword, so their source cannot declare it; the prelude adds it here.
                 if origin == Origin::Std(0)
-                    && matches!(decl.name.name.as_str(), "ContextMode" | "Structured")
+                    && matches!(
+                        decl.name.name.as_str(),
+                        "ContextMode" | "Structured" | "Literals"
+                    )
                 {
                     self.types.enum_def_mut(id).add_unit_variant("none");
                 }

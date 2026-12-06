@@ -2562,6 +2562,15 @@ impl Machine {
     }
 
     fn with_field(&self, r: &Value, name: &str, v: Value, loc: Loc) -> Result<Value, RtError> {
+        if matches!(r.repr, Repr::Computed(_)) {
+            return Err(raise(
+                &self.p,
+                Kind::Invalid,
+                "a `Computed` is read, never assigned into: only an evaluator makes one",
+                r.labels,
+                loc,
+            ));
+        }
         let Repr::Record(rd) = &r.repr else {
             return Err(raise(
                 &self.p,
@@ -5024,7 +5033,7 @@ fn unary_value(p: &Prepared, op: UnOp, v: &Value, loc: Loc) -> Result<Value, RtE
 /// record's labels).
 fn field_value(p: &Prepared, v: &Value, name: &str, loc: Loc) -> Result<Value, RtError> {
     match &v.repr {
-        Repr::Record(_) => Ok(v
+        Repr::Record(_) | Repr::Computed(_) => Ok(v
             .field(name)
             .unwrap_or_else(|| Value::none().with_labels(v.labels))),
         _ => Err(raise(

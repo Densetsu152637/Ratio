@@ -76,15 +76,37 @@ pub harness shown(c: Computed<Float>) -> Untrusted<Str> { text.show(c) }
 }
 
 #[test]
-fn it_is_never_recorded_but_a_record_of_its_fields_is() {
-    let v = half();
-    for labels in [false, true] {
-        let err = crate::tape::codec::encode(&v, labels).unwrap_err();
-        assert!(err.contains("Computed"), "{err}");
+fn it_digests_by_its_fields_but_is_never_restored() {
+    use crate::tape::codec::{decode, encode, request_text};
+    let other = Value::computed(
+        &Heap::unmetered(),
+        Value::float(0.75),
+        Value::text("expr"),
+        Value::text("a / 2"),
+        Value::text("local"),
+        Value::new_list(
+            crate::plist::List::from_vec(&Heap::unmetered(), vec![Value::text("a")]).unwrap(),
+        ),
+    )
+    .unwrap();
+    // Two different values give different request digests (a request holding one is not a
+    // constant), the same value the same.
+    let args = |v: &Value| vec![(std::sync::Arc::<str>::from("data"), v.clone())];
+    let (a, b) = (
+        request_text("log.info", &args(&half())),
+        request_text("log.info", &args(&other)),
+    );
+    assert_ne!(a, b);
+    assert_eq!(a, request_text("log.info", &args(&half())));
+    // What was encoded is refused on the way back, in a list as well.
+    for v in [half(), Value::list(vec![half()]).unwrap()] {
+        for labels in [false, true] {
+            let j = encode(&v, labels).unwrap();
+            let err = decode(&j).unwrap_err();
+            assert!(err.contains("Computed"), "{err}");
+        }
     }
-    let inside = Value::list(vec![half()]).unwrap();
-    assert!(crate::tape::codec::encode(&inside, false).is_err());
-    // A record a program wrote, with the same fields, is a record: nothing marks it.
+    // A record a program wrote with the same fields is a record: it encodes and decodes.
     let same = Value::record(vec![
         ("by", Value::text("local")),
         ("kind", Value::text("expr")),
@@ -93,5 +115,9 @@ fn it_is_never_recorded_but_a_record_of_its_fields_is() {
         ("value", Value::float(0.5)),
     ])
     .unwrap();
-    assert!(crate::tape::codec::encode(&same, false).is_ok());
+    assert!(decode(&encode(&same, false).unwrap()).is_ok());
+    assert_ne!(
+        encode(&same, false).unwrap().text(),
+        encode(&half(), false).unwrap().text()
+    );
 }

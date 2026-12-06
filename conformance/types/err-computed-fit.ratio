@@ -1,10 +1,11 @@
-// expect: check-error C0015 at 13:19
 // expect: check-error C0015 at 14:19
-// expect: check-error C0015 at 17:11
-// expect: check-error C0015 at 22:11
-// expect: check-error C0015 at 27:11
-// expect: check-error C0015 at 32:11
-// expect: check-error C0015 at 37:11
+// expect: check-error C0015 at 15:19
+// expect: check-error C0015 at 18:11
+// expect: check-error C0015 at 23:11
+// expect: check-error C0015 at 28:11
+// expect: check-error C0015 at 33:11
+// expect: check-error C0015 at 38:11
+// expect: check-error C0015 at 43:11
 
 // What an evaluator produces is an `Int`, `Float`, `Bool`, `Sat` or `[Span]`, and an operand
 // record is numbers, `Quote`s, `Computed`s and lists of them (text for a regex only): anything
@@ -35,5 +36,10 @@ fn regex_wants_text(n: Int) -> Int {
 
 fn not_a_record(n: Int) -> Int {
   let c = formal.eval::<Float>(expr, "1 + 1", n)
+  0
+}
+
+fn variable_kind(k: FormalKind) -> Int {
+  let c = formal.eval::<Str>(k, "1 + 1", {})
   0
 }

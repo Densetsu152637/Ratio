@@ -983,39 +983,47 @@ impl Checker<'_> {
             ("formal", "eval") => 0,
             _ => return,
         };
+        let t = named
+            .iter()
+            .find(|(n, _)| n == "T")
+            .map(|(_, t)| self.types.resolve(*t))
+            .filter(|t| {
+                *t != TypeId::ERROR && !self.types.has_vars(*t) && !self.types.has_params(*t)
+            });
+        // Whatever the kind, a `Computed` holds only what an evaluator produces.
+        if let Some(t) = t
+            && !self.computed_result_fits(t)
+        {
+            let shown = self.types.display(t);
+            self.report(
+                b.origin(),
+                Code::TypeArguments,
+                span,
+                format!("`{module}.{fname}`'s `T` is `{shown}`: an evaluator produces an `Int`, `Float`, `Bool`, `Sat` or `[Span]`"),
+            );
+            return;
+        }
         let Some(Some(ArgSource::Arg(slot))) = slots.get(index) else {
             return;
         };
         let at = args[*slot].value.span;
-        let Some(&crate::tables::Res::Variant(e, i)) = self.tables[b.module.0]
+        let Some(&crate::tables::Res::Variant(kinds, variant)) = self.tables[b.module.0]
             .res
             .get(&crate::tables::Key::from(at))
         else {
             return;
         };
-        if self.prelude_enum("FormalKind") != Some(e) {
+        if self.prelude_enum("FormalKind") != Some(kinds) {
             return;
         }
-        let kind = self.types.enum_def(e).variants[i].name.clone();
-        let t = named
-            .iter()
-            .find(|(n, _)| n == "T")
-            .map(|(_, t)| self.types.resolve(*t));
-        if let Some(t) = t
-            && t != TypeId::ERROR
-            && !self.types.has_vars(t)
-            && !self.types.has_params(t)
-        {
-            let list_of_span = |this: &Self| {
-                this.computed_result_fits(t) && matches!(this.types.get(t), Ty::List(_))
-            };
+        let kind = self.types.enum_def(kinds).variants[variant].name.clone();
+        if let Some(t) = t {
+            let list_of_span = |this: &Self| matches!(this.types.get(t), Ty::List(_));
             let ok = match kind.as_str() {
                 "expr" => matches!(self.types.get(t), Ty::Int | Ty::Float | Ty::Bool),
                 "regex" => matches!(self.types.get(t), Ty::Int | Ty::Bool) || list_of_span(self),
                 "constraint" => {
-                    matches!(self.types.get(t), Ty::Bool)
-                        || (self.computed_result_fits(t)
-                            && matches!(self.types.get(t), Ty::Enum(..)))
+                    matches!(self.types.get(t), Ty::Bool | Ty::Enum(..))
                 }
                 _ => true,
             };
