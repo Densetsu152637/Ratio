@@ -1,0 +1,6 @@
+// expect: parse-ok
+
+/// One.
+pub fn one() -> Int {
+  1
+}

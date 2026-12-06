@@ -1,0 +1,15 @@
+// expect: lint W0103 at 8:10
+// expect: lint W0103 at 14:3
+// only: W0103
+
+pub fn f(c: Bool) -> Int {
+  if c {
+    1
+  } else {
+    1
+  }
+}
+
+pub fn g(x: Int) -> Bool {
+  x == x
+}

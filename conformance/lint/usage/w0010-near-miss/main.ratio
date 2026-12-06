@@ -1,0 +1,8 @@
+// expect: lint-ok
+// near-miss: W0010
+
+import "./helper.ratio"
+
+pub fn f() -> Int {
+  helper.one()
+}

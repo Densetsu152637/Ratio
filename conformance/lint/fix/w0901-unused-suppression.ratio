@@ -1,0 +1,8 @@
+// expect: lint W0901 at 5:8
+// expect: lint-fix W0901 -> w0901-unused-suppression.fixed.ratio
+// only: W0901
+
+@allow(needless_return)
+pub fn f() -> Int {
+  1
+}

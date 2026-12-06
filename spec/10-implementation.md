@@ -583,6 +583,13 @@ are committed; 27 is optional and 28 waits on the code-mode decision (chapter 08
 | 27 (optional) | Resume by replay | Both | Ratio: resuming an entry from a tape. Imperium: the journal and restart wiring. After a daemon restart mid-turn, re-run the entry from the journal's tape to rebuild the interpreter state, then continue live | Restart tests: the resumed turn makes no duplicate tool calls |
 | 28 (pending the code-mode decision) | Harnesses from code mode | Imperium | Option B of chapter 08 if the user chooses it, after code mode's own security review | As specified with the decision |
 
+**Stage L, `ratio lint`** is lettered, as stage C is, so it adds no number to the table. It is a
+Ratio pull request series: a lint engine and the `W` diagnostic series ([Lint rules](#lint-rules)),
+the `ratio lint` command, and `conformance/lint/`. It lands in groups (the engine and its first
+rule, configuration and suppression, the style, usage and suspicious-pattern rules, the command
+and its `--fix` write path, the boundary tests, and the dogfood run over `std/`); the rules that
+need slice S, slice F or the language-ready notice follow them.
+
 ## The conformance suite
 
 `conformance/` at the root of this repository holds `.ratio` files grouped by chapter (`syntax`, `names`, `types`,
@@ -778,6 +785,37 @@ the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 | `C0058` | A value a model or another agent stated (chapter 03, *Stated values*) as an input of a formal evaluation: an operand of `formal.eval` or `think.formalise`, the haystack of a `Quote` operand, an element of `consts`, the `object` of `formal.eval`, or `via`; an argument for a parameter that reaches one; a function with such a parameter named as a value |
 | `C0059` | A `priority` clause on a section that is never trimmed (`system`, `instruct`, `task`, `format`, `steps`, `note`), or whose value is an integer literal, or a negated one (`-1`), outside 1 to 9 (slice S). The number is provisional until the slice merges |
 
+The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
+Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker
+never reads one. Codes are never reused. `W0201` is **planned**: it is not registered, and no
+conformance file requires it, until the node that adds it lands.
+
+| Code | Lint name | Default | Diagnostic |
+| --- | --- | --- | --- |
+| `W0001` | `naming_case` | info | An identifier that does not follow chapter 02's naming convention |
+| `W0002` | `missing_doc` | info | A `pub` harness, function, type, enum or prompt with no `///` |
+| `W0003` | `needless_return` | warn | `return e` as the last statement of a function or harness body |
+| `W0004` | `bool_literal_compare` | warn | `x == true`, `x != false`, `x == false` or `x != true` on a `Bool` |
+| `W0005` | `deep_nesting` | info | Blocks nested deeper than the option `max_depth` (default 6) |
+| `W0006` | `redundant_else` | info | An `else` after a branch that always returns, breaks, continues or raises |
+| `W0010` | `unused_import` | warn | An import whose name (or each selected name) is never used; a method call `x.f()` or a stage `\|> .f()` uses `f` |
+| `W0011` | `unused_binding` | warn | A `let`, `var` or pattern variable that is never read; `_`-prefixed names are exempt |
+| `W0012` | `unused_param` | info | A parameter of a private function that is never read |
+| `W0013` | `unused_item` | warn | A private function, constant, type, enum or prompt that is never named (a method call `x.f()` or a stage `\|> .f()` names `f`); `_`-prefixed names are exempt |
+| `W0014` | `var_never_assigned` | info | A `var` that is never assigned after its declaration |
+| `W0101` | `unreachable_code` | warn | A statement after `return`, `break`, `continue` or `raise` |
+| `W0102` | `constant_condition` | warn | `if true`, `if false`, `while false`, a `match` on a literal |
+| `W0103` | `identical_branches` | warn | Both branches of an `if` are the same text; `a == a`, `a and a` on a plain name, except `a == a` and `a != a` on a `Float` or `Float?` (the `NaN` test, chapter 02) |
+| `W0105` | `empty_catch` | warn | A `catch` whose handler is an empty block `{}` |
+| `W0107` | `unbounded_loop` | warn | A `loop` with no `break`, `return`, `raise` or `?` in it |
+| `W0202` | `trust_reason_trivial` | warn | `trust`, `as_task` or `declassify` whose `because:` is a literal under 8 characters, or repeats another site's literal |
+| `W0203` | `unpinned_import` | info | A `plugin:` or `user:` import with no version range |
+| `W0901` | `unused_suppression` | warn | An `@allow(lint)` argument that silenced nothing; not reported in a file whose work budget ran out |
+| `W0902` | `too_many_findings` | info | The per-file finding cap was reached; later findings are dropped |
+| `W0903` | `budget_spent` | warn | The per-file work budget ran out; the rest of the file was not linted |
+
+Registered later in stage L, and not yet in this table: `W0104`, `W0106`, `W0108` and `W0201`.
+
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,
 `lex-error`, `tokens:`, `parse-ok`, `parse-error`, `tree:` and `option:` lines and skips the later
@@ -824,6 +862,9 @@ scorer hash, runs, `pass_at`, limits, budget), the same report twice and its com
 itself, a replay under a changed prompt, and a scorer inside the package under test. Live
 scoring is the engine's (chapter 08, *Running a suite live*): a host that builds `RunResult`s
 formats nothing itself.
+From stage L, `ratio lint` runs `conformance/lint/` (the lint runner,
+`crates/ratio-lint/tests/conformance.rs`; the header lines are described under
+[Lint rules](#lint-rules)); the syntax runner treats these as later-stage expectations.
 `conformance/spec-map.txt` names the chapters each directory tests (above). Three coverage checks
 keep the suite honest:
 
@@ -841,6 +882,95 @@ keep the suite honest:
   message follows a labelled message it was produced after, that labelled engine state (plan,
   aids' state, title, authored source) stays labelled through forks, branches, kept-context blocks
   and compaction, and that re-injecting it labels the receiving conversation.
+
+## Lint rules
+
+`ratio lint` (stage L) is advice. `ratio check` decides what may load and run; lint never changes
+what `check` accepts or prints, and no host consults a `W` finding to load, pin or approve a
+package. The test for where a rule lives: if breaking it makes a program unsafe or ill-typed it is
+a `C` code; if a careful author could write it on purpose it is a lint.
+
+**Order.** `ratio lint` runs the check front end first and prints its diagnostics unchanged. A
+package with any `P`, `N` or `C` error gets nothing more from lint and exits with `check`'s status.
+Otherwise lint runs its rules over every module of the named package (not the packages it
+imports).
+
+**Names and levels.** Each rule has a code in the `W` series and a snake_case lint name, which is
+the key in configuration and the argument of `@allow`. A rule is at one level: `allow` (off),
+`info`, `warn` or `deny`; the registry gives each rule's default. Only `deny` makes the exit status
+1; `info` does not count toward `--max-warnings`. The checker warnings that carry a lint name
+(`shadowed_binding`, `C0031`; `model_guard`, `C0039` and `C0053`) are configurable in
+`ratio lint` too: at the configured level lint's line replaces the checker's (one line per
+finding), `deny` prints it as an error, and `allow` hides it in lint's output only. `ratio check`
+always prints its warning.
+
+**Suppression.** `@allow(lint_name)` on the enclosing item silences that lint inside the item and
+nothing else; it cannot silence a `C` error. Lint names and tool names share the `@allow`
+namespace; an argument that is no known lint name is a tool name. Adding or removing an `@allow`
+changes the package's IR hash. A name in `@allow` that silenced nothing is `W0901`. A command-line
+level (`--allow`, `--warn`, `--deny`) beats `@allow`, with one exception for now: the checker
+itself honours `@allow(model_guard)` and reports nothing for the site, so `--deny model_guard` (or
+`--warn`) cannot bring such a site back until the checker exposes its guarded sites to lint (part
+two, below).
+
+**Configuration.** `ratio-lint.json` at the package root (found only there) holds `version` (1),
+`levels` (lint name to level), `paths` (a list of `glob` and `levels`, later wins; the glob language
+is `*`, `**` and `?`, matched against the module's path in the package) and `options` (`deep_nesting`
+takes `max_depth`). Unknown or duplicate keys, unknown lint names, a file over 64 KiB or nested
+deeper than 8 are refused (exit status 2). Precedence, highest first: the command line, `@allow` on
+the item, per-path configuration, package configuration, the registry default. The configuration
+can only change lint levels, so a package can silence its own warnings; the summary counts what was
+silenced and `--no-config` shows everything.
+
+**Fixes.** A finding may carry a fix: a set of text edits and an applicability. `safe` means
+meaning-preserving and re-checks clean in memory; `suggested` is shown and applied only with
+`--fix-suggested`. A `safe` fix may change the IR hash (removing an import or editing `@allow`
+does), so `--fix` reports every file whose hash changed: an approval pinned to a hash must be
+renewed. `--fix` needs a clean `check`, writes only the named package's files and never touches a
+`std:` package. It works in rounds in memory: it applies the fixes that do not overlap, re-checks
+and re-lints the whole package, and repeats until no fix applies (at most 8 rounds), so one run
+reaches the result a second run would (`return x == true` becomes `x`). If fixes still apply after
+the eighth round, it writes what it has and says on standard error that the result is not a
+fixed point. If a fixed text would not
+parse or the package would not re-check, it abandons the whole package: no file of it is written.
+Otherwise it writes every changed file or none: each must still be a plain file holding the text
+that was read, every new text is written to a synced temp file beside its file, with the file's
+permissions, before any is renamed into place. Each file is read once more just before its rename;
+if it changed since the check, or a rename fails, nothing more is renamed and the files already
+replaced get their old text back, so a concurrent edit is never overwritten.
+`--dry-run` prints the changes as a diff and writes nothing; with `--json` the diff goes to
+standard error, so standard output stays JSON lines.
+
+**Command line.**
+
+```text
+ratio lint [--json] [--std] [--config <file> | --no-config]
+           [--allow <name|code>]... [--warn <name|code>]... [--deny <name|code>]...
+           [--max-warnings <n>] [--fix [--dry-run] [--fix-suggested]] <path>...
+ratio lint --list [--json]
+ratio lint --explain <name|code>
+```
+
+Exit status: 0 when there is no check error, no `deny` finding and the warnings are within
+`--max-warnings`; 1 for a check error, a `deny` finding, `--max-warnings` exceeded or a fix
+abandoned; 2 for a usage error, a bad configuration, an unreadable path or an unknown name given to
+`--explain`.
+
+**Limits.** Lint is linear in the syntax tree. Each file has a work budget (`W0903` when spent, never a panic), a cap of 1000 findings (`W0902`), and the configuration is capped at 64 KiB.
+
+**Conformance.** `conformance/lint/<group>/` holds one-file packages and folders as `types/`
+does. A file's header lists its findings: `// expect: lint-ok`, `// expect: lint W0004 at 7:13`
+(one line per finding; an optional `level deny` words), `// expect: lint-fix W0004 -> name.fixed.ratio`,
+`// expect: lint-blocked C0004` (the package has this check error; lint says nothing more),
+`// config: {json}`, `// flags: --deny missing_doc`, `// only: W0004 W0010` (compare the findings
+of these codes only) and `// near-miss: W0004` (the file must not fire these codes; with
+`lint-ok` it is that rule's near miss). Every registered `W` code has at least one file that fires
+it and one near miss that must not.
+
+**Part two.** Stage L's first pull request leaves these to the second: the fix of `W0006`; the
+`suggested` fixes of `W0001`, `W0011` and `W0014` (until then `--fix-suggested` has nothing of
+theirs to apply); `W0901` for a `ratio-lint.json` entry that silenced nothing; and the checker's
+guarded-site facts that let `--deny model_guard` re-emit a site under `@allow(model_guard)`.
 
 ## Testing principles
 

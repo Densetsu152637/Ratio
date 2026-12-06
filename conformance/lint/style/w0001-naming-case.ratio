@@ -1,0 +1,15 @@
+// expect: lint W0001 at 8:6
+// expect: lint W0001 at 10:22
+// expect: lint W0001 at 12:4
+// expect: lint W0001 at 12:10
+// expect: lint W0001 at 13:7
+// only: W0001
+
+type bad_type = { n: Int }
+
+enum Shape { circle, wide { w: Int } }
+
+fn BadFn(BadParam: Int) -> Int {
+  let BadLocal = BadParam
+  BadLocal
+}

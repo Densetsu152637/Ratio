@@ -1,0 +1,11 @@
+// expect: lint W0006 at 7:10
+// only: W0006
+
+pub fn f(a: Bool) -> Int {
+  if a {
+    return 1
+  } else {
+    assert(a)
+  }
+  2
+}

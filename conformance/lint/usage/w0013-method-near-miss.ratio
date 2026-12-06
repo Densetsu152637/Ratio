@@ -1,0 +1,18 @@
+// expect: lint-ok
+// near-miss: W0013
+
+fn twice(n: Int) -> Int {
+  n * 2
+}
+
+fn bump(n: Int, by: Int) -> Int {
+  n + by
+}
+
+fn _kept_for_later() -> Int {
+  1
+}
+
+pub fn f(x: Int) -> Int {
+  x.twice() |> .bump(1)
+}

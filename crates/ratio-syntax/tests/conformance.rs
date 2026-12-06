@@ -112,6 +112,10 @@ fn parse(path: &Path, text: &str) -> Result<Case, String> {
                     | "test-pass" | "test-fail",
                     ..,
                 ] => case.other_stage = true,
+                // Stage L's (`conformance/lint/`, run by `ratio-lint`'s runner): `lint-ok`,
+                // `lint W0004 at 7:13`, `lint-fix`, `lint-blocked`, and the CLI's `lint-hidden`,
+                // `lint-hash` and `lint-exit`.
+                [word, ..] if word.starts_with("lint") => case.other_stage = true,
                 _ => {
                     return Err(format!(
                         "{}: unknown expectation `{expect}`",
@@ -129,6 +133,10 @@ fn parse(path: &Path, text: &str) -> Result<Case, String> {
             || rest.starts_with("builtin: ")
             || rest.starts_with("case ")
             || rest.starts_with("labels ")
+            || rest.starts_with("config: ")
+            || rest.starts_with("flags: ")
+            || rest.starts_with("only: ")
+            || rest.starts_with("near-miss: ")
         {
             // `fixture:` is stage 11's; `source:` names the specification block an `examples` file
             // equals (stage 23, `ratio`'s `tests/examples.rs`); `arg:` is stage 7's data corpus; `builtin:`, `case` and
@@ -152,7 +160,7 @@ fn parse(path: &Path, text: &str) -> Result<Case, String> {
             }
         } else {
             return Err(format!(
-                "{}: unknown header directive `{line}` (expect:, tokens:, tree:, option:, fixture:, builtin:, case or labels)",
+                "{}: unknown header directive `{line}` (expect:, tokens:, tree:, option:, fixture:, builtin:, case, labels, config:, flags:, only: or near-miss:)",
                 path.display()
             ));
         }

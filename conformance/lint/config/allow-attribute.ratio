@@ -1,0 +1,7 @@
+// expect: lint-ok
+// near-miss: W0013 W0901
+
+@allow(unused_item)
+fn helper() -> Int {
+  1
+}
