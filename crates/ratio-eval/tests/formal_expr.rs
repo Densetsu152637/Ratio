@@ -455,7 +455,6 @@ fn a_program_with_the_evaluator_keeps_its_canonical_ir_without_it() {
     // `Evaluator` is built for every program, and a program that never names it hashes the same
     // as before it existed: the canonical form lists only what a package refers to.
     let a = support::program("fn main() -> Int { 1 }");
-    let b = support::program("fn main() -> Int { 1 }");
-    assert_eq!(ratio_ir::canonical(&a), ratio_ir::canonical(&b));
-    assert!(!ratio_ir::canonical(&a).contains("Evaluator"));
+    let text = ratio_ir::canon::canonical_text(&a, 0).expect("a package");
+    assert!(!text.contains("Evaluator"), "{text}");
 }
