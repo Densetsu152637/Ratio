@@ -1,0 +1,9 @@
+// expect: check-error C0004 at 6:3
+
+// A `Computed` has no literal: a record with its fields is not one.
+
+fn forge() -> Computed<Float> {
+  { value: 1.0, kind: FormalKind.expr, object: "1", by: Evaluator.local, used: [] }
+}
+
+fn main() -> Int { 0 }

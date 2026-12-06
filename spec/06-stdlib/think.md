@@ -120,6 +120,17 @@ fit's counts and the excerpt check (chapter 05) are charged as there. No summari
 offered. The check is a pure function of the recorded replies, so replay needs no new tape
 entry.
 
+## Formal objects
+
+| Built-in | Signature | Semantics | Fails with | Needs |
+| --- | --- | --- | --- | --- |
+| `think.formalise` | `<T, Operands>(p: Prompt, kind: FormalKind, operands: Operands, formal: FormalOpts = {}, validate: fn(Computed<T>) -> [Str] = none, opts: GenOpts = {}) -> Formalised<T>` | Asks the model to write a formal object of `kind` for the task in `p`, over the named `operands`; an evaluator evaluates it; on a structured error the model is asked to repair it, at most `opts.repairs` times (2 when absent). Returns `Done { value, attempts }` with the `Computed<T>` or `Failed { why, errors, object?, attempts }`. A `match` on the result must handle `Failed`, and a reply that never validates ends as `Failed`, never `SchemaMismatch`. The kinds, the operand rules and the evaluators are in [`formal`](data.md#formal) | `Invalid` (a `T` the kind cannot produce, an operand the kind cannot take, a bound exceeded before any call, a `Quote` operand that is not a number, `constraint` without `via`), `ModelFailed`, `Denied`, `ToolFailed` (solver transport) | `model ×1..1+repairs`, plus `tool:mcp__<server>__<tool>` ×attempts with `via` |
+
+`T` is what the kind produces: `Int`, `Float`, `Bool`, `Sat` or `[Span]`. The result `Done.value`
+is a `Computed<T>` (chapter 03): the value, the object the model wrote, and which evaluator ran
+it. The checker refuses a `T` the kind cannot produce, written as a literal `kind`, and an
+operand record that does not fit `Operands`, as `C0015`.
+
 ## Search
 
 | Built-in | Signature | Semantics | Fails with | Needs |

@@ -84,6 +84,9 @@ pub enum Bound {
     Countable,
     /// `P` (`model.prioritize`): a `Prompt` or a `TrustedPrompt`, kept as written.
     Prompt,
+    /// `Operands` (`think.formalise`, `formal.eval`): a record of numbers, quotes and computed
+    /// values, or lists of them (and text, for a regex), at most 64 fields.
+    Operands,
 }
 
 /// A field of a record type.
@@ -135,6 +138,9 @@ pub enum Ty {
     ToolSet,
     Handle(Handle),
     Task(TypeId),
+    /// `Computed<T>`: a value an evaluator computed (slice F). An opaque nominal built-in with
+    /// read-only fields, no literal, spread, conversion or decoder.
+    Computed(TypeId),
     Option(TypeId),
     List(TypeId),
     Map(TypeId, TypeId),
@@ -511,7 +517,12 @@ impl Types {
     fn parts(&self, t: TypeId) -> Vec<(TypeId, Variance)> {
         let co = Variance::Covariant;
         match self.get(t) {
-            Ty::Task(a) | Ty::Option(a) | Ty::List(a) | Ty::Secret(a) | Ty::Untrusted(a) => {
+            Ty::Task(a)
+            | Ty::Computed(a)
+            | Ty::Option(a)
+            | Ty::List(a)
+            | Ty::Secret(a)
+            | Ty::Untrusted(a) => {
                 vec![(*a, co)]
             }
             Ty::Map(k, v) => vec![(*k, Variance::Invariant), (*v, co)],
@@ -633,7 +644,8 @@ impl Types {
                 child(*t);
                 flags |= SECRET;
             }
-            Ty::Untrusted(t) => {
+            // A `Computed`'s `object` is untrusted text.
+            Ty::Untrusted(t) | Ty::Computed(t) => {
                 child(*t);
                 flags |= TAINTED;
             }
@@ -695,6 +707,11 @@ impl Types {
 
     pub fn secret(&mut self, t: TypeId) -> TypeId {
         self.wrap(t, Ty::Secret)
+    }
+
+    /// `Computed<T>`.
+    pub fn computed(&mut self, t: TypeId) -> TypeId {
+        self.wrap(t, Ty::Computed)
     }
 
     fn wrap(&mut self, t: TypeId, make: fn(TypeId) -> Ty) -> TypeId {
@@ -843,6 +860,10 @@ impl Types {
                 let a = go(self, a);
                 self.task(a)
             }
+            Ty::Computed(a) => {
+                let a = go(self, a);
+                self.computed(a)
+            }
             Ty::Option(a) => {
                 let a = go(self, a);
                 self.option(a)
@@ -956,6 +977,10 @@ impl Types {
                 let a = go(self, a);
                 self.task(a)
             }
+            Ty::Computed(a) => {
+                let a = go(self, a);
+                self.computed(a)
+            }
             Ty::Option(a) => {
                 let a = go(self, a);
                 self.option(a)
@@ -1031,6 +1056,8 @@ impl Types {
                 | Ty::Param(_)
                 | Ty::Handle(_)
                 | Ty::Task(_)
+                // A model's JSON cannot give one.
+                | Ty::Computed(_)
                 | Ty::Fn(..)
                 | Ty::Harness(..)
                 | Ty::Transcript
@@ -1076,6 +1103,41 @@ impl Types {
             }
             match self.get(x).clone() {
                 Ty::Verified => return true,
+                Ty::Enum(id, _) => {
+                    for i in 0..self.enum_def(id).variants.len() {
+                        if let Some(p) = self.payload(x, i) {
+                            work.push(p);
+                        }
+                    }
+                }
+                Ty::Untrusted(inner) if matches!(self.get(inner), Ty::Enum(..)) => {
+                    let id = self.as_enum(x).unwrap_or(EnumId(0));
+                    for i in 0..self.enum_def(id).variants.len() {
+                        if let Some(p) = self.payload(x, i) {
+                            work.push(p);
+                        }
+                    }
+                }
+                _ => work.extend(self.parts(x).into_iter().map(|(p, _)| p)),
+            }
+        }
+        false
+    }
+
+    /// Whether `t` is or holds a `Computed` anywhere (an enum's payloads included). Fails
+    /// closed: out of budget, `true`.
+    pub fn holds_computed(&mut self, t: TypeId) -> bool {
+        let mut seen: HashSet<TypeId> = HashSet::new();
+        let mut work = vec![t];
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            if !self.burn() {
+                return true;
+            }
+            match self.get(x).clone() {
+                Ty::Computed(_) => return true,
                 Ty::Enum(id, _) => {
                     for i in 0..self.enum_def(id).variants.len() {
                         if let Some(p) = self.payload(x, i) {
@@ -1255,6 +1317,11 @@ impl Types {
             Ty::Handle(h) => out.push_str(h.name()),
             Ty::Task(a) => {
                 out.push_str("Task<");
+                self.write(*a, out);
+                out.push('>');
+            }
+            Ty::Computed(a) => {
+                out.push_str("Computed<");
                 self.write(*a, out);
                 out.push('>');
             }

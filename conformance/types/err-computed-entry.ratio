@@ -1,0 +1,16 @@
+// expect: check-error C0057 at 9:32
+// expect: check-error C0057 at 14:9
+
+// An entry's parameters and result cross the session, which cannot check a `Computed`.
+
+type Handoff = { figure: Computed<Float> }
+
+@task
+pub harness take(t: TaskInput, c: Computed<Float>) -> Report {
+  { text: "x", ok: true }
+}
+
+@turn
+harness give(t: Turn) -> Handoff {
+  give(t)
+}

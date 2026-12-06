@@ -182,6 +182,11 @@ codes! {
     /// A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's
     /// parameter or result, or the value of `cached`, `memo` or `once` (chapter 03, `Verified`).
     VerifiedUnminted => "C0056",
+    /// A `Computed` where nothing can check one: a type holding it in `json.decode`, a model's
+    /// reply type, a package's `state`, an entry's parameter or result, or the value of
+    /// `cached`, `memo` or `once`; spread with `..`; or a generic function that may reach one of
+    /// these, instantiated at a type holding one (chapter 03, `Computed`).
+    ComputedUnminted => "C0057",
 }
 
 impl Code {

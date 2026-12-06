@@ -138,6 +138,9 @@ pub const QUOTE_NO_EVIDENCE: u8 = 2;
 /// [`Summary::quote_generic`]: a keeper that cannot check a `Verified` (`C0056`: `cached`,
 /// `memo` and `once`).
 pub const VERIFIED_UNCHECKED: u8 = 4;
+/// [`Summary::quote_generic`]: a restorer or keeper that cannot check a `Computed` (`C0057`:
+/// `json.decode`, a model reply's type, `cached`, `memo` and `once`).
+pub const COMPUTED_UNCHECKED: u8 = 8;
 
 /// What one item of a checked module may do, its own and through everything it names.
 #[derive(Clone, Debug, Default)]
@@ -152,7 +155,9 @@ pub struct Summary {
     /// Whether a generic declaration may reach a built-in that cannot check a `Quote` at a type
     /// that mentions a type parameter, so that instantiated at a type holding a `Quote` it would
     /// hold one there: [`QUOTE_UNCHECKED`] for `json.decode`, `cached`, `memo` and `once`
-    /// (`C0054`), [`QUOTE_NO_EVIDENCE`] for `model.chat_as` and `think.steps` (`C0055`). It
+    /// (`C0054`), [`QUOTE_NO_EVIDENCE`] for `model.chat_as` and `think.steps` (`C0055`),
+    /// [`VERIFIED_UNCHECKED`] and [`COMPUTED_UNCHECKED`] for the keepers and restorers of a
+    /// `Verified` and a `Computed` (`C0056`, `C0057`). It
     /// spreads from a callee only into generic callers.
     pub quote_generic: u8,
 }

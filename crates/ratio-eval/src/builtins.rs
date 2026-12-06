@@ -499,6 +499,8 @@ table! {
     "ensure", Const, A(s_none), NONE, Imp::Pure(ensure);
     "fallback", Const, A(s_none), NONE, Imp::Task(fallback);
     // ---- stage 11b: the pure half of `time` ----
+    // ---- slice F: formal objects (the evaluators arrive with later changes) ----
+    "formal.eval", Const, A(s_none), NONE, Imp::Pure(formal_eval);
     "time.add", Const, A(s_none), NONE, Imp::Pure(time::add);
     "time.diff", Const, A(s_none), NONE, Imp::Pure(time::diff);
     "time.format", Linear, A(time::s_format), NONE, Imp::Pure(time::format);
@@ -1062,6 +1064,20 @@ fn fallback(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtError> {
         on,
         labels,
     }))
+}
+
+// ---- formal ----
+
+/// `formal.eval`: the evaluators of formal objects are a later change; until then every call
+/// raises `Unsupported`, as the built-in of a stage not yet built does.
+fn formal_eval(cx: &mut Cx<'_>, _args: &Args) -> Result<Value, RtError> {
+    Err(raise(
+        cx.p,
+        Kind::Unsupported,
+        "`formal.eval` has no evaluator yet",
+        Labels::NONE,
+        cx.loc,
+    ))
 }
 
 // ---- list ----

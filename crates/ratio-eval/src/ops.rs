@@ -86,6 +86,9 @@ pub(crate) fn eq(a: &Value, b: &Value) -> bool {
             x.items.len() == y.items.len()
                 && x.items.iter().zip(y.items.iter()).all(|(p, q)| eq(p, q))
         }
+        (Repr::Computed(x), Repr::Computed(y)) => {
+            x.items.iter().zip(y.items.iter()).all(|(p, q)| eq(p, q))
+        }
         (Repr::Record(x), Repr::Record(y)) => {
             let none = Value::none();
             let get = |r: &crate::value::RecordData, n: &str| {

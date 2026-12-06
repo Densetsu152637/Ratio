@@ -225,6 +225,7 @@ fn check_on(loaded: &Loaded, max_depth: usize, fuel: u64) -> Checked {
     let results = checker.analyse();
     checker.authored_rules(&results);
     checker.quote_rules();
+    checker.computed_rules();
     checker.lint(&results);
     // A budget spent after the last report still refuses the package.
     if checker.types.fuel == 0

@@ -108,4 +108,73 @@ impl Checker<'_> {
             }
         }
     }
+
+    /// `C0057` on the `state` declarations and the entries of every checked module: nothing
+    /// there can check that an evaluator made a `Computed`.
+    pub(crate) fn computed_rules(&mut self) {
+        for m in 0..self.loaded.modules.len() {
+            if !self.checked[m] {
+                continue;
+            }
+            let module = ModuleId(m);
+            let loaded = self.loaded;
+            for (index, item) in loaded.modules[m].ast.items.iter().enumerate() {
+                let r = ItemRef {
+                    origin: Origin::Module(module),
+                    index,
+                };
+                match &item.kind {
+                    ItemKind::State(_) => {
+                        let ty = self.state_type(r);
+                        if ty != crate::types::TypeId::ERROR && self.types.holds_computed(ty) {
+                            self.report(
+                                Origin::Module(module),
+                                Code::ComputedUnminted,
+                                item.span,
+                                "a package's `state` cannot hold a `Computed`: it is read back from a store, which cannot check one"
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                    ItemKind::Harness(decl) => {
+                        let entry = item
+                            .attrs
+                            .iter()
+                            .any(|a| matches!(a.name.name.as_str(), "turn" | "task"));
+                        let ty = self
+                            .tables
+                            .get(m)
+                            .and_then(|t| t.items.get(index).copied().flatten());
+                        let (true, Some(ty)) = (entry, ty) else {
+                            continue;
+                        };
+                        let Ty::Harness(params, ret) = self.types.get(ty).clone() else {
+                            continue;
+                        };
+                        let spans = decl.params.iter().map(|p| p.span);
+                        let held: Vec<_> = params
+                            .iter()
+                            .copied()
+                            .zip(spans)
+                            .chain(std::iter::once((ret, decl.name.span)))
+                            .collect();
+                        for (t, span) in held {
+                            if self.types.holds_computed(t) {
+                                self.report(
+                                    Origin::Module(module),
+                                    Code::ComputedUnminted,
+                                    span,
+                                    format!(
+                                        "an entry's parameters and result cannot hold a `Computed` (`{}`): they cross the session, which cannot check one",
+                                        decl.name.name
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
 }

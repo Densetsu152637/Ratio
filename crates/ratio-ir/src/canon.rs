@@ -447,6 +447,7 @@ impl Writer<'_> {
                 self.out.push(')');
             }
             Type::Task(x) => self.wrap("task", &[x]),
+            Type::Computed(x) => self.wrap("computed", &[x]),
             Type::Option(x) => self.wrap("option", &[x]),
             Type::List(x) => self.wrap("list", &[x]),
             Type::Map(k, v) => self.wrap("map", &[k, v]),

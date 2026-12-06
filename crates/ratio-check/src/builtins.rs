@@ -235,6 +235,12 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
 ",
     ),
     (
+        "formal",
+        r"
+fn eval<T, Operands>(kind: FormalKind, object: Str, operands: Operands, via: Solver? = none) -> Computed<T> {}
+",
+    ),
+    (
         "math",
         r"
 @pure fn abs<Num>(x: Num) -> Num {}
@@ -626,6 +632,7 @@ fn span<T>(name: Str, f: fn() -> T) -> T {}
 @effect(model) fn revise(work: Untrusted<Str>, critique: Untrusted<Critique>, opts: GenOpts = {}) -> Untrusted<Str> {}
 @pure fn refine<T>(draft: T, critique: fn(T) -> Untrusted<Critique>, revise: fn(T, Untrusted<Critique>) -> T, stop: Stop = { max_rounds: 3 }) -> Refined<T> {}
 @effect(model) fn verify(claim: Untrusted<Str>, evidence: [Untrusted<Str>], opts: GenOpts = {}) -> Untrusted<Verification> {}
+@effect(model) fn formalise<T, Operands>(p: Prompt, kind: FormalKind, operands: Operands, formal: FormalOpts = {}, validate: fn(Computed<T>) -> [Str] = none, opts: GenOpts = {}) -> Formalised<T> {}
 @effect(model) fn answer_from(passages: [Passage], question: Untrusted<Str>, tokens: Int? = none, max_quotes: Int = 3, verify: Bool = false, opts: GenOpts = {}) -> Untrusted<PassageAnswer> {}
 @pure fn check<T>(value: T, checks: [Check<T>]) -> CheckReport {}
 @effect(model) fn counterexample(claim: Untrusted<Str>, context: Prompt? = none, opts: GenOpts = {}) -> Untrusted<Counterexample?> {}
@@ -931,6 +938,7 @@ pub(crate) fn bound(name: &str) -> Bound {
         "Num" => Bound::Num,
         "Countable" => Bound::Countable,
         "P" => Bound::Prompt,
+        "Operands" => Bound::Operands,
         _ => Bound::None,
     }
 }
@@ -948,13 +956,15 @@ pub(crate) enum Primitive {
     Secret,
     /// `Task<T>`, the handle (the shared record is `TaskInput`).
     Task,
+    /// `Computed<T>`: a value an evaluator computed (chapter 03).
+    Computed,
 }
 
 impl Primitive {
     pub(crate) fn arity(self) -> usize {
         match self {
             Primitive::Plain(_) | Primitive::Handle(_) => 0,
-            Primitive::Untrusted | Primitive::Secret | Primitive::Task => 1,
+            Primitive::Untrusted | Primitive::Secret | Primitive::Task | Primitive::Computed => 1,
             Primitive::Map => 2,
         }
     }
@@ -985,6 +995,7 @@ pub(crate) fn primitive(name: &str) -> Option<Primitive> {
         "Untrusted" => return Some(Primitive::Untrusted),
         "Secret" => return Some(Primitive::Secret),
         "Task" => return Some(Primitive::Task),
+        "Computed" => return Some(Primitive::Computed),
         _ => {
             return Handle::ALL
                 .iter()

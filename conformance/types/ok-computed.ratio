@@ -1,0 +1,64 @@
+// expect: check-ok
+
+// A `Computed` where something can check it: the result of an evaluator, in the payload of a
+// `Formalised`, read through its fields, passed as an operand of a later evaluation, and encoded
+// for a log. `Untrusted<Computed<T>>` is `Computed<T>`.
+
+enum Verdict { Held { growth: Computed<Float> }, Unreproduced { why: FormalWhy } }
+
+fn growth(before: Quote, after: Quote) -> Computed<Float> {
+  formal.eval::<Float>(expr, "(after - before) / before", { before: before, after: after })
+}
+
+fn gate(g: Computed<Float>, limit: Float) -> Computed<Bool> {
+  formal.eval::<Bool>(expr, "g >= limit", { g: g, limit: limit })
+}
+
+fn counted(xs: [Float], c: Computed<Int>, ok: Bool) -> Computed<Int> {
+  formal.eval::<Int>(expr, "count(xs) + c", { xs: xs, c: c, ok: ok })
+}
+
+fn found(subject: Untrusted<Str>) -> Computed<[Span]> {
+  formal.eval::<[Span]>(regex, "[0-9]+", { subject: subject })
+}
+
+fn solved(n: Int) -> Computed<Sat> {
+  formal.eval::<Sat>(constraint, "(assert (> n 0))", { n: n }, via: { server: "z3", tool: "solve" })
+}
+
+fn reads(c: Computed<Float>) -> Json {
+  let v: Float = c.value
+  let k: FormalKind = c.kind
+  let o: Untrusted<Str> = c.object
+  let used: [Str] = c.used
+  match c.by {
+    local => log.info("local", c.value),
+    Mcp { server, tool } => log.info("solver", c.value),
+  }
+  json.encode(c)
+}
+
+fn through(f: Untrusted<Computed<Float>>) -> Computed<Float> {
+  f
+}
+
+fn read(f: Formalised<Float>) -> Verdict {
+  match f {
+    Done { value, .. } => Verdict.Held { growth: value },
+    Failed { why, .. } => Verdict.Unreproduced { why: why }
+  }
+}
+
+fn ask(p: Prompt, a: Quote, b: Quote) -> Formalised<Float> {
+  think.formalise::<Float>(p, expr, { a: a, b: b },
+    { literals: small, consts: [0.5], show_values: true, max_chars: 2000 },
+    |c| [])
+}
+
+fn strict(p: Prompt, a: Quote) -> Formalised<Bool> {
+  think.formalise::<Bool>(p, expr, { a: a }, { literals: none })
+}
+
+fn lined(p: Prompt, s: Str) -> Formalised<Int> {
+  think.formalise::<Int>(p, regex, { subject: s }, { via: { server: "re", tool: "count" } })
+}

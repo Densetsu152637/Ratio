@@ -91,7 +91,7 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
         }
         Repr::Tuple(a) => array(p, a.items.iter(), out),
         Repr::List(l) => list_array(p, l, out),
-        Repr::Record(r) => {
+        Repr::Record(r) | Repr::Computed(r) => {
             out.push('{');
             for (i, (n, x)) in r.layout.names.iter().zip(r.items.iter()).enumerate() {
                 if full(out) {
@@ -687,6 +687,21 @@ pub(crate) fn encode(
             }
             Json::Object(entries.into_boxed_slice())
         }
+        // A `Computed` encodes as its record (for logs and events); it never decodes back.
+        (Type::Computed(inner), Repr::Computed(r)) => {
+            let mut entries = Vec::new();
+            for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
+                let labelled = x.clone().with_labels(x.labels | labels);
+                let node = if &**name == "value" {
+                    encode(p, heap, &labelled, *inner, env, depth + 1)?
+                } else {
+                    encode_plain(p, heap, &labelled, depth + 1)?
+                };
+                let k = Value::new_text(heap, name.to_string())?;
+                entries.push((k, node));
+            }
+            Json::Object(entries.into_boxed_slice())
+        }
         (Type::Map(_, vt), Repr::Map(m)) => {
             let mut entries = Vec::new();
             let mut pairs = Vec::new();
@@ -737,6 +752,59 @@ pub(crate) fn encode(
             Json::Object(entries.into_boxed_slice())
         }
         (_, Repr::Json(_)) => return Ok(v.clone()),
+        _ => {
+            return Err(Fault::Invalid(format!(
+                "a {} has no JSON form",
+                v.kind_name()
+            )));
+        }
+    };
+    Ok(Value::new_json(heap, node)?.with_labels(labels))
+}
+
+/// A value of a type the program's tables may not name (a `Computed`'s `kind`, `by`, `object`
+/// and `used`), as JSON by its shape: text, an enum variant (as `json.encode` writes one), and
+/// lists of them.
+fn encode_plain(p: &Prepared, heap: &Heap, v: &Value, depth: u32) -> Result<Value, Fault> {
+    if depth > MAX_DEPTH {
+        return Err(Fault::Depth);
+    }
+    let labels = v.labels;
+    let node = match &v.repr {
+        Repr::Str(s) => Json::Str(s.clone()),
+        Repr::Variant(e, i, _) => {
+            let name = variant_json(p, *e, *i);
+            if p.enums.get(*e as usize).is_some_and(|en| en.unit_only) {
+                Json::Str(Str::new(heap, name)?)
+            } else {
+                let k = Value::new_text(heap, "kind".to_owned())?;
+                let n = Value::new_json(heap, Json::Str(Str::new(heap, name)?))?;
+                Json::Object(vec![(k, n)].into_boxed_slice())
+            }
+        }
+        Repr::VariantP(vd) => {
+            let k = Value::new_text(heap, "kind".to_owned())?;
+            let n = Value::new_json(
+                heap,
+                Json::Str(Str::new(heap, variant_json(p, vd.enum_, vd.index))?),
+            )?;
+            let mut entries = vec![(k, n)];
+            if let Repr::Record(r) = &vd.payload.repr {
+                for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
+                    let key = Value::new_text(heap, name.to_string())?;
+                    let x = x.clone().with_labels(vd.payload.labels);
+                    entries.push((key, encode_plain(p, heap, &x, depth + 1)?));
+                }
+            }
+            Json::Object(entries.into_boxed_slice())
+        }
+        Repr::List(l) => {
+            let mut items = Vec::new();
+            for x in l.to_vec() {
+                items.push(encode_plain(p, heap, &x, depth + 1)?);
+            }
+            Json::Array(List::from_vec(heap, items)?)
+        }
         _ => {
             return Err(Fault::Invalid(format!(
                 "a {} has no JSON form",
@@ -1009,6 +1077,13 @@ impl Decoder<'_> {
                 return Ok(got);
             }
             (Type::Quote, Json::Str(s)) => self.quote(s, labels),
+            // Never read from JSON, a model's or a program's: the checker refuses the type
+            // (`C0057`), so this is a value that reached here through a function value.
+            (Type::Computed(_), _) => {
+                return Err(Fault::Invalid(
+                    "a `Computed` cannot be decoded: only an evaluator makes one".to_owned(),
+                ));
+            }
             (Type::Unit, Json::Null) => Some(Value::unit().with_labels(labels)),
             (Type::Bool, Json::Bool(b)) => Some(Value::bool(*b).with_labels(labels)),
             (Type::Int, Json::Int(i)) => Some(Value::int(*i).with_labels(labels)),

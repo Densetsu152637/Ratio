@@ -1,0 +1,45 @@
+// expect: check-error C0015 at 14:19
+// expect: check-error C0015 at 15:19
+// expect: check-error C0015 at 18:11
+// expect: check-error C0015 at 23:11
+// expect: check-error C0015 at 28:11
+// expect: check-error C0015 at 33:11
+// expect: check-error C0015 at 38:11
+// expect: check-error C0015 at 43:11
+
+// What an evaluator produces is an `Int`, `Float`, `Bool`, `Sat` or `[Span]`, and an operand
+// record is numbers, `Quote`s, `Computed`s and lists of them (text for a regex only): anything
+// else does not fit the bound (`C0015`).
+
+fn text_result(c: Computed<Str>) -> Int { 0 }
+fn list_result(c: Computed<[Float]>) -> Int { 0 }
+
+fn eval_text() -> Int {
+  let c = formal.eval::<Str>(expr, "1 + 1", {})
+  0
+}
+
+fn kind_result() -> Int {
+  let c = formal.eval::<Sat>(expr, "1 + 1", {})
+  0
+}
+
+fn text_operand(s: Str) -> Int {
+  let c = formal.eval::<Float>(expr, "1 + 1", { s: s })
+  0
+}
+
+fn regex_wants_text(n: Int) -> Int {
+  let c = formal.eval::<Bool>(regex, "a", { n: n })
+  0
+}
+
+fn not_a_record(n: Int) -> Int {
+  let c = formal.eval::<Float>(expr, "1 + 1", n)
+  0
+}
+
+fn variable_kind(k: FormalKind) -> Int {
+  let c = formal.eval::<Str>(k, "1 + 1", {})
+  0
+}

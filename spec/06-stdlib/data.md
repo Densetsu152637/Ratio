@@ -10,7 +10,8 @@ a method of the receiver's module wins over a user function of the same name.
 text returns untrusted text (chapter 03), and a function returning only scalars returns trusted
 scalars. `T`, `K`, `V` are type parameters.
 
-**Needs** is `pure` for every row except where the Fails column also says `effect`. `Num` stands
+**Needs** is `pure` for every row except where the Fails column also says `effect` (and the
+[`formal`](#formal) rows, which have a Needs column of their own). `Num` stands
 for any of `Int`, `Float`, `Duration` and `Money` where the operation is meaningful (the checker
 rejects, say, `Money * Money`).
 
@@ -33,6 +34,7 @@ rejects, say, `Money * Money`).
 | [`codec`](#codec) | Base64, hex, CSV | 6 |
 | [`either`](#either) | Combinators on `Result<T>` | 13 |
 | [`maybe`](#maybe) | Combinators on options `T?` | 9 |
+| [`formal`](#formal) | Evaluating formal objects | 1 |
 
 ## Cost classes and representations
 
@@ -632,3 +634,29 @@ as a function value is a check error, `C0052`).
 are added to every result. `filter` adds the labels of `p`'s result too, since it decided what
 was kept. A value that passes through keeps its own labels. **Steps.** Every row is `const`;
 a callback charges its own steps as any code does.
+
+## `formal`
+
+A formal object is text in a small language that an **evaluator**, not a model, runs: an
+arithmetic expression, a regular expression or a set of constraints. `formal.eval` runs one the
+program wrote; `think.formalise` (chapter 06, `think`) asks a model to write it. Both give a
+`Computed<T>` (chapter 03), a value only an evaluator makes. Unlike the other submodules of
+`data`, `formal.eval` may call a solver, so its Needs says so.
+
+| Built-in | Signature | Semantics | Fails with | Needs |
+| --- | --- | --- | --- | --- |
+| `formal.eval` | `<T, Operands>(kind: FormalKind, object: Str, operands: Operands, via: Solver? = none) -> Computed<T>` | Evaluates a program-written `object` over the `operands`, by the same evaluator and rules as one attempt of `think.formalise`, without a literal policy: the program's own numbers, `true` and `false` are its own. A gate compares with it, so no model writes the test | `Invalid` (a `T` the kind cannot produce, an operand the kind cannot take, a bound exceeded, an `object` with an error), `Unsupported` (`constraint` without `via`), `ToolFailed`, `Denied` | `pure`, or `tool:mcp__<server>__<tool>` with `via` |
+
+`Operands` is a built-in bound on a record type, checked as other bounds are (`C0015`): every
+field is an `Int`, `Float`, `Bool`, `Quote`, `Computed<Int>`, `Computed<Float>`,
+`Computed<Bool>`, a list of one of these, or, for `regex` only, text (`Str` or `Untrusted<Str>`,
+exactly one field, the subject). At most 64 fields; the field names are the names the object may
+use. The result type `T` per kind is `Int`, `Float` or `Bool` for `expr`; `Bool`, `Int` or
+`[Span]` for `regex`; `Bool` or `Sat` for `constraint`. When `kind` is written as a variant, the
+checker refuses a `T` the kind cannot produce and an operand record of another shape (`C0015`);
+otherwise a call that does not fit is `Invalid` before any evaluation.
+
+The shared types are in the [README](README.md): `FormalKind`, `FormalOpts`, `Solver`,
+`Literals`, `FormalCode`, `FormalError`, `FormalWhy`, `Formalised`, `Sat`, `Span` and
+`Evaluator`. The evaluators of the kinds are specified with the built-ins that use them as each
+is built; until a kind's evaluator exists its calls raise `Unsupported`.

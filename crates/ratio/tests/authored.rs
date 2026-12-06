@@ -366,6 +366,7 @@ pub harness untrusted_prompt(x: Prompt) -> Int { 1 }
 pub harness handle(x: Conversation) -> Int { 1 }
 pub harness secret(x: Secret<Untrusted<Str>>) -> Int { 1 }
 pub harness generic_bad(x: Result<Int>) -> Int { 1 }
+pub harness computed(x: Computed<Float>) -> Int { 1 }
 "#;
     let r = registry(&[(Source::User, "app", "main.ratio", src)]);
     let builtin = MemoryRegistry::new();
@@ -391,7 +392,7 @@ pub harness generic_bad(x: Result<Int>) -> Int { 1 }
         };
         assert_eq!(ours, want, "{}", h.name);
     }
-    assert_eq!(summary.harnesses.len(), 8);
+    assert_eq!(summary.harnesses.len(), 9);
 }
 
 #[test]

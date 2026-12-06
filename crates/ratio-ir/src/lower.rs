@@ -430,6 +430,7 @@ impl Lowerer<'_> {
             Ty::ToolSet => Type::ToolSet,
             Ty::Handle(h) => Type::Handle(h.name().to_owned()),
             Ty::Task(t) => Type::Task(self.type_index(t)?),
+            Ty::Computed(t) => Type::Computed(self.type_index(t)?),
             Ty::Option(t) => Type::Option(self.type_index(t)?),
             Ty::List(t) => Type::List(self.type_index(t)?),
             Ty::Map(k, v) => Type::Map(self.type_index(k)?, self.type_index(v)?),

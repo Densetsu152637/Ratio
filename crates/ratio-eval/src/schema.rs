@@ -411,6 +411,12 @@ impl Writer<'_> {
                 ("minLength", J::Raw("1".to_owned())),
             ]),
             Type::Json => J::Obj(Vec::new()),
+            // No model can write one: the checker refuses it in a reply's type (`C0057`).
+            Type::Computed(_) => {
+                return Err(Fault::Invalid(
+                    "a `Computed` has no schema: only an evaluator makes one".to_owned(),
+                ));
+            }
             Type::Untrusted(a) | Type::Secret(a) => self.schema(*a, &env, d)?,
             Type::Option(a) => J::Obj(vec![(
                 "anyOf",
