@@ -249,3 +249,70 @@ fn conditions(n: usize) -> String {
 fn long_condition_lists_are_bounded() {
     depth_bound(conditions);
 }
+
+// ---- slice S: the section sugar ----
+
+#[test]
+fn an_examples_section_is_its_call() {
+    // The checker picks the built-in by the pool's type: a pool of trusted text gets
+    // `model.examples`, any other `model.examples_framed`, and either is an `include` of it.
+    same(
+        r#"
+fn m(pool: ExamplePool<Str>, q: Untrusted<Str>) -> Prompt {
+  prompt {
+    instruct "Classify the review."
+    examples pool, query: q, k: 4
+  }
+}
+"#,
+        r#"
+fn m(pool: ExamplePool<Str>, q: Untrusted<Str>) -> Prompt {
+  prompt {
+    instruct "Classify the review."
+    include model.examples(pool, query: q, k: 4)
+  }
+}
+"#,
+    );
+    same(
+        r#"
+fn m(pool: ExamplePool<Untrusted<Str>>, q: Untrusted<Str>) -> Prompt {
+  prompt { examples pool, query: q }
+}
+"#,
+        r#"
+fn m(pool: ExamplePool<Untrusted<Str>>, q: Untrusted<Str>) -> Prompt {
+  prompt { include model.examples_framed(pool, query: q) }
+}
+"#,
+    );
+}
+
+#[test]
+fn a_priority_clause_lowers_to_an_unmarked_include_of_prioritize() {
+    let t = text(
+        r#"
+fn m(t: Transcript, q: Untrusted<Str>) -> Prompt {
+  prompt {
+    context t priority 3
+    data q as "evidence"
+  }
+}
+"#,
+    );
+    assert!(t.contains("(include-inline"), "{t}");
+    assert!(t.contains("model.prioritize"), "{t}");
+    // A program without the clause lowers to neither.
+    let plain = text(
+        r#"
+fn m(t: Transcript, q: Untrusted<Str>) -> Prompt {
+  prompt {
+    context t
+    data q as "evidence"
+  }
+}
+"#,
+    );
+    assert!(!plain.contains("include-inline"), "{plain}");
+    assert!(!plain.contains("model.prioritize"), "{plain}");
+}

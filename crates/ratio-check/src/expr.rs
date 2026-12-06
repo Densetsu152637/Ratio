@@ -2008,8 +2008,73 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks a section; whether its content is trusted.
+    /// Checks a section and its `priority` clause; whether its content is trusted.
     fn section(&mut self, b: &mut Body, section: &ast::Section) -> bool {
+        let trusted = self.section_kind(b, section);
+        match &section.priority {
+            Some(priority) => self.priority_clause(b, section, priority, trusted),
+            None => trusted,
+        }
+    }
+
+    /// `S priority n` (slice S): an unmarked `include` of `model.prioritize(prompt { S }, n)`,
+    /// recorded at the word `priority`. A section that is never trimmed has no priority (`C0059`), and a
+    /// literal priority is 1 to 9. The prompt keeps the trust of `S`, as `model.prioritize` does.
+    fn priority_clause(
+        &mut self,
+        b: &mut Body,
+        section: &ast::Section,
+        priority: &ast::Priority,
+        trusted: bool,
+    ) -> bool {
+        use ast::SectionKind as S;
+        let never_trimmed = match &section.kind {
+            S::System(_) => Some("system"),
+            S::Instruct(_) => Some("instruct"),
+            S::Task(_) => Some("task"),
+            S::Format(_) => Some("format"),
+            S::Steps(_) => Some("steps"),
+            S::Note(_) => Some("note"),
+            _ => None,
+        };
+        if let Some(word) = never_trimmed {
+            self.report(
+                b.origin(),
+                Code::PriorityClause,
+                priority.at,
+                format!("a `{word}` section is never trimmed, so it has no priority"),
+            );
+        }
+        if let ExprKind::Lit(Lit::Int(n)) = &priority.value.kind
+            && !(1..=9).contains(n)
+        {
+            self.report(
+                b.origin(),
+                Code::PriorityClause,
+                priority.value.span,
+                format!("a priority is an integer from 1 to 9, not {n}"),
+            );
+        }
+        let prompt = if trusted {
+            TypeId::TRUSTED_PROMPT
+        } else {
+            TypeId::PROMPT
+        };
+        self.sugar_call(
+            b,
+            priority.at,
+            ("model", "prioritize"),
+            &[
+                SArg::Typed(prompt, section.span),
+                SArg::Expr(&priority.value),
+            ],
+            None,
+        );
+        trusted
+    }
+
+    /// Checks a section's own content; whether it is trusted.
+    fn section_kind(&mut self, b: &mut Body, section: &ast::Section) -> bool {
         use ast::SectionKind as S;
         match &section.kind {
             S::System(e) => {
@@ -2072,6 +2137,7 @@ impl Checker<'_> {
                 let t = self.expect(b, e, TypeId::PROMPT);
                 self.types.resolve(t) == TypeId::TRUSTED_PROMPT
             }
+            S::Examples { pool, args } => self.examples_section(b, section.span, pool, args),
             S::If { cond, then, else_ } => {
                 self.expect(b, cond, TypeId::BOOL);
                 let mut trusted = self.prompt_body(b, then) == TypeId::TRUSTED_PROMPT;

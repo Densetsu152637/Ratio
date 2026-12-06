@@ -324,6 +324,10 @@ pub enum SectionKind {
     Context,
     Note,
     Include,
+    /// What a section's `priority` clause lowers to (slice S): an `include` whose sections are
+    /// spliced as they are, with no included mark added (chapter 05, "Fitting a prompt"), so the
+    /// section the clause follows renders as written in place.
+    IncludeInline,
 }
 
 impl SectionKind {
@@ -341,6 +345,7 @@ impl SectionKind {
             SectionKind::Context => "context",
             SectionKind::Note => "note",
             SectionKind::Include => "include",
+            SectionKind::IncludeInline => "include-inline",
         }
     }
 }

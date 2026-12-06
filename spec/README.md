@@ -6,6 +6,19 @@ taint, the IR and core interpreter, the `text` and `re` built-ins with the offlo
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
+**Changes in the next draft (slice S; its number is assigned at merge).** Section sugar: the
+`priority n` clause and the `examples` section. One grammar change, no new built-in (517 in
+all) and one checker code (`C0059`, a provisional number). `TAPE_VERSION` stays 7, the `Host` trait version 4 and the IR version 2; the Core IR gains
+one section kind, `include-inline`, which only a program using the clause lowers to.
+
+- Chapter 02: `examples` joins the section words, `priority` is a keyword only after a complete
+  section (rule 16), and the grammar gains both.
+- Chapter 05: *Fitting a prompt* gains the `priority` clause (the section renders as written in
+  place: the splice adds no included mark and removes none), and *Dynamic examples* the `examples`
+  section (the checker picks `model.examples` or `model.examples_framed` by the pool's type).
+- Chapter 10: `C0059`, and the `C0052` row names `model.prioritize_inline` (no built-in: naming
+  the unmarked include the clause lowers to is refused).
+
 **Changes in draft 0.42.** Formal objects, second part: the `expr` evaluator and `formal.eval`
 (slice F). No grammar change, no new built-in, no new type and no new checker code; the
 `formal.eval` row now runs. `TAPE_VERSION` stays 7, the `Host` trait version 4 and the IR

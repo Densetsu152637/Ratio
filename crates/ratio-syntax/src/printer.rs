@@ -1332,7 +1332,15 @@ impl Printer {
     }
 
     fn section(&mut self, section: &Section) {
-        match &section.kind {
+        self.section_kind(&section.kind);
+        if let Some(priority) = &section.priority {
+            self.w(" priority ");
+            self.expr(&priority.value);
+        }
+    }
+
+    fn section_kind(&mut self, kind: &SectionKind) {
+        match kind {
             SectionKind::System(e) => self.keyword_expr("system", e),
             SectionKind::Instruct(e) => self.keyword_expr("instruct", e),
             SectionKind::Task(e) => self.keyword_expr("task", e),
@@ -1340,6 +1348,17 @@ impl Printer {
             SectionKind::Context(e) => self.keyword_expr("context", e),
             SectionKind::Note(e) => self.keyword_expr("note", e),
             SectionKind::Include(e) => self.keyword_expr("include", e),
+            SectionKind::Examples { pool, args } => {
+                self.keyword_expr("examples", pool);
+                for arg in args {
+                    self.w(", ");
+                    if let Some(name) = &arg.name {
+                        self.ident(name);
+                        self.w(": ");
+                    }
+                    self.expr(&arg.value);
+                }
+            }
             SectionKind::Data { value, label } => self.labelled("data", value, label.as_ref()),
             SectionKind::Image { value, label } => self.labelled("image", value, label.as_ref()),
             SectionKind::Example { input, output } => {
