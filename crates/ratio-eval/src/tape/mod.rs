@@ -115,8 +115,14 @@ use crate::value::Value;
 /// `chosen` the indexes of the examples it took, in the order they were rendered (at most 16,
 /// distinct, each below `n`). On load any other shape, and a key named twice, is refused; in
 /// replay the call recomputes the choice from the recorded embeddings and a difference, or no
-/// recorded event, is a `Replay` divergence naming the key. A tape of any other version is
-/// refused by its version, whatever events it holds.
+/// recorded event, is a `Replay` divergence naming the key.
+///
+/// Version 8 changes the entry of a plain `model.chat`: it is taped as the host's reply facts,
+/// `{ text, usage: { input, output, cost }, finish, model }` with `finish` one of `stop`,
+/// `length` and `cancelled`, not as the program's `ModelReply`; live and replay both build the
+/// `ModelReply` from those facts. An entry that is plain text (version 7) still reads, with zero
+/// usage and `stop`. A tape of any other version is refused by its version, whatever events it
+/// holds.
 pub const TAPE_VERSION: u32 = 8;
 
 /// The most examples a pool holds (`model.example_pool`).

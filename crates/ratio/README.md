@@ -105,6 +105,11 @@ embedded package; `tests/examples.rs` runs the `examples` conformance category
 (`conformance/examples/`, one folder per example of chapters 08 and 09, each equal to its
 specification block, checked as `std:<name>` or `user:<name>`).
 
+A plain `model.chat` returns the `ModelReply` record its signature promises (it returned the
+reply's text), and is taped as the host's reply facts (text, usage, finish) from which live and
+replay both build it: `TAPE_VERSION` 8 (the `Host` trait and `HOST_API_VERSION` are unchanged).
+`Finish` joins the runtime enums.
+
 Slice X adds `model.example_pool`, `model.examples` and `model.examples_framed` (verified pools of
 few-shot examples, chosen by similarity or tag) with the `Example`, `ExamplePool`, `ExampleSelect`
 and `ExampleOrder` shared types, and bumps `TAPE_VERSION` to 7 for the `select` event (the `Host`
