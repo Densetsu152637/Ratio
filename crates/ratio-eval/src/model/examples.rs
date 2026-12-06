@@ -57,24 +57,27 @@ struct Ex {
     tags: Vec<String>,
 }
 
-/// The engine's own key for the digests of `Verified`s: random per process, never written to a
-/// tape, a store or a log. A `Verified` is minted, and checked, under the process that runs
-/// the program, so a `{ digest }` restored from a crafted tape or store (or computed by hand
-/// from the example's text) does not authenticate. The price is that a `Verified` does not
-/// outlive its process: a replay in another process re-runs `model.verify_example`, and so its
-/// checks, which replay answers from the tape as it answers any call, and gets a proof of its
-/// own; nothing a tape holds names a `Verified`.
+/// The engine's own key for the digests of `Verified`s: made once per process from one draw of
+/// the operating system's randomness (the seed of `RandomState`, 64 bits) and the clock's
+/// nanoseconds, and never written to a tape, a store or a log. That is not a cryptographic key
+/// (the 64-bit draw is the strength, and the clock adds little), and does not need to be: the
+/// threat is a digest that comes from a crafted tape or store, or is worked out by hand from an
+/// example's text, not a reader of this process's memory. A `Verified` is minted, and checked,
+/// under the process that runs the program, so such a digest does not authenticate. The price
+/// is that a `Verified` does not outlive its process: a replay in another process re-runs
+/// `model.verify_example`, and so its checks, which replay answers from the tape as it answers
+/// any call, and gets a proof of its own; nothing a tape holds names a `Verified`.
 fn engine_key() -> &'static [u8; 32] {
     use std::hash::{BuildHasher, Hasher};
     static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
     KEY.get_or_init(|| {
-        let mut seed: Vec<u8> = Vec::with_capacity(64);
-        for _ in 0..4 {
-            // `RandomState` is seeded from the operating system's randomness.
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_u8(0);
-            seed.extend_from_slice(&h.finish().to_le_bytes());
-        }
+        let mut seed: Vec<u8> = Vec::with_capacity(24);
+        seed.extend_from_slice(
+            &std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish()
+                .to_le_bytes(),
+        );
         if let Ok(t) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             seed.extend_from_slice(&t.as_nanos().to_le_bytes());
         }
@@ -106,10 +109,7 @@ fn verified(e: &Value, input: &str, output: &str, tags: &[String]) -> Result<(),
     let Some(v) = e.field("verified").filter(|v| !v.is_none()) else {
         return Err("it carries no `Verified` (make one with `model.verify_example`)".to_owned());
     };
-    let bound = v
-        .field(crate::value::VERIFIED_FIELD)
-        .and_then(|d| d.as_text().map(str::to_owned));
-    if bound.as_deref() == Some(example_digest(input, output, tags).as_str()) {
+    if v.proof_digest() == Some(example_digest(input, output, tags).as_str()) {
         Ok(())
     } else {
         Err(
@@ -303,6 +303,12 @@ struct Verify {
     labels: Labels,
 }
 
+/// Whether a check's answer is a pass: exactly `true`. A raise, `false` or any other value
+/// (none, a number, text) is a failure.
+fn passes(v: &Value) -> bool {
+    v.as_bool() == Some(true)
+}
+
 impl Verify {
     fn name(&mut self) -> String {
         self.current
@@ -319,7 +325,7 @@ impl Task for Verify {
             Resume::Value(v) => {
                 self.labels |= v.quick();
                 let name = self.name();
-                if v.as_bool() != Some(true) {
+                if !passes(&v) {
                     self.failed.push(name);
                 }
             }
@@ -355,9 +361,8 @@ impl Task for Verify {
             ));
         }
         let get = |n: &str| self.example.field(n).unwrap_or_default();
-        let proof = Value::new_text(heap, self.digest.clone())
-            .and_then(|d| rec(heap, vec![(crate::value::VERIFIED_FIELD, d)]))
-            .map_err(|f| fault(cx, f, self.labels))?;
+        let proof =
+            Value::verified(heap, self.digest.clone()).map_err(|f| fault(cx, f, self.labels))?;
         let out = rec(
             heap,
             vec![
@@ -1000,10 +1005,42 @@ mod tests {
         if let Some(d) = digest {
             fields.push((
                 "verified",
-                Value::record(vec![(crate::value::VERIFIED_FIELD, Value::text(&d))]).unwrap(),
+                Value::verified(&crate::heap::Heap::unmetered(), d).unwrap(),
             ));
         }
         Value::record(fields).unwrap()
+    }
+
+    #[test]
+    fn only_exactly_true_passes_a_check() {
+        assert!(passes(&Value::bool(true)));
+        for v in [
+            Value::bool(false),
+            Value::none(),
+            Value::unit(),
+            Value::int(1),
+            Value::text("true"),
+        ] {
+            assert!(!passes(&v), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_verified_has_no_digest_in_its_debug_form() {
+        let v = Value::verified(
+            &crate::heap::Heap::unmetered(),
+            example_digest("a", "b", &[]),
+        )
+        .unwrap();
+        let shown = format!("{v:?}");
+        assert!(shown.contains("<verified>"), "{shown}");
+        assert!(
+            !shown
+                .as_bytes()
+                .windows(64)
+                .any(|w| w.iter().all(u8::is_ascii_hexdigit)),
+            "{shown}"
+        );
     }
 
     #[test]

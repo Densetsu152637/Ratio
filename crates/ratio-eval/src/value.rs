@@ -191,14 +191,7 @@ pub(crate) struct Agg {
     _charge: Charge,
 }
 
-/// The one field of the record that carries a `Verified` (`model.verify_example`): not an
-/// identifier, so no program can name it or write a record with it.
-pub(crate) const VERIFIED_FIELD: &str = "<verified>";
-/// What every writer of values shows in place of a `Verified`'s digest, which is keyed with a
-/// secret of the process and so must never reach a prompt, a tool argument, a log or a digest a
-/// tape holds.
-pub(crate) const VERIFIED_TOKEN: &str = "<verified>";
-
+#[derive(Debug)]
 pub(crate) struct RecordData {
     pub layout: Arc<Layout>,
     pub items: Box<[Value]>,
@@ -206,23 +199,28 @@ pub(crate) struct RecordData {
     _charge: Charge,
 }
 
-impl RecordData {
-    /// Whether this record is a `Verified`'s.
-    pub(crate) fn is_verified(&self) -> bool {
-        matches!(&*self.layout.names, [n] if &**n == VERIFIED_FIELD)
+/// What every writer of values shows in place of a `Verified`'s digest, which is keyed with a
+/// secret of the process and so must never reach a prompt, a tool argument, a log or a digest a
+/// tape holds.
+pub(crate) const VERIFIED_TOKEN: &str = "<verified>";
+
+/// The proof of a `Verified` (`model.verify_example`): the keyed digest of an example's text.
+/// A value of its own kind (`Repr::Verified`), so that every match on a value must say what to
+/// do with one, and the one place the digest is read is [`Proof::digest`]; its debug form is
+/// the fixed token.
+#[derive(Clone)]
+pub(crate) struct Proof(Str);
+
+impl Proof {
+    /// The digest, for comparing against the text the proof must bind (nothing else).
+    pub(crate) fn digest(&self) -> &str {
+        self.0.as_str()
     }
 }
 
-impl std::fmt::Debug for RecordData {
+impl std::fmt::Debug for Proof {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.is_verified() {
-            return f.write_str("RecordData(<verified>)");
-        }
-        f.debug_struct("RecordData")
-            .field("layout", &self.layout)
-            .field("items", &self.items)
-            .field("meta", &self.meta)
-            .finish_non_exhaustive()
+        f.write_str(VERIFIED_TOKEN)
     }
 }
 
@@ -401,6 +399,8 @@ pub(crate) enum Repr {
     Prompt(Arc<PromptData>),
     /// A tool name.
     Tool(Str),
+    /// A `Verified`: the proof an example passed its checks (slice X).
+    Verified(Proof),
 }
 
 /// A run-time value with its own secrecy labels.
@@ -666,6 +666,19 @@ impl Value {
         plain(Repr::Tool(name))
     }
 
+    /// A `Verified` of `digest`: only `model.verify_example` makes one.
+    pub(crate) fn verified(heap: &Heap, digest: String) -> Result<Value, Fault> {
+        Ok(plain(Repr::Verified(Proof(Str::new(heap, digest)?))))
+    }
+
+    /// The digest of a `Verified`, `None` for any other value.
+    pub(crate) fn proof_digest(&self) -> Option<&str> {
+        match &self.repr {
+            Repr::Verified(p) => Some(p.digest()),
+            _ => None,
+        }
+    }
+
     // ---- labels ----
 
     /// The value with `labels` added to its own labels (a container's reach everything read
@@ -788,6 +801,7 @@ impl Value {
     pub fn weight(&self) -> u64 {
         match &self.repr {
             Repr::Str(s) | Repr::Tool(s) => s.chars().max(1),
+            Repr::Verified(_) => 1,
             Repr::Variant(_, _, name_len) => u64::from(*name_len).max(1),
             _ => self.meta().map_or(1, |m| m.weight),
         }
@@ -1072,6 +1086,7 @@ impl Value {
             Repr::Json(_) => "Json",
             Repr::Prompt(_) => "Prompt",
             Repr::Tool(_) => "ToolName",
+            Repr::Verified(_) => "Verified",
         }
     }
 }

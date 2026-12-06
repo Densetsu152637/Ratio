@@ -59,15 +59,9 @@ pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
                     .collect::<Result<_, _>>()?,
             )],
         ),
-        // A `Verified` is written as a fixed token (its digest is keyed per process, and
-        // decoding the token gives a proof that authenticates nothing).
-        Repr::Record(r) if r.is_verified() => tag(
-            "r",
-            [J::Obj(vec![(
-                crate::value::VERIFIED_FIELD.to_owned(),
-                J::Str(crate::value::VERIFIED_TOKEN.to_owned()),
-            )])],
-        ),
+        // A `Verified` is written as a fixed token (its digest is keyed per process); the
+        // token decodes to nothing, so no proof comes back from a tape.
+        Repr::Verified(_) => tag("v", [J::Str(crate::value::VERIFIED_TOKEN.to_owned())]),
         Repr::Record(r) => tag(
             "r",
             [J::Obj(
@@ -324,4 +318,26 @@ pub(crate) fn request_text(builtin: &str, args: &[(Arc<str>, Value)]) -> String 
         ("a".to_owned(), J::Obj(args)),
     ])
     .text()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `Verified` is written as a fixed token: the digest, keyed per process, never reaches a
+    /// tape's request digests (which cover an effect's arguments with this encoding), and the
+    /// token decodes to no value.
+    #[test]
+    fn a_verified_is_encoded_as_a_fixed_token() {
+        let digest = "ab".repeat(32);
+        let v = Value::verified(&Heap::unmetered(), digest.clone()).unwrap();
+        for labels in [false, true] {
+            let text = encode(&v, labels).unwrap().text();
+            assert!(text.contains(crate::value::VERIFIED_TOKEN), "{text}");
+            assert!(!text.contains(&digest), "{text}");
+        }
+        let inside = Value::list(vec![v]).unwrap();
+        let text = encode(&inside, false).unwrap().text();
+        assert!(!text.contains(&digest), "{text}");
+    }
 }

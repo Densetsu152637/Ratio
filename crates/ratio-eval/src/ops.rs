@@ -78,6 +78,7 @@ pub(crate) fn eq(a: &Value, b: &Value) -> bool {
             crate::work::add(x.as_str().len().min(y.as_str().len()) as u64);
             x.as_str() == y.as_str()
         }
+        (Repr::Verified(x), Repr::Verified(y)) => x.digest() == y.digest(),
         (Repr::Range(x), Repr::Range(y)) => {
             (x.start, x.end, x.inclusive) == (y.start, y.end, y.inclusive)
         }
@@ -395,6 +396,7 @@ pub(crate) fn show(p: &Prepared, v: &Value) -> String {
             r.end
         ),
         Repr::Tool(s) => s.as_str().to_owned(),
+        Repr::Verified(_) => crate::value::VERIFIED_TOKEN.to_owned(),
         Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) | Repr::Memo(_) | Repr::Native(_) => {
             "<fn>".to_owned()
         }

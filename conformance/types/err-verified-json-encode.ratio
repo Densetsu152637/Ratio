@@ -1,0 +1,8 @@
+// expect: check-error C0038 at 7:3
+
+// A `Verified` has no JSON form: a type holding one is not schema-able, so `json.encode` of an
+// example that carries one is refused where it is written.
+fn main() -> Json {
+  let e = model.verify_example({ input: "a", output: "b", tags: [] }, [{ name: "t", run: |e: Example<Str>| true }])
+  json.encode(e)
+}
