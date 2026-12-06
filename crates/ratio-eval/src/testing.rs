@@ -83,6 +83,9 @@ struct ToolScript {
 #[derive(Default)]
 struct Record {
     tools: HashMap<String, Vec<ToolScript>>,
+    /// The tools a test has scripted (`eval.script_tool`, even with no results): what
+    /// `tools.has` answers `true` for.
+    declared: std::collections::HashSet<String>,
     expectations: Vec<(String, bool)>,
     /// Golden mismatches: the name and the diff.
     mismatches: Vec<(String, String)>,
@@ -319,7 +322,7 @@ impl TestingHost {
             .is_some_and(|t| !t.is_empty())
         {
             return Err(invalid(
-                "a scripted reply's `tool_calls` cannot be answered: host API 3 carries no tool calls in a model reply",
+                "a scripted reply's `tool_calls` cannot be answered: `HOST_API_VERSION` 4 carries no tool calls in a model reply (`ModelResponse` has no field for them)",
             ));
         }
         let text = Self::present(v, "text").map(|t| t.as_text().unwrap_or_default().to_owned());
@@ -520,11 +523,9 @@ impl TestingHost {
                 result,
             });
         }
-        lock(&self.rec)
-            .tools
-            .entry(tool)
-            .or_default()
-            .extend(parsed);
+        let mut rec = lock(&self.rec);
+        rec.declared.insert(tool.clone());
+        rec.tools.entry(tool).or_default().extend(parsed);
         Ok(Value::unit())
     }
 
@@ -692,6 +693,15 @@ impl TestingHost {
             "eval.script_tool" => self.script_tool(args),
             "eval.fixture" => self.fixture(args),
             "eval.golden" => self.golden(args),
+            // The testing host's tool set is the tools the test has scripted: a tool is there
+            // once `eval.script_tool` names it (an empty list of results suffices), and no
+            // other is. Deterministic, and set by the test alone.
+            "tools.has" => {
+                let name = arg(args, "name")
+                    .and_then(Value::as_text)
+                    .unwrap_or_default();
+                Ok(Value::bool(lock(&self.rec).declared.contains(name)))
+            }
             "eval.expect" => {
                 let cond = arg(args, "cond").and_then(Value::as_bool).unwrap_or(false);
                 let name = arg(args, "name")
@@ -741,6 +751,7 @@ impl TestingHost {
         failures.extend(rec.failures.iter().cloned());
         Record {
             tools: rec.tools.clone(),
+            declared: rec.declared.clone(),
             expectations: rec.expectations.clone(),
             mismatches: rec.mismatches.clone(),
             failures,

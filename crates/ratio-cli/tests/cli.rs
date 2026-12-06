@@ -889,6 +889,36 @@ fn test_usage_errors_and_the_embedded_std_packages() {
     }
 }
 
+#[test]
+fn test_with_registers_the_packages_an_import_names() {
+    let dir = scratch("test-with");
+    fs::create_dir_all(dir.join("lib")).unwrap();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("lib/main.ratio"),
+        "pub fn two() -> Int { 2 }
+",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app/main.ratio"),
+        "import user:lib
+
+test \"uses the library\" { assert_eq(lib.two(), 2) }
+",
+    )
+    .unwrap();
+    let app = dir.join("app").to_string_lossy().into_owned();
+    let lib = dir.join("lib").to_string_lossy().into_owned();
+    let o = ratio(&["test", &app]);
+    assert_eq!(o.status.code(), Some(1), "{}{}", stdout(&o), stderr(&o));
+    let o = ratio(&["test", "--with", &lib, &app]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    let o = ratio(&["test", "--with", "no-such-folder", &app]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // ---- `ratio eval` (slice T) ----
 
 #[test]

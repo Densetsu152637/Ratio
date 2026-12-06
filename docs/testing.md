@@ -52,6 +52,9 @@ A routed reference (`model.route(location: local)`) cannot be told apart: under 
 reaches every host as the frame's or the default model, with the route only in its options, so
 the guard treats it as hosted (see the deviations below).
 
+The testing host answers `tools.has(name)` `true` for exactly the tools the test has scripted with
+`eval.script_tool` (an empty list of results names one), and `false` for the rest.
+
 The testing host answers `trust` and `as_task` with the value itself, so **tests do not
 exercise trust-site policy**: an engine's audit or refusal of a trust site is the engine's to
 test.

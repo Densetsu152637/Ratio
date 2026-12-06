@@ -1061,3 +1061,30 @@ pub harness turn(turn: Turn) -> Reply {
     assert!(live.tasks[0].runs[0].pass, "{}", live.to_json(false));
     assert_eq!(replayed.to_json(false), live.to_json(false));
 }
+
+#[test]
+fn tools_has_answers_from_the_scripted_tools() {
+    let r = run(r#"
+test "a scripted tool is there, the rest are not" {
+  eval.script_tool("web_search", [])
+  eval.script_tool("read_file", [{ ok: true, text: "x" }])
+  eval.expect(tools.has("web_search"), "scripted with no results")
+  eval.expect(tools.has("read_file"), "scripted with a result")
+  eval.expect(not tools.has("run_command"), "never scripted")
+}
+
+test "a failed call does not make a tool present" {
+  let _ = tools.has("run_command")
+  eval.expect(not tools.has("run_command"), "still absent")
+}
+
+test "a consumed script keeps the tool present" {
+  eval.script_tool("read_file", [{ ok: true, text: "x" }])
+  let _ = tools.read_file("a.txt")
+  eval.expect(tools.has("read_file"), "present after its result is used")
+}
+"#);
+    passes(&r, "a scripted tool is there, the rest are not");
+    passes(&r, "a failed call does not make a tool present");
+    passes(&r, "a consumed script keeps the tool present");
+}

@@ -14,6 +14,7 @@ use crate::render;
 pub const TEST_TEXT: &str = "\
 Usage: ratio test <path> | --std <folder or name> [--filter <text>] [--update-golden] [--json]
                   [--keep-tapes <dir>] [--strict-script] [--jobs <n>]
+                  [--with <path>]...
 
 Checks the package as `ratio check` does, then runs its `test \"name\" { … }` blocks against
 the testing host: model calls answer from `eval.script_model`, tools from `eval.script_tool`
@@ -36,6 +37,9 @@ Options:
   --keep-tapes <dir> Write each test's recorded tape to <dir>/test@<index>.jsonl, and the
                     test build's hash to <dir>/build_hash.
   --strict-script   A test also fails when a scripted reply or tool result was not used.
+  --with <path>     Another package (a folder or file, as <path> is) registered beside the
+                    one under test, so its `import user:<name>` resolves (`--std`: as a built-in
+                    package). It is checked too; its own tests do not run. May be repeated.
   --jobs <n>        Run n tests at once (default 1); the report is the same for any n.
   --                Every later argument is the path.
 
@@ -49,6 +53,7 @@ struct Args {
     opts: TestOptions,
     json: bool,
     keep: Option<String>,
+    with: Vec<String>,
 }
 
 fn usage(problem: &str) -> u8 {
@@ -64,6 +69,7 @@ fn parse(args: &[String]) -> Result<Args, u8> {
         opts: TestOptions::default(),
         json: false,
         keep: None,
+        with: Vec::new(),
     };
     let mut it = args.iter();
     let mut only_paths = false;
@@ -88,6 +94,7 @@ fn parse(args: &[String]) -> Result<Args, u8> {
                 out.keep = Some(value(&mut it, "--keep-tapes")?);
                 out.opts.keep_tapes = true;
             }
+            "--with" => out.with.push(value(&mut it, "--with")?),
             "--std" => out.std = Some(value(&mut it, "--std")?),
             "--jobs" => {
                 let n = value(&mut it, "--jobs")?;
@@ -124,15 +131,20 @@ pub fn command(args: &[String]) -> u8 {
         Err(status) => return status,
     };
     let (report, built) = match (&a.path, &a.std) {
-        (Some(path), None) => match on_disk(path, false, &mut a.opts) {
+        (Some(path), None) => match on_disk(path, &a.with, false, &mut a.opts) {
             Ok(r) => r,
             Err(status) => return status,
         },
-        (None, Some(arg)) if Path::new(arg).is_dir() => match on_disk(arg, true, &mut a.opts) {
-            Ok(r) => r,
-            Err(status) => return status,
-        },
+        (None, Some(arg)) if Path::new(arg).is_dir() => {
+            match on_disk(arg, &a.with, true, &mut a.opts) {
+                Ok(r) => r,
+                Err(status) => return status,
+            }
+        }
         (None, Some(name)) => {
+            if !a.with.is_empty() {
+                return usage("`--with` needs a folder or file package under test");
+            }
             if !ratio::std_packages()
                 .iter()
                 .any(|p| p.name == name.as_str())
@@ -172,7 +184,12 @@ pub fn command(args: &[String]) -> u8 {
 }
 
 /// Checks the package at `path`, printing its diagnostics, then runs its tests.
-fn on_disk(path: &str, std: bool, opts: &mut TestOptions) -> Result<(TestReport, String), u8> {
+fn on_disk(
+    path: &str,
+    with: &[String],
+    std: bool,
+    opts: &mut TestOptions,
+) -> Result<(TestReport, String), u8> {
     let target = match check::target(path) {
         Ok(t) => t,
         Err(problem) => {
@@ -184,7 +201,22 @@ fn on_disk(path: &str, std: bool, opts: &mut TestOptions) -> Result<(TestReport,
             return Err(crate::USAGE);
         }
     };
-    let (findings, internal) = check::check_all(std::slice::from_ref(&target), std);
+    let mut targets = vec![target];
+    for w in with {
+        match check::target(w) {
+            Ok(t) => targets.push(t),
+            Err(problem) => {
+                eprintln!(
+                    "ratio test: --with {}: {}",
+                    render::clean(&problem.path),
+                    render::clean(&problem.reason)
+                );
+                return Err(crate::USAGE);
+            }
+        }
+    }
+    let (findings, internal) = check::check_all(&targets, std);
+    let target = &targets[0];
     let errors: Vec<_> = findings
         .iter()
         .filter(|f| f.severity == Severity::Error)
@@ -213,8 +245,8 @@ fn on_disk(path: &str, std: bool, opts: &mut TestOptions) -> Result<(TestReport,
             crate::USAGE
         });
     }
-    opts.files = files_of(&target);
-    let Some(loaded) = check::load(&target, std) else {
+    opts.files = files_of(target);
+    let Some(loaded) = check::load_with(&targets, std) else {
         eprintln!("ratio test: {}: not a package folder", render::clean(path));
         return Err(crate::USAGE);
     };
