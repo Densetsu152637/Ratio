@@ -113,17 +113,9 @@ pub(crate) fn charge(n: u64, elements: u64, quote_bytes: u64) -> u64 {
 
 /// The text of a `Quote` value, if it is one.
 fn quote_text(v: &Value) -> Option<String> {
-    let Repr::Record(r) = &v.repr else {
+    let Repr::Quote(_) = &v.repr else {
         return None;
     };
-    let quote = [
-        "end", "found", "label", "matches", "source", "start", "text",
-    ];
-    if r.layout.names.len() != quote.len()
-        || !r.layout.names.iter().zip(quote).all(|(a, b)| **a == *b)
-    {
-        return None;
-    }
     v.field("text")?.as_text().map(str::to_owned)
 }
 
@@ -176,14 +168,14 @@ fn scalar(name: &str, v: &Value) -> Result<Operand, Refusal> {
         Repr::Float(f) => float(name, *f).map(Operand::Num),
         Repr::Bool(b) => Ok(Operand::Bool(*b)),
         Repr::Computed(_) => computed(name, v),
-        Repr::Record(_) => match quote_text(v) {
+        Repr::Quote(_) => match quote_text(v) {
             Some(t) => parse_quote_number(&t)
                 .map(Operand::Num)
                 .map_err(|why| Refusal {
                     field: name.to_owned(),
                     reason: why,
                 }),
-            None => refuse(name, "a record is not an operand"),
+            None => refuse(name, "a Quote without text"),
         },
         Repr::Str(_) => refuse(name, "text is an operand of `regex` only, not of `expr`"),
         _ => refuse(name, "this value cannot be an operand"),
