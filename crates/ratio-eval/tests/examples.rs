@@ -10,6 +10,7 @@
     clippy::cast_possible_wrap,
     clippy::cast_precision_loss,
     clippy::err_expect,
+    clippy::manual_is_multiple_of,
     reason = "programs, hosts and tapes named briefly; a test's small numbers"
 )]
 
@@ -625,9 +626,14 @@ fn main() -> Transcript {
     assert_eq!(chosen(&r.tape), vec![2, 5]);
 }
 
-/// A reference implementation of the documented rule, in f64, for the property test.
+/// A reference implementation of the documented rule, in f64, for the property test: a `NaN`
+/// score ranks last (and counts as the lowest in the diversity step), a zero vector's cosine is
+/// 0.
 fn reference(rows: &[(f64, f64)], q: (f64, f64), k: usize, d: f64) -> Vec<usize> {
     let cos = |a: (f64, f64), b: (f64, f64)| {
+        if a.0.is_nan() || a.1.is_nan() || b.0.is_nan() || b.1.is_nan() {
+            return f64::NAN;
+        }
         let dot = a.0 * b.0 + a.1 * b.1;
         let both = (a.0 * a.0 + a.1 * a.1) * (b.0 * b.0 + b.1 * b.1);
         if both == 0.0 {
@@ -640,7 +646,15 @@ fn reference(rows: &[(f64, f64)], q: (f64, f64), k: usize, d: f64) -> Vec<usize>
     let mut taken: Vec<usize> = Vec::new();
     if d <= 0.0 {
         let mut idx: Vec<usize> = (0..rows.len()).collect();
-        idx.sort_by(|a, b| sims[*b].partial_cmp(&sims[*a]).unwrap().then(a.cmp(b)));
+        idx.sort_by(|a, b| {
+            match (sims[*a].is_nan(), sims[*b].is_nan()) {
+                (true, true) => std::cmp::Ordering::Equal,
+                (true, false) => std::cmp::Ordering::Greater,
+                (false, true) => std::cmp::Ordering::Less,
+                (false, false) => sims[*b].partial_cmp(&sims[*a]).unwrap(),
+            }
+            .then(a.cmp(b))
+        });
         taken = idx.into_iter().take(k).collect();
     } else {
         while taken.len() < k && taken.len() < rows.len() {
@@ -649,12 +663,18 @@ fn reference(rows: &[(f64, f64)], q: (f64, f64), k: usize, d: f64) -> Vec<usize>
                 if taken.contains(&i) {
                     continue;
                 }
-                let near = taken
-                    .iter()
-                    .map(|j| cos(rows[i], rows[*j]))
-                    .fold(None, |m: Option<f64>, c| Some(m.map_or(c, |m| m.max(c))))
-                    .unwrap_or(0.0);
-                let s = (1.0 - d) * sims[i] - d * near;
+                let (mut near, mut first) = (0.0f64, true);
+                for j in &taken {
+                    let c = cos(rows[i], rows[*j]);
+                    if first || c > near {
+                        near = c;
+                        first = false;
+                    }
+                }
+                let mut s = (1.0 - d) * sims[i] - d * near;
+                if s.is_nan() {
+                    s = f64::NEG_INFINITY;
+                }
                 if best.is_none_or(|(_, b)| s > b) {
                     best = Some((i, s));
                 }
@@ -685,9 +705,16 @@ fn main(inputs: [Str], q: Str, k: Int, d: Float) -> Int {
         seed ^= seed << 17;
         seed
     };
-    for round in 0..40 {
+    for round in 0..80 {
         let n = 1 + (next() % 12) as usize;
-        let coord = |v: u64| f64::from((v % 21) as i32 - 10) / 4.0;
+        // One coordinate in seventeen is `NaN`; zero vectors come up as they may.
+        let coord = |v: u64| {
+            if v % 17 == 0 {
+                f64::NAN
+            } else {
+                f64::from((v % 21) as i32 - 10) / 4.0
+            }
+        };
         let rows: Vec<(f64, f64)> = (0..n).map(|_| (coord(next()), coord(next()))).collect();
         let q = (coord(next()), coord(next()));
         let k = (next() % 6) as usize;
@@ -1088,9 +1115,9 @@ fn main() -> Transcript {
 fn a_verified_is_shown_as_a_fixed_token() {
     let p = program(
         r#"
-fn main() -> [Untrusted<Str>] {
+fn main() -> (Example<Str>, [Untrusted<Str>]) {
   let e = ex("1,0", "o", ["t"])
-  [text.show(e), "{e}", text.show(e.verified), hash.blake3(text.show(e))]
+  (e, [text.show(e), "{e}", text.show(e.verified), hash.blake3(text.show(e)), hash.stable(e)])
 }
 "#,
     );
@@ -1109,7 +1136,12 @@ fn main() -> [Untrusted<Str>] {
             .windows(64)
             .any(|w| w.iter().all(u8::is_ascii_hexdigit))
     };
-    let items = returned(&rec.finished).elements().expect("a list");
+    let pair = returned(&rec.finished).parts().expect("a pair");
+    // The Rust debug form of the value, too.
+    let debug = format!("{:?}", pair[0]);
+    assert!(!has_digest(&debug), "{debug}");
+    assert!(debug.contains("<verified>"), "{debug}");
+    let items = pair[1].elements().expect("a list");
     for i in &items[..3] {
         let t = i.as_text().expect("text");
         assert!(!has_digest(t), "{t}");
@@ -1117,4 +1149,95 @@ fn main() -> [Untrusted<Str>] {
     assert_eq!(items[0].as_text(), items[1].as_text());
     let (again, _) = replay(&p, Vec::new(), xy, &[], &rec.tape);
     assert_eq!(shown(&p, &again.expect("loads")), out);
+}
+
+// ---- edges: NaN, zero vectors, failing checks, stale proofs ----
+
+/// A `NaN` similarity ranks last: it is taken only when nothing else is left, and counts as the
+/// lowest score in the diversity step. A zero vector's cosine is 0, tying by pool index.
+#[test]
+fn nan_ranks_last_and_a_zero_vector_scores_zero() {
+    let p = program(
+        r#"
+fn main(a: Str, b: Str, c: Str, k: Int, d: Float) -> Transcript {
+  let pool = model.example_pool([ex(a, "out0", []), ex(b, "out1", []), ex(c, "out2", [])])
+  model.render(model.examples(pool, "1,0", k: k, diversity: d))
+}
+"#,
+    );
+    let go = |a: &str, b: &str, c: &str, k: i64, d: f64| {
+        record(
+            &p,
+            vec![text(a), text(b), text(c), Value::int(k), Value::float(d)],
+            xy,
+            &[],
+        )
+    };
+    // NaN first in the pool: best first is 1 (cos 1), 2 (0), then 0 (NaN); ranked order puts
+    // the best last.
+    let r = go("NaN,1", "1,0", "0,1", 3, 0.0);
+    assert_eq!(kind(&p, &r.finished), "none", "{}", shown(&p, &r.finished));
+    assert_eq!(chosen(&r.tape), vec![0, 2, 1]);
+    let r = go("NaN,1", "1,0", "0,1", 2, 0.0);
+    assert_eq!(
+        chosen(&r.tape),
+        vec![2, 1],
+        "the NaN is not taken while others are"
+    );
+    // The diversity step: a NaN is the lowest score, taken last.
+    let r = go("NaN,1", "1,0", "0,1", 3, 0.5);
+    assert_eq!(chosen(&r.tape), vec![0, 2, 1]);
+    // A zero vector scores 0 (not NaN), tying with `0,1` by index: the zero vector first.
+    let r = go("0,0", "0,1", "1,0", 3, 0.0);
+    assert_eq!(chosen(&r.tape), vec![1, 0, 2]);
+    // All NaN: still a choice, by pool index.
+    let r = go("NaN,1", "NaN,2", "NaN,3", 2, 0.0);
+    assert_eq!(chosen(&r.tape), vec![1, 0]);
+}
+
+/// A check that raises counts as failed, as one that returns false does; a proof made for other
+/// text is replaced, not kept, when the example is checked again.
+#[test]
+fn a_raising_check_fails_and_checking_again_replaces_a_stale_proof() {
+    let p = program(
+        r#"
+fn boom() -> Check<Example<Str>> { { name: "boom", run: |e: Example<Str>| 1 / 0 == 1 } }
+fn raising() -> Example<Str> {
+  model.verify_example({ input: "1,0", output: "o", tags: [] }, [pass(), boom()])
+}
+fn stale() -> Example<Str> { { ..ex("1,0", "o", []), output: "changed" } }
+fn replaced() -> Example<Str> { model.verify_example(stale(), [pass()]) }
+fn pools() -> Int { list.len(model.example_pool([replaced()]).examples) }
+fn pooled_stale() -> Int { list.len(model.example_pool([stale()]).examples) }
+fn main() -> Int { pools() }
+"#,
+    );
+    let r = support::run(&p, "raising", Vec::new());
+    match &r.outcome {
+        Outcome::Raised(e) => {
+            assert_eq!(e.kind(&p), "Invalid");
+            assert!(
+                e.message().unwrap_or_default().contains("`boom`"),
+                "{:?}",
+                e.message()
+            );
+        }
+        Outcome::Returned(_) => panic!("a raising check verified an example"),
+    }
+    // The stale proof does not authenticate the changed text; checking again does.
+    let ok = record(&p, Vec::new(), xy, &[]);
+    assert_eq!(shown(&p, &ok.finished), "1", "{}", shown(&p, &ok.finished));
+    let q = program(
+        r#"
+fn stale() -> Example<Str> { { ..ex("1,0", "o", []), output: "changed" } }
+fn main() -> Int { list.len(model.example_pool([stale()]).examples) }
+"#,
+    );
+    let bad = record(&q, Vec::new(), xy, &[]);
+    assert_eq!(
+        kind(&q, &bad.finished),
+        "Invalid",
+        "{}",
+        shown(&q, &bad.finished)
+    );
 }

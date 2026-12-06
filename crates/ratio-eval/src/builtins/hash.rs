@@ -212,6 +212,8 @@ fn open(
             quote(cx, out, &t)
         }
         Repr::Str(s) | Repr::Tool(s) => quote(cx, out, s.as_str()),
+        // The digest is keyed per process: a `Verified` hashes as a fixed token.
+        Repr::Verified(_) => quote(cx, out, crate::value::VERIFIED_TOKEN),
         Repr::Variant(e, i, _) => {
             let name =
                 cx.p.enums
@@ -244,7 +246,7 @@ fn open(
             out.push(cx, '[')
         }
         Repr::Record(r) => {
-            let mut list: Vec<(String, Value)> = r
+            let list: Vec<(String, Value)> = r
                 .layout
                 .names
                 .iter()
@@ -252,13 +254,6 @@ fn open(
                 .filter(|(_, x)| !matches!(x.repr, Repr::None))
                 .map(|(n, x)| (n.to_string(), x.clone()))
                 .collect();
-            if r.is_verified() {
-                // The digest is keyed per process: a `Verified` hashes as a fixed token.
-                list = vec![(
-                    crate::value::VERIFIED_FIELD.to_owned(),
-                    Value::text(crate::value::VERIFIED_TOKEN),
-                )];
-            }
             let charge = entries_charge(cx, list.len() as u64, 0)?;
             stack.push(entries(list, charge));
             out.push(cx, '{')

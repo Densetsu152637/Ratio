@@ -91,14 +91,6 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
         }
         Repr::Tuple(a) => array(p, a.items.iter(), out),
         Repr::List(l) => list_array(p, l, out),
-        Repr::Record(r) if r.is_verified() => {
-            // The digest is keyed per process: never written (`text.show`, interpolation).
-            out.push('{');
-            quote(crate::value::VERIFIED_FIELD, out);
-            out.push(':');
-            quote(crate::value::VERIFIED_TOKEN, out);
-            out.push('}');
-        }
         Repr::Record(r) => {
             out.push('{');
             for (i, (n, x)) in r.layout.names.iter().zip(r.items.iter()).enumerate() {
@@ -168,6 +160,8 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
             quote("<fn>", out);
         }
         Repr::Prompt(_) => quote("<prompt>", out),
+        // The digest is keyed per process: never written (`text.show`, interpolation).
+        Repr::Verified(_) => quote(crate::value::VERIFIED_TOKEN, out),
     }
 }
 
