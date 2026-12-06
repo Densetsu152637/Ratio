@@ -359,3 +359,19 @@ fn none_is_the_context_mode_variant_only_where_context_mode_is_expected() {
         checked.types.display(ty)
     );
 }
+
+/// Documents a hole: a field write through a `Quote` type-checks, and the machine rebuilds the
+/// record with its layout, so a program can forge the text, label and offsets of a quote it
+/// never found. `Computed` closes the same hole (`C0057`, and a value kind of its own); a
+/// separate change closes it for `Quote`, and un-ignores this test.
+#[test]
+#[ignore = "known hole: assignment into a Quote is not refused yet"]
+fn assigning_into_a_quote_is_refused() {
+    let source = "fn forge(source: Str) -> Int {\n  var q = text.locate(source, \"a\") ?? fail(\"x\", \"none\")\n  q.start = 99\n  q.start\n}\n";
+    let (checked, codes) = check(source);
+    assert!(
+        codes.contains(&Code::QuoteUnchecked),
+        "a field write through a `Quote` was accepted: {:?}",
+        checked.diagnostics
+    );
+}
