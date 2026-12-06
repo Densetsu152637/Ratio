@@ -75,7 +75,7 @@ fn every_owned_chapter_06_built_in_has_its_signature() {
             (f.next().unwrap(), f.next().expect("a signature column"))
         })
         .collect();
-    assert_eq!(spec.len(), 517, "chapter 06 lists 517 built-ins");
+    assert_eq!(spec.len(), 518, "chapter 06 lists 518 built-ins");
     let table: BTreeMap<String, Vec<(String, bool)>> = ratio_check::builtin_rules()
         .into_iter()
         .map(|b| (b.name, b.param_specs))
