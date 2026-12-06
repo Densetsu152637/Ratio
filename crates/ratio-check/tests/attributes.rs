@@ -420,6 +420,9 @@ const EFFECTS: &[(&str, &str)] = &[
     ("think.revise", "model secrecy_sink"),
     ("think.verify", "model secrecy_sink"),
     ("think.answer_from", "model secrecy_sink"),
+    ("think.formalise", "model secrecy_sink"),
+    // May call a solver (`via`): an effect of no listed kind, a sink, until its rows are refined.
+    ("formal.eval", "other secrecy_sink"),
     ("think.counterexample", "model secrecy_sink"),
     ("think.consensus", "model secrecy_sink"),
     ("think.reconcile", "model secrecy_sink"),

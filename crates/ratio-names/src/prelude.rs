@@ -11,7 +11,7 @@ pub const MODULES: &[&str] = &[
     "model", "think", "tools", "agents", "memory", "context", "session", "state", "data",
     "control", "eval", "meta", // the modules
     "text", "re", "json", "list", "map", "math", "rand", "time", "hash", "diff", "template", "vec",
-    "path", "url", "codec", "either", "maybe", // `data`
+    "path", "url", "codec", "either", "maybe", "formal", // `data`
     "log", "trace", // `control`
 ];
 

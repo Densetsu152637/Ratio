@@ -198,6 +198,56 @@ with the example's own text, so a `Verified` that reached a program by any path 
 still binds nothing but the text it was made for. A `Verified` is not text and carries no trust;
 it says only that the checks passed on this text.
 
+### Computed: a value an evaluator made
+
+`Computed<T>` is a built-in type for a value that an **evaluator** produced from a formal object
+(chapter 06, `formal` and `think.formalise`), not one a model or a program stated. Only an
+evaluator makes one, so a function that takes a `Computed<T>` states in its signature that its
+value was computed. It is a type, not a label: a run-time label would combine with the labels of
+chapter 03 by union (a result carries everything that decided it), where "computed" must combine
+by intersection (`computed + stated` is stated), and a label a gate reads at run time is one
+`if` away from a `trust` guard.
+
+```ratio
+type Computed<T> = {         // opaque: its fields can be read, and it cannot be built
+  value: T,                  // what the evaluator produced, converted to T
+  kind: FormalKind,          // expr, regex, constraint
+  object: Untrusted<Str>,    // the formal object as evaluated (a model's or the program's text)
+  by: Evaluator,             // local, or the named MCP solver
+  used: [Str],               // program operand names the evaluation used
+}
+enum Evaluator { local, Mcp { server: Str, tool: Str } }   // server and tool: program text
+```
+
+- **`T`** is one of the types an evaluator produces: `Int`, `Float`, `Bool`, `Sat` or `[Span]`
+  (chapter 06, `formal`). Any other `Computed<T>`, written as a type or as a call's `T`, is
+  `C0015`. None of them holds text, so `value` never carries untrusted text; `object` is
+  `Untrusted<Str>` even when the program wrote it, so a model's object never reaches an
+  instruction position through a `Computed`.
+- **Opaque and nominal.** A `Computed` has its own type digest (`computed<…>` over `T`'s), read-only
+  fields, no literal, no spread and no conversion from or to a record or `Json`, and it is never
+  the same type as a user record with its fields. A program that writes a record with the same
+  fields has a record, which no function that takes a `Computed` accepts. Adding the type does
+  not change the canonical IR of a package that does not name it, so there is no `IR_VERSION`
+  change (as for `Quote` and `Verified`).
+- **No decoder, no keeper.** `C0057` refuses a type that holds one in `json.decode`, in a model
+  reply's type (`model.generate_as`, `chat_as`, `generate_rated`, `cascade`, `extract`,
+  `think.steps`), in a package's `state`, in an entry's parameters and result, and in the value
+  of `cached`, `memo` and `once`, and refuses to spread one. A generic function whose body may
+  reach one of these at a type that mentions a type parameter is refused where it is
+  instantiated at a type holding a `Computed`, called or named as a value, with the same code
+  (a generic caller of a generic callee counts whatever its type arguments are). A harness
+  with a `Computed` parameter is not offerable to `run_harness` and is reported not runnable by
+  models; a `Computed` that reaches one of these paths at run time anyway, through a function
+  value, is `Invalid`: the tape's encoding refuses it and a decoder never reads one.
+  `json.encode`, `text.show` and interpolation write it as its record, for logs and events; that
+  JSON does not decode back.
+- **Taint.** `Untrusted<Computed<T>>` is `Computed<T>`: `value`, `kind`, `by` and `used` are
+  trusted scalars or program text, `object` is untrusted text.
+- **No keyed digest.** A `Verified` binds a proof to other text and needs a per-process keyed
+  digest as a second line. A `Computed` carries its own value and is never read back from a
+  store, a cache or a decoder, so the refusals above are enough, as they are for `Quote`.
+
 ## Taint: `Untrusted<T>`
 
 ### Decision R6

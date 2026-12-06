@@ -603,6 +603,9 @@ pub enum Type {
     ToolSet,
     Handle(String),
     Task(u32),
+    /// A value an evaluator computed (`Computed<T>`, slice F): an opaque value no program can
+    /// write, spread, convert or decode.
+    Computed(u32),
     Option(u32),
     List(u32),
     Map(u32, u32),

@@ -868,6 +868,21 @@ impl<'a> Checker<'a> {
             Primitive::Untrusted => self.types.untrusted(args[0]),
             Primitive::Secret => self.types.secret(args[0]),
             Primitive::Task => self.types.task(args[0]),
+            Primitive::Computed => {
+                if !self.computed_result_fits(args[0]) {
+                    let shown = self.types.display(args[0]);
+                    self.report(
+                        origin,
+                        Code::TypeArguments,
+                        span,
+                        format!(
+                            "`Computed<{shown}>`: an evaluator produces an `Int`, `Float`, `Bool`, `Sat` or `[Span]`"
+                        ),
+                    );
+                    return TypeId::ERROR;
+                }
+                self.types.computed(args[0])
+            }
             Primitive::Map => {
                 if !self.types.is_map_key(args[0]) {
                     let shown = self.types.display(args[0]);

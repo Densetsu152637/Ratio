@@ -164,7 +164,9 @@ fn shape(types: &mut Types, t: TypeId) -> Shape {
         | Ty::Quote
         | Ty::Json => Shape::Leaf,
         Ty::Verified => Shape::Not("a `Verified`, which only `model.verify_example` makes"),
-        Ty::Option(a) | Ty::List(a) | Ty::Secret(a) => Shape::Parts(vec![a]),
+        // Written as its record by `json.encode`, `log` and `event`; a model's reply type is
+        // refused for holding one (`C0057`), so no schema of it ever reaches a model.
+        Ty::Option(a) | Ty::List(a) | Ty::Secret(a) | Ty::Computed(a) => Shape::Parts(vec![a]),
         Ty::Map(k, v) => {
             if !types.is_map_key(k) || matches!(types.get(k), Ty::Param(_) | Ty::Var(_)) {
                 return Shape::Not("a map whose key type has no schema");
@@ -715,6 +717,7 @@ impl FormWriter<'_> {
             Ty::Verified => self.push("verified"),
             Ty::Untrusted(a) => self.wrap("untrusted(", a, d),
             Ty::Secret(a) => self.wrap("secret(", a, d),
+            Ty::Computed(a) => self.wrap("computed(", a, d),
             Ty::Option(a) => self.wrap("opt(", a, d),
             Ty::List(a) => self.wrap("list(", a, d),
             Ty::Map(k, v) => {

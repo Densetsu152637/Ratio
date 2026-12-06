@@ -73,6 +73,7 @@ impl Form<'_> {
             Type::UntrustedStr => self.push("untrusted(str)"),
             Type::Json => self.push("json"),
             Type::Quote => self.push("quote"),
+            Type::Computed(a) => self.wrap("computed(", a, env, d),
             Type::Untrusted(a) => self.wrap("untrusted(", a, env, d),
             Type::Secret(a) => self.wrap("secret(", a, env, d),
             Type::Option(a) => self.wrap("opt(", a, env, d),

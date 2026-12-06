@@ -38,6 +38,8 @@
 
 pub mod args;
 pub mod builtins;
+#[cfg(test)]
+mod computed_tests;
 pub mod control;
 mod driver;
 mod drop;

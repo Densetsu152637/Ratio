@@ -124,6 +124,15 @@ pub(crate) fn effect_task(
     if &**builtin == "model.fit" {
         return fit::start(c, heap).map(Some);
     }
+    if &**builtin == "think.formalise" {
+        return Err(crate::error::raise(
+            &c.p,
+            crate::error::Kind::Unsupported,
+            "`think.formalise` has no evaluator yet",
+            Labels::NONE,
+            c.loc,
+        ));
+    }
     if &**builtin == "think.answer_from" {
         return answer::start(c, heap).map(Some);
     }

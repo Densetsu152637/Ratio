@@ -62,6 +62,11 @@ pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
         // A `Verified` is written as a fixed token (its digest is keyed per process); the
         // token decodes to nothing, so no proof comes back from a tape.
         Repr::Verified(_) => tag("v", [J::Str(crate::value::VERIFIED_TOKEN.to_owned())]),
+        // A `Computed` is never recorded: no tape, store or cache can check one on its way
+        // back, so what keeps a value past its call (`cached`, `memo`, `once`) refuses it.
+        Repr::Record(r) if r.is_computed() => {
+            return Err("a `Computed` cannot be recorded: only an evaluator makes one".to_owned());
+        }
         Repr::Record(r) => tag(
             "r",
             [J::Obj(

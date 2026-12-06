@@ -328,6 +328,7 @@ maybe.filter	<T>(x: T?, p: fn(T) -> Bool) -> T?	pure	const
 maybe.zip	<A, B>(a: A?, b: B?) -> (A, B)?	pure	const
 maybe.is_some	<T>(x: T?) -> Bool	pure	const
 maybe.is_none	<T>(x: T?) -> Bool	pure	const
+formal.eval	<T, Operands>(kind: FormalKind, object: Str, operands: Operands, via: Solver? = none) -> Computed<T>	pure, or tool:mcp__<server>__<tool> with via	-
 eval.run_tests	(command: Str, format: TestFormat = auto, timeout: Duration = 600s) -> Untrusted<TestReport>	tool:run_command	-
 eval.metric	(name: Str, value: Float, tags: Map<Str, Str> = {}) -> ()	effect	-
 eval.score	(name: Str, value: Float, reason: Untrusted<Str>? = none) -> ()	effect	-
@@ -463,6 +464,7 @@ think.consensus	<T>(answers: [T], method: ConsensusMethod = majority, show: fn(T
 think.reconcile	(answers: [Untrusted<Str>], question: Untrusted<Str>, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 think.debate	(question: Untrusted<Str>, sides: [fn(DebateTurn) -> Untrusted<Str>], judge: fn(DebateRecord) -> Untrusted<Judgement>, rounds: Int = 2) -> DebateResult	as callbacks	-
 think.answer_from	(passages: [Passage], question: Untrusted<Str>, tokens: Int? = none, max_quotes: Int = 3, verify: Bool = false, opts: GenOpts = {}) -> Untrusted<PassageAnswer>	model ×0..2, plus ×1..2 with verify	-
+think.formalise	<T, Operands>(p: Prompt, kind: FormalKind, operands: Operands, formal: FormalOpts = {}, validate: fn(Computed<T>) -> [Str] = none, opts: GenOpts = {}) -> Formalised<T>	model ×1..1+repairs, plus tool:mcp__<server>__<tool> ×attempts with via	-
 think.tree_search	<N>(root: N, expand: fn(N) -> [N], score: fn(N) -> Float, is_goal: fn(N) -> Bool, strategy: SearchStrategy = best_first, beam: Int? = none, max_nodes: Int = 64, max_depth: Int = 6) -> SearchResult<N>	as callbacks	-
 think.beam_search	<N>(init: [N], expand: fn(N) -> [N], score: fn(N) -> Float, width: Int = 3, depth: Int = 4) -> [Scored<N>]	as callbacks	-
 think.mcts	<N>(root: N, expand: fn(N) -> [N], rollout: fn(N) -> Float, iterations: Int = 32, exploration: Float = 1.4) -> SearchResult<N>	as callbacks	-

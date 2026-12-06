@@ -1,0 +1,11 @@
+// expect: check-error C0004 at 8:3
+// expect: check-error C0057 at 8:19
+
+// A `Computed` cannot be spread: a spread would build a record that looks like a value an
+// evaluator made. Only an evaluator makes one.
+
+fn forge(c: Computed<Float>) -> Computed<Float> {
+  { value: 2.0, ..c }
+}
+
+fn main() -> Int { 0 }

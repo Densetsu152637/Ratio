@@ -433,3 +433,28 @@ type Violation = { pointer: Untrusted<Str>, message: Untrusted<Str> }
 enum Decoding { auto, constrained, prompted }
 enum Structured { json_schema, grammar }
 enum Mechanism { native, grammar }
+
+// Slice F: formal objects (`think.formalise`, `formal.eval`). `Computed<T>` is a built-in type
+// that only an evaluator makes. Declared last so that no earlier enum's index moves.
+enum FormalKind { expr, regex, constraint }
+// `none` is a keyword: written `none_`, which the checker reads as `none` (as for functions).
+enum Literals { small, listed, none_ }
+type Solver = { server: Str, tool: Str }
+type FormalOpts = {
+  literals?: Literals, consts?: [Float], via?: Solver, show_values?: Bool, max_chars?: Int,
+}
+enum FormalCode {
+  syntax, unknown_name, unknown_function, operand_type, result_type, stated_literal,
+  no_operand, trivial, too_large, evaluation, rejected, solver,
+}
+type FormalError = {
+  code: FormalCode, message: Untrusted<Str>, start?: Int, end?: Int, name?: Untrusted<Str>,
+}
+enum FormalWhy { model_abstained, repairs_exhausted, hidden, solver }
+enum Formalised<T> {
+  Done { value: Computed<T>, attempts: Int },
+  Failed { why: FormalWhy, errors: [FormalError], object?: Untrusted<Str>, attempts: Int },
+}
+enum Sat { sat, unsat, unknown }
+type Span = { start: Int, end: Int }
+enum Evaluator { local, Mcp { server: Str, tool: Str } }

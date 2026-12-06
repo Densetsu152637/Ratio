@@ -1,0 +1,30 @@
+// expect: check-error C0057 at 17:11
+// expect: check-error C0057 at 18:11
+// expect: check-error C0057 at 19:11
+// expect: check-error C0057 at 20:11
+// expect: check-error C0057 at 21:11
+// expect: check-error C0057 at 22:11
+// expect: check-error C0057 at 23:11
+// expect: check-error C0057 at 24:11
+
+// A `Computed` is made only by an evaluator, so nothing that restores a value from JSON, a
+// tape or a store, or that decodes a model's reply, may produce one: `json.decode`, the typed
+// model calls, `cached`, `memo` and `once`.
+
+type Figure = { n: Computed<Float> }
+
+fn restored(j: Json, p: Prompt, body: Untrusted<Str>) -> Int {
+  let a = json.decode::<Figure>(j)
+  let b = json.decode::<Computed<Int>>(j)
+  let c = model.generate_as::<Figure>(p)
+  let d = model.extract::<Figure>(body)
+  let e = model.generate_rated::<Figure>(p)
+  let f = cached("figure", || make(), scope: session)
+  let g = once("figure", || make())
+  let h = memo(|n: Int| make())
+  0
+}
+
+fn make() -> Computed<Float> {
+  formal.eval::<Float>(FormalKind.expr, "1", {})
+}

@@ -1202,6 +1202,17 @@ impl Checker<'_> {
                                     .to_owned(),
                             );
                         }
+                        // A spread would build a record that looks like a `Computed` nobody
+                        // evaluated.
+                        Ty::Computed(_) => {
+                            self.report(
+                                b.origin(),
+                                Code::ComputedUnminted,
+                                x.span,
+                                "a `Computed` cannot be spread: only an evaluator makes one"
+                                    .to_owned(),
+                            );
+                        }
                         _ => {
                             let shown = self.types.display(t);
                             self.report(

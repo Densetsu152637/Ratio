@@ -465,6 +465,7 @@ refuses nesting beyond 12.
 | `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) whose only guards are model-derived conditions, such as a model's confidence (lint `model_guard`; slice R; a proposed erratum adds it to chapter 10's table) |
 | `C0054` | A `Quote` where nothing can check one: in `json.decode`, a package's `state`, an entry's parameters or result, a `cached`, `memo` or `once` value, or spread with `..` (slice G1) |
 | `C0056` | A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's parameters or result, or a `cached`, `memo` or `once` value, also through a generic function (slice X) |
+| `C0057` | A `Computed` where nothing can check one: in `json.decode`, a model reply's type, a package's `state`, an entry's parameters or result, a `cached`, `memo` or `once` value, or spread with `..`, also through a generic function (slice F) |
 | `C0055` | A `Quote` in the result type of `model.chat_as` or `think.steps`, which have no evidence to check it against (slice G1) |
 
 ## Tests

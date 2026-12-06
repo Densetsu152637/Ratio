@@ -723,7 +723,7 @@ the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 | `C0012` | Arguments that do not fit the parameters (too many, too few, unknown or repeated names), or a `model.cascade` with neither `accept` nor `min_confidence` |
 | `C0013` | A call of something that is not a function or harness |
 | `C0014` | A type parameter or closure parameter whose type cannot be inferred |
-| `C0015` | Type arguments that do not fit a function's type parameters or their bounds |
+| `C0015` | Type arguments that do not fit a function's type parameters or their bounds, including a built-in's per-kind result types and the operand record's bound (`formal`; draft 0.41 erratum) |
 | `C0016` | An effect in a constant expression (`const`, `state`, a harness's configuration) |
 | `C0017` | A constant whose value depends on itself |
 | `C0018` | A type alias that refers to itself |
@@ -765,6 +765,7 @@ the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 | `C0054` | A `Quote` where nothing can check one: a type holding it in `json.decode`, a package's `state`, an entry's parameters or result (`@turn`, `@task`), or the value of `cached`, `memo` or `once`; a `Quote` spread with `..`; a generic function that may reach one of these at a type parameter, instantiated at a type holding a `Quote` (it reaches only through generic callers) |
 | `C0056` | A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's parameters or result, or the value of `cached`, `memo` or `once`, also through a generic function instantiated at a type holding one (slice X) |
 | `C0055` | A `Quote` in the result type of a call with no evidence to check it against: `model.chat_as`, `think.steps`; a generic function that may reach one at a type parameter, instantiated at a type holding a `Quote` |
+| `C0057` | A `Computed` where nothing can check one: a type holding it in `json.decode`, a model reply's type, a package's `state`, an entry's parameters or result, or the value of `cached`, `memo` or `once`; a `Computed` spread with `..`; a generic function that may reach one of these at a type parameter, instantiated at a type holding a `Computed` (slice F). A harness with a `Computed` parameter is not offerable to `run_harness`: that is `ratio::offerable`'s report, not this code |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,

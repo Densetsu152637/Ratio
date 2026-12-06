@@ -199,6 +199,29 @@ pub(crate) struct RecordData {
     _charge: Charge,
 }
 
+/// The field names of a `Computed` (slice F), in name order: the one layout every `Computed`
+/// shares, so that a record a program wrote, whatever its fields, is never one (a `Computed` is
+/// told by this layout alone, never by its field names).
+fn computed_layout() -> &'static Arc<Layout> {
+    static LAYOUT: std::sync::OnceLock<Arc<Layout>> = std::sync::OnceLock::new();
+    LAYOUT.get_or_init(|| {
+        Arc::new(Layout {
+            names: ["by", "kind", "object", "used", "value"]
+                .into_iter()
+                .map(Arc::from)
+                .collect(),
+        })
+    })
+}
+
+impl RecordData {
+    /// Whether this record is a `Computed`, which only an evaluator makes
+    /// ([`Value::computed`]).
+    pub(crate) fn is_computed(&self) -> bool {
+        Arc::ptr_eq(&self.layout, computed_layout())
+    }
+}
+
 /// What every writer of values shows in place of a `Verified`'s digest, which is keyed with a
 /// secret of the process and so must never reach a prompt, a tool argument, a log or a digest a
 /// tape holds.
@@ -538,6 +561,29 @@ impl Value {
             meta,
             _charge: charge,
         }))))
+    }
+
+    /// A `Computed` (slice F): what an evaluator produced (`value`), the kind of formal object
+    /// (`kind`, a `FormalKind`), the object as evaluated (`object`, text), who evaluated it
+    /// (`by`, an `Evaluator`), and the program operands it used (`used`, a list of names). Only
+    /// an evaluator calls this; a record a program writes has another layout.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "the evaluators of formal objects mint one")
+    )]
+    pub(crate) fn computed(
+        heap: &Heap,
+        value: Value,
+        kind: Value,
+        object: Value,
+        by: Value,
+        used: Value,
+    ) -> Result<Value, Fault> {
+        Value::new_record(
+            heap,
+            Arc::clone(computed_layout()),
+            vec![by, kind, object, used, value],
+        )
     }
 
     pub(crate) fn new_list(list: List) -> Value {

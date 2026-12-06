@@ -1,12 +1,43 @@
 # The Ratio specification
 
-Version: draft 0.40 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.41 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.40.** Dynamic few-shot examples (slice X). No grammar change; four
+**Changes in draft 0.41.** Formal objects: the opaque type `Computed<T>` and the checker's
+signatures for `think.formalise` and `formal.eval` (slice F, first part). No grammar change; two
+built-ins, the built-in type `Computed<T>`, the bound `Operands`, the submodule `formal` of
+`data`, eleven shared types and enums (`FormalKind`, `Literals`, `Solver`, `FormalOpts`,
+`FormalCode`, `FormalError`, `FormalWhy`, `Formalised`, `Sat`, `Span`, `Evaluator`) and the
+checker code `C0057` are added, 517 built-ins in all. `TAPE_VERSION` stays 7, the `Host` trait
+version 4 and the IR version 2.
+
+- Chapter 03, a new section *Computed*: the opaque type only an evaluator makes (its own type
+  digest `computed<…>`, read-only fields `value`, `kind`, `object`, `by` and `used`, no literal,
+  spread, conversion or decoder), why it is a type and not a run-time label, its taint, and that
+  it has no keyed digest because nothing reads one back.
+- Chapter 06: the `think.formalise` row (*Formal objects*), a new `formal` submodule of `data`
+  with the `formal.eval` row, the bound `Operands`, and the shared types in the README, with the
+  counts (`think` 32, `data` 240 in 18 submodules).
+- Chapter 10: `C0057`, and the `C0015` row's wording gains a built-in's per-kind result types and
+  the operand record's bound (an erratum to that row).
+- Library: the type is added without an `IR_VERSION` change, as `Quote` and `Verified` were (a
+  package that does not name it keeps its canonical IR). Every closure hash changes (it names
+  the digest of the built-in table, which gained two entries), so a scorer hash saved in an
+  earlier report no longer matches. The prelude gains the shared types, declared last so that no
+  earlier enum's index moves.
+- **Readings in this draft.** `Literals`' `none` variant is written `none_` in the checker's
+  prelude (it is a keyword), read as `none`. `think.formalise` and `formal.eval` check and
+  type, and raise `Unsupported` when run: the evaluators and the repair loop arrive with the
+  later changes of the slice, and their rules are written with them. A `Computed` is never
+  recorded by the tape's encoding of a value.
+- **Compatibility.** Additive. No `TAPE_VERSION`, `IR_VERSION` or `HOST_API_VERSION` change. A
+  user declaration named like one of the new shared types shadows it in its own module, as for
+  every other shared type.
+
+**Changes in draft 0.40** (kept for reference). Dynamic few-shot examples (slice X). No grammar change; four
 built-ins (`model.verify_example`, `model.example_pool`, `model.examples`,
 `model.examples_framed`), the opaque type `Verified`, four shared types (`Example`,
 `ExamplePool`, `ExampleSelect`, `ExampleOrder`), the checker code `C0056` and the `select` event

@@ -270,6 +270,7 @@ impl Checker<'_> {
                     let module = self.std[s].name;
                     self.quote_call_rules(b, module, &name, &named, span);
                     self.verified_call_rules(b, module, &name, &named, span);
+                    self.computed_call_rules(b, module, &name, &named, span);
                 }
                 if matches!(r.origin, Origin::Module(_)) {
                     let targs = pairs.iter().map(|(_, t)| *t).collect();
@@ -459,6 +460,7 @@ impl Checker<'_> {
                         self.types.bind_var(v, TypeId::ERROR);
                     }
                 }
+                Bound::Operands => self.close_operands(b, resolved, v, callee, &pname, span),
                 Bound::Num => {
                     if !matches!(
                         self.types.get(resolved),
@@ -800,6 +802,258 @@ impl Checker<'_> {
         }
     }
 
+    /// `C0057`: a `Computed` in the type argument of a built-in that restores a value from
+    /// outside the program (`json.decode`, a model reply's type) or keeps one past the call
+    /// that made it (`cached`, `memo`, `once`): nothing there can check that an evaluator made it
+    /// (chapter 03, `Computed`).
+    fn computed_call_rules(
+        &mut self,
+        b: &Body,
+        module: &str,
+        fname: &str,
+        named: &[(String, TypeId)],
+        span: Span,
+    ) {
+        let (param, why) = match (module, fname) {
+            ("json", "decode") => (
+                "T",
+                "a `Computed` is made only by an evaluator, never decoded from JSON",
+            ),
+            ("model", "generate_as" | "chat_as" | "generate_rated" | "cascade" | "extract") => (
+                "T",
+                "a `Computed` is made only by an evaluator, never written by a model",
+            ),
+            ("think", "steps") => (
+                "A",
+                "a `Computed` is made only by an evaluator, never written by a model",
+            ),
+            ("control", "cached" | "once") => (
+                "T",
+                "a cached value may be restored from a tape or a store, which cannot check a `Computed`",
+            ),
+            ("control", "memo") => (
+                "R",
+                "a memoised value may be restored from a tape, which cannot check a `Computed`",
+            ),
+            _ => return,
+        };
+        let Some((_, t)) = named.iter().find(|(n, _)| n == param) else {
+            return;
+        };
+        let t = self.types.resolve(*t);
+        if t != TypeId::ERROR && self.types.has_params(t) {
+            // A generic body: refused where the call site that instantiates it is known
+            // (`quote_instances`).
+            self.records
+                .quote_params
+                .push((b.module, span, crate::analysis::COMPUTED_UNCHECKED));
+        }
+        if t != TypeId::ERROR && !self.types.has_vars(t) && self.types.holds_computed(t) {
+            let shown = self.types.display(t);
+            self.report(
+                b.origin(),
+                Code::ComputedUnminted,
+                span,
+                format!(
+                    "`{module}.{fname}` cannot take `{shown}`, which holds a `Computed`: {why}"
+                ),
+            );
+        }
+    }
+
+    /// Applies the bound `Operands` to a call's inferred type: a type that is none is reported
+    /// (`C0015`) and the parameter closes to the error type.
+    fn close_operands(
+        &mut self,
+        b: &Body,
+        resolved: TypeId,
+        var: crate::types::VarId,
+        callee: &str,
+        pname: &str,
+        span: Span,
+    ) {
+        if let Some(why) = self.operands_misfit(resolved) {
+            self.report(
+                b.origin(),
+                Code::TypeArguments,
+                span,
+                format!("`{callee}`'s `{pname}` must be {why}"),
+            );
+            self.types.bind_var(var, TypeId::ERROR);
+        }
+    }
+
+    /// Why `t` is no `Operands` record (chapter 06, `formal`), or `None` when it fits: a record
+    /// of at most 64 fields, each an `Int`, `Float`, `Bool`, `Quote`, a `Computed` of an `Int`,
+    /// `Float` or `Bool`, a list of one of these, or text (which only a regex takes).
+    fn operands_misfit(&mut self, t: TypeId) -> Option<String> {
+        let shown = self.types.display(t);
+        match self.types.get(t).clone() {
+            Ty::Error | Ty::Never => None,
+            Ty::Record(fields) => {
+                if fields.len() > 64 {
+                    return Some(format!(
+                        "a record of at most 64 fields, not `{shown}` ({} fields)",
+                        fields.len()
+                    ));
+                }
+                for f in &fields {
+                    let ok = !f.optional && self.operand_field_fits(f.ty);
+                    if !ok {
+                        let fshown = self.types.display(f.ty);
+                        return Some(format!(
+                            "a record of numbers, booleans, `Quote`s, `Computed` numbers and \
+                             booleans, or lists of them (text for a regex), but its field `{}` \
+                             is `{fshown}`",
+                            f.name
+                        ));
+                    }
+                }
+                None
+            }
+            _ => Some(format!(
+                "a record of numbers, booleans, `Quote`s, `Computed` numbers and booleans, or \
+                 lists of them, not `{shown}`"
+            )),
+        }
+    }
+
+    fn operand_field_fits(&self, t: TypeId) -> bool {
+        match self.types.get(t) {
+            Ty::List(a) => self.operand_scalar_fits(*a),
+            _ => self.operand_scalar_fits(t) || self.is_operand_text(t),
+        }
+    }
+
+    fn operand_scalar_fits(&self, t: TypeId) -> bool {
+        match self.types.get(t) {
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Quote | Ty::Error => true,
+            Ty::Computed(a) => matches!(self.types.get(*a), Ty::Int | Ty::Float | Ty::Bool),
+            _ => false,
+        }
+    }
+
+    /// A text operand: only a `regex`'s subject.
+    fn is_operand_text(&self, t: TypeId) -> bool {
+        matches!(self.types.get(t), Ty::Str | Ty::UntrustedStr)
+    }
+
+    /// Whether a `Computed<T>` may hold a `T`: what an evaluator produces (`Int`, `Float`,
+    /// `Bool`, `Sat`, `[Span]`); a type parameter or an unsolved variable is left to its
+    /// instantiation.
+    pub(crate) fn computed_result_fits(&self, t: TypeId) -> bool {
+        match self.types.get(t) {
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Error | Ty::Param(_) | Ty::Var(_) => true,
+            Ty::Enum(id, _) => {
+                self.types.enum_def(*id).name == "Sat" && self.prelude_enum("Sat") == Some(*id)
+            }
+            Ty::List(a) => match self.types.get(*a) {
+                Ty::Record(fields) => {
+                    fields.len() == 2
+                        && fields.iter().all(|f| !f.optional && f.ty == TypeId::INT)
+                        && fields[0].name.as_ref() == "end"
+                        && fields[1].name.as_ref() == "start"
+                }
+                Ty::Param(_) | Ty::Var(_) | Ty::Error => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// `C0015`: what `think.formalise` and `formal.eval` can check when `kind` is written as a
+    /// variant: the result type `T` the kind produces, and the operands it takes (chapter 06,
+    /// `formal`).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the call's pieces, as the other rules take them"
+    )]
+    fn formal_call_rules(
+        &mut self,
+        b: &Body,
+        module: &str,
+        fname: &str,
+        named: &[(String, TypeId)],
+        args: &[Arg],
+        slots: &[Option<ArgSource>],
+        span: Span,
+    ) {
+        let index = match (module, fname) {
+            ("think", "formalise") => 1,
+            ("formal", "eval") => 0,
+            _ => return,
+        };
+        let Some(Some(ArgSource::Arg(slot))) = slots.get(index) else {
+            return;
+        };
+        let at = args[*slot].value.span;
+        let Some(&crate::tables::Res::Variant(e, i)) = self.tables[b.module.0]
+            .res
+            .get(&crate::tables::Key::from(at))
+        else {
+            return;
+        };
+        if self.prelude_enum("FormalKind") != Some(e) {
+            return;
+        }
+        let kind = self.types.enum_def(e).variants[i].name.clone();
+        let t = named
+            .iter()
+            .find(|(n, _)| n == "T")
+            .map(|(_, t)| self.types.resolve(*t));
+        if let Some(t) = t
+            && t != TypeId::ERROR
+            && !self.types.has_vars(t)
+            && !self.types.has_params(t)
+        {
+            let list_of_span = |this: &Self| {
+                this.computed_result_fits(t) && matches!(this.types.get(t), Ty::List(_))
+            };
+            let ok = match kind.as_str() {
+                "expr" => matches!(self.types.get(t), Ty::Int | Ty::Float | Ty::Bool),
+                "regex" => matches!(self.types.get(t), Ty::Int | Ty::Bool) || list_of_span(self),
+                "constraint" => {
+                    matches!(self.types.get(t), Ty::Bool)
+                        || (self.computed_result_fits(t)
+                            && matches!(self.types.get(t), Ty::Enum(..)))
+                }
+                _ => true,
+            };
+            if !ok {
+                let shown = self.types.display(t);
+                self.report(
+                    b.origin(),
+                    Code::TypeArguments,
+                    span,
+                    format!("a `{kind}` formal object cannot produce `{shown}` for `{module}.{fname}`'s `T`"),
+                );
+            }
+        }
+        let operands = named
+            .iter()
+            .find(|(n, _)| n == "Operands")
+            .map(|(_, t)| self.types.resolve(*t));
+        if let Some(r) = operands
+            && let Ty::Record(fields) = self.types.get(r).clone()
+        {
+            let text = fields.iter().filter(|f| self.is_operand_text(f.ty)).count();
+            let bad = match kind.as_str() {
+                "regex" => (fields.len() != 1 || text != 1)
+                    .then_some("exactly one text field, the subject"),
+                _ => (text > 0).then_some("no text field (only a `regex` takes text)"),
+            };
+            if let Some(want) = bad {
+                let shown = self.types.display(r);
+                self.report(
+                    b.origin(),
+                    Code::TypeArguments,
+                    span,
+                    format!("a `{kind}` formal object takes {want}, not `{shown}`"),
+                );
+            }
+        }
+    }
+
     /// `C0054` and `C0055`: a `Quote` in the type argument of a built-in that cannot check one
     /// (chapter 03, `Quote`; chapter 05, "Quoted fields"). `named` are the call's type
     /// arguments with the names the built-in's signature gives them.
@@ -871,6 +1125,16 @@ impl Checker<'_> {
         }
         if matches!(self.types.get(t), Ty::Verified) {
             return None;
+        }
+        if let Ty::Computed(inner) = *self.types.get(t) {
+            return match name {
+                "value" => Some(inner),
+                "kind" => Some(self.known_type("FormalKind")),
+                "object" => Some(TypeId::UNTRUSTED_STR),
+                "by" => Some(self.known_type("Evaluator")),
+                "used" => Some(self.types.list(TypeId::STR)),
+                _ => None,
+            };
         }
         let Ty::Record(fields) = self.types.get(t).clone() else {
             return None;
@@ -1757,20 +2021,31 @@ impl Checker<'_> {
                 .iter()
                 .map(|t| self.lower_type(origin, &tparams, t))
                 .collect();
-            if given.len() != sig.type_params.len() {
+            // A parameter bound as `Operands` is the type of an argument (a record the call
+            // writes out): a turbofish names the others, and may name it too.
+            let named: Vec<usize> = (0..sig.type_params.len())
+                .filter(|i| self.types.param_def(sig.type_params[*i]).bound != Bound::Operands)
+                .collect();
+            let all = given.len() == sig.type_params.len();
+            if !all && given.len() != named.len() {
                 self.report(
                     origin,
                     Code::TypeArguments,
                     span,
                     format!(
                         "`{name}` takes {} type argument(s), not {}",
-                        sig.type_params.len(),
+                        named.len(),
                         given.len()
                     ),
                 );
             }
             for (i, p) in sig.type_params.iter().enumerate() {
-                let t = match given.get(i) {
+                let at = if all {
+                    Some(i)
+                } else {
+                    named.iter().position(|n| *n == i)
+                };
+                let t = match at.and_then(|k| given.get(k)) {
                     Some(t) => self.explicit_bound(b, *p, *t, &name, span),
                     None => self.types.new_var(*p),
                 };
@@ -1991,6 +2266,8 @@ impl Checker<'_> {
                 .collect();
             self.quote_call_rules(b, module, fname, &named, span);
             self.verified_call_rules(b, module, fname, &named, span);
+            self.computed_call_rules(b, module, fname, &named, span);
+            self.formal_call_rules(b, module, fname, &named, args, &slots, span);
         }
         if traits.secret_answers && !plain_questions(args, &slots) {
             // Answers are secret unless every question is written out without `secret: true`.
@@ -2201,6 +2478,7 @@ impl Checker<'_> {
                 self.types.get(t),
                 Ty::Prompt | Ty::TrustedPrompt | Ty::Error
             ),
+            Bound::Operands => self.operands_misfit(t).is_none(),
         };
         if ok {
             return t;

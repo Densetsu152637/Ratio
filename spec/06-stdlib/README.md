@@ -8,18 +8,18 @@ module has its own page.
 | Module | Page | What it covers | Built-ins |
 | --- | --- | --- | --- |
 | `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 33 |
-| `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages | 31 |
+| `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages, formal objects | 32 |
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
 | `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents | 20 |
 | `memory` | [memory.md](memory.md) | Memory entries by scope, and session search | 12 |
 | `context` | [context.md](context.md) | Conversations, transcripts, pins, compaction, notices, token budgets, safe points, large inputs | 35 |
 | `session` | [session.md](session.md) | The user, approvals, notifications, plans, checkpoints, branches | 22 |
 | `state` | [session.md](session.md#state-package-state) | The package's declared state | 4 |
-| `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators (17 submodules) | 239 |
+| `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators, formal objects (18 submodules) | 240 |
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
 | `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **515** |
+| **Total** | | | **517** |
 
 ## How entries are written
 
@@ -134,6 +134,26 @@ type Example<S> = { input: S, output: S, tags: [S], verified?: Verified }   // m
 type ExamplePool<S> = { examples: [Example<S>], vectors?: [Vector], model?: Str }
 enum ExampleSelect { similar, tagged }
 enum ExampleOrder { ranked, pool }
+enum FormalKind { expr, regex, constraint }      // `formal.eval`, `think.formalise`; `Computed<T>`: chapter 03
+enum Literals { small, listed }               // and `none` (a keyword): which numbers a model may write in its object
+type Solver = { server: Str, tool: Str }         // an MCP solver; program text only
+type FormalOpts = { literals?: Literals,         // small when absent
+                    consts?: [Float],            // further numbers a model may write; program values
+                    via?: Solver,                // local when absent; required for constraint
+                    show_values?: Bool,          // true when absent: operand values are shown to the model
+                    max_chars?: Int }            // the object's bound; 4,000 (expr, regex), 64,000 (constraint)
+enum FormalCode { syntax, unknown_name, unknown_function, operand_type, result_type,
+                  stated_literal, no_operand, trivial, too_large, evaluation, rejected, solver }
+type FormalError = { code: FormalCode, message: Untrusted<Str>, start?: Int, end?: Int,
+                     name?: Untrusted<Str> }     // start, end: character offsets in the object
+enum FormalWhy { model_abstained, repairs_exhausted, hidden, solver }
+enum Formalised<T> {
+  Done { value: Computed<T>, attempts: Int },
+  Failed { why: FormalWhy, errors: [FormalError], object?: Untrusted<Str>, attempts: Int },
+}
+enum Sat { sat, unsat, unknown }
+type Span = { start: Int, end: Int }             // character offsets in a regex subject
+enum Evaluator { local, Mcp { server: Str, tool: Str } }   // Computed.by
 type Summarize = { model?: ModelRef, max_words?: Int, keep_turns?: Int }   // 150 and 2 when absent
 type ModelCard = { id: Str, spec: Str, location: Location, tier: Tier, tags: [Str], reasoning: Bool,
                    images: Bool, window?: Int, prices?: Prices, local: Bool, fits_now?: Bool,

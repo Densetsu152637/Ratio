@@ -240,6 +240,19 @@ impl Checker<'_> {
                     ),
                 );
             }
+            if kinds & crate::analysis::COMPUTED_UNCHECKED != 0
+                && let Some(t) = targs.iter().find(|t| self.types.holds_computed(**t))
+            {
+                let shown = self.types.display(*t);
+                self.report(
+                    Origin::Module(module),
+                    Code::ComputedUnminted,
+                    span,
+                    format!(
+                        "a generic function that may pass a value of its type parameter to `json.decode`, a model's reply type, `cached`, `memo` or `once` cannot be instantiated at `{shown}`, which holds a `Computed`: nothing there can check one"
+                    ),
+                );
+            }
             let Some(t) = targs.iter().find(|t| self.types.holds_quote(**t)) else {
                 continue;
             };
@@ -923,9 +936,12 @@ impl Checker<'_> {
         let deeper = depth + 1;
         match self.types.get(t) {
             Ty::Fn(..) | Ty::Harness(..) => true,
-            Ty::Option(a) | Ty::List(a) | Ty::Task(a) | Ty::Untrusted(a) | Ty::Secret(a) => {
-                self.holds_fn_in(*a, deeper, seen)
-            }
+            Ty::Option(a)
+            | Ty::List(a)
+            | Ty::Task(a)
+            | Ty::Computed(a)
+            | Ty::Untrusted(a)
+            | Ty::Secret(a) => self.holds_fn_in(*a, deeper, seen),
             Ty::Map(k, v) => {
                 self.holds_fn_in(*k, deeper, seen) || self.holds_fn_in(*v, deeper, seen)
             }

@@ -98,6 +98,7 @@ impl Types {
             | (Ty::Untrusted(x), Ty::Untrusted(y))
             | (Ty::List(x), Ty::List(y))
             | (Ty::Task(x), Ty::Task(y))
+            | (Ty::Computed(x), Ty::Computed(y))
             | (Ty::Secret(x), Ty::Secret(y)) => self.subtype(memo, *x, *y),
             (_, Ty::Option(y) | Ty::Untrusted(y)) => self.subtype(memo, a, *y),
             (Ty::TrustedPrompt, Ty::Prompt) => true,
@@ -181,6 +182,10 @@ impl Types {
             (Ty::Task(x), Ty::Task(y)) => {
                 let inner = self.join(memo, *x, *y)?;
                 Some(self.task(inner))
+            }
+            (Ty::Computed(x), Ty::Computed(y)) => {
+                let inner = self.join(memo, *x, *y)?;
+                Some(self.computed(inner))
             }
             (Ty::Map(k1, v1), Ty::Map(k2, v2)) if k1 == k2 => {
                 let v = self.join(memo, *v1, *v2)?;
