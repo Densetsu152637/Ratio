@@ -85,3 +85,46 @@ fn the_stated_bits_are_exposed_beside_the_tables() {
     });
     assert!(at_param.is_some_and(|s| s.from_params && !s.value));
 }
+
+#[test]
+fn an_imported_pub_fn_is_checked_at_the_importers_call() {
+    // Which parameters of a `pub fn` reach a formal evaluation is part of what its package
+    // exports: the importer's call with a stated argument is refused, one with a program value
+    // is not.
+    let app = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+    let lib = PackageId::new(Source::User, PackageName::parse("formulas").unwrap());
+    let main = RelPath::parse("main.ratio").unwrap();
+    let mut registry = MemoryRegistry::new();
+    registry.set_entry(&lib, main.clone());
+    registry.add_file(
+        &lib,
+        main.clone(),
+        b"meta { version: \"1.0.0\" }\n\npub fn twice(x: Float) -> Computed<Float> {\n  formal.eval::<Float>(expr, \"2 * x\", { x: x })\n}\n".to_vec(),
+    );
+    let source = "import user:formulas\n\ntype Reply = { total: Float }\n\nfn calls(p: Prompt) -> Float {\n  let r = model.generate_as::<Reply>(p)\n  let ok = formulas.twice(2.0)\n  let bad = formulas.twice(r.total)\n  ok.value + bad.value\n}\n";
+    registry.set_entry(&app, main.clone());
+    registry.add_file(&app, main, source.as_bytes().to_vec());
+    let builtin = MemoryRegistry::new();
+    let loaded = Loader::new(&registry, &builtin).load(&QualifiedName::parse("user:app").unwrap());
+    assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
+    let checked = ratio_check::check(&loaded);
+    let found: Vec<(String, u32, u32, Code)> = checked
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let file = loaded.module(d.module).unwrap();
+            (
+                format!("{:?}", file.package),
+                d.span.line,
+                d.span.col,
+                d.code,
+            )
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].1, found[0].2, found[0].3),
+        (8, 28, Code::StatedInput)
+    );
+    assert!(found[0].0.contains("app"), "{found:?}");
+}
