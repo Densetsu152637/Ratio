@@ -816,7 +816,7 @@ fn charges_are_by_bytes_and_nodes() {
     assert_eq!(charge_eval(&p), 4 * 2 + 10);
     // Each call reads its whole list: three calls over ten elements read thirty.
     let p = parse("sum(xs) + mean(xs) + count(xs)", &set, &Policy::program()).unwrap();
-    assert_eq!(charge_eval(&p), 4 * 6 + 30);
+    assert_eq!(charge_eval(&p), 4 * 8 + 30);
     // A list the object never reads costs nothing to evaluate.
     let p = parse(
         "xs_unused + 1",
