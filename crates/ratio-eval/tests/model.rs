@@ -1098,7 +1098,7 @@ fn think_needs_lookup_warns_when_its_samples_cannot_differ() {
             support::normal(r#"["known"]"#),
             "{call}"
         );
-        assert_eq!(warnings(&*h), 1, "{call}");
+        assert_eq!(warnings(&h), 1, "{call}");
         assert_eq!(h.model_calls().len(), 2, "{call}");
     }
     // Sampled (the default 0.8, or `opts` over a frame's 0): no warning.
@@ -1115,7 +1115,7 @@ fn think_needs_lookup_warns_when_its_samples_cannot_differ() {
             support::normal(r#"["known"]"#),
             "{call}"
         );
-        assert_eq!(warnings(&*h), 0, "{call}");
+        assert_eq!(warnings(&h), 0, "{call}");
     }
 }
 
