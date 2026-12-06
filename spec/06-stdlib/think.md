@@ -145,7 +145,7 @@ operand record that does not fit `Operands`, as `C0015`.
 | --- | --- | --- | --- | --- |
 | `think.confidence` | `(question: Untrusted<Str>, answer: Untrusted<Str>, method: ConfidenceMethod = self_report, n: Int = 5, opts: GenOpts = {}) -> Confidence` | An estimate in 0..1 with its method: `self_report` (asks the model to rate, calibrated by nothing: a weak signal), `samples` (agreement of `n` fresh answers with `answer`), `logprob` (the arithmetic mean of the token probabilities of `answer` given the question; not `model.generate_rated`'s `exp(mean logprob)`) | `Unsupported` (`logprob` without logprobs), `ModelFailed` | `model ×1` or `×n` |
 | `think.uncertainty` | `(keys: [Untrusted<Str>]) -> Float` | Normalised entropy of the distribution of keys, 0 (all equal) to 1 (all different) | `Invalid` (empty) | `pure` |
-| `think.needs_lookup` | `(question: Untrusted<Str>, n: Int = 5, max_uncertainty: Float = 0.5, min_confidence: Float? = none, opts: GenOpts = {}) -> LookupNeed` | A knowledge-gap probe: asks the model `n` times for a short answer to `question` from its own knowledge, with nothing else in the request, and reads how far the answers agree. Returns `{ needed, why, answer?, uncertainty, confidence? }`: `needed` is `false` only when `why` is `known`, and then the closed-book `answer` may stand; otherwise the caller looks the answer up (a tool, `think.answer_from`) or escalates (`model.cascade`). The rules are below | `Invalid` (`n` outside 2 to 64, a threshold outside 0 to 1), `ModelFailed`, `Denied` | `model ×n` |
+| `think.needs_lookup` | `(question: Untrusted<Str>, n: Int = 5, max_uncertainty: Float = 0.5, min_confidence: Float? = none, opts: GenOpts = {}) -> LookupNeed` | A knowledge-gap probe: asks the model `n` times (temperature 0.8 unless the frame or `opts` sets one) for a short answer to `question` from its own knowledge, with nothing else in the request, and reads how far the answers agree. Returns `{ needed, why, answer?, uncertainty, confidence? }`: `needed` is `false` only when `why` is `known`, and then the closed-book `answer` may stand; otherwise the caller looks the answer up (a tool, `think.answer_from`) or escalates (`model.cascade`). The rules are below | `Invalid` (`n` outside 2 to 64, a threshold outside 0 to 1), `ModelFailed`, `Denied` | `model ×n` |
 | `think.clarify` | `(missing_parameter: Str, options: [Untrusted<Str>], question: Str? = none, confidence: Float? = none) -> UserText?` | Asks the user about one missing piece, through Imperium's `request_clarification` (`docs/05-tools-and-isolation.md#request_clarification`); untrusted options are shown wrapped as quoted choices. Returns what the user typed or chose (the user's own act, so `UserText`), or `none` when the user left it blank or the prompt timed out; a timeout never selects an option. In an unattended frame, or in a subagent, it raises `Question` instead, so the dispatcher can answer | `Question` (unattended) | `user` |
 
 **The probe.** Each of the `n` calls is one single-shot generation (temperature 0.8) of a request
@@ -153,6 +153,11 @@ holding the built-in instruction (answer as briefly as possible, from the model'
 or reply with the single word `unknown`) and `question` as a `data` section labelled `question`;
 no context, tools, passages or conversation, so the answers show what the model knows without
 looking anything up. The calls are made one after another and numbered by attempt, from 0.
+The temperature is 0.8 unless the frame or `opts` sets a temperature (`opts.sampling` over the
+frame's `sampling`, field by field); at temperature 0 or with a fixed seed, agreement says
+nothing. Then the probe warns once per site, before its first call, and still
+runs: the result is what the replies say, and the caller must not read
+`known` as knowledge. That warning stands for the missing-tokens warning below at the same site.
 
 **Keys.** Each answer's key is its text with every run of whitespace made one space, trimmed,
 lower-cased, and one trailing full stop dropped, so `Paris`, ` paris. ` and `PARIS` agree.

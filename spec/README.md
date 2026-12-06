@@ -13,7 +13,9 @@ slice R). No grammar change, no new checker code; one built-in and two shared ty
 writing; it is assigned at merge.)
 
 - Chapter 06, `think`, *Confidence and clarification*: the `needs_lookup` row and its rules: `n`
-  closed-book answers (from 2 to 64, temperature 0.8, the question as data and nothing else),
+  closed-book answers (from 2 to 64, the question as data and nothing else), at temperature 0.8
+  unless the frame or `opts` sets a temperature (at temperature 0 or with a fixed seed,
+  agreement says nothing, and the probe warns once per site),
   keys normalised by whitespace, case and one trailing full stop, `uncertainty` as
   `think.uncertainty` over them, the most common answer (the earliest on ties), its optional
   `exp(mean logprob)` confidence under `min_confidence`, the order of decisions (`unknown`,

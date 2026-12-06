@@ -1074,6 +1074,52 @@ fn think_needs_lookup_refuses_bad_bounds_before_any_call() {
 }
 
 #[test]
+fn think_needs_lookup_warns_when_its_samples_cannot_differ() {
+    let warnings = |h: &ScriptedHost| {
+        h.events()
+            .iter()
+            .filter(|e| &*e.builtin == "log.warn")
+            .count()
+    };
+    // Temperature 0 or a fixed seed, from `opts` or from the frame's `sampling`: the samples
+    // agree whatever the model knows, so the probe warns once, before its first call.
+    for call in [
+        r#"think.needs_lookup("q", n: 2, opts: { model: "m", sampling: { temperature: 0.0 } })"#,
+        r#"think.needs_lookup("q", n: 2, opts: { model: "m", sampling: { seed: 7 } })"#,
+        r#"with { sampling: { temperature: 0.0 } } { think.needs_lookup("q", n: 2, opts: { model: "m" }) }"#,
+        r#"with { sampling: { seed: 7 } } { think.needs_lookup("q", n: 2, opts: { model: "m" }) }"#,
+    ] {
+        let src = format!("fn main() -> [LookupWhy] {{ let r = {call}\n  [r.why] }}");
+        let p = support::prepared(&src);
+        let h = host(&["Paris", "Paris"]);
+        let f = run(&p, "main", &h);
+        assert_eq!(
+            support::normal(&shown(&p, &f)),
+            support::normal(r#"["known"]"#),
+            "{call}"
+        );
+        assert_eq!(warnings(&*h), 1, "{call}");
+        assert_eq!(h.model_calls().len(), 2, "{call}");
+    }
+    // Sampled (the default 0.8, or `opts` over a frame's 0): no warning.
+    for call in [
+        r#"think.needs_lookup("q", n: 2, opts: { model: "m" })"#,
+        r#"with { sampling: { temperature: 0.0 } } { think.needs_lookup("q", n: 2, opts: { model: "m", sampling: { temperature: 0.9 } }) }"#,
+    ] {
+        let src = format!("fn main() -> [LookupWhy] {{ let r = {call}\n  [r.why] }}");
+        let p = support::prepared(&src);
+        let h = host(&["Paris", "Paris"]);
+        let f = run(&p, "main", &h);
+        assert_eq!(
+            support::normal(&shown(&p, &f)),
+            support::normal(r#"["known"]"#),
+            "{call}"
+        );
+        assert_eq!(warnings(&*h), 0, "{call}");
+    }
+}
+
+#[test]
 fn think_needs_lookup_replays_from_the_tape() {
     let src = r#"fn main() -> LookupNeed { think.needs_lookup("q", n: 2, min_confidence: 0.5, opts: { model: "m" }) }"#;
     let p = support::prepared(src);

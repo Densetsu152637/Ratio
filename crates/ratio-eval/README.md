@@ -1071,7 +1071,9 @@ no host. Tests: `tests/answer_from.rs`, `conformance/eval/grounding/`.
 
 `think.needs_lookup` is a job of the model task (`NeedsLookup` in
 [`src/model/think.rs`](src/model/think.rs)): `n` closed-book text requests made one after another
-(the built-in instruction and the question as data, temperature 0.8), each asking for log
+(the built-in instruction and the question as data, temperature 0.8 unless the frame or `opts`
+sets one; `effect_task` passes the frame's `sampling` so that a temperature of 0 or a fixed seed
+is warned about once per site, as agreement then says nothing), each asking for log
 probabilities only under `min_confidence`. A text request that asks for them keeps the reply's
 tokens for its job and is no error without them (`Out::Text` in `ask.rs`), unlike
 `model.logprobs`, which is `Unsupported` without. The job groups the answers' normalised keys as

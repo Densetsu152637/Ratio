@@ -1926,10 +1926,33 @@ pub(crate) struct NeedsLookup {
     req: Option<Req>,
     /// Steps for the job's own work: the tokens read and the grouping.
     work: u64,
+    /// The samples cannot differ (temperature 0 or a fixed seed): warned once, before the
+    /// first call.
+    fixed: bool,
+}
+
+/// Whether the probe's samples are fixed: the effective temperature (`opts.sampling` over the
+/// frame's `sampling`, field by field, else the probe's 0.8) is 0 or below, or a seed is set.
+fn fixed_sampling(c: &Ctx, frame: Option<&Value>) -> bool {
+    let set = |s: Option<Value>, name: &str| {
+        s.filter(|s| !s.is_none())
+            .and_then(|s| s.field(name))
+            .filter(|x| !x.is_none())
+    };
+    let opts = arg(c, "opts").and_then(|o| o.field("sampling"));
+    let pick = |name: &str| set(opts.clone(), name).or_else(|| set(frame.cloned(), name));
+    let temperature = pick("temperature")
+        .and_then(|t| t.as_float())
+        .unwrap_or(0.8);
+    temperature <= 0.0 || pick("seed").is_some()
 }
 
 impl NeedsLookup {
-    pub(crate) fn new(c: &Ctx, heap: Heap) -> Result<NeedsLookup, RtError> {
+    pub(crate) fn new(
+        c: &Ctx,
+        heap: Heap,
+        frame_sampling: Option<&Value>,
+    ) -> Result<NeedsLookup, RtError> {
         let n = util::int_in(c, "n", 5, 2, 64)?;
         let unit_interval = |name: &str| -> Result<Option<f64>, RtError> {
             match arg(c, name).filter(|v| !v.is_none()) {
@@ -1965,6 +1988,7 @@ impl NeedsLookup {
             heap,
             req: Some(req),
             work: 0,
+            fixed: fixed_sampling(c, frame_sampling),
         })
     }
 
@@ -2030,7 +2054,9 @@ impl NeedsLookup {
         } else {
             Value::text(best.text.trim()).with_labels(labels)
         };
-        let warn = self.min_confidence.is_some() && !abstained && confidence.is_none();
+        // One warning per site: a fixed-sampling warning, given first, stands for both.
+        let warn =
+            !self.fixed && self.min_confidence.is_some() && !abstained && confidence.is_none();
         let r = rec(
             &self.heap,
             vec![
@@ -2065,10 +2091,22 @@ impl NeedsLookup {
 
 impl Job for NeedsLookup {
     fn start(&mut self, _: &mut Cx<'_>, c: &Ctx) -> Result<Next, RtError> {
-        self.req
+        let ask = self
+            .req
             .clone()
             .map(Next::Ask)
-            .ok_or_else(|| invalid(c, "started twice", Labels::NONE))
+            .ok_or_else(|| invalid(c, "started twice", Labels::NONE))?;
+        if self.fixed {
+            // At temperature 0 or with a fixed seed the samples agree whatever the model knows,
+            // so `known` would be no evidence.
+            let msg = format!(
+                "`{}` at {}:{}: its samples are taken at temperature 0 or with a fixed seed, so \
+                 their agreement says nothing about what the model knows",
+                c.builtin, c.loc.line, c.loc.col
+            );
+            return Ok(Next::Warn(msg, Box::new(ask)));
+        }
+        Ok(ask)
     }
 
     fn extra_steps(&self) -> u64 {
