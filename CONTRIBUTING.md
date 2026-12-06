@@ -32,6 +32,16 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`:
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is MIT and every crate declares MIT |
 | `workflows` | actionlint (the image pinned by digest) |
 
+A change that only edits documentation takes a fast path: the `changes` job runs
+`scripts/ci/docs-only.sh`, and when every changed file is an added or modified file on its
+allow-list (`README.md`, `CONTRIBUTING.md`, `docs/**/*.md` and `crates/*/README.md`, which no
+build or test reads; never `spec/`, which the tests parse) and CI passed on the base commit (the
+pull request's merge base or the commit before a push, or else the final head of the pull
+request merged as that commit), `rust`, `conformance` and `msrv` are skipped. `docs`, `license`
+and `workflows` always run. Any other change, a base whose CI failed, was cancelled or has not
+finished, or any error in the decision runs the full CI. Before adding a path to the allow-list,
+check with `git grep` that nothing embeds, reads or packages it.
+
 Run `bash scripts/check-rust.sh` before pushing; the Python checks need Python 3.11 or newer.
 
 ## Conformance files

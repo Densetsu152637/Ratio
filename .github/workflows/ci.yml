@@ -13,8 +13,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The documentation fast path (scripts/ci/docs-only.sh): a change that touches only
+  # allow-listed documentation, on a base commit whose CI passed, skips rust, conformance and
+  # msrv. docs, license and workflows always run. Anything undetermined runs the full CI.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+      base_green: ${{ steps.decide.outputs.base_green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Documentation only, on a green base?
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          CI_WORKFLOW: ci.yml
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/docs-only.sh
+
   # fmt, clippy -D warnings and every test, on the three platforms Imperium ships for.
   rust:
+    needs: changes
+    # Runs unless the fast path applies; also runs when `changes` failed (empty outputs).
+    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +68,8 @@ jobs:
 
   # The conformance runner and the spec agreement checks, reported on their own.
   conformance:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -52,6 +87,8 @@ jobs:
 
   # The minimum supported Rust version, which matches Imperium's.
   msrv:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
