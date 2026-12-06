@@ -2821,23 +2821,7 @@ impl Parser {
                 Contextual::Context => SectionKind::Context(self.expr()),
                 Contextual::Note => SectionKind::Note(self.expr()),
                 Contextual::Include => SectionKind::Include(self.expr()),
-                Contextual::Examples => {
-                    let pool = self.expr();
-                    let mut args = Vec::new();
-                    while self.eat(&TokenKind::Comma) {
-                        if self.examples_positional() {
-                            continue;
-                        }
-                        let name = self.ident("an argument name such as `query`");
-                        self.expect(&TokenKind::Colon, "`:` and the argument's value");
-                        let value = self.expr();
-                        args.push(Arg {
-                            name: Some(name),
-                            value,
-                        });
-                    }
-                    SectionKind::Examples { pool, args }
-                }
+                Contextual::Examples => self.examples_section(),
                 Contextual::Format => SectionKind::Format(self.ty()),
                 Contextual::Data | Contextual::Image => {
                     let value = self.expr();
@@ -2866,41 +2850,75 @@ impl Parser {
                 | Contextual::Where => return None,
             }
         } else if self.at_kw(Keyword::If) || self.at_kw(Keyword::For) {
-            // A prompt `if` or `for` section is a level of nesting, like an expression.
-            if !self.enter() {
-                self.leave();
-                return None;
-            }
-            let kind = if self.eat_kw(Keyword::If) {
-                let cond = self.expr();
-                let then = self.prompt_body();
-                let else_ = if self.eat_kw(Keyword::Else) {
-                    Some(self.prompt_body())
-                } else {
-                    None
-                };
-                SectionKind::If { cond, then, else_ }
-            } else {
-                self.bump();
-                let pattern = self.pattern();
-                self.expect(&TokenKind::Keyword(Keyword::In), "`in`");
-                let iter = self.expr();
-                let body = self.prompt_body();
-                SectionKind::For {
-                    pattern,
-                    iter,
-                    body,
-                }
-            };
-            self.leave();
-            kind
+            self.nested_section()?
         } else {
             self.expected(SECTION_WORDS);
             return None;
         };
-        // `priority n` follows a section that is one line (not a prompt `if` or `for`): a word
-        // that only means this after a complete section, since an expression never juxtaposes.
-        // Every clause past the first, and any after a prompt `if` or `for`, is `P0014`.
+        let priority = self.section_priority(&kind);
+        Some(Section {
+            kind,
+            priority,
+            span: self.finish(start),
+        })
+    }
+
+    /// `examples pool, name: value, …`: the arguments after the pool are named.
+    fn examples_section(&mut self) -> SectionKind {
+        let pool = self.expr();
+        let mut args = Vec::new();
+        while self.eat(&TokenKind::Comma) {
+            if self.examples_positional() {
+                continue;
+            }
+            let name = self.ident("an argument name such as `query`");
+            self.expect(&TokenKind::Colon, "`:` and the argument's value");
+            let value = self.expr();
+            args.push(Arg {
+                name: Some(name),
+                value,
+            });
+        }
+        SectionKind::Examples { pool, args }
+    }
+
+    /// A prompt `if` or `for` section, at the `if` or `for`: a level of nesting, like an
+    /// expression.
+    fn nested_section(&mut self) -> Option<SectionKind> {
+        if !self.enter() {
+            self.leave();
+            return None;
+        }
+        let kind = if self.eat_kw(Keyword::If) {
+            let cond = self.expr();
+            let then = self.prompt_body();
+            let else_ = if self.eat_kw(Keyword::Else) {
+                Some(self.prompt_body())
+            } else {
+                None
+            };
+            SectionKind::If { cond, then, else_ }
+        } else {
+            self.bump();
+            let pattern = self.pattern();
+            self.expect(&TokenKind::Keyword(Keyword::In), "`in`");
+            let iter = self.expr();
+            let body = self.prompt_body();
+            SectionKind::For {
+                pattern,
+                iter,
+                body,
+            }
+        };
+        self.leave();
+        Some(kind)
+    }
+
+    /// The `priority n` clauses after a section. `priority` follows a section that is one line
+    /// (not a prompt `if` or `for`): a word that only means this after a complete section, since
+    /// an expression never juxtaposes. Every clause past the first, and any after a prompt `if`
+    /// or `for`, is `P0014`.
+    fn section_priority(&mut self, kind: &SectionKind) -> Option<Priority> {
         let takes_clause = !matches!(kind, SectionKind::If { .. } | SectionKind::For { .. });
         let mut priority = None;
         while let Some(clause) = self.priority_clause() {
@@ -2920,11 +2938,7 @@ impl Parser {
                 priority = Some(clause);
             }
         }
-        Some(Section {
-            kind,
-            priority,
-            span: self.finish(start),
-        })
+        priority
     }
 
     fn priority_clause(&mut self) -> Option<Priority> {
