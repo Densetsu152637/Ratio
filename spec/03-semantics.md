@@ -239,7 +239,8 @@ enum Evaluator { local, Mcp { server: Str, tool: Str } }   // server and tool: p
   (a generic caller of a generic callee counts whatever its type arguments are). A harness
   with a `Computed` parameter is not offerable to `run_harness` and is reported not runnable by
   models; a `Computed` that reaches one of these paths at run time anyway, through a function
-  value, is `Invalid`: the tape's encoding refuses it and a decoder never reads one.
+  value, is `Invalid`: the tape writes it under a tag of its own only to digest it and refuses it
+  on the way back, and a decoder never reads one.
   `json.encode`, `text.show` and interpolation write it as its record, for logs and events; that
   JSON does not decode back.
 - **Taint.** `Untrusted<Computed<T>>` is `Computed<T>`: `value`, `kind`, `by` and `used` are
