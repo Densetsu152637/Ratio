@@ -1,0 +1,20 @@
+// expect: test-pass 2
+// expect: test-fail "an undeclared tool is absent" expectation
+
+// The testing host has the tools the test scripted, and only those: `eval.script_tool` names a
+// tool (an empty list of results suffices), and `tools.has` answers `true` for it.
+test "a scripted tool is present" {
+  eval.script_tool("web_search", [])
+  eval.expect(tools.has("web_search"), "scripted")
+  eval.expect(not tools.has("run_command"), "not scripted")
+}
+
+test "a consumed script keeps the tool present" {
+  eval.script_tool("read_file", [{ ok: true, text: "x" }])
+  let _ = tools.read_file("a.txt")
+  eval.expect(tools.has("read_file"), "still present")
+}
+
+test "an undeclared tool is absent" {
+  eval.expect(tools.has("web_search"), "never scripted")
+}

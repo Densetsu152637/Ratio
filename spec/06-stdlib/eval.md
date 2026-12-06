@@ -51,7 +51,17 @@ contract suite checks it). Being effects, they are refused in constants, configu
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `eval.script_model` | `(replies: [ScriptedReply]) -> ()` | Appends to the test's model script. A call takes the first queued reply whose `when` is a substring of the **request text** (the system text, then each message's role name and text, joined with blank lines), else the first queued reply without `when`; a reply's `attempt`, when given, must equal the request's attempt (`model.generate_n` gives each sample its index), and its `sample` the index of the innermost branch the call is made in (`think.self_consistency` and `think.best_of` sample in branches). A call no reply answers fails the test, naming the request's `model.prompt_hash` and its first 200 characters. `usage` defaults to the input counted by the test tokenizer, output `⌈bytes / 4⌉`, cost 0; `tokens` must concatenate to the reply's text; `secret: true` labels the reply with the test label source; `finish` is `stop`, `length` or `cancelled`; `error` is a kind a host raises (`ModelFailed`, `SchemaMismatch` as `ModelFailed`, `ToolFailed`, `RateLimited`, `Timeout`, `NotFound`, `Invalid`, `Unsupported`, `Denied`). A reply with `tool_calls` is refused until a host API carries tool calls in a model reply | `Invalid` (no test flag; not under the testing host; in a concurrent branch; a reply it cannot answer with) | `engine` |
-| `eval.script_tool` | `(name: Str, replies: [ScriptedToolReply]) -> ()` | Appends results for a tool. A call takes the first queued result whose `when` is contained in its arguments (every key of `when` present with an equal value); its value is `text` (`ok: true`), else the failure (`Denied { by: denied }`, or `ToolFailed`). A tool call with no scripted result fails the test ("no scripted result for `<tool>`"); no tool ever runs | `Invalid` (as `script_model`) | `engine` |
+| `eval.script_tool` | `(name: Str, replies: [ScriptedToolReply]) -> ()` | Appends results for a tool. A call takes the first queued result whose `when` is contained in its arguments (every key of `when` present with an equal value); its value is `text` (`ok: true`), else the failure (`Denied { by: denied }`, or `ToolFailed`). A tool call with no scripted result fails the test ("no scripted result for `<tool>`"); no tool ever runs. Naming a tool, even with an empty list, is what makes `tools.has(name)` answer `true` in the test (see below) | `Invalid` (as `script_model`) | `engine` |
+
+**`tools.has` in tests.** The testing host's tool set is the tools the test has scripted:
+`tools.has(name)` answers `true` once `eval.script_tool(name, …)` has named the tool (an empty
+list of results suffices, and using up the results does not remove the tool) and `false` for
+every other name, however often it has been asked or called. The testing host ignores the
+frame's tool scope, for `has` and for calls alike: a scripted tool is present and callable
+whatever the frame's `tools` allow. A headless suite run (`ratio eval`) scripts no tools, so
+there `tools.has` has no answer and raises `Unsupported`, as before. The answer is the test's own, so a
+test of a harness that branches on `tools.has` scripts the tools it wants present and leaves
+the rest out.
 
 **Fixtures and goldens in tests.** A package whose entry is `<dir>/main.ratio` keeps them in
 `<dir>/fixtures/<name>.json` and `<dir>/golden/<name>.txt`; a one-file package `<stem>.ratio`, in

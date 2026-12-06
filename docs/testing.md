@@ -19,7 +19,12 @@ every `test "name" { … }` block runs, recorded and then replayed, against the 
 Exit status 0 when every selected test passed, 1 when one did not, 2 for a usage error or an
 unreadable path. `--update-golden`, `--keep-tapes <dir>` (each tape as `test@<index>.jsonl`
 with the build's hash in `build_hash`), `--strict-script` (an unused scripted reply or tool
-result fails the test) and `--json` (`{ package, build_hash, tests: [{ name, outcome, kind?,
+result fails the test), `--with <path>` (repeatable: another package registered beside the one under
+test so its `import user:<name>` resolves; those packages are checked, and a check error in one
+blocks the run, but their own tests do not run; a package named like the target or an earlier one is registered as `<name>_2` (the target keeps
+its name); refused
+with an embedded `--std <name>`; a folder named like an embedded built-in package overlays it, as a
+`--std` folder does) and `--json` (`{ package, build_hash, tests: [{ name, outcome, kind?,
 steps, model_calls, tool_calls, tokens, message?, site? }], passed, failed }`) are the other
 options. The library function is `ratio::test::run` (and `ratio::test::run_std` for an
 embedded package), which a host such as Imperium calls for `imperium harness test`.
@@ -31,8 +36,8 @@ module, so a test sees that module's private items. The block's item slot holds 
 `test`; the canonical form leaves it out, and its nodes are numbered after every node of the
 package. So the package's IR hash, its closure hash and every site id are those of the build
 without tests: adding or editing a test never changes a hash. The overlay has its own digest
-(`ir::Package::overlay_hash`); the **build hash** in the report is `sha256(IR hash ‖ overlay
-digest)`. Tests are reported in module order (by path), then source order; a test of a module
+(`ir::Package::overlay_hash`); the **build hash** in the report is `sha256(IR hash ‖ closure hash ‖
+overlay digest)`, so editing an imported package changes it. Tests are reported in module order (by path), then source order; a test of a module
 other than the entry is named `<module path>::<name>`.
 
 ### What a test runs in
@@ -48,9 +53,12 @@ replay, advancing a millisecond per reading; timers fire at once.
 Models: a model named `local` or `local:<name>` is a local scripted model, which may take a
 labelled prompt; every other is hosted, and a labelled prompt to it is refused
 (`Denied { by: secrecy }`). All are priced at zero unless the script says what a reply cost.
-A routed reference (`model.route(location: local)`) cannot be told apart: under host API 3 it
+A routed reference (`model.route(location: local)`) cannot be told apart: under `HOST_API_VERSION` 4 it
 reaches every host as the frame's or the default model, with the route only in its options, so
 the guard treats it as hosted (see the deviations below).
+
+The testing host answers `tools.has(name)` `true` for exactly the tools the test has scripted with
+`eval.script_tool` (an empty list of results names one), and `false` for the rest.
 
 The testing host answers `trust` and `as_task` with the value itself, so **tests do not
 exercise trust-site policy**: an engine's audit or refusal of a trust site is the engine's to
@@ -166,8 +174,8 @@ These were decided at review; draft 0.32 of the specification states them:
   tested; a test has no authority, so nothing widens.
 - A test runs as the entry of a session at `test@<index>` (an entry frame), not a frame of a new
   kind `test`, which would need a change to the machine.
-- `ScriptedReply.tool_calls` is refused (`Invalid`): host API 3 carries no tool calls in a model
-  reply; it waits for a later host API. `finish` takes `stop`, `length` and `cancelled` only;
+- `ScriptedReply.tool_calls` is refused (`Invalid`): `HOST_API_VERSION` 4 carries no tool calls in a model
+  reply (`ModelResponse` has no field for them); it waits for a later host API. `finish` takes `stop`, `length` and `cancelled` only;
   `error` takes the kinds a host raises (`ModelFailed`, `SchemaMismatch` as `ModelFailed`,
   `ToolFailed`, `RateLimited`, `Timeout`, `NotFound`, `Invalid`, `Unsupported`, `Denied`).
 - In a concurrent branch a reply named by `attempt` or `sample` also names its call, not only
@@ -179,8 +187,8 @@ These were decided at review; draft 0.32 of the specification states them:
 - The testing host answers `trust` and `as_task` with the value; `eval.mode` is not answered
   (`Unsupported`).
 - Local models are named (`local`, `local:<name>`); a routed reference reaches no host as its
-  route under host API 3 (the bridge names it by the frame's or the default model), which slice
-  D's host API 4 should carry.
+  route under `HOST_API_VERSION` 4 (the bridge names it by the frame's or the default model), which
+  a later host API should carry.
 - A suite's report gives each run's tokens as one total: a tape keeps no split of input and
   output, and a replay must report what the recording did. `cost_per_pass` is the total cost
   over the passing runs; a scorer's model calls are scripted from `ratio_fixtures.scorer_model`;

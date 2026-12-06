@@ -889,6 +889,109 @@ fn test_usage_errors_and_the_embedded_std_packages() {
     }
 }
 
+#[test]
+fn test_with_registers_the_packages_an_import_names() {
+    let dir = scratch("test-with");
+    fs::create_dir_all(dir.join("lib")).unwrap();
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("lib/main.ratio"),
+        "pub fn two() -> Int { 2 }
+",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app/main.ratio"),
+        "import user:lib
+
+test \"uses the library\" { assert_eq(lib.two(), 2) }
+",
+    )
+    .unwrap();
+    let app = dir.join("app").to_string_lossy().into_owned();
+    let lib = dir.join("lib").to_string_lossy().into_owned();
+    let o = ratio(&["test", &app]);
+    assert_eq!(o.status.code(), Some(1), "{}{}", stdout(&o), stderr(&o));
+    let o = ratio(&["test", "--with", &lib, &app]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    let o = ratio(&["test", "--with", "no-such-folder", &app]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    // The same `--with` twice, and the build hash follows an edit of a `--with` package.
+    let o = ratio(&["test", "--with", &lib, "--with", &lib, &app]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    let hash = |o: &Output| {
+        let out = stdout(o);
+        let at = out.find("\"build_hash\":\"").expect("a build hash") + 14;
+        out[at..at + 64].to_owned()
+    };
+    let before = hash(&ratio(&["test", "--json", "--with", &lib, &app]));
+    fs::write(
+        dir.join("lib/main.ratio"),
+        "pub fn two() -> Int { 1 + 1 }
+",
+    )
+    .unwrap();
+    let after = hash(&ratio(&["test", "--json", "--with", &lib, &app]));
+    assert_ne!(
+        before, after,
+        "editing a --with package changes the build hash"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_with_checks_its_packages_without_running_their_tests() {
+    let dir = scratch("test-with-checks");
+    for d in ["lib", "bad", "other/app", "app"] {
+        fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    // A library with a failing test: it is checked, but its test does not run.
+    fs::write(
+        dir.join("lib/main.ratio"),
+        "pub fn two() -> Int { 2 }
+
+test \"lib's own\" { assert(false, \"never run\") }
+",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app/main.ratio"),
+        "import user:lib
+
+test \"uses the library\" { assert_eq(lib.two(), 2) }
+",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("bad/main.ratio"),
+        "pub fn broken( -> Int { }
+",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("other/app/main.ratio"),
+        "pub fn x() -> Int { 1 }
+",
+    )
+    .unwrap();
+    let p = |d: &str| dir.join(d).to_string_lossy().into_owned();
+    let (app, lib, bad, other) = (p("app"), p("lib"), p("bad"), p("other/app"));
+    let o = ratio(&["test", "--json", "--with", &lib, &app]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    assert!(!stdout(&o).contains("lib's own"), "{}", stdout(&o));
+    // A `--with` package that fails its check blocks the run.
+    let o = ratio(&["test", "--with", &lib, "--with", &bad, &app]);
+    assert_eq!(o.status.code(), Some(1), "{}{}", stdout(&o), stderr(&o));
+    assert!(stderr(&o).contains("no test ran"), "{}", stderr(&o));
+    // A `--with` package named like the target does not shadow it.
+    let o = ratio(&["test", "--with", &lib, "--with", &other, &app]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), stderr(&o));
+    // An embedded `--std` name takes no `--with`.
+    let o = ratio(&["test", "--std", "default", "--with", &lib]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // ---- `ratio eval` (slice T) ----
 
 #[test]
