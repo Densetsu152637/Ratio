@@ -123,6 +123,9 @@ pub enum Ty {
     /// `Quote`: a verified excerpt of the evidence a model was shown (chapter 03). An opaque
     /// nominal built-in: a string in a schema, a record of read-only fields as a value.
     Quote,
+    /// `Verified`: the proof `model.verify_example` binds to an example (chapter 03). An opaque
+    /// nominal built-in with no field, literal, spread, conversion or decoder.
+    Verified,
     Prompt,
     TrustedPrompt,
     Transcript,
@@ -363,6 +366,7 @@ fixed! {
     TOOL_NAME = 18 => Ty::ToolName,
     TOOL_SET = 19 => Ty::ToolSet,
     QUOTE = 20 => Ty::Quote,
+    VERIFIED = 21 => Ty::Verified,
 }
 
 /// The work budget of one check: relations, substitutions and normalisations each cost a unit
@@ -1058,6 +1062,41 @@ impl Types {
         false
     }
 
+    /// Whether `t` is or holds a `Verified` anywhere (an enum's payloads included). Fails
+    /// closed: out of budget, `true`.
+    pub fn holds_verified(&mut self, t: TypeId) -> bool {
+        let mut seen: HashSet<TypeId> = HashSet::new();
+        let mut work = vec![t];
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            if !self.burn() {
+                return true;
+            }
+            match self.get(x).clone() {
+                Ty::Verified => return true,
+                Ty::Enum(id, _) => {
+                    for i in 0..self.enum_def(id).variants.len() {
+                        if let Some(p) = self.payload(x, i) {
+                            work.push(p);
+                        }
+                    }
+                }
+                Ty::Untrusted(inner) if matches!(self.get(inner), Ty::Enum(..)) => {
+                    let id = self.as_enum(x).unwrap_or(EnumId(0));
+                    for i in 0..self.enum_def(id).variants.len() {
+                        if let Some(p) = self.payload(x, i) {
+                            work.push(p);
+                        }
+                    }
+                }
+                _ => work.extend(self.parts(x).into_iter().map(|(p, _)| p)),
+            }
+        }
+        false
+    }
+
     /// Whether `t` is or holds a `Quote` anywhere (an enum's payloads included). Fails closed:
     /// out of budget, `true`.
     pub fn holds_quote(&mut self, t: TypeId) -> bool {
@@ -1206,6 +1245,7 @@ impl Types {
             Ty::Json => out.push_str("Json"),
             Ty::Image => out.push_str("Image"),
             Ty::Quote => out.push_str("Quote"),
+            Ty::Verified => out.push_str("Verified"),
             Ty::Prompt => out.push_str("Prompt"),
             Ty::TrustedPrompt => out.push_str("TrustedPrompt"),
             Ty::Transcript => out.push_str("Transcript"),

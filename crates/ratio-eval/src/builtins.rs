@@ -224,6 +224,18 @@ pub(crate) enum TaskStep {
     /// The `fit` decision of a `model.fit` (slice C): recorded on the tape live, compared with
     /// the tape's in replay; the task resumes with [`Resume::Charged`] once it agrees.
     Fit(Box<FitStep>),
+    /// The choice of a `model.examples` (slice X): recorded on the tape live, compared with the
+    /// tape's in replay; the task resumes with [`Resume::Charged`] once it agrees.
+    Select(Box<SelectStep>),
+}
+
+/// A `model.examples`' choice, at the call's site.
+#[derive(Debug)]
+pub(crate) struct SelectStep {
+    pub site: u32,
+    pub rec: crate::tape::SelectRec,
+    /// The pool holds labelled data, so a headless tape names its digest with the session's key.
+    pub labelled: bool,
 }
 
 /// A `model.fit`'s decision, at the call's site.
@@ -458,7 +470,7 @@ mod path;
 mod template;
 pub(crate) mod time;
 mod url;
-mod vec;
+pub(crate) mod vec;
 
 use diff::{s_lines, s_unified, s_words};
 use math::s_list;
@@ -566,6 +578,7 @@ table! {
     "think.refine", Const, A(s_none), NONE, Imp::Task(crate::model::refine);
     "think.until", Const, A(s_none), NONE, Imp::Task(crate::model::until);
     "think.check", Const, A(s_none), NONE, Imp::Task(crate::model::check);
+    "model.verify_example", Const, A(s_none), NONE, Imp::Task(crate::model::verify_example);
     "think.tree_search", Const, A(s_none), NONE, Imp::Task(crate::model::tree_search);
     "think.beam_search", Const, A(s_none), NONE, Imp::Task(crate::model::beam_search);
     "think.mcts", Const, A(s_none), NONE, Imp::Task(crate::model::mcts);

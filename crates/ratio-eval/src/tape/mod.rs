@@ -10,13 +10,13 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 6). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 7). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
 //!
 //! ```text
-//! {"tape":6,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
+//! {"tape":7,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
 //! {"blob":"<blake3 hex>","data":"<the encoded value>"}            a body above 1 KiB, once
 //! {"blob":"r:<redaction digest>","redacted":true}                  a labelled body, headless
 //! {"e":"<key>","q":"<request digest>","v":<value>}                 an entry (or "x": error,
@@ -27,6 +27,7 @@
 //! {"seq":2,"ev":"cap","node":"<key>","frame":"turn","caps":{…}}   a cascade's budget node
 //! {"seq":3,"ev":"refuse","key":"…","frame":"<key>","which":"tokens","by":"cap"}
 //! {"seq":4,"ev":"fit","key":"…","units":5,"budget":900,"trims":[[0,"dropped"],[3,"truncated"]],"tokens":871}
+//! {"seq":5,"ev":"select","key":"…","pool":"<blake3 hex>","n":6,"chosen":[4,1,2]}
 //! {"out":"<key>","d":"<digest>"}                                   full mode: an output effect
 //! {"end":"<reply digest>"}
 //! ```
@@ -105,7 +106,23 @@ use crate::value::Value;
 /// other shape, and a key named twice, is refused; in replay the call recomputes the decision
 /// from the recorded counts and a difference, or no recorded event, is a `Replay` divergence
 /// naming the key. The counts a fit takes are `count` entries at its site.
-pub const TAPE_VERSION: u32 = 6;
+///
+/// Version 7 (slice X) adds the `select` event, a `model.examples`'s (or `examples_framed`'s)
+/// choice: `{ key, pool, n, chosen: [index, …] }`, `key` the call's key, `pool` the digest of
+/// the pool it chose from, named as the tape names any digest over its data (plain BLAKE3, 64
+/// hex digits, or `k:` and 64 digits keyed with the redaction key in a headless tape when the
+/// pool holds labelled data), `n` the pool's size (1 to 10,000) and
+/// `chosen` the indexes of the examples it took, in the order they were rendered (at most 16,
+/// distinct, each below `n`). On load any other shape, and a key named twice, is refused; in
+/// replay the call recomputes the choice from the recorded embeddings and a difference, or no
+/// recorded event, is a `Replay` divergence naming the key. A tape of any other version is
+/// refused by its version, whatever events it holds.
+pub const TAPE_VERSION: u32 = 7;
+
+/// The most examples a pool holds (`model.example_pool`).
+pub const MAX_POOL: u32 = 10_000;
+/// The most examples one selection takes (`model.examples`' `k`).
+pub const MAX_SELECT: u32 = 16;
 
 /// The most a tape may hold (chapter 07: 64 MiB per turn by default); recording stops beyond.
 pub const MAX_TAPE_BYTES: usize = 64 * 1024 * 1024;
@@ -214,7 +231,9 @@ fn event_fields(ev: &Event) -> Vec<&str> {
         Event::CacheDone { at, cache, outcome } => vec![at, cache, outcome],
         Event::CachePromote { at, cache, from } => vec![at, cache, from],
         Event::CacheLeave { at, cache } => vec![at, cache],
-        Event::Clock { key, .. } | Event::Fit { key, .. } => vec![key],
+        Event::Clock { key, .. } | Event::Fit { key, .. } | Event::Select { key, .. } => {
+            vec![key]
+        }
         Event::StateRead { package, digest } => vec![package, digest],
         Event::Reading {
             key, frame, kind, ..
@@ -476,6 +495,84 @@ impl FitRec {
     }
 }
 
+/// A `model.examples`' choice (the `select` event): which examples of which pool, compared in
+/// replay with what the call recomputes from the recorded embeddings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectRec {
+    /// The digest (hex) of the pool chosen from.
+    pub pool: String,
+    /// The pool's size.
+    pub n: u32,
+    /// The indexes chosen, in rendering order.
+    pub chosen: Vec<u32>,
+}
+
+impl SelectRec {
+    /// Whether `other` is the same choice: the same pool size and indexes, and the same pool
+    /// digest, unless either is keyed with a key the other side lacks (`k:?`, a headless tape
+    /// replayed without its redaction key), which cannot be compared.
+    #[must_use]
+    pub fn same_choice(&self, other: &SelectRec) -> bool {
+        let unkeyed = |d: &str| d == "k:?";
+        self.n == other.n
+            && self.chosen == other.chosen
+            && (self.pool == other.pool || unkeyed(&self.pool) || unkeyed(&other.pool))
+    }
+
+    fn to_j(&self) -> J {
+        J::Obj(vec![
+            ("pool".to_owned(), J::Str(self.pool.clone())),
+            ("n".to_owned(), J::Int(i64::from(self.n))),
+            (
+                "chosen".to_owned(),
+                J::Arr(self.chosen.iter().map(|i| J::Int(i64::from(*i))).collect()),
+            ),
+        ])
+    }
+
+    /// Reads and checks the shape of a `select` event's fields.
+    fn from_j(j: &J) -> Result<SelectRec, String> {
+        let bad = |what: &str| format!("a malformed `select` event: {what}");
+        // Plain BLAKE3 (64 hex digits), or, in a headless tape over labelled data, the keyed
+        // form `k:` and 64 hex digits (`k:?` where no key was given).
+        let digest = |d: &str| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit());
+        let pool = match j.get("pool") {
+            Some(J::Str(d))
+                if digest(d) || d == "k:?" || d.strip_prefix("k:").is_some_and(digest) =>
+            {
+                d.clone()
+            }
+            _ => return Err(bad("`pool` is not a digest")),
+        };
+        let n = j
+            .uint("n")
+            .filter(|n| (1..=u64::from(MAX_POOL)).contains(n))
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| bad("`n` is not a number from 1 to 10,000"))?;
+        let Some(J::Arr(items)) = j.get("chosen") else {
+            return Err(bad("`chosen` is not a list"));
+        };
+        if items.len() > MAX_SELECT as usize {
+            return Err(bad("`chosen` holds more than 16 indexes"));
+        }
+        let mut chosen: Vec<u32> = Vec::with_capacity(items.len());
+        for i in items {
+            let J::Int(i) = i else {
+                return Err(bad("an index is not a number"));
+            };
+            let i = u32::try_from(*i)
+                .ok()
+                .filter(|i| *i < n)
+                .ok_or_else(|| bad("an index is not below `n`"))?;
+            if chosen.contains(&i) {
+                return Err(bad("an index is named twice"));
+            }
+            chosen.push(i);
+        }
+        Ok(SelectRec { pool, n, chosen })
+    }
+}
+
 /// A scheduling event on the turn sequence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -638,6 +735,11 @@ pub enum Event {
         key: String,
         rec: FitRec,
     },
+    /// A `model.examples`' choice, under the call's key.
+    Select {
+        key: String,
+        rec: SelectRec,
+    },
 }
 
 impl Event {
@@ -701,6 +803,7 @@ impl Event {
             Event::StateRead { .. } => "state",
             Event::Reading { .. } => "reading",
             Event::Fit { .. } => "fit",
+            Event::Select { .. } => "select",
         }
     }
 
@@ -896,6 +999,14 @@ impl Event {
                     }
                 }
             }
+            Event::Select { key, rec } => {
+                put("key", s(key));
+                if let J::Obj(fields) = rec.to_j() {
+                    for (k, v) in fields {
+                        put(&k, v);
+                    }
+                }
+            }
         }
         J::Obj(m)
     }
@@ -1061,6 +1172,10 @@ impl Event {
             "fit" => Event::Fit {
                 key: s("key")?,
                 rec: FitRec::from_j(j)?,
+            },
+            "select" => Event::Select {
+                key: s("key")?,
+                rec: SelectRec::from_j(j)?,
             },
             _ => return Err(bad()),
         })
@@ -1299,6 +1414,10 @@ pub trait Tape: Send + Sync {
     fn fit(&self, _key: &str) -> Option<FitRec> {
         None
     }
+    /// A `model.examples`' recorded choice (replay), its shape checked at load.
+    fn select(&self, _key: &str) -> Option<SelectRec> {
+        None
+    }
     /// The recorded digest of a package's stored state at the start of the turn (replay).
     fn state_read(&self, package: &str) -> Option<String>;
     /// A cascade node's recorded opening (replay): its frame and caps.
@@ -1488,6 +1607,8 @@ struct Loaded {
     readings: HashMap<String, Caps>,
     /// Each `model.fit`'s recorded decision, by key (slice C).
     fits: HashMap<String, FitRec>,
+    /// Each `model.examples`' recorded choice, by key (slice X).
+    selects: HashMap<String, SelectRec>,
     states: HashMap<String, String>,
     /// Cascade nodes by name: their frame and caps.
     caps: HashMap<String, (String, Caps)>,
@@ -2761,6 +2882,10 @@ impl Tape for TapeHost {
         self.loaded()?.fits.get(key).cloned()
     }
 
+    fn select(&self, key: &str) -> Option<SelectRec> {
+        self.loaded()?.selects.get(key).cloned()
+    }
+
     fn cap(&self, node: &str) -> Option<(String, Caps)> {
         self.loaded()?.caps.get(node).cloned()
     }
@@ -3255,6 +3380,9 @@ fn index(l: &mut Loaded) {
             Event::Fit { key, rec } => {
                 l.fits.insert(key.clone(), rec.clone());
             }
+            Event::Select { key, rec } => {
+                l.selects.insert(key.clone(), rec.clone());
+            }
             Event::StateRead { package, digest } => {
                 l.states.insert(package.clone(), digest.clone());
             }
@@ -3356,6 +3484,7 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
     let mut caches = crate::control::graph::Verifier::default();
     let mut folds: HashMap<&str, HashSet<u32>> = HashMap::new();
     let mut fit_keys: HashSet<&str> = HashSet::new();
+    let mut select_keys: HashSet<&str> = HashSet::new();
     for (i, ev) in l.events.iter().enumerate() {
         let at = || format!("event {}", i + 1);
         let cached = |r: Result<(), String>| r.map_err(|e| format!("{}: {e}", at()));
@@ -3402,6 +3531,11 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
             Event::Fit { key, .. } => {
                 if !fit_keys.insert(key.as_str()) {
                     return Err(format!("{}: the fit `{key}` is recorded twice", at()));
+                }
+            }
+            Event::Select { key, .. } => {
+                if !select_keys.insert(key.as_str()) {
+                    return Err(format!("{}: the select `{key}` is recorded twice", at()));
                 }
             }
             Event::Reading {

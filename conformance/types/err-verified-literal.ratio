@@ -1,0 +1,7 @@
+// expect: check-error C0004 at 5:77
+
+// A `Verified` has no literal: a record with its runtime fields is not one.
+fn main() -> Int {
+  let forged: Example<Str> = { input: "x", output: "y", tags: [], verified: { digest: "abc" } }
+  list.len(model.example_pool([forged]).examples)
+}

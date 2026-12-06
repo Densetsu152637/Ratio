@@ -163,6 +163,7 @@ fn shape(types: &mut Types, t: TypeId) -> Shape {
         | Ty::UntrustedStr
         | Ty::Quote
         | Ty::Json => Shape::Leaf,
+        Ty::Verified => Shape::Not("a `Verified`, which only `model.verify_example` makes"),
         Ty::Option(a) | Ty::List(a) | Ty::Secret(a) => Shape::Parts(vec![a]),
         Ty::Map(k, v) => {
             if !types.is_map_key(k) || matches!(types.get(k), Ty::Param(_) | Ty::Var(_)) {
@@ -711,6 +712,7 @@ impl FormWriter<'_> {
             Ty::UntrustedStr => self.push("untrusted(str)"),
             Ty::Json => self.push("json"),
             Ty::Quote => self.push("quote"),
+            Ty::Verified => self.push("verified"),
             Ty::Untrusted(a) => self.wrap("untrusted(", a, d),
             Ty::Secret(a) => self.wrap("secret(", a, d),
             Ty::Option(a) => self.wrap("opt(", a, d),

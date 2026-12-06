@@ -1,0 +1,6 @@
+// expect: check-error C0004 at 5:3
+
+// `model.examples_framed` takes a pool of text, trusted or not; a pool of numbers is not one.
+fn main(pool: ExamplePool<Int>, q: Untrusted<Str>) -> Prompt {
+  model.examples_framed(pool, q)
+}

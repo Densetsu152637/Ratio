@@ -1,0 +1,25 @@
+// expect: check-error C0056 at 21:13
+// expect: check-error C0056 at 22:14
+// expect: check-error C0056 at 23:14
+
+// A generic function that may pass a value of its type parameter to `cached`, `once` or `memo`
+// cannot be instantiated at a type holding a `Verified`: a kept value may be restored from a
+// tape or a store, which cannot check one. A type that holds none is fine.
+fn keep_cached<T>(f: fn() -> T) -> T { cached("k", f) }
+fn keep_once<T>(f: fn() -> T) -> T { once("k", f) }
+fn keep_memo<A, R>(f: fn(A) -> R) -> fn(A) -> R { memo(f) }
+
+fn make() -> Example<Str> {
+  model.verify_example({ input: "a", output: "b", tags: [] }, [{ name: "t", run: |e: Example<Str>| true }])
+}
+fn plain() -> Int { 1 }
+fn id(x: Example<Str>) -> Example<Str> { x }
+
+fn main() -> Int {
+  let ok = keep_cached(plain)
+  let ok2 = keep_once(plain)
+  let bad = keep_cached(make)
+  let bad2 = keep_once(make)
+  let bad3 = keep_memo(id)
+  ok + ok2
+}

@@ -16,6 +16,7 @@
 mod answer;
 mod ask;
 mod cascade;
+mod examples;
 mod fit;
 mod jobs;
 mod native;
@@ -31,6 +32,7 @@ use ratio_ir::Loc;
 
 pub(crate) use ask::{Ctx, MAX_TOKENS};
 pub(crate) use cascade::CapNode;
+pub(crate) use examples::verify_example;
 pub(crate) use native::{NativeKind, native_task};
 pub(crate) use quote::MAX_HAYSTACK_BYTES as QUOTE_MAX_HAYSTACK_BYTES;
 pub(crate) use quote::{
@@ -112,6 +114,12 @@ pub(crate) fn effect_task(
     }
     if &**builtin == "model.cascade" {
         return cascade::start(c, heap).map(Some);
+    }
+    if &**builtin == "model.example_pool" {
+        return examples::start_pool(c, heap).map(Some);
+    }
+    if &**builtin == "model.examples" || &**builtin == "model.examples_framed" {
+        return examples::start_select(c, heap, &**builtin == "model.examples_framed").map(Some);
     }
     if &**builtin == "model.fit" {
         return fit::start(c, heap).map(Some);

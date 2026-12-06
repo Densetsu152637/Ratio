@@ -170,6 +170,34 @@ type Quoted<T> = { value: T, quote: Quote }   // a claim with its evidence (an o
   reply, a section that held no hit included (whether it held one is a fact the result depends
   on); the labels of `text.locate`'s result are those of its source and its quote.
 
+### Verified: the proof of a checked example
+
+`Verified` is the type of the proof `model.verify_example` binds to an example (chapter 05,
+*Dynamic examples*). It is opaque and nominal as `Quote` is: its own type digest (`verified`), no
+field, no literal, no spread and no conversion from or to a record or `Json`, and never the same
+type as a user record with the same fields. It has no schema, so a type holding one is refused
+wherever a schema is needed (`json.decode`, a model's reply, an entry's parameters and result),
+and `C0056` refuses to spread one and refuses one in a package's `state`, in an entry's
+parameters and result, and in the value of `cached`, `memo` and `once`; a generic function
+whose body may reach `cached`, `memo` or `once` at a type that mentions a type parameter is
+refused, with the same code, where it is called or named at a type holding a `Verified` (as
+for `Quote`, a generic caller of a generic callee counts whatever its type arguments are). As a second line the
+interpreter holds a digest in each `Verified` and never decodes one: the digest a `Verified` holds is keyed with a secret the
+engine makes at random for each process and never writes to a tape, a store or a log, so a
+digest computed by hand from an example's text, or restored from a crafted tape or store, does
+not authenticate. The price is that a `Verified` does not outlive its process: a replay in
+another process re-runs `model.verify_example` (its checks are answered from the tape as any
+call is) and holds a proof of its own, and nothing a tape holds names one, so replay stays
+exact; a program that returns an example holding one from its entry is refused by `C0056` for
+the same reason. No writer of values shows the digest: `text.show`, interpolation,
+`hash.stable`, the tape's encoding of an effect's arguments and the debug form all write a
+fixed token, `<verified>`, in its place, so it never reaches a prompt, a tool argument, a log
+or a digest a tape holds. A `Verified` read back from JSON, a store or a tape is refused,
+and `model.example_pool`, `model.examples` and `model.examples_framed` compare the digest in it
+with the example's own text, so a `Verified` that reached a program by any path nobody checked
+still binds nothing but the text it was made for. A `Verified` is not text and carries no trust;
+it says only that the checks passed on this text.
+
 ## Taint: `Untrusted<T>`
 
 ### Decision R6

@@ -403,7 +403,7 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
   trim indexes are strictly increasing and below `units`, each `how` is `dropped`, `truncated` or
   `summarised`, `tokens` is at most `budget`, and a key named twice is refused; in replay the
   call recomputes the decision from the recorded counts and a difference, or no event, is a
-  `Replay` error naming the key. A version 5 tape is refused by its version. It is separate from
+  `Replay` error naming the key. `TAPE_VERSION` 7 (slice X) adds the `select` event, a `model.examples`' (or `model.examples_framed`'s) choice under the call's key: `{ pool, n, chosen: [index, …] }`, `pool` the BLAKE3 digest of the pool chosen from (64 hex digits), `n` its size (1 to 10,000) and `chosen` the indexes taken, in the order rendered (at most 16, distinct, each below `n`). On load any other shape and a key named twice are refused; in replay the call recomputes the choice from the recorded embeddings and a difference, or no event, is a `Replay` error naming the key. A tape of any other version, a version 6 tape included, is refused by its version. It is separate from
   `IR_VERSION`: a tape is replayable only when both match, because its keys come from the IR and
   its encoding from the tape format.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
@@ -763,6 +763,7 @@ the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 | `C0052` | `list.comprehend` named in source (what comprehensions lower to), or `maybe.unwrap_or` used other than called |
 | `C0053` | Warning: a trust site (`trust`, `as_task`, `declassify`) guarded only by conditions derived from model or tool output, such as a model's confidence (lint `model_guard`) |
 | `C0054` | A `Quote` where nothing can check one: a type holding it in `json.decode`, a package's `state`, an entry's parameters or result (`@turn`, `@task`), or the value of `cached`, `memo` or `once`; a `Quote` spread with `..`; a generic function that may reach one of these at a type parameter, instantiated at a type holding a `Quote` (it reaches only through generic callers) |
+| `C0056` | A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's parameters or result, or the value of `cached`, `memo` or `once`, also through a generic function instantiated at a type holding one (slice X) |
 | `C0055` | A `Quote` in the result type of a call with no evidence to check it against: `model.chat_as`, `think.steps`; a generic function that may reach one at a type parameter, instantiated at a type holding a `Quote` |
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax

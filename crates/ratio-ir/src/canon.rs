@@ -434,6 +434,7 @@ impl Writer<'_> {
             Type::Json => simple("json", &mut self.out),
             Type::Image => simple("image", &mut self.out),
             Type::Quote => simple("quote", &mut self.out),
+            Type::Verified => simple("verified", &mut self.out),
             Type::Prompt => simple("prompt", &mut self.out),
             Type::TrustedPrompt => simple("trusted-prompt", &mut self.out),
             Type::Transcript => simple("transcript", &mut self.out),

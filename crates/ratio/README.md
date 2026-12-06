@@ -105,6 +105,11 @@ embedded package; `tests/examples.rs` runs the `examples` conformance category
 (`conformance/examples/`, one folder per example of chapters 08 and 09, each equal to its
 specification block, checked as `std:<name>` or `user:<name>`).
 
+Slice X adds `model.example_pool`, `model.examples` and `model.examples_framed` (verified pools of
+few-shot examples, chosen by similarity or tag) with the `Example`, `ExamplePool`, `ExampleSelect`
+and `ExampleOrder` shared types, and bumps `TAPE_VERSION` to 7 for the `select` event (the `Host`
+trait and `HOST_API_VERSION` are unchanged). Spec draft 0.40.
+
 Slice G2 adds `think.answer_from` with the `Passage`, `PassageAnswer` and `InsufficientWhy` shared
 types; no `HOST_API_VERSION`, `TAPE_VERSION` or `IR_VERSION` change. Spec draft 0.39.
 

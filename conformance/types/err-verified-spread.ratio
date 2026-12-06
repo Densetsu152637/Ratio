@@ -1,0 +1,9 @@
+// expect: check-error C0004 at 7:50
+// expect: check-error C0056 at 7:54
+
+// A `Verified` cannot be spread: a spread would build a record that looks like a proof nobody
+// made. Only `model.verify_example` makes one.
+fn proof(v: Verified) -> Example<Str> {
+  { input: "x", output: "y", tags: [], verified: { ..v } }
+}
+fn main() -> Int { 0 }

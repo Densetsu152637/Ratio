@@ -135,6 +135,9 @@ pub struct Load {
 pub const QUOTE_UNCHECKED: u8 = 1;
 /// [`Summary::quote_generic`]: a restorer that has no evidence (`C0055`).
 pub const QUOTE_NO_EVIDENCE: u8 = 2;
+/// [`Summary::quote_generic`]: a keeper that cannot check a `Verified` (`C0056`: `cached`,
+/// `memo` and `once`).
+pub const VERIFIED_UNCHECKED: u8 = 4;
 
 /// What one item of a checked module may do, its own and through everything it names.
 #[derive(Clone, Debug, Default)]

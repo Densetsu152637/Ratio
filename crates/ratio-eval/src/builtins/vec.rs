@@ -87,9 +87,16 @@ fn pair(cx: &Cx<'_>, a: &Value, b: &Value) -> Result<(Floats, Floats), RtError> 
 /// length it should and one of 1e-200s is not taken for the zero vector. The zero vector is
 /// `(0, 0)`.
 fn scaled(cx: &Cx<'_>, v: &[f64]) -> Result<(f64, f64), RtError> {
+    scaled_core(v, &mut || poll(cx))
+}
+
+/// What a computation polls between chunks of work.
+type Poll<'a> = &'a mut dyn FnMut() -> Result<(), RtError>;
+
+fn scaled_core(v: &[f64], poll: Poll<'_>) -> Result<(f64, f64), RtError> {
     let mut ss = 0.0f64;
     for chunk in v.chunks(CHUNK) {
-        poll(cx)?;
+        poll()?;
         for x in chunk {
             ss += x * x;
         }
@@ -99,7 +106,7 @@ fn scaled(cx: &Cx<'_>, v: &[f64]) -> Result<(f64, f64), RtError> {
     }
     let mut m = 0.0f64;
     for chunk in v.chunks(CHUNK) {
-        poll(cx)?;
+        poll()?;
         for x in chunk {
             let a = x.abs();
             if a.is_nan() {
@@ -115,7 +122,7 @@ fn scaled(cx: &Cx<'_>, v: &[f64]) -> Result<(f64, f64), RtError> {
     }
     let mut ss = 0.0f64;
     for chunk in v.chunks(CHUNK) {
-        poll(cx)?;
+        poll()?;
         for x in chunk {
             let y = x / m;
             ss += y * y;
@@ -185,9 +192,19 @@ pub(super) fn cosine(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
 /// |y|²)` when those are neither too large nor too small to be written, else computed on the
 /// scaled vectors; 0.0 when either is the zero vector, `NaN` for a `NaN` component.
 fn cosine_of(cx: &Cx<'_>, x: &[f64], y: &[f64]) -> Result<f64, RtError> {
+    cosine_core(x, y, &mut || poll(cx))
+}
+
+/// [`cosine_of`] without a scheduler to poll: the same sums in the same order, for a caller that
+/// has paid for its work first (`model.examples`). The same bits as `vec.cosine`.
+pub(crate) fn cosine_plain(x: &[f64], y: &[f64]) -> f64 {
+    cosine_core(x, y, &mut || Ok(())).unwrap_or(f64::NAN)
+}
+
+fn cosine_core(x: &[f64], y: &[f64], poll: Poll<'_>) -> Result<f64, RtError> {
     let (mut dot, mut xx, mut yy) = (0.0f64, 0.0f64, 0.0f64);
     for (cx_, cy_) in x.chunks(CHUNK).zip(y.chunks(CHUNK)) {
-        poll(cx)?;
+        poll()?;
         for (p, q) in cx_.iter().zip(cy_) {
             dot += p * q;
             xx += p * p;
@@ -198,7 +215,7 @@ fn cosine_of(cx: &Cx<'_>, x: &[f64], y: &[f64]) -> Result<f64, RtError> {
     if dot.is_finite() && both.is_finite() && both >= 1e-290 {
         return Ok((dot / both.sqrt()).clamp(-1.0, 1.0));
     }
-    let ((ma, sa), (mb, sb)) = (scaled(cx, x)?, scaled(cx, y)?);
+    let ((ma, sa), (mb, sb)) = (scaled_core(x, poll)?, scaled_core(y, poll)?);
     if ma.is_nan() || mb.is_nan() {
         return Ok(f64::NAN);
     }
@@ -207,7 +224,7 @@ fn cosine_of(cx: &Cx<'_>, x: &[f64], y: &[f64]) -> Result<f64, RtError> {
     }
     let mut sum = 0.0f64;
     for (cx_, cy_) in x.chunks(CHUNK).zip(y.chunks(CHUNK)) {
-        poll(cx)?;
+        poll()?;
         for (p, q) in cx_.iter().zip(cy_) {
             sum += (p / ma) * (q / mb);
         }

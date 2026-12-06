@@ -31,6 +31,15 @@ impl Checker<'_> {
                             index,
                         };
                         let ty = self.state_type(r);
+                        if ty != crate::types::TypeId::ERROR && self.types.holds_verified(ty) {
+                            self.report(
+                                Origin::Module(module),
+                                Code::VerifiedUnminted,
+                                item.span,
+ "a package's `state` cannot hold a `Verified`: it is read back                                  from a store, which cannot check one"
+                                    .to_owned(),
+                            );
+                        }
                         if ty != crate::types::TypeId::ERROR && self.types.holds_quote(ty) {
                             self.report(
                                 Origin::Module(module),
@@ -68,6 +77,17 @@ impl Checker<'_> {
                             .chain(std::iter::once((ret, decl.name.span)))
                             .collect();
                         for (t, span) in held {
+                            if self.types.holds_verified(t) {
+                                self.report(
+                                    Origin::Module(module),
+                                    Code::VerifiedUnminted,
+                                    span,
+                                    format!(
+ "an entry's parameters and result cannot hold a                                          `Verified` (`{}`): they cross the session, which                                          cannot check one",
+                                        decl.name.name
+                                    ),
+                                );
+                            }
                             if self.types.holds_quote(t) {
                                 self.report(
                                     Origin::Module(module),

@@ -1,0 +1,6 @@
+// expect: runtime-error Invalid
+
+// An example no check ran on proves nothing: at least one check is required.
+fn main() -> Example<Str> {
+  model.verify_example({ input: "a", output: "b", tags: [] }, [])
+}
