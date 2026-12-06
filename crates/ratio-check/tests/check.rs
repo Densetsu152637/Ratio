@@ -366,11 +366,24 @@ fn none_is_the_context_mode_variant_only_where_context_mode_is_expected() {
 /// separate change closes it for `Quote`, and un-ignores this test.
 #[test]
 fn assigning_into_a_quote_is_refused() {
-    let source = "fn forge(source: Str) -> Int {\n  var q = text.locate(source, \"a\") ?? fail(\"x\", \"none\")\n  q.start = 99\n  q.start\n}\n";
-    let (checked, codes) = check(source);
-    assert!(
-        codes.contains(&Code::QuoteUnchecked),
-        "a field write through a `Quote` was accepted: {:?}",
+    let source = "fn forge(found: Quote) -> Int {
+  var q = found
+  q.start = 99
+  q.text = \"x\"
+  q.start
+}
+";
+    let (checked, _) = check(source);
+    let hits: Vec<_> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == Code::QuoteUnchecked)
+        .collect();
+    assert_eq!(
+        hits.len(),
+        2,
+        "field writes through a `Quote` were not each refused: {:?}",
         checked.diagnostics
     );
+    assert_eq!(checked.diagnostics.len(), 2, "{:?}", checked.diagnostics);
 }

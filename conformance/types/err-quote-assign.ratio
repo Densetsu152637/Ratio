@@ -9,8 +9,8 @@
 
 type Cite = { why: Str, quote: Quote }
 
-fn forge(source: Str, cite: Cite) -> Int {
-  var q = text.locate(source, "a") ?? fail("x", "none")
+fn forge(found: Quote, cite: Cite) -> Int {
+  var q = found
   q.text = "forged"
   q.start = 99
   q.end = 100
