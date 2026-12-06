@@ -24,6 +24,10 @@ use rational::Rat;
 
 /// The codes of a formal error (`FormalCode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "the later kinds and the repair loop raise some codes"
+)]
 pub(crate) enum Code {
     Syntax,
     UnknownName,
@@ -82,6 +86,7 @@ pub(crate) struct FormalError {
     pub start: Option<usize>,
     pub end: Option<usize>,
     /// The name as the object wrote it (an unknown name or function).
+    #[allow(dead_code, reason = "the repair loop reads it")]
     pub name: Option<String>,
 }
 

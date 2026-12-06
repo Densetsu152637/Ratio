@@ -88,7 +88,7 @@ pub(crate) fn measure(record: &Value) -> Option<(u64, u64, u64)> {
         return None;
     }
     let (mut elements, mut bytes) = (0u64, 0u64);
-    for v in r.items.iter() {
+    for v in &r.items {
         if let Repr::List(_) = &v.repr {
             let items = v.elements().unwrap_or_default();
             elements += items.len() as u64;

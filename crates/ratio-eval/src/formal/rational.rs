@@ -6,6 +6,15 @@
 //! results are the same on every platform. Sums and comparisons are computed in 256 bits so that
 //! a result that fits is never refused for an intermediate that does not.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::unreadable_literal,
+    reason = "bit-level arithmetic on widths the code bounds itself"
+)]
+
 use std::cmp::Ordering;
 
 /// What an operation refused.
@@ -253,10 +262,6 @@ impl Rat {
 
     pub(crate) fn denom(self) -> i128 {
         self.d
-    }
-
-    pub(crate) fn is_zero(self) -> bool {
-        self.n == 0
     }
 
     pub(crate) fn is_integer(self) -> bool {

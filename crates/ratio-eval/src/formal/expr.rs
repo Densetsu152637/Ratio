@@ -175,7 +175,6 @@ pub(crate) struct Parsed {
     root: Node,
     nodes: usize,
     used: Vec<String>,
-    ty: Ty,
 }
 
 impl Parsed {
@@ -643,27 +642,25 @@ impl Checker<'_> {
                 }
                 Some(Ty::Bool)
             }
-            Kind::Name(name) => match self.operands.get(name) {
-                Some(op) => {
-                    if !self.used.iter().any(|u| u == name) {
-                        self.used.push(name.clone());
-                    }
-                    Some(match op {
-                        Operand::Num(_) => Ty::Num,
-                        Operand::Bool(_) => Ty::Bool,
-                        Operand::List(_) => Ty::List,
-                    })
-                }
-                None => {
+            Kind::Name(name) => {
+                let Some(op) = self.operands.get(name) else {
                     self.report(named(
                         Code::UnknownName,
                         format!("`{name}` is not an operand"),
                         n,
                         name,
                     ));
-                    None
+                    return None;
+                };
+                if !self.used.iter().any(|u| u == name) {
+                    self.used.push(name.clone());
                 }
-            },
+                Some(match op {
+                    Operand::Num(_) => Ty::Num,
+                    Operand::Bool(_) => Ty::Bool,
+                    Operand::List(_) => Ty::List,
+                })
+            }
             Kind::Neg(x) => {
                 let t = self.ty(x)?;
                 self.want(t, Ty::Num, x, "`-`").map(|()| Ty::Num)
@@ -926,7 +923,6 @@ pub(crate) fn parse(
                 root,
                 nodes: parser.nodes,
                 used: checker.used,
-                ty,
             })
         }
         _ => Err(checker.errors),
@@ -1228,13 +1224,5 @@ pub(crate) fn eval(
                 )]),
             }
         }
-    }
-}
-
-impl Parsed {
-    /// The type the object's value has.
-    #[cfg_attr(not(test), allow(dead_code, reason = "`think.formalise` reads it"))]
-    pub(crate) fn ty(&self) -> Ty {
-        self.ty
     }
 }

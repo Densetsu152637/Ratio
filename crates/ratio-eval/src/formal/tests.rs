@@ -4,6 +4,7 @@
 
 #![allow(
     clippy::many_single_char_names,
+    clippy::needless_pass_by_value,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
@@ -331,7 +332,7 @@ fn random_expr(rng: &mut Rng, depth: u32) -> Expr {
             Expr::Name(rng.below(4) as usize)
         };
     }
-    let mut sub = |r: &mut Rng| Box::new(random_expr(r, depth - 1));
+    let sub = |r: &mut Rng| Box::new(random_expr(r, depth - 1));
     match rng.below(14) {
         0 => Expr::Neg(sub(rng)),
         1..=3 => Expr::Bin('+', sub(rng), sub(rng)),
