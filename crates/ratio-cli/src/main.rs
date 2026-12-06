@@ -1,14 +1,16 @@
 //! `ratio`, the command-line tool for Ratio sources.
 //!
 //! `ratio check` parses, resolves, type-checks and taint-checks packages and prints their
-//! diagnostics; `ratio test` (slice T) runs a package's `test` blocks against the testing host;
-//! `ratio --version` and `ratio help` describe the tool. `ratio lint` (stage L) and
-//! `ratio run` are reserved for later stages. The arguments are parsed by hand: the tool has
+//! diagnostics; `ratio lint` (stage L) adds advice about style and suspicious patterns and can
+//! apply fixes; `ratio test` (slice T) runs a package's `test` blocks against the testing host;
+//! `ratio --version` and `ratio help` describe the tool. `ratio run` is reserved for a later
+//! stage. The arguments are parsed by hand: the tool has
 //! no dependency beyond the `ratio` library.
 
 mod check;
 mod eval;
 mod fsreg;
+mod lint;
 mod render;
 mod test;
 
@@ -28,6 +30,8 @@ ratio: the Ratio language tool
 Usage:
   ratio check [--json] [--std] <path>...
                                   Check .ratio packages: parse, names, types and taint
+  ratio lint [options] <path>...  Advice on style, unused names and suspicious patterns
+                                  (see `ratio help lint`)
   ratio test [options] <path> | --std <folder or name>
                                   Run a package's `test` blocks against the testing host
   ratio eval [options] <suite.json>
@@ -38,7 +42,7 @@ Usage:
 Exit status: 0 when clean (warnings allowed), 1 when there are errors, 2 for a usage error
 or a path that cannot be read.
 
-Planned: `ratio lint` (stage L) and `ratio run` (a later stage).
+Planned: `ratio run` (a later stage).
 ";
 
 const CHECK_TEXT: &str = "\
@@ -105,7 +109,7 @@ fn run(args: &[String]) -> u8 {
             ));
             CLEAN
         }
-        "lint" => not_yet("lint", "stage L"),
+        "lint" => lint::command(&args[1..]),
         "run" => not_yet("run", "a later stage"),
         other => {
             eprintln!("ratio: unknown command `{}`\n", render::clean(other));
@@ -133,15 +137,13 @@ fn help(topic: Option<&str>) -> u8 {
             say(eval::EVAL_TEXT);
             CLEAN
         }
-        Some(cmd @ ("lint" | "run")) => {
-            say(&format!(
-                "`ratio {cmd}` is not implemented yet ({}).\n",
-                if cmd == "lint" {
-                    "stage L"
-                } else {
-                    "a later stage"
-                }
-            ));
+        Some("lint") => {
+            say(lint::LINT_TEXT);
+            CLEAN
+        }
+        Some("run") => {
+            say("`ratio run` is not implemented yet (a later stage).
+");
             CLEAN
         }
         Some(other) => {

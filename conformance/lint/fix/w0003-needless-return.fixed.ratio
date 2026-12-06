@@ -1,0 +1,7 @@
+// expect: lint W0003 at 6:3
+// expect: lint-fix W0003 -> w0003-needless-return.fixed.ratio
+// only: W0003
+
+fn one() -> Int {
+  1
+}

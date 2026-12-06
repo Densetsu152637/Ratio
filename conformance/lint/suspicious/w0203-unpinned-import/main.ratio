@@ -1,0 +1,8 @@
+// expect: lint W0203 at 4:8
+// only: W0203
+
+import user:lib
+
+pub fn f() -> Int {
+  lib.one()
+}

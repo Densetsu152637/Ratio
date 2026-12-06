@@ -1,0 +1,6 @@
+// expect: lint W0002 at 4:8
+// only: W0002
+
+pub fn undocumented() -> Int {
+  1
+}

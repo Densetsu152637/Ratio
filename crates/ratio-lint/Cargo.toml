@@ -1,0 +1,17 @@
+[package]
+name = "ratio-lint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Ratio's linter (stage L): the W diagnostic series, configuration, suppression and the fix engine"
+
+[dependencies]
+ratio-syntax.workspace = true
+ratio-names.workspace = true
+ratio-check = { path = "../ratio-check", version = "0.6.0" }
+
+[lints]
+workspace = true

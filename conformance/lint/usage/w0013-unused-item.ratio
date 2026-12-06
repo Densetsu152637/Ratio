@@ -1,0 +1,6 @@
+// expect: lint W0013 at 4:4
+// only: W0013
+
+fn helper() -> Int {
+  1
+}

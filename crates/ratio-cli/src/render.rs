@@ -13,6 +13,12 @@ use crate::check::Finding;
 
 /// The diagnostic for a person.
 pub fn human(f: &Finding) -> String {
+    human_as(f, f.severity.word(), None)
+}
+
+/// As [`human`], with the severity word given (`info` is not a severity of `ratio check`) and,
+/// for a lint, its name in brackets after the code.
+pub fn human_as(f: &Finding, word: &str, lint: Option<&str>) -> String {
     let mut out = String::new();
     let file = clean(&f.file);
     match f.span {
@@ -23,10 +29,10 @@ pub fn human(f: &Finding) -> String {
             let _ = write!(out, "{file}: ");
         }
     }
+    let name = lint.map_or_else(String::new, |l| format!(" [{}]", clean(l)));
     let _ = writeln!(
         out,
-        "{} {}: {}",
-        f.severity.word(),
+        "{word} {}{name}: {}",
         clean(&f.code),
         clean_text(&f.message)
     );

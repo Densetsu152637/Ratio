@@ -1,0 +1,7 @@
+// expect: lint W0013 at 5:4 level deny
+// config: {"levels": {"unused_item": "deny"}}
+// only: W0013
+
+fn helper() -> Int {
+  1
+}

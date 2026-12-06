@@ -1,0 +1,6 @@
+// expect: lint-ok
+// near-miss: W0004
+
+pub fn f(o: Bool?) -> Bool {
+  o == true
+}

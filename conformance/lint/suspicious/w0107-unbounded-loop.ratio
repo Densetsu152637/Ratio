@@ -1,0 +1,8 @@
+// expect: lint W0107 at 5:3
+// only: W0107
+
+pub fn f(n: Int) -> () {
+  loop {
+    assert(n > 0)
+  }
+}

@@ -1,0 +1,16 @@
+// expect: lint W0004 at 7:6
+// expect: lint W0004 at 15:3
+// expect: lint-fix W0004 -> w0004-bool-compare.fixed.ratio
+// only: W0004
+
+pub fn f(ok: Bool) -> Int {
+  if ok {
+    1
+  } else {
+    2
+  }
+}
+
+pub fn g(ok: Bool) -> Bool {
+  not ok
+}

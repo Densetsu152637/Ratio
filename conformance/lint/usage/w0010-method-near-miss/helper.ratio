@@ -1,0 +1,11 @@
+// expect: parse-ok
+
+/// Twice the number.
+pub fn twice(n: Int) -> Int {
+  n * 2
+}
+
+/// The number and `by`.
+pub fn bump(n: Int, by: Int) -> Int {
+  n + by
+}

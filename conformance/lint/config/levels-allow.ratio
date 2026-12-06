@@ -1,0 +1,7 @@
+// expect: lint-ok
+// config: {"levels": {"unused_item": "allow"}}
+// only: W0013
+
+fn helper() -> Int {
+  1
+}

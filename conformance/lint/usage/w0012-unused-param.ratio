@@ -1,0 +1,10 @@
+// expect: lint W0012 at 4:17
+// only: W0012
+
+fn pick(x: Int, spare: Int) -> Int {
+  x
+}
+
+pub fn f() -> Int {
+  pick(1, 2)
+}
