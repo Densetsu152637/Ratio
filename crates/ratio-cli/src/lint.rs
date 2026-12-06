@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ratio::lint::{self as rl, Applicability, Config, Level, Options, registry};
 use ratio::{
@@ -41,9 +41,11 @@ Options:
                    Set a lint's level (a lint name such as `unused_item`, or a code such as `W0013`).
   --max-warnings <n>
                    Exit 1 when there are more than n `warn` findings.
-  --fix            Apply the `safe` fixes (needs a clean check; never on `--std`). Files whose
+  --fix            Apply the `safe` fixes (needs a clean check; never on `--std`), in rounds until
+                   none applies, then write all of a package's changed files or none. Files whose
                    package IR hash changed are listed: approvals pinned to a hash must be renewed.
-  --dry-run        With --fix, print the changes as a diff and write nothing.
+  --dry-run        With --fix, print the changes as a diff (on standard error with --json) and
+                   write nothing.
   --fix-suggested  With --fix, apply `suggested` fixes too.
   --list           Print every rule and exit.
   --explain <x>    Print one rule's documentation and exit.
@@ -264,8 +266,13 @@ fn options_for(a: &Args, root: &Path) -> Result<Options, String> {
                 }
                 let text = std::fs::read_to_string(&path)
                     .map_err(|e| format!("{}: {e}", render::clean(&path.display().to_string())))?;
-                Config::parse(&text)
-                    .map_err(|e| format!("{}: {e}", render::clean(&path.display().to_string())))?
+                Config::parse(&text).map_err(|e| {
+                    format!(
+                        "{}: {}",
+                        render::clean(&path.display().to_string()),
+                        render::clean(&e.to_string())
+                    )
+                })?
             }
             Ok(_) => {
                 return Err(format!(
@@ -488,7 +495,7 @@ fn run(a: &Args) -> u8 {
                 }
             }
             if a.fix {
-                match fix_package(a, t, &loaded, &checked, &report, &mut counts) {
+                match fix_package(a, t, &options[i], &loaded, &checked, &report, &mut counts) {
                     Ok(()) => {}
                     Err(problem) => {
                         eprintln!("ratio lint: {problem}");
@@ -609,18 +616,161 @@ fn ir_hash(loaded: &ratio::Loaded, checked: &ratio::Checked) -> Option<String> {
     program.packages.first().map(|p| p.hash_hex())
 }
 
-/// Applies the fixes of one package: in memory first, re-checked as a whole, then written.
+/// The most rounds `--fix` runs: one fix can uncover another (`return x == true` is `W0003`, then
+/// `W0004`), and fixes that overlap wait for the next round.
+const MAX_FIX_ROUNDS: usize = 8;
+
+/// One file of a package as `--fix` sees it.
+struct Fixing {
+    /// The text as it was read.
+    old: String,
+    /// The text with the fixes so far.
+    now: String,
+    /// How many fixes were applied to it.
+    applied: usize,
+}
+
+/// Applies the fixes of one package in memory, in rounds: apply, re-check and re-lint the whole
+/// package, and again until no fix applies (at most [`MAX_FIX_ROUNDS`]). Then it writes every
+/// changed file or none. Any failure leaves the whole package as it was.
 fn fix_package(
     a: &Args,
     t: &Target,
+    options: &Options,
     loaded: &ratio::Loaded,
     checked: &ratio::Checked,
     report: &rl::Report,
     counts: &mut Counts,
 ) -> Result<(), String> {
-    let mut changes: Vec<(String, String, String, usize)> = Vec::new();
+    let mut files: BTreeMap<String, Fixing> = BTreeMap::new();
     for file in &report.files {
-        let Some(module) = loaded.module(file.module) else {
+        if let Some(module) = loaded.module(file.module) {
+            files.insert(
+                file.path.clone(),
+                Fixing {
+                    old: module.source.clone(),
+                    now: module.source.clone(),
+                    applied: 0,
+                },
+            );
+        }
+    }
+    let mut ignored = Vec::new();
+    let (registry, names, skipped) = check::register(std::slice::from_ref(t), false, &mut ignored);
+    if skipped[0] {
+        return Err("the package cannot be registered".to_owned());
+    }
+    let embedded = StdRegistry::embedded();
+    let qualified =
+        QualifiedName::parse(&format!("user:{}", names[0].as_str())).map_err(|e| e.to_string())?;
+    let mut report = report.clone();
+    let mut last = None;
+    for _ in 0..MAX_FIX_ROUNDS {
+        if !apply_round(a, t, &report, &mut files)? {
+            break;
+        }
+        // The whole package, re-checked and re-linted with the new texts.
+        let mut replaced = Vec::new();
+        for (path, fixing) in &files {
+            if fixing.now != fixing.old {
+                let rel =
+                    RelPath::parse(path).map_err(|e| format!("{}: {e}", render::clean(path)))?;
+                replaced.push((rel, fixing.now.clone().into_bytes()));
+            }
+        }
+        let overlay = Overlay {
+            inner: &registry,
+            package: names[0].clone(),
+            replaced,
+        };
+        let after = Loader::new(&overlay, &embedded).load(&qualified);
+        let after_checked = ratio::check(&after);
+        if !after.is_clean() || !after_checked.is_clean() {
+            return Err(
+                "the fixed package would not check; no file of the package was changed".to_owned(),
+            );
+        }
+        report = rl::lint_package(&after, &after_checked, options).map_err(|_| {
+            "the fixed package could not be linted; no file of the package was changed".to_owned()
+        })?;
+        last = Some((after, after_checked));
+    }
+    let Some((after, after_checked)) = last else {
+        return Ok(());
+    };
+    let hash_changed = ir_hash(loaded, checked) != ir_hash(&after, &after_checked);
+    finish_fixes(a, t, &files, hash_changed, counts)
+}
+
+/// Prints (`--dry-run`) or writes the fixed files of one package, and counts them.
+fn finish_fixes(
+    a: &Args,
+    t: &Target,
+    files: &BTreeMap<String, Fixing>,
+    hash_changed: bool,
+    counts: &mut Counts,
+) -> Result<(), String> {
+    let changes: Vec<Replace<'_>> = files
+        .iter()
+        .filter(|(_, f)| f.now != f.old)
+        .map(|(path, f)| Replace {
+            shown: check::display_file(&t.root_shown, path),
+            path: t.root.join(path),
+            fixing: f,
+        })
+        .collect();
+    if a.dry_run {
+        for Replace {
+            shown, fixing: f, ..
+        } in &changes
+        {
+            let text = diff(shown, &f.old, &f.now);
+            // With `--json`, standard output holds only JSON lines.
+            if a.json {
+                eprint!("{text}");
+            } else {
+                say(&text);
+            }
+        }
+    } else {
+        write_package(&changes)?;
+        for Replace {
+            shown, fixing: f, ..
+        } in &changes
+        {
+            eprintln!(
+                "ratio lint: fixed {} ({} fix{})",
+                render::clean(shown),
+                f.applied,
+                if f.applied == 1 { "" } else { "es" }
+            );
+            counts.fixed += f.applied;
+        }
+    }
+    if hash_changed {
+        counts
+            .hash_changed
+            .extend(changes.iter().map(|c| c.shown.clone()));
+        if !a.dry_run && !a.json {
+            eprintln!(
+                "ratio lint: the IR hash of this package changed: an approval pinned to the old hash must be renewed"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// One round of fixes over the files of `report`, applied to the texts in `files`. Returns
+/// whether any text changed.
+fn apply_round(
+    a: &Args,
+    t: &Target,
+    report: &rl::Report,
+    files: &mut BTreeMap<String, Fixing>,
+) -> Result<bool, String> {
+    let mut changed = false;
+    for file in &report.files {
+        let Some(fixing) = files.get_mut(&file.path) else {
             continue;
         };
         let fixes: Vec<&rl::Fix> = file
@@ -632,110 +782,137 @@ fn fix_package(
         if fixes.is_empty() {
             continue;
         }
-        let shown = check::display_file(&t.root_shown, &file.path);
-        let Some(done) = rl::apply(&module.source, &fixes) else {
+        let Some(done) = rl::apply(&fixing.now, &fixes) else {
             return Err(format!(
-                "{}: the fixes would not parse; the file is left as it was",
-                render::clean(&shown)
+                "{}: the fixes would not parse; no file of the package was changed",
+                render::clean(&check::display_file(&t.root_shown, &file.path))
             ));
         };
-        if done.applied > 0 && done.text != module.source {
-            changes.push((
-                file.path.clone(),
-                module.source.clone(),
-                done.text,
-                done.applied,
+        if done.applied > 0 && done.text != fixing.now {
+            fixing.now = done.text;
+            fixing.applied += done.applied;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+/// One file `--fix` replaces.
+struct Replace<'a> {
+    /// The name printed for it.
+    shown: String,
+    path: PathBuf,
+    fixing: &'a Fixing,
+}
+
+/// Replaces the files of one package, all or none. Every file must still be a plain file holding
+/// its old text; then each new text goes to a synced temp file in the same folder, and only when
+/// all are written are they renamed over the files. When a rename fails, the files already
+/// renamed get their old text back.
+fn write_package(writes: &[Replace<'_>]) -> Result<(), String> {
+    for w in writes {
+        let shown = render::clean(&w.shown);
+        let meta = std::fs::symlink_metadata(&w.path)
+            .map_err(|e| format!("{shown}: {e}; no file was changed"))?;
+        if !meta.file_type().is_file() {
+            return Err(format!("{shown}: is not a plain file; no file was changed"));
+        }
+        let current =
+            std::fs::read(&w.path).map_err(|e| format!("{shown}: {e}; no file was changed"))?;
+        if current != w.fixing.old.as_bytes() {
+            return Err(format!(
+                "{shown}: changed since it was read; no file was changed"
             ));
         }
     }
-    if changes.is_empty() {
-        return Ok(());
-    }
-    // The whole package, re-checked with the new texts.
-    let mut ignored = Vec::new();
-    let (registry, names, skipped) = check::register(std::slice::from_ref(t), false, &mut ignored);
-    if skipped[0] {
-        return Err("the package cannot be registered".to_owned());
-    }
-    let mut replaced = Vec::new();
-    for (path, _, text, _) in &changes {
-        let rel = RelPath::parse(path).map_err(|e| format!("{path}: {e}"))?;
-        replaced.push((rel, text.clone().into_bytes()));
-    }
-    let overlay = Overlay {
-        inner: &registry,
-        package: names[0].clone(),
-        replaced,
-    };
-    let embedded = StdRegistry::embedded();
-    let qualified =
-        QualifiedName::parse(&format!("user:{}", names[0].as_str())).map_err(|e| e.to_string())?;
-    let after = Loader::new(&overlay, &embedded).load(&qualified);
-    let after_checked = ratio::check(&after);
-    if !after.is_clean() || !after_checked.is_clean() {
-        return Err("the fixed package would not check; no file was changed".to_owned());
-    }
-    let before_hash = ir_hash(loaded, checked);
-    let after_hash = ir_hash(&after, &after_checked);
-    let hash_changed = before_hash != after_hash;
-    for (path, old, new, n) in &changes {
-        let shown = check::display_file(&t.root_shown, path);
-        if a.dry_run {
-            say(&diff(&shown, old, new));
-        } else {
-            write_file(&t.root, path, old, new)
-                .map_err(|e| format!("{}: {e}", render::clean(&shown)))?;
-            eprintln!(
-                "ratio lint: fixed {} ({n} fix{})",
-                render::clean(&shown),
-                if *n == 1 { "" } else { "es" }
-            );
-            counts.fixed += n;
-        }
-        if hash_changed {
-            counts.hash_changed.push(shown);
+    let mut staged: Vec<(PathBuf, &Path, &str)> = Vec::new();
+    for w in writes {
+        match stage(&w.path, &w.fixing.now) {
+            Ok(temp) => staged.push((temp, w.path.as_path(), w.fixing.old.as_str())),
+            Err(e) => {
+                for (temp, _, _) in &staged {
+                    let _ = std::fs::remove_file(temp);
+                }
+                return Err(format!(
+                    "{}: {}; no file was changed",
+                    render::clean(&w.shown),
+                    render::clean(&e)
+                ));
+            }
         }
     }
-    if hash_changed && !a.dry_run && !a.json {
-        eprintln!(
-            "ratio lint: the IR hash of this package changed: an approval pinned to the old hash must be renewed"
-        );
-    }
-    Ok(())
+    commit(&staged)
 }
 
-/// Replaces `rel` under `root` with `new`, if it is still a plain file holding `old`: a temp
-/// file in the same folder, then a rename.
-fn write_file(root: &Path, rel: &str, old: &str, new: &str) -> Result<(), String> {
-    let path = root.join(rel);
-    let meta = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-    if !meta.file_type().is_file() {
-        return Err("is not a plain file".to_owned());
-    }
-    let current = std::fs::read(&path).map_err(|e| e.to_string())?;
-    if current != old.as_bytes() {
-        return Err("changed since it was read; not written".to_owned());
-    }
+/// Writes `text` to `.<name>.lintfix` beside `path` and syncs it to disk. A temp file an earlier
+/// run left behind is replaced; anything else in the way is refused.
+fn stage(path: &Path, text: &str) -> Result<PathBuf, String> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(|| "has no file name".to_owned())?;
     let temp = path.with_file_name(format!(".{name}.lintfix"));
+    match std::fs::symlink_metadata(&temp) {
+        Ok(meta) if meta.file_type().is_file() => {
+            std::fs::remove_file(&temp).map_err(|e| e.to_string())?;
+        }
+        Ok(_) => {
+            return Err(format!(
+                ".{name}.lintfix is in the way and is not a plain file"
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temp)
         .map_err(|e| e.to_string())?;
-    let written = file.write_all(new.as_bytes()).and_then(|()| file.flush());
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
     drop(file);
     if let Err(e) = written {
         let _ = std::fs::remove_file(&temp);
         return Err(e.to_string());
     }
-    std::fs::rename(&temp, &path).map_err(|e| {
-        let _ = std::fs::remove_file(&temp);
-        e.to_string()
-    })
+    Ok(temp)
+}
+
+/// Renames each staged `(temp, file, old text)` over its file. When one fails, the rest of the
+/// temp files are removed and the files renamed before it get their old text back.
+fn commit(staged: &[(PathBuf, &Path, &str)]) -> Result<(), String> {
+    for (i, (temp, path, _)) in staged.iter().enumerate() {
+        let Err(e) = std::fs::rename(temp, path) else {
+            continue;
+        };
+        for (temp, _, _) in &staged[i..] {
+            let _ = std::fs::remove_file(temp);
+        }
+        let mut lost = Vec::new();
+        for (_, path, old) in &staged[..i] {
+            let back = stage(path, old).and_then(|temp| {
+                std::fs::rename(&temp, path).map_err(|e| {
+                    let _ = std::fs::remove_file(&temp);
+                    e.to_string()
+                })
+            });
+            if back.is_err() && std::fs::write(path, old).is_err() {
+                lost.push(render::clean(&path.display().to_string()));
+            }
+        }
+        let shown = render::clean(&path.display().to_string());
+        return Err(if lost.is_empty() {
+            format!("{shown}: {e}; the files already replaced were restored")
+        } else {
+            format!(
+                "{shown}: {e}; these files could not be restored: {}",
+                lost.join(", ")
+            )
+        });
+    }
+    Ok(())
 }
 
 /// A unified diff of the one region that differs.
@@ -770,4 +947,58 @@ fn diff(file: &str, old: &str, new: &str) -> String {
         let _ = writeln!(out, "+{}", render::clean_text(line));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ratio-lint-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_stale_temp_file_is_replaced() {
+        let dir = scratch("stale");
+        let file = dir.join("main.ratio");
+        std::fs::write(
+            dir.join(".main.ratio.lintfix"),
+            "left by a run that stopped",
+        )
+        .unwrap();
+        let temp = stage(&file, "new").unwrap();
+        assert_eq!(temp, dir.join(".main.ratio.lintfix"));
+        assert_eq!(std::fs::read_to_string(&temp).unwrap(), "new");
+        // A folder in the way is refused, not removed.
+        std::fs::remove_file(&temp).unwrap();
+        std::fs::create_dir(&temp).unwrap();
+        assert!(stage(&file, "new").is_err());
+        assert!(temp.is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_rename_restores_the_files_already_replaced() {
+        let dir = scratch("restore");
+        let first = dir.join("a.ratio");
+        std::fs::write(&first, "old a").unwrap();
+        // A folder that is not empty where the second file goes: renaming onto it fails.
+        let second = dir.join("b.ratio");
+        std::fs::create_dir_all(second.join("inside")).unwrap();
+        let staged = [
+            (stage(&first, "new a").unwrap(), first.as_path(), "old a"),
+            (stage(&second, "new b").unwrap(), second.as_path(), "old b"),
+        ];
+        let left_over: Vec<PathBuf> = staged.iter().map(|s| s.0.clone()).collect();
+        assert!(commit(&staged).is_err());
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "old a");
+        assert!(second.is_dir());
+        for temp in left_over {
+            assert!(!temp.exists(), "{}", temp.display());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

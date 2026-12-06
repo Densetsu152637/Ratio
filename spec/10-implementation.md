@@ -787,19 +787,19 @@ conformance file requires it, until the node that adds it lands.
 | `W0004` | `bool_literal_compare` | warn | `x == true`, `x != false`, `x == false` or `x != true` on a `Bool` |
 | `W0005` | `deep_nesting` | info | Blocks nested deeper than the option `max_depth` (default 6) |
 | `W0006` | `redundant_else` | info | An `else` after a branch that always returns, breaks, continues or raises |
-| `W0010` | `unused_import` | warn | An import whose name (or each selected name) is never used |
+| `W0010` | `unused_import` | warn | An import whose name (or each selected name) is never used; a method call `x.f()` or a stage `\|> .f()` uses `f` |
 | `W0011` | `unused_binding` | warn | A `let`, `var` or pattern variable that is never read; `_`-prefixed names are exempt |
 | `W0012` | `unused_param` | info | A parameter of a private function that is never read |
-| `W0013` | `unused_item` | warn | A private function, constant, type, enum or prompt that is never named |
+| `W0013` | `unused_item` | warn | A private function, constant, type, enum or prompt that is never named (a method call `x.f()` or a stage `\|> .f()` names `f`); `_`-prefixed names are exempt |
 | `W0014` | `var_never_assigned` | info | A `var` that is never assigned after its declaration |
 | `W0101` | `unreachable_code` | warn | A statement after `return`, `break`, `continue` or `raise` |
-| `W0102` | `constant_condition` | warn | `if true`, `if false`, `while false` |
-| `W0103` | `identical_branches` | warn | Both branches of an `if` are the same text; `a == a`, `a and a` on a plain name |
-| `W0105` | `empty_catch` | warn | A `catch` whose handler is empty or only `()` |
+| `W0102` | `constant_condition` | warn | `if true`, `if false`, `while false`, a `match` on a literal |
+| `W0103` | `identical_branches` | warn | Both branches of an `if` are the same text; `a == a`, `a and a` on a plain name, except `a == a` and `a != a` on a `Float` or `Float?` (the `NaN` test, chapter 02) |
+| `W0105` | `empty_catch` | warn | A `catch` whose handler is an empty block `{}` |
 | `W0107` | `unbounded_loop` | warn | A `loop` with no `break`, `return`, `raise` or `?` in it |
 | `W0202` | `trust_reason_trivial` | warn | `trust`, `as_task` or `declassify` whose `because:` is a literal under 8 characters, or repeats another site's literal |
 | `W0203` | `unpinned_import` | info | A `plugin:` or `user:` import with no version range |
-| `W0901` | `unused_suppression` | warn | An `@allow(lint)` argument that silenced nothing |
+| `W0901` | `unused_suppression` | warn | An `@allow(lint)` argument that silenced nothing; not reported in a file whose work budget ran out |
 | `W0902` | `too_many_findings` | info | The per-file finding cap was reached; later findings are dropped |
 | `W0903` | `budget_spent` | warn | The per-file work budget ran out; the rest of the file was not linted |
 
@@ -897,7 +897,10 @@ always prints its warning.
 nothing else; it cannot silence a `C` error. Lint names and tool names share the `@allow`
 namespace; an argument that is no known lint name is a tool name. Adding or removing an `@allow`
 changes the package's IR hash. A name in `@allow` that silenced nothing is `W0901`. A command-line
-level (`--allow`, `--warn`, `--deny`) beats `@allow`.
+level (`--allow`, `--warn`, `--deny`) beats `@allow`, with one exception for now: the checker
+itself honours `@allow(model_guard)` and reports nothing for the site, so `--deny model_guard` (or
+`--warn`) cannot bring such a site back until the checker exposes its guarded sites to lint (part
+two, below).
 
 **Configuration.** `ratio-lint.json` at the package root (found only there) holds `version` (1),
 `levels` (lint name to level), `paths` (a list of `glob` and `levels`, later wins; the glob language
@@ -912,8 +915,16 @@ silenced and `--no-config` shows everything.
 meaning-preserving and re-checks clean in memory; `suggested` is shown and applied only with
 `--fix-suggested`. A `safe` fix may change the IR hash (removing an import or editing `@allow`
 does), so `--fix` reports every file whose hash changed: an approval pinned to a hash must be
-renewed. `--fix` needs a clean `check`, writes only the named package's files, never touches a
-`std:` package, and abandons a file whose fixed text would not re-check.
+renewed. `--fix` needs a clean `check`, writes only the named package's files and never touches a
+`std:` package. It works in rounds in memory: it applies the fixes that do not overlap, re-checks
+and re-lints the whole package, and repeats until no fix applies (at most 8 rounds), so one run
+reaches the result a second run would (`return x == true` becomes `x`). If a fixed text would not
+parse or the package would not re-check, it abandons the whole package: no file of it is written.
+Otherwise it writes every changed file or none: each must still be a plain file holding the text
+that was read, every new text is written to a synced temp file beside its file before any is
+renamed into place, and if a rename fails the files already replaced get their old text back.
+`--dry-run` prints the changes as a diff and writes nothing; with `--json` the diff goes to
+standard error, so standard output stays JSON lines.
 
 **Command line.**
 
@@ -936,8 +947,15 @@ abandoned; 2 for a usage error, a bad configuration, an unreadable path or an un
 does. A file's header lists its findings: `// expect: lint-ok`, `// expect: lint W0004 at 7:13`
 (one line per finding; an optional `level deny` words), `// expect: lint-fix W0004 -> name.fixed.ratio`,
 `// expect: lint-blocked C0004` (the package has this check error; lint says nothing more),
-`// config: {json}` and `// flags: --deny missing_doc`. Every registered `W` code has at least one
-file that fires it and one near miss that must not.
+`// config: {json}`, `// flags: --deny missing_doc`, `// only: W0004 W0010` (compare the findings
+of these codes only) and `// near-miss: W0004` (the file must not fire these codes; with
+`lint-ok` it is that rule's near miss). Every registered `W` code has at least one file that fires
+it and one near miss that must not.
+
+**Part two.** Stage L's first pull request leaves these to the second: the fix of `W0006`; the
+`suggested` fixes of `W0001`, `W0011` and `W0014` (until then `--fix-suggested` has nothing of
+theirs to apply); `W0901` for a `ratio-lint.json` entry that silenced nothing; and the checker's
+guarded-site facts that let `--deny model_guard` re-emit a site under `@allow(model_guard)`.
 
 ## Testing principles
 

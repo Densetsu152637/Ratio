@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, HashSet};
 use ratio_check::Checked;
 use ratio_names::{Loaded, ModuleId};
 use ratio_syntax::Span;
+use ratio_syntax::ast::Item;
 
 pub use config::{Config, ConfigError, MAX_CONFIG_BYTES, MAX_CONFIG_DEPTH, glob_match};
 pub use fix::{Applicability, Applied, Edit, Fix, apply};
@@ -170,7 +171,35 @@ fn lint_module(loaded: &Loaded, checked: &Checked, id: ModuleId, options: &Optio
             fix: raw.fix,
         });
     }
-    // W0901: an `@allow` argument naming one of these rules that silenced nothing.
+    // W0901 needs every finding of the file, so it is not reported when the budget ran out.
+    if !spent {
+        let (unused, quiet) =
+            unused_suppressions(&module.source, items, &allows, &used, options, &path);
+        findings.extend(unused);
+        silenced += quiet;
+    }
+    findings.sort_by_key(|f| (f.span.start, f.span.end, f.rule.code));
+    notes(&mut findings, spent, module.ast.span, options, &path);
+    FileReport {
+        module: id,
+        path,
+        findings,
+        silenced,
+    }
+}
+
+/// `W0901`: an `@allow` argument naming one of this tool's rules that silenced nothing. Returns
+/// the findings and how many were silenced by the `allow` level.
+fn unused_suppressions(
+    source: &str,
+    items: &[Item],
+    allows: &[Vec<(String, usize, usize, Span)>],
+    used: &HashSet<(usize, &'static str)>,
+    options: &Options,
+    path: &str,
+) -> (Vec<Finding>, usize) {
+    let mut findings = Vec::new();
+    let mut silenced = 0;
     for (i, item) in items.iter().enumerate() {
         for (name, attr, arg, span) in &allows[i] {
             let Some(rule) = registry::rule(name).filter(|r| r.name == name.as_str()) else {
@@ -179,7 +208,7 @@ fn lint_module(loaded: &Loaded, checked: &Checked, id: ModuleId, options: &Optio
             if matches!(rule.code, "W0901" | "W0902" | "W0903") || used.contains(&(i, rule.name)) {
                 continue;
             }
-            let (level, _) = options.level("unused_suppression", Level::Warn, &path);
+            let (level, _) = options.level("unused_suppression", Level::Warn, path);
             if level == Level::Allow {
                 silenced += 1;
                 continue;
@@ -187,7 +216,7 @@ fn lint_module(loaded: &Loaded, checked: &Checked, id: ModuleId, options: &Optio
             let fix = item
                 .attrs
                 .get(*attr)
-                .and_then(|a| rules::remove_allow_arg(&module.source, a, *arg));
+                .and_then(|a| rules::remove_allow_arg(source, a, *arg));
             findings.push(Finding {
                 rule: registry::rule("W0901").unwrap_or(rule),
                 level,
@@ -197,7 +226,11 @@ fn lint_module(loaded: &Loaded, checked: &Checked, id: ModuleId, options: &Optio
             });
         }
     }
-    findings.sort_by_key(|f| (f.span.start, f.span.end, f.rule.code));
+    (findings, silenced)
+}
+
+/// `W0902` (the cap) and `W0903` (the budget), applied after the findings are sorted.
+fn notes(findings: &mut Vec<Finding>, spent: bool, span: Span, options: &Options, path: &str) {
     let mut notes = Vec::new();
     if findings.len() > MAX_FINDINGS {
         findings.truncate(MAX_FINDINGS);
@@ -214,23 +247,17 @@ fn lint_module(loaded: &Loaded, checked: &Checked, id: ModuleId, options: &Optio
     }
     for (code, message) in notes {
         if let Some(rule) = registry::rule(code) {
-            let (level, _) = options.level(rule.name, rule.level, &path);
+            let (level, _) = options.level(rule.name, rule.level, path);
             if level != Level::Allow {
                 findings.push(Finding {
                     rule,
                     level,
-                    span: module.ast.span,
+                    span,
                     message: message.to_owned(),
                     fix: None,
                 });
             }
         }
-    }
-    FileReport {
-        module: id,
-        path,
-        findings,
-        silenced,
     }
 }
 
@@ -252,7 +279,7 @@ mod tests {
                 assert!(ratio_check::Code::from_code(c).is_some(), "{c}");
             }
             if r.fix != FixKind::None {
-                assert!(r.relation == "none");
+                assert_eq!(r.relation, "none");
             }
         }
         for c in CHECKER_LINTS {
@@ -262,5 +289,32 @@ mod tests {
             );
         }
         assert!(RULES.windows(2).all(|w| w[0].code < w[1].code));
+    }
+
+    /// Lint names and tool names share the `@allow` namespace, so no lint may take the name of a
+    /// built-in tool (the names the specification gives Imperium's tools) or look like an MCP tool.
+    #[test]
+    fn lint_names_are_not_tool_names() {
+        const TOOLS: &[&str] = &[
+            "read_file",
+            "write_file",
+            "edit_file",
+            "list_dir",
+            "glob",
+            "grep",
+            "bash",
+            "web_search",
+            "web_fetch",
+            "run_harness",
+            "write_harness",
+        ];
+        let names = RULES
+            .iter()
+            .map(|r| r.name)
+            .chain(CHECKER_LINTS.iter().map(|c| c.name));
+        for name in names {
+            assert!(!TOOLS.contains(&name), "{name} is a built-in tool name");
+            assert!(!name.starts_with("mcp__"), "{name} looks like an MCP tool");
+        }
     }
 }

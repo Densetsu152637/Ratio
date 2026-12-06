@@ -5,7 +5,7 @@
 pub fn f(a: Bool) -> Int {
   if a {
     if a {
-      ()
+      assert(a)
     }
   }
   1

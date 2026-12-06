@@ -5,7 +5,7 @@ pub fn f(a: Bool) -> Int {
   if a {
     return 1
   } else {
-    ()
+    assert(a)
   }
   2
 }

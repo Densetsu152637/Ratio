@@ -17,6 +17,9 @@ the next free at the time of writing; it is assigned at merge.)
   checker never did.
 - **Readings in this draft.** `W0201` (the rule about a model-stated number gating an accept
   decision) is planned and not yet registered.
+- Stage L's second part is listed at the end of chapter 10's *Lint rules*: `W0006`'s fix, the
+  `suggested` fixes, `W0901` for unused configuration entries and `--deny model_guard` over an
+  `@allow(model_guard)` site.
 
 **Changes in draft 0.42** (kept for reference). Formal objects, second part: the `expr` evaluator and `formal.eval`
 (slice F). No grammar change, no new built-in, no new type and no new checker code; the

@@ -1576,3 +1576,65 @@ fn lint_fix_removes_an_unused_import_and_reports_the_summary() {
             .unwrap();
     assert_eq!(fs::read_to_string(dir.join("main.ratio")).unwrap(), want);
 }
+
+#[test]
+fn lint_fix_runs_until_no_fix_applies() {
+    // Each pair overlaps, so one run must apply the second fix in a later round.
+    for (name, text, want) in [
+        (
+            "return-compare",
+            "pub fn f(x: Bool) -> Bool {\n  return x == true\n}\n",
+            "pub fn f(x: Bool) -> Bool {\n  x\n}\n",
+        ),
+        (
+            "allow-two",
+            "@allow(unused_item, needless_return)\npub fn f() -> Int {\n  1\n}\n",
+            "pub fn f() -> Int {\n  1\n}\n",
+        ),
+    ] {
+        let dir = scratch(&format!("lint-fix-rounds-{name}"));
+        let file = dir.join("main.ratio");
+        fs::write(&file, text).unwrap();
+        let path = file.to_string_lossy().into_owned();
+        // `--json --dry-run` keeps standard output to JSON lines; the diff goes to stderr.
+        let o = ratio(&["lint", "--fix", "--dry-run", "--json", &path]);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", stderr(&o));
+        assert!(stderr(&o).contains("@@"), "{name}: {}", stderr(&o));
+        for line in stdout(&o).lines() {
+            assert!(
+                line.starts_with('{') && line.ends_with('}'),
+                "{name}: {line}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        let o = ratio(&["lint", "--fix", &path]);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", stderr(&o));
+        assert_eq!(fs::read_to_string(&file).unwrap(), want, "{name}");
+        assert!(
+            !dir.join(".main.ratio.lintfix").exists(),
+            "{name}: a temp file was left"
+        );
+    }
+}
+
+#[test]
+fn lint_fix_lists_the_files_whose_hash_changed() {
+    // Removing an `@allow` argument changes the package's IR hash.
+    let dir = scratch("lint-fix-hash");
+    let file = dir.join("main.ratio");
+    fs::copy(
+        repo().join("conformance/lint/fix/w0901-unused-suppression.ratio"),
+        &file,
+    )
+    .unwrap();
+    let path = file.to_string_lossy().into_owned();
+    let o = ratio(&["lint", "--fix", "--json", &path]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = stdout(&o);
+    let last = text.lines().last().unwrap();
+    assert!(last.contains("\"fixed\":1"), "{last}");
+    assert!(
+        !last.contains("\"hash_changed\":[]") && last.contains("main.ratio"),
+        "{last}"
+    );
+}

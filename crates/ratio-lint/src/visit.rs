@@ -351,11 +351,7 @@ pub fn walk_expr<V: Visit + ?Sized>(v: &mut V, e: &Expr, d: usize) {
             walk_block(v, body, d);
         }
         ExprKind::Prompt(body) => walk_prompt(v, body, d),
-        ExprKind::Return(x) | ExprKind::Break(x) => {
-            if let Some(x) = x {
-                walk_expr(v, x, d);
-            }
-        }
+        ExprKind::Return(Some(x)) | ExprKind::Break(Some(x)) => walk_expr(v, x, d),
         ExprKind::Comprehension { element, clauses } => {
             walk_expr(v, element, d);
             for c in clauses {
@@ -386,11 +382,9 @@ pub fn walk_pattern<V: Visit + ?Sized>(v: &mut V, p: &Pattern) {
     v.pattern(p);
     match &p.kind {
         PatternKind::Bind { pattern, .. } => walk_pattern(v, pattern),
-        PatternKind::Variant { fields, .. } => {
-            if let Some(r) = fields {
-                walk_record_pattern(v, r);
-            }
-        }
+        PatternKind::Variant {
+            fields: Some(r), ..
+        } => walk_record_pattern(v, r),
         PatternKind::Record(r) => walk_record_pattern(v, r),
         PatternKind::Tuple(ps) | PatternKind::Or(ps) => {
             for p in ps {

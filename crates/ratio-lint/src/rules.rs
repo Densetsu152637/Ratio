@@ -42,7 +42,8 @@ pub(crate) struct Input<'a> {
 /// What the first pass learns about the file.
 #[derive(Default)]
 struct Facts {
-    /// Every name the file mentions as a use (names, type heads, variant heads, patterns).
+    /// Every name the file mentions as a use (names, type heads, variant heads, patterns, and the
+    /// member names of method calls and method stages, which may resolve to a function in scope).
     idents: HashSet<String>,
     /// Targets of plain assignments to a bare name: writes that do not read.
     write_only: HashSet<Key>,
@@ -88,6 +89,16 @@ impl Visit for Collect {
                 for p in params {
                     self.facts.closure_params.push(p.pattern.span);
                 }
+            }
+            // `x.f(a)` and the stage `x |> .f(a)` may call a function `f` in scope (chapter 03).
+            // Counting the name whether or not it resolves there can only hide a finding.
+            ExprKind::Call { callee, .. } => {
+                if let ExprKind::Member { name, .. } = &callee.kind {
+                    self.facts.idents.insert(name.name.clone());
+                }
+            }
+            ExprKind::Member { object, name, .. } if matches!(object.kind, ExprKind::Receiver) => {
+                self.facts.idents.insert(name.name.clone());
             }
             _ => {}
         }
@@ -195,21 +206,8 @@ fn ends_in_jump(b: &Block) -> bool {
     matches!(b.stmts.last(), Some(Stmt { kind: StmtKind::Expr(e), .. }) if jumps(e))
 }
 
-fn is_unit(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Tuple(xs) if xs.is_empty())
-}
-
-fn empty_block(b: &Block) -> bool {
-    b.stmts
-        .iter()
-        .all(|s| matches!(&s.kind, StmtKind::Expr(e) if is_unit(e)))
-}
-
 fn empty_handler(e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Block(b) => empty_block(b),
-        _ => is_unit(e),
-    }
+    matches!(&e.kind, ExprKind::Block(b) if b.stmts.is_empty())
 }
 
 fn bool_literal(e: &Expr) -> Option<bool> {
@@ -433,7 +431,12 @@ impl Rules<'_, '_> {
     fn unused_item(&mut self, item: &Item, name: &Ident, variants: &[&str]) {
         // Anything `pub`, and anything with an attribute besides `@allow` (an entry, a task, a
         // tool), is used from outside.
-        if item.public || item.attrs.iter().any(|a| a.name.name != "allow") || name.name == "main" {
+        // A `_` prefix says the item is unused on purpose.
+        if item.public
+            || item.attrs.iter().any(|a| a.name.name != "allow")
+            || name.name == "main"
+            || name.name.starts_with('_')
+        {
             return;
         }
         let idents = &self.facts.idents;
@@ -600,6 +603,19 @@ impl Rules<'_, '_> {
         );
     }
 
+    /// Whether `e` is a `Float` or a `Float?`: there `x != x` is the test for `NaN` (chapter 02).
+    fn is_float(&self, e: &Expr) -> bool {
+        let types = &self.input.checked.types;
+        let Some(t) = self.input.table.and_then(|t| t.type_at(e.span)) else {
+            return false;
+        };
+        match types.get(t) {
+            Ty::Float => true,
+            Ty::Option(inner) => matches!(types.get(*inner), Ty::Float),
+            _ => false,
+        }
+    }
+
     fn inner_text(&self, b: &Block) -> &str {
         let t = self.text(b.span);
         t.strip_prefix('{')
@@ -608,30 +624,34 @@ impl Rules<'_, '_> {
             .trim()
     }
 
+    /// `W0004` and the `W0103` of a name compared with itself.
+    fn binary_rules(&mut self, e: &Expr, op: BinaryOp, lhs: &Expr, rhs: &Expr) {
+        if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+            match (bool_literal(lhs), bool_literal(rhs)) {
+                (None, Some(b)) => self.bool_compare(e, op, lhs, b),
+                (Some(b), None) => self.bool_compare(e, op, rhs, b),
+                _ => {}
+            }
+        }
+        if matches!(
+            op,
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::And | BinaryOp::Or
+        ) && let (ExprKind::Name(a), ExprKind::Name(b)) = (&lhs.kind, &rhs.kind)
+            && a.name == b.name
+            && !(matches!(op, BinaryOp::Eq | BinaryOp::Ne) && self.is_float(lhs))
+        {
+            self.push(
+                "W0103",
+                e.span,
+                format!("`{}` is compared with itself", a.name),
+                None,
+            );
+        }
+    }
+
     fn expr_rules(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Binary { op, lhs, rhs } => {
-                if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
-                    match (bool_literal(lhs), bool_literal(rhs)) {
-                        (None, Some(b)) => self.bool_compare(e, *op, lhs, b),
-                        (Some(b), None) => self.bool_compare(e, *op, rhs, b),
-                        _ => {}
-                    }
-                }
-                if matches!(
-                    op,
-                    BinaryOp::Eq | BinaryOp::Ne | BinaryOp::And | BinaryOp::Or
-                ) && let (ExprKind::Name(a), ExprKind::Name(b)) = (&lhs.kind, &rhs.kind)
-                    && a.name == b.name
-                {
-                    self.push(
-                        "W0103",
-                        e.span,
-                        format!("`{}` is compared with itself", a.name),
-                        None,
-                    );
-                }
-            }
+            ExprKind::Binary { op, lhs, rhs } => self.binary_rules(e, *op, lhs, rhs),
             ExprKind::If { cond, then, else_ } => {
                 if let Condition::Expr(c) = &**cond
                     && let Some(b) = bool_literal(c)
@@ -682,7 +702,7 @@ impl Rules<'_, '_> {
                     Catch::Arms(arms) => {
                         !arms.is_empty() && arms.iter().all(|a| empty_handler(&a.body))
                     }
-                    Catch::Bind { body, .. } => empty_block(body),
+                    Catch::Bind { body, .. } => body.stmts.is_empty(),
                 };
                 if empty {
                     self.push(
