@@ -37,10 +37,19 @@ pub(crate) struct StdModule {
 
 /// The built-in sources, parsed once per check.
 pub(crate) fn std_modules(internal: &mut Vec<String>) -> Vec<StdModule> {
+    std_modules_with(internal, &[])
+}
+
+/// [`std_modules`] with further tables after the built-in ones (tests only).
+pub(crate) fn std_modules_with(
+    internal: &mut Vec<String>,
+    extra: &[(&'static str, &'static str)],
+) -> Vec<StdModule> {
     let tables = std::iter::once(("prelude", builtins::PRELUDE))
         .chain(builtins::MODULES.iter().copied())
         .chain(std::iter::once(("prelude", builtins::FRAME_PRELUDE)))
-        .chain(builtins::FRAME_MODULES.iter().copied());
+        .chain(builtins::FRAME_MODULES.iter().copied())
+        .chain(extra.iter().copied());
     std_modules_from(tables, internal)
 }
 
@@ -213,6 +222,9 @@ pub(crate) struct Checker<'a> {
     pub(crate) records: crate::analysis::Records,
     /// The declaration of each enum, by [`EnumId`] (for stage 6's lowering).
     pub(crate) enum_items: Vec<ItemRef>,
+    /// The stated analysis's walk budget over the call graph, when a test sets one (the lint's
+    /// own bound otherwise).
+    pub(crate) stated_budget: Option<usize>,
 }
 
 /// How deep on-demand checks of constants and prompts (and alias lowering) may nest.
@@ -260,6 +272,7 @@ impl<'a> Checker<'a> {
             variant_index: HashMap::new(),
             records: crate::analysis::Records::default(),
             enum_items: Vec::new(),
+            stated_budget: None,
         }
     }
 

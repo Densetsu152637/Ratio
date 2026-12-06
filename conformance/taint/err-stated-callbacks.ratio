@@ -1,0 +1,23 @@
+// expect: check-error C0058 at 16:44
+// expect: check-error C0058 at 16:57
+// expect: check-error C0058 at 22:44
+// expect: check-error C0058 at 22:50
+
+// A callback's result decides a built-in's result: `think.until` stopped by a model's judgement
+// gives a stated value and a stated count of rounds. A built-in that keeps values (`cached`,
+// `once`) gives stated results, whatever it was given: a hit may come from an earlier turn whose
+// producer this call cannot see.
+
+type Halt = { stop: Bool }
+
+fn judged(p: Prompt) -> Computed<Float> {
+  let it = think.until(0.0, step: |x| x + 1.0,
+    stop: { until: |r| model.generate_as::<Halt>(prompt { instruct "Stop now?" }).stop })
+  formal.eval::<Float>(expr, "v + n", { v: it.value, n: it.rounds })
+}
+
+fn kept() -> Computed<Float> {
+  let a = cached("a", || 1.0, scope: session)
+  let b = once("b", || 2.0)
+  formal.eval::<Float>(expr, "a + b", { a: a, b: b })
+}

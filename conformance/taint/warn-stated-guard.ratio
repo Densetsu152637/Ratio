@@ -1,0 +1,13 @@
+// expect: check-warning C0039 at 10:15
+
+// A computed value made from a model's formal object is still derived from the model's output: an
+// effect guarded only by it is reported (`C0039`), as before. Computed is provenance, not trust.
+
+fn guarded(p: Prompt) -> () {
+  let f = think.formalise::<Bool>(p, expr, { a: 1.0 })
+  if let Done { value, .. } = f {
+    if value.value {
+      let _ = tools.write_file("out.txt", "x")
+    }
+  }
+}
