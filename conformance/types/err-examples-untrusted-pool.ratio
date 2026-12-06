@@ -1,0 +1,9 @@
+// expect: check-error C0035 at 8:18
+
+// `model.examples` renders trusted `example` sections, so it takes a pool of trusted text; a
+// pool of untrusted text goes through `model.examples_framed`, which renders it as data.
+fn main(pool: ExamplePool<Untrusted<Str>>, q: Untrusted<Str>) -> Prompt {
+  let framed = model.examples_framed(pool, q)
+  let _ = framed
+  model.examples(pool, q)
+}

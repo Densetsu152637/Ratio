@@ -1,0 +1,8 @@
+// expect: runtime-error Invalid
+
+// A pool takes only examples with a passed check report: an example without one is refused
+// before anything is embedded (so no host is needed to see it).
+fn main() -> Int {
+  let bare: Example<Str> = { input: "a", output: "b", tags: [] }
+  list.len(model.example_pool([bare]).examples)
+}

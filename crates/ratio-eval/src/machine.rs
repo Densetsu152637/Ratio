@@ -1973,6 +1973,19 @@ impl Machine {
                     self.mode = Mode::Control(crate::control::ControlReq::Fit { at, rec: f.rec });
                     return;
                 }
+                Ok(TaskStep::Select(f)) => {
+                    self.ctl.push(K::Task {
+                        task,
+                        class,
+                        n,
+                        loc,
+                    });
+                    self.frames.flush(self.steps);
+                    let at = self.at_site(f.site, loc);
+                    self.mode =
+                        Mode::Control(crate::control::ControlReq::Select { at, rec: f.rec });
+                    return;
+                }
                 Ok(TaskStep::Fork(f)) => {
                     self.ctl.push(K::Task {
                         task,

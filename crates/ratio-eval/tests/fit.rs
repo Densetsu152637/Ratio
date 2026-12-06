@@ -1076,7 +1076,7 @@ fn replay_is_exact_and_answers_every_count_from_the_tape() {
     let rec = record(&p, args(400, 3, &b), per_byte, &[]);
     let want = shown(&p, &rec.finished);
     assert_eq!(want, "[352,[\"2:dropped\"]]");
-    assert!(rec.tape.starts_with("{\"tape\":6,"), "{}", &rec.tape[..30]);
+    assert!(rec.tape.starts_with("{\"tape\":7,"), "{}", &rec.tape[..30]);
     let fit = fit_line(&rec.tape);
     assert!(
         fit.contains("\"units\":3,\"budget\":400,\"trims\":[[2,\"dropped\"]],\"tokens\":352"),

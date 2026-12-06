@@ -212,6 +212,11 @@ pub(crate) enum ControlReq {
         at: EffectKey,
         rec: crate::tape::FitRec,
     },
+    /// A `model.examples`' choice (slice X).
+    Select {
+        at: EffectKey,
+        rec: crate::tape::SelectRec,
+    },
 }
 
 /// A request to the scheduler ([`crate::Suspend::Control`]); opaque to hosts.

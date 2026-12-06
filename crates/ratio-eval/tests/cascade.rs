@@ -502,7 +502,7 @@ test "budget" {
     );
     passes(&r, "budget");
     let tape = outcome(&r, "budget").tape.clone().expect("a tape");
-    assert!(tape.starts_with("{\"tape\":6,"), "{tape}");
+    assert!(tape.starts_with("{\"tape\":7,"), "{tape}");
     let cap = tape
         .lines()
         .find(|l| l.contains("\"ev\":\"cap\""))

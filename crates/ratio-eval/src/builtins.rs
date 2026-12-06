@@ -224,6 +224,16 @@ pub(crate) enum TaskStep {
     /// The `fit` decision of a `model.fit` (slice C): recorded on the tape live, compared with
     /// the tape's in replay; the task resumes with [`Resume::Charged`] once it agrees.
     Fit(Box<FitStep>),
+    /// The choice of a `model.examples` (slice X): recorded on the tape live, compared with the
+    /// tape's in replay; the task resumes with [`Resume::Charged`] once it agrees.
+    Select(Box<SelectStep>),
+}
+
+/// A `model.examples`' choice, at the call's site.
+#[derive(Debug)]
+pub(crate) struct SelectStep {
+    pub site: u32,
+    pub rec: crate::tape::SelectRec,
 }
 
 /// A `model.fit`'s decision, at the call's site.
@@ -458,7 +468,7 @@ mod path;
 mod template;
 pub(crate) mod time;
 mod url;
-mod vec;
+pub(crate) mod vec;
 
 use diff::{s_lines, s_unified, s_words};
 use math::s_list;

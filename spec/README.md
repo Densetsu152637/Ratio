@@ -1,12 +1,38 @@
 # The Ratio specification
 
-Version: draft 0.39 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.40 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.39.** Answering from passages (slice G2). No grammar change; one built-in,
+**Changes in draft 0.40.** Dynamic few-shot examples (slice X). No grammar change; three
+built-ins (`model.example_pool`, `model.examples`, `model.examples_framed`), four shared types
+(`Example`, `ExamplePool`, `ExampleSelect`, `ExampleOrder`) and the `select` event are added, 514
+built-ins in all. `TAPE_VERSION` is 7; the `Host` trait stays version 4 (`Host::embed` is
+used as it is) and the IR version 2.
+
+- Chapter 05, a new section *Dynamic examples*: pools are verified (an example enters a pool only
+  with a passed check report, and a clean example with a passed report is allowed), the
+  selection rule (cosine, ties by pool index, the optional diversity step, `tagged`), ranked and
+  pool order, trusted pools through `example` sections and untrusted pools as framed data, the
+  labels of every example examined, the charge and the `select` event.
+- Chapter 06, `model`: the three rows and the shared types; the README gains the types and counts.
+- Chapters 01, 07 (T13) and 10: the `select` event and `TAPE_VERSION` 7.
+- Library: the framed form's fixed line joins the interpreter's prompt texts (a package that does
+  not use `model.examples_framed` keeps its IR hash); the section kinds are unchanged.
+- **Readings in this draft.** The pool is verified again where it is selected from, because a
+  pool is a plain record a program can write by hand. A report verifies an example when its
+  `passed` is true and no result has `ok: false`; it need not hold a result. The `select`
+  event's `chosen` is in the order rendered. A pool of no example is `Invalid`; the query is
+  embedded with the pool's own model, so a query whose vector has another size than the pool's
+  is `Invalid`.
+- **Compatibility.** `TAPE_VERSION` 7: a version 6 tape is refused by its version. No
+  `IR_VERSION` or `HOST_API_VERSION` change. Every closure hash changes (it names the digest of
+  the built-in table, which gained three entries), so a scorer hash saved in an earlier report no
+  longer matches. The prelude gains the four types.
+
+**Changes in draft 0.39** (kept for reference). Answering from passages (slice G2). No grammar change; one built-in,
 `think.answer_from`, and three shared types (`Passage`, `PassageAnswer`, `InsufficientWhy`) are
 added, 507 built-ins in all (chapter 06 README). No `HOST_API_VERSION`, `TAPE_VERSION` or
 `IR_VERSION` changed: the `Host` trait stays version 4, the tape format version 6 and the IR

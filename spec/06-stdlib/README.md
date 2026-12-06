@@ -7,7 +7,7 @@ module has its own page.
 
 | Module | Page | What it covers | Built-ins |
 | --- | --- | --- | --- |
-| `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 29 |
+| `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 32 |
 | `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages | 31 |
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
 | `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents | 20 |
@@ -19,7 +19,7 @@ module has its own page.
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
 | `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **507** |
+| **Total** | | | **510** |
 
 ## How entries are written
 
@@ -130,6 +130,10 @@ type Fitted = { fitted: Prompt, tokens: Int, method: CountMethod, trims: [Trim] 
 type Trim = { kind: Str, label?: Untrusted<Str>, index: Int, tokens: Int, how: TrimHow }
 enum TrimHow { dropped, truncated, summarised }
 enum CountMode { exact, estimate }
+type Example<S> = { input: S, output: S, tags: [S], report?: CheckReport }   // model.example_pool: report passed
+type ExamplePool<S> = { examples: [Example<S>], vectors?: [Vector], model?: Str }
+enum ExampleSelect { similar, tagged }
+enum ExampleOrder { ranked, pool }
 type Summarize = { model?: ModelRef, max_words?: Int, keep_turns?: Int }   // 150 and 2 when absent
 type ModelCard = { id: Str, spec: Str, location: Location, tier: Tier, tags: [Str], reasoning: Bool,
                    images: Bool, window?: Int, prices?: Prices, local: Bool, fits_now?: Bool,

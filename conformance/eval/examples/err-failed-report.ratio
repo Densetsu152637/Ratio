@@ -1,0 +1,10 @@
+// expect: runtime-error Invalid
+
+// A report that did not pass does not verify the example.
+fn main() -> Int {
+  let failed: Example<Str> = {
+    input: "a", output: "b", tags: [],
+    report: { passed: false, results: [{ name: "compiles", ok: false }] },
+  }
+  list.len(model.example_pool([failed]).examples)
+}
