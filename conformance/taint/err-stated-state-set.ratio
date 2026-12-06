@@ -1,0 +1,16 @@
+// expect: check-error C0058 at 15:40
+
+// A package's `state` is stated everywhere it is read when any assignment to it, in any function,
+// assigns a value a model stated.
+
+state: { total: Float } = { total: 0.0 }
+
+type Reply = { total: Float }
+
+fn remember(p: Prompt) -> () {
+  state.set({ total: model.generate_as::<Reply>(p).total })
+}
+
+fn recall() -> Computed<Float> {
+  formal.eval::<Float>(expr, "t", { t: state.get().total })
+}

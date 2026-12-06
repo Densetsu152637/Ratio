@@ -37,10 +37,19 @@ pub(crate) struct StdModule {
 
 /// The built-in sources, parsed once per check.
 pub(crate) fn std_modules(internal: &mut Vec<String>) -> Vec<StdModule> {
+    std_modules_with(internal, &[])
+}
+
+/// [`std_modules`] with further tables after the built-in ones (tests only).
+pub(crate) fn std_modules_with(
+    internal: &mut Vec<String>,
+    extra: &[(&'static str, &'static str)],
+) -> Vec<StdModule> {
     let tables = std::iter::once(("prelude", builtins::PRELUDE))
         .chain(builtins::MODULES.iter().copied())
         .chain(std::iter::once(("prelude", builtins::FRAME_PRELUDE)))
-        .chain(builtins::FRAME_MODULES.iter().copied());
+        .chain(builtins::FRAME_MODULES.iter().copied())
+        .chain(extra.iter().copied());
     std_modules_from(tables, internal)
 }
 

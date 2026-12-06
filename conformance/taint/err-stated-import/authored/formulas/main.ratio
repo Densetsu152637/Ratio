@@ -1,0 +1,8 @@
+// expect: parse-ok
+
+meta { version: "1.0.0" }
+
+/// Its parameter reaches an operand: an importer's call is checked as a local one.
+pub fn twice(x: Float) -> Computed<Float> {
+  formal.eval::<Float>(expr, "2 * x", { x: x })
+}

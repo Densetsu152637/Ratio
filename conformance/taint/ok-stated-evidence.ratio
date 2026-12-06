@@ -1,0 +1,155 @@
+// expect: check-ok
+
+// What may be an input of a formal evaluation: a `Quote` of data no model wrote (a file, a test
+// report), and its `text`; numbers a tool returned; a `Computed` and its `value`; the person's own
+// message and the data that came with a turn; program values through comprehensions and the
+// list built-ins; a `Computed` bound from `think.formalise`'s `Done`, whose tag says only whether
+// one exists; and a callback's parameters as its built-in's row gives them.
+
+type Figures = { a: Quote, b: Quote }
+
+fn file_quotes() -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  let f = model.generate_as::<Figures>(prompt {
+    instruct "Copy the two figures."
+    data file as "report"
+  }, { quote: { ground: ["report"] } })
+  formal.eval::<Float>(expr, "b - a", { a: f.a, b: f.b })
+}
+
+fn quote_text() -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  let f = model.generate_as::<Figures>(prompt {
+    instruct "Copy the two figures."
+    data file as "report"
+  })
+  let n = text.parse_float(f.a.text) ?? 0.0
+  formal.eval::<Float>(expr, "n", { n: n })
+}
+
+fn located() -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  if let q = text.locate(file, "42") {
+    formal.eval::<Float>(expr, "q", { q: q })
+  } else {
+    formal.eval::<Float>(expr, "0", {})
+  }
+}
+
+fn extracted() -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  let f = model.extract::<Figures>(file)
+  formal.eval::<Float>(expr, "a", { a: f.a })
+}
+
+fn answered() -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  match think.answer_from([{ id: "1", text: file }], "What is the total?") {
+    Answered { quotes, .. } => formal.eval::<Float>(expr, "q", { q: quotes[0] }),
+    Insufficient { .. } => formal.eval::<Float>(expr, "0", {}),
+  }
+}
+
+prompt copy_from(doc: Untrusted<Str>) {
+  instruct "Copy the two figures."
+  data doc as "doc"
+}
+
+fn from_prompt_item() -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  let f = model.generate_as::<Figures>(copy_from(file), { quote: { ground: ["doc"] } })
+  formal.eval::<Float>(expr, "a", { a: f.a })
+}
+
+fn tool_numbers() -> Computed<Float> {
+  let report = eval.run_tests("cargo test")
+  let n = text.parse_float(tools.read_file("n.txt").text) ?? 0.0
+  formal.eval::<Float>(expr, "p + n", { p: report.passed, n: n })
+}
+
+fn computed_value(p: Prompt) -> Computed<Float> {
+  let c = formal.eval::<Float>(expr, "1 / 3", {})
+  formal.eval::<Float>(expr, "v * 3", { v: c.value, c: c })
+}
+
+fn done_bound(p: Prompt) -> Computed<Bool> {
+  let g = match think.formalise::<Float>(p, expr, { a: 1.0 }) {
+    Done { value, .. } => value,
+    Failed { .. } => return formal.eval::<Bool>(expr, "1 > 2", {}),
+  }
+  formal.eval::<Bool>(expr, "g > 0.1", { g: g, v: g.value })
+}
+
+fn done_let(p: Prompt) -> Computed<Bool> {
+  let f = think.formalise::<Float>(p, expr, { a: 1.0 })
+  var g = formal.eval::<Float>(expr, "0", {})
+  match f {
+    Done { value, .. } => { g = value },
+    Failed { .. } => log.info("not formalised"),
+  }
+  formal.eval::<Bool>(expr, "g > 0.1", { g: g })
+}
+
+fn done_var(p: Prompt) -> Computed<Bool> {
+  var f = think.formalise::<Float>(p, expr, { a: 1.0 })
+  match f {
+    Done { value, .. } => formal.eval::<Bool>(expr, "g > 0.1", { g: value }),
+    Failed { .. } => formal.eval::<Bool>(expr, "1 > 2", {}),
+  }
+}
+
+fn validated(p: Prompt) -> Formalised<Float> {
+  think.formalise::<Float>(p, expr, { a: 1.0 }, {}, |c| {
+    let ok = formal.eval::<Bool>(expr, "c > 0", { c: c })
+    if ok.value { [] } else { ["not positive"] }
+  })
+}
+
+fn program_lists() -> Computed<Float> {
+  let xs = [1.0, 2.0, 3.0]
+  let doubled = [x * 2.0 for x in xs]
+  let more = list.map(xs, |x| x + 1.0)
+  let sorted = list.sort_by(xs, |x| 0.0 - x)
+  let total = list.fold(xs, 0.0, |acc, x| formal.eval::<Float>(expr, "acc + x", { acc: acc, x: x }).value)
+  let halves = par_map(xs, |x| x / 2.0)
+  formal.eval::<Float>(expr, "sum(a) + sum(b) + sum(c) + t + sum(h)",
+    { a: doubled, b: more, c: sorted, t: total, h: halves })
+}
+
+fn iterated() -> Computed<Float> {
+  let it = think.until(0.0, step: |x| x + 1.0, stop: { max_rounds: 3, until: |r| r.round > 2 })
+  formal.eval::<Float>(expr, "v + n", { v: it.value, n: it.rounds })
+}
+
+fn folded_in_parallel() -> Computed<Float> {
+  let done = par_fold([1.0, 2.0], |x| x * 2.0, init: 0.0,
+    step: |acc, i, r| {
+      let at = formal.eval::<Int>(expr, "i", { i: i })
+      match r {
+        Ok { value } => Fold.Next { acc: acc + value },
+        Err { error } => Fold.Next { acc: acc },
+      }
+    })
+  formal.eval::<Float>(expr, "v", { v: done.value })
+}
+
+@turn
+harness answer(t: Turn) -> Reply {
+  let said = text.parse_float(t.message) ?? 0.0
+  let attached = text.parse_float(t.attachments[0].text ?? "") ?? 0.0
+  let reviewed = text.parse_float(t.payloads[0].text) ?? 0.0
+  let c = formal.eval::<Float>(expr, "a + b + c", { a: said, b: attached, c: reviewed })
+  { text: "done", status: ReplyStatus.done }
+}
+
+pub fn score(task: EvalTask, run: RunRecord) -> Float {
+  formal.eval::<Float>(expr, "n", { n: run.spent.steps }).value
+}
+
+harness doubled(x: Float) -> Float {
+  formal.eval::<Float>(expr, "2 * x", { x: x }).value
+}
+
+fn calls_doubled() -> Float {
+  doubled(3.0)
+}

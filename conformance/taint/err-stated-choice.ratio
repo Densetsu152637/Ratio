@@ -1,0 +1,85 @@
+// expect: check-error C0058 at 26:43
+// expect: check-error C0058 at 37:43
+// expect: check-error C0058 at 47:43
+// expect: check-error C0058 at 58:40
+// expect: check-error C0058 at 63:88
+// expect: check-error C0058 at 67:84
+// expect: check-error C0058 at 74:57
+// expect: check-error C0058 at 76:79
+// expect: check-error C0058 at 84:47
+
+// A stated condition that chooses between values makes the chosen value stated, even when every
+// choice is a `Computed` or a clean `Quote`: the model chose which one the program uses. The tag of
+// a `Formalised` is no such choice only when the scrutinee is the `think.formalise` call, or a local
+// bound directly from one and never reassigned. A fold's accumulator is as stated as its initial
+// value and as the callback's result; `par_fold`'s step sees `f`'s results, and `par_map`'s
+// results are its callback's.
+
+type Reply = { total: Float, flag: Bool }
+type Figures = { a: Quote, b: Quote }
+
+fn two_computed(p: Prompt) -> Computed<Bool> {
+  let r = model.generate_as::<Reply>(p)
+  let c1 = formal.eval::<Float>(expr, "1", {})
+  let c2 = formal.eval::<Float>(expr, "2", {})
+  let c = if r.flag { c1 } else { c2 }
+  formal.eval::<Bool>(expr, "c > 1", { c: c })
+}
+
+fn chosen_formalised(p: Prompt) -> Computed<Bool> {
+  let r = model.generate_as::<Reply>(p)
+  let f1 = think.formalise::<Float>(p, expr, { a: 1.0 })
+  let f2 = think.formalise::<Float>(p, expr, { a: 2.0 })
+  let g = match (if r.flag { f1 } else { f2 }) {
+    Done { value, .. } => value,
+    Failed { .. } => formal.eval::<Float>(expr, "0", {}),
+  }
+  formal.eval::<Bool>(expr, "g > 1", { g: g })
+}
+
+fn reassigned(p: Prompt) -> Computed<Bool> {
+  var f = think.formalise::<Float>(p, expr, { a: 1.0 })
+  f = think.formalise::<Float>(p, expr, { a: 2.0 })
+  let g = match f {
+    Done { value, .. } => value,
+    Failed { .. } => formal.eval::<Float>(expr, "0", {}),
+  }
+  formal.eval::<Bool>(expr, "g > 1", { g: g })
+}
+
+fn chosen_quote(p: Prompt) -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  let f = model.generate_as::<Figures>(prompt {
+    instruct "Copy the two figures."
+    data file as "report"
+  })
+  let r = model.generate_as::<Reply>(p)
+  let q = if r.flag { f.a } else { f.b }
+  formal.eval::<Float>(expr, "q", { q: q })
+}
+
+fn folded_from_reply(p: Prompt) -> Float {
+  let r = model.generate_as::<Reply>(p)
+  list.fold([1.0, 2.0], r.total, |acc, x| formal.eval::<Float>(expr, "acc + x", { acc: acc, x: x }).value)
+}
+
+fn folded_with_a_model(p: Prompt) -> Float {
+  list.fold([1.0, 2.0], 0.0, |acc, x| formal.eval::<Float>(expr, "acc + x", { acc: acc, x: x }).value + model.generate_as::<Reply>(p).total)
+}
+
+fn folded_in_parallel(p: Prompt) -> Folded<Float> {
+  par_fold([1.0, 2.0], |x| model.generate_as::<Reply>(p).total, init: 0.0,
+    step: |acc, i, r| {
+      let at = formal.eval::<Int>(expr, "i", { i: i })
+      let so_far = formal.eval::<Float>(expr, "a", { a: acc })
+      match r {
+        Ok { value } => Fold.Next { acc: formal.eval::<Float>(expr, "v", { v: value }).value },
+        Err { error } => Fold.Next { acc: acc },
+      }
+    })
+}
+
+fn mapped_in_parallel(p: Prompt) -> Computed<Float> {
+  let ys = par_map([1.0, 2.0], |x| model.generate_as::<Reply>(p).total)
+  formal.eval::<Float>(expr, "sum(ys)", { ys: ys })
+}

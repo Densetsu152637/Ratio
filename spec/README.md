@@ -1,12 +1,26 @@
 # The Ratio specification
 
-Version: draft 0.41 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.42 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.41.** Formal objects: the opaque type `Computed<T>` and the checker's
+**Changes in draft 0.42.** Formal objects, part two: the checker's *stated* analysis and
+`C0058` (slice F). No grammar change, no new built-in or type; one checker code. `TAPE_VERSION`
+stays 7, the `Host` trait version 4 and the IR version 2.
+
+- Chapter 03, a new section *Stated values*: which values a model or another agent stated
+  (their sources, flow, the haystack a `Quote` carries, when a `Computed` is chosen by a stated
+  condition and when a `Formalised` tag is no choice, callbacks, functions and their reach, the
+  parameters no call can be seen for, and `state`), and that it is provenance, not trust.
+- Chapter 10: `C0058`, a stated value as an input of a formal evaluation, an argument for a
+  parameter that reaches one, or such a function named as a value.
+- Library: the checker's tables gain `stated`, the analysis per expression, for lints to read.
+- **Compatibility.** A package that calls neither `formal.eval` nor `think.formalise` checks as
+  before; the guarded-effect lint's warnings are unchanged.
+
+**Changes in draft 0.41** (kept for reference). Formal objects: the opaque type `Computed<T>` and the checker's
 signatures for `think.formalise` and `formal.eval` (slice F, first part). No grammar change; two
 built-ins, the built-in type `Computed<T>`, the bound `Operands`, the submodule `formal` of
 `data`, eleven shared types and enums (`FormalKind`, `Literals`, `Solver`, `FormalOpts`,

@@ -1,0 +1,15 @@
+// expect: check-error C0058 at 13:28
+
+// Which parameters of a `pub fn` reach an input of a formal evaluation is part of what its
+// package exports: an importer's call is checked as a call in the same package would be.
+
+import user:formulas
+
+type Reply = { total: Float }
+
+fn calls(p: Prompt) -> Float {
+  let r = model.generate_as::<Reply>(p)
+  let ok = formulas.twice(2.0)
+  let bad = formulas.twice(r.total)
+  ok.value + bad.value
+}

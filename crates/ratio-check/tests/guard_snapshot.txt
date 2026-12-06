@@ -47,3 +47,4 @@ taint/warn-model-trust.ratio main.ratio C0053 19:12
 taint/warn-model-trust.ratio main.ratio C0053 27:5
 taint/warn-model-trust.ratio main.ratio C0053 29:5
 taint/warn-model-trust.ratio main.ratio C0039 36:13
+taint/warn-stated-guard.ratio main.ratio C0039 10:15
