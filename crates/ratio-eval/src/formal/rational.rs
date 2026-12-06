@@ -240,7 +240,11 @@ impl Rat {
         let g = gcd(n.unsigned_abs(), d.unsigned_abs()).max(1);
         let g = i128::try_from(g).ok()?;
         let (n, d) = (n / g, d / g);
-        Some(if d < 0 { Rat { n: -n, d: -d } } else { Rat { n, d } })
+        Some(if d < 0 {
+            Rat { n: -n, d: -d }
+        } else {
+            Rat { n, d }
+        })
     }
 
     pub(crate) fn numer(self) -> i128 {
@@ -446,7 +450,10 @@ impl Rat {
             if -e > 126 {
                 return None;
             }
-            Rat { n: m, d: 1i128 << -e }
+            Rat {
+                n: m,
+                d: 1i128 << -e,
+            }
         };
         Some(if neg { r.neg() } else { r })
     }
@@ -556,10 +563,7 @@ mod tests {
 
     #[test]
     fn comparison_does_not_overflow() {
-        assert_eq!(
-            r(i128::MAX, 2).cmp(r(i128::MAX - 1, 2)),
-            Ordering::Greater
-        );
+        assert_eq!(r(i128::MAX, 2).cmp(r(i128::MAX - 1, 2)), Ordering::Greater);
         assert_eq!(r(1, i128::MAX).cmp(r(1, i128::MAX - 1)), Ordering::Less);
         assert_eq!(r(-1, 3).cmp(r(-1, 2)), Ordering::Greater);
         assert_eq!(r(0, 1).cmp(r(-1, i128::MAX)), Ordering::Greater);
@@ -579,10 +583,19 @@ mod tests {
 
     #[test]
     fn division_rounds_to_nearest_even() {
-        assert_eq!(r(1, 3).to_f64().unwrap().to_bits(), (1.0f64 / 3.0).to_bits());
-        assert_eq!(r(2, 3).to_f64().unwrap().to_bits(), (2.0f64 / 3.0).to_bits());
+        assert_eq!(
+            r(1, 3).to_f64().unwrap().to_bits(),
+            (1.0f64 / 3.0).to_bits()
+        );
+        assert_eq!(
+            r(2, 3).to_f64().unwrap().to_bits(),
+            (2.0f64 / 3.0).to_bits()
+        );
         assert_eq!(r(1, 10).to_f64().unwrap().to_bits(), 0.1f64.to_bits());
-        assert_eq!(r(-22, 7).to_f64().unwrap().to_bits(), (-22.0f64 / 7.0).to_bits());
+        assert_eq!(
+            r(-22, 7).to_f64().unwrap().to_bits(),
+            (-22.0f64 / 7.0).to_bits()
+        );
         // A tie: 2^53 + 1 is halfway between two doubles and rounds to the even 2^53.
         let tie = (1i128 << 53) + 1;
         assert_eq!(r(tie, 1).to_f64().unwrap(), 9_007_199_254_740_992.0);

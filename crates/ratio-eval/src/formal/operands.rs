@@ -116,7 +116,9 @@ fn quote_text(v: &Value) -> Option<String> {
     let Repr::Record(r) = &v.repr else {
         return None;
     };
-    let quote = ["end", "found", "label", "matches", "source", "start", "text"];
+    let quote = [
+        "end", "found", "label", "matches", "source", "start", "text",
+    ];
     if r.layout.names.len() != quote.len()
         || !r.layout.names.iter().zip(quote).all(|(a, b)| **a == *b)
     {
@@ -131,10 +133,7 @@ pub(crate) fn prepare(record: &Value) -> Result<OperandSet, Refusal> {
         return refuse("operands", "the operands are not a record");
     };
     if r.items.len() > MAX_FIELDS {
-        return refuse(
-            "operands",
-            format!("more than {MAX_FIELDS} operand fields"),
-        );
+        return refuse("operands", format!("more than {MAX_FIELDS} operand fields"));
     }
     let mut set = OperandSet::default();
     for (name, v) in r.layout.names.iter().zip(r.items.iter()) {
@@ -178,10 +177,12 @@ fn scalar(name: &str, v: &Value) -> Result<Operand, Refusal> {
         Repr::Bool(b) => Ok(Operand::Bool(*b)),
         Repr::Computed(_) => computed(name, v),
         Repr::Record(_) => match quote_text(v) {
-            Some(t) => parse_quote_number(&t).map(Operand::Num).map_err(|why| Refusal {
-                field: name.to_owned(),
-                reason: why,
-            }),
+            Some(t) => parse_quote_number(&t)
+                .map(Operand::Num)
+                .map_err(|why| Refusal {
+                    field: name.to_owned(),
+                    reason: why,
+                }),
             None => refuse(name, "a record is not an operand"),
         },
         Repr::Str(_) => refuse(name, "text is an operand of `regex` only, not of `expr`"),
@@ -221,7 +222,10 @@ fn computed(name: &str, v: &Value) -> Result<Operand, Refusal> {
             Some(q) => Ok(Operand::Num(q)),
             None => float(name, *f).map(Operand::Num),
         },
-        _ => refuse(name, "only a Computed number or boolean is an operand of `expr`"),
+        _ => refuse(
+            name,
+            "only a Computed number or boolean is an operand of `expr`",
+        ),
     }
 }
 
@@ -229,9 +233,7 @@ fn computed(name: &str, v: &Value) -> Result<Operand, Refusal> {
 /// U+2212), digits with optional thousands separators `,` in groups of three, an optional `.`
 /// fraction, and nothing else.
 pub(crate) fn parse_quote_number(text: &str) -> Result<Rat, String> {
-    let bad = || {
-        format!("the quote `{}` is not a number", cut(text))
-    };
+    let bad = || format!("the quote `{}` is not a number", cut(text));
     let (neg, rest) = match text.chars().next() {
         Some('-' | '\u{2212}') => (true, &text[text.chars().next().map_or(0, char::len_utf8)..]),
         Some('+') => (false, &text[1..]),

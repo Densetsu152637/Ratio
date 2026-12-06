@@ -10,7 +10,7 @@
 use std::cmp::Ordering;
 
 use super::operands::{Operand, OperandSet};
-use super::rational::{Refused, Rat};
+use super::rational::{Rat, Refused};
 use super::{Code, FormalError};
 
 /// The most nodes an object may have.
@@ -28,7 +28,10 @@ const MAX_ERRORS: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(test),
-    allow(dead_code, reason = "`think.formalise` builds the policy of a model's object")
+    allow(
+        dead_code,
+        reason = "`think.formalise` builds the policy of a model's object"
+    )
 )]
 pub(crate) enum Literals {
     Small,
@@ -40,7 +43,10 @@ pub(crate) enum Literals {
 #[derive(Clone, Debug)]
 #[cfg_attr(
     not(test),
-    allow(dead_code, reason = "`think.formalise` builds the policy of a model's object")
+    allow(
+        dead_code,
+        reason = "`think.formalise` builds the policy of a model's object"
+    )
 )]
 pub(crate) struct Stated {
     pub literals: Literals,
@@ -425,7 +431,11 @@ impl Parser {
             self.expect_word("else")?;
             let b = self.expr()?;
             let end = b.end;
-            self.node(Kind::If(Box::new(c), Box::new(a), Box::new(b)), kw.start, end)?
+            self.node(
+                Kind::If(Box::new(c), Box::new(a), Box::new(b)),
+                kw.start,
+                end,
+            )?
         } else {
             self.or()?
         };
@@ -807,18 +817,17 @@ impl Checker<'_> {
             ok
         };
         match name {
-            "abs" | "floor" | "ceil" => {
-                (arity(self, args.len() == 1, "one argument") && nums(self).is_some())
-                    .then_some(Ty::Num)
-            }
-            "round" => {
-                (arity(self, args.len() == 2, "two arguments (a number and its digits)")
-                    && nums(self).is_some())
-                .then_some(Ty::Num)
-            }
-            "clamp" => (arity(self, args.len() == 3, "three arguments")
+            "abs" | "floor" | "ceil" => (arity(self, args.len() == 1, "one argument")
                 && nums(self).is_some())
             .then_some(Ty::Num),
+            "round" => (arity(
+                self,
+                args.len() == 2,
+                "two arguments (a number and its digits)",
+            ) && nums(self).is_some())
+            .then_some(Ty::Num),
+            "clamp" => (arity(self, args.len() == 3, "three arguments") && nums(self).is_some())
+                .then_some(Ty::Num),
             "min" | "max" => {
                 if args.len() == 1 {
                     return self.list_arg(n, name, args, &tys);
@@ -837,13 +846,7 @@ impl Checker<'_> {
         }
     }
 
-    fn list_arg(
-        &mut self,
-        n: &Node,
-        name: &str,
-        args: &[Node],
-        tys: &[Option<Ty>],
-    ) -> Option<Ty> {
+    fn list_arg(&mut self, n: &Node, name: &str, args: &[Node], tys: &[Option<Ty>]) -> Option<Ty> {
         match tys[0]? {
             Ty::List => Some(Ty::Num),
             // `min(x)` and `max(x)` of one number are the number's own.
@@ -894,7 +897,9 @@ pub(crate) fn parse(
     };
     let root = parser.expr().map_err(|e| vec![e])?;
     if !matches!(parser.peek().tok, Tok::End) {
-        return Err(vec![parser.unexpected("an operator or the end of the object")]);
+        return Err(vec![
+            parser.unexpected("an operator or the end of the object"),
+        ]);
     }
     let mut checker = Checker {
         operands,
@@ -942,9 +947,9 @@ struct Machine<'a> {
 
 fn refused(r: Refused, what: &str, n: &Node) -> FormalError {
     let message = match r {
-        Refused::Overflow => format!(
-            "`{what}` leaves the exact range (a numerator or denominator past 127 bits)"
-        ),
+        Refused::Overflow => {
+            format!("`{what}` leaves the exact range (a numerator or denominator past 127 bits)")
+        }
         Refused::DivisionByZero => format!("division by zero in `{what}`"),
     };
     err(Code::Evaluation, message, n.start, n.end)
@@ -1038,13 +1043,12 @@ impl Machine<'_> {
             }
             Op::Pow => {
                 let (x, e) = (self.num(a)?, self.num(b)?);
-                let Some(e) = e
-                    .to_i64()
-                    .filter(|e| i128::from(*e).abs() <= MAX_EXPONENT)
-                else {
+                let Some(e) = e.to_i64().filter(|e| i128::from(*e).abs() <= MAX_EXPONENT) else {
                     return Err(err(
                         Code::Evaluation,
-                        format!("an exponent must be an integer of magnitude at most {MAX_EXPONENT}"),
+                        format!(
+                            "an exponent must be an integer of magnitude at most {MAX_EXPONENT}"
+                        ),
                         b.start,
                         b.end,
                     ));

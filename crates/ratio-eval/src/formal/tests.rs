@@ -350,7 +350,8 @@ fn random_expr(rng: &mut Rng, depth: u32) -> Expr {
             if rng.below(2) == 0 {
                 Expr::Pow(sub(rng), rng.below(6) as u32)
             } else {
-                let order = [Ordering::Less, Ordering::Equal, Ordering::Greater][rng.below(3) as usize];
+                let order =
+                    [Ordering::Less, Ordering::Equal, Ordering::Greater][rng.below(3) as usize];
                 Expr::If(sub(rng), sub(rng), sub(rng), order)
             }
         }
@@ -562,10 +563,22 @@ fn the_evaluator_equals_a_reference_over_random_expressions() {
             .unwrap_or_else(|errs| panic!("case {case}: `{text}` did not parse: {errs:?}"));
         let want = reference(&e, &vars.iter().map(|r| Q::of(*r)).collect::<Vec<_>>());
         match (eval(&parsed, &set, Want::Float), want) {
-            (Ok(Evaluated { value: Out::Float(f), exact }), Some(q)) => {
-                assert!(is_nearest(&q, f), "case {case}: `{text}`: {f} is not nearest");
+            (
+                Ok(Evaluated {
+                    value: Out::Float(f),
+                    exact,
+                }),
+                Some(q),
+            ) => {
+                assert!(
+                    is_nearest(&q, f),
+                    "case {case}: `{text}`: {f} is not nearest"
+                );
                 let exact = exact.expect("an exact rational");
-                assert!(Q::of(exact).cmp(&q) == Ordering::Equal, "case {case}: `{text}`");
+                assert!(
+                    Q::of(exact).cmp(&q) == Ordering::Equal,
+                    "case {case}: `{text}`"
+                );
                 agreed += 1;
             }
             (Err(errs), None) => {
@@ -636,7 +649,11 @@ fn a_float_converts_to_a_rational_and_back_exactly() {
     for _ in 0..20_000 {
         let f = f64::from_bits(rng.next());
         match Rat::from_f64(f) {
-            Some(r) => assert_eq!(r.to_f64().unwrap().to_bits(), f.to_bits() & !(u64::from(f == 0.0) << 63), "{f}"),
+            Some(r) => assert_eq!(
+                r.to_f64().unwrap().to_bits(),
+                f.to_bits() & !(u64::from(f == 0.0) << 63),
+                "{f}"
+            ),
             // Every double between 2^-60 and 2^70 has parts that fit.
             None => assert!(
                 !f.is_finite() || f.abs() > 2f64.powi(70) || f.abs() < 2f64.powi(-60),
@@ -658,7 +675,10 @@ fn nums(items: &[(&str, i64)]) -> OperandSet {
 }
 
 fn codes(r: Result<impl std::fmt::Debug, Vec<FormalError>>) -> Vec<&'static str> {
-    r.expect_err("an error").iter().map(|e| e.code.name()).collect()
+    r.expect_err("an error")
+        .iter()
+        .map(|e| e.code.name())
+        .collect()
 }
 
 fn stated(literals: Literals, consts: &[f64]) -> Policy {
@@ -676,7 +696,9 @@ fn the_literal_policy_governs_a_models_numbers() {
     let set = nums(&[("x", 1)]);
     let ok = |p: &Policy, o: &str| parse(o, &set, p).is_ok();
     let small = stated(Literals::Small, &[]);
-    for o in ["x + 0", "x * 10", "x + 100", "x / 1000", "x + 7.0", "x + 07"] {
+    for o in [
+        "x + 0", "x * 10", "x + 100", "x / 1000", "x + 7.0", "x + 07",
+    ] {
         assert!(ok(&small, o), "{o}");
     }
     for o in ["x * 1.07", "x + 11", "x + 101", "x + 999", "x * 0.5"] {
@@ -691,7 +713,10 @@ fn the_literal_policy_governs_a_models_numbers() {
     // `true` and `false` are refused under every policy; the program's own object may write them.
     for literals in [Literals::Small, Literals::Listed, Literals::Nothing] {
         let p = stated(literals, &[]);
-        assert_eq!(codes(parse("x > 0 and true", &set, &p)).first(), Some(&"stated_literal"));
+        assert_eq!(
+            codes(parse("x > 0 and true", &set, &p)).first(),
+            Some(&"stated_literal")
+        );
         assert!(codes(parse("false", &set, &p)).contains(&"stated_literal"));
     }
     assert!(parse("x > 0 and true", &set, &Policy::program()).is_ok());
@@ -706,8 +731,14 @@ fn errors_name_their_code_and_span() {
         let e = parse(o, &set, &p).expect_err(o);
         (e[0].code.name(), e[0].start, e[0].end, e[0].name.clone())
     };
-    assert_eq!(one("x + zz"), ("unknown_name", Some(4), Some(6), Some("zz".into())));
-    assert_eq!(one("sqrt(x)"), ("unknown_function", Some(0), Some(7), Some("sqrt".into())));
+    assert_eq!(
+        one("x + zz"),
+        ("unknown_name", Some(4), Some(6), Some("zz".into()))
+    );
+    assert_eq!(
+        one("sqrt(x)"),
+        ("unknown_function", Some(0), Some(7), Some("sqrt".into()))
+    );
     assert_eq!(one("x +"), ("syntax", Some(3), Some(3), None));
     assert_eq!(one("x $ y").0, "syntax");
     assert_eq!(one("1.").0, "syntax");
@@ -765,7 +796,12 @@ fn bounds_are_the_stated_ones() {
 #[test]
 fn used_lists_names_in_first_use_order() {
     let set = nums(&[("a", 1), ("b", 2), ("c", 3)]);
-    let p = parse("c * a + c - if a > 0 then b else 1", &set, &Policy::program()).unwrap();
+    let p = parse(
+        "c * a + c - if a > 0 then b else 1",
+        &set,
+        &Policy::program(),
+    )
+    .unwrap();
     assert_eq!(p.used(), ["c", "a", "b"]);
 }
 
@@ -774,10 +810,7 @@ fn charges_are_by_bytes_and_nodes() {
     assert_eq!(charge_parse(0), 1);
     assert_eq!(charge_parse(16), 2);
     assert_eq!(charge_parse(17), 3);
-    let set = OperandSet::of(vec![(
-        "xs",
-        Operand::List(vec![Rat::from_i64(1); 10]),
-    )]);
+    let set = OperandSet::of(vec![("xs", Operand::List(vec![Rat::from_i64(1); 10]))]);
     let p = parse("sum(xs)", &set, &Policy::program()).unwrap();
     // `sum(xs)` is two nodes (a name and a call); 4 per node, plus the 10 elements.
     assert_eq!(p.nodes(), 2);
@@ -792,7 +825,15 @@ fn division_by_zero_and_overflow_are_evaluation_errors() {
         let parsed = parse(o, &set, &p).unwrap();
         eval(&parsed, &set, Want::Float).map(|r| r.value)
     };
-    for o in ["1 / x", "x ^ -1", "big * big * big", "big ^ 3 ^ 1", "2 ^ 65", "2 ^ 0.5", "10 ^ 39 + x"] {
+    for o in [
+        "1 / x",
+        "x ^ -1",
+        "big * big * big",
+        "big ^ 3 ^ 1",
+        "2 ^ 65",
+        "2 ^ 0.5",
+        "10 ^ 39 + x",
+    ] {
         let e = run(o).expect_err(o);
         assert_eq!(e[0].code, Code::Evaluation, "{o}");
     }

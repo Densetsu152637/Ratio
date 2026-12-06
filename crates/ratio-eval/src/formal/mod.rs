@@ -175,7 +175,11 @@ pub(crate) fn eval(
         _ => return Err(invalid(cx, "an unknown kind of formal object", labels)),
     }
     // `T` is the first type argument; the kind can produce an Int, a Float or a Bool.
-    let want = match cx.type_args.first().and_then(|t| cx.p.types.get(*t as usize)) {
+    let want = match cx
+        .type_args
+        .first()
+        .and_then(|t| cx.p.types.get(*t as usize))
+    {
         Some(ratio_ir::Type::Int) => Want::Int,
         Some(ratio_ir::Type::Float) => Want::Float,
         Some(ratio_ir::Type::Bool) => Want::Bool,
@@ -220,7 +224,8 @@ pub(crate) fn eval(
     cx.debit = owed;
     cx.work += owed;
 
-    let done = expr::eval(&parsed, &set, want).map_err(|errors| invalid_errors(cx, &errors, labels))?;
+    let done =
+        expr::eval(&parsed, &set, want).map_err(|errors| invalid_errors(cx, &errors, labels))?;
     mint(cx, kind, text, parsed.used(), done, labels)
 }
 
@@ -250,8 +255,8 @@ fn mint(
         .map_err(fault)?;
     let object = Value::new_text(cx.heap, object.to_owned()).map_err(fault)?;
     let exact = done.exact.map(|r: Rat| (r.numer(), r.denom()));
-    let computed = Value::computed(cx.heap, value, kind.clone(), object, by, used, exact)
-        .map_err(fault)?;
+    let computed =
+        Value::computed(cx.heap, value, kind.clone(), object, by, used, exact).map_err(fault)?;
     Ok(computed.with_labels(labels))
 }
 

@@ -64,7 +64,11 @@ fn object_of(text: &str) -> String {
     let n: usize = n.trim().parse().expect("a count");
     match word {
         "nodes" => {
-            let (terms, prefix) = if n % 2 == 1 { (n.div_ceil(2), "") } else { (n / 2, "-") };
+            let (terms, prefix) = if n % 2 == 1 {
+                (n.div_ceil(2), "")
+            } else {
+                (n / 2, "-")
+            };
             format!("{prefix}x{}", "+x".repeat(terms - 1))
         }
         "nest" => format!("{}x{}", "(".repeat(n), ")".repeat(n)),
@@ -74,7 +78,8 @@ fn object_of(text: &str) -> String {
 }
 
 fn vectors() -> Vec<Vector> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/formal/expr/vectors.txt");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/formal/expr/vectors.txt");
     let text = fs::read_to_string(path).expect("the vectors");
     let mut out = Vec::new();
     for block in text.split("\n\n") {
@@ -184,11 +189,7 @@ fn outcome(v: &Vector) -> Result<String, String> {
                 _ => format!("bool {json}"),
             }
         }
-        Outcome::Raised(e) => format!(
-            "raised {} {}",
-            e.kind(&p),
-            e.message().unwrap_or_default()
-        ),
+        Outcome::Raised(e) => format!("raised {} {}", e.kind(&p), e.message().unwrap_or_default()),
     })
 }
 
@@ -228,7 +229,12 @@ fn the_expr_vectors_pass() {
             Err(e) => failures.push(format!("{}: {e}", v.name)),
         }
     }
-    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -333,7 +339,11 @@ pub harness shown() -> Json {
     );
     let json = ratio_eval::to_json_text(&p, &support::value(&p, "shown", Vec::new()));
     assert!(!json.contains("exact"), "{json}");
-    assert_eq!(json.matches(':').count(), 6, "five fields, one nested `by`: {json}");
+    assert_eq!(
+        json.matches(':').count(),
+        6,
+        "five fields, one nested `by`: {json}"
+    );
 }
 
 #[test]
@@ -351,7 +361,11 @@ pub harness chain() -> (Float, Bool, Float) {
     );
     let v = ratio_eval::to_json_text(&p, &support::value(&p, "chain", Vec::new()));
     // The Computed re-enters exactly (1.0, true); the bare Float is its binary64 value.
-    assert_eq!(support::normal(&v), support::normal("[1.0, true, 1.0]"), "{v}");
+    assert_eq!(
+        support::normal(&v),
+        support::normal("[1.0, true, 1.0]"),
+        "{v}"
+    );
 }
 
 #[test]
@@ -392,7 +406,10 @@ pub harness plain(a: Float, b: Float) -> Float {
         vec![Value::float(1.0), Value::float(2.0).with_labels(SECRET)],
     );
     // `b` is unused by the object, and its label is on the result all the same.
-    assert!(v.scan().contains(SECRET), "an unused operand's label is lost");
+    assert!(
+        v.scan().contains(SECRET),
+        "an unused operand's label is lost"
+    );
     let clean = support::value(&p, "plain", vec![Value::float(1.0), Value::float(2.0)]);
     assert!(clean.scan().is_empty());
     let object = support::prepared(
