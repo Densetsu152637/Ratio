@@ -699,7 +699,18 @@ pub struct PromptBody {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub kind: SectionKind,
+    /// `priority n` after the section (slice S): sugar for the section's trim priority.
+    pub priority: Option<Priority>,
     pub span: Span,
+}
+
+/// The clause `priority n` that follows a prompt section.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Priority {
+    /// The word `priority`.
+    pub at: Span,
+    /// The priority, 1 to 9 (checked where it is a literal, else at run time).
+    pub value: Expr,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -724,6 +735,12 @@ pub enum SectionKind {
     Context(Expr),
     Note(Expr),
     Include(Expr),
+    /// `examples pool, query: q, k: 4`: the examples of a pool chosen for a query (slice S); the
+    /// arguments are all named.
+    Examples {
+        pool: Expr,
+        args: Vec<Arg>,
+    },
     If {
         cond: Expr,
         then: PromptBody,

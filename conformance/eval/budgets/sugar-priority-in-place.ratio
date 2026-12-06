@@ -1,0 +1,18 @@
+// expect: value true
+
+// A `priority` clause leaves the section it follows as written in place: `context t priority 3`
+// renders as `context t` does (prior turns), where the same priority set by `model.prioritize`
+// and included shows the history as framed data (framing rule 6). The priority is not part of
+// the rendered form, and `include x priority n` frames `x`'s context as `include x` does.
+fn main() -> Bool {
+  let t = model.render(prompt { instruct "Be brief."; task "What is two and two?" })
+  let plain = prompt { instruct "Go."; context t }
+  let sugar = prompt { instruct "Go."; context t priority 3 }
+  let wrapped = prompt { instruct "Go."; include model.prioritize(prompt { context t }, 3) }
+  let history = prompt { context t }
+  let framed = prompt { instruct "Go."; include history }
+  let framed_clause = prompt { instruct "Go."; include history priority 3 }
+  model.prompt_hash(sugar) == model.prompt_hash(plain)
+    and model.prompt_hash(wrapped) != model.prompt_hash(plain)
+    and model.prompt_hash(framed_clause) == model.prompt_hash(framed)
+}

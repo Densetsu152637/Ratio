@@ -1,14 +1,14 @@
 # The Ratio specification
 
-Version: draft 0.44 (2026-12-06). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.45 (2026-12-07). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.44.** Stage L, `ratio lint` (the engine and its first rules). No grammar change, no
+**Changes in draft 0.45.** Stage L, `ratio lint` (the engine and its first rules). No grammar change, no
 new built-in, no new type and no new checker code; a new diagnostic series, `W`, which only
-`ratio lint` emits. `TAPE_VERSION` stays 7, the `Host` trait version 4 and the IR version 2. (The number is
+`ratio lint` emits. `TAPE_VERSION` stays 8, the `Host` trait version 4 and the IR version 2. (The number is
 the next free at the time of writing; it is assigned at merge.)
 
 - Chapter 10: stage L's text (the `W` codes and lint names, levels, `@allow` suppression,
@@ -20,6 +20,25 @@ the next free at the time of writing; it is assigned at merge.)
 - Stage L's second part is listed at the end of chapter 10's *Lint rules*: `W0006`'s fix, the
   `suggested` fixes, `W0901` for unused configuration entries and `--deny model_guard` over an
   `@allow(model_guard)` site.
+
+**Changes in draft 0.44** (kept for reference). Section sugar (slice S): the `priority n` clause and the `examples` section. One grammar change, no new
+built-in (517 in all), one parse code (`P0014`) and one checker code (`C0059`), both provisional
+numbers.
+`TAPE_VERSION` stays 8, the `Host` trait version 4 and the IR version 2. The Core IR gains one
+section kind, `include-inline`, which only a program using the clause lowers to: only a package
+that uses the clause gets a new hash, every other package keeps its IR hash, closure hash and
+test seeds, and no pin needs re-selecting (chapter 10, "Versions").
+
+- Chapter 02: `examples` joins the section words, `priority` is a keyword only after a complete
+  section (rule 16), and the grammar gains both. A second clause on a section, or one after a
+  prompt `if` or `for`, is `P0014`.
+- Chapter 05: *Fitting a prompt* gains the `priority` clause (the section renders as written in
+  place: the splice adds no included mark and removes none), and *Dynamic examples* the `examples`
+  section (the checker picks `model.examples` or `model.examples_framed` by the pool's type).
+- Chapter 10: `P0014`, `C0059` (which counts a negated literal such as `-1` as a literal), the
+  `C0052` row names `model.prioritize_inline` (no built-in: naming the unmarked include the
+  clause lowers to is refused), and "Versions" says why an additive IR kind such as
+  `include-inline` does not bump `IR_VERSION`.
 
 **Changes in draft 0.43** (kept for reference). Formal objects, part three: the checker's *stated* analysis and
 `C0058` (slice F). No grammar change, no new built-in or type; one checker code. `TAPE_VERSION`

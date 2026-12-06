@@ -516,7 +516,7 @@ impl<'a> Renderer<'a> {
                     self.context(&x, labels, s.included || self.included)?;
                 }
                 // `include` was spliced when the prompt was built.
-                SectionKind::Include => {}
+                SectionKind::Include | SectionKind::IncludeInline => {}
             }
         }
         Ok(())

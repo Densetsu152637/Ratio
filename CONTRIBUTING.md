@@ -31,6 +31,22 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`:
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is MIT and every crate declares MIT |
 | `workflows` | actionlint (the image pinned by digest) |
+| `CI gate` | Passes when every job above passed, or was skipped by the documentation fast path |
+
+A change that only edits documentation takes a fast path. The `changes` job runs
+`scripts/ci/docs-only.sh` (on a pull request, the copy at the base revision, so a pull request
+cannot change its own classification). `rust`, `conformance` and `msrv` are skipped only when
+every changed file is an added or modified file on its allow-list (`README.md`,
+`CONTRIBUTING.md`, `docs/**/*.md` and `crates/*/README.md`, which no build or test reads; never
+`spec/`, which the tests parse) and CI passed on the base commit (the pull request's merge base,
+or the commit before a push). A base run that finished with any other result, cancellation
+aside, means the full CI. Only when no run on the base has finished, or every finished one was
+cancelled, does the CI of the pull request merged as the base, judged on its final head, decide
+instead. `docs`, `license` and `workflows` always run, and the `CI gate` job accepts a skip only
+on the fast path; it is the one check to require. Any other change or any error in the decision
+runs the full CI. `scripts/ci/docs-only-test.sh` tests the script and runs in the `changes` job.
+Before adding a path to the allow-list, check with `git grep` that nothing embeds, reads or
+packages it.
 
 Run `bash scripts/check-rust.sh` before pushing; the Python checks need Python 3.11 or newer.
 

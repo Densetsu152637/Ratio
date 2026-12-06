@@ -1184,19 +1184,24 @@ impl Checker<'_> {
                     TypeId::ERROR
                 }
                 None => {
-                    if let ModRef::Std(s) = m
-                        && self.std[s].name == "maybe"
-                        && name.name == "unwrap_or"
-                    {
-                        self.report(
-                            origin,
-                            Code::InternalBuiltin,
-                            span,
-                            "`maybe.unwrap_or` is not a built-in but `x ?? d` (lazy in `d`): write \
-                             `x.unwrap_or(d)` or `maybe.unwrap_or(x, d)` with positional \
-                             arguments; it is not a value or a pipe stage"
-                                .to_owned(),
-                        );
+                    let internal = match m {
+                        ModRef::Std(s) => match (self.std[s].name, name.name.as_str()) {
+                            ("maybe", "unwrap_or") => Some(
+                                "`maybe.unwrap_or` is not a built-in but `x ?? d` (lazy in \
+                                 `d`): write `x.unwrap_or(d)` or `maybe.unwrap_or(x, d)` with \
+                                 positional arguments; it is not a value or a pipe stage",
+                            ),
+                            ("model", "prioritize_inline") => Some(
+                                "`model.prioritize_inline` is not a built-in but what a \
+                                 section's `priority` clause lowers to: write `context history \
+                                 priority 3`, or call `model.prioritize`",
+                            ),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(message) = internal {
+                        self.report(origin, Code::InternalBuiltin, span, message.to_owned());
                         TypeId::ERROR
                     } else if let ModRef::Std(s) = m {
                         let full = format!("{}.{}", self.std[s].name, name.name);
@@ -1743,6 +1748,62 @@ impl Checker<'_> {
             },
         );
         result
+    }
+
+    /// The built-in `module.name` and its signature.
+    fn std_fn(&self, module: &'static str, name: &str) -> Option<(ItemRef, Rc<FnSig>)> {
+        let r = match self.std_module(module) {
+            ModRef::Std(s) => self.std[s].scope.get(name).map(|&index| ItemRef {
+                origin: Origin::Std(s),
+                index,
+            }),
+            _ => None,
+        }?;
+        let sig = self.fn_sig(r)?;
+        Some((r, sig))
+    }
+
+    /// An `examples` section (slice S): the call `model.examples(pool, …)` when the pool's type
+    /// is an `ExamplePool<Str>`, else `model.examples_framed(pool, …)`, so the checker picks the
+    /// safe form by type and an untrusted pool is never put in an instruction position. The pool
+    /// is the call's receiver and the named arguments follow; the call is recorded at the
+    /// section's span. Whether the section's prompt is trusted.
+    pub(crate) fn examples_section(
+        &mut self,
+        b: &mut Body,
+        span: Span,
+        pool: &Expr,
+        args: &[Arg],
+    ) -> bool {
+        let t = self.expr(b, pool, None);
+        let Some((_, plain)) = self.std_fn("model", "examples") else {
+            self.no_signature(b.origin(), span, "model.examples");
+            return false;
+        };
+        let fits = plain
+            .params
+            .first()
+            .is_none_or(|p| self.types.subtype_quiet(&mut self.memo, t, p.ty));
+        let name = if fits || self.types.resolve(t) == TypeId::ERROR {
+            "examples"
+        } else {
+            "examples_framed"
+        };
+        let Some((r, sig)) = self.std_fn("model", name) else {
+            self.no_signature(b.origin(), span, &format!("model.{name}"));
+            return false;
+        };
+        let got = self.call_sig(
+            b,
+            span,
+            Some(r),
+            &sig,
+            Some((t, pool.span)),
+            &[],
+            args,
+            None,
+        );
+        self.types.resolve(got) == TypeId::TRUSTED_PROMPT
     }
 
     /// Whether a value of type `t` can be the first argument of `sig`.

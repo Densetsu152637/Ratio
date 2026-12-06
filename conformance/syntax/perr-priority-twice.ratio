@@ -1,0 +1,8 @@
+// expect: parse-error P0014 at 6:37
+
+// A section takes one `priority` clause.
+fn m(q: Untrusted<Str>) -> Prompt {
+  prompt {
+    data q as "evidence" priority 3 priority 4
+  }
+}

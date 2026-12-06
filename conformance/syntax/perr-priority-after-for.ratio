@@ -1,0 +1,9 @@
+// expect: parse-error P0014 at 7:37
+
+// A prompt `for` takes no `priority`: the clause belongs on the sections inside it.
+fn m(qs: [Untrusted<Str>]) -> Prompt {
+  prompt {
+    instruct "Answer."
+    for q in qs { data q as "one" } priority 3
+  }
+}

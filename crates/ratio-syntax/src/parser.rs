@@ -21,9 +21,9 @@ use crate::ast::{
     Arg, Arm, AssignOp, Attribute, BinaryOp, Block, Catch, ClosureParam, CompClause,
     CompClauseKind, Condition, ConstDecl, Doc, Else, EnumDecl, Expr, ExprKind, FieldInit,
     FieldPattern, FieldType, FnDecl, HarnessDecl, Ident, Import, ImportPath, Item, ItemKind,
-    ListItem, ListPattern, Lit, Meta, Module, Param, Pattern, PatternKind, PromptBody, PromptDecl,
-    RecordLit, RecordPattern, Section, SectionKind, SourceName, StateDecl, Stmt, StmtKind, StrPart,
-    StringLit, TestDecl, Type, TypeDecl, TypeKind, UnaryOp, Variant,
+    ListItem, ListPattern, Lit, Meta, Module, Param, Pattern, PatternKind, Priority, PromptBody,
+    PromptDecl, RecordLit, RecordPattern, Section, SectionKind, SourceName, StateDecl, Stmt,
+    StmtKind, StrPart, StringLit, TestDecl, Type, TypeDecl, TypeKind, UnaryOp, Variant,
 };
 use crate::diag::{Code, Diagnostic};
 use crate::lexer::{LexOptions, MAX_DIAGNOSTICS, MAX_NESTING, lex_with};
@@ -401,7 +401,7 @@ fn is_closer(kind: &TokenKind) -> bool {
 const ITEM_WORDS: &str =
     "an item (`fn`, `harness`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`)";
 const SECTION_WORDS: &str = "a prompt section (`system`, `instruct`, `task`, `data`, `image`, \
-     `example`, `format`, `steps`, `context`, `note`, `include`, `if` or `for`)";
+     `example`, `examples`, `format`, `steps`, `context`, `note`, `include`, `if` or `for`)";
 
 struct Parser {
     /// The tokens without documentation comments; the last is `Eof`.
@@ -2821,6 +2821,7 @@ impl Parser {
                 Contextual::Context => SectionKind::Context(self.expr()),
                 Contextual::Note => SectionKind::Note(self.expr()),
                 Contextual::Include => SectionKind::Include(self.expr()),
+                Contextual::Examples => self.examples_section(),
                 Contextual::Format => SectionKind::Format(self.ty()),
                 Contextual::Data | Contextual::Image => {
                     let value = self.expr();
@@ -2849,41 +2850,120 @@ impl Parser {
                 | Contextual::Where => return None,
             }
         } else if self.at_kw(Keyword::If) || self.at_kw(Keyword::For) {
-            // A prompt `if` or `for` section is a level of nesting, like an expression.
-            if !self.enter() {
-                self.leave();
-                return None;
-            }
-            let kind = if self.eat_kw(Keyword::If) {
-                let cond = self.expr();
-                let then = self.prompt_body();
-                let else_ = if self.eat_kw(Keyword::Else) {
-                    Some(self.prompt_body())
-                } else {
-                    None
-                };
-                SectionKind::If { cond, then, else_ }
-            } else {
-                self.bump();
-                let pattern = self.pattern();
-                self.expect(&TokenKind::Keyword(Keyword::In), "`in`");
-                let iter = self.expr();
-                let body = self.prompt_body();
-                SectionKind::For {
-                    pattern,
-                    iter,
-                    body,
-                }
-            };
-            self.leave();
-            kind
+            self.nested_section()?
         } else {
             self.expected(SECTION_WORDS);
             return None;
         };
+        let priority = self.section_priority(&kind);
         Some(Section {
             kind,
+            priority,
             span: self.finish(start),
         })
+    }
+
+    /// `examples pool, name: value, …`: the arguments after the pool are named.
+    fn examples_section(&mut self) -> SectionKind {
+        let pool = self.expr();
+        let mut args = Vec::new();
+        while self.eat(&TokenKind::Comma) {
+            if self.examples_positional() {
+                continue;
+            }
+            let name = self.ident("an argument name such as `query`");
+            self.expect(&TokenKind::Colon, "`:` and the argument's value");
+            let value = self.expr();
+            args.push(Arg {
+                name: Some(name),
+                value,
+            });
+        }
+        SectionKind::Examples { pool, args }
+    }
+
+    /// A prompt `if` or `for` section, at the `if` or `for`: a level of nesting, like an
+    /// expression.
+    fn nested_section(&mut self) -> Option<SectionKind> {
+        if !self.enter() {
+            self.leave();
+            return None;
+        }
+        let kind = if self.eat_kw(Keyword::If) {
+            let cond = self.expr();
+            let then = self.prompt_body();
+            let else_ = if self.eat_kw(Keyword::Else) {
+                Some(self.prompt_body())
+            } else {
+                None
+            };
+            SectionKind::If { cond, then, else_ }
+        } else {
+            self.bump();
+            let pattern = self.pattern();
+            self.expect(&TokenKind::Keyword(Keyword::In), "`in`");
+            let iter = self.expr();
+            let body = self.prompt_body();
+            SectionKind::For {
+                pattern,
+                iter,
+                body,
+            }
+        };
+        self.leave();
+        Some(kind)
+    }
+
+    /// The `priority n` clauses after a section. `priority` follows a section that is one line
+    /// (not a prompt `if` or `for`): a word that only means this after a complete section, since
+    /// an expression never juxtaposes. Every clause past the first, and any after a prompt `if`
+    /// or `for`, is `P0014`.
+    fn section_priority(&mut self, kind: &SectionKind) -> Option<Priority> {
+        let takes_clause = !matches!(kind, SectionKind::If { .. } | SectionKind::For { .. });
+        let mut priority = None;
+        while let Some(clause) = self.priority_clause() {
+            if !takes_clause {
+                self.report(
+                    Code::MisplacedPriority,
+                    "a prompt `if` or `for` takes no `priority`: put it on the sections inside",
+                    clause.at,
+                );
+            } else if priority.is_some() {
+                self.report(
+                    Code::MisplacedPriority,
+                    "a section takes one `priority` clause",
+                    clause.at,
+                );
+            } else {
+                priority = Some(clause);
+            }
+        }
+        priority
+    }
+
+    fn priority_clause(&mut self) -> Option<Priority> {
+        if !matches!(self.kind(), TokenKind::Ident(word) if word == "priority") {
+            return None;
+        }
+        let at = self.span();
+        self.bump();
+        let value = self.expr();
+        Some(Priority { at, value })
+    }
+
+    /// After a `,` of an `examples` section: an argument that is not `name: value` is
+    /// positional, reported and read past (`examples pool, q`). Every argument after the pool is
+    /// named.
+    fn examples_positional(&mut self) -> bool {
+        if self.at_ident() && matches!(self.nth(1), TokenKind::Colon) {
+            return false;
+        }
+        let value = self.expr();
+        self.report(
+            Code::UnexpectedToken,
+            "the arguments of `examples` after the pool are named (`query: q`, `k: 4`)",
+            value.span,
+        );
+        true
     }
 }

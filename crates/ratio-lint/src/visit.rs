@@ -457,5 +457,12 @@ fn walk_section<V: Visit + ?Sized>(v: &mut V, s: &Section, d: usize) {
             walk_expr(v, iter, d);
             walk_prompt(v, body, d);
         }
+        SectionKind::Examples { pool, args } => {
+            walk_expr(v, pool, d);
+            walk_args(v, args, d);
+        }
+    }
+    if let Some(p) = &s.priority {
+        walk_expr(v, &p.value, d);
     }
 }
