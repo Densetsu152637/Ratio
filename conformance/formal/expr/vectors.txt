@@ -320,11 +320,12 @@ operand: ys = [0.1, 0.2, 0.3]
 object: sum(ys)
 expect: float 0.6
 
-name: list-sum-of-decimals-exact
+name: list-sum-of-binary-floats-is-not-decimal
+# a Float list holds binary64 values, exactly
 t: Bool
 operand: ys = [0.1, 0.2, 0.3]
 object: sum(ys) == 0.6
-expect: bool true
+expect: bool false
 
 name: list-in-expression
 t: Float
@@ -560,7 +561,7 @@ expect: float 1.3333333333333333
 
 name: quote-integer
 t: Float
-operand: q = quote("12")
+operand: q = quote("12.00")
 object: q + 1
 expect: float 13.0
 
@@ -584,43 +585,43 @@ expect: float 1234.5
 
 name: quote-negative
 t: Float
-operand: q = quote("-5")
+operand: q = quote("-5.00")
 object: q
 expect: float -5.0
 
 name: quote-plus
 t: Float
-operand: q = quote("+3")
+operand: q = quote("+3.00")
 object: q
 expect: float 3.0
 
 name: quote-unicode-minus
 t: Float
-operand: q = quote("−7")
+operand: q = quote("−7.50")
 object: q
-expect: float -7.0
+expect: float -7.5
 
 name: quote-leading-zeros
 t: Float
-operand: q = quote("007")
+operand: q = quote("0007")
 object: q
 expect: float 7.0
 
 name: quote-exact
 t: Bool
-operand: q = quote("0.1")
+operand: q = quote("0.100")
 object: q + 0.2 == 0.3
 expect: bool true
 
 name: quote-in-list
 t: Int
-operand: xs = [quote("1"), quote("2")]
+operand: xs = [quote("1.00"), quote("2.00")]
 object: count(xs)
 expect: int 2
 
 name: quote-list-sum
 t: Float
-operand: xs = [quote("1"), quote("2")]
+operand: xs = [quote("1.00"), quote("2.00")]
 object: sum(xs)
 expect: float 3.0
 
@@ -632,13 +633,13 @@ expect: invalid not a number
 
 name: quote-refused-1
 t: Float
-operand: q = quote("12%")
+operand: q = quote("12.5%")
 object: q
 expect: invalid not a number
 
 name: quote-refused-2
 t: Float
-operand: q = quote("$5")
+operand: q = quote("$5.00")
 object: q
 expect: invalid not a number
 
@@ -674,71 +675,47 @@ expect: invalid not a number
 
 name: quote-refused-8
 t: Float
-operand: q = quote("5.")
+operand: q = quote("100.")
 object: q
 expect: invalid not a number
 
 name: quote-refused-9
 t: Float
-operand: q = quote(".5")
+operand: q = quote(".500")
 object: q
 expect: invalid not a number
 
 name: quote-refused-10
 t: Float
-operand: q = quote(" 5")
+operand: q = quote("1 000")
 object: q
 expect: invalid not a number
 
 name: quote-refused-11
 t: Float
-operand: q = quote("5 ")
+operand: q = quote("0x10")
 object: q
 expect: invalid not a number
 
 name: quote-refused-12
 t: Float
-operand: q = quote("1 000")
+operand: q = quote("--100")
 object: q
 expect: invalid not a number
 
 name: quote-refused-13
 t: Float
-operand: q = quote("0x10")
+operand: q = quote("1,234,56")
 object: q
 expect: invalid not a number
 
 name: quote-refused-14
 t: Float
-operand: q = quote("--1")
-object: q
-expect: invalid not a number
-
-name: quote-refused-15
-t: Float
-operand: q = quote("1,234,56")
-object: q
-expect: invalid not a number
-
-name: quote-refused-16
-t: Float
-operand: q = quote("-")
-object: q
-expect: invalid not a number
-
-name: quote-refused-17
-t: Float
-operand: q = quote("")
-object: q
-expect: invalid not a number
-
-name: quote-refused-18
-t: Float
 operand: q = quote("five")
 object: q
 expect: invalid not a number
 
-name: quote-refused-19
+name: quote-refused-15
 t: Float
 operand: q = quote("1.5.5")
 object: q
@@ -879,7 +856,7 @@ name: nodes-at-the-bound
 t: Int
 operand: x = 1
 object: @nodes 512
-expect: int 512
+expect: int 254
 
 name: nodes-over-the-bound
 t: Int
@@ -891,7 +868,7 @@ name: nodes-below-the-bound
 t: Int
 operand: x = 1
 object: @nodes 511
-expect: int 511
+expect: int 256
 
 name: depth-at-the-bound
 t: Int

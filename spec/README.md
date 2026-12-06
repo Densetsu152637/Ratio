@@ -16,7 +16,7 @@ version 2. (The number is the next free at the time of writing; it is assigned a
   preparation and its bounds, the `Quote` number grammar, the conversion to `Int`, `Float` and
   `Bool`, the literal policy a model's object will be held to, the bounds, the codes and the step
   charges). `regex`, `constraint` and `via` still raise `Unsupported`.
-- Effects: `formal.eval` over the local evaluator is `@local` and no longer a secrecy sink; the
+- Effects: `formal.eval` over the local evaluator is `@pure` and no longer a secrecy sink; the
   solver route is a tool call and the sink. Every closure hash changes (the table's attribute
   digest does), so a scorer hash saved in an earlier report no longer matches.
 - Library: `Evaluator` joins the enums the interpreter builds values of; a package that does not

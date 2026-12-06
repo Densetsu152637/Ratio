@@ -994,9 +994,57 @@ impl Machine<'_> {
                     self.eval(b)
                 }
             }
-            Kind::Bin(op, a, b) => self.binary(*op, a, b, n),
+            Kind::Bin(op, a, b) => {
+                if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::And | Op::Or) {
+                    self.chain(n)
+                } else {
+                    self.binary(*op, a, b, n)
+                }
+            }
             Kind::Call(name, args) => self.call(name, args, n).map(Val::Num),
         }
+    }
+
+    /// A left-leaning run of `+ - * /` or `and`/`or`, read from its leftmost operand outward, so
+    /// that a long sum is no deeper in the machine than it is long on the page.
+    fn chain(&self, top: &Node) -> Result<Val, FormalError> {
+        let chainable =
+            |o: Op| matches!(o, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::And | Op::Or);
+        let mut spine: Vec<(Op, &Node, &Node)> = Vec::new();
+        let mut cur = top;
+        while let Kind::Bin(op, l, r) = &cur.kind {
+            if !chainable(*op) {
+                break;
+            }
+            spine.push((*op, r, cur));
+            cur = l;
+        }
+        let mut acc = self.eval(cur)?;
+        for (op, r, node) in spine.into_iter().rev() {
+            acc = match (op, acc) {
+                (Op::And, Val::Bool(x)) => Val::Bool(x && self.boolean(r)?),
+                (Op::Or, Val::Bool(x)) => Val::Bool(x || self.boolean(r)?),
+                (_, Val::Num(x)) => {
+                    let y = self.num(r)?;
+                    let v = match op {
+                        Op::Add => x.add(y),
+                        Op::Sub => x.sub(y),
+                        Op::Mul => x.mul(y),
+                        _ => x.div(y),
+                    };
+                    Val::Num(v.map_err(|e| refused(e, op.text(), node))?)
+                }
+                _ => {
+                    return Err(err(
+                        Code::Evaluation,
+                        "operands of different types",
+                        node.start,
+                        node.end,
+                    ));
+                }
+            };
+        }
+        Ok(acc)
     }
 
     fn binary(&self, op: Op, a: &Node, b: &Node, n: &Node) -> Result<Val, FormalError> {

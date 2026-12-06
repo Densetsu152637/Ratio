@@ -155,7 +155,7 @@ fn program_of(v: &Vector) -> String {
         .map(|(n, s)| format!("{n}: {s}"))
         .collect();
     let mut src = String::from(HELPERS);
-    write!(
+    writeln!(
         src,
         "fn main() -> {} {{ formal.eval::<{}>(FormalKind.{}, {}, {{ {} }}).value }}\n",
         v.t,
@@ -434,9 +434,6 @@ pub harness via(n: Int) -> Float {
 pub harness constraint_without_via(n: Int) -> Bool {
   formal.eval::<Bool>(kind_of(n + 1), "a", { a: 1 }).value
 }
-pub harness wrong_type(n: Int) -> Str {
-  formal.eval::<Str>(kind_of(n), "a", { a: 1 }).value
-}
 pub harness wrong_type_float(n: Int) -> Bool {
   formal.eval::<Bool>(kind_of(n), "a", { a: 1 }).value
 }
@@ -445,8 +442,9 @@ pub harness wrong_type_float(n: Int) -> Bool {
     let raised = |name: &str| support::raised(&p, name, vec![Value::int(0)], Limits::default());
     assert_eq!(raised("via"), "Unsupported");
     assert_eq!(raised("constraint_without_via"), "Unsupported");
-    // A `T` the kind cannot produce, behind a kind that is not a literal: `Invalid`.
-    assert_eq!(raised("wrong_type"), "Invalid");
+    // A `T` an `expr` object cannot produce is refused by the checker (`C0015`); a kind that is not
+    // a literal is only known when the call runs, where the result is `Bool` here and the
+    // object a number: `Invalid`.
     assert_eq!(raised("wrong_type_float"), "Invalid");
 }
 

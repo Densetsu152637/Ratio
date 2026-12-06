@@ -40,9 +40,6 @@ const LOCAL: &[&str] = &[
     "model.list",
     "model.current",
     "model.can_reason",
-    // The local evaluator takes numbers, quotes and computed values, and computes on the machine;
-    // its solver route is a tool call, which the engine's own guard refuses labelled values at.
-    "formal.eval",
     "tools.read_file",
     "tools.list_dir",
     "tools.glob",
@@ -424,9 +421,6 @@ const EFFECTS: &[(&str, &str)] = &[
     ("think.verify", "model secrecy_sink"),
     ("think.answer_from", "model secrecy_sink"),
     ("think.formalise", "model secrecy_sink"),
-    // The local evaluator keeps its arguments on the machine (`@local`); a solver (`via`) is
-    // reached through the engine's `tools.mcp_call` path, which is the secrecy sink.
-    ("formal.eval", "other"),
     ("think.counterexample", "model secrecy_sink"),
     ("think.consensus", "model secrecy_sink"),
     ("think.reconcile", "model secrecy_sink"),
@@ -581,14 +575,17 @@ fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
         };
         let excepted = STORES.iter().chain(SCHEDULER).any(|n| *n == b.name);
         let combinator = needs.starts_with("as ") && !needs.contains("effect") && !excepted;
-        if has("pure") != (needs == "pure" || combinator) {
+        // `formal.eval` is `pure` over the local evaluator; its solver route (`via`) is a tool call
+        // the engine's own guard makes a secrecy sink, and arrives with the MCP seam.
+        let pure_now = needs == "pure" || needs.starts_with("pure, or tool:") || combinator;
+        if has("pure") != pure_now {
             problems.push(format!(
                 "{}: @pure is {}, Needs is `{needs}`",
                 b.name,
                 has("pure")
             ));
         }
-        let pure_ok = needs == "pure" || combinator;
+        let pure_ok = pure_now;
         if pure_ok && b.attrs.iter().any(|a| a == "effect" || a == "tool") {
             problems.push(format!("{}: pure in chapter 06 but has effects", b.name));
         }
