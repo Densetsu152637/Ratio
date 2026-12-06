@@ -91,7 +91,7 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
         }
         Repr::Tuple(a) => array(p, a.items.iter(), out),
         Repr::List(l) => list_array(p, l, out),
-        Repr::Record(r) | Repr::Computed(r) => {
+        Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => {
             out.push('{');
             for (i, (n, x)) in r.layout.names.iter().zip(r.items.iter()).enumerate() {
                 if full(out) {
@@ -664,7 +664,7 @@ pub(crate) fn encode(
             Json::Object(entries.into_boxed_slice())
         }
         // A `Quote` encodes as its record (for logs and events); it never decodes back.
-        (Type::Quote, Repr::Record(r)) => {
+        (Type::Quote, Repr::Quote(r)) => {
             let mut entries = Vec::new();
             for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
                 let node = match &x.repr {
@@ -992,7 +992,7 @@ impl Decoder<'_> {
                 let i = *next;
                 *next += 1;
                 match outcomes.get(i) {
-                    Some(v) if matches!(v.repr, Repr::Record(_)) => {
+                    Some(v) if matches!(v.repr, Repr::Quote(_)) => {
                         return Some(v.clone().with_labels(labels));
                     }
                     Some(v) => {

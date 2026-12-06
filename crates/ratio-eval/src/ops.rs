@@ -86,7 +86,7 @@ pub(crate) fn eq(a: &Value, b: &Value) -> bool {
             x.items.len() == y.items.len()
                 && x.items.iter().zip(y.items.iter()).all(|(p, q)| eq(p, q))
         }
-        (Repr::Computed(x), Repr::Computed(y)) => {
+        (Repr::Computed(x), Repr::Computed(y)) | (Repr::Quote(x), Repr::Quote(y)) => {
             x.items.iter().zip(y.items.iter()).all(|(p, q)| eq(p, q))
         }
         (Repr::Record(x), Repr::Record(y)) => {
@@ -215,7 +215,9 @@ pub(crate) fn cmp_natural(a: &Value, b: &Value) -> Ordering {
         }
         (Repr::Tuple(x), Repr::Tuple(y)) => lex(x.items.iter().cloned(), y.items.iter().cloned()),
         (Repr::List(x), Repr::List(y)) => lex(x.to_vec().into_iter(), y.to_vec().into_iter()),
-        (Repr::Record(x), Repr::Record(y)) => lex(x.items.iter().cloned(), y.items.iter().cloned()),
+        (Repr::Record(x), Repr::Record(y)) | (Repr::Quote(x), Repr::Quote(y)) => {
+            lex(x.items.iter().cloned(), y.items.iter().cloned())
+        }
         _ => kind_rank(a).cmp(&kind_rank(b)),
     }
 }

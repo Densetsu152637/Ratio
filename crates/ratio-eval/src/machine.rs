@@ -1484,7 +1484,7 @@ impl Machine {
         loc: Loc,
         seen: &mut Labels,
     ) -> Result<bool, RtError> {
-        if !matches!(v.repr, Repr::Record(_)) {
+        if !matches!(v.repr, Repr::Record(_) | Repr::Quote(_)) {
             return Ok(false);
         }
         for (name, q) in fields {
@@ -2567,6 +2567,15 @@ impl Machine {
                 &self.p,
                 Kind::Invalid,
                 "a `Computed` is read, never assigned into: only an evaluator makes one",
+                r.labels,
+                loc,
+            ));
+        }
+        if matches!(r.repr, Repr::Quote(_)) {
+            return Err(raise(
+                &self.p,
+                Kind::Invalid,
+                "a `Quote` is read, never assigned into: only a check against evidence makes one",
                 r.labels,
                 loc,
             ));
@@ -5033,7 +5042,7 @@ fn unary_value(p: &Prepared, op: UnOp, v: &Value, loc: Loc) -> Result<Value, RtE
 /// record's labels).
 fn field_value(p: &Prepared, v: &Value, name: &str, loc: Loc) -> Result<Value, RtError> {
     match &v.repr {
-        Repr::Record(_) | Repr::Computed(_) => Ok(v
+        Repr::Record(_) | Repr::Computed(_) | Repr::Quote(_) => Ok(v
             .field(name)
             .unwrap_or_else(|| Value::none().with_labels(v.labels))),
         _ => Err(raise(

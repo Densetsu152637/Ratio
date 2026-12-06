@@ -76,7 +76,9 @@ pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
                     .collect::<Result<_, String>>()?,
             )],
         ),
-        Repr::Record(r) => tag(
+        // A `Quote` is written as the record it always was, so a digest holding one is
+        // unchanged; it decodes to a plain record, never to a `Quote`.
+        Repr::Record(r) | Repr::Quote(r) => tag(
             "r",
             [J::Obj(
                 r.layout
@@ -356,5 +358,29 @@ mod tests {
         let inside = Value::list(vec![v]).unwrap();
         let text = encode(&inside, false).unwrap().text();
         assert!(!text.contains(&digest), "{text}");
+    }
+
+    /// A `Quote` is written as the record it always was (the tag `"r"`), so the digests of a
+    /// request or an output holding one are those of earlier tapes; it decodes to a plain
+    /// record, never to a `Quote`.
+    #[test]
+    fn a_quote_is_encoded_as_its_record() {
+        let heap = Heap::unmetered();
+        let layout = Arc::new(crate::value::Layout {
+            names: ["end", "start", "text"]
+                .into_iter()
+                .map(Arc::from)
+                .collect(),
+        });
+        let items = vec![Value::int(7), Value::int(4), Value::text("cat")];
+        let record = Value::new_record(&heap, Arc::clone(&layout), items.clone()).unwrap();
+        let quote = Value::quote_of(&heap, layout, items).unwrap();
+        for labels in [false, true] {
+            let text = encode(&quote, labels).unwrap().text();
+            assert_eq!(text, encode(&record, labels).unwrap().text());
+            assert!(text.starts_with("[\"r\","), "{text}");
+        }
+        let back = decode(&encode(&quote, false).unwrap()).unwrap();
+        assert!(matches!(back.repr, Repr::Record(_)));
     }
 }
