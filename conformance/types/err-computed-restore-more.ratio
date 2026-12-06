@@ -1,13 +1,16 @@
+// expect: check-error C0057 at 18:11
 // expect: check-error C0057 at 19:11
 // expect: check-error C0057 at 20:11
-// expect: check-error C0057 at 21:11
-// expect: check-error C0057 at 32:11
+// expect: check-error C0038 at 25:3
+// expect: check-error C0038 at 29:3
 // expect: check-error C0057 at 33:11
-// expect: check-error C0057 at 38:41
+// expect: check-error C0057 at 34:11
+// expect: check-error C0057 at 43:59
 
 // A model reply may not hold a `Computed` in `model.chat_as`, `model.cascade` or `think.steps`
-// either, and a generic function that decodes or asks for a reply at its type parameter is
-// refused where it is instantiated at a type holding one: called, or named as a value.
+// either. A generic function that decodes or asks for a reply at its type parameter has its own
+// error in its body (`T` has no schema), and is also refused where it is instantiated at a type
+// holding one; a generic that keeps a value is refused where it is named as a value.
 
 type Figure = { n: Computed<Float> }
 
@@ -32,7 +35,11 @@ fn instantiated(j: Json, p: Prompt) -> Int {
   0
 }
 
+fn keep<T>(f: fn() -> T) -> T {
+  cached("k", f, scope: session)
+}
+
 fn by_value() -> Int {
-  let k: fn(Json) -> Untrusted<Figure> = decode_as
+  let k: fn(fn() -> Computed<Float>) -> Computed<Float> = keep
   0
 }
