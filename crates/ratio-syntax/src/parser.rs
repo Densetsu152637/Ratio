@@ -2900,26 +2900,25 @@ impl Parser {
         };
         // `priority n` follows a section that is one line (not a prompt `if` or `for`): a word
         // that only means this after a complete section, since an expression never juxtaposes.
-        let priority = if matches!(kind, SectionKind::If { .. } | SectionKind::For { .. }) {
-            if let Some(misplaced) = self.priority_clause() {
+        // Every clause past the first, and any after a prompt `if` or `for`, is `P0014`.
+        let takes_clause = !matches!(kind, SectionKind::If { .. } | SectionKind::For { .. });
+        let mut priority = None;
+        while let Some(clause) = self.priority_clause() {
+            if !takes_clause {
                 self.report(
                     Code::MisplacedPriority,
                     "a prompt `if` or `for` takes no `priority`: put it on the sections inside",
-                    misplaced.at,
+                    clause.at,
                 );
+            } else if priority.is_some() {
+                self.report(
+                    Code::MisplacedPriority,
+                    "a section takes one `priority` clause",
+                    clause.at,
+                );
+            } else {
+                priority = Some(clause);
             }
-            None
-        } else {
-            self.priority_clause()
-        };
-        if priority.is_some()
-            && let Some(second) = self.priority_clause()
-        {
-            self.report(
-                Code::MisplacedPriority,
-                "a section takes one `priority` clause",
-                second.at,
-            );
         }
         Some(Section {
             kind,
@@ -2938,15 +2937,11 @@ impl Parser {
         Some(Priority { at, value })
     }
 
-    /// After a `,` of an `examples` section: a positional argument, reported and read past
-    /// (`examples pool, q`). Every argument after the pool is named.
+    /// After a `,` of an `examples` section: an argument that is not `name: value` is
+    /// positional, reported and read past (`examples pool, q`). Every argument after the pool is
+    /// named.
     fn examples_positional(&mut self) -> bool {
-        let named = self.at_ident() && matches!(self.nth(1), TokenKind::Colon);
-        let ends = matches!(
-            self.nth(1),
-            TokenKind::Comma | TokenKind::Semi { .. } | TokenKind::RBrace | TokenKind::Eof
-        ) || matches!(self.nth(1), TokenKind::Ident(word) if word == "priority");
-        if named || (self.at_ident() && !ends) {
+        if self.at_ident() && matches!(self.nth(1), TokenKind::Colon) {
             return false;
         }
         let value = self.expr();
