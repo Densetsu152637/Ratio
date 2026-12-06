@@ -43,7 +43,8 @@ prompt pub raise repeat return test true try type var while with`.
 | `state` | at the start of an item (`state: T = …`) | the `state` module (`state.get()`) |
 | `par`, `race` | when the next token is `{` | the functions `par([…])`, `race([…])` |
 | `timeout` | after `with` | an ordinary name |
-| `system instruct task data example format steps context note include image` | at the start of a prompt section | ordinary names (`context.main()` inside a prompt section is the `context` section followed by an expression) |
+| `system instruct task data example examples format steps context note include image` | at the start of a prompt section | ordinary names (`context.main()` inside a prompt section is the `context` section followed by an expression) |
+| `priority` | after a complete prompt section, on its line | an ordinary name (`let priority = 3`) |
 | `where` | directly after the `}` that closes the body of a `fn` or `harness` item | an ordinary name (`let where = 1`) |
 
 **Members.** After `.`, `?.` and `::`, any keyword is an identifier, so `model.loop`,
@@ -367,7 +368,8 @@ field_pattern   = IDENT , [ ":" , pattern ] ;
 
 (* Prompts, chapter 05 *)
 prompt_expr     = "prompt" , prompt_body ;
-prompt_body     = "{" , [ section , { ";" , section } , [ ";" ] ] , "}" ;
+prompt_body     = "{" , [ prompt_section , { ";" , prompt_section } , [ ";" ] ] , "}" ;
+prompt_section  = section , [ "priority" , expr ] ;   (* not after an "if" or "for" section *)
 section         = "system" , expr
                 | "instruct" , expr
                 | "task" , expr
@@ -379,6 +381,7 @@ section         = "system" , expr
                 | "context" , expr
                 | "note" , expr
                 | "include" , expr
+                | "examples" , expr , { "," , IDENT , ":" , expr }
                 | "if" , expr , prompt_body , [ "else" , prompt_body ]
                 | "for" , pattern , "in" , expr , prompt_body ;
 ```
@@ -475,6 +478,18 @@ section         = "system" , expr
 15. **`where`.** Directly after the `}` of a `fn` or `harness` item's body, `where` (on the same
     line or the next) opens a block of `let` statements (anything else there is `P0013`).
     Everywhere else `where` is an identifier.
+16. **Section clauses.** `priority` is a keyword only directly after a complete section other than
+    a prompt `if` or `for`, on the same line: an expression never juxtaposes with a name, so
+    `data x priority 3` cannot be read another way, and `priority` stays an ordinary name
+    everywhere else. A second clause on one section, and a clause after a prompt `if` or `for`
+    (whose sections take their own), are `P0014`. The clause is the section's `include` of
+    `model.prioritize(prompt { section }, n)`, spliced without the included mark (chapter 05,
+    *Fitting a prompt*), and the
+    section it follows renders as written in place. `examples` is a section word at the start of a
+    prompt section, like the others; its arguments are named, in any order, after the pool, and it
+    stands for `include model.examples(pool, …)` when the pool is an `ExamplePool<Str>` and for
+    `include model.examples_framed(pool, …)` for any other pool (chapter 05, *Dynamic examples*);
+    a positional argument after the pool is `P0001`.
 
 ### Constants
 

@@ -1,0 +1,16 @@
+// expect: value [0]
+
+// `include x priority n` gives the sections of `x` the priority: `inner` is written last, but
+// its priority (8) is above the default (5), so `model.fit` drops `first` (unit 0).
+fn blob(c: Str) -> Str { text.repeat(c, 400) }
+
+fn main() -> [Int] {
+  let inner = prompt { data blob("b") as "inner" }
+  let p = prompt {
+    instruct "Continue."
+    data blob("a") as "first"
+    include inner priority 8
+  }
+  let f = model.fit(p, 150, count: estimate)
+  list.map(f.trims, |t| t.index)
+}

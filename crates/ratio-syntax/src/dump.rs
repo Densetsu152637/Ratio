@@ -69,6 +69,7 @@
 //! prompt-body = (prompt-body [SECTION …])
 //! section  = (system E) | (instruct E) | (task E) | (data E LABEL) | (image E LABEL)
 //!          | (example IN OUT) | (format TYPE) | (steps E) | (context E) | (note E) | (include E)
+//!          | (examples E [ARG …]) | (priority E SECTION)
 //!          | (if-section E PROMPT-BODY ELSE) | (for-section PATTERN E PROMPT-BODY)
 //! ```
 //!
@@ -758,7 +759,17 @@ impl Dump {
     }
 
     fn section(&mut self, section: &Section) {
-        match &section.kind {
+        match &section.priority {
+            None => self.section_kind(&section.kind),
+            Some(priority) => self.node("priority", |d| {
+                d.expr(&priority.value);
+                d.section_kind(&section.kind);
+            }),
+        }
+    }
+
+    fn section_kind(&mut self, kind: &SectionKind) {
+        match kind {
             SectionKind::System(e) => self.node("system", |d| d.expr(e)),
             SectionKind::Instruct(e) => self.node("instruct", |d| d.expr(e)),
             SectionKind::Task(e) => self.node("task", |d| d.expr(e)),
@@ -779,6 +790,10 @@ impl Dump {
             SectionKind::Context(e) => self.node("context", |d| d.expr(e)),
             SectionKind::Note(e) => self.node("note", |d| d.expr(e)),
             SectionKind::Include(e) => self.node("include", |d| d.expr(e)),
+            SectionKind::Examples { pool, args } => self.node("examples", |d| {
+                d.expr(pool);
+                d.seq(args, Self::arg);
+            }),
             SectionKind::If { cond, then, else_ } => self.node("if-section", |d| {
                 d.expr(cond);
                 d.prompt_body(then);

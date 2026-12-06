@@ -15,6 +15,14 @@ prompt everything(path: Str, body: Untrusted<Str>) {
   context context.main()
   note "Be brief."
   include other(path)
+  examples pool
+  examples pool, query: body, k: 4
+  examples pool, k: 2, query: body, by: ExampleSelect.tagged, tags: ["a"]
+  data body as path priority 7
+  context context.main() priority 3
+  include other(path) priority 9
+  example "input" -> "output" priority 2
+  examples pool, query: body priority n + 1
   if verbose { note "More detail." }
   if verbose { note "More." } else { note "Less." }
   for f in files { data f }

@@ -1,0 +1,8 @@
+// expect: parse-error P0001 at 6:20
+
+// The arguments of `examples` after the pool are named (`query: q`).
+fn m(pool: ExamplePool<Str>, q: Untrusted<Str>) -> Prompt {
+  prompt {
+    examples pool, q
+  }
+}

@@ -1,0 +1,28 @@
+// expect: check-error C0058 at 17:40
+// expect: check-error C0058 at 27:40
+
+// An `examples` section is the `include model.examples(…)` it stands for: a model effect's
+// result, with no label, so a quote grounded in the prompt is as stated as that result whatever
+// labels `ground` names. The section and the call written out give the same diagnostic.
+
+type Figures = { a: Quote, b: Quote }
+
+fn grounded_with_examples(pool: ExamplePool<Str>, q: Untrusted<Str>) -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  let f = model.generate_as::<Figures>(prompt {
+    instruct "Copy the two figures."
+    examples pool, query: q, k: 2
+    data file as "report"
+  }, { quote: { ground: ["report"] } })
+  formal.eval::<Float>(expr, "a", { a: f.a })
+}
+
+fn grounded_with_the_call(pool: ExamplePool<Str>, q: Untrusted<Str>) -> Computed<Float> {
+  let file = tools.read_file("report.md").text
+  let f = model.generate_as::<Figures>(prompt {
+    instruct "Copy the two figures."
+    include model.examples(pool, query: q, k: 2)
+    data file as "report"
+  }, { quote: { ground: ["report"] } })
+  formal.eval::<Float>(expr, "a", { a: f.a })
+}

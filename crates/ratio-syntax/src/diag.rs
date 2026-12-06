@@ -69,11 +69,14 @@ pub enum Code {
     BarePlaceholder,
     /// A `where` block that holds something other than `let` statements.
     WhereNotLet,
+    /// A `priority` clause where none may stand: a second one on a section, or one after a
+    /// prompt `if` or `for` (slice S).
+    MisplacedPriority,
 }
 
 impl Code {
     /// Every code, in numeric order (the `L` codes, then the `P` codes).
-    pub const ALL: [Code; 29] = [
+    pub const ALL: [Code; 30] = [
         Code::UnexpectedCharacter,
         Code::UnterminatedString,
         Code::InvalidEscape,
@@ -103,6 +106,7 @@ impl Code {
         Code::TwoPlaceholders,
         Code::BarePlaceholder,
         Code::WhereNotLet,
+        Code::MisplacedPriority,
     ];
 
     /// The code as written in diagnostics and conformance files (`L0001`, `P0001`).
@@ -138,6 +142,7 @@ impl Code {
             Code::TwoPlaceholders => "P0011",
             Code::BarePlaceholder => "P0012",
             Code::WhereNotLet => "P0013",
+            Code::MisplacedPriority => "P0014",
         }
     }
 

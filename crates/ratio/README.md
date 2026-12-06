@@ -110,6 +110,11 @@ reply's text), and is taped as the host's reply facts (text, usage, finish) from
 replay both build it: `TAPE_VERSION` 8 (the `Host` trait and `HOST_API_VERSION` are unchanged).
 `Finish` joins the runtime enums.
 
+Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
+parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`
+section kind a `priority` clause lowers to. Only a package that uses the clause gets a new hash;
+no `HOST_API_VERSION`, `TAPE_VERSION` or `IR_VERSION` change.
+
 Slice X adds `model.example_pool`, `model.examples` and `model.examples_framed` (verified pools of
 few-shot examples, chosen by similarity or tag) with the `Example`, `ExamplePool`, `ExampleSelect`
 and `ExampleOrder` shared types, and bumps `TAPE_VERSION` to 7 for the `select` event (the `Host`

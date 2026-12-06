@@ -42,6 +42,7 @@ prompt fix_request(issue: UserText, failing: Untrusted<Str>, files: [Untrusted<F
 | `context` | `Transcript` or `Conversation` | The messages, as prior turns of the request, each with its own trust (untrusted texts stay framed as they are in the transcript) | Supplying history |
 | `note` | trusted `Str` | A short line after the instruction | Reminders, constraints |
 | `include` | `Prompt` | The other prompt's sections, in place; including an untrusted prompt makes the result a `Prompt`. Its `context` sections, however deeply included, are not prior turns: each message is framed as data in place (rule 6) | Composition |
+| `examples` | an example pool, then named arguments | The examples `model.examples` chooses for a query, as `example` sections (a trusted pool), or `model.examples_framed`'s data sections (any other pool); chosen by the pool's type (see *Dynamic examples*) | Few-shot demonstrations chosen per input |
 
 **Framing** uses the engine's own helpers, so Ratio and the native loop frame data identically.
 **Defusing** inserts `\` right after an **opener** that could start a tag or a marker, and
@@ -135,6 +136,21 @@ untrusted `context` renders as framed data (rule 6 above), so
 blocks, not as prior turns. Rule 6 protects against a prompt value from elsewhere, so
 `prioritize` never lifts the mark.
 
+**The `priority` clause.** `priority n` after a section is the same priority, written where the
+section is: `data evidence as "evidence" priority 7` and `context history priority 3` (chapter 02,
+rule 16). `n` is an expression; a literal outside 1 to 9 (a negated literal such as `-1`
+included) is a check error, and so is a clause on a
+section that is never trimmed (`system`, `instruct`, `task`, `format`, `steps`, `note`;
+`C0059`). A clause may follow an `include` (`include x priority 3`) or an `examples` section, and
+applies to the sections they bring. It lowers to an `include` of `model.prioritize(prompt { section }, n)` that adds no included
+mark: the section renders **exactly as written in place** (a `context` is prior turns, as without
+the clause), where the written-out `include model.prioritize(prompt { context history }, 3)`
+renders as data. The splice adds no mark and removes none, so the sections of
+`include x priority 3` stay marked as `include x` marks them, and an untrusted `context` in `x`
+stays framed as data. The priority is not part of the rendered form (the hash is unchanged), and
+its labels become the prompt's own, as for `model.prioritize`. The unmarked splice has no source
+form: `model.prioritize_inline` is not a built-in, and naming it is `C0052`.
+
 **Evidence.** A text `data` section `model.fit` cut grounds a `Quote` only as far as the text it
 kept: the marker line is not evidence, and neither is a section it dropped (see "Quoted fields"
 under "Structured generation").
@@ -227,6 +243,15 @@ does; it stays framed data.
 `example a -> b` sections are instruction positions: both sides must be trusted. Choosing which
 examples to show for each input is `model.examples`: it picks `k` examples from a **pool** by
 similarity to the input (or by tag) and returns a prompt of `example` sections.
+
+**The `examples` section.** `examples pool, query: q, k: 4` in a prompt body stands for the
+call: `include model.examples(pool, query: q, k: 4)` when the pool's static type is an
+`ExamplePool<Str>`, and `include model.examples_framed(pool, query: q, k: 4)` for any other pool,
+so the checker picks the safe form by type and an author cannot put an untrusted pool in an
+instruction position by choosing the wrong built-in. The arguments after the pool are named, in
+any order, and are those of the built-in (`query`, `k`, `by`, `tags`, `order`, `diversity`); the
+section may carry a `priority` clause (chapter 02, rule 16). It lowers to the same Core IR as the
+call written out.
 
 **Pools are verified.** An example is `{ input, output, tags, verified? }`, and it enters a pool
 only with the `Verified` that `model.verify_example(example, checks)` binds to it. That
