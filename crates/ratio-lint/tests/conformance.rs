@@ -96,7 +96,7 @@ fn header(text: &str, label: &str) -> Result<Case, String> {
                     while let Some(word) = rest.next() {
                         match (*word, rest.next()) {
                             ("level", Some(level)) => want.level = Some((*level).to_owned()),
-                            ("in", Some(file)) => want.file = (*file).to_owned(),
+                            ("in", Some(file)) => (*file).clone_into(&mut want.file),
                             _ => return Err(format!("{label}: bad expectation `{expect}`")),
                         }
                     }
@@ -334,11 +334,7 @@ fn run(
         .iter()
         .map(|g| (g.0.clone(), g.1.clone(), g.2, g.3))
         .collect();
-    if got_places != want {
-        failures.push(format!(
-            "{label}: findings differ\n  expected {want:?}\n  got      {got:?}"
-        ));
-    } else {
+    if got_places == want {
         let mut with_levels: Vec<&Want> = case.wants.iter().collect();
         with_levels.sort_by_key(|w| (w.file.clone(), w.code.clone(), w.line, w.col));
         for (w, g) in with_levels.iter().zip(&got) {
@@ -351,6 +347,10 @@ fn run(
                 ));
             }
         }
+    } else {
+        failures.push(format!(
+            "{label}: findings differ\n  expected {want:?}\n  got      {got:?}"
+        ));
     }
     for w in &case.wants {
         positive.insert(w.code.clone());
@@ -373,13 +373,13 @@ fn run(
             if file.path != "main.ratio" {
                 continue;
             }
-            let fixes: Vec<&ratio_lint::Fix> = file
+            let to_apply: Vec<&ratio_lint::Fix> = file
                 .findings
                 .iter()
                 .filter(|f| f.rule.code == code)
                 .filter_map(|f| f.fix.as_ref())
                 .collect();
-            match apply(&main.1, &fixes) {
+            match apply(&main.1, &to_apply) {
                 Some(done) => text = done.text,
                 None => failures.push(format!("{label}: the fixes of {code} do not parse")),
             }
@@ -422,8 +422,10 @@ fn the_lint_corpus_reports_what_it_expects() {
     for group in entries(&corpus()).into_iter().filter(|p| p.is_dir()) {
         for path in entries(&group) {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let is_case =
-                path.is_dir() || (name.ends_with(".ratio") && !name.ends_with(".fixed.ratio"));
+            let is_ratio = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("ratio"));
+            let is_case = path.is_dir() || (is_ratio && !name.ends_with(".fixed.ratio"));
             if !is_case {
                 continue;
             }

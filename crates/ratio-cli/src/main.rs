@@ -142,8 +142,7 @@ fn help(topic: Option<&str>) -> u8 {
             CLEAN
         }
         Some("run") => {
-            say("`ratio run` is not implemented yet (a later stage).
-");
+            say("`ratio run` is not implemented yet (a later stage).\n");
             CLEAN
         }
         Some(other) => {

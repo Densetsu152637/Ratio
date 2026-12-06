@@ -60,6 +60,10 @@ Exit status: 0 when there is no check error, no `deny` finding and warnings are 
 const MAX_CONFIG_READ: u64 = rl::MAX_CONFIG_BYTES as u64;
 
 #[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line flags"
+)]
 struct Args {
     json: bool,
     std: bool,
@@ -496,12 +500,11 @@ fn run(a: &Args) -> u8 {
                 }
             }
             if a.fix {
-                match fix_package(a, t, &options[i], &loaded, &checked, &report, &mut counts) {
-                    Ok(()) => {}
-                    Err(problem) => {
-                        eprintln!("ratio lint: {problem}");
-                        abandoned = true;
-                    }
+                if let Err(problem) =
+                    fix_package(a, t, &options[i], &loaded, &checked, &report, &mut counts)
+                {
+                    eprintln!("ratio lint: {problem}");
+                    abandoned = true;
                 }
             }
         }
@@ -513,7 +516,8 @@ fn run(a: &Args) -> u8 {
         let changed: Vec<String> = counts
             .hash_changed
             .iter()
-            .map(|f| render::string(f))
+            .map(String::as_str)
+            .map(render::string)
             .collect();
         say(&format!(
             "{{\"summary\":{{\"files\":{},\"findings\":{},\"info\":{},\"warn\":{},\"deny\":{},\"silenced\":{},\"fixed\":{},\"hash_changed\":[{}]}}}}\n",
@@ -614,7 +618,8 @@ impl Registry for Overlay<'_> {
 
 fn ir_hash(loaded: &ratio::Loaded, checked: &ratio::Checked) -> Option<String> {
     let program = ratio::lower(loaded, checked).ok()?;
-    program.packages.first().map(|p| p.hash_hex())
+    let package = program.packages.first()?;
+    Some(package.hash_hex())
 }
 
 /// The most rounds `--fix` runs: one fix can uncover another (`return x == true` is `W0003`, then
@@ -668,11 +673,11 @@ fn fix_package(
     let mut report = report.clone();
     let mut last = None;
     let mut rounds = 0;
-    for _ in 0..MAX_FIX_ROUNDS {
+    for round in 1..=MAX_FIX_ROUNDS {
         if !apply_round(a, t, &report, &mut files)? {
             break;
         }
-        rounds += 1;
+        rounds = round;
         // The whole package, re-checked and re-linted with the new texts.
         let mut replaced = Vec::new();
         for (path, fixing) in &files {
