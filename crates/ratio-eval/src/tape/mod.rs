@@ -10,13 +10,13 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 7). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 8). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
 //!
 //! ```text
-//! {"tape":7,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
+//! {"tape":8,"ratio":"0.2.0","ir":2,"mode":"default","headless":false,"seed":"…","root":"turn","caps":{…},"width":16}
 //! {"blob":"<blake3 hex>","data":"<the encoded value>"}            a body above 1 KiB, once
 //! {"blob":"r:<redaction digest>","redacted":true}                  a labelled body, headless
 //! {"e":"<key>","q":"<request digest>","v":<value>}                 an entry (or "x": error,
@@ -115,9 +115,15 @@ use crate::value::Value;
 /// `chosen` the indexes of the examples it took, in the order they were rendered (at most 16,
 /// distinct, each below `n`). On load any other shape, and a key named twice, is refused; in
 /// replay the call recomputes the choice from the recorded embeddings and a difference, or no
-/// recorded event, is a `Replay` divergence naming the key. A tape of any other version is
-/// refused by its version, whatever events it holds.
-pub const TAPE_VERSION: u32 = 7;
+/// recorded event, is a `Replay` divergence naming the key.
+///
+/// Version 8 changes the entry of a plain `model.chat`: it is taped as the host's reply facts,
+/// `{ text, usage: { input, output, cost }, finish, model }` with `finish` one of `stop`,
+/// `length` and `cancelled`, not as the program's `ModelReply`; live and replay both build the
+/// `ModelReply` from those facts. An entry that is plain text (version 7) still reads, with zero
+/// usage and `stop`. A tape of any other version is refused by its version, whatever events it
+/// holds.
+pub const TAPE_VERSION: u32 = 8;
 
 /// The most examples a pool holds (`model.example_pool`).
 pub const MAX_POOL: u32 = 10_000;

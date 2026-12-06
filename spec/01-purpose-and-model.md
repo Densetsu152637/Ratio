@@ -238,7 +238,7 @@ lift a limit on what the replay really consumes (chapter 07, T13).
 host compresses and decompresses the file, and the library reads and writes the uncompressed
 lines.
 
-- The format is `TAPE_VERSION` 7 since slice X, which added the `select` event of a choice of examples (slice C added the `fit` event; chapter 10,
+- The format is `TAPE_VERSION` 8 since the `model.chat` entry change (a plain `model.chat` is taped as the host's reply facts: text, usage and finish; chapter 10, *Versions*); 7, slice X, added the `select` event of a choice of examples (slice C added the `fit` event; chapter 10,
   *Versions*, lists what each version added: stage 11b the cache, `par_fold` delivery, clock,
   reading and stored-state events and the `cache` entries); a reader refuses a tape of another
   version by its version.
