@@ -294,7 +294,8 @@ derived values, without changing them.
   (`list.map`, `filter`, `sort_by`, comprehensions, `par_map`, …), a fold's accumulator from
   its initial value and the callback's own result to a fixpoint (`list.fold`, `scan`, `reduce`,
   `par_fold`, `think.until`), `par_fold`'s `step` from `f`'s results (its index is not stated),
-  `state.update`'s from the package's `state`. A built-in's result has the bits of every data
+  `state.update`'s from the package's `state`, a `Check`'s `run` (`think.check`,
+  `model.verify_example`) from the value checked. A built-in's result has the bits of every data
   argument and of every callback's result. The results of `cached` and `once` are stated (a hit
   may come from an earlier turn), as are the callbacks and results of the built-ins that run
   models over states (`model.stream`, `model.loop`, `model.rank`, `think.refine`, `think.vote`,

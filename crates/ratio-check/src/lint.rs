@@ -1815,6 +1815,26 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether a built-in's declared result type `t` names `Quote` itself (not through a type
+    /// parameter, which passes its arguments' values on): the built-in makes quotes.
+    fn declares_quote(&self, t: TypeId, depth: usize) -> bool {
+        if depth > MAX_FN_DEPTH {
+            return true;
+        }
+        let deeper = depth + 1;
+        match self.types.get(t) {
+            Ty::Quote => true,
+            Ty::Option(a) | Ty::List(a) | Ty::Task(a) | Ty::Untrusted(a) | Ty::Secret(a) => {
+                self.declares_quote(*a, deeper)
+            }
+            Ty::Map(k, v) => self.declares_quote(*k, deeper) || self.declares_quote(*v, deeper),
+            Ty::Tuple(items) => items.iter().any(|i| self.declares_quote(*i, deeper)),
+            Ty::Record(fields) => fields.iter().any(|f| self.declares_quote(f.ty, deeper)),
+            Ty::Enum(_, args) => args.iter().any(|a| self.declares_quote(*a, deeper)),
+            _ => false,
+        }
+    }
+
     /// Whether every part of a value of type `t` that carries a number is a `Quote` or a
     /// `Computed` (or a list or option of one), so that only its quote bit can be stated.
     fn evidence_only(&self, t: TypeId) -> bool {
@@ -2637,9 +2657,7 @@ impl Checker<'_> {
             };
         } else if let Some(h) = haystack {
             q = self.haystack_dep(st, call, h);
-        } else if self.holds_evidence(sig.ret, false, 0, &mut Vec::new())
-            && !matches!(self.types.get(sig.ret), Ty::Param(_))
-        {
+        } else if self.declares_quote(sig.ret, 0) {
             // It makes quotes and has no haystack row.
             q = Dep::STATED;
         }
@@ -2757,52 +2775,49 @@ impl Checker<'_> {
                 if let ExprKind::Prompt(body) = &bare(p).kind {
                     self.sections(st, body, &mut sections);
                 } else {
-                    {
-                        // A call of a named prompt item: its sections at the call's arguments.
-                        let inner = bare(p);
-                        let Some(info) = self.tables[st.module.0].calls.get(&Key::from(inner.span))
-                        else {
-                            return Dep::STATED;
-                        };
-                        let Some(ItemRef {
-                            origin: Origin::Module(m),
-                            index,
-                        }) = info.callee
-                        else {
-                            return Dep::STATED;
-                        };
-                        let r = ItemRef {
-                            origin: Origin::Module(m),
-                            index,
-                        };
-                        let ItemSig::Fn(sig) = self.sig(r) else {
-                            return Dep::STATED;
-                        };
-                        if sig.kind != FnKind::Prompt {
-                            return Dep::STATED;
-                        }
-                        let Some(summary) = st.global.summaries.get(&(m, index)) else {
-                            return Dep::STATED;
-                        };
-                        let inner_args: &[ast::Arg] =
-                            if let ExprKind::Call { args, .. } = &inner.kind {
-                                args
-                            } else {
-                                &[]
-                            };
-                        let bits: Vec<(Dep, Dep)> = (0..sig.params.len())
-                            .map(|i| match info.args.get(i) {
-                                Some(ArgSource::Arg(k)) => inner_args
-                                    .get(*k)
-                                    .and_then(|a| st.seen.get(&Key::from(a.value.span)))
-                                    .map_or((Dep::STATED, Dep::STATED), |f| f.bits()),
-                                Some(ArgSource::Default) => (Dep::NONE, Dep::NONE),
-                                _ => (Dep::STATED, Dep::STATED),
-                            })
-                            .collect();
-                        for (label, dep) in &summary.sections {
-                            sections.push((label.clone(), dep.subst(&bits)));
-                        }
+                    // A call of a named prompt item: its sections at the call's arguments.
+                    let inner = bare(p);
+                    let Some(info) = self.tables[st.module.0].calls.get(&Key::from(inner.span))
+                    else {
+                        return Dep::STATED;
+                    };
+                    let Some(ItemRef {
+                        origin: Origin::Module(m),
+                        index,
+                    }) = info.callee
+                    else {
+                        return Dep::STATED;
+                    };
+                    let r = ItemRef {
+                        origin: Origin::Module(m),
+                        index,
+                    };
+                    let ItemSig::Fn(sig) = self.sig(r) else {
+                        return Dep::STATED;
+                    };
+                    if sig.kind != FnKind::Prompt {
+                        return Dep::STATED;
+                    }
+                    let Some(summary) = st.global.summaries.get(&(m, index)) else {
+                        return Dep::STATED;
+                    };
+                    let inner_args: &[ast::Arg] = if let ExprKind::Call { args, .. } = &inner.kind {
+                        args
+                    } else {
+                        &[]
+                    };
+                    let bits: Vec<(Dep, Dep)> = (0..sig.params.len())
+                        .map(|i| match info.args.get(i) {
+                            Some(ArgSource::Arg(k)) => inner_args
+                                .get(*k)
+                                .and_then(|a| st.seen.get(&Key::from(a.value.span)))
+                                .map_or((Dep::STATED, Dep::STATED), |f| f.bits()),
+                            Some(ArgSource::Default) => (Dep::NONE, Dep::NONE),
+                            _ => (Dep::STATED, Dep::STATED),
+                        })
+                        .collect();
+                    for (label, dep) in &summary.sections {
+                        sections.push((label.clone(), dep.subst(&bits)));
                     }
                 }
                 sections
@@ -2829,54 +2844,50 @@ impl Checker<'_> {
                 ..
             }) = Self::param_expr(call.info, i, call.args, call.receiver).map(bare)
             {
-                {
-                    for f in &lit.fields {
-                        let (name, span) = match f {
-                            FieldInit::Field { name, value } => (name.name.as_str(), value.span),
-                            FieldInit::Shorthand(id) => (id.name.as_str(), id.span),
-                            FieldInit::Spread(value) => ("..", value.span),
-                        };
-                        let flow = st.seen.get(&Key::from(span)).copied().unwrap_or(Flow::ALL);
-                        let evidence = self.tables[st.module.0]
-                            .types
-                            .get(&Key::from(span))
-                            .is_some_and(|t| self.evidence_only(*t));
-                        if evidence {
-                            Self::input(
-                                st,
-                                flow.q,
-                                span,
-                                &format!(
-                                    "the operand `{name}` holds a `Quote` whose haystack a model \
-                                     stated, or a value a model's statement chose"
-                                ),
-                            );
-                        } else {
-                            Self::input(
-                                st,
-                                flow.s | flow.q,
-                                span,
-                                &format!("the operand `{name}` is a value a model stated"),
-                            );
-                        }
+                for f in &lit.fields {
+                    let (name, span) = match f {
+                        FieldInit::Field { name, value } => (name.name.as_str(), value.span),
+                        FieldInit::Shorthand(id) => (id.name.as_str(), id.span),
+                        FieldInit::Spread(value) => ("..", value.span),
+                    };
+                    let flow = st.seen.get(&Key::from(span)).copied().unwrap_or(Flow::ALL);
+                    let evidence = self.tables[st.module.0]
+                        .types
+                        .get(&Key::from(span))
+                        .is_some_and(|t| self.evidence_only(*t));
+                    if evidence {
+                        Self::input(
+                            st,
+                            flow.q,
+                            span,
+                            &format!(
+                                "the operand `{name}` holds a `Quote` whose haystack a model \
+                                 stated, or a value a model's statement chose"
+                            ),
+                        );
+                    } else {
+                        Self::input(
+                            st,
+                            flow.s | flow.q,
+                            span,
+                            &format!("the operand `{name}` is a value a model stated"),
+                        );
                     }
                 }
             } else {
-                {
-                    let flow = call.param(i);
-                    let evidence = self.tables[st.module.0]
-                        .types
-                        .get(&Key::from(at(i)))
-                        .is_some_and(|t| {
-                            if let Ty::Record(fields) = self.types.get(*t) {
-                                fields.iter().all(|f| self.evidence_only(f.ty))
-                            } else {
-                                false
-                            }
-                        });
-                    let dep = if evidence { flow.q } else { flow.s | flow.q };
-                    Self::input(st, dep, at(i), "the operands hold a value a model stated");
-                }
+                let flow = call.param(i);
+                let evidence = self.tables[st.module.0]
+                    .types
+                    .get(&Key::from(at(i)))
+                    .is_some_and(|t| {
+                        if let Ty::Record(fields) = self.types.get(*t) {
+                            fields.iter().all(|f| self.evidence_only(f.ty))
+                        } else {
+                            false
+                        }
+                    });
+                let dep = if evidence { flow.q } else { flow.s | flow.q };
+                Self::input(st, dep, at(i), "the operands hold a value a model stated");
             }
         }
         let plain = |st: &mut St<'_>, i: usize, what: &str| {
