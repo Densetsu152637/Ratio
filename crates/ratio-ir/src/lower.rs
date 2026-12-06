@@ -59,7 +59,7 @@ fn internal<T>(what: impl Into<String>) -> Res_<T> {
 }
 
 /// The prelude enums the interpreter builds values of itself (errors and results).
-pub const RUNTIME_ENUMS: [&str; 21] = [
+pub const RUNTIME_ENUMS: [&str; 22] = [
     "ErrorKind",
     "BudgetKind",
     "DeniedBy",
@@ -87,6 +87,8 @@ pub const RUNTIME_ENUMS: [&str; 21] = [
     "PassageAnswer",
     // Slice F's `formal.eval` builds a `Computed`'s `by`.
     "Evaluator",
+    // `model.chat` builds a `ModelReply`, whose `finish` is one.
+    "Finish",
 ];
 
 /// The prelude enums the frame readers (`meta.frame`, `meta.permissions`) build values of
