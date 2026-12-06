@@ -1638,3 +1638,26 @@ fn lint_fix_lists_the_files_whose_hash_changed() {
         "{last}"
     );
 }
+
+#[test]
+fn lint_fix_says_when_the_rounds_run_out() {
+    // Ten nested `== true`: each round removes one, so one run of 8 rounds leaves two.
+    let mut expr = "x == true".to_owned();
+    for _ in 1..10 {
+        expr = format!("({expr}) == true");
+    }
+    let dir = scratch("lint-fix-rounds-limit");
+    let file = dir.join("main.ratio");
+    let text = format!("pub fn f(x: Bool) -> Bool {{\n  {expr}\n}}\n");
+    fs::write(&file, text).unwrap();
+    let path = file.to_string_lossy().into_owned();
+    let o = ratio(&["lint", "--fix", &path]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(stderr(&o).contains("not a fixed point"), "{}", stderr(&o));
+    assert!(fs::read_to_string(&file).unwrap().contains("== true"));
+    // A second run finishes the work and says nothing about the limit.
+    let o = ratio(&["lint", "--fix", &path]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("not a fixed point"), "{}", stderr(&o));
+    assert!(!fs::read_to_string(&file).unwrap().contains("== true"));
+}

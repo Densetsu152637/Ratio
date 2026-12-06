@@ -42,8 +42,9 @@ Options:
   --max-warnings <n>
                    Exit 1 when there are more than n `warn` findings.
   --fix            Apply the `safe` fixes (needs a clean check; never on `--std`), in rounds until
-                   none applies, then write all of a package's changed files or none. Files whose
-                   package IR hash changed are listed: approvals pinned to a hash must be renewed.
+                   none applies (at most 8), then write all of a package's changed files or
+                   none. Files whose package IR hash changed are listed: approvals pinned to a
+                   hash must be renewed.
   --dry-run        With --fix, print the changes as a diff (on standard error with --json) and
                    write nothing.
   --fix-suggested  With --fix, apply `suggested` fixes too.
@@ -621,6 +622,7 @@ fn ir_hash(loaded: &ratio::Loaded, checked: &ratio::Checked) -> Option<String> {
 const MAX_FIX_ROUNDS: usize = 8;
 
 /// One file of a package as `--fix` sees it.
+#[derive(Clone)]
 struct Fixing {
     /// The text as it was read.
     old: String,
@@ -665,10 +667,12 @@ fn fix_package(
         QualifiedName::parse(&format!("user:{}", names[0].as_str())).map_err(|e| e.to_string())?;
     let mut report = report.clone();
     let mut last = None;
+    let mut rounds = 0;
     for _ in 0..MAX_FIX_ROUNDS {
         if !apply_round(a, t, &report, &mut files)? {
             break;
         }
+        rounds += 1;
         // The whole package, re-checked and re-linted with the new texts.
         let mut replaced = Vec::new();
         for (path, fixing) in &files {
@@ -698,6 +702,15 @@ fn fix_package(
     let Some((after, after_checked)) = last else {
         return Ok(());
     };
+    // Every round was used: say so if another would still change something.
+    if rounds == MAX_FIX_ROUNDS
+        && matches!(apply_round(a, t, &report, &mut files.clone()), Ok(true))
+    {
+        eprintln!(
+            "ratio lint: {}: fixes still apply after {MAX_FIX_ROUNDS} rounds, so the result is not a fixed point: run `--fix` again",
+            render::clean(&t.root_shown)
+        );
+    }
     let hash_changed = ir_hash(loaded, checked) != ir_hash(&after, &after_checked);
     finish_fixes(a, t, &files, hash_changed, counts)
 }
@@ -844,8 +857,9 @@ fn write_package(writes: &[Replace<'_>]) -> Result<(), String> {
     commit(&staged)
 }
 
-/// Writes `text` to `.<name>.lintfix` beside `path` and syncs it to disk. A temp file an earlier
-/// run left behind is replaced; anything else in the way is refused.
+/// Writes `text` to `.<name>.lintfix` beside `path`, syncs it to disk and gives it the
+/// permissions `path` has, so the rename keeps them. A temp file an earlier run left behind is
+/// replaced; anything else in the way is refused.
 fn stage(path: &Path, text: &str) -> Result<PathBuf, String> {
     let name = path
         .file_name()
@@ -873,18 +887,32 @@ fn stage(path: &Path, text: &str) -> Result<PathBuf, String> {
         .write_all(text.as_bytes())
         .and_then(|()| file.sync_all());
     drop(file);
-    if let Err(e) = written {
+    let kept = written.and_then(|()| match std::fs::symlink_metadata(path) {
+        Ok(meta) => std::fs::set_permissions(&temp, meta.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    });
+    if let Err(e) = kept {
         let _ = std::fs::remove_file(&temp);
         return Err(e.to_string());
     }
     Ok(temp)
 }
 
-/// Renames each staged `(temp, file, old text)` over its file. When one fails, the rest of the
-/// temp files are removed and the files renamed before it get their old text back.
+/// Renames each staged `(temp, file, old text)` over its file, after reading the file once more:
+/// if it no longer holds the old text, or the rename fails, the rest of the temp files are
+/// removed and the files renamed before it get their old text back.
 fn commit(staged: &[(PathBuf, &Path, &str)]) -> Result<(), String> {
-    for (i, (temp, path, _)) in staged.iter().enumerate() {
-        let Err(e) = std::fs::rename(temp, path) else {
+    for (i, (temp, path, old)) in staged.iter().enumerate() {
+        // Read again just before the rename: an edit made since the check is never overwritten.
+        let failed = match std::fs::read(path) {
+            Ok(now) if now == old.as_bytes() => {
+                std::fs::rename(temp, path).err().map(|e| e.to_string())
+            }
+            Ok(_) => Some("changed after it was checked; not overwritten".to_owned()),
+            Err(e) => Some(e.to_string()),
+        };
+        let Some(e) = failed else {
             continue;
         };
         for (temp, _, _) in &staged[i..] {
@@ -904,10 +932,14 @@ fn commit(staged: &[(PathBuf, &Path, &str)]) -> Result<(), String> {
         }
         let shown = render::clean(&path.display().to_string());
         return Err(if lost.is_empty() {
-            format!("{shown}: {e}; the files already replaced were restored")
+            format!(
+                "{shown}: {}; the files already replaced were restored",
+                render::clean(&e)
+            )
         } else {
             format!(
-                "{shown}: {e}; these files could not be restored: {}",
+                "{shown}: {}; these files could not be restored: {}",
+                render::clean(&e),
                 lost.join(", ")
             )
         });
@@ -999,6 +1031,46 @@ mod tests {
         for temp in left_over {
             assert!(!temp.exists(), "{}", temp.display());
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_edit_made_after_the_check_is_never_overwritten() {
+        let dir = scratch("edited");
+        let first = dir.join("a.ratio");
+        let second = dir.join("b.ratio");
+        std::fs::write(&first, "old a").unwrap();
+        std::fs::write(&second, "old b").unwrap();
+        let staged = [
+            (stage(&first, "new a").unwrap(), first.as_path(), "old a"),
+            (stage(&second, "new b").unwrap(), second.as_path(), "old b"),
+        ];
+        // Someone edits the second file between the check and its rename.
+        std::fs::write(&second, "edited b").unwrap();
+        let problem = commit(&staged).unwrap_err();
+        assert!(
+            problem.contains("changed after it was checked"),
+            "{problem}"
+        );
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "edited b");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "old a");
+        assert!(!staged[1].0.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = scratch("mode");
+        let file = dir.join("main.ratio");
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let staged = [(stage(&file, "new").unwrap(), file.as_path(), "old")];
+        commit(&staged).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

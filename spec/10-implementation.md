@@ -919,11 +919,15 @@ does), so `--fix` reports every file whose hash changed: an approval pinned to a
 renewed. `--fix` needs a clean `check`, writes only the named package's files and never touches a
 `std:` package. It works in rounds in memory: it applies the fixes that do not overlap, re-checks
 and re-lints the whole package, and repeats until no fix applies (at most 8 rounds), so one run
-reaches the result a second run would (`return x == true` becomes `x`). If a fixed text would not
+reaches the result a second run would (`return x == true` becomes `x`). If fixes still apply after
+the eighth round, it writes what it has and says on standard error that the result is not a
+fixed point. If a fixed text would not
 parse or the package would not re-check, it abandons the whole package: no file of it is written.
 Otherwise it writes every changed file or none: each must still be a plain file holding the text
-that was read, every new text is written to a synced temp file beside its file before any is
-renamed into place, and if a rename fails the files already replaced get their old text back.
+that was read, every new text is written to a synced temp file beside its file, with the file's
+permissions, before any is renamed into place. Each file is read once more just before its rename;
+if it changed since the check, or a rename fails, nothing more is renamed and the files already
+replaced get their old text back, so a concurrent edit is never overwritten.
 `--dry-run` prints the changes as a diff and writes nothing; with `--json` the diff goes to
 standard error, so standard output stays JSON lines.
 
