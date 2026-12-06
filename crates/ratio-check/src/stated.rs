@@ -256,12 +256,15 @@ pub(crate) enum Row {
     Stated,
 }
 
-const fn cb(param: &'static str, params: &'static [Src]) -> Callback {
-    Callback {
-        param,
-        field: None,
-        params,
-    }
+/// A callback held by the parameter itself (not a field of it).
+macro_rules! cb {
+    ($param:expr, $params:expr) => {
+        Callback {
+            param: $param,
+            field: None,
+            params: $params,
+        }
+    };
 }
 
 const XS: &[Src] = &[Src::Arg("xs")];
@@ -293,55 +296,55 @@ pub(crate) fn callbacks(module: &str, name: &str) -> Option<Row> {
             | "count" | "partition" | "take_while",
         )
         | ("either", "traverse")
-        | ("control", "par_map" | "par_map_settled") => Row::Callbacks(&[cb("f", XS)], false),
+        | ("control", "par_map" | "par_map_settled") => Row::Callbacks(&[cb!("f", XS)], false),
         ("list", "sort_by" | "min_by" | "max_by" | "unique_by" | "group_by")
-        | ("map", "count_by") => Row::Callbacks(&[cb("key", XS)], false),
-        ("list", "comprehend") => Row::Callbacks(&[cb("keep", XS), cb("f", XS)], false),
-        ("list", "map_indexed") => Row::Callbacks(&[cb("f", &[Clean, Arg("xs")])], false),
-        ("list", "zip_with") => Row::Callbacks(&[cb("f", &[Arg("xs"), Arg("ys")])], false),
-        ("list", "fold" | "scan") => Row::Callbacks(&[cb("f", FOLD)], false),
-        ("list", "reduce") => Row::Callbacks(&[cb("f", REDUCE)], false),
-        ("map", "map_values") => Row::Callbacks(&[cb("f", &[Arg("m")])], false),
+        | ("map", "count_by") => Row::Callbacks(&[cb!("key", XS)], false),
+        ("list", "comprehend") => Row::Callbacks(&[cb!("keep", XS), cb!("f", XS)], false),
+        ("list", "map_indexed") => Row::Callbacks(&[cb!("f", &[Clean, Arg("xs")])], false),
+        ("list", "zip_with") => Row::Callbacks(&[cb!("f", &[Arg("xs"), Arg("ys")])], false),
+        ("list", "fold" | "scan") => Row::Callbacks(&[cb!("f", FOLD)], false),
+        ("list", "reduce") => Row::Callbacks(&[cb!("f", REDUCE)], false),
+        ("map", "map_values") => Row::Callbacks(&[cb!("f", &[Arg("m")])], false),
         ("map", "update") => {
-            Row::Callbacks(&[cb("f", &[Join(&[Arg("m"), Arg("default")])])], false)
+            Row::Callbacks(&[cb!("f", &[Join(&[Arg("m"), Arg("default")])])], false)
         }
-        ("map", "filter") => Row::Callbacks(&[cb("f", &[Arg("m"), Arg("m")])], false),
+        ("map", "filter") => Row::Callbacks(&[cb!("f", &[Arg("m"), Arg("m")])], false),
         ("either", "map" | "and_then" | "unwrap_or_else" | "map_err" | "or_else") => {
-            Row::Callbacks(&[cb("f", &[Arg("r")])], false)
+            Row::Callbacks(&[cb!("f", &[Arg("r")])], false)
         }
-        ("maybe", "map" | "and_then") => Row::Callbacks(&[cb("f", &[Arg("x")])], false),
-        ("maybe", "filter") => Row::Callbacks(&[cb("p", &[Arg("x")])], false),
+        ("maybe", "map" | "and_then") => Row::Callbacks(&[cb!("f", &[Arg("x")])], false),
+        ("maybe", "filter") => Row::Callbacks(&[cb!("p", &[Arg("x")])], false),
         ("maybe", "or_else" | "unwrap_or_else")
         | ("control", "result" | "retry" | "timeout")
         | ("trace", "span")
-        | ("eval", "timer") => Row::Callbacks(&[cb("f", &[])], false),
-        ("control", "fallback" | "par" | "race") => Row::Callbacks(&[cb("fs", &[])], false),
-        ("control", "cached" | "once") => Row::Callbacks(&[cb("f", &[])], true),
-        ("control", "memo") => Row::Callbacks(&[cb("f", &[Stated])], false),
+        | ("eval", "timer") => Row::Callbacks(&[cb!("f", &[])], false),
+        ("control", "fallback" | "par" | "race") => Row::Callbacks(&[cb!("fs", &[])], false),
+        ("control", "cached" | "once") => Row::Callbacks(&[cb!("f", &[])], true),
+        ("control", "memo") => Row::Callbacks(&[cb!("f", &[Stated])], false),
         ("control", "par_fold") => Row::Callbacks(
             &[
-                cb("f", XS),
-                cb(
+                cb!("f", XS),
+                cb!(
                     "step",
                     &[Join(&[Arg("init"), Result("step")]), Clean, Result("f")],
                 ),
             ],
             false,
         ),
-        ("state", "update") => Row::Callbacks(&[cb("f", &[State])], false),
+        ("state", "update") => Row::Callbacks(&[cb!("f", &[State])], false),
         ("think", "until") => Row::Callbacks(
             &[
-                cb("step", &[UNTIL_STATE]),
+                cb!("step", &[UNTIL_STATE]),
                 Callback {
                     param: "stop",
                     field: Some("until"),
                     params: &[UNTIL_STATE],
                 },
-                cb("score", &[UNTIL_STATE]),
+                cb!("score", &[UNTIL_STATE]),
             ],
             false,
         ),
-        ("think", "formalise") => Row::Callbacks(&[cb("validate", &[Minted])], false),
+        ("think", "formalise") => Row::Callbacks(&[cb!("validate", &[Minted])], false),
         ("model", "stream" | "loop" | "rank")
         | (
             "think",

@@ -658,6 +658,7 @@ impl Checker<'_> {
         let flow = |e: &Expr| {
             st.seen
                 .get(&Key::from(e.span))
+                .copied()
                 .map_or(Dep::STATED, Flow::choice)
         };
         for section in &body.sections {
@@ -781,7 +782,7 @@ impl Checker<'_> {
     fn lint_item(&self, st: &mut St<'_>, item: &ast::Item) {
         match &item.kind {
             ItemKind::Fn(decl) => {
-                self.bind_params(st, item, &decl.params);
+                self.stated_params(st, item, &decl.params);
                 for p in &decl.params {
                     if let Some(d) = &p.default {
                         self.ex(st, d);
@@ -793,7 +794,7 @@ impl Checker<'_> {
                 st.result = body | ret;
             }
             ItemKind::Harness(decl) => {
-                self.bind_params(st, item, &decl.params);
+                self.stated_params(st, item, &decl.params);
                 if let Some(config) = &decl.config {
                     self.fields(st, &config.fields);
                 }
@@ -814,7 +815,7 @@ impl Checker<'_> {
                 self.ex(st, &decl.value);
             }
             ItemKind::Prompt(decl) => {
-                self.bind_params(st, item, &decl.params);
+                self.stated_params(st, item, &decl.params);
                 st.result = self.prompt(st, &decl.body);
             }
             ItemKind::Test(decl) => {
@@ -830,7 +831,7 @@ impl Checker<'_> {
     /// wrote); a `@turn` entry's `Turn` is the person's message and data, not stated; a suite
     /// scorer's `run` is stated except `spent` and `error`, the engine's measurements, and its
     /// `task` is the suite's own.
-    fn bind_params(&self, st: &mut St<'_>, item: &ast::Item, params: &[ast::Param]) {
+    fn stated_params(&self, st: &mut St<'_>, item: &ast::Item, params: &[ast::Param]) {
         let attr = |n: &str| item.attrs.iter().any(|a| a.name.name == n);
         let task = attr("task");
         let turn = attr("turn");
@@ -2591,7 +2592,14 @@ impl Checker<'_> {
                 out |= call.param(i);
             }
         }
-        let (mut s, mut q) = out.bits();
+        // A named tool's result (a file read, an MCP tool the program names, a test run) is
+        // data, whatever it was asked for: which file a model chose is a choice of evidence,
+        // not a statement of its contents.
+        let (mut s, mut q) = if sig.traits.tools.is_empty() {
+            out.bits()
+        } else {
+            (Dep::NONE, Dep::NONE)
+        };
         let result_ty = self.tables[st.module.0]
             .types
             .get(&Key::from(call.span))

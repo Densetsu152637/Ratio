@@ -266,7 +266,8 @@ derived values, without changing them.
   `any_tool`; of a harness call; of a call of a function value; and of a function that makes
   such effects. Data an effect returned is derived but **not** stated: a figure read from a file
   (`tools.read_file`), an MCP tool the program names (`tools.mcp_call`) or a test run
-  (`eval.run_tests`) is data, not a model's claim.
+  (`eval.run_tests`) is data, not a model's claim, whatever arguments it was given: which file a
+  model chose is a choice of evidence, not a statement of its contents.
 - **Flow.** As derived values flow: through computation, locals, `var`s, record fields, list
   elements, options, pattern variables, function results and returns, and implicit flow: a value
   that a stated condition chooses (`if`, `match` arms and guards, `if let`, the `catch` of a
