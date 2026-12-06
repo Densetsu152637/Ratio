@@ -275,16 +275,16 @@ fn m(pool: ExamplePool<Str>, q: Untrusted<Str>) -> Prompt {
 "#,
     );
     same(
-        r#"
+        r"
 fn m(pool: ExamplePool<Untrusted<Str>>, q: Untrusted<Str>) -> Prompt {
   prompt { examples pool, query: q }
 }
-"#,
-        r#"
+",
+        r"
 fn m(pool: ExamplePool<Untrusted<Str>>, q: Untrusted<Str>) -> Prompt {
   prompt { include model.examples_framed(pool, query: q) }
 }
-"#,
+",
     );
 }
 
