@@ -1419,21 +1419,33 @@ impl Scheduler {
                     (bridge::count_value(c), Amounts::default())
                 })
             }
-            Call::Chat(conv, c) => answer(host.chat(frame, ecx, conv, c), |r| {
-                // `model.chat_as`'s reply carries the mechanism that enforced its schema.
-                let v = if r.constrained.is_some() {
-                    bridge::response_value(&r)
-                } else {
-                    Value::text(&r.text.value).with_labels(r.text.labels)
-                };
-                let actual = Amounts {
-                    tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
-                    cost: r.usage.cost,
-                    model_calls: 1,
-                    ..Amounts::default()
-                };
-                (v, actual)
-            }),
+            Call::Chat(conv, c) => {
+                let plain_chat = &*c.builtin == "model.chat";
+                let model = c
+                    .model
+                    .as_ref()
+                    .map_or_else(String::new, |m| m.0.to_string());
+                let prepared = Arc::clone(self.machine_of(0).prepared());
+                answer(host.chat(frame, ecx, conv, c), move |r| {
+                    // `model.chat_as`'s reply carries the mechanism that enforced its schema;
+                    // `model.chat`'s is the `ModelReply` record its signature promises.
+                    let text = Value::text(&r.text.value).with_labels(r.text.labels);
+                    let v = if plain_chat {
+                        crate::model::chat_reply_value(&prepared, &r, &model).unwrap_or(text)
+                    } else if r.constrained.is_some() {
+                        bridge::response_value(&r)
+                    } else {
+                        text
+                    };
+                    let actual = Amounts {
+                        tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
+                        cost: r.usage.cost,
+                        model_calls: 1,
+                        ..Amounts::default()
+                    };
+                    (v, actual)
+                })
+            }
             Call::Approve(a) => answer(host.approve(frame, ecx, a), |b| {
                 (Value::bool(b), Amounts::default())
             }),

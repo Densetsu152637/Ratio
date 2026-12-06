@@ -69,6 +69,54 @@ pub(crate) struct Effect {
     pub spec: Arc<ModelSpec>,
 }
 
+/// The `ModelReply` an unconstrained `model.chat` returns: `{ text, tool_calls, usage, finish }`.
+/// The host's response carries no tool calls (a call this host makes is not a `tool_calls`
+/// reply), so `tool_calls` is empty, and `finish` is `stop`, or `length` at `max_tokens`.
+///
+/// # Errors
+///
+/// A value over the heap's limits, or a prelude type this program lacks.
+pub(crate) fn chat_reply_value(
+    p: &Prepared,
+    r: &crate::host::ModelResponse,
+    model: &str,
+) -> Result<Value, crate::value::Fault> {
+    let heap = Heap::unmetered();
+    let int = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
+    let usage = util::rec(
+        &heap,
+        vec![
+            ("prompt_tokens", int(r.usage.input_tokens)),
+            ("completion_tokens", int(r.usage.output_tokens)),
+            ("cached_tokens", Value::int(0)),
+            ("reasoning_tokens", Value::none()),
+            (
+                "cost",
+                Value::money(i64::try_from(r.usage.cost).unwrap_or(i64::MAX)),
+            ),
+            ("model", Value::text(model)),
+            ("duration", Value::duration(0)),
+        ],
+    )?;
+    let finish = match r.finish {
+        crate::host::Finish::Done => "stop",
+        crate::host::Finish::MaxTokens => "length",
+        crate::host::Finish::Cancelled => "cancelled",
+    };
+    util::rec(
+        &heap,
+        vec![
+            (
+                "text",
+                Value::text(&r.text.value).with_labels(r.text.labels),
+            ),
+            ("tool_calls", Value::list(Vec::new())?),
+            ("usage", usage),
+            ("finish", util::unit(p, "Finish", finish)?),
+        ],
+    )
+}
+
 /// A construct a task starts: `thunks` called without arguments, as `kind` says.
 #[derive(Debug)]
 pub(crate) struct Fork {

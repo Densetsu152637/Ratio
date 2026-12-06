@@ -438,6 +438,42 @@ fn looped() -> LoopResult { let c = context.current(); model.loop(c) }
     assert!(chats[0].schema.is_some() && chats[0].instructions.is_some());
 }
 
+#[test]
+fn model_chat_returns_the_model_reply_record() {
+    // The checker types `model.chat` as `ModelReply`; the program receives that record, so
+    // `reply.text`, `reply.tool_calls`, `reply.finish` and `reply.usage` read as fields.
+    let p = support::prepared(
+        r#"
+fn main() -> Untrusted<Str> { let c = context.current(); let reply = model.chat(c); reply.text }
+fn whole() -> ModelReply { let c = context.current(); model.chat(c) }
+fn stopped() -> Bool { let c = context.current(); let reply = model.chat(c); reply.finish is stop }
+fn calls() -> Bool { let c = context.current(); let reply = model.chat(c); reply.tool_calls.is_empty() }
+fn used() -> Int { let c = context.current(); let reply = model.chat(c); reply.usage.prompt_tokens }
+"#,
+    );
+    let h = host(&["hello there"]);
+    h.op("context.current", Ok(Value::int(3)));
+    assert_eq!(shown(&p, &run(&p, "main", &h)), "\"hello there\"");
+    let h = host(&["hello there"]);
+    h.op("context.current", Ok(Value::int(3)));
+    let whole = shown(&p, &run(&p, "whole", &h));
+    assert!(
+        whole.contains(r#""text":"hello there""#)
+            && whole.contains(r#""tool_calls":[]"#)
+            && whole.contains(r#""finish":"stop""#),
+        "{whole}"
+    );
+    for (entry, want) in [("stopped", "true"), ("calls", "true")] {
+        let h = host(&["hello there"]);
+        h.op("context.current", Ok(Value::int(3)));
+        assert_eq!(shown(&p, &run(&p, entry, &h)), want, "{entry}");
+    }
+    let h = host(&["hello there"]);
+    h.op("context.current", Ok(Value::int(3)));
+    let used = shown(&p, &run(&p, "used", &h));
+    assert!(used.parse::<u64>().is_ok(), "{used}");
+}
+
 // ---- language tasks ----
 
 #[test]
