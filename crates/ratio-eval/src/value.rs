@@ -419,6 +419,10 @@ pub(crate) enum Repr {
     /// A `Computed` (slice F): what an evaluator produced, with its kind, object, evaluator and
     /// operand names. Its fields are read, never written.
     Computed(Arc<RecordData>),
+    /// A `Quote`: text found in a source, with where. A value of its own kind, as `Computed`
+    /// and `Verified` are, so no field write or rebuild of a record gives one back; only
+    /// [`Value::quote_of`] makes one.
+    Quote(Arc<RecordData>),
 }
 
 /// A run-time value with its own secrecy labels.
@@ -578,6 +582,19 @@ impl Value {
     }
 
     /// A `Computed` of these items, in the layout's order.
+    /// A `Quote` of this record's fields (the one place a record becomes one).
+    pub(crate) fn quote_of(
+        heap: &Heap,
+        layout: Arc<Layout>,
+        items: Vec<Value>,
+    ) -> Result<Value, Fault> {
+        let v = Value::new_record(heap, layout, items)?;
+        match v.repr {
+            Repr::Record(r) => Ok(plain(Repr::Quote(r))),
+            other => Ok(plain(other)),
+        }
+    }
+
     fn computed_of(heap: &Heap, items: Vec<Value>) -> Result<Value, Fault> {
         let v = Value::new_record(heap, Arc::clone(computed_layout()), items)?;
         match v.repr {
@@ -799,7 +816,7 @@ impl Value {
     pub(crate) fn for_each_child(&self, f: &mut dyn FnMut(&Value)) {
         match &self.repr {
             Repr::Tuple(a) => a.items.iter().for_each(f),
-            Repr::Record(r) | Repr::Computed(r) => r.items.iter().for_each(f),
+            Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => r.items.iter().for_each(f),
             Repr::List(l) => l.for_each(f),
             Repr::Map(m) => m.for_each(&mut |k, v| {
                 f(k);
@@ -828,7 +845,7 @@ impl Value {
     pub(crate) fn meta(&self) -> Option<Meta> {
         Some(match &self.repr {
             Repr::Tuple(a) => a.meta,
-            Repr::Record(r) | Repr::Computed(r) => r.meta,
+            Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => r.meta,
             Repr::List(l) => l.meta(),
             Repr::Map(m) => m.meta(),
             Repr::VariantP(v) => v.meta,
@@ -896,6 +913,14 @@ impl Value {
                     .map(|c| f(c, heap))
                     .collect::<Result<_, _>>()?;
                 Value::computed_of(heap, items)?
+            }
+            Repr::Quote(r) => {
+                let items = r
+                    .items
+                    .iter()
+                    .map(|c| f(c, heap))
+                    .collect::<Result<_, _>>()?;
+                Value::quote_of(heap, Arc::clone(&r.layout), items)?
             }
             Repr::List(l) => {
                 let mut items = Vec::with_capacity(usize::try_from(l.len()).unwrap_or(0));
@@ -1087,7 +1112,7 @@ impl Value {
     #[must_use]
     pub fn field(&self, name: &str) -> Option<Value> {
         match &self.repr {
-            Repr::Record(r) | Repr::Computed(r) => r
+            Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => r
                 .layout
                 .index(name)
                 .and_then(|i| r.items.get(i))
@@ -1142,6 +1167,7 @@ impl Value {
             Repr::Tool(_) => "ToolName",
             Repr::Verified(_) => "Verified",
             Repr::Computed(_) => "Computed",
+            Repr::Quote(_) => "Quote",
         }
     }
 }

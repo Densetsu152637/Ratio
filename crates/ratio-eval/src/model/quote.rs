@@ -45,7 +45,7 @@ use std::sync::Arc;
 use ratio_ir::SectionKind;
 
 use super::ask::Ctx;
-use super::util::{self, arg, invalid, rec};
+use super::util::{self, arg, invalid};
 use crate::error::RtError;
 use crate::heap::Heap;
 use crate::labels::Labels;
@@ -917,16 +917,26 @@ pub(crate) fn resolve(cx: &mut Cx<'_>, args: &[Option<Value>]) -> Result<Value, 
 pub(crate) fn quote_value(heap: &Heap, text: &str, label: &str, h: &Hit) -> Result<Value, Fault> {
     let int = |n: usize| Value::int(i64::try_from(n).unwrap_or(i64::MAX));
     let found: Vec<Value> = h.found.iter().map(|i| int(*i)).collect();
-    rec(
+    // Fields in name order, as a layout wants them.
+    let layout = Arc::new(crate::value::Layout {
+        names: [
+            "end", "found", "label", "matches", "source", "start", "text",
+        ]
+        .into_iter()
+        .map(Arc::from)
+        .collect(),
+    });
+    Value::quote_of(
         heap,
+        layout,
         vec![
-            ("text", Value::new_text(heap, text.to_owned())?),
-            ("label", Value::new_text(heap, label.to_owned())?),
-            ("source", int(h.source)),
-            ("start", int(h.start)),
-            ("end", int(h.end)),
-            ("found", Value::new_list(List::from_vec(heap, found)?)),
-            ("matches", int(h.matches)),
+            int(h.end),
+            Value::new_list(List::from_vec(heap, found)?),
+            Value::new_text(heap, label.to_owned())?,
+            int(h.matches),
+            int(h.source),
+            int(h.start),
+            Value::new_text(heap, text.to_owned())?,
         ],
     )
 }

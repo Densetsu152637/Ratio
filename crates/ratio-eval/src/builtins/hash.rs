@@ -245,7 +245,7 @@ fn open(
             });
             out.push(cx, '[')
         }
-        Repr::Record(r) | Repr::Computed(r) => {
+        Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => {
             let list: Vec<(String, Value)> = r
                 .layout
                 .names

@@ -472,6 +472,17 @@ impl Checker<'_> {
                 );
                 break;
             }
+            // Nor through a `Quote`: writing its text or offsets would forge one nobody found.
+            if held.is_some_and(|t| matches!(self.types.get(t), crate::types::Ty::Quote)) {
+                self.report(
+                    origin,
+                    Code::QuoteUnchecked,
+                    target.span,
+                    "a `Quote` cannot be assigned into: only checking a reply against its evidence makes one"
+                        .to_owned(),
+                );
+                break;
+            }
             walk = object;
         }
         if let ast::ExprKind::Name(name) = &root.kind {

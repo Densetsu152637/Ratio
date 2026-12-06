@@ -1,0 +1,23 @@
+// expect: check-error C0054 at 14:3
+// expect: check-error C0054 at 15:3
+// expect: check-error C0054 at 16:3
+// expect: check-error C0054 at 17:3
+// expect: check-error C0054 at 21:3
+
+// A `Quote` is read, never assigned into: a field write would rebuild a quote nobody found
+// (its `text`, its offsets), also one held inside a record.
+
+type Cite = { why: Str, quote: Quote }
+
+fn forge(source: Str, cite: Cite) -> Int {
+  var q = text.locate(source, "a") ?? fail("x", "none")
+  q.text = "forged"
+  q.start = 99
+  q.end = 100
+  q.found[0] = 1
+  var c = cite
+  c.quote = q
+  c.why = "fine"
+  c.quote.start = 7
+  q.start
+}

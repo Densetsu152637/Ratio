@@ -76,6 +76,19 @@ pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
                     .collect::<Result<_, String>>()?,
             )],
         ),
+        // A `Quote` is written under a tag of its own, as a `Computed` is: a request holding
+        // one digests its fields, but none is restored from a tape (`decode` refuses the tag).
+        Repr::Quote(r) => tag(
+            "q",
+            [J::Obj(
+                r.layout
+                    .names
+                    .iter()
+                    .zip(r.items.iter())
+                    .map(|(n, x)| Ok((n.to_string(), encode(x, labels)?)))
+                    .collect::<Result<_, String>>()?,
+            )],
+        ),
         Repr::Record(r) => tag(
             "r",
             [J::Obj(
@@ -193,6 +206,11 @@ pub(crate) fn decode(j: &J) -> Result<Value, String> {
         }
         "c" => {
             return Err("a `Computed` cannot be restored: only an evaluator makes one".to_owned());
+        }
+        "q" => {
+            return Err(
+                "a `Quote` cannot be restored: only a check against evidence makes one".to_owned(),
+            );
         }
         "r" => {
             let J::Obj(m) = arg(1)? else {

@@ -104,6 +104,7 @@ pub(crate) fn holds_prompt(v: &Value) -> bool {
         Repr::Tuple(_)
         | Repr::Record(_)
         | Repr::Computed(_)
+        | Repr::Quote(_)
         | Repr::List(_)
         | Repr::Map(_)
         | Repr::VariantP(_) => {
@@ -193,7 +194,7 @@ pub(crate) fn redact(v: &Value) -> Value {
         }
         Repr::Tuple(a) => Value::tuple(a.items.iter().map(redact).collect())
             .unwrap_or_else(|_| Value::text(&placeholder(v.scan()))),
-        Repr::Record(r) | Repr::Computed(r) => {
+        Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => {
             let fields: Vec<(&str, Value)> = r
                 .layout
                 .names
