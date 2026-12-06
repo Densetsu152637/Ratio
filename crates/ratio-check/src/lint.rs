@@ -88,6 +88,10 @@ struct Global {
 }
 
 /// The lint's state over one item.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one walk"
+)]
 struct St<'r> {
     module: ModuleId,
     results: &'r Results,
@@ -298,7 +302,8 @@ impl Checker<'_> {
     /// Runs the lint over every checked module.
     #[allow(
         clippy::too_many_lines,
-        reason = "one pass over the items, then the reports of each kind"
+        clippy::needless_range_loop,
+        reason = "one pass over the items, then the reports of each kind; modules by index"
     )]
     pub(crate) fn lint(&mut self, results: &Results) {
         let mut found: Vec<(ModuleId, Span, String)> = Vec::new();
@@ -477,9 +482,7 @@ impl Checker<'_> {
             }
             if !settled_s {
                 for params in st.cb_params.values_mut() {
-                    for p in params {
-                        *p = (Dep::STATED, Dep::STATED);
-                    }
+                    params.fill((Dep::STATED, Dep::STATED));
                 }
             }
         }
@@ -494,6 +497,7 @@ impl Checker<'_> {
     /// worklist from every item, re-walking an item's callers when its summary grows. Past
     /// [`MAX_WALKS_PER_ITEM`] walks per item, every result and `state` counts as stated and
     /// every parameter as reaching an input.
+    #[allow(clippy::too_many_lines, reason = "the graph, then the worklist")]
     fn stated_fixpoint(
         &self,
         results: &Results,
@@ -2022,7 +2026,7 @@ impl Checker<'_> {
                 s: s | returns.s,
                 q: q | returns.q,
             };
-            if old.is_some_and(|o| (o.s, o.q) != (next.s, next.q)) || old.is_none() {
+            if old.is_none_or(|o| (o.s, o.q) != (next.s, next.q)) {
                 st.changed_s = true;
             }
             st.fn_flow.insert(*local, next);
@@ -2141,12 +2145,11 @@ impl Checker<'_> {
                                 return Flow::stated(false);
                             };
                             let all: Vec<(Dep, Dep)>;
-                            let args = match params {
-                                Some(p) => p,
-                                None => {
-                                    all = vec![(Dep::STATED, Dep::STATED); sig.params.len()];
-                                    &all
-                                }
+                            let args = if let Some(p) = params {
+                                p
+                            } else {
+                                all = vec![(Dep::STATED, Dep::STATED); sig.params.len()];
+                                &all
                             };
                             Flow {
                                 d: false,
@@ -2698,6 +2701,10 @@ impl Checker<'_> {
     }
 
     /// The bits of the haystack of the quotes a quote-making built-in makes.
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "short names for a call's parts, as elsewhere in the walk"
+    )]
     fn haystack_dep(&self, st: &St<'_>, call: &Call<'_>, h: Haystack) -> Dep {
         let named = |n: &str| Self::param_named(call.sig, n);
         match h {
@@ -2736,9 +2743,10 @@ impl Checker<'_> {
                     return Dep::STATED;
                 };
                 let mut sections = Vec::new();
-                match &bare(p).kind {
-                    ExprKind::Prompt(body) => self.sections(st, body, &mut sections),
-                    _ => {
+                if let ExprKind::Prompt(body) = &bare(p).kind {
+                    self.sections(st, body, &mut sections);
+                } else {
+                    {
                         // A call of a named prompt item: its sections at the call's arguments.
                         let inner = bare(p);
                         let Some(info) = self.tables[st.module.0].calls.get(&Key::from(inner.span))
@@ -2765,10 +2773,12 @@ impl Checker<'_> {
                         let Some(summary) = st.global.summaries.get(&(m, index)) else {
                             return Dep::STATED;
                         };
-                        let inner_args: &[ast::Arg] = match &inner.kind {
-                            ExprKind::Call { args, .. } => args,
-                            _ => &[],
-                        };
+                        let inner_args: &[ast::Arg] =
+                            if let ExprKind::Call { args, .. } = &inner.kind {
+                                args
+                            } else {
+                                &[]
+                            };
                         let bits: Vec<(Dep, Dep)> = (0..sig.params.len())
                             .map(|i| match info.args.get(i) {
                                 Some(ArgSource::Arg(k)) => inner_args
@@ -2803,11 +2813,12 @@ impl Checker<'_> {
             Self::param_expr(call.info, i, call.args, call.receiver).map_or(call.span, |e| e.span)
         };
         if let Some(i) = named("operands") {
-            match Self::param_expr(call.info, i, call.args, call.receiver).map(bare) {
-                Some(Expr {
-                    kind: ExprKind::Record(lit),
-                    ..
-                }) => {
+            if let Some(Expr {
+                kind: ExprKind::Record(lit),
+                ..
+            }) = Self::param_expr(call.info, i, call.args, call.receiver).map(bare)
+            {
+                {
                     for f in &lit.fields {
                         let (name, span) = match f {
                             FieldInit::Field { name, value } => (name.name.as_str(), value.span),
@@ -2839,14 +2850,18 @@ impl Checker<'_> {
                         }
                     }
                 }
-                _ => {
+            } else {
+                {
                     let flow = call.param(i);
                     let evidence = self.tables[st.module.0]
                         .types
                         .get(&Key::from(at(i)))
-                        .is_some_and(|t| match self.types.get(*t) {
-                            Ty::Record(fields) => fields.iter().all(|f| self.evidence_only(f.ty)),
-                            _ => false,
+                        .is_some_and(|t| {
+                            if let Ty::Record(fields) = self.types.get(*t) {
+                                fields.iter().all(|f| self.evidence_only(f.ty))
+                            } else {
+                                false
+                            }
                         });
                     let dep = if evidence { flow.q } else { flow.s | flow.q };
                     Self::input(st, dep, at(i), "the operands hold a value a model stated");
