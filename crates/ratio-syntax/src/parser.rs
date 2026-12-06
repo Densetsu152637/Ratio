@@ -2825,6 +2825,9 @@ impl Parser {
                     let pool = self.expr();
                     let mut args = Vec::new();
                     while self.eat(&TokenKind::Comma) {
+                        if self.examples_positional() {
+                            continue;
+                        }
                         let name = self.ident("an argument name such as `query`");
                         self.expect(&TokenKind::Colon, "`:` and the argument's value");
                         let value = self.expr();
@@ -2898,10 +2901,26 @@ impl Parser {
         // `priority n` follows a section that is one line (not a prompt `if` or `for`): a word
         // that only means this after a complete section, since an expression never juxtaposes.
         let priority = if matches!(kind, SectionKind::If { .. } | SectionKind::For { .. }) {
+            if let Some(misplaced) = self.priority_clause() {
+                self.report(
+                    Code::MisplacedPriority,
+                    "a prompt `if` or `for` takes no `priority`: put it on the sections inside",
+                    misplaced.at,
+                );
+            }
             None
         } else {
             self.priority_clause()
         };
+        if priority.is_some()
+            && let Some(second) = self.priority_clause()
+        {
+            self.report(
+                Code::MisplacedPriority,
+                "a section takes one `priority` clause",
+                second.at,
+            );
+        }
         Some(Section {
             kind,
             priority,
@@ -2917,5 +2936,25 @@ impl Parser {
         self.bump();
         let value = self.expr();
         Some(Priority { at, value })
+    }
+
+    /// After a `,` of an `examples` section: a positional argument, reported and read past
+    /// (`examples pool, q`). Every argument after the pool is named.
+    fn examples_positional(&mut self) -> bool {
+        let named = self.at_ident() && matches!(self.nth(1), TokenKind::Colon);
+        let ends = matches!(
+            self.nth(1),
+            TokenKind::Comma | TokenKind::Semi { .. } | TokenKind::RBrace | TokenKind::Eof
+        ) || matches!(self.nth(1), TokenKind::Ident(word) if word == "priority");
+        if named || (self.at_ident() && !ends) {
+            return false;
+        }
+        let value = self.expr();
+        self.report(
+            Code::UnexpectedToken,
+            "the arguments of `examples` after the pool are named (`query: q`, `k: 4`)",
+            value.span,
+        );
+        true
     }
 }

@@ -481,13 +481,15 @@ section         = "system" , expr
 16. **Section clauses.** `priority` is a keyword only directly after a complete section other than
     a prompt `if` or `for`, on the same line: an expression never juxtaposes with a name, so
     `data x priority 3` cannot be read another way, and `priority` stays an ordinary name
-    everywhere else. The clause is the section's `include` of
+    everywhere else. A second clause on one section, and a clause after a prompt `if` or `for`
+    (whose sections take their own), are `P0014`. The clause is the section's `include` of
     `model.prioritize(prompt { section }, n)`, spliced without the included mark (chapter 05,
     *Fitting a prompt*), and the
     section it follows renders as written in place. `examples` is a section word at the start of a
     prompt section, like the others; its arguments are named, in any order, after the pool, and it
     stands for `include model.examples(pool, …)` when the pool is an `ExamplePool<Str>` and for
-    `include model.examples_framed(pool, …)` for any other pool (chapter 05, *Dynamic examples*).
+    `include model.examples_framed(pool, …)` for any other pool (chapter 05, *Dynamic examples*);
+    a positional argument after the pool is `P0001`.
 
 ### Constants
 

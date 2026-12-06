@@ -138,7 +138,8 @@ blocks, not as prior turns. Rule 6 protects against a prompt value from elsewher
 
 **The `priority` clause.** `priority n` after a section is the same priority, written where the
 section is: `data evidence as "evidence" priority 7` and `context history priority 3` (chapter 02,
-rule 16). `n` is an expression; a literal outside 1 to 9 is a check error, and so is a clause on a
+rule 16). `n` is an expression; a literal outside 1 to 9 (a negated literal such as `-1`
+included) is a check error, and so is a clause on a
 section that is never trimmed (`system`, `instruct`, `task`, `format`, `steps`, `note`;
 `C0059`). A clause may follow an `include` (`include x priority 3`) or an `examples` section, and
 applies to the sections they bring. It lowers to an `include` of `model.prioritize(prompt { section }, n)` that adds no included

@@ -2045,8 +2045,21 @@ impl Checker<'_> {
                 format!("a `{word}` section is never trimmed, so it has no priority"),
             );
         }
-        if let ExprKind::Lit(Lit::Int(n)) = &priority.value.kind
-            && !(1..=9).contains(n)
+        // A literal, or a negated one (`priority -1`), is checked here; any other value at run
+        // time.
+        let literal = match &priority.value.kind {
+            ExprKind::Lit(Lit::Int(n)) => Some(i128::from(*n)),
+            ExprKind::Unary {
+                op: ast::UnaryOp::Neg,
+                operand,
+            } => match &operand.kind {
+                ExprKind::Lit(Lit::Int(n)) => Some(-i128::from(*n)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(n) = literal
+            && !(1..=9).contains(&n)
         {
             self.report(
                 b.origin(),
