@@ -959,6 +959,182 @@ fn think_confidence_by_report_and_by_samples() {
     assert_eq!(h.model_calls().len(), 4);
 }
 
+// ---- think.needs_lookup ----
+
+/// Tokens that spell `text`, each with log probability `lp`.
+fn spelled(text: &str, lp: f64) -> Vec<TokenLogprob> {
+    text.split_inclusive(' ')
+        .map(|t| TokenLogprob {
+            token: t.to_owned(),
+            logprob: lp,
+            top: Vec::new(),
+        })
+        .collect()
+}
+
+#[test]
+fn think_needs_lookup_is_not_needed_when_the_closed_book_answers_agree() {
+    let h = expect(
+        r#"fn main() -> LookupNeed { think.needs_lookup("Capital of France?", n: 3, opts: { model: "m" }) }"#,
+        &["Paris", " paris. ", "PARIS"],
+        r#"{"answer":"Paris","confidence":null,"needed":false,"uncertainty":0.0,"why":"known"}"#,
+    );
+    let calls = h.model_calls();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(
+        calls.iter().map(|c| c.attempt).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    // Closed book: the instruction and the question as data, sampled, without log
+    // probabilities unless `min_confidence` asks for them.
+    assert!(
+        calls
+            .iter()
+            .all(|c| c.temperature == Some(0.8) && !c.logprobs && c.schema.is_none())
+    );
+    let r = &requests(&h)[0];
+    assert!(r.contains("from your own knowledge"), "{r}");
+    assert!(
+        r.contains("<data label=\"question\">\nCapital of France?"),
+        "{r}"
+    );
+}
+
+#[test]
+fn think_needs_lookup_on_abstention_and_on_disagreement() {
+    expect(
+        r#"fn main() -> (LookupNeed, LookupNeed) {
+  (think.needs_lookup("q1", n: 2, opts: { model: "m" }), think.needs_lookup("q2", n: 2, opts: { model: "m" }))
+}"#,
+        &["Unknown.", "unknown", "Paris", "Lyon"],
+        r#"[{"answer":null,"confidence":null,"needed":true,"uncertainty":0.0,"why":"unknown"},
+            {"answer":"Paris","confidence":null,"needed":true,"uncertainty":1.0,"why":"disagree"}]"#,
+    );
+    // `max_uncertainty` is the threshold: at 1 every spread of answers passes.
+    expect(
+        r#"fn main() -> [LookupWhy] { [think.needs_lookup("q", n: 2, max_uncertainty: 1.0, opts: { model: "m" }).why] }"#,
+        &["Paris", "Lyon"],
+        r#"["known"]"#,
+    );
+}
+
+#[test]
+fn think_needs_lookup_reads_the_confidence_of_the_answer_it_returns() {
+    let src = r#"fn main() -> LookupNeed { think.needs_lookup("q", n: 2, min_confidence: 0.9, opts: { model: "m" }) }"#;
+    let p = support::prepared(src);
+    // Confident: the first `Paris` is spelled by tokens of log probability 0.
+    let h = host(&["Paris", "Paris"]);
+    h.reply_tokens(spelled("Paris", 0.0));
+    let f = run(&p, "main", &h);
+    assert_eq!(
+        support::normal(&shown(&p, &f)),
+        support::normal(
+            r#"{"answer":"Paris","confidence":1.0,"needed":false,"uncertainty":0.0,"why":"known"}"#
+        )
+    );
+    assert!(h.model_calls().iter().all(|c| c.logprobs));
+    // Unconfident: `exp(mean logprob)` of the first `Paris` is below 0.9.
+    let src = r#"fn main() -> [LookupWhy] { [think.needs_lookup("q", n: 2, min_confidence: 0.9, opts: { model: "m" }).why] }"#;
+    let p = support::prepared(src);
+    let h = host(&["Paris", "Paris"]);
+    h.reply_tokens(spelled("Paris", -2.0));
+    assert_eq!(
+        support::normal(&shown(&p, &run(&p, "main", &h))),
+        support::normal(r#"["unconfident"]"#)
+    );
+    // No tokens: the confidence is `none`, which fails the threshold, with a warning.
+    let h = host(&["Paris", "Paris"]);
+    assert_eq!(
+        support::normal(&shown(&p, &run(&p, "main", &h))),
+        support::normal(r#"["unconfident"]"#)
+    );
+    assert_eq!(
+        h.events()
+            .iter()
+            .filter(|e| &*e.builtin == "log.warn")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn think_needs_lookup_refuses_bad_bounds_before_any_call() {
+    for call in [
+        r#"think.needs_lookup("q", n: 1)"#,
+        r#"think.needs_lookup("q", n: 65)"#,
+        r#"think.needs_lookup("q", max_uncertainty: 1.5)"#,
+        r#"think.needs_lookup("q", min_confidence: -0.1)"#,
+    ] {
+        let src = format!("fn main() -> LookupNeed {{ {call} }}");
+        let p = support::prepared(&src);
+        let h = host(&[]);
+        assert_eq!(kind(&p, &run(&p, "main", &h)), "Invalid", "{call}");
+        assert!(h.model_calls().is_empty(), "{call}");
+    }
+}
+
+#[test]
+fn think_needs_lookup_warns_when_its_samples_cannot_differ() {
+    let warnings = |h: &ScriptedHost| {
+        h.events()
+            .iter()
+            .filter(|e| &*e.builtin == "log.warn")
+            .count()
+    };
+    // Temperature 0 or a fixed seed, from `opts` or from the frame's `sampling`: the samples
+    // agree whatever the model knows, so the probe warns once, before its first call.
+    for call in [
+        r#"think.needs_lookup("q", n: 2, opts: { model: "m", sampling: { temperature: 0.0 } })"#,
+        r#"think.needs_lookup("q", n: 2, opts: { model: "m", sampling: { seed: 7 } })"#,
+        r#"with { sampling: { temperature: 0.0 } } { think.needs_lookup("q", n: 2, opts: { model: "m" }) }"#,
+        r#"with { sampling: { seed: 7 } } { think.needs_lookup("q", n: 2, opts: { model: "m" }) }"#,
+    ] {
+        let src = format!("fn main() -> [LookupWhy] {{ let r = {call}\n  [r.why] }}");
+        let p = support::prepared(&src);
+        let h = host(&["Paris", "Paris"]);
+        let f = run(&p, "main", &h);
+        assert_eq!(
+            support::normal(&shown(&p, &f)),
+            support::normal(r#"["known"]"#),
+            "{call}"
+        );
+        assert_eq!(warnings(&h), 1, "{call}");
+        assert_eq!(h.model_calls().len(), 2, "{call}");
+    }
+    // Sampled (the default 0.8, or `opts` over a frame's 0): no warning.
+    for call in [
+        r#"think.needs_lookup("q", n: 2, opts: { model: "m" })"#,
+        r#"with { sampling: { temperature: 0.0 } } { think.needs_lookup("q", n: 2, opts: { model: "m", sampling: { temperature: 0.9 } }) }"#,
+    ] {
+        let src = format!("fn main() -> [LookupWhy] {{ let r = {call}\n  [r.why] }}");
+        let p = support::prepared(&src);
+        let h = host(&["Paris", "Paris"]);
+        let f = run(&p, "main", &h);
+        assert_eq!(
+            support::normal(&shown(&p, &f)),
+            support::normal(r#"["known"]"#),
+            "{call}"
+        );
+        assert_eq!(warnings(&h), 0, "{call}");
+    }
+}
+
+#[test]
+fn think_needs_lookup_replays_from_the_tape() {
+    let src = r#"fn main() -> LookupNeed { think.needs_lookup("q", n: 2, min_confidence: 0.5, opts: { model: "m" }) }"#;
+    let p = support::prepared(src);
+    let h = host(&["Paris", "Paris"]);
+    h.reply_tokens(spelled("Paris", 0.0));
+    let (f, text) = record_chat(&p, "main", &h);
+    let replayed = replay_chat(&p, "main", &text);
+    assert_eq!(shown(&p, &replayed), shown(&p, &f));
+    assert!(
+        shown(&p, &f).contains("\"why\":\"known\""),
+        "{}",
+        shown(&p, &f)
+    );
+}
+
 #[test]
 fn think_consensus_by_majority_unanimity_and_judge() {
     expect(

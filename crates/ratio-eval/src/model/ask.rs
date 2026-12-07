@@ -644,7 +644,17 @@ impl ModelTask {
         .with_labels(self.labels);
         match &req.out {
             Out::Text => {
-                let r = self.reply(text.clone(), text, None, None);
+                // The reply's tokens, when asked for and given (`think.needs_lookup`): kept with
+                // it for the job, which charges what it reads of them. None is no error here.
+                let tokens = if req.logprobs {
+                    answer
+                        .field("tokens")
+                        .filter(|t| !t.is_none())
+                        .map(|t| t.with_labels(self.labels))
+                } else {
+                    None
+                };
+                let r = self.reply(text.clone(), text, tokens, None);
                 let n = self.job.reply(cx, &self.c, r)?;
                 self.next(n)
             }

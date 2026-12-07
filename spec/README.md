@@ -1,12 +1,36 @@
 # The Ratio specification
 
-Version: draft 0.45 (2026-12-07). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.46 (2026-12-07). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.45.** Stage L, `ratio lint` (the engine and its first rules). No grammar change, no
+**Changes in draft 0.46.** A knowledge-gap probe, `think.needs_lookup` (slice NL, a follow-up to
+slice R). No grammar change, no new checker code; one built-in and two shared types (`LookupNeed`,
+`LookupWhy`) are added, 518 built-ins in all (chapter 06 README). `TAPE_VERSION` stays 8, the
+`Host` trait version 4 and the IR version 2. (The number is the next free at the time of
+writing; it is assigned at merge.)
+
+- Chapter 06, `think`, *Confidence and clarification*: the `needs_lookup` row and its rules: `n`
+  closed-book answers (from 2 to 64, the question as data and nothing else), at temperature 0.8
+  unless the frame or `opts` sets a temperature (at temperature 0 or with a fixed seed,
+  agreement says nothing, and the probe warns once per site),
+  keys normalised by whitespace, case and one trailing full stop, `uncertainty` as
+  `think.uncertainty` over them, the most common answer (the earliest on ties), its optional
+  `exp(mean logprob)` confidence under `min_confidence`, the order of decisions (`unknown`,
+  `disagree`, `unconfident`, `known`), how the result feeds a lookup or `model.cascade`, labels,
+  taint and charges. The README gains the types and the counts (`think` 33).
+- Chapter 05: the *Uncertainty* technique names the probe.
+- Library: the built-in's instruction joins the interpreter's prompt texts (a package that does
+  not use it keeps its IR hash); `LookupWhy` joins the enums the interpreter builds values of; a
+  text request that asks for log probabilities keeps the reply's tokens for its job, with no
+  error when the host gives none.
+- **Compatibility.** No tape, host or IR change: the probe's calls are ordinary model calls, and
+  its decisions a pure function of the recorded replies. A type a program declares itself named
+  `LookupNeed` or `LookupWhy` is that program's own type in its module.
+
+**Changes in draft 0.45** (kept for reference). Stage L, `ratio lint` (the engine and its first rules). No grammar change, no
 new built-in, no new type and no new checker code; a new diagnostic series, `W`, which only
 `ratio lint` emits. `TAPE_VERSION` stays 8, the `Host` trait version 4 and the IR version 2. (The number is
 the next free at the time of writing; it is assigned at merge.)

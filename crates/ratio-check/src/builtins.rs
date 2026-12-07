@@ -647,6 +647,7 @@ fn span<T>(name: Str, f: fn() -> T) -> T {}
 @pure fn mcts<N>(root: N, expand: fn(N) -> [N], rollout: fn(N) -> Float, iterations: Int = 32, exploration: Float = 1.4) -> SearchResult<N> {}
 @effect(model) fn confidence(question: Untrusted<Str>, answer: Untrusted<Str>, method: ConfidenceMethod = self_report, n: Int = 5, opts: GenOpts = {}) -> Confidence {}
 @pure fn uncertainty(keys: [Untrusted<Str>]) -> Float {}
+@effect(model) fn needs_lookup(question: Untrusted<Str>, n: Int = 5, max_uncertainty: Float = 0.5, min_confidence: Float? = none, opts: GenOpts = {}) -> LookupNeed {}
 @user fn clarify(missing_parameter: Str, options: [Untrusted<Str>], question: Str? = none, confidence: Float? = none) -> UserText? {}
 ",
     ),

@@ -425,6 +425,7 @@ const EFFECTS: &[(&str, &str)] = &[
     ("think.consensus", "model secrecy_sink"),
     ("think.reconcile", "model secrecy_sink"),
     ("think.confidence", "model secrecy_sink"),
+    ("think.needs_lookup", "model secrecy_sink"),
     ("think.clarify", "other secrecy_sink"),
     ("memory.search", "other secrecy_sink"),
     ("memory.read", "other secrecy_sink"),

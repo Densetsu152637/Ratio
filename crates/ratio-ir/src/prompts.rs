@@ -412,6 +412,9 @@ prompts! {
         "instruct" => "Rate how likely the answer to the question is correct, from 0 to 1. Reply with the number as JSON.",
         "repair" => REPAIR,
     ];
+    "think.needs_lookup" => [
+        "instruct" => "Answer the question from your own knowledge, as briefly as you can: a name, a number, a date or a short phrase, with no explanation. If you do not know the answer, reply with the single word unknown.",
+    ];
 }
 
 /// The prompt texts of `builtin`, if it has any.

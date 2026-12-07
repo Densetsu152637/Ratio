@@ -1,0 +1,49 @@
+// expect: test-pass 4
+
+// `think.needs_lookup` asks for `n` closed-book answers, one model call each, and groups them by
+// their normalised text (whitespace runs made one space, trimmed, lower-cased, one trailing full
+// stop dropped). Agreement needs no lookup; the abstention `unknown` as the most common answer,
+// or a spread above `max_uncertainty`, needs one; with `min_confidence`, so does a returned
+// answer whose confidence (`exp(mean logprob)` over its tokens) is missing or below it.
+
+test "agreeing answers need no lookup" {
+  eval.script_model([{ text: "Paris" }, { text: " paris. " }, { text: "PARIS" }])
+  let need = think.needs_lookup("What is the capital of France?", n: 3)
+  assert(not need.needed)
+  assert(need.why is known)
+  assert_eq(need.uncertainty, 0.0)
+  assert_eq(trust(need.answer ?? "none", because: "scripted"), "Paris")
+  assert(maybe.is_none(need.confidence))
+}
+
+test "an abstention or a spread of answers needs a lookup" {
+  eval.script_model([{ text: "Unknown." }, { text: "unknown" }, { text: "Paris" }, { text: "Lyon" }])
+  let abstained = think.needs_lookup("What did I have for breakfast?", n: 2)
+  assert(abstained.needed and abstained.why is unknown)
+  assert(maybe.is_none(abstained.answer))
+  let spread = think.needs_lookup("What is the capital of France?", n: 2)
+  assert(spread.needed and spread.why is disagree)
+  assert_eq(spread.uncertainty, 1.0)
+  // The most common answer, the earliest on ties.
+  assert_eq(trust(spread.answer ?? "none", because: "scripted"), "Paris")
+}
+
+test "a confident answer needs no lookup" {
+  eval.script_model([
+    { text: "Paris", tokens: [{ token: "Par", logprob: 0.0, top: [] }, { token: "is", logprob: 0.0, top: [] }] },
+    { text: "Paris" },
+  ])
+  let need = think.needs_lookup("What is the capital of France?", n: 2, min_confidence: 0.9)
+  assert(not need.needed and need.why is known)
+  assert_eq(need.confidence ?? 0.0, 1.0)
+}
+
+test "an unconfident answer needs a lookup" {
+  eval.script_model([
+    { text: "Paris", tokens: [{ token: "Paris", logprob: -2.0, top: [] }] },
+    { text: "Paris" },
+  ])
+  let need = think.needs_lookup("What is the capital of France?", n: 2, min_confidence: 0.9)
+  assert(need.needed and need.why is unconfident)
+  assert((need.confidence ?? 1.0) < 0.9)
+}
