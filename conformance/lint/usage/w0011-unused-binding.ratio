@@ -1,0 +1,10 @@
+// expect: lint W0011 at 6:7
+// expect: lint W0011 at 7:7
+// only: W0011
+
+pub fn f() -> Int {
+  let spare = 1
+  var only_written = 0
+  only_written = 2
+  2
+}

@@ -1,12 +1,12 @@
 # The Ratio specification
 
-Version: draft 0.44 (2026-12-07). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.46 (2026-12-07). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.44.** A knowledge-gap probe, `think.needs_lookup` (slice NL, a follow-up to
+**Changes in draft 0.46.** A knowledge-gap probe, `think.needs_lookup` (slice NL, a follow-up to
 slice R). No grammar change, no new checker code; one built-in and two shared types (`LookupNeed`,
 `LookupWhy`) are added, 518 built-ins in all (chapter 06 README). `TAPE_VERSION` stays 8, the
 `Host` trait version 4 and the IR version 2. (The number is the next free at the time of
@@ -30,8 +30,22 @@ writing; it is assigned at merge.)
   its decisions a pure function of the recorded replies. A type a program declares itself named
   `LookupNeed` or `LookupWhy` is that program's own type in its module.
 
-**Changes in draft 0.44, continued (slice S, which merged first without a number of its own).**
-Section sugar: the `priority n` clause and the `examples` section. One grammar change, no new
+**Changes in draft 0.45** (kept for reference). Stage L, `ratio lint` (the engine and its first rules). No grammar change, no
+new built-in, no new type and no new checker code; a new diagnostic series, `W`, which only
+`ratio lint` emits. `TAPE_VERSION` stays 8, the `Host` trait version 4 and the IR version 2. (The number is
+the next free at the time of writing; it is assigned at merge.)
+
+- Chapter 10: stage L's text (the `W` codes and lint names, levels, `@allow` suppression,
+  `ratio-lint.json`, `--fix` and its hash rule, the command line and exit status, `conformance/lint/`).
+- Chapter 02: the naming sentence now says `ratio lint` warns on other spellings (`W0001`); the
+  checker never did.
+- **Readings in this draft.** `W0201` (the rule about a model-stated number gating an accept
+  decision) is planned and not yet registered.
+- Stage L's second part is listed at the end of chapter 10's *Lint rules*: `W0006`'s fix, the
+  `suggested` fixes, `W0901` for unused configuration entries and `--deny model_guard` over an
+  `@allow(model_guard)` site.
+
+**Changes in draft 0.44** (kept for reference). Section sugar (slice S): the `priority n` clause and the `examples` section. One grammar change, no new
 built-in (517 in all), one parse code (`P0014`) and one checker code (`C0059`), both provisional
 numbers.
 `TAPE_VERSION` stays 8, the `Host` trait version 4 and the IR version 2. The Core IR gains one

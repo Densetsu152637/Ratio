@@ -1,0 +1,18 @@
+// expect: lint-ok
+// near-miss: W0011 W0012 W0013 W0014
+
+fn used() -> Int {
+  1
+}
+
+fn pick(x: Int, _spare: Int) -> Int {
+  x
+}
+
+pub fn f(spare: Int) -> Int {
+  var n = 0
+  n = n + 1
+  let _ignored = 3
+  let also = used()
+  pick(also, 2) + n
+}

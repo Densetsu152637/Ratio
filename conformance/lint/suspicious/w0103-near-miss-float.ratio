@@ -1,0 +1,10 @@
+// expect: lint-ok
+// near-miss: W0103
+
+pub fn is_nan(x: Float) -> Bool {
+  x != x
+}
+
+pub fn is_number(y: Float?) -> Bool {
+  y == y
+}

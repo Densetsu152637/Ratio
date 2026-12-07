@@ -20,6 +20,7 @@ ratio-syntax.workspace = true
 ratio-names.workspace = true
 ratio-check = { path = "../ratio-check", version = "0.6.0" }
 ratio-ir = { path = "../ratio-ir", version = "0.6.0" }
+ratio-lint = { path = "../ratio-lint", version = "0.6.0" }
 ratio-eval = { path = "../ratio-eval", version = "0.6.0" }
 
 [dev-dependencies]

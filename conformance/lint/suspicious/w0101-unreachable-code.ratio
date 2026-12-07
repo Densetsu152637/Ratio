@@ -1,0 +1,7 @@
+// expect: lint W0101 at 6:3
+// only: W0101
+
+pub fn f() -> Int {
+  return 1
+  2
+}

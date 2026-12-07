@@ -1,0 +1,8 @@
+// expect: lint-ok
+// near-miss: W0010
+
+import "./helper.ratio" { twice, bump }
+
+pub fn f(x: Int) -> Int {
+  x.twice() |> .bump(1)
+}

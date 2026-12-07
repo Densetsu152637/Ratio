@@ -565,7 +565,7 @@ are committed; 27 is optional and 28 waits on the code-mode decision (chapter 08
 | 10 | Frames | Ratio | Frame model and frame paths; configuration evaluation and merge; attenuation (tools, mode meet, rules, paths, location, budgets, `sees`, depth, width counting running branches, attended); the budget ledger with admission by reservation, the effective `max_tokens`, the reply floor and the refusal of unpriced hosted models under a cost cap; the shared `steps` ledger; context modes; `Question` crossing frames; `meta` | Attenuation monotonicity property; ledger tests: concurrent model calls never exceed a token cap, in the frame or in a child frame with a lower cap, and the `max_tokens` sent equals the formula; a request with `max_tokens: 1` is admitted with one output token reserved whatever `min_reply_tokens` says; an admission below the floor waits for a held reservation and is refused when none is held; an unpriced hosted model under a cost cap raises `Budget { which: cost }`, and one with a configured price of 0 is admitted; `sees` refusals, including labelled values entering frames without `secrets` |
 | 11a | Host, tape and scheduler | Ratio (spike in Imperium) | The `&self` `Host` trait with `Labelled<T>` values, `EffectCtx` (key, cancellation token, deadline), `tool_class` and `conversation_digest`, and the sink guard; `HOST_API_VERSION` and `TAPE_VERSION`; the host contract tests and their fixture, with the cancellation cases and the finite bound on every `drain`-class tool; the throwaway `RatioHost` spike in Imperium against the candidate commit; `ScriptedHost`; `TapeHost` with effect keys built from frame and branch paths, the turn sequence and verified replay (ledgers, step totals, cancellation outcomes; a `budget_left()` or `spent()` reading is a recorded decision, checked against the rebuilt ledgers like an admission; the replaying run's own ledgers hold each recorded reservation and charge each recorded completion's actual amount, never the replaying host's report, and a frame opens with the room the rebuilt ledgers give at its `frame` event), entries for input-bearing effects only, suppression and the reply digest, blobs and the label union; per-branch random generators; the scheduler: `par`, `par_map`, `race`, `timeout`, width with parked branches and admission in branch-path order, cancellation by class, withdrawal, re-parenting and the drain fence, deadlines | Replay determinism property under random completion orders with budgets just below total demand, the rebuilt ledgers verifying at every sequence number; the replay's ledgers equal the recording's at every effect, frame opening and frame close of random sequential programs, and a frame opened after sequential calls or beside a running sibling replays with its recorded budgets; replay of one fixed tape under permuted resolution orders passes every check; altering any sequence number, refusal, reading, recorded input count, card limit, price, step total, drained or withdrawn entry, or blob in a way that changes a recorded decision or breaks the tape's consistency with itself raises `Replay`; record-then-replay gives identical event streams; replayed values keep their labels, gain those the replaying session's rules set, and are untrusted; a change only to an output-only effect fails the reply digest, and replay makes no live `session.stream`, `session.emit` or log call; `replay/keys-retry-in-par-map`, `replay/budget-par-exhaustion`, `replay/crafted-tape-steps`, `replay/par-sibling-cancel-points`; `eval/width-nested-fanout` at width 2; running branches never exceed the width and start in branch-path order; tape size regression; real concurrency; every secrecy sink refuses a labelled value at the guard and, in the contract suite, at the unguarded host; the contract suite's frame and cancellation cases; a labelled blob in a headless tape is named by the redaction digest only |
 | 11b | Control, `rand`, `time`, `state` | Ratio | `control`, with `par_fold` and single-flight `cached`, `memo` and `once` whose session entries keep labels; `rand`; `time`; `state` | `par_fold` in index order, in completion order (record, then replay under another order), after `Stop` (branches not started make no model call) and with a raise in `step`; a `check-error` for `state.set` in `step` and a `runtime-error Invalid` for `model.chat` in `step` on an outside conversation; eight branches on one `cached` key make one model call; a failing producer promotes the first waiter in branch-path order; crossed keys complete; `eval/width-single-flight` completes; record then replay of cache events under permuted orders; a tape whose wait names another key's producer, a producer with no earlier miss, a cycle or the waiter's ancestor raises `Replay`; a labelled cached value reaching a frame without `secrets` raises `Denied { by: sees }`, and one stored with `scope: session` or `once` is labelled when read back in a later turn; `eval/rand-par-branches` draws identical values under permuted orders with no per-draw tape entries |
-| 12 | Model and think | Ratio | Prompt rendering with the framing rules of chapter 05 and the shared framing vectors (`conformance/framing/`); `model.*` and `think.*`, including `model.stream`'s `until` with deltas on the tape and `early_stop` for `think.self_consistency` and `think.best_of`; structured generation and repair; built-in prompt texts in the hash | Scripted-host tests per built-in; prompt rendering snapshots; a scripted stream of five deltas stopped by `until` after the third (the host sees a cancellation, the text is three deltas, and replay repeats the text and the callbacks); a `check-error` for an effectful `until`; self-consistency with `early_stop` and a scripted majority after four samples makes fewer than `n` model calls. Slice C (draft 0.37) adds context budgets: `model.prioritize`, `model.fit`, the section priority, the `fit` event and `TAPE_VERSION` 6; its tests are the `conformance/eval/budgets/` files (estimate counts, no host), `conformance/tests/fit-budgets.ratio` (the test runner, which replays each test's own tape) and the scripted-host tests in `crates/ratio-eval/tests/fit.rs` (exact counts, summaries, labels, replay). Slice G1 (draft 0.38) adds quote-checked fields: `Quote`, `GenOpts.quote`, `text.locate`, `Rated.quotes`, `C0054` and `C0055`; its tests are the `conformance/quote/` vectors and files, the checker files for the two codes, and the scripted-host tests in `crates/ratio-eval/tests/quote.rs`. Slice S adds the section sugar `priority n` and `examples`: no tape or host change and no new built-in, the section kind `include-inline` (no `IR_VERSION` change: additive), `P0014` and `C0059`; its tests are `conformance/syntax/parse-prompts.ratio`, `perr-priority-*.ratio` and `perr-examples-positional.ratio`, `conformance/types/` (`ok-section-sugar.ratio`, `err-priority-*.ratio`, `err-examples-*.ratio`), `conformance/eval/budgets/sugar-*.ratio`, `conformance/taint/err-stated-priority.ratio` and `err-stated-examples-haystack.ratio` (the stated analysis reads the sugar as the calls written out), the sugar equivalences in `crates/ratio-ir/tests/sugar.rs` and the generated trees of `crates/ratio-syntax/tests/roundtrip.rs`. Slice G2 (draft 0.39) adds `think.answer_from`; its tests are `conformance/eval/grounding/` and the scripted-host tests in `crates/ratio-eval/tests/answer_from.rs`. Slice NL (draft 0.44) adds `think.needs_lookup`; its tests are `conformance/tests/needs-lookup.ratio`, `conformance/eval/needs-lookup-*.ratio`, `conformance/taint/err-needs-lookup-answer.ratio`, `conformance/taint/warn-needs-lookup-guard.ratio` and the scripted-host tests in `crates/ratio-eval/tests/model.rs` |
+| 12 | Model and think | Ratio | Prompt rendering with the framing rules of chapter 05 and the shared framing vectors (`conformance/framing/`); `model.*` and `think.*`, including `model.stream`'s `until` with deltas on the tape and `early_stop` for `think.self_consistency` and `think.best_of`; structured generation and repair; built-in prompt texts in the hash | Scripted-host tests per built-in; prompt rendering snapshots; a scripted stream of five deltas stopped by `until` after the third (the host sees a cancellation, the text is three deltas, and replay repeats the text and the callbacks); a `check-error` for an effectful `until`; self-consistency with `early_stop` and a scripted majority after four samples makes fewer than `n` model calls. Slice C (draft 0.37) adds context budgets: `model.prioritize`, `model.fit`, the section priority, the `fit` event and `TAPE_VERSION` 6; its tests are the `conformance/eval/budgets/` files (estimate counts, no host), `conformance/tests/fit-budgets.ratio` (the test runner, which replays each test's own tape) and the scripted-host tests in `crates/ratio-eval/tests/fit.rs` (exact counts, summaries, labels, replay). Slice G1 (draft 0.38) adds quote-checked fields: `Quote`, `GenOpts.quote`, `text.locate`, `Rated.quotes`, `C0054` and `C0055`; its tests are the `conformance/quote/` vectors and files, the checker files for the two codes, and the scripted-host tests in `crates/ratio-eval/tests/quote.rs`. Slice S adds the section sugar `priority n` and `examples`: no tape or host change and no new built-in, the section kind `include-inline` (no `IR_VERSION` change: additive), `P0014` and `C0059`; its tests are `conformance/syntax/parse-prompts.ratio`, `perr-priority-*.ratio` and `perr-examples-positional.ratio`, `conformance/types/` (`ok-section-sugar.ratio`, `err-priority-*.ratio`, `err-examples-*.ratio`), `conformance/eval/budgets/sugar-*.ratio`, `conformance/taint/err-stated-priority.ratio` and `err-stated-examples-haystack.ratio` (the stated analysis reads the sugar as the calls written out), the sugar equivalences in `crates/ratio-ir/tests/sugar.rs` and the generated trees of `crates/ratio-syntax/tests/roundtrip.rs`. Slice G2 (draft 0.39) adds `think.answer_from`; its tests are `conformance/eval/grounding/` and the scripted-host tests in `crates/ratio-eval/tests/answer_from.rs`. Slice NL (draft 0.46) adds `think.needs_lookup`; its tests are `conformance/tests/needs-lookup.ratio`, `conformance/eval/needs-lookup-*.ratio`, `conformance/taint/err-needs-lookup-answer.ratio`, `conformance/taint/warn-needs-lookup-guard.ratio` and the scripted-host tests in `crates/ratio-eval/tests/model.rs` |
 | 13 | Engine host Ia: conversations and models | Imperium | The `ratio-lang` dependency at a release tag; `RatioHost` model calls; the host contract tests and framing vectors run against it; multi-conversation support with handles, forks and rollback; safe points; harness agents and their events; conversation labelling and its journal event; the conversation digest chain; deadlines as request timeouts; `BudgetGate`'s refusal of a hosted model without an explicitly configured price under any cost cap (a `local` model's card has price 0, which counts as priced). **Needs the turn, multi-conversation, prompts and model-request seams** | Engine tests with the scripted OpenAI-compatible endpoint of `crates/imperium-cli/tests/headless_eval.rs`, extended for `response_format`, `tool_choice`, image parts and logprobs; the host contract suite against `RatioHost`, including `open_frame` refusing a child scope wider than its parent in each dimension (tools, mode, rules, paths, location, budgets, `sees`, depth), also when the parent `FrameCtx` passed in has been forged wider than Imperium's record of that frame; under a cost cap, `BudgetGate` refuses an unpriced hosted model with `Budget { which: cost }` and admits a hosted model with a configured price of 0 and a `local` model; over random append and rollback sequences, the conversation digest chain equals a full recomputation |
 | 14 | Engine host Ib: dispatch | Imperium | Dispatch on any conversation with `CallScope`, structured outcomes, `tools.refuse`, compaction calls (local-only for labelled conversations), secrecy checks at dispatch from the per-call flag; the class table, abortable dispatch, the drain clamps (MCP `timeout_s`, browser tools) and atomic approve-or-withdraw in the broker. **Needs the dispatch, outcome and compaction seams** | One test per permission path, each the twin of a native-loop test; dispatch refuses labelled arguments even when the host is bypassed; dispatch refuses a call outside the frame's `CallScope` when a test forges a frame wider than its parent; the contract suite's cancellation cases against `RatioHost` |
 | 15 | Engine host II: agents | Imperium | `agents.*` gated by tool names; per-task budgets carved from frames; cancelling running subagents; writer worktrees and `agent_merge`; secrecy on briefs and questions | Delegation limits and rules refuse as the engine does; budget carving; cancel tests |
@@ -582,6 +582,13 @@ are committed; 27 is optional and 28 waits on the code-mode decision (chapter 08
 | 26 | Default switch | Imperium | After one release cycle of opt-in use with the parity suite green, `harness.select` defaults to `std:default` (the user's decision); the native loop stays selectable for one more release | The parity suite on every pull request |
 | 27 (optional) | Resume by replay | Both | Ratio: resuming an entry from a tape. Imperium: the journal and restart wiring. After a daemon restart mid-turn, re-run the entry from the journal's tape to rebuild the interpreter state, then continue live | Restart tests: the resumed turn makes no duplicate tool calls |
 | 28 (pending the code-mode decision) | Harnesses from code mode | Imperium | Option B of chapter 08 if the user chooses it, after code mode's own security review | As specified with the decision |
+
+**Stage L, `ratio lint`** is lettered, as stage C is, so it adds no number to the table. It is a
+Ratio pull request series: a lint engine and the `W` diagnostic series ([Lint rules](#lint-rules)),
+the `ratio lint` command, and `conformance/lint/`. It lands in groups (the engine and its first
+rule, configuration and suppression, the style, usage and suspicious-pattern rules, the command
+and its `--fix` write path, the boundary tests, and the dogfood run over `std/`); the rules that
+need slice S, slice F or the language-ready notice follow them.
 
 ## The conformance suite
 
@@ -778,6 +785,37 @@ the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 | `C0058` | A value a model or another agent stated (chapter 03, *Stated values*) as an input of a formal evaluation: an operand of `formal.eval` or `think.formalise`, the haystack of a `Quote` operand, an element of `consts`, the `object` of `formal.eval`, or `via`; an argument for a parameter that reaches one; a function with such a parameter named as a value |
 | `C0059` | A `priority` clause on a section that is never trimmed (`system`, `instruct`, `task`, `format`, `steps`, `note`), or whose value is an integer literal, or a negated one (`-1`), outside 1 to 9 (slice S). The number is provisional until the slice merges |
 
+The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
+Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker
+never reads one. Codes are never reused. `W0201` is **planned**: it is not registered, and no
+conformance file requires it, until the node that adds it lands.
+
+| Code | Lint name | Default | Diagnostic |
+| --- | --- | --- | --- |
+| `W0001` | `naming_case` | info | An identifier that does not follow chapter 02's naming convention |
+| `W0002` | `missing_doc` | info | A `pub` harness, function, type, enum or prompt with no `///` |
+| `W0003` | `needless_return` | warn | `return e` as the last statement of a function or harness body |
+| `W0004` | `bool_literal_compare` | warn | `x == true`, `x != false`, `x == false` or `x != true` on a `Bool` |
+| `W0005` | `deep_nesting` | info | Blocks nested deeper than the option `max_depth` (default 6) |
+| `W0006` | `redundant_else` | info | An `else` after a branch that always returns, breaks, continues or raises |
+| `W0010` | `unused_import` | warn | An import whose name (or each selected name) is never used; a method call `x.f()` or a stage `\|> .f()` uses `f` |
+| `W0011` | `unused_binding` | warn | A `let`, `var` or pattern variable that is never read; `_`-prefixed names are exempt |
+| `W0012` | `unused_param` | info | A parameter of a private function that is never read |
+| `W0013` | `unused_item` | warn | A private function, constant, type, enum or prompt that is never named (a method call `x.f()` or a stage `\|> .f()` names `f`); `_`-prefixed names are exempt |
+| `W0014` | `var_never_assigned` | info | A `var` that is never assigned after its declaration |
+| `W0101` | `unreachable_code` | warn | A statement after `return`, `break`, `continue` or `raise` |
+| `W0102` | `constant_condition` | warn | `if true`, `if false`, `while false`, a `match` on a literal |
+| `W0103` | `identical_branches` | warn | Both branches of an `if` are the same text; `a == a`, `a and a` on a plain name, except `a == a` and `a != a` on a `Float` or `Float?` (the `NaN` test, chapter 02) |
+| `W0105` | `empty_catch` | warn | A `catch` whose handler is an empty block `{}` |
+| `W0107` | `unbounded_loop` | warn | A `loop` with no `break`, `return`, `raise` or `?` in it |
+| `W0202` | `trust_reason_trivial` | warn | `trust`, `as_task` or `declassify` whose `because:` is a literal under 8 characters, or repeats another site's literal |
+| `W0203` | `unpinned_import` | info | A `plugin:` or `user:` import with no version range |
+| `W0901` | `unused_suppression` | warn | An `@allow(lint)` argument that silenced nothing; not reported in a file whose work budget ran out |
+| `W0902` | `too_many_findings` | info | The per-file finding cap was reached; later findings are dropped |
+| `W0903` | `budget_spent` | warn | The per-file work budget ran out; the rest of the file was not linted |
+
+Registered later in stage L, and not yet in this table: `W0104`, `W0106`, `W0108` and `W0201`.
+
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,
 `lex-error`, `tokens:`, `parse-ok`, `parse-error`, `tree:` and `option:` lines and skips the later
@@ -824,6 +862,9 @@ scorer hash, runs, `pass_at`, limits, budget), the same report twice and its com
 itself, a replay under a changed prompt, and a scorer inside the package under test. Live
 scoring is the engine's (chapter 08, *Running a suite live*): a host that builds `RunResult`s
 formats nothing itself.
+From stage L, `ratio lint` runs `conformance/lint/` (the lint runner,
+`crates/ratio-lint/tests/conformance.rs`; the header lines are described under
+[Lint rules](#lint-rules)); the syntax runner treats these as later-stage expectations.
 `conformance/spec-map.txt` names the chapters each directory tests (above). Three coverage checks
 keep the suite honest:
 
@@ -841,6 +882,95 @@ keep the suite honest:
   message follows a labelled message it was produced after, that labelled engine state (plan,
   aids' state, title, authored source) stays labelled through forks, branches, kept-context blocks
   and compaction, and that re-injecting it labels the receiving conversation.
+
+## Lint rules
+
+`ratio lint` (stage L) is advice. `ratio check` decides what may load and run; lint never changes
+what `check` accepts or prints, and no host consults a `W` finding to load, pin or approve a
+package. The test for where a rule lives: if breaking it makes a program unsafe or ill-typed it is
+a `C` code; if a careful author could write it on purpose it is a lint.
+
+**Order.** `ratio lint` runs the check front end first and prints its diagnostics unchanged. A
+package with any `P`, `N` or `C` error gets nothing more from lint and exits with `check`'s status.
+Otherwise lint runs its rules over every module of the named package (not the packages it
+imports).
+
+**Names and levels.** Each rule has a code in the `W` series and a snake_case lint name, which is
+the key in configuration and the argument of `@allow`. A rule is at one level: `allow` (off),
+`info`, `warn` or `deny`; the registry gives each rule's default. Only `deny` makes the exit status
+1; `info` does not count toward `--max-warnings`. The checker warnings that carry a lint name
+(`shadowed_binding`, `C0031`; `model_guard`, `C0039` and `C0053`) are configurable in
+`ratio lint` too: at the configured level lint's line replaces the checker's (one line per
+finding), `deny` prints it as an error, and `allow` hides it in lint's output only. `ratio check`
+always prints its warning.
+
+**Suppression.** `@allow(lint_name)` on the enclosing item silences that lint inside the item and
+nothing else; it cannot silence a `C` error. Lint names and tool names share the `@allow`
+namespace; an argument that is no known lint name is a tool name. Adding or removing an `@allow`
+changes the package's IR hash. A name in `@allow` that silenced nothing is `W0901`. A command-line
+level (`--allow`, `--warn`, `--deny`) beats `@allow`, with one exception for now: the checker
+itself honours `@allow(model_guard)` and reports nothing for the site, so `--deny model_guard` (or
+`--warn`) cannot bring such a site back until the checker exposes its guarded sites to lint (part
+two, below).
+
+**Configuration.** `ratio-lint.json` at the package root (found only there) holds `version` (1),
+`levels` (lint name to level), `paths` (a list of `glob` and `levels`, later wins; the glob language
+is `*`, `**` and `?`, matched against the module's path in the package) and `options` (`deep_nesting`
+takes `max_depth`). Unknown or duplicate keys, unknown lint names, a file over 64 KiB or nested
+deeper than 8 are refused (exit status 2). Precedence, highest first: the command line, `@allow` on
+the item, per-path configuration, package configuration, the registry default. The configuration
+can only change lint levels, so a package can silence its own warnings; the summary counts what was
+silenced and `--no-config` shows everything.
+
+**Fixes.** A finding may carry a fix: a set of text edits and an applicability. `safe` means
+meaning-preserving and re-checks clean in memory; `suggested` is shown and applied only with
+`--fix-suggested`. A `safe` fix may change the IR hash (removing an import or editing `@allow`
+does), so `--fix` reports every file whose hash changed: an approval pinned to a hash must be
+renewed. `--fix` needs a clean `check`, writes only the named package's files and never touches a
+`std:` package. It works in rounds in memory: it applies the fixes that do not overlap, re-checks
+and re-lints the whole package, and repeats until no fix applies (at most 8 rounds), so one run
+reaches the result a second run would (`return x == true` becomes `x`). If fixes still apply after
+the eighth round, it writes what it has and says on standard error that the result is not a
+fixed point. If a fixed text would not
+parse or the package would not re-check, it abandons the whole package: no file of it is written.
+Otherwise it writes every changed file or none: each must still be a plain file holding the text
+that was read, every new text is written to a synced temp file beside its file, with the file's
+permissions, before any is renamed into place. Each file is read once more just before its rename;
+if it changed since the check, or a rename fails, nothing more is renamed and the files already
+replaced get their old text back, so a concurrent edit is never overwritten.
+`--dry-run` prints the changes as a diff and writes nothing; with `--json` the diff goes to
+standard error, so standard output stays JSON lines.
+
+**Command line.**
+
+```text
+ratio lint [--json] [--std] [--config <file> | --no-config]
+           [--allow <name|code>]... [--warn <name|code>]... [--deny <name|code>]...
+           [--max-warnings <n>] [--fix [--dry-run] [--fix-suggested]] <path>...
+ratio lint --list [--json]
+ratio lint --explain <name|code>
+```
+
+Exit status: 0 when there is no check error, no `deny` finding and the warnings are within
+`--max-warnings`; 1 for a check error, a `deny` finding, `--max-warnings` exceeded or a fix
+abandoned; 2 for a usage error, a bad configuration, an unreadable path or an unknown name given to
+`--explain`.
+
+**Limits.** Lint is linear in the syntax tree. Each file has a work budget (`W0903` when spent, never a panic), a cap of 1000 findings (`W0902`), and the configuration is capped at 64 KiB.
+
+**Conformance.** `conformance/lint/<group>/` holds one-file packages and folders as `types/`
+does. A file's header lists its findings: `// expect: lint-ok`, `// expect: lint W0004 at 7:13`
+(one line per finding; an optional `level deny` words), `// expect: lint-fix W0004 -> name.fixed.ratio`,
+`// expect: lint-blocked C0004` (the package has this check error; lint says nothing more),
+`// config: {json}`, `// flags: --deny missing_doc`, `// only: W0004 W0010` (compare the findings
+of these codes only) and `// near-miss: W0004` (the file must not fire these codes; with
+`lint-ok` it is that rule's near miss). Every registered `W` code has at least one file that fires
+it and one near miss that must not.
+
+**Part two.** Stage L's first pull request leaves these to the second: the fix of `W0006`; the
+`suggested` fixes of `W0001`, `W0011` and `W0014` (until then `--fix-suggested` has nothing of
+theirs to apply); `W0901` for a `ratio-lint.json` entry that silenced nothing; and the checker's
+guarded-site facts that let `--deny model_guard` re-emit a site under `@allow(model_guard)`.
 
 ## Testing principles
 

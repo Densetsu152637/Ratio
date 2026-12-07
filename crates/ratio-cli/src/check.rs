@@ -250,7 +250,7 @@ fn std_finding(file: String, code: &str, message: String) -> Finding {
 /// Names each target and registers it: a `user:` name from its folder or file, or with `std`
 /// the folder's name, which must be a package name (a folder with `main.ratio`). Returns the
 /// registry, the names, and which targets were refused (reported in `findings`).
-fn register(
+pub(crate) fn register(
     targets: &[Target],
     std: bool,
     findings: &mut Vec<Finding>,
@@ -437,7 +437,7 @@ fn targets_root(
         .map_or_else(|| package.to_string(), |(t, _)| t.root_shown.clone())
 }
 
-fn display_file(root: &str, path: &str) -> String {
+pub(crate) fn display_file(root: &str, path: &str) -> String {
     if root.is_empty() {
         path.to_owned()
     } else {

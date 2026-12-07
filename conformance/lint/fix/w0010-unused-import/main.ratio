@@ -1,0 +1,9 @@
+// expect: lint W0010 at 5:1
+// expect: lint-fix W0010 -> w0010-unused-import.fixed.ratio
+// only: W0010
+
+import "./helper.ratio"
+
+pub fn f() -> Int {
+  1
+}

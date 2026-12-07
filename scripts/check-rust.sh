@@ -25,4 +25,8 @@ for folder in std/*/; do
 done
 if [ "${#packages[@]}" -gt 0 ]; then
     cargo run --quiet --locked -p ratio-cli -- check --std "${packages[@]}"
+    # Stage L dogfood: the built-in packages follow their own lint rules. Informational until the
+    # findings of the first runs are triaged (then this line drops the `|| ...` and runs at deny).
+    cargo run --quiet --locked -p ratio-cli -- lint --std "${packages[@]}" ||
+        echo "ratio lint: findings in std/ (informational; see above)"
 fi

@@ -1,0 +1,5 @@
+// expect: lint-blocked C0004
+
+fn f() -> Int {
+  "not an Int"
+}
