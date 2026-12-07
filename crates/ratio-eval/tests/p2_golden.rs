@@ -861,8 +861,12 @@ fn scalar_args(text: &str) -> Vec<Value> {
 }
 
 /// Corpus files added after the tables were captured: they have no row to be compared with
-/// (`text.locate`, slice G1).
-const ADDED_AFTER_TABLES: &[&str] = &["text-locate.ratio"];
+/// (`text.locate`, slice G1; `think.needs_lookup`, slice NL).
+const ADDED_AFTER_TABLES: &[&str] = &[
+    "text-locate.ratio",
+    "needs-lookup-one-sample.ratio",
+    "needs-lookup-threshold.ratio",
+];
 
 fn corpus_files() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
