@@ -3,7 +3,24 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## Unreleased
+## 0.7.0
+
+Spec drafts 0.40 to 0.47. Besides the host API change below, this release adds:
+
+- Dynamic few-shot examples: verified pools, selection and a `select` event (tape version 7).
+- Formal objects: `Computed<T>`, the formal built-ins, the expression evaluator and
+  `formal.eval`; the stated-values analysis and diagnostics C0057 and C0058.
+- `Quote` values can no longer be forged: `Repr::Quote` is distinct, and assignment through a
+  `Quote` is refused.
+- `Verified` is its own value (slice X hardening).
+- `model.chat` returns the `ModelReply` record.
+- `ratio lint`: the engine, configuration, rules, `--fix` and the CLI command (stage L, part one).
+- Section sugar: the `priority n` clause and the `examples` section, with diagnostics for
+  misplaced clauses; an additive IR section kind that keeps `IR_VERSION` 2.
+- `think.needs_lookup`, a closed-book knowledge-gap probe, with warnings for samples that
+  cannot differ.
+- Testing host: `tools.has` answers from scripted tools; `ratio test --with`.
+- CI: documentation-only changes skip the heavy jobs when their base is green.
 
 ### Added
 
