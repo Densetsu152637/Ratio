@@ -144,7 +144,7 @@ impl ToolResult {
     /// [`ToolOutcome::results`].
     #[must_use]
     pub fn into_value(self) -> Value {
-        results_value(vec![self])
+        results_value(std::slice::from_ref(&self))
     }
 
     /// The tape's form of one result: `{ call_id, name, outcome, by?, hook?, reason?, text }`,
@@ -204,7 +204,7 @@ impl ToolResult {
 }
 
 /// The typed answer: `{ tool_results: [result, …] }`.
-fn results_value(results: Vec<ToolResult>) -> Value {
+fn results_value(results: &[ToolResult]) -> Value {
     let items = results.iter().map(ToolResult::value).collect();
     Value::list(items)
         .and_then(|l| Value::record(vec![(RESULTS_FIELD, l)]))
@@ -232,7 +232,7 @@ impl ToolOutcome {
     #[must_use]
     pub fn result(r: ToolResult) -> ToolOutcome {
         ToolOutcome {
-            value: results_value(vec![r]),
+            value: results_value(std::slice::from_ref(&r)),
         }
     }
 
@@ -241,7 +241,7 @@ impl ToolOutcome {
     #[must_use]
     pub fn results(rs: Vec<ToolResult>) -> ToolOutcome {
         ToolOutcome {
-            value: results_value(rs),
+            value: results_value(&rs),
         }
     }
 }
@@ -287,7 +287,7 @@ pub fn tool_calls_in(args: &[(Arc<str>, Value)]) -> Result<Vec<ToolCall>, HostEr
     if let Some(c) = find("call") {
         return Ok(vec![call_of(c)?]);
     }
-    match find("calls").map(|c| c.elements()) {
+    match find("calls").map(Value::elements) {
         None => Ok(Vec::new()),
         Some(None) => Err(HostError::Invalid {
             message: "`calls` is not a list".to_owned(),
