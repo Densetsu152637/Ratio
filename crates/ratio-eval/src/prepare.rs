@@ -600,6 +600,9 @@ pub struct Prepared {
     by_name: HashMap<(String, String), u32>,
     /// As `by_name`, by package too: two packages may each have a `main.ratio`.
     by_package: HashMap<(String, String, String), u32>,
+    /// The package the program was loaded for (the first of the load): its entries are what a
+    /// host selected, whatever its imports declare.
+    root: Option<String>,
     /// Each package's `state` item, by package name.
     pub(crate) states: HashMap<Arc<str>, u32>,
     /// Type digests already computed, by type index (`crate::control::digest`).
@@ -744,7 +747,10 @@ impl Prepared {
     }
 
     /// The item called `name` in the module at `path` (of any package), if it is a function
-    /// or constant the evaluator can run.
+    /// or constant the evaluator can run. When several packages have an item at the same path
+    /// and name (a selected package and a package it imports, each with `main.ratio::turn`),
+    /// which one this finds is unspecified: a host selecting an entry uses
+    /// [`Prepared::find_root`] (or [`Prepared::find_in`]).
     #[must_use]
     pub fn find(&self, path: &str, name: &str) -> Option<Entry> {
         self.by_name
@@ -759,6 +765,20 @@ impl Prepared {
         self.by_package
             .get(&(package.to_owned(), path.to_owned(), name.to_owned()))
             .map(|&i| Entry(i))
+    }
+
+    /// The package the program was loaded for (`user:app`, `std:emperor`): the first package of
+    /// the load, whose entries a host selected. `None` for an empty program.
+    #[must_use]
+    pub fn root_package(&self) -> Option<&str> {
+        self.root.as_deref()
+    }
+
+    /// As [`Prepared::find`], in the [root package](Prepared::root_package) only: the selected
+    /// package's own entry, never a same-named item of a package it imports.
+    #[must_use]
+    pub fn find_root(&self, path: &str, name: &str) -> Option<Entry> {
+        self.find_in(self.root.as_deref()?, path, name)
     }
 
     /// Whether the machine takes its fast paths: direct evaluation of simple callbacks,
@@ -935,6 +955,7 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
             rt,
             by_name: HashMap::new(),
             by_package: HashMap::new(),
+            root: program.packages.first().map(|pk| pk.name.clone()),
             states: HashMap::new(),
             digests: std::sync::Mutex::new(HashMap::new()),
             in_place: HashMap::new(),
