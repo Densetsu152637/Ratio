@@ -238,7 +238,10 @@ fn each_outcome_round_trips_through_a_tape() {
     let h = host(with_calls(calls()), Some(failed), None);
     let (live, tape) = record(&p, "one", &h);
     let live_text = shown(&p, &live);
-    assert!(live_text.contains(r#""outcome":{"kind":"failed"}"#), "{live_text}");
+    assert!(
+        live_text.contains(r#""outcome":{"kind":"failed"}"#),
+        "{live_text}"
+    );
     assert_eq!(shown(&p, &replay(&p, "one", &tape)), live_text);
     // `refused { reason }` through `tools.refuse`, an operation.
     let refusal = ToolResult::refused(&cs[0], "not here", plain("refused: not here")).into_value();
