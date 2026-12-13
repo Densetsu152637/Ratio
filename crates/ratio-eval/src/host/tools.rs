@@ -230,18 +230,18 @@ pub(crate) fn read_results(v: &Value) -> Option<Result<Vec<ToolResult>, String>>
 impl ToolOutcome {
     /// `tools.dispatch`'s answer: the result of the one call it was given.
     #[must_use]
-    pub fn result(r: ToolResult) -> ToolOutcome {
+    pub fn result(r: &ToolResult) -> ToolOutcome {
         ToolOutcome {
-            value: results_value(std::slice::from_ref(&r)),
+            value: results_value(std::slice::from_ref(r)),
         }
     }
 
     /// `tools.dispatch_all`'s answer: a result for each call it was given, in any order (the
     /// interpreter pairs them by id and gives them to the program in the calls' order).
     #[must_use]
-    pub fn results(rs: Vec<ToolResult>) -> ToolOutcome {
+    pub fn results(rs: &[ToolResult]) -> ToolOutcome {
         ToolOutcome {
-            value: results_value(&rs),
+            value: results_value(rs),
         }
     }
 }

@@ -5,7 +5,8 @@
 
 #![allow(
     clippy::needless_raw_string_hashes,
-    reason = "programs and JSON written as raw strings"
+    clippy::many_single_char_names,
+    reason = "programs and JSON written as raw strings; positions and hosts named briefly"
 )]
 
 mod support;
@@ -184,7 +185,7 @@ fn tool_calls_reach_the_program_in_order_with_ids_names_and_arguments() {
 #[test]
 fn dispatch_all_pairs_results_with_calls_by_id_in_the_calls_order() {
     let p = support::prepared(SRC);
-    let answer = ToolOutcome::results(four_outcomes()).value;
+    let answer = ToolOutcome::results(&four_outcomes()).value;
     let h = host(with_calls(calls()), Some(answer), None);
     let got = shown(&p, &run(&p, "all", &h));
     let a = got.find(r#""call_id":"call_a""#).expect("call_a");
@@ -219,7 +220,7 @@ fn each_outcome_round_trips_through_a_tape() {
     // `ok`, `denied { by }` and `blocked { hook }` through `dispatch_all`.
     let h = host(
         with_calls(calls()),
-        Some(ToolOutcome::results(four_outcomes()).value),
+        Some(ToolOutcome::results(&four_outcomes()).value),
         None,
     );
     let (live, tape) = record(&p, "all", &h);
@@ -233,7 +234,7 @@ fn each_outcome_round_trips_through_a_tape() {
     assert_eq!(shown(&p, &replay(&p, "all", &tape)), live_text);
     // `failed` through `dispatch`.
     let cs = calls();
-    let failed = ToolOutcome::result(ToolResult::failed(&cs[0], plain("no such file"))).value;
+    let failed = ToolOutcome::result(&ToolResult::failed(&cs[0], plain("no such file"))).value;
     let h = host(with_calls(calls()), Some(failed), None);
     let (live, tape) = record(&p, "one", &h);
     let live_text = shown(&p, &live);
@@ -274,7 +275,7 @@ fn argument_and_result_labels_are_kept_live_and_in_replay() {
     );
     // A result's text keeps the labels the host gave it.
     let cs = calls();
-    let answer = ToolOutcome::result(ToolResult::ok(
+    let answer = ToolOutcome::result(&ToolResult::ok(
         &cs[0],
         Labelled::new("hush".to_owned(), secret),
     ))
@@ -309,7 +310,7 @@ fn a_version_8_tape_still_replays() {
 fn a_result_for_an_unknown_call_id_is_refused() {
     let p = support::prepared(SRC);
     let stray = ToolCall::new("call_z", "read_file", plain("{}"));
-    let answer = ToolOutcome::result(ToolResult::ok(&stray, plain("text"))).value;
+    let answer = ToolOutcome::result(&ToolResult::ok(&stray, plain("text"))).value;
     let h = host(with_calls(calls()), Some(answer), None);
     let got = shown(&p, &run(&p, "one", &h));
     assert!(
@@ -318,14 +319,14 @@ fn a_result_for_an_unknown_call_id_is_refused() {
     );
     // A call left without a result, and a call answered twice, are refused too.
     let cs = calls();
-    let short = ToolOutcome::results(vec![ToolResult::ok(&cs[0], plain("a"))]).value;
+    let short = ToolOutcome::results(&[ToolResult::ok(&cs[0], plain("a"))]).value;
     let h = host(with_calls(calls()), Some(short), None);
     let got = shown(&p, &run(&p, "all", &h));
     assert!(
         got.starts_with("raise Invalid") && got.contains("call_b"),
         "{got}"
     );
-    let twice = ToolOutcome::results(vec![
+    let twice = ToolOutcome::results(&[
         ToolResult::ok(&cs[0], plain("a")),
         ToolResult::ok(&cs[0], plain("a")),
     ])
