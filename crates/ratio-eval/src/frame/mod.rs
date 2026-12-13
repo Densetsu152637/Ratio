@@ -17,7 +17,7 @@
 //! The scope and ledger types are pure and depend on no other part of the interpreter, so a
 //! host can mirror them; [`FrameCtx`] is what every effect carries to the host.
 
-mod config;
+pub(crate) mod config;
 pub mod ledger;
 pub(crate) mod meta;
 pub mod scope;

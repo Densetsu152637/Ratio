@@ -110,6 +110,14 @@ reply's text), and is taped as the host's reply facts (text, usage, finish) from
 replay both build it: `TAPE_VERSION` 8 (the `Host` trait and `HOST_API_VERSION` are unchanged).
 `Finish` joins the runtime enums.
 
+Host API 5 (R-HOST5) carries a model's tool calls: `ModelResponse::tool_calls` (`ToolCall`: id,
+name, labelled JSON arguments, in the model's order) and `Finish::ToolCalls` reach the program as
+`model.chat`'s `ModelReply.tool_calls`; `ChatRequest::tools` is the set a `model.chat` offers; a
+host answers `tools.dispatch`, `tools.dispatch_all` and `tools.refuse` with typed `ToolResult`s
+(`ok`, `failed`, `denied { by }`, `blocked { hook }`, `refused { reason }`), which the interpreter
+pairs with the calls by id. `HOST_API_VERSION` 5 and `TAPE_VERSION` 9 (a version 8 tape still
+replays); `Outcome` joins the runtime enums. Spec draft 0.47.
+
 Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
 parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`
 section kind a `priority` clause lowers to. Only a package that uses the clause gets a new hash;

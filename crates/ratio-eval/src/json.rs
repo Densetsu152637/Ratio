@@ -196,6 +196,69 @@ fn list_array(p: &Prepared, l: &List, out: &mut String) {
     out.push(']');
 }
 
+/// JSON data written without a program (a host's view of a `Json` value: a tool call's
+/// arguments): `Json`, text, numbers, booleans, `none`, lists and records; anything else (which
+/// no `Json` value holds) is written `null`.
+pub(crate) fn write_data(v: &Value, out: &mut String) {
+    if full(out) {
+        return;
+    }
+    let items = |xs: Vec<Value>, out: &mut String| {
+        out.push('[');
+        for (i, x) in xs.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            write_data(x, out);
+        }
+        out.push(']');
+    };
+    match &v.repr {
+        Repr::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Repr::Int(i) => {
+            let _ = write!(out, "{i}");
+        }
+        Repr::Float(f) => number(*f, out),
+        Repr::Str(s) | Repr::Tool(s) => quote(s.as_str(), out),
+        Repr::List(_) => items(v.elements().unwrap_or_default(), out),
+        Repr::Record(r) => {
+            out.push('{');
+            for (i, (n, x)) in r.layout.names.iter().zip(r.items.iter()).enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                quote(n, out);
+                out.push(':');
+                write_data(x, out);
+            }
+            out.push('}');
+        }
+        Repr::Json(j) => match &j.node {
+            Json::Null => out.push_str("null"),
+            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Int(i) => {
+                let _ = write!(out, "{i}");
+            }
+            Json::Float(f) => number(*f, out),
+            Json::Str(s) => quote(s.as_str(), out),
+            Json::Array(_) => items(v.elements().unwrap_or_default(), out),
+            Json::Object(entries) => {
+                out.push('{');
+                for (i, (k, x)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    quote(k.as_text().unwrap_or(""), out);
+                    out.push(':');
+                    write_data(x, out);
+                }
+                out.push('}');
+            }
+        },
+        _ => out.push_str("null"),
+    }
+}
+
 fn write_json(p: &Prepared, j: &Json, out: &mut String) {
     match j {
         Json::Null => out.push_str("null"),

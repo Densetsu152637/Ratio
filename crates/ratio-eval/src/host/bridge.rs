@@ -487,6 +487,15 @@ fn count_call(req: &EffectRequest, args: &[(Arc<str>, Value)]) -> Option<Call> {
     }
 }
 
+/// The tools a `model.chat` offers: its `tools` argument met with the frame's tool set, `None`
+/// when it passes none. An argument that is not a set of names offers nothing.
+fn offered_tools(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> Option<crate::frame::ToolSet> {
+    let v = arg(args, "tools").filter(|t| !t.is_none())?;
+    let set = crate::frame::config::tool_set(v, "tools")
+        .unwrap_or_else(|_| crate::frame::ToolSet::none());
+    Some(set.meet(&frame.scope.tools))
+}
+
 /// The `max_tokens` a call's options ask for (`opts.sampling.max_tokens`, or `opts.max_tokens`).
 fn max_tokens_of(args: &[(Arc<str>, Value)]) -> Option<u64> {
     let opts = arg(args, "opts")?;
@@ -521,6 +530,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
             .and_then(|c| u64::try_from(c).ok())
             .unwrap_or(0);
         let max_tokens = max_tokens_of(&args);
+        let tools = offered_tools(&req.frame, &args);
         return Call::Chat(
             super::ConvId(conv),
             super::ChatRequest {
@@ -533,6 +543,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
                 require_schema: false,
                 attempt: 0,
                 secret: false,
+                tools,
             },
         );
     }
@@ -562,6 +573,8 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
                 require_schema: spec.require_schema,
                 attempt: spec.attempt,
                 secret: false,
+                // `chat_as` asks for a `T` with no tools offered (chapter 06).
+                tools: Some(crate::frame::ToolSet::none()),
             },
         );
     }
@@ -706,12 +719,15 @@ pub(crate) fn finish_name(f: super::Finish) -> &'static str {
         super::Finish::Done => "stop",
         super::Finish::MaxTokens => "length",
         super::Finish::Cancelled => "cancelled",
+        super::Finish::ToolCalls => "tool_calls",
     }
 }
 
 /// What a plain `model.chat` records: the host's reply facts, `{ text, usage: { input, output,
-/// cost }, finish, model }` (`finish` a plain string), never the program's `ModelReply`, which
-/// both live and replay build from this ([`value_response`] reads it back).
+/// cost }, finish, model, tool_calls? }` (`finish` a plain string; `tool_calls`, `[{ id, name,
+/// arguments }]` with the arguments as labelled JSON text, only when the reply has some, so a
+/// reply without them is taped as before), never the program's `ModelReply`, which both live
+/// and replay build from this ([`value_response`] reads it back).
 pub(crate) fn chat_tape_value(r: &super::ModelResponse, model: &str) -> Value {
     let int = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
     let text = Value::text(&r.text.value).with_labels(r.text.labels);
@@ -722,13 +738,61 @@ pub(crate) fn chat_tape_value(r: &super::ModelResponse, model: &str) -> Value {
     ]) else {
         return text;
     };
-    Value::record(vec![
+    let mut fields = vec![
         ("finish", Value::text(finish_name(r.finish))),
         ("model", Value::text(model)),
         ("text", text.clone()),
         ("usage", usage),
-    ])
-    .unwrap_or(text)
+    ];
+    if !r.tool_calls.is_empty() {
+        let calls: Vec<Value> = r
+            .tool_calls
+            .iter()
+            .filter_map(|c| {
+                Value::record(vec![
+                    (
+                        "arguments",
+                        Value::text(&c.arguments.value).with_labels(c.arguments.labels),
+                    ),
+                    ("id", Value::text(&c.id)),
+                    ("name", Value::text(&c.name)),
+                ])
+                .ok()
+            })
+            .collect();
+        let Ok(calls) = Value::list(calls) else {
+            return text;
+        };
+        fields.push(("tool_calls", calls));
+    }
+    Value::record(fields).unwrap_or(text)
+}
+
+/// The tool calls a taped `model.chat` answer holds ([`chat_tape_value`]'s `tool_calls`), each
+/// call's arguments with every label read with them.
+fn taped_tool_calls(v: &Value) -> Vec<super::ToolCall> {
+    let Some(items) = v.field("tool_calls").and_then(|l| l.elements()) else {
+        return Vec::new();
+    };
+    let text = |c: &Value, name: &str| {
+        c.field(name)
+            .and_then(|x| x.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    items
+        .iter()
+        .map(|c| {
+            let arguments = c.field("arguments").unwrap_or_default();
+            super::ToolCall::new(
+                &text(c, "id"),
+                &text(c, "name"),
+                Labelled::new(
+                    arguments.as_text().unwrap_or_default().to_owned(),
+                    arguments.quick(),
+                ),
+            )
+        })
+        .collect()
 }
 
 /// The reply a taped model answer holds ([`response_value`] read back).
@@ -790,6 +854,7 @@ pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
     let finish = match v.field("finish").as_ref().and_then(Value::as_text) {
         Some("length") => super::Finish::MaxTokens,
         Some("cancelled") => super::Finish::Cancelled,
+        Some("tool_calls") => super::Finish::ToolCalls,
         _ => super::Finish::Done,
     };
     super::ModelResponse {
@@ -798,5 +863,6 @@ pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
         tokens,
         finish,
         constrained: answer_mechanism(v).ok().flatten(),
+        tool_calls: taped_tool_calls(v),
     }
 }

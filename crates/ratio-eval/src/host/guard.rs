@@ -444,6 +444,26 @@ impl Guard {
     }
 }
 
+/// A reply to a request that offered no tools, refused when it carries tool calls
+/// (`HOST_API_VERSION` 5): nothing could have offered the tools it names.
+fn no_tool_calls(
+    fut: HostFuture<Result<ModelResponse, HostError>>,
+    builtin: &str,
+) -> HostFuture<Result<ModelResponse, HostError>> {
+    let builtin = builtin.to_owned();
+    Box::pin(async move {
+        match fut.await {
+            Ok(r) if !r.tool_calls.is_empty() => Err(HostError::ModelFailed {
+                message: Labelled::new(
+                    format!("a reply to `{builtin}`, which offers no tools, carries tool calls"),
+                    r.text.labels,
+                ),
+            }),
+            other => other,
+        }
+    })
+}
+
 impl Host for Guard {
     fn generate(
         self: Arc<Self>,
@@ -454,7 +474,9 @@ impl Host for Guard {
         if let Err(e) = self.check_model(&frame, &mut req) {
             return refused(e);
         }
-        Arc::clone(&self.inner).generate(frame, cx, req)
+        // A single request offers no tools: a reply with tool calls is refused.
+        let name = req.builtin.to_string();
+        no_tool_calls(Arc::clone(&self.inner).generate(frame, cx, req), &name)
     }
 
     fn stream(
@@ -573,7 +595,19 @@ impl Host for Guard {
         if req.secret && !self.is_local(&frame, req.model.as_ref()) {
             return refused(refusal("a hosted model"));
         }
-        Arc::clone(&self.inner).chat(frame, cx, conv, req)
+        // A request that offers no tools (`model.chat_as`'s, or a `model.chat` offering the
+        // empty set) takes no tool calls.
+        let offers_none = req
+            .tools
+            .as_ref()
+            .is_some_and(crate::frame::ToolSet::is_empty);
+        let name = req.builtin.to_string();
+        let fut = Arc::clone(&self.inner).chat(frame, cx, conv, req);
+        if offers_none {
+            no_tool_calls(fut, &name)
+        } else {
+            fut
+        }
     }
 
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {

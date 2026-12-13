@@ -59,7 +59,7 @@ fn internal<T>(what: impl Into<String>) -> Res_<T> {
 }
 
 /// The prelude enums the interpreter builds values of itself (errors and results).
-pub const RUNTIME_ENUMS: [&str; 23] = [
+pub const RUNTIME_ENUMS: [&str; 24] = [
     "ErrorKind",
     "BudgetKind",
     "DeniedBy",
@@ -91,6 +91,8 @@ pub const RUNTIME_ENUMS: [&str; 23] = [
     "Finish",
     // Slice NL's `think.needs_lookup` builds a `LookupNeed`'s `why`.
     "LookupWhy",
+    // Host API 5: a typed tool answer builds a `ToolResult`'s `outcome`.
+    "Outcome",
 ];
 
 /// The prelude enums the frame readers (`meta.frame`, `meta.permissions`) build values of

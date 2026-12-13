@@ -71,16 +71,76 @@ pub(crate) struct Effect {
 
 /// The `ModelReply` an unconstrained `model.chat` returns: `{ text, tool_calls, usage, finish }`,
 /// built from the host's reply facts (live, or read back from the tape: both build it here).
-/// The host's response carries no tool calls, so `tool_calls` is empty, and `finish` is `stop`,
-/// or `length` at `max_tokens`.
+/// `tool_calls` are the host's, in its order (`HOST_API_VERSION` 5), each `{ id, name,
+/// arguments }` labelled with the reply's labels and its arguments' own; `finish` is `stop`,
+/// `length` at `max_tokens`, `tool_calls` or `cancelled`.
 ///
 /// # Errors
 ///
-/// A value over the heap's limits, or a prelude type this program lacks.
+/// `ModelFailed` for tool calls a reply cannot carry (more than
+/// [`MAX_TOOL_CALLS`](crate::host::MAX_TOOL_CALLS), an empty or repeated id, arguments that
+/// are not JSON); `Invalid` for a value over the heap's limits, or a prelude type this program
+/// lacks.
 pub(crate) fn chat_reply_value(
     p: &Prepared,
     r: &crate::host::ModelResponse,
     model: &str,
+) -> Result<Value, crate::host::HostError> {
+    let invalid = |fault: crate::value::Fault| crate::host::HostError::Invalid {
+        message: format!("`model.chat`'s reply could not be built: {fault:?}"),
+    };
+    let calls = tool_calls_value(r)?;
+    chat_reply_record(p, r, model, calls).map_err(invalid)
+}
+
+/// A reply's tool calls as the program's `[ToolCall]`, checked.
+fn tool_calls_value(r: &crate::host::ModelResponse) -> Result<Value, crate::host::HostError> {
+    let failed = |why: String| crate::host::HostError::ModelFailed {
+        message: crate::host::Labelled::plain(why),
+    };
+    if r.tool_calls.len() > crate::host::MAX_TOOL_CALLS {
+        return Err(failed(format!(
+            "a reply carries {} tool calls, over the limit of {}",
+            r.tool_calls.len(),
+            crate::host::MAX_TOOL_CALLS
+        )));
+    }
+    let heap = Heap::unmetered();
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::with_capacity(r.tool_calls.len());
+    for c in &r.tool_calls {
+        if c.id.is_empty() {
+            return Err(failed("a tool call has an empty id".to_owned()));
+        }
+        if !seen.insert(Arc::clone(&c.id)) {
+            return Err(failed(format!("two tool calls have the id `{}`", c.id)));
+        }
+        let labels = r.text.labels | c.arguments.labels;
+        let arguments = crate::json::parse(&heap, &c.arguments.value, labels).map_err(|_| {
+            failed(format!(
+                "the arguments of the tool call `{}` are not JSON",
+                c.id
+            ))
+        })?;
+        let call = util::rec(
+            &heap,
+            vec![
+                ("arguments", arguments),
+                ("id", Value::text(&c.id).with_labels(labels)),
+                ("name", Value::text(&c.name).with_labels(labels)),
+            ],
+        )
+        .map_err(|f| failed(format!("a tool call could not be built: {f:?}")))?;
+        items.push(call);
+    }
+    Value::list(items).map_err(|f| failed(format!("the tool calls could not be built: {f:?}")))
+}
+
+fn chat_reply_record(
+    p: &Prepared,
+    r: &crate::host::ModelResponse,
+    model: &str,
+    calls: Value,
 ) -> Result<Value, crate::value::Fault> {
     let heap = Heap::unmetered();
     let int = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
@@ -108,7 +168,7 @@ pub(crate) fn chat_reply_value(
                 "text",
                 Value::text(&r.text.value).with_labels(r.text.labels),
             ),
-            ("tool_calls", Value::list(Vec::new())?),
+            ("tool_calls", calls),
             ("usage", usage),
             (
                 "finish",
@@ -116,6 +176,80 @@ pub(crate) fn chat_reply_value(
             ),
         ],
     )
+}
+
+/// The program's `ToolResult` records for a typed tool answer (`HOST_API_VERSION` 5): each
+/// result paired with the call it answers by id, in the calls' order. A call's `id` and `name`
+/// are the program's own values (their labels kept); the outcome and text are the host's.
+///
+/// # Errors
+///
+/// `Invalid` for a result whose id no call has, two results for one call, or a call left
+/// without one; or a value that cannot be built.
+pub(crate) fn tool_results_value(
+    p: &Prepared,
+    calls: &[Value],
+    results: Vec<crate::host::ToolResult>,
+) -> Result<Vec<Value>, String> {
+    use crate::host::CallOutcome;
+    let id_of = |c: &Value| {
+        c.field("id")
+            .and_then(|i| i.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    let ids: Vec<String> = calls.iter().map(id_of).collect();
+    let mut paired: Vec<Option<crate::host::ToolResult>> = vec![None; calls.len()];
+    for r in results {
+        let Some(i) = ids.iter().position(|id| **id == *r.call_id) else {
+            return Err(format!(
+                "a tool result answers the call id `{}`, which no call it was given has",
+                r.call_id
+            ));
+        };
+        if paired[i].is_some() {
+            return Err(format!(
+                "two tool results answer the call id `{}`",
+                r.call_id
+            ));
+        }
+        paired[i] = Some(r);
+    }
+    let heap = Heap::unmetered();
+    let bad = |f: crate::value::Fault| format!("a tool result could not be built: {f:?}");
+    let mut out = Vec::with_capacity(calls.len());
+    for ((call, id), r) in calls.iter().zip(&ids).zip(paired) {
+        let Some(r) = r else {
+            return Err(format!("no tool result answers the call id `{id}`"));
+        };
+        let outcome = match &r.outcome {
+            CallOutcome::Ok => util::unit(p, "Outcome", "ok"),
+            CallOutcome::Failed => util::unit(p, "Outcome", "failed"),
+            CallOutcome::Denied { by } => util::unit(p, "DeniedBy", by.name())
+                .and_then(|b| util::with_payload(p, &heap, "Outcome", "Denied", vec![b])),
+            CallOutcome::Blocked { hook } => {
+                util::with_payload(p, &heap, "Outcome", "Blocked", vec![Value::text(hook)])
+            }
+            CallOutcome::Refused { reason } => {
+                util::with_payload(p, &heap, "Outcome", "Refused", vec![Value::text(reason)])
+            }
+        }
+        .map_err(bad)?;
+        let rec = util::rec(
+            &heap,
+            vec![
+                ("call_id", call.field("id").unwrap_or_default()),
+                ("name", call.field("name").unwrap_or_default()),
+                ("outcome", outcome),
+                (
+                    "text",
+                    Value::text(&r.text.value).with_labels(r.text.labels),
+                ),
+            ],
+        )
+        .map_err(bad)?;
+        out.push(rec);
+    }
+    Ok(out)
 }
 
 /// A construct a task starts: `thunks` called without arguments, as `kind` says.

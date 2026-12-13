@@ -1,12 +1,41 @@
 # The Ratio specification
 
-Version: draft 0.46 (2026-12-07). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.47 (2026-12-13). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.46.** A knowledge-gap probe, `think.needs_lookup` (slice NL, a follow-up to
+**Changes in draft 0.47.** A model's tool calls cross the host boundary (R-HOST5): `HOST_API_VERSION`
+5 and `TAPE_VERSION` 9. No grammar change, no new checker code, no new built-in or shared type;
+the IR version stays 2 and no package hash changes.
+
+- Chapter 10, *The `Host` trait*: `ModelResponse` gains `tool_calls` (each a `ToolCall`: id,
+  name and arguments as labelled JSON text, in the model's order) and `Finish` gains `ToolCalls`;
+  `ChatRequest` gains `tools`, the set a `model.chat` offers (its `tools` argument met with the
+  frame's tool set; `None` when it passes none; the empty set for `model.chat_as`); a host answers
+  `tools.dispatch`, `tools.dispatch_all` and `tools.refuse` with typed `ToolResult`s (`call_id`,
+  `name`, a `CallOutcome` of `ok`, `failed`, `denied { by }`, `blocked { hook }` or
+  `refused { reason }`, and the text with its labels), which the interpreter pairs with the calls
+  by id and gives to the program in the calls' order. A result whose id no call has, two results
+  for one call and a call left without one are refused (`Invalid`); a reply whose tool calls
+  break the reply rules (an empty or repeated id, arguments that are not JSON, more than 1,024
+  calls) fails the call (`ModelFailed`), and so does a reply with tool calls to a request that
+  offers no tools (`model.chat_as`, a `model.chat` offering `[]`, every single-request built-in).
+  *Versions*: `TAPE_VERSION` 9 records the calls on a `model.chat` entry and a typed tool answer
+  as the host gave it; a version 8 tape still reads and replays.
+- Chapter 06, `model.chat`: the reply's `tool_calls` are the model's, in its order, labelled as
+  the reply is; `tools.dispatch`, `tools.dispatch_all` and `tools.refuse`: results pair with
+  calls by id.
+- Library: `Outcome` joins the enums the interpreter builds values of; `ScriptedHost` scripts
+  tool calls (`Scripted::with_tool_calls`). The testing host (`eval.script_model`) still refuses
+  a scripted reply's `tool_calls` (draft 0.32's deviation, now the testing host's alone).
+- **Compatibility.** `HOST_API_VERSION` 5 is a breaking change for hosts: `ModelResponse`,
+  `ChatRequest` and `Scripted` gain fields and `Finish` a variant. A version 8 tape replays
+  unchanged; a version 9 tape is refused by a version 8 reader. (The number is the next free at
+  the time of writing; it is assigned at merge.)
+
+**Changes in draft 0.46** (kept for reference). A knowledge-gap probe, `think.needs_lookup` (slice NL, a follow-up to
 slice R). No grammar change, no new checker code; one built-in and two shared types (`LookupNeed`,
 `LookupWhy`) are added, 518 built-ins in all (chapter 06 README). `TAPE_VERSION` stays 8, the
 `Host` trait version 4 and the IR version 2. (The number is the next free at the time of

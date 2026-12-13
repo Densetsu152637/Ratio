@@ -196,7 +196,25 @@ becomes typed (above); and every prompt crosses the trait rendered (below): `Cha
 `Operation` gains `rendered` (its prompt-valued arguments, by name). The host contract suite
 checks that a `require_schema` request on a card that enforces no schema is refused before it is
 sent, that a reply to a request without a schema claims no mechanism, and that counts are
-deterministic.
+deterministic. R-HOST5 ships `HOST_API_VERSION` 5, a model's tool calls: `ModelResponse` gains
+`tool_calls` (`Vec<ToolCall>`, each `{ id, name, arguments }` with the arguments as the JSON text
+the model wrote, a `Labelled<String>`, in the model's order) and `Finish` gains `ToolCalls`;
+`ChatRequest` gains `tools` (`Option<ToolSet>`: a `model.chat`'s `tools` argument met with the
+frame's tool set, `None` when it passes none and the host offers the frame's offered set, the
+empty set for `model.chat_as`; the host sends the specs of the tools the set allows, never one
+outside the frame's scope); and a host answers `tools.dispatch` and `tools.dispatch_all` with
+`ToolOutcome::result` and `ToolOutcome::results`, and `tools.refuse` with
+`ToolResult::into_value`, each `ToolResult` carrying `call_id`, `name`, a `CallOutcome` (`Ok`,
+`Failed`, `Denied { by }`, `Blocked { hook }`, `Refused { reason }`) and its text with its labels
+(`ToolInvocation::tool_calls` and `tool_calls_in` read the calls a request carries). The
+interpreter pairs results with calls by id and gives the program its `ToolResult` records in
+the calls' order: a result whose id no call has, two results for one call, and a call left
+without one, are refused (`Invalid`). A reply's calls must have non-empty, distinct ids, JSON
+arguments and number at most 1,024 (`MAX_TOOL_CALLS`), else the call fails (`ModelFailed`); the
+guard refuses (`ModelFailed`) a reply with tool calls to a request that offers no tools (every
+`ModelRequest`, and a `ChatRequest` whose `tools` is the empty set). The calls' ids, names and
+arguments carry the reply's labels and the arguments' own. A host's own value for those
+built-ins (not a typed answer) is passed on as before.
 
 **No host renders a `Prompt`.** This is binding on every host: the interpreter renders every
 `Prompt` value by chapter 05's rules, framing rule 6 included, before it crosses the `Host` trait,
@@ -411,7 +429,7 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
   trim indexes are strictly increasing and below `units`, each `how` is `dropped`, `truncated` or
   `summarised`, `tokens` is at most `budget`, and a key named twice is refused; in replay the
   call recomputes the decision from the recorded counts and a difference, or no event, is a
-  `Replay` error naming the key. `TAPE_VERSION` 7 (slice X) adds the `select` event, a `model.examples`' (or `model.examples_framed`'s) choice under the call's key: `{ pool, n, chosen: [index, …] }`, `pool` the BLAKE3 digest of the pool chosen from (64 hex digits), `n` its size (1 to 10,000) and `chosen` the indexes taken, in the order rendered (at most 16, distinct, each below `n`). On load any other shape and a key named twice are refused; in replay the call recomputes the choice from the recorded embeddings and a difference, or no event, is a `Replay` error naming the key. `TAPE_VERSION` 8 changes the entry of a plain `model.chat`: it holds the host's reply facts, `{ text, usage: { input, output, cost }, finish, model }` with `finish` one of `stop`, `length` or `cancelled`, not the program's `ModelReply`; live and replay both build the `ModelReply` from those facts, so a replay returns the same usage and finish, and an entry that is plain text (version 7) is read as that text with zero usage and `stop`. A tape of any other version, a version 7 tape included, is refused by its version. It is separate from
+  `Replay` error naming the key. `TAPE_VERSION` 7 (slice X) adds the `select` event, a `model.examples`' (or `model.examples_framed`'s) choice under the call's key: `{ pool, n, chosen: [index, …] }`, `pool` the BLAKE3 digest of the pool chosen from (64 hex digits), `n` its size (1 to 10,000) and `chosen` the indexes taken, in the order rendered (at most 16, distinct, each below `n`). On load any other shape and a key named twice are refused; in replay the call recomputes the choice from the recorded embeddings and a difference, or no event, is a `Replay` error naming the key. `TAPE_VERSION` 8 changes the entry of a plain `model.chat`: it holds the host's reply facts, `{ text, usage: { input, output, cost }, finish, model }` with `finish` one of `stop`, `length` or `cancelled`, not the program's `ModelReply`; live and replay both build the `ModelReply` from those facts, so a replay returns the same usage and finish, and an entry that is plain text (version 7) is read as that text with zero usage and `stop`. A tape of any other version, a version 7 tape included, is refused by its version. `TAPE_VERSION` 9 (`HOST_API_VERSION` 5) records a model's tool calls and their results: a plain `model.chat` entry gains `tool_calls: [{ id, name, arguments }]` (the arguments as labelled JSON text) when the reply has some, and `finish` may be `tool_calls`; a typed `tools.dispatch`, `tools.dispatch_all` or `tools.refuse` answer is taped as the host gave it, `{ tool_results: [{ call_id, name, outcome, by?, hook?, reason?, text }] }`, and live and replay both build the program's `ToolResult`s from it. Version 9 only adds to version 8's entries, so a version 8 tape still reads and replays; any other version is refused by its version. It is separate from
   `IR_VERSION`: a tape is replayable only when both match, because its keys come from the IR and
   its encoding from the tape format.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
@@ -421,7 +439,8 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
   source changed, or the IR did) is a **pin miss**: at the session's next turn the user gets a
   notice and the session runs `native` until they re-select, which shows the diff as any
   re-selection does. Replay refuses a tape whose `IR_VERSION` or `TAPE_VERSION` differs from the
-  running library's, naming both.
+  running library's, naming both (a `TAPE_VERSION` the library still reads excepted: version 8
+  under version 9).
 - **A version notice for user and plugin pins.** A pinned `user:` or `plugin:` package whose
   recorded `ratio-lang` version differs from the running one (with the same `IR_VERSION`, so the
   pin still holds) keeps running, and each session using it gets one notice naming the package,

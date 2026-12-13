@@ -559,7 +559,7 @@ fn a_recorded_model_chat_replays_with_its_usage_and_finish() {
             && live_text.contains(r#""completion_tokens":7"#),
         "{live_text}"
     );
-    assert!(tape.starts_with("{\"tape\":8,"), "{}", &tape[..30]);
+    assert!(tape.starts_with("{\"tape\":9,"), "{}", &tape[..30]);
     let replayed = replay_chat(&p, "whole", &tape);
     assert_eq!(shown(&p, &replayed), live_text);
 }
