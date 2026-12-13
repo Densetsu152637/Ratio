@@ -13,7 +13,7 @@ Spec drafts 0.40 to 0.47. Besides the host API change below, this release adds:
 - `Quote` values can no longer be forged: `Repr::Quote` is distinct, and assignment through a
   `Quote` is refused.
 - `Verified` is its own value (slice X hardening).
-- `model.chat` returns the `ModelReply` record.
+- `model.chat` returns the `ModelReply` record, taped as reply facts (tape version 8).
 - `ratio lint`: the engine, configuration, rules, `--fix` and the CLI command (stage L, part one).
 - Section sugar: the `priority n` clause and the `examples` section, with diagnostics for
   misplaced clauses; an additive IR section kind that keeps `IR_VERSION` 2.
