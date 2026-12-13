@@ -10,7 +10,7 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 8). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 9; version 8 tapes still read). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
@@ -123,7 +123,22 @@ use crate::value::Value;
 /// `ModelReply` from those facts. An entry that is plain text (version 7) still reads, with zero
 /// usage and `stop`. A tape of any other version is refused by its version, whatever events it
 /// holds.
-pub const TAPE_VERSION: u32 = 8;
+///
+/// Version 9 (`HOST_API_VERSION` 5) records a model's tool calls and their results: a plain
+/// `model.chat` entry gains `tool_calls: [{ id, name, arguments }]` (the arguments as the JSON
+/// text the model wrote, with their labels) when the reply has some, and `finish` may be
+/// `tool_calls`; a typed `tools.dispatch`, `tools.dispatch_all` or `tools.refuse` answer is
+/// taped as the host gave it, `{ tool_results: [{ call_id, name, outcome, by?, hook?, reason?,
+/// text }] }` with `outcome` one of `ok`, `failed`, `denied` (with `by`), `blocked` (with
+/// `hook`) and `refused` (with `reason`), and live and replay both build the program's
+/// `ToolResult`s from it, paired with the calls by id. Nothing else changes, so a version 8
+/// tape (which has neither) still reads and replays ([`READS_TAPE_VERSIONS`]); any other
+/// version is refused by its version.
+pub const TAPE_VERSION: u32 = 9;
+
+/// The tape versions this library reads: its own, and version 8, whose entries version 9 only
+/// adds to.
+pub const READS_TAPE_VERSIONS: [u32; 2] = [8, TAPE_VERSION];
 
 /// The most examples a pool holds (`model.example_pool`).
 pub const MAX_POOL: u32 = 10_000;
@@ -2997,10 +3012,10 @@ fn load(text: &str) -> Result<Loaded, String> {
     }
     let header = json::parse(first)?;
     match header.int("tape") {
-        Some(v) if v == i64::from(TAPE_VERSION) => {}
+        Some(v) if READS_TAPE_VERSIONS.iter().any(|r| i64::from(*r) == v) => {}
         v => {
             return Err(format!(
-                "tape version {v:?}, but this library reads version {TAPE_VERSION}"
+                "tape version {v:?}, but this library reads versions {READS_TAPE_VERSIONS:?}"
             ));
         }
     }

@@ -1,0 +1,297 @@
+//! A model's tool calls and their results (`HOST_API_VERSION` 5).
+//!
+//! A model's reply carries the tool calls it requested ([`ModelResponse::tool_calls`](super::ModelResponse),
+//! in the model's order), and the program dispatches them (`tools.dispatch`,
+//! `tools.dispatch_all`) or refuses them (`tools.refuse`). A host answers those built-ins with
+//! typed [`ToolResult`]s ([`ToolOutcome::result`], [`ToolOutcome::results`],
+//! [`ToolResult::into_value`]): the interpreter pairs each result with its call by id, refuses a
+//! result for a call it was not given (and a call left without a result, or answered twice), and
+//! builds the program's `ToolResult` records in the calls' order. A host never builds a program
+//! enum value itself.
+
+use std::sync::Arc;
+
+use super::{DeniedBy, HostError, Labelled, ToolInvocation, ToolOutcome};
+use crate::value::Value;
+
+/// The field a typed tool answer is carried in (live and on the tape): a record with this one
+/// field cannot be a program `ToolResult`, whose fields are `call_id`, `name`, `outcome` and
+/// `text`.
+pub(crate) const RESULTS_FIELD: &str = "tool_results";
+
+/// The most tool calls one reply may carry: a host that sends more fails the call
+/// (`ModelFailed`), so a reply and its tape entry are bounded.
+pub const MAX_TOOL_CALLS: usize = 1024;
+
+/// A tool call a model requested: its id (what its result answers), the tool's name and the
+/// arguments, a JSON object as the model wrote it, with their secrecy labels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolCall {
+    /// The call's id, unique within its reply.
+    pub id: Arc<str>,
+    /// The tool's name, as the model wrote it (`read_file`, `mcp__server__tool`).
+    pub name: Arc<str>,
+    /// The arguments as JSON text (an object, by convention), labelled by the host's source
+    /// rules (a reply on a labelled conversation is labelled). The interpreter parses it
+    /// into the call's `arguments: Json`; text that is not JSON fails the call (`ModelFailed`).
+    pub arguments: Labelled<String>,
+}
+
+impl ToolCall {
+    #[must_use]
+    pub fn new(id: &str, name: &str, arguments: Labelled<String>) -> ToolCall {
+        ToolCall {
+            id: Arc::from(id),
+            name: Arc::from(name),
+            arguments,
+        }
+    }
+}
+
+/// How a dispatched tool call ended (the language's `Outcome`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CallOutcome {
+    /// The tool ran and succeeded.
+    Ok,
+    /// The tool ran and reported failure.
+    Failed,
+    /// The call was refused by a rule, the mode, the floor, the user, …
+    Denied { by: DeniedBy },
+    /// A hook blocked the call before it ran.
+    Blocked { hook: Arc<str> },
+    /// The program refused the call (`tools.refuse`), giving the model this reason.
+    Refused { reason: Arc<str> },
+}
+
+impl CallOutcome {
+    /// The outcome's name on the tape (`ok`, `failed`, `denied`, `blocked`, `refused`).
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            CallOutcome::Ok => "ok",
+            CallOutcome::Failed => "failed",
+            CallOutcome::Denied { .. } => "denied",
+            CallOutcome::Blocked { .. } => "blocked",
+            CallOutcome::Refused { .. } => "refused",
+        }
+    }
+}
+
+/// A tool call's result, as a host gives it: the id of the call it answers, the tool's name,
+/// how the call ended and the text the model is shown, with its labels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolResult {
+    pub call_id: Arc<str>,
+    pub name: Arc<str>,
+    pub outcome: CallOutcome,
+    pub text: Labelled<String>,
+}
+
+impl ToolResult {
+    fn of(call: &ToolCall, outcome: CallOutcome, text: Labelled<String>) -> ToolResult {
+        ToolResult {
+            call_id: Arc::clone(&call.id),
+            name: Arc::clone(&call.name),
+            outcome,
+            text,
+        }
+    }
+
+    /// The call ran and succeeded.
+    #[must_use]
+    pub fn ok(call: &ToolCall, text: Labelled<String>) -> ToolResult {
+        ToolResult::of(call, CallOutcome::Ok, text)
+    }
+
+    /// The call ran and failed.
+    #[must_use]
+    pub fn failed(call: &ToolCall, text: Labelled<String>) -> ToolResult {
+        ToolResult::of(call, CallOutcome::Failed, text)
+    }
+
+    /// The call was refused (`Denied { by }`).
+    #[must_use]
+    pub fn denied(call: &ToolCall, by: DeniedBy, text: Labelled<String>) -> ToolResult {
+        ToolResult::of(call, CallOutcome::Denied { by }, text)
+    }
+
+    /// A hook blocked the call (`Blocked { hook }`).
+    #[must_use]
+    pub fn blocked(call: &ToolCall, hook: &str, text: Labelled<String>) -> ToolResult {
+        ToolResult::of(
+            call,
+            CallOutcome::Blocked {
+                hook: Arc::from(hook),
+            },
+            text,
+        )
+    }
+
+    /// The program refused the call (`tools.refuse`'s answer).
+    #[must_use]
+    pub fn refused(call: &ToolCall, reason: &str, text: Labelled<String>) -> ToolResult {
+        ToolResult::of(
+            call,
+            CallOutcome::Refused {
+                reason: Arc::from(reason),
+            },
+            text,
+        )
+    }
+
+    /// The value a host answers `tools.refuse` with ([`super::Host::operate`]); `tools.dispatch`
+    /// and `tools.dispatch_all` are answered with [`ToolOutcome::result`] and
+    /// [`ToolOutcome::results`].
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        results_value(std::slice::from_ref(&self))
+    }
+
+    /// The tape's form of one result: `{ call_id, name, outcome, by?, hook?, reason?, text }`,
+    /// the outcome by name.
+    fn value(&self) -> Value {
+        let mut fields = vec![
+            ("call_id", Value::text(&self.call_id)),
+            ("name", Value::text(&self.name)),
+            ("outcome", Value::text(self.outcome.name())),
+            (
+                "text",
+                Value::text(&self.text.value).with_labels(self.text.labels),
+            ),
+        ];
+        match &self.outcome {
+            CallOutcome::Denied { by } => fields.push(("by", Value::text(by.name()))),
+            CallOutcome::Blocked { hook } => fields.push(("hook", Value::text(hook))),
+            CallOutcome::Refused { reason } => fields.push(("reason", Value::text(reason))),
+            CallOutcome::Ok | CallOutcome::Failed => {}
+        }
+        Value::record(fields).unwrap_or_default()
+    }
+
+    /// A result read back from [`ToolResult::value`]'s form.
+    fn read(v: &Value) -> Result<ToolResult, String> {
+        let text_field = |name: &str| {
+            v.field(name)
+                .and_then(|x| x.as_text().map(str::to_owned))
+                .ok_or_else(|| format!("a tool result has no `{name}`"))
+        };
+        let outcome = match text_field("outcome")?.as_str() {
+            "ok" => CallOutcome::Ok,
+            "failed" => CallOutcome::Failed,
+            "denied" => {
+                let by = text_field("by")?;
+                CallOutcome::Denied {
+                    by: DeniedBy::named(&by)
+                        .ok_or_else(|| format!("a tool result is denied by `{by}`"))?,
+                }
+            }
+            "blocked" => CallOutcome::Blocked {
+                hook: Arc::from(text_field("hook")?),
+            },
+            "refused" => CallOutcome::Refused {
+                reason: Arc::from(text_field("reason")?),
+            },
+            other => return Err(format!("a tool result has the outcome `{other}`")),
+        };
+        let text = v.field("text").unwrap_or_default();
+        Ok(ToolResult {
+            call_id: Arc::from(text_field("call_id")?),
+            name: Arc::from(text_field("name")?),
+            outcome,
+            text: Labelled::new(text.as_text().unwrap_or_default().to_owned(), text.quick()),
+        })
+    }
+}
+
+/// The typed answer: `{ tool_results: [result, …] }`.
+fn results_value(results: &[ToolResult]) -> Value {
+    let items = results.iter().map(ToolResult::value).collect();
+    Value::list(items)
+        .and_then(|l| Value::record(vec![(RESULTS_FIELD, l)]))
+        .unwrap_or_default()
+}
+
+/// The typed results an answer carries: `None` when it is not a typed answer (a host's own
+/// value, passed on as it is), else the results or why they cannot be read.
+pub(crate) fn read_results(v: &Value) -> Option<Result<Vec<ToolResult>, String>> {
+    let crate::value::Repr::Record(r) = &v.repr else {
+        return None;
+    };
+    if r.layout.names.len() != 1 || &*r.layout.names[0] != RESULTS_FIELD {
+        return None;
+    }
+    let items = v.field(RESULTS_FIELD).and_then(|l| l.elements());
+    Some(match items {
+        None => Err("a typed tool answer's results are not a list".to_owned()),
+        Some(items) => items.iter().map(ToolResult::read).collect(),
+    })
+}
+
+impl ToolOutcome {
+    /// `tools.dispatch`'s answer: the result of the one call it was given.
+    #[must_use]
+    pub fn result(r: &ToolResult) -> ToolOutcome {
+        ToolOutcome {
+            value: results_value(std::slice::from_ref(r)),
+        }
+    }
+
+    /// `tools.dispatch_all`'s answer: a result for each call it was given, in any order (the
+    /// interpreter pairs them by id and gives them to the program in the calls' order).
+    #[must_use]
+    pub fn results(rs: &[ToolResult]) -> ToolOutcome {
+        ToolOutcome {
+            value: results_value(rs),
+        }
+    }
+}
+
+/// A program `ToolCall` record (`{ id, name, arguments }`) as a [`ToolCall`]: its arguments
+/// written back to JSON text, with every label of the record.
+fn call_of(v: &Value) -> Result<ToolCall, HostError> {
+    let bad = || HostError::Invalid {
+        message: "a tool call is not a `ToolCall` record".to_owned(),
+    };
+    let id = v.field("id").ok_or_else(bad)?;
+    let name = v.field("name").ok_or_else(bad)?;
+    let arguments = v.field("arguments").unwrap_or_default();
+    let mut text = String::new();
+    crate::json::write_data(&arguments, &mut text);
+    Ok(ToolCall {
+        id: Arc::from(id.as_text().ok_or_else(bad)?),
+        name: Arc::from(name.as_text().ok_or_else(bad)?),
+        arguments: Labelled::new(text, v.quick()),
+    })
+}
+
+impl ToolInvocation {
+    /// The tool calls a `tools.dispatch` (its `call`), `tools.dispatch_all` (its `calls`, in
+    /// order) or a `tools.refuse` operation's arguments carry; empty for any other call.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for an argument that is not a `ToolCall` record.
+    pub fn tool_calls(&self) -> Result<Vec<ToolCall>, HostError> {
+        tool_calls_in(&self.args)
+    }
+}
+
+/// The tool calls in a `call` or `calls` argument (see [`ToolInvocation::tool_calls`]); a host
+/// reads `tools.refuse`'s call from its operation's arguments the same way.
+///
+/// # Errors
+///
+/// `Invalid` for an argument that is not a `ToolCall` record.
+pub fn tool_calls_in(args: &[(Arc<str>, Value)]) -> Result<Vec<ToolCall>, HostError> {
+    let find = |name: &str| args.iter().find(|(n, _)| &**n == name).map(|(_, v)| v);
+    if let Some(c) = find("call") {
+        return Ok(vec![call_of(c)?]);
+    }
+    match find("calls").map(Value::elements) {
+        None => Ok(Vec::new()),
+        Some(None) => Err(HostError::Invalid {
+            message: "`calls` is not a list".to_owned(),
+        }),
+        Some(Some(items)) => items.iter().map(call_of).collect(),
+    }
+}

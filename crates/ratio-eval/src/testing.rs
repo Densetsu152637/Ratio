@@ -322,7 +322,7 @@ impl TestingHost {
             .is_some_and(|t| !t.is_empty())
         {
             return Err(invalid(
-                "a scripted reply's `tool_calls` cannot be answered: `HOST_API_VERSION` 4 carries no tool calls in a model reply (`ModelResponse` has no field for them)",
+                "a scripted reply's `tool_calls` cannot be answered yet: the testing host does not script tool calls (`HOST_API_VERSION` 5 carries them; `ScriptedHost` scripts them with `Scripted::with_tool_calls`)",
             ));
         }
         let text = Self::present(v, "text").map(|t| t.as_text().unwrap_or_default().to_owned());
@@ -409,7 +409,7 @@ impl TestingHost {
                 "cancelled" => Finish::Cancelled,
                 other => {
                     return Err(invalid(format!(
-                        "a scripted reply cannot finish as `{other}` (`HOST_API_VERSION` 4 has no such ending)"
+                        "a scripted reply cannot finish as `{other}` (the testing host scripts no tool calls)"
                     )));
                 }
             },
@@ -423,6 +423,7 @@ impl TestingHost {
             count_input: true,
             tokens,
             finish,
+            tool_calls: Vec::new(),
         })
     }
 

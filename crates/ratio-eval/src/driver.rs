@@ -537,6 +537,14 @@ fn answer<T: Send + 'static>(
     })
 }
 
+/// Whether a built-in returns the program's `ToolResult`s, which a host may answer typed.
+fn returns_tool_result(builtin: &str) -> bool {
+    matches!(
+        builtin,
+        "tools.dispatch" | "tools.dispatch_all" | "tools.refuse"
+    )
+}
+
 /// How long the scheduler waits for a host to acknowledge a cancelled `abort` call before it
 /// records the call `unacknowledged` and lets the scope return.
 pub const ABORT_GRACE: Duration = Duration::from_secs(30);
@@ -1957,14 +1965,43 @@ impl Scheduler {
                     .and_then(|m| m.as_text().map(str::to_owned))
                     .unwrap_or_default();
                 crate::model::chat_reply_value(self.machine_of(id).prepared(), &reply, &model)
-                    .map_err(|fault| HostError::Invalid {
-                        message: format!("`model.chat`'s reply could not be built: {fault:?}"),
-                    })
             }
+            // A typed tool answer (`HOST_API_VERSION` 5) was taped as the host gave it: the
+            // program gets its `ToolResult`s, paired with the calls by id.
+            Ok(v) if returns_tool_result(&f.req.builtin) => self.tool_answer(id, &f.req, v),
             other => other,
         };
         let r = result.map_err(|e| self.rt(id, e, loc));
         self.resume(id, r);
+    }
+
+    /// A `tools.dispatch`, `tools.dispatch_all` or `tools.refuse` answer: a typed one becomes the
+    /// program's `ToolResult` (a list of them for `dispatch_all`), each result paired with its
+    /// call by id; any other value is the host's own, passed on.
+    fn tool_answer(&self, id: TaskId, req: &EffectRequest, v: Value) -> Result<Value, HostError> {
+        let Some(results) = crate::host::tools_read_results(&v) else {
+            return Ok(v);
+        };
+        let invalid = |message: String| HostError::Invalid { message };
+        let results = results.map_err(invalid)?;
+        let args = bridge::named_args(req);
+        let find = |name: &str| args.iter().find(|(n, _)| &**n == name).map(|(_, x)| x);
+        let all = &*req.builtin == "tools.dispatch_all";
+        let calls = if all {
+            find("calls").and_then(Value::elements).unwrap_or_default()
+        } else {
+            find("call").cloned().into_iter().collect()
+        };
+        let mut built =
+            crate::model::tool_results_value(self.machine_of(id).prepared(), &calls, results)
+                .map_err(invalid)?;
+        if all {
+            Value::list(built).map_err(|f| invalid(format!("the tool results: {f:?}")))
+        } else {
+            built
+                .pop()
+                .ok_or_else(|| invalid("no tool result".to_owned()))
+        }
     }
 
     fn resume(&mut self, id: TaskId, r: Result<Value, RtError>) {

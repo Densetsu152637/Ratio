@@ -48,6 +48,7 @@
 
 pub(crate) mod bridge;
 mod guard;
+mod tools;
 
 use std::fmt;
 use std::future::Future;
@@ -58,6 +59,8 @@ use std::time::{Duration, Instant};
 pub(crate) use guard::Refused;
 pub use guard::{Guard, SinkRule, operation_rule, sink_rule};
 pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_script};
+pub(crate) use tools::read_results as tools_read_results;
+pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, tool_calls_in};
 
 pub use crate::frame::Structured;
 use crate::frame::{Card, FrameCtx, Location};
@@ -69,7 +72,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 4);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 5);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -100,7 +103,17 @@ use crate::value::Value;
 /// [`ChatRequest::attempt`], for `model.chat_as`), and [`Operation::rendered`] (`context.new`'s
 /// `system`, `context.append_user`'s `content`, `context.fits`'s `extra`). The guard refuses a
 /// `Prompt` value anywhere else in a request (`Invalid`).
-pub const HOST_API_VERSION: u32 = 4;
+///
+/// Version 5 (R-HOST5) carries a model's tool calls: [`ModelResponse::tool_calls`] (each a
+/// [`ToolCall`]: id, name and labelled JSON arguments, in the model's order) and
+/// [`Finish::ToolCalls`], delivered to the program as `model.chat`'s `ModelReply.tool_calls`;
+/// the tools a `model.chat` offers ([`ChatRequest::tools`]); and typed results a host answers
+/// `tools.dispatch`, `tools.dispatch_all` and `tools.refuse` with ([`ToolResult`], each with a
+/// [`CallOutcome`]: `ok`, `failed`, `denied { by }`, `blocked { hook }` or `refused { reason }`;
+/// [`ToolOutcome::result`], [`ToolOutcome::results`], [`ToolResult::into_value`]), which the
+/// interpreter pairs with their calls by id. A reply to a request that offers no tools (every
+/// request but `model.chat`'s) with tool calls is refused (`ModelFailed`).
+pub const HOST_API_VERSION: u32 = 5;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -284,6 +297,25 @@ pub enum DeniedBy {
 }
 
 impl DeniedBy {
+    /// The variant named `name` (`rule`, `mode`, …).
+    #[must_use]
+    pub fn named(name: &str) -> Option<DeniedBy> {
+        [
+            DeniedBy::Rule,
+            DeniedBy::Mode,
+            DeniedBy::Floor,
+            DeniedBy::User,
+            DeniedBy::Hook,
+            DeniedBy::Profile,
+            DeniedBy::Attenuation,
+            DeniedBy::Unattended,
+            DeniedBy::Secrecy,
+            DeniedBy::Sees,
+        ]
+        .into_iter()
+        .find(|d| d.name() == name)
+    }
+
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -453,6 +485,9 @@ pub enum Finish {
     MaxTokens,
     /// The request was cancelled (a stream stopped by `until`, or a cancelled scope).
     Cancelled,
+    /// The model stopped to have its tool calls run ([`ModelResponse::tool_calls`];
+    /// `HOST_API_VERSION` 5).
+    ToolCalls,
 }
 
 impl Finish {
@@ -462,6 +497,7 @@ impl Finish {
             Finish::Done => "done",
             Finish::MaxTokens => "max_tokens",
             Finish::Cancelled => "cancelled",
+            Finish::ToolCalls => "tool_calls",
         }
     }
 
@@ -471,6 +507,7 @@ impl Finish {
             "done" => Finish::Done,
             "max_tokens" => Finish::MaxTokens,
             "cancelled" => Finish::Cancelled,
+            "tool_calls" => Finish::ToolCalls,
             _ => return None,
         })
     }
@@ -529,6 +566,15 @@ pub struct ModelResponse {
     /// charged as reported). A claim, never a validation: the reply is validated whatever it
     /// says.
     pub constrained: Option<Mechanism>,
+    /// The tool calls the model requested, in its order (`HOST_API_VERSION` 5): given to the
+    /// program as `model.chat`'s `ModelReply.tool_calls`, each with its id, name and JSON
+    /// arguments, labelled with the reply's labels and its own. Ids are non-empty and distinct
+    /// within a reply, at most [`MAX_TOOL_CALLS`] calls, and each call's arguments are JSON
+    /// text; a reply that breaks any of these fails the call (`ModelFailed`). Only a request
+    /// that offers tools (`model.chat`'s, [`ChatRequest::tools`]) may be answered with tool
+    /// calls; any other is refused (`ModelFailed`). A host reports [`Finish::ToolCalls`] when
+    /// the model stopped for them.
+    pub tool_calls: Vec<ToolCall>,
 }
 
 /// What [`Host::count_tokens`] counts.
@@ -722,6 +768,13 @@ pub struct ChatRequest {
     /// Which call of the built-in this is: 0 first, then repairs.
     pub attempt: u32,
     pub secret: bool,
+    /// The tools the request offers the model (`HOST_API_VERSION` 5): for `model.chat`, the
+    /// program's `tools` argument met with the frame's tool set, or `None` when it passes none
+    /// (the host then offers the frame's offered set, chapter 06); `Some` of the empty set for
+    /// `model.chat_as`, which offers none. The host sends the specs of the tools it has that
+    /// the set allows ([`ToolSet::allows`](crate::frame::ToolSet::allows)), never a tool
+    /// outside the frame's scope; the set is the program's word, the specs the host's.
+    pub tools: Option<crate::frame::ToolSet>,
 }
 
 /// Which family of engine operations an [`Operation`] belongs to.

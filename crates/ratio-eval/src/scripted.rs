@@ -36,7 +36,8 @@ use crate::host::{
     ApprovalRequest, CancelClass, CancelOutcome, ChatRequest, ConvId, ConvSelector, CountMethod,
     Countable, DeniedBy, Digest, EffectCtx, EffectKey, Finish, FrameOutcome, Host, HostError,
     HostFuture, Labelled, ModelCard, ModelRef, ModelRequest, ModelResponse, Operation, RatioEvent,
-    SinkRule, TokenCount, TokenLogprob, ToolClass, ToolInvocation, ToolOutcome, Usage, sink_rule,
+    SinkRule, TokenCount, TokenLogprob, ToolCall, ToolClass, ToolInvocation, ToolOutcome, Usage,
+    sink_rule,
 };
 use crate::labels::Labels;
 use crate::value::Value;
@@ -89,6 +90,8 @@ pub struct Scripted {
     /// Token log probabilities, given when the request asks for them.
     pub tokens: Option<Vec<TokenLogprob>>,
     pub finish: Finish,
+    /// The tool calls the reply carries (`HOST_API_VERSION` 5), in order.
+    pub tool_calls: Vec<ToolCall>,
 }
 
 impl Scripted {
@@ -104,7 +107,16 @@ impl Scripted {
             count_input: false,
             tokens: None,
             finish: Finish::Done,
+            tool_calls: Vec::new(),
         }
+    }
+
+    /// The reply with these tool calls, finishing as `tool_calls`.
+    #[must_use]
+    pub fn with_tool_calls(mut self, calls: Vec<ToolCall>) -> Scripted {
+        self.tool_calls = calls;
+        self.finish = Finish::ToolCalls;
+        self
     }
 
     /// Whether the reply names the call it answers (what a call in a concurrent branch needs).
@@ -115,8 +127,8 @@ impl Scripted {
     /// What the reply answers, for comparing two replies that both match.
     fn fingerprint(&self) -> String {
         format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}",
-            self.answer, self.usage, self.count_input, self.tokens, self.finish
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            self.answer, self.usage, self.count_input, self.tokens, self.finish, self.tool_calls
         )
     }
 }
@@ -1404,6 +1416,7 @@ impl Host for ScriptedHost {
                 tokens,
                 finish: r.finish,
                 constrained,
+                tool_calls: r.tool_calls,
             })
         })
     }
@@ -1541,6 +1554,8 @@ impl Host for ScriptedHost {
             raw: false,
             secret: req.secret,
         };
+        // A chat's reply is the model's whole reply, tool calls included: answered here, not
+        // through the guard's single-request rule.
         self.generate(frame, cx, m)
     }
 

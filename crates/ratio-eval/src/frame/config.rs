@@ -102,7 +102,7 @@ fn texts(v: &Value, what: &str) -> Result<Vec<Arc<str>>, String> {
         .collect()
 }
 
-fn tool_set(v: &Value, what: &str) -> Result<ToolSet, String> {
+pub(crate) fn tool_set(v: &Value, what: &str) -> Result<ToolSet, String> {
     let names = texts(v, what)?;
     let mut pats = Vec::with_capacity(names.len());
     for n in names {
