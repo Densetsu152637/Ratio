@@ -25,6 +25,10 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 - `Scripted::with_tool_calls` (and `Scripted::tool_calls`) script a reply's tool calls in
   `ScriptedHost`.
 - Tape version 9 records a `model.chat` reply's tool calls and typed tool answers.
+- `Prepared::find_root(path, name)` and `Prepared::root_package()`: the selected package's own
+  entry, not a same-named entry of a package it imports (a selected `std:emperor` importing
+  `std:consul`, both with `main.ratio::turn`, resolved `find` to Consul's). `Prepared::find` is
+  unchanged; which of several same-named items it finds is unspecified.
 
 ### Changed
 

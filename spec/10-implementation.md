@@ -310,6 +310,12 @@ check packages through a source registry trait the host implements, to run an en
 maps and diagnostics. Everything else, including the crates behind the facade, is internal and
 may change in any release.
 
+A host selects an entry of the package it loaded with `Prepared::find_root(path, name)`: the
+first package of the load (`Prepared::root_package`), never a same-named item of a package it
+imports (a selected `std:emperor` importing `std:consul`, both with `main.ratio::turn`).
+`Prepared::find(path, name)` searches every package, and which of several same-named items it
+finds is unspecified; `Prepared::find_in(package, path, name)` names the package.
+
 A host builds a `Json` value (an `eval.task`'s `raw`, an `eval.fixture`) from JSON text with
 `ratio::Value::json_from_str(text, labels)`, by `json.parse`'s rules and limits (at most 16 MiB of
 text, nesting at most 128, at most 1,000,000 elements in a container, integers that fit `Int` as

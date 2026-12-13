@@ -27,6 +27,9 @@ the IR version stays 2 and no package hash changes.
 - Chapter 06, `model.chat`: the reply's `tool_calls` are the model's, in its order, labelled as
   the reply is; `tools.dispatch`, `tools.dispatch_all` and `tools.refuse`: results pair with
   calls by id.
+- Chapter 10, *The public API*: `Prepared::find_root` and `Prepared::root_package` select the
+  loaded package's own entry when a package it imports has one of the same path and name
+  (`Prepared::find` leaves which it finds unspecified).
 - Library: `Outcome` joins the enums the interpreter builds values of; `ScriptedHost` scripts
   tool calls (`Scripted::with_tool_calls`). The testing host (`eval.script_model`) still refuses
   a scripted reply's `tool_calls` (draft 0.32's deviation, now the testing host's alone).
