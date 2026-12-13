@@ -193,9 +193,9 @@ fn dispatch_all_pairs_results_with_calls_by_id_in_the_calls_order() {
     let c = got.find(r#""call_id":"call_c""#).expect("call_c");
     assert!(a < b && b < c, "the calls' order, not the host's: {got}");
     assert!(
-        got.contains(r#""outcome":"ok""#)
-            && got.contains(r#""outcome":{"kind":"Denied","by":"rule"}"#)
-            && got.contains(r#""outcome":{"kind":"Blocked","hook":"pre_tool"}"#),
+        got.contains(r#""outcome":{"kind":"ok"}"#)
+            && got.contains(r#""outcome":{"kind":"denied","by":"rule"}"#)
+            && got.contains(r#""outcome":{"kind":"blocked","hook":"pre_tool"}"#),
         "{got}"
     );
     // The host saw the calls as typed `ToolCall`s, in order, arguments as JSON text.
@@ -238,7 +238,7 @@ fn each_outcome_round_trips_through_a_tape() {
     let h = host(with_calls(calls()), Some(failed), None);
     let (live, tape) = record(&p, "one", &h);
     let live_text = shown(&p, &live);
-    assert!(live_text.contains(r#""outcome":"failed""#), "{live_text}");
+    assert!(live_text.contains(r#""outcome":{"kind":"failed"}"#), "{live_text}");
     assert_eq!(shown(&p, &replay(&p, "one", &tape)), live_text);
     // `refused { reason }` through `tools.refuse`, an operation.
     let refusal = ToolResult::refused(&cs[0], "not here", plain("refused: not here")).into_value();
@@ -246,7 +246,7 @@ fn each_outcome_round_trips_through_a_tape() {
     let (live, tape) = record(&p, "refused", &h);
     let live_text = shown(&p, &live);
     assert!(
-        live_text.contains(r#""outcome":{"kind":"Refused","reason":"not here"}"#),
+        live_text.contains(r#""outcome":{"kind":"refused","reason":"not here"}"#),
         "{live_text}"
     );
     assert_eq!(shown(&p, &replay(&p, "refused", &tape)), live_text);
