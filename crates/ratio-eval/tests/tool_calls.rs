@@ -322,8 +322,10 @@ fn a_version_8_or_9_tape_still_replays() {
                 None => l.to_owned(),
             })
             .collect::<Vec<_>>()
-            .join("
-");
+            .join(
+                "
+",
+            );
         assert!(old.starts_with(&format!("{{\"tape\":{v},")));
         assert_eq!(shown(&p, &replay(&p, "whole", &old)), shown(&p, &live));
     }
