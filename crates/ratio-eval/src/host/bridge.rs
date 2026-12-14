@@ -251,15 +251,8 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     if m.require_schema {
         flags.push_str(" require_schema");
     }
-    // A cap set on the call's `opts` is already digested with them (a tape recorded before R-TC
-    // keeps its digest); only a frame-sourced cap is new information.
-    if let Some(cap) = m.thinking_cap
-        && !a
-            .iter()
-            .any(|(n, v)| &**n == "opts" && opts_thinking_cap(v).is_some())
-    {
-        let _ = write!(flags, " think{cap}");
-    }
+    // `thinking_cap` is deliberately not digested (R-TC): a cap on `opts` is digested with them
+    // already, and a frame's `thinking` never was, so a tape recorded before keeps its digests.
     a.push((Arc::from("~call"), Value::text(&flags)));
     a.sort_by(|x, y| x.0.cmp(&y.0));
     a

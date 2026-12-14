@@ -348,10 +348,9 @@ reasoning at the cap and continuing with the answer. A backend that cannot enfor
 not, runs the call as before and a `log.warn` event names the model once per call site; the cap
 is then advisory, so a program that must bound reasoning on such a backend uses
 `think.steps(visible: false)` with a step limit instead, which bounds it by construction. A cap
-never raises `max_tokens`: reasoning counts against it. A call with no cap sends none and keeps
-its tape digest; a cap set in the call's `opts` is in the digest with them (the digest is what it
-was before the cap existed), and a cap taken from the frame is added to it, so a replay is checked
-against either.
+never raises `max_tokens`: reasoning counts against it. The cap is not part of the call's tape
+digest (one set in the call's `opts` is digested with them already, as before; one taken from the
+frame is not digested), so a tape recorded before the cap existed replays unchanged.
 `thinking: off` sends `chat_template_kwargs.enable_thinking = false` where the template has that
 switch.
 

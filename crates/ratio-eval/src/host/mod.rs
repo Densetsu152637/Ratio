@@ -116,9 +116,9 @@ use crate::value::Value;
 ///
 /// Version 6 (R-TC) carries the hard thinking cap: [`ModelRequest::thinking_cap`] and
 /// [`ChatRequest::thinking_cap`] (the resolved `thinking.budget_tokens`), and
-/// [`Card::thinking_cap`] (the backend can enforce one). A cap taken from the frame (not the
-/// call's `opts`, which are digested already) joins a model request's tape digest, so a tape
-/// without one keeps its digests and replays.
+/// [`Card::thinking_cap`] (the backend can enforce one). The cap is never part of a request's
+/// tape digest (a cap on the call's `opts` is digested with them already, a frame's `thinking`
+/// never was), so every tape recorded before version 6 keeps its digests and replays.
 pub const HOST_API_VERSION: u32 = 6;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host

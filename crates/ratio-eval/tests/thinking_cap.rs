@@ -114,3 +114,21 @@ fn no_cap_means_no_warning() {
     assert_eq!(warnings(&h), Vec::<String>::new());
     assert_eq!(caps(&h), vec![None]);
 }
+
+#[test]
+fn a_frame_cap_reaches_the_host() {
+    let h = host(1);
+    run(
+        r#"
+harness h(s: Str) -> Int with { thinking: { budget_tokens: 256 } } {
+  let a = model.generate(prompt { instruct "hi" })
+  1
+}
+fn main() -> () {
+  let n = h("x")
+}
+"#,
+        &h,
+    );
+    assert_eq!(caps(&h), vec![Some(256)]);
+}
