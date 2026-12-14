@@ -1,12 +1,13 @@
 # Design record: resume by replay (stage 27, roadmap node R-27)
 
-Status: proposed, revision 4, for review before implementation. Base: `origin/main` at `df01b4f`
+Status: proposed, revision 5, for review before implementation. Base: `origin/main` at `df01b4f`
 (0.7.0, tape version 9, host API 5). This record is a design note, not specification: the
 specification changes it calls for are listed under [Specification changes](#specification-changes)
 and land with the implementation slices. Revision 2 closes critic round 1 and builds in the owner's
 decisions OD1 to OD4 (see [Owner decisions](#owner-decisions) and [Revision 2](#revision-2-critic-round-1));
 revision 3 closes critic round 2 ([Revision 3](#revision-3-critic-round-2)); revision 4 closes
-critic round 3 ([Revision 4](#revision-4-critic-round-3)).
+critic round 3 ([Revision 4](#revision-4-critic-round-3)); revision 5 closes critic round 4
+([Revision 5](#revision-5-critic-round-4)).
 
 ## Problem
 
@@ -68,7 +69,7 @@ across a restart (background commands, browser sessions: see [Risks](#risks-and-
 
 | Question | Decision |
 | --- | --- |
-| How replay hands over to live | A **barrier**: the resumed run answers from the tape; a query whose absence from the tape means "not (yet)" (cancel, timeout, skip, step total) answers so; every effect, and every other scheduling query, the tape cannot answer parks without its width slot (a frame open the prefix lacks included), until every line of the prefix has been consumed; then the run switches to live once, for good. A run that cannot reach the whole prefix diverges and issues nothing live. |
+| How replay hands over to live | A **barrier**: the resumed run answers from the tape; a query whose absence from the tape means "not (yet)" (cancel, timeout, skip, step total) answers so; every effect, and every other scheduling query, the tape cannot answer parks without its width slot (a frame open the prefix lacks included), until every line of the prefix has been consumed; a race, `par` or fold decision the prefix does not hold, and every cancellation replay skips, is deferred to the switch and taken there in a fixed order; then the run switches to live once, for good. A run that cannot reach the whole prefix diverges and issues nothing live. |
 | In-flight effects at the cut | Ratio knows them exactly from **write-ahead records** (`admit`, and a new `issue` event before every input-bearing call that has no admission: operations, approvals, `declassify`, `session.ask`, counts). Each is resolved once, when the replay reaches it, and its result is delivered at the switch: the host's resolver may give the answer from its journal, or vouch that it may be issued again; otherwise Ratio's per-class default applies (re-issue calls without side effects; fail every other with `ToolFailed`, `data.interrupted: true`, `model.chat` included; OD2). |
 | Valid truncated tape vs corrupt | A **prefix** passes every per-event check `verify` makes today; only the end-of-tape completeness checks are lifted, and what they would have refused becomes the open set. Anything else (a gap, a missing blob, an entry without its write-ahead record, a `truncated` marker, a ledger mismatch, a headless or wrong-mode prefix) is refused. |
 | The switch API | A new constructor, `TapeHost::resume(inner, prefix, ResumeOptions, sink, resolver)`, not a `ReplayOptions` flag and not a `Host` method. |
@@ -103,6 +104,16 @@ resolutions at once** (revision 1). Rejected: a live `first_failure` or `winner`
 delivered into a race, can cancel branches whose prefix entries the replay has not yet reached,
 so whether the resume diverges would depend on the order the replay happens to run (`permute`).
 Waiting at the barrier removes the order dependence.
+
+For race, `par` and fold decisions the prefix does not hold (revision 5, D1): **take them in
+replay order, as a full replay does** (rejected: the winner depends on `permute`, and replay
+never cancels the losers, which then run live); **take them in replay order but cancel at once**
+(rejected: cancels branches whose prefix lines are unreached, the revision 1 defect); **re-derive
+the winner at the join only** (rejected: the decision and the cancellation happen at branch
+completion, not at the join, and the join runs after the losers have already gone live).
+Chosen: defer every such decision and skipped cancellation to the switch and take them there in
+a fixed order, the prefix's `steps` order first (exact for decisions made before the cut), then
+task order and branch index.
 
 For in-flight effects: **always re-issue** (rejected: duplicates writes, commands and remote
 calls); **always fail** (rejected: needlessly fails model calls and read-only tools, which are the
@@ -148,7 +159,10 @@ alone:
 
 - an **open call**: a key with an `admit` or `issue` event and neither an entry nor an `ended`
   event (including a key whose `complete` was recorded but whose entry was not: the cut fell
-  between the two lines, `driver.rs` records `complete` before the entry);
+  between the two lines, `driver.rs` records `complete` before the entry). The tape alone cannot
+  tell how many reservations a call needs, so a key whose admission the cut left part-way is
+  counted open here; the replay, which knows the count, resolves it as never issued (D2, step 2
+  of [the resumed run](#the-resumed-run-step-by-step));
 - among open calls, a **cancelled** one is a key whose branch, or an enclosing branch, has a
   `cancel` point, or whose call was re-parented as an outstanding drain; every other open call is
   **live**.
@@ -244,9 +258,13 @@ Load and verify rules (complete tapes and prefixes alike):
   are adjacent in practice; verify does not rely on it). A reservation already completed before
   the cut is not charged again. So an interrupted call is charged all it reserved, whatever the
   host reported, as an `unacknowledged` cancellation is.
-- **Re-admission:** after `interrupted ... "how":"reissued"` (and its completions), the key may be
-  admitted (or, for an `issue` key, issued) again, once; every other second `admit` or `issue` of
-  a key is still refused.
+- **Re-admission:** before any `resume`, today's rule stands: an `admit` of a key whose reservation
+  is still held is refused (`tape/mod.rs` 3682-3684), and a key whose reservations were given back
+  without an entry (an admission that waited or was refused part-way: the zero `complete` lines of
+  `driver.rs` 1618-1624 and 1655-1663) may be admitted again, as recordings do today. A key open
+  at a `resume` may be admitted (or, for an `issue` key, issued) again only after
+  `interrupted ... "how":"reissued"` (and its completions), and then once; a second `issue` of a
+  key is otherwise refused.
 - `how: "answered"` and `how: "failed"` require the key's entry to exist; `"failed"` requires an
   error entry of kind `ToolFailed` whose data has `interrupted: true`. `reissued` requires the
   entry to come from the re-issued call (it is the only entry for the key, so this needs no extra
@@ -466,11 +484,21 @@ the `EffectRequest` carries the declassified value its digest binds (`TapeHost::
    - a **frame open** whose path has a `frame` event is checked against it as in replay; one
      whose path has none was opened after the cut in the original run (frame events are
      recorded when the frame opens). `TapeHost::open_frame` (`tape/mod.rs` 2244-2262) today
-     diverges ("the tape has no frame"); in a resume before the barrier the machine instead
-     suspends before `open_frame` (a new suspension at the call in `machine.rs` 4328) and the
-     task parks; after the switch it opens the frame live, with the room the live ledgers then
-     give it, and records its `frame` event. So neither divergence nor a post-cut frame's room
-     depends on replay order;
+     diverges ("the tape has no frame"). In a resume before the barrier the machine instead
+     suspends at the **start** of `Machine::open_frame` (`machine.rs` 4283), before it charges
+     `open_work` (4294-4298) and before `self.frames.open` (4303-4305), which computes the room
+     through the rooms closure and, with no recorded room, falls back to
+     `ledgers.remaining` (`frame/stack.rs` 390-397) and pushes the frame. The decision is made
+     on the would-be path, the same computation as `frame/stack.rs` 390-396 (`frame_path` with
+     `peek_occ(site)`, which does not advance the occurrence): if the rooms closure (installed
+     by `with_tape`, `driver.rs` 358-368) has no room for it, the prefix has no `frame` line;
+     if moreover the tape is `resuming()` (asked through the same closure, so a full replay
+     still diverges at the host check as today), the machine yields a new suspension with its
+     state untouched, and the task parks. After the switch the machine re-enters `open_frame` from its start and opens the frame normally:
+     the closure, still installed, returns `None` for the new path, so the room is the live
+     ledgers' remaining room at that point, `open_work` is charged once, and the `frame` event
+     is recorded once (D3). So neither divergence nor a post-cut frame's room depends on replay
+     order;
    - a task waiting at the barrier **parks and releases its width slot** (as a task parked on a
      cache lookup does), and takes one back at the switch in the scheduler's usual order. So
      branches the original run started only after the cut cannot hold the slots prefix
@@ -479,10 +507,73 @@ the `EffectRequest` carries the declassified value its digest binds (`TapeHost::
      prefix was entered after the cut in the original run: its `timer` event is recorded into
      the buffer with `us` equal to the coming `resume` event's `us` (so `timer` times stay
      monotonic), and it is measured from the switch;
-   - an **open call** reached by the replay is resolved (next section) and recorded into the
-     continuation buffer, but its result reaches the program only at the switch: `Answer`,
-     `Fail` and `Reissue` wait at the barrier; `Ended` (a cancelled open call) records its
-     outcome and releases any drain fence at once, since the program never sees it;
+   - an **admission** the replay reaches consumes every admission-stage line of its key on the
+     prefix, whether or not the call then proceeds (D2): its `wait` lines (any number; replay
+     never waits, and `verify` ignores them, `tape/mod.rs` 3410 and 3798), its `cap` line (the
+     replay opens the cascade node from it as today, `driver.rs` 1505-1533, so
+     `CapNode::opened` holds the node's name and ledger node), its `admit` and `refuse` lines
+     (held or refused as recorded, 1534-1614) and the zero `complete` lines of a part-way give
+     back. Then, with `n` the reservations the call needs (known only now: `Call::Tool(_, n)`,
+     `embed_calls`), the key's admission on the prefix is:
+     - **finished**: all `n` reservations admitted, or a `refuse` ends it: as in replay today
+       (an `admit` key with no entry is then an open call, below). A refusal's give-back
+       `complete` lines the cut left off the prefix are charged zero, as `charged` (1875-1880)
+       already falls back to, and written into the buffer, as the live path writes them;
+     - **absent** (no `admit` or `refuse`: the cut fell while the call waited for a release,
+       after its `wait` lines, or between its `cap` and its `admit`, `driver.rs` 1331 and 1809):
+       the call was never issued. Instead of today's divergence ("the tape has no admission",
+       1606) the call parks at the barrier with its request; after the switch its admission
+       runs live: `open_cap` finds the node already opened and returns it without recording a
+       second `cap` (1802-1804), so `verify`'s "named twice" (3637) cannot trigger; it may
+       record further `wait` lines, which are allowed;
+     - **unfinished** (some of the `n` reservations admitted, none refused, the rest absent):
+       the call was never issued either (a host call starts only after its whole admission),
+       but the key is open by the tape-only rule. It is resolved `Reissue` without asking the
+       resolver (see [Interrupted calls](#interrupted-calls-question-1)), so `verify`'s
+       re-admission and charging rules hold unchanged; the overcharge is at most the holds the
+       part-admission took;
+   - an **open call** reached by the replay is resolved (next section) at once: the resolver is
+     asked then, and only then. Its resolution is **recorded and delivered at the switch**,
+     after the deferred construct decisions (below), because one of them may cancel its task:
+     `Answer`, `Fail` and `Reissue` wait at the barrier; `Ended` (an open call already
+     cancelled on the prefix) records its outcome into the buffer and releases any drain fence
+     at once, since the program never sees it;
+   - a **construct decision** the prefix does not hold is **deferred** (D1). Today a branch
+     completion in replay sets a race's `winner` or a `par`'s (or race's) `failed` with
+     `cancel_rest = !replaying` (`driver.rs` 2206-2216), and every cancellation of siblings
+     returns early while replaying (`cancel_children`, 2255), because a full replay cancels
+     at recorded points only. In a resume that leaves losers uncancelled past the switch and
+     takes the winner in replay order. So, while `resuming()`:
+     - a branch completion that would set `winner` or `failed` (the arms at 2199-2219, the fatal arm
+       included; a `Replay` divergence still aborts the run at once through `self.abort`) of a race or `par` whose `race_won` or `par_failed` line is
+       not on the prefix stores its result in `f.results` and ends the branch as `Done`, but
+       sets neither, calls neither `cancel_children` nor `queue_next`, and is appended, with
+       its `was_cancelled` flag, to the **deferred list**; `maybe_join` (2285) does not join a
+       construct with deferred completions. A completion that decides nothing (a `par` branch
+       that returned, a race branch that failed catchably, a `par_settled` branch) proceeds as
+       today. A construct whose decision line is on the prefix joined before the cut, so its
+       branches all ended before it and the replay takes the recorded winner or failure as
+       today;
+     - every other cancellation replay skips (the 2255 early return: a fold's propagating
+       failure, `driver/control.rs` 1333-1345, a fold `step`'s `Stop` or raise, 1205-1224, and
+       a recorded cancellation's own children, `deliver_replay`, `driver.rs` 1075) is appended
+       to the deferred list as a **pending cancellation** of that construct. Before the switch
+       it does not close the construct either (`cancel_children` sets `f.closed` before its
+       replay return, 2247-2254, `task_done` before calling it, 2232-2235, and the fold `step`
+       path, control 1220-1222; a resume leaves all three for the switch), so a branch the
+       original started
+       before the decision still starts in any replay order; one with a `skipped` line on the
+       prefix still does not start (2116), and one the original never started runs only pure
+       computation before parking at its first effect, and is cancelled at the switch;
+     - no deferred item acts before the switch, so no branch that still has prefix lines is
+       cancelled or kept from starting in an order-dependent way, and no construct joins on a
+       decision the replay order chose;
+   - in `default` mode the drop rule for held emits (below) counts a prefix line as later than
+     an emit only when it is consumed after the emit's `start_call`, at a later suspension of
+     its task or in a task it started after the emit; the lines consumed at the emit's own
+     suspension (`sync_scopes`' `timer`, `driver.rs` 943 and 1008; the recorded `cancel` and
+     `timeout` points `effect` checks first, 1094-1096) precede the emit in the original run as
+     in the resume, and never drop it (C3 ordering);
    - any other effect without an entry was never issued (its write-ahead line would be on the
      tape): it **waits at the barrier**;
    - an approval or `declassify` with an entry is honoured or asked live (see
@@ -513,16 +604,41 @@ the `EffectRequest` carries the declassified value its digest binds (`TapeHost::
 3. **Barrier.** The phase ends when **every line of the prefix has been consumed**: every
    event of the turn sequence, every entry and every `out` line (blobs are consumed with the
    entries naming them; header and earlier `resume` lines at load). Nothing of the prefix
-   remains to answer anything after the switch. Then, once: the `resume` event is recorded as
-   `p + 1` with `us` = `e` plus the replay's own running time, and sent; the buffered lines
-   (`p + 2` on: honoured markers, interrupted resolutions, ended outcomes, `steps` totals of
-   branches that ended, `timer` events of scopes entered after the cut) are sent in order; the
-   tape host leaves replay (`replaying()` turns false); timers are armed; held emits flow;
-   open-call results are delivered; parked frame opens, queries and effects are released into
-   the live scheduler. If
-   instead the scheduler becomes quiescent (no task runnable, every task done or waiting at the
-   barrier) while part of the prefix is unreached, the run fails with a `Replay` divergence
-   naming the first unreached key, **having sent nothing to the sink and issued no live effect**
+   remains to answer anything after the switch. Then, once, in this order (the **switch**):
+   1. the `resume` event is recorded as `p + 1` with `us` = `e` plus the replay's own running
+      time, and sent; the buffered lines (`p + 2` on: honoured markers, ended outcomes of
+      cancelled open calls, give-back completions, `steps` totals of branches that ended,
+      `timer` events of scopes entered after the cut) are sent in order;
+   2. the tape host leaves replay (`replaying()` turns false);
+   3. the **deferred list** is processed on the live paths, with `cancel_rest` live (D1):
+      first the deferred completions whose branch's `steps` line is on the prefix, in the
+      order of those lines' `seq` (these completions, and so their decisions, happened before
+      the cut, in that order); then the other deferred completions, in the scheduler's task
+      order (`order`) of their construct and then branch index (completions after the cut,
+      in one fixed order a live schedule could have taken); then the pending cancellations,
+      in task order. Each completion runs `task_done`'s decision step (2199-2244) with its
+      stored `was_cancelled`: the first that decides sets `winner` or `failed` and cancels the
+      rest (`cancel_children` records `skipped` for branches never started and cancels the
+      others at the suspension where they wait, recording their `cancel` points); later ones
+      decide nothing, as in a live run. A branch cancelled here while parked at the barrier
+      drops its parked effect, frame open or query unissued; one parked on an open call makes
+      it a cancelled open call (step 4). The constructs then join live, so `race_won` and
+      `par_failed` are recorded once, by the live join (2332, 2366), from the decision taken
+      here;
+   4. the open calls' resolutions are recorded and their results delivered: a call whose
+      task step 3 cancelled is recorded as a cancelled open call (`ended` with outcome
+      `interrupted`, holds charged, never re-issued, answered or failed into); every other as
+      its plan says (`interrupted` with `answered`, `failed` or `reissued`, completions, entry);
+   5. timers are armed; held emits flow, except those of a task step 3 cancelled by a decision
+      whose deciding line is on the prefix (a `steps` line of the deciding branch, or the
+      `cancel` line of the cancelled parent): in the original run that task was stopped at its
+      first suspension after the decision, so an emit it holds was made before the cut or
+      never; parked frame opens, queries and effects are released into the live scheduler.
+
+   If instead the scheduler becomes quiescent (no task runnable, every task done or waiting at
+   the barrier, a task parked on a construct with deferred completions counting as waiting)
+   while part of the prefix is unreached, the run fails with a `Replay` divergence naming the
+   first unreached key, **having sent nothing to the sink and issued no live effect**
    (R2). A prefix with nothing to reach (a cut right after the header) passes the barrier at once.
    A cut of the resumed run before its barrier leaves the journal holding the original prefix,
    which resumes again.
@@ -552,19 +668,19 @@ answer as if no event, record nothing).
 | --- | --- | --- |
 | header, `resume` (an earlier resume's) | at load | — |
 | `blob` | with the first entry naming it | — |
-| `frame` | the frame opens (`open_frame`) | park (C1) |
+| `frame` | the frame opens (`Machine::open_frame`, `machine.rs` 4283) | park: the machine suspends at the start of `open_frame`, before `open_work` and `frames.open`, and opens live after the switch (C1, D3) |
 | `state` | the package's state is read at turn start | park |
-| `admit`, `wait`, `refuse`, `cap` | the call reaches admission (`admit` ~1502, `admitted_card` 1256) | park: the call was never issued |
+| `admit`, `wait`, `refuse`, `cap`, give-back `complete` | all of the key's, when its call reaches admission (`admission` 1495-1615, `admitted_card` 1256), whether it then proceeds or parks (D2) | no `admit` or `refuse`: park, never issued; after the switch the admission runs live, `open_cap` reuses the node a consumed `cap` opened (no second `cap`), further `wait` lines allowed. Part of the reservations admitted: an open call resolved `Reissue` (never issued) |
 | `issue` | the call starts | park, as above |
-| entry (`e`) | the call is answered (`answer`) | open call if `admit`/`issue` is on the prefix (resolved, delivered at the switch), else park |
+| entry (`e`) | the call is answered (`answer`) | open call if a finished admission or an `issue` is on the prefix (resolved when reached; recorded and delivered at the switch, after the deferred decisions), else park |
 | `complete` | the call completes and is charged (`charged` 1876) | written for open calls by their resolution |
 | `ended` | the cancelled call's outcome | `interrupted` outcome for cancelled open calls |
 | `reparent` | the drain moves at its frame's close | park the closing task |
 | `cancel` | the branch reaches its recorded point (905-915, 2160) | not (yet) |
-| `steps` | the branch ends (`check_steps`, 2176; control 1307) | the total is buffered |
+| `steps` | the branch ends (`check_steps`, 2176; control 1307) | the total is buffered; a prefix `steps` line also orders its branch's deferred completion at the switch (D1) |
 | `timeout` | the scope fires at its point (1053) | not (yet) |
 | `skipped` | the construct's branch would start (2116) | not (yet) |
-| `race_won`, `par_failed` | the construct joins (2315) | park the joining task |
+| `race_won`, `par_failed` | the construct joins (`maybe_join`, 2332, 2366) | the deciding completion is deferred to the switch (D1): no winner or failure is taken, no sibling cancelled or started, no join, until the switch processes the deferred list in its fixed order; the live join then records the line once. A `par` that joins with no failure records no line and joins in replay as today |
 | `fold` | `par_fold` delivers (control 1077) | park past the recorded deliveries (1275 does not fault in a resume) |
 | `cache_miss`, `cache_wait`, `cache_hit`, `cache_cycle` | the lookup (control 378) | park |
 | `cache_done`, `cache_promote`, `cache_leave` | the producer ends or the waiter leaves (control 728, 839) | the producer's cache bookkeeping is deferred to the switch; waiters stay parked |
@@ -581,7 +697,9 @@ The other `replaying()`-gated sites follow the same split: the stall check (603,
 the barrier's quiescence rule; `record` (686) writes only the buffered kinds above before the
 switch; live input counting (1286) and the rated-model check (1383) apply only to calls on the
 prefix, since the others park before admission; replay-only cancellation (2255) and
-`replay_cancel_after` (control 134) act only on recorded points; cache entry expiry (control 825)
+`replay_cancel_after` (control 134) act only on recorded points before the switch, every
+cancellation the 2255 return skips being deferred to the switch (D1); the decision arms
+(2206-2216) defer as step 2 says; cache entry expiry (control 825)
 for entries stored before the switch counts from the switch; `commit` (control 986) runs, as in
 any live turn; the stream abort grace (`stream.rs` 200) is armed only after the switch. S4's
 review checks this table against every `replaying()` site and every `Tape` query in the code
@@ -602,6 +720,7 @@ applies (results delivered at the switch):
 | tool call, `drain` class (every unlisted tool) | `r` | re-issue | fail |
 | `tools.dispatch`, `tools.dispatch_all` | `r` | re-issue | re-issue only if every dispatched call is `abort`, not `remote`; else fail |
 | `tools.refuse` | `r` | re-issue | re-issue (it runs nothing) |
+| any call whose admission is **unfinished** on the prefix (some reservations admitted, the rest neither admitted nor refused; D2) | (resolver not asked) | | re-issue: it was never issued, since a host call starts only after its whole admission |
 | approval, `declassify`, `session.ask` (`issue` key, no entry: pending at the cut) | (no resolver method) | | asked live after the barrier, never honoured (it was never answered) |
 | any other taped operation (`issue` key) | `r` | re-issue | fail |
 
@@ -625,6 +744,10 @@ append to engine state.
 - **Pending user calls** (an approval, `declassify` or `session.ask` with `issue` and no entry):
   never resolved by the resolver and never honoured; recorded as `interrupted (reissued)` and
   asked live after the barrier, like any first-time prompt.
+- **Open calls cancelled at the switch** (their task is cancelled by a deferred construct
+  decision or pending cancellation, step 3 of the switch; D1): recorded as cancelled open calls,
+  below, whatever their plan was; their plan's answer is never delivered and a `Reissue` is
+  never issued.
 - **Cancelled open calls** (their scope was being cancelled, or they were outstanding drains):
   the program never sees their result. Ratio records `ended` with outcome `interrupted`, charged
   everything held, and releases any drain fence they held. Nothing is re-issued. A pending
@@ -851,8 +974,11 @@ Each slice is one pull request with its tests and its specification text.
    with all its defaulted methods (`Unknown`, `AskLive`), `Resolution` and `ApprovalResolution`,
    since `resume` takes an `Arc<dyn Resolver>` (S4 and S5 only consult it); the `lib.rs`
    re-exports. Needs S1.
-4. **S4, the resumed run.** The `Tape` trait additions and `Plan`; machine: a suspension before
-   `open_frame`; scheduler: consumption of every prefix line kind per the
+4. **S4, the resumed run.** The `Tape` trait additions and `Plan`; machine: a suspension at the
+   start of `Machine::open_frame`, before `open_work` and `frames.open`, decided on the
+   would-be path; scheduler: the deferred list (construct decisions and skipped cancellations,
+   processed at the switch in the fixed order); admission-stage lines consumed whether the
+   call proceeds or parks, and parked admissions reusing a consumed `cap`; consumption of every prefix line kind per the
    [consumption table](#prefix-consumption-by-line-kind) (absence-means-no queries answered
    "not (yet)"; frame opens, recorded-when-made queries and effects not on the prefix parked
    without their slots; buffered `steps` and `timer` events; parked recorded sleeps with the
@@ -861,8 +987,10 @@ Each slice is one pull request with its tests and its specification text.
    at-most-one-repeat rule, delivery), the origin `e` and `wall` offset (`checked_sub`),
    end-of-turn state and cache writes in resume mode; approval honouring (`Tape::honour` at
    `start_call`) and `Resolver::approval`.
-   Open calls are all treated as `Reissue` in this slice. Needs S2, S3.
-5. **S5, interrupted calls.** `Resolver`'s call methods, `Resolution`, the policy table,
+   Open calls are all treated as `Reissue` in this slice, recorded at the switch after the
+   deferred decisions. Needs S2, S3.
+5. **S5, interrupted calls.** `Resolver`'s call methods, `Resolution`, the policy table
+   (unfinished admissions re-issued without the resolver),
    `ToolFailed` interrupted, charging holds, re-admission, pending user calls, cancelled open
    calls and the drain fence, chapter 03/07 text. Needs S4.
 6. **S6, harness and conformance.** `ratio test` resumes every test's tape at sampled cuts (all
@@ -886,20 +1014,20 @@ configured `Honour` or `AskLive`).
 | Test | Slice | Checks |
 | --- | --- | --- |
 | T1 no duplicates at any cut | S6 (S4 for model-only programs without `model.chat`, since S4 re-issues every open call) | For every cut of every recorded test and `conformance/replay/` tape: no tool call or operation whose call had started before the cut is started again, except those the policy table re-issues; every call never started is started at most once; the reply digest equals the uncut recording's when the scripted host answers deterministically. **This is the stage test at the library level.** |
-| T2 policy matrix | S5 | Each row of the interrupted-call table times `Answer`, `Reissue`, `Unknown`: answered, re-issued exactly once, or failed with `ToolFailed`, `data.interrupted: true`, caught by a `try`. Includes `model.chat` under `Unknown`: failed, the scripted conversation not appended again; a pending approval and a pending `session.ask`: asked live after the barrier; an open count: re-issued. Results reach the program only after `live()`. |
+| T2 policy matrix | S5 | Each row of the interrupted-call table times `Answer`, `Reissue`, `Unknown`: answered, re-issued exactly once, or failed with `ToolFailed`, `data.interrupted: true`, caught by a `try`. Includes `model.chat` under `Unknown`: failed, the scripted conversation not appended again; a pending approval and a pending `session.ask`: asked live after the barrier; an open count: re-issued; a two-reservation tool call of the `drain` class cut after its first `admit` (unfinished admission) under `Unknown`: re-issued, not failed, the resolver not asked, its first hold charged, and the joined tape verifies. Results reach the program only after `live()`. |
 | T3 cancelled open calls | S5 | A call cut while its scope was being cancelled, and an outstanding drain cut while running: `ended interrupted`, charged their holds, never re-issued; the drain fence is released and a later drain call proceeds; a withdrawn approval stays withdrawn. |
 | T4 prefix vs corrupt | S3 | Every line prefix of a valid v10 tape verifies in `Prefix` mode (property over all test tapes). Refused: a sequence gap, a missing blob, an entry without `admit` or `issue` (an approval, `declassify`, `session.ask` and count entry each), a `truncated` line, a ledger mismatch, `interrupted` for a key not open, a second `admit` or `issue` without `reissued`, an interrupted completion under its hold, `honoured` for a non-approval or after-cut key, a `resume` not numbered right after its predecessor, a non-monotonic `timer` or `sleep`, a `sleep` point named twice, a v8 or v9 prefix, a headless prefix, a prefix of another mode. |
 | T5 caps across the join | S5 | A program at its `cost` cap with a model call open at the cut: the hold is charged, the re-issue is refused with `Budget { which: cost }`, and the scripted host's real spend never exceeds the cap. Same for `tool_calls`. |
 | T6 approvals | S4 | Honoured when every condition holds and the resolver says `Honour`: no prompt reaches the scripted host, the program gets the recorded answer, a `honoured` line follows `resume`. The honour check runs at `start_call` through `Tape::honour` and the scripted resolver receives the rebuilt `q`. Asked live (and the same answer resumes) when the resolver says `AskLive` (the default), the rebuilt digest differs (a changed summary; a `declassify` of a **different value under the same `because`**, which `ApprovalRequest` alone cannot tell apart), the resolver's journalled `q` differs from the rebuilt one, the root caps or width differ, or the entry is an error or withdrawn; a different live answer fails as `Replay` with nothing sent and no live call. Never honoured by `TapeHost::replay` in any `ReplayOptions` (rewind, branch, evaluation, lenient), nor in a full replay of a joined tape with `honoured` lines; `session.ask` never honoured. A `declassify` likewise. |
 | T7 time | S3, S4 | `time.now` before the cut equals the recorded reading and after it the live one; `since_start` at or past the root `wall` cap: `ResumeError::TimeRanOut`, nothing replayed, nothing sent; `since_start` below the prefix's largest `us` (a clock stepped back, or skewed origins): `resume.us` is at least that `us`, the joined tape verifies, and `TimeRanOut` and deadlines use `e`; a crafted `us` beyond `since_start` raises `e` (earlier limits, never later); `since_start` near the cap: `wall` runs out at the right point after the switch; a nested frame whose `wall` passed during the downtime fails at the switch; a `with timeout` scope open at the cut fires at its entry time plus its duration (at the switch if already past), a crafted `timer.us` or `sleep.us` never gives a scope or sleep more remaining time than its duration; a scope entered in the replay phase without a prefix `timer` event gets a buffered `timer` with the `resume` event's `us`, and the joined tape (with a later `timeout` for it) verifies in `Complete` mode; a sleep open at the cut ends at its `sleep` event's `us` plus its duration (at the switch if past), a sleep that finished before the cut does not wait (a sleep whose branch has a later prefix event is released before any other at quiescence), a sleep started after the cut runs its full duration from the switch; `since_start` larger than the process's `Instant` range (`checked_sub` fails) still yields correct deadlines. |
-| T8 joined tapes | S6 | The joined tape replays (with `permute`) and verifies in `Complete` mode; cutting a joined tape and resuming again passes T1. Over every cut, and in particular a cut right after each non-entry line kind of the [consumption table](#prefix-consumption-by-line-kind) (`frame`, `cap`, `refuse`, `wait`, `clock`, `reading`, `fit`, `select`, `cache_*`, `race_won`, `par_failed`, `fold`, `timeout`, `cancel`, `skipped`, `steps`, `state`, `timer`, `sleep`, `out`), including sequential programs: the joined tape holds no keyed event twice and verifies; a race decided on the prefix is never decided again live. |
-| T15 frames after the cut | S4 | A `with budget` block (and an agent call) that opens after the cut in one `par` branch while another branch still has prefix items: no divergence for 16 `permute` seeds, the frame opens after the switch with the room the live ledgers give it, and the joined tape has its `frame` event once. |
-| T16 emits | S4 | `full` mode: an output on the prefix is not emitted again; a post-cut output reached before the barrier does not diverge and is emitted and recorded once after the switch. `default` mode: an emit followed by a later prefix line in its branch is not emitted again; an emit with no later prefix line is emitted at most twice in all (once before the cut, once after the switch); a post-cut emit is emitted once. No emit reaches the host before `live()`. |
+| T8 joined tapes | S6 | The joined tape replays (with `permute`) and verifies in `Complete` mode; cutting a joined tape and resuming again passes T1. Over every cut, and in particular a cut right after each non-entry line kind of the [consumption table](#prefix-consumption-by-line-kind) (`frame`, `cap`, `refuse`, `wait`, `clock`, `reading`, `fit`, `select`, `cache_*`, `race_won`, `par_failed`, `fold`, `timeout`, `cancel`, `skipped`, `steps`, `state`, `timer`, `sleep`, `out`), including sequential programs: the joined tape holds no keyed event twice and verifies; a race decided on the prefix is never decided again live. Admission stage (D2): a cut right after a model call's `wait` (the call waiting for a ledger release, no `admit`), right after an embed's give-back and `wait`, right after a cascade attempt's `cap` (no `admit`), and right after a refusal's `refuse` before its give-back `complete`: the barrier is reached for every `permute` seed, the call is admitted live once after the switch, the joined tape has the `cap` line once (no "named twice", `tape/mod.rs` 3637) and verifies in `Complete` mode, and a second resume of it passes T1. |
+| T15 frames after the cut | S4 | A `with budget` block (and an agent call) that opens after the cut in one `par` branch while another branch still has prefix items: no divergence for 16 `permute` seeds, the frame opens after the switch with the room the live ledgers give it, and the joined tape has its `frame` event once. For every seed the frame's caps equal the live ledgers' remaining room at the switch (not a room computed mid-replay), and its `open_work` is charged once (the branch's `steps` total equals the uncut recording's when the scripted host answers deterministically) (D3). |
+| T16 emits | S4 | `full` mode: an output on the prefix is not emitted again; a post-cut output reached before the barrier does not diverge and is emitted and recorded once after the switch. `default` mode: an emit followed by a later prefix line in its branch is not emitted again; an emit with no later prefix line is emitted at most twice in all (once before the cut, once after the switch); a post-cut emit is emitted once. An emit whose own suspension consumes a prefix `timer` line (a `with timeout` scope entered just before it, the `timer` recorded by `sync_scopes` at that suspension) and that has no later prefix line in its branch is not dropped: it is emitted after the switch (C3 ordering). An emit held by a loser that a deferred decision made before the cut cancels at the switch is dropped (D1). No emit reaches the host before `live()`. |
 | T9 barrier | S4 | Before `live()`: no sink write, and no `generate`, `call_tool`, non-user `operate`, `emit` or other output effect reaches the host (approvals asked live and `session.ask` may); an unreachable prefix entry diverges naming it. |
 | T10 versions | S1 | v8 and v9 tapes still replay; a v10 tape round-trips; the v10 events' shapes (`issue` with `b`, `timer`, `sleep`, `resume` with `us`, `interrupted`, `honoured`) are checked on load; a recorded v10 tape has an `issue` for every approval, `declassify`, `session.ask`, count and operation entry. |
 | T11 sink failure | S2 | A failing sink: the turn completes, `resumable()` is false, `tape()` is whole. |
 | T12 write-ahead order | S2 | A scripted host asserts, at the start of every tool call, operation, approval and count, that the sink's last accepted line is that call's `admit` or `issue` (or a later line). |
-| T14 order independence and progress | S4, S6 | For prefixes cut inside races, `par` with failures and open calls resolved `Fail` or `Answer`, inside `par_fold` with `order: completion`, and with branches that started only after the cut: the resume passes the barrier (no branch start stalls on `cancel_point`, `step_total`, `skipped` or `timeout_point`) and yields the same joined tape for every `permute` seed tried (at least 16). With `width` 1 and 2 and more post-cut branches than slots, prefix branches still reach every prefix entry (barrier waiters hold no slot). A branch ending before the barrier without a recorded total records its `steps` into the buffer. |
+| T14 order independence and progress | S4, S6 | For prefixes cut inside races, `par` with failures and open calls resolved `Fail` or `Answer`, inside `par_fold` with `order: completion`, and with branches that started only after the cut: the resume passes the barrier (no branch start stalls on `cancel_point`, `step_total`, `skipped` or `timeout_point`) and yields the same joined tape for every `permute` seed tried (at least 16). With `width` 1 and 2 and more post-cut branches than slots, prefix branches still reach every prefix entry (barrier waiters hold no slot). A branch ending before the barrier without a recorded total records its `steps` into the buffer. Deferred decisions (D1): a race and a `par` (with a catchable failure) whose deciding completion happens in the replay phase while another branch still has prefix items, once with the deciding branch's `steps` line on the prefix (decided before the cut, joined after) and once without (decided after the cut); a race where a loser also returns in the replay phase before the winner in some `permute` orders; a fold whose `step` returns `Stop` on a recorded delivery; a branch cancelled at a recorded point whose child construct's branches have no `cancel` lines: for at least 16 seeds the barrier is reached, the winner (or failure) is the same and is the prefix-ordered one when its `steps` line is on the prefix, every loser and every child of a cancelled branch is cancelled at the switch with no call, operation or emit reaching the scripted host from it after `live()` (a loser parked on an open call is recorded `ended interrupted`, not re-issued), `race_won`/`par_failed` appear once, and the joined tape is identical across seeds and verifies. |
 
 RH-16's end-to-end restart tests (Imperium) kill the daemon during a tool call of each class,
 during a model call, during a `model.chat` append, during an approval prompt, after an approval
@@ -930,6 +1058,14 @@ that a downtime past the `wall` cap fails with the time-ran-out reason.
   output whose `out` line was written but whose emit the cut stopped is not emitted at all (the
   line precedes the emit). Exactly-once emits would need a new line before R-1.0 freezes the
   format.
+- **A loser of a decision made before the cut is cancelled late.** When the deciding branch's
+  `steps` line is on the prefix but a loser's `cancel` line is not, the original stopped the
+  loser at its first suspension after the decision, which the prefix cannot locate; the resume
+  cancels it at the switch, at its first suspension the prefix does not cover. Between the two
+  lies only pure computation (any effect is on the prefix or parked unissued), so the joined
+  tape's `cancel` point for it and its `steps` total may be larger than the original's would
+  have been, and its held emits are dropped (step 3 of the switch). Fail-closed: more steps
+  charged, never an extra effect.
 - **Streams** re-issued after the cut start over; the client may already have shown part of the
   first attempt's deltas. Imperium's client view is RH-16's.
 - **Conversation digests.** Chat request digests today cover the conversation id, not its chained
@@ -1009,3 +1145,20 @@ The version 10 event set is unchanged and complete for freezing: `issue`, `timer
 new line: post-cut frames record the existing `frame` event after the switch, the barrier
 consumes existing lines, emits use the existing `out` line (`full` mode) or none (the owner
 accepted at most one repeat), and the origin `e` is computed from existing `us` fields.
+
+## Revision 5 (critic round 4)
+
+| Finding | Closed in |
+| --- | --- |
+| D1 (high) race and `par` decisions taken in the replay phase never cancel their siblings (`driver.rs` 2206-2216 `cancel_rest = !replaying`; 2255) and the join takes the replay-order `f.winner` after the switch (2354-2361) | Step 2 *construct decision* bullet (deciding completions and every skipped cancellation deferred, no join, no `queue_next`); step 3 switch order (deferred list processed live: prefix `steps` order, then task order and branch index, then pending cancellations; barrier-parked losers dropped unissued; open-call resolutions recorded after it, a cancelled one as `ended interrupted`; emits of pre-cut losers dropped); quiescence counts deferred joins as waiting; [consumption table](#prefix-consumption-by-line-kind) `race_won`/`par_failed` and `steps` rows and the `replaying()` sites paragraph; [Interrupted calls](#interrupted-calls-question-1) *Open calls cancelled at the switch*; [Alternatives](#alternatives-considered); S4; T14, T16; Risks (late cancel of a pre-cut loser) |
+| D2 (medium) `wait` or `cap` on the prefix with no `admit`: barrier unreachable, or `cap` recorded twice (`tape/mod.rs` 3637) | Step 2 *admission* bullet (every admission-stage line of the key consumed when its call reaches admission; absent admission parks and runs live after the switch, `open_cap` reusing the node the consumed `cap` opened, 1802-1804; repeated `wait` allowed; unfinished part-admission resolved `Reissue` without the resolver; missing give-back completions buffered at zero); format *Re-admission* rule corrected to today's held-based rule before a `resume` (3682-3684); consumption table admission row; interrupted-call table row; S4, S5; T2, T8 |
+| D3 (medium) C1's suspension at `machine.rs` 4328 came after `open_work` and `frames.open` | Step 2 frame-open bullet (suspend at the start of `Machine::open_frame`, 4283, decided on the would-be path as `frame/stack.rs` 390-396 computes it, only while `resuming()`; re-entered from its start after the switch); consumption table `frame` row; S4; T15 (caps equal the live room at the switch for every seed, `open_work` charged once) |
+| C3 minor: ordering of a line consumed at the emit's own suspension | Step 2 drop-rule bullet (only lines consumed after the emit's `start_call` drop it; `sync_scopes`' `timer`, 943 and 1008, and the `cancel`/`timeout` points `effect` checks first, 1094-1096, precede it); T16 case |
+
+The version 10 line set is unchanged and complete for freezing: `issue`, `timer`, `sleep`,
+`resume`, `interrupted`, `honoured`, and the `ended` outcome `interrupted`. D1 to D3 need no new
+line: deferred decisions are ordered by existing `steps` lines and recorded by the existing
+`race_won`, `par_failed`, `skipped` and `cancel` events at the switch; admission-stage lines are
+existing ones consumed differently; the frame suspension is a scheduler change. The only format
+text that changes is the re-admission rule, which now states the existing pre-resume behaviour
+instead of refusing it.
