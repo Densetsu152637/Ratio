@@ -825,7 +825,7 @@ fn main(q: Str) -> Prompt {
 fn replay_reproduces_the_choice_and_the_prompt() {
     let p = main_program();
     let rec = run(&p, "1,0", 3, 0.5, true);
-    assert!(rec.tape.starts_with("{\"tape\":9,"), "{}", &rec.tape[..30]);
+    assert!(rec.tape.starts_with("{\"tape\":10,"), "{}", &rec.tape[..30]);
     let line = select_line(&rec.tape);
     assert!(line.contains("\"n\":6"), "{line}");
     let o = support::value(&p, "ranked", Vec::new());
@@ -922,17 +922,17 @@ fn a_crafted_select_event_is_refused_or_diverges() {
 }
 
 /// Tape compatibility: a tape of version 7 (before `model.chat` recorded its reply facts) or 10
-/// is refused by its version; the version is 9 (8 still reads).
+/// is refused by its version; the version is 10 (8 and 9 still read).
 #[test]
 fn a_tape_of_another_version_is_refused() {
-    assert_eq!(ratio_eval::tape::TAPE_VERSION, 9);
+    assert_eq!(ratio_eval::tape::TAPE_VERSION, 10);
     let p = main_program();
     let rec = run(&p, "1,0", 3, 0.0, true);
     let o = support::value(&p, "ranked", Vec::new());
-    for old in [7, 10] {
+    for old in [7, 11] {
         let t = rec
             .tape
-            .replacen("{\"tape\":9,", &format!("{{\"tape\":{old},"), 1);
+            .replacen("{\"tape\":10,", &format!("{{\"tape\":{old},"), 1);
         let (r, _) = replay(
             &p,
             vec![text("1,0"), Value::int(3), Value::float(0.0), o.clone()],

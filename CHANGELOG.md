@@ -3,6 +3,27 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## 0.8.0 (unreleased)
+
+Spec draft 0.48.
+
+### Changed
+
+- Tape version 10 (stage 27, resume by replay, slice S1). A recording writes an `issue` event
+  (the call's key and built-in) immediately before every input-bearing call that has no
+  admission (operations, `session.ask`, approvals, `declassify`, a program's count), a `timer`
+  event at every `with timeout` scope entry and a `sleep` event at every sleep or retry backoff.
+  The format also holds the lines a resumed turn will write: `resume`, `interrupted`,
+  `honoured` and the `ended` outcome `interrupted`, each with its load rules. On load, every
+  entry of a version 10 tape (but a session-cache hit's) must follow its `admit` or `issue`.
+  Versions 8 and 9 still read and replay (`READS_TAPE_VERSIONS` is `[8, 9, 10]`); the new
+  `RESUMES_TAPE_VERSIONS` is `[10]`. `tape::Event` is `#[non_exhaustive]`.
+
+### Fixed
+
+- A complete tape holding a part-way refusal (`admit k`, `refuse k~1`, no entry: a refused call
+  records none) no longer fails its own end-of-tape check.
+
 ## 0.7.0
 
 Spec drafts 0.40 to 0.47. Besides the host API change below, this release adds:

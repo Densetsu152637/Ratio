@@ -240,6 +240,9 @@ struct Scheduler {
     tape: Option<Arc<dyn Tape>>,
     finished: Option<Finished>,
     started: Instant,
+    /// The latest time recorded on the tape (`timer`, `sleep`), in microseconds since
+    /// `started`.
+    tape_us: u64,
     yields: u64,
     /// A divergence that ends the evaluation at once.
     abort: Option<RtError>,
@@ -315,6 +318,7 @@ impl Evaluation {
                 tape: None,
                 finished: None,
                 started,
+                tape_us: 0,
                 yields: 0,
                 abort: None,
                 peak_running: 0,
@@ -1015,6 +1019,7 @@ impl Scheduler {
         let t = &mut self.tasks[id];
         t.scopes
             .retain(|(s, _, _)| live.iter().any(|l| l.id == s.id));
+        let mut entered = Vec::new();
         for s in live {
             if t.scopes.iter().any(|(x, _, _)| x.id == s.id) {
                 continue;
@@ -1023,8 +1028,30 @@ impl Scheduler {
             let at = now + d;
             // Replay ignores deadlines: a timeout fires where the tape says.
             let timer = (!replaying).then(|| self.host.timer(at));
+            entered.push(s.id);
             t.scopes.push((s, at, timer));
         }
+        // Each scope entered, with when (version 10): a resumed turn measures it from there.
+        if !entered.is_empty() && !replaying {
+            let branch = self.tasks[id].label.to_string();
+            let us = self.tape_us(now);
+            for scope in entered {
+                self.record(Event::Timer {
+                    branch: branch.clone(),
+                    scope,
+                    us,
+                });
+            }
+        }
+    }
+
+    /// The time `now` as the tape records it: microseconds since the turn started, never
+    /// before a time recorded earlier (a host's clock is not trusted to be monotonic).
+    pub(super) fn tape_us(&mut self, now: Instant) -> u64 {
+        let us = u64::try_from(now.saturating_duration_since(self.started).as_micros())
+            .unwrap_or(u64::MAX);
+        self.tape_us = self.tape_us.max(us);
+        self.tape_us
     }
 
     fn deadline(&self, id: TaskId) -> Option<Instant> {
@@ -1351,6 +1378,11 @@ impl Scheduler {
                 return;
             }
         };
+        // The write-ahead line of a call with no admission (version 10), before the host is
+        // asked: a call that may have been issued always has its line on the tape.
+        if let Some(ev) = crate::tape::issue_event(&key, &call) {
+            self.record(ev);
+        }
         let token = CancelToken::new();
         let ecx = EffectCtx {
             key,

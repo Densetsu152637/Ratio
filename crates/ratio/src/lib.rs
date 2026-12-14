@@ -95,7 +95,7 @@ pub use ratio_eval::host_tests;
 pub use ratio_eval::scripted::ScriptedHost;
 /// Stage 11a: the effect tape: record a turn, replay it verified against the tape alone.
 pub use ratio_eval::tape;
-pub use ratio_eval::tape::{TAPE_VERSION, TapeHost};
+pub use ratio_eval::tape::{RESUMES_TAPE_VERSIONS, TAPE_VERSION, TapeHost};
 pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 
 /// Stage 11b: `control`'s run time (`par_fold`, single-flight `cached`, `memo` and `once`),
@@ -386,7 +386,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.47";
+pub const SPEC_DRAFT: &str = "0.48";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
 /// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are

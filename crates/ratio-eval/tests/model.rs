@@ -559,7 +559,7 @@ fn a_recorded_model_chat_replays_with_its_usage_and_finish() {
             && live_text.contains(r#""completion_tokens":7"#),
         "{live_text}"
     );
-    assert!(tape.starts_with("{\"tape\":9,"), "{}", &tape[..30]);
+    assert!(tape.starts_with("{\"tape\":10,"), "{}", &tape[..30]);
     let replayed = replay_chat(&p, "whole", &tape);
     assert_eq!(shown(&p, &replayed), live_text);
 }
@@ -1491,7 +1491,7 @@ fn a_malformed_stream_entry_is_refused_on_load_even_when_unreached() {
         .and_then(|r| r.split('"').next())
         .expect("its key");
     let bad = entry
-        .replace(key, "turn/never-reached#0")
+        .replace(key, "turn/e9999#0")
         .replace("\"cancelled\"", "\"exploded\"");
     let inner2 = Arc::new(ScriptedHost::new("turn", Scope::session()));
     inner2.card(card("m", Location::Local));
@@ -1526,7 +1526,21 @@ fn a_malformed_stream_entry_is_refused_on_load_even_when_unreached() {
     );
     let unmarked = bad.replace(r#","t":"stream""#, "");
     assert_ne!(unmarked, bad);
-    let without = text.replace(entry, &format!("{entry}\n{unmarked}"));
+    // The unmarked line is an ordinary entry, and a version 10 entry needs its write-ahead line
+    // first: an `issue` for its key, numbered after the last event.
+    let last = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("{\"seq\":"))
+        .filter_map(|r| r.split(',').next()?.parse::<u64>().ok())
+        .max()
+        .expect("events");
+    let issue = format!(
+        r#"{{"seq":{},"ev":"issue","key":"turn/e9999#0","b":"eval.script_model"}}"#,
+        last + 1
+    );
+    let end = text.lines().last().expect("the end line");
+    assert!(end.starts_with("{\"end\""), "{end}");
+    let without = text.replace(end, &format!("{issue}\n{unmarked}\n{end}"));
     assert_eq!(shown(&p, &run(&without)), live);
 }
 
