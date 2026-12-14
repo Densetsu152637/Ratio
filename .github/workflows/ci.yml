@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, experimental]
 
 permissions:
   contents: read
@@ -236,14 +236,19 @@ jobs:
       - name: Local runner routing guard
         run: |
           bash scripts/ci/test-check-runner-routing.sh
+          bash scripts/ci/test-gate-any-os.sh
+          bash scripts/ci/test-stable-markers.sh
           python3 scripts/ci/check-runner-routing.py
 
   # The one check to require. Heavy jobs may be skipped only by the documentation fast path or when
   # `changes` says no Rust package is affected; any other skip, a failure or a cancellation fails
   # the gate.
+  #
+  # A pull request into `experimental` has its own gate below (`gate-any-os`), named the same: this
+  # one is skipped there, and gate-any-os is skipped everywhere else, so one `CI gate` check runs.
   gate:
     name: CI gate
-    if: always()
+    if: ${{ always() && !(github.event_name == 'pull_request' && github.base_ref == 'experimental') }}
     needs: [changes, rust, conformance, msrv, docs, license, workflows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -273,3 +278,91 @@ jobs:
             fi
           done
           exit "$status"
+
+  # The `CI gate` of a pull request into `experimental` (experimental PRs iterate faster): the
+  # OS-independent jobs (conformance, msrv, docs, license, workflows) must pass as in `gate`, but
+  # `rust` (Linux, Windows, macOS legs) needs only ONE green leg, and the gate does not wait for the
+  # others once it has one, so a stuck macOS runner cannot hold it. `rust` is therefore not in
+  # `needs` (that waits for every leg): scripts/ci/gate-any-os.sh reads this run's job list through
+  # the API (actions: read) until a leg is green, or all have finished with none. The other legs
+  # still run and report. A pull request into main, pushes and merge groups use `gate`, which needs
+  # every leg, and release.yml needs main's push run to have succeeded.
+  gate-any-os:
+    name: CI gate
+    if: ${{ always() && github.event_name == 'pull_request' && github.base_ref == 'experimental' }}
+    needs: [changes, conformance, msrv, docs, license, workflows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FAST_PATH: ${{ (needs.changes.outputs.docs_only == 'true' && needs.changes.outputs.base_green == 'true') || needs.changes.outputs.rust_affected == 'false' }}
+      HEAVY: conformance=${{ needs.conformance.result }} msrv=${{ needs.msrv.result }}
+      ALWAYS: changes=${{ needs.changes.result }} docs=${{ needs.docs.result }} license=${{ needs.license.result }} workflows=${{ needs.workflows.result }}
+    steps:
+      - name: Fail if an OS-independent check failed
+        run: |
+          status=0
+          for job in $HEAVY; do
+            case "${job#*=}" in
+              success) ;;
+              skipped)
+                if [ "$FAST_PATH" != true ]; then
+                  echo "::error::${job%%=*} was skipped outside the documentation fast path or an unaffected change"
+                  status=1
+                fi ;;
+              *) echo "::error::${job%%=*}: ${job#*=}"; status=1 ;;
+            esac
+          done
+          for job in $ALWAYS; do
+            if [ "${job#*=}" != success ]; then
+              echo "::error::${job%%=*}: ${job#*=}"
+              status=1
+            fi
+          done
+          exit "$status"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for one green OS leg of rust
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          # Empty (nothing to wait for) on the documentation fast path or when no Rust package is affected.
+          FAMILIES: ${{ (needs.changes.outputs.docs_only == 'true' && needs.changes.outputs.base_green == 'true') || needs.changes.outputs.rust_affected == 'false' || '' }}
+        run: |
+          [ "$FAMILIES" = true ] && FAMILIES='' || FAMILIES=rust
+          export FAMILIES
+          bash scripts/ci/gate-any-os.sh
+
+  # Per-platform stability markers (scripts/ci/stable-markers.sh): after a push to experimental
+  # (never a pull request, a fork or a self-hosted runner), the lightweight tag
+  # `experimental-stable-<os>` moves to this commit for each OS (windows, linux, macos) whose legs
+  # all passed; an OS that failed or did not run keeps its tag on the last commit that passed. The
+  # run summary tabulates it. Only this job holds `contents: write`; it runs on a GitHub-hosted
+  # runner and cannot fail the run (continue-on-error): a tag ruleset that refuses the move shows as
+  # an error annotation. (The release tag rulesets cover `v*` only.)
+  stable-markers:
+    name: stable-markers
+    needs: [gate]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/experimental' && !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Move the markers of the platforms that passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          SELF: stable-markers
+        run: bash scripts/ci/stable-markers.sh

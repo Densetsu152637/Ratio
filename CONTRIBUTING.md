@@ -21,7 +21,7 @@ what changed at the top of `spec/README.md`.
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`:
+CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main` and `experimental`:
 
 | Job | What it runs |
 | --- | --- |
@@ -31,7 +31,32 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`:
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is MIT and every crate declares MIT |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
-| `CI gate` | Passes when every job above passed, or was skipped by the documentation fast path or because no Rust package is affected |
+| `CI gate` | Passes when every job above passed (on a pull request into `experimental`, `rust` needs one green OS leg), or was skipped by the documentation fast path or because no Rust package is affected |
+
+**One OS leg suffices on a pull request into `experimental`.** The experimental line iterates
+faster; merging `experimental` into `main`, a pull request into `main`, pushes and the merge group
+need every leg (Linux, Windows, macOS) of `rust` green, and `release.yml` needs `main`'s push run to
+have succeeded, so a release tag always has a fully green run behind it. `needs:` would wait for a
+stuck macOS runner, so two jobs carry the check name `CI gate`, exclusive by their `if:`: `gate`
+(needs every job; skipped on a pull request into `experimental`) and `gate-any-os` (the reverse).
+`gate-any-os` needs only the OS-independent jobs (`conformance`, `msrv`, `docs`, `license`,
+`workflows`, `changes`), then `scripts/ci/gate-any-os.sh` polls this run's job list through the API
+(`actions: read`, the workflow's read-only token) every 30 seconds: `rust` passes as soon as one leg
+succeeds, without waiting for the others, which keep running and report as information; it fails
+when every leg finished and none succeeded; the job's 130-minute timeout bounds the wait. The
+skipped twin counts as passing for branch protection. `scripts/ci/test-gate-any-os.sh` tests the
+judgement offline.
+
+**Stability markers.** After a push to `experimental` (never a pull request, a fork or a
+self-hosted runner), the `stable-markers` job runs `scripts/ci/stable-markers.sh`. For each OS
+(`windows`, `linux`, `macos`) whose legs all passed for that commit it moves the lightweight tag
+`experimental-stable-<os>` to it (a forced `PATCH` of `git/refs/tags/...`; a `POST` when missing); an
+OS that failed or did not run keeps its tag on the last commit that passed, and nothing moves while
+an OS-independent job failed. The run summary tabulates passed, failed, not run and each tag's
+commit. Only that job holds `contents: write`, and it cannot redden the run (`continue-on-error`).
+The repository's tag rulesets cover `v*` only, so they do not touch these tags. **An updater or
+client that tracks `experimental` should follow the marker of its own OS**, not the branch tip.
+`scripts/ci/test-stable-markers.sh` tests the table and the moves offline.
 
 A change that only edits documentation takes a fast path. The `changes` job runs
 `scripts/ci/docs-only.sh` (on a pull request, the copy at the base revision, so a pull request
@@ -123,7 +148,7 @@ labels, matrices, env, a `.yaml` file) and requires the guard to catch it.
 | `rust` | Windows leg: `imperium-local`; the Linux and macOS legs hosted | the other two legs are the cross-platform check |
 | `changes` | hosted | `cargo metadata` and the base-commit scripts run on Linux, and it must not wait on a runner |
 | `conformance`, `msrv`, `docs`, `license`, `workflows` | hosted | Linux jobs (`workflows` runs actionlint in a Docker container) |
-| `CI gate`, `release` | hosted | the required gate and the release never depend on a local machine |
+| `CI gate` (`gate`, `gate-any-os`), `stable-markers`, `release` | hosted | the required gate and the release never depend on a local machine |
 
 This repository has no merge queue or merge train. If one is added, its `merge_group` events and
 train-branch pushes already run everything, hosted: the owner guard requires

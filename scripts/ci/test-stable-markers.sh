@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Tests stable-markers.sh on hand-made job lists (no network, no gh): which platforms' markers
+# move, and what the summary says. Run by ci.yml's detect job.
+set -euo pipefail
+
+script="$(cd "$(dirname "$0")" && pwd)/stable-markers.sh"
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+t=$'\t'
+tags="windows ${OLD:-aaaaaaaaaaaa}
+linux ${OLD:-aaaaaaaaaaaa}"
+printf '%s\n' "$tags" > "$dir/tags"
+
+# check what expected-moves(space separated os, may be empty) summary-grep  (jobs on stdin)
+check() {
+  local what="$1" want="$2" grep_for="$3" out moved
+  cat > "$dir/jobs"
+  out="$(SHA=bbbbbbbbbbbbbbbb JOBS_FILE="$dir/jobs" TAGS_FILE="$dir/tags" DRY_RUN=1 SUMMARY="$dir/sum" bash "$script")"
+  moved="$(sed -n 's/^would move experimental-stable-\([a-z]*\) to .*/\1/p' <<< "$out" | tr '\n' ' ' | sed 's/ $//')"
+  if [ "$moved" != "$want" ] || { [ -n "$grep_for" ] && ! grep -qF -- "$grep_for" "$dir/sum"; }; then
+    echo "FAILED: $what: moved '$moved', expected '$want'; summary:" >&2
+    cat "$dir/sum" >&2
+    exit 1
+  fi
+  rm -f "$dir/sum"
+  echo "ok: $what: moves '$moved'"
+}
+
+all_ok() { printf '%s\n' "docs${t}completed${t}success" "web${t}completed${t}success"; }
+
+check "every OS passed" "windows linux macos" "| macos | passed | 2 | 0 |" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}completed${t}success
+rust (windows-latest)${t}completed${t}success
+rust (macos-latest)${t}completed${t}success
+limits (ubuntu-22.04)${t}completed${t}success
+limits (windows-latest)${t}completed${t}success
+limits (macos-latest)${t}completed${t}success
+EOF2
+check "macos failed: only the others move" "windows linux" "| macos | failed | 1 | 1 |" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}completed${t}success
+rust (windows-latest)${t}completed${t}success
+rust (macos-latest)${t}completed${t}failure
+limits (macos-latest)${t}completed${t}success
+EOF2
+check "an OS with no legs is not run and keeps its marker" "linux" "| windows | not run |" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}completed${t}success
+EOF2
+check "a failed OS keeps its old marker in the table" "linux" "aaaaaaaaaaaa" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}completed${t}success
+rust (windows-latest)${t}completed${t}cancelled
+EOF2
+check "a leg still running does not move its OS" "" "not finished" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}in_progress${t}
+EOF2
+check "a reusable workflow's legs count by name" "windows linux" "" <<EOF2
+$(all_ok)
+presence-e2e / presence e2e (linux)${t}completed${t}success
+presence-e2e / presence check on a headless runner (windows-latest)${t}completed${t}success
+EOF2
+check "an OS-independent job failed: nothing moves" "" "No marker moved" <<EOF2
+docs${t}completed${t}success
+web${t}completed${t}failure
+rust (ubuntu-22.04)${t}completed${t}success
+rust (windows-latest)${t}completed${t}success
+EOF2
+check "a skipped job and the documentation fast path: nothing runs, nothing moves" "" "| linux | not run |" <<EOF2
+$(all_ok)
+rust${t}completed${t}skipped
+EOF2
+check "the job itself is left out" "linux" "" <<EOF2
+$(all_ok)
+stable-markers${t}in_progress${t}
+rust (ubuntu-22.04)${t}completed${t}success
+EOF2
