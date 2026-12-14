@@ -1,10 +1,11 @@
 # Design record: resume by replay (stage 27, roadmap node R-27)
 
-Status: proposed, revision 2, for review before implementation. Base: `origin/main` at `df01b4f`
+Status: proposed, revision 3, for review before implementation. Base: `origin/main` at `df01b4f`
 (0.7.0, tape version 9, host API 5). This record is a design note, not specification: the
 specification changes it calls for are listed under [Specification changes](#specification-changes)
 and land with the implementation slices. Revision 2 closes critic round 1 and builds in the owner's
-decisions OD1 to OD4 (see [Owner decisions](#owner-decisions) and [Revision 2](#revision-2-critic-round-1)).
+decisions OD1 to OD4 (see [Owner decisions](#owner-decisions) and [Revision 2](#revision-2-critic-round-1));
+revision 3 closes critic round 2 ([Revision 3](#revision-3-critic-round-2)).
 
 ## Problem
 
@@ -66,15 +67,15 @@ across a restart (background commands, browser sessions: see [Risks](#risks-and-
 
 | Question | Decision |
 | --- | --- |
-| How replay hands over to live | A **barrier**: the resumed run answers from the tape; every effect, and every scheduling query, the tape cannot answer waits, until every entry and write-ahead record of the prefix has been reached; then the run switches to live once, for good. A run that cannot reach the whole prefix diverges and issues nothing live. |
+| How replay hands over to live | A **barrier**: the resumed run answers from the tape; a query whose absence from the tape means "not (yet)" (cancel, timeout, skip, step total) answers so; every effect, and every other scheduling query, the tape cannot answer parks without its width slot, until every entry and write-ahead record of the prefix has been reached; then the run switches to live once, for good. A run that cannot reach the whole prefix diverges and issues nothing live. |
 | In-flight effects at the cut | Ratio knows them exactly from **write-ahead records** (`admit`, and a new `issue` event before every input-bearing call that has no admission: operations, approvals, `declassify`, `session.ask`, counts). Each is resolved once, when the replay reaches it, and its result is delivered at the switch: the host's resolver may give the answer from its journal, or vouch that it may be issued again; otherwise Ratio's per-class default applies (re-issue calls without side effects; fail every other with `ToolFailed`, `data.interrupted: true`, `model.chat` included; OD2). |
 | Valid truncated tape vs corrupt | A **prefix** passes every per-event check `verify` makes today; only the end-of-tape completeness checks are lifted, and what they would have refused becomes the open set. Anything else (a gap, a missing blob, an entry without its write-ahead record, a `truncated` marker, a ledger mismatch, a headless or wrong-mode prefix) is refused. |
 | The switch API | A new constructor, `TapeHost::resume(inner, prefix, ResumeOptions, sink, resolver)`, not a `ReplayOptions` flag and not a `Host` method. |
 | Appending the tape | A new `TapeSink`: in record and resumed modes every tape line reaches the sink in recorded order, and the write-ahead line of an effect is accepted by the sink before the host call starts. The continuation's lines go to the same sink: the `resume` event takes the sequence number right after the prefix's last, the rest follow it. |
-| Tape version | **10**, settled whole in S1: events `issue`, `resume`, `interrupted`, `honoured`, `timer`, and the cancellation outcome `interrupted`. `READS_TAPE_VERSIONS` becomes `[8, 9, 10]`; only version 10 prefixes can be resumed. R-1.0 depends on R-27/S1. |
+| Tape version | **10**, settled whole in S1: events `issue`, `resume`, `interrupted`, `honoured`, `timer`, `sleep`, and the cancellation outcome `interrupted`. `READS_TAPE_VERSIONS` becomes `[8, 9, 10]`; only version 10 prefixes can be resumed. R-1.0 depends on R-27/S1. |
 | T13 across the join | Interrupted calls are charged **everything they held**, as `unacknowledged` cancellations are today; a re-issued call is admitted afresh against the ledgers the prefix rebuilt. `verify` checks both on the tape alone. |
 | Approvals and `declassify` | **Honoured on resume** (OD1), in the smallest safe form: only in `TapeHost::resume` before the barrier, only for an answered entry of the prefix, bound to its effect key and its rebuilt request digest, and only when the host's `Resolver::approval` says `Honour` (default `AskLive`). Otherwise asked live; a different live answer diverges. Never honoured in any other replay; `session.ask` always live. |
-| Clock | Wall-clock readings before the cut come from the tape, later ones are live. **Downtime counts** (OD3): the `wall` budget and every `with timeout` scope are measured in wall time since the turn (or the scope) started, the host measuring the turn's start; a turn whose root `wall` ran out during the downtime is refused before anything replays. |
+| Clock | Wall-clock readings before the cut come from the tape, later ones are live. **Downtime counts** (OD3): the `wall` budget and every `with timeout` scope are measured in wall time since the turn (or the scope, or the sleep) started, the host measuring the turn's start; a turn whose root `wall` ran out during the downtime is refused before anything replays. |
 | Scope | R-27 is the Ratio library half only. The journal sink, effect keys on Imperium's journal events, the resolver (approvals journal and rules epoch included), the turn-start time, restart detection and the end-to-end restart tests are RH-16. |
 
 ## Alternatives considered
@@ -204,6 +205,7 @@ like every event):
 ```text
 {"seq":n,"ev":"issue","key":"<key>","b":"<builtin>"}       before a non-admitted input-bearing call
 {"seq":n,"ev":"timer","branch":"<path>","scope":k,"us":t}  a `with timeout` scope entered, t µs after the turn started
+{"seq":n,"ev":"sleep","branch":"<path>","effects":e,"steps":s,"us":t}   a sleep or retry backoff started at that point of its branch
 {"seq":n,"ev":"resume","us":t}                              the join, t µs of wall time after the turn started
 {"seq":n,"ev":"interrupted","key":"<key>","how":"answered"|"failed"|"reissued"}
 {"seq":n,"ev":"honoured","key":"<key>"}                     a prefix approval honoured, not asked again
@@ -219,10 +221,13 @@ Load and verify rules (complete tapes and prefixes alike):
   write-ahead line and the tape is corrupt. This covers approval, `declassify`, `session.ask`
   and count entries through their `issue` lines.
 - `timer`: `(branch, scope)` named at most once; `us` not smaller than the `us` of any earlier
-  `timer` or `resume` (the recording's clock is monotonic). A `timeout` (`TimeoutFired`) event
+  `timer`, `sleep` or `resume` (the recording's clock is monotonic). A `timeout` (`TimeoutFired`) event
   for a scope needs its `timer` event earlier.
+- `sleep`: `(branch, effects, steps)` named at most once (the point, as `timeout` events name
+  it); `us` not smaller than the `us` of any earlier `timer`, `sleep` or `resume`. Its duration
+  is the program's, recomputed by replay, never taken from the tape.
 - `resume`: may occur more than once (a resumed turn can be cut again); `us` not smaller than any
-  earlier `timer` or `resume`. Its `seq` is exactly one more than the last event before it: the
+  earlier `timer`, `sleep` or `resume`. Its `seq` is exactly one more than the last event before it: the
   resumed run reserves that number at load (below), so every continuation line, buffered or not,
   follows it.
 - `interrupted` and the `interrupted` outcome are accepted only after a `resume`, only for a key
@@ -246,8 +251,8 @@ Load and verify rules (complete tapes and prefixes alike):
   entry to come from the re-issued call (it is the only entry for the key, so this needs no extra
   field). The `interrupted` outcome requires no entry, like `withdrawn`.
 
-`resume.us` and `timer.us` are not replayed values: a full replay ignores them (it ignores
-deadlines). Only a resume reads them.
+`resume.us`, `timer.us` and `sleep.us` are not replayed values: a full replay ignores them (it
+ignores deadlines and never waits). Only a resume reads them.
 
 Version handling: `TAPE_VERSION` becomes 10 and `READS_TAPE_VERSIONS` `[8, 9, 10]`. A new
 `RESUMES_TAPE_VERSIONS: [u32; 1] = [10]`: a version 8 or 9 prefix has no `issue` lines, so an
@@ -359,7 +364,9 @@ pub trait Resolver: Send + Sync {
     /// An approval or `declassify` the prefix answered `recorded`, reached again by the replay
     /// with the same key and the same rebuilt request. `Honour` only if the host's own journal
     /// holds that decision under that key and the session's rules have not narrowed since.
-    fn approval(&self, frame: &FrameCtx, key: &EffectKey, req: &ApprovalRequest, recorded: bool) -> ApprovalResolution { ApprovalResolution::AskLive }
+    /// `q` is the request digest Ratio rebuilt from the live `EffectRequest` (for `declassify`
+    /// it covers the keyed digest of the value declassified, which `req` does not carry).
+    fn approval(&self, frame: &FrameCtx, key: &EffectKey, req: &ApprovalRequest, q: &str, recorded: bool) -> ApprovalResolution { ApprovalResolution::AskLive }
 }
 
 pub enum Resolution<T> {
@@ -397,12 +404,19 @@ fn elapsed_before(&self) -> Duration { Duration::ZERO }
 /// When the `with timeout` scope `(branch, scope)` was entered, from its `timer` event
 /// (a resumed turn).
 fn timer_entered(&self, branch: &str, scope: u32) -> Option<Duration> { None }
+/// When the sleep at `point` of `branch` started, from its `sleep` event (a resumed turn).
+fn sleep_started(&self, branch: &str, point: (u64, u64)) -> Option<Duration> { None }
+/// An approval or `declassify` the scheduler is about to start (`start_call`, before
+/// `host.approve`): `Some(answer)` when a resumed turn before its barrier honours the
+/// prefix's answer (see Approvals); `None` asks live, which every other tape does.
+fn honour(&self, frame: &FrameCtx, req: &EffectRequest) -> Option<bool> { None }
 ```
 
 `Plan` (`Answer(result)`, `Fail`, `Reissue`, `AskLive`, `Ended`) appears in a `pub` trait's
 signature, so it is `pub` and `#[non_exhaustive]` beside `Decision`, documented as the
-scheduler's type. Honouring an approval stays inside `TapeHost::approve` (below) and needs no
-trait method.
+scheduler's type. Honouring an approval is `Tape::honour`, called by the scheduler, because only
+the `EffectRequest` carries the declassified value its digest binds (`TapeHost::approve` gets an
+`ApprovalRequest`, whose `declassify` form holds only `because`, `host/bridge.rs` 364-385).
 
 ### The resumed run, step by step
 
@@ -422,12 +436,33 @@ trait method.
      `timeout_point`, `skipped`, `step_total`, `cache_decision`, `cache_outcome`,
      `cache_promotion`, `fold_order`, `clock`, `reading`, `fit`, `select`, `cap`, `admitted_card`,
      `state_read`) takes the recorded answer;
-   - a scheduling query the prefix does not answer **waits at the barrier**, its task with it.
-     This is sound and order-independent: the prefix is a prefix of the turn sequence, so a
-     decision missing from it was made after the cut, no prefix event depends on it, and no
-     live decision can cancel a branch whose prefix entries are still unreached. S4 audits that
-     each query's event is recorded no later than every event that depends on it; a query that
-     is not would show as a divergence (fail-closed), never as a wrong state;
+   - a scheduling query the prefix does not answer is handled by its kind:
+     - **absence means "not (yet)"**: `cancel_point`, `step_total` (asked at every branch
+       start, `driver.rs` 905-915, `driver/control.rs` 1160-1164), `timeout_point` (every
+       suspension, `driver.rs` 1061) and `skipped` (every branch start, 2117) answer as replay
+       does today when the tape has no event: not cancelled, uncapped by a recorded total, not
+       fired, not skipped. This is sound: any such event made before the cut is on the prefix,
+       and before the barrier nothing cancels, fires or skips. A branch that ends before the
+       barrier without a recorded `steps` total (its remaining work was pure computation) does
+       not diverge in `check_steps`: its total is recorded into the continuation buffer, checked
+       against its live cap as in record mode;
+     - **recorded when made**: `winner`, `first_failure`, `cache_decision`, `cache_outcome`,
+       `cache_promotion`, `clock`, `reading`, `fit`, `select`, `cap`, `admitted_card`,
+       `state_read`, and `fold_order` past its recorded deliveries (`driver/control.rs` 1077
+       defaults it to an empty order) **wait at the barrier**, their task with them. This is
+       sound and order-independent: the prefix is a prefix of the turn sequence, so a decision
+       missing from it was made after the cut, no prefix event depends on it, and no live
+       decision can cancel a branch whose prefix entries are still unreached. S4 audits that each
+       such query's event is recorded no later than every event that depends on it; one that is
+       not would show as a divergence (fail-closed), never as a wrong state;
+   - a task waiting at the barrier **parks and releases its width slot** (as a task parked on a
+     cache lookup does), and takes one back at the switch in the scheduler's usual order. So
+     branches the original run started only after the cut cannot hold the slots prefix
+     branches need, and the barrier is reached whatever the order;
+   - a `with timeout` scope entered in the replay phase whose `timer` event is not on the
+     prefix was entered after the cut in the original run: its `timer` event is recorded into
+     the buffer with `us` equal to the coming `resume` event's `us` (so `timer` times stay
+     monotonic), and it is measured from the switch;
    - an **open call** reached by the replay is resolved (next section) and recorded into the
      continuation buffer, but its result reaches the program only at the switch: `Answer`,
      `Fail` and `Reissue` wait at the barrier; `Ended` (a cancelled open call) records its
@@ -436,12 +471,20 @@ trait method.
      tape): it **waits at the barrier**;
    - an approval or `declassify` with an entry is honoured or asked live (see
      [Approvals](#approvals-and-declassify-question-4)); `session.ask` is asked live;
-   - emits (output-only effects) are suppressed; deadlines are not armed; a `sleep` returns at
-     once (a sleep that spanned the cut is shortened, see risks).
+   - a `time.sleep` or retry backoff (`driver/control.rs` 190-196, which today returns at once
+     in replay): one with no `sleep` event on the prefix started after the cut and waits at the
+     barrier, starting its full duration at the switch (its `sleep` event recorded then). One
+     with a `sleep` event parks without its slot. When the scheduler would otherwise be
+     quiescent with prefix items unreached, every parked recorded sleep is released (the prefix
+     needs them finished, so they ended before the cut); a recorded sleep still parked at the
+     barrier was open at the cut and ends at its true end, the shifted turn start plus its
+     `sleep` event's `us` plus its duration (at once if past), bounded by its deadline;
+   - emits (output-only effects) are suppressed; deadlines are not armed.
 3. **Barrier.** The phase ends when every entry, `admit` key and `issue` key of the prefix has
    been reached (counted as the replay consumes them). Then, once: the `resume` event is
    recorded as `p + 1` with `us` = `since_start` plus the replay's own running time, and sent;
-   the buffered lines (`p + 2` on: honoured markers, interrupted resolutions, ended outcomes) are
+   the buffered lines (`p + 2` on: honoured markers, interrupted resolutions, ended outcomes,
+   `steps` totals of branches that ended, `timer` events of scopes entered after the cut) are
    sent in order; timers are armed; emits flow; open-call results are delivered; the waiting
    queries are decided live and the waiting effects released into the live scheduler. If
    instead the scheduler becomes quiescent (no task runnable, every task done or waiting at the
@@ -526,9 +569,12 @@ twice.
   cap the prefix and the interruptions brought close.
 - `steps` are recounted exactly by the replay (pure computation is deterministic).
 - `wall`: every frame's `wall` deadline is already measured from the scheduler's start, the turn's
-  (`driver.rs` `deadline`, `self.started + wall`). A resumed scheduler measures from a start
-  `since_start` before the resume: it adds the offset to every elapsed computation rather than
-  subtracting from an `Instant`, which may underflow. The offset is the host's measurement, not
+  (`driver.rs` `deadline`, `self.started + wall`, an `Instant`). A resumed scheduler measures from
+  a start `since_start` before the resume. Implementation note: `started` is then
+  `resume_instant.checked_sub(since_start)`; where that is `None` (the start would precede what
+  `Instant` can represent in this process), deadlines are computed as
+  `resume_instant + limit.saturating_sub(since_start)` instead, and a zero remainder is a
+  deadline already past. The same applies to timeout scopes and sleeps measured from `us`. The offset is the host's measurement, not
   the tape's, so a crafted tape cannot lift a `wall` cap. `budget_left().wall` readings after the
   switch agree with it.
 - A second resume of a joined tape re-verifies the first resume's `interrupted` events by the same
@@ -542,10 +588,13 @@ every mode with the invariant "a tape can never approve anything", and `operate`
 `from_user` built-in from the tape (2285-2297). This design narrows that invariant, in the
 smallest form that keeps a tape from approving anything on its own.
 
-**Where.** Only in a `TapeHost` built by `TapeHost::resume`, and only before its barrier
-(`resuming()`). Rewind, branch, evaluation and lenient replay are built by `TapeHost::replay`,
-whose `approve` is unchanged; after the barrier every approval is a live prompt. The mode is a
-distinct `Mode::Resume`, so no `ReplayOptions` value reaches the honour path.
+**Where.** At `start_call` (`driver.rs`, the `Call::Approve` arm near 1457), before
+`host.approve`: the scheduler asks `Tape::honour(frame, req)`, and on `Some(answer)` the call is
+answered at once without reaching the host. Only a `TapeHost` built by `TapeHost::resume`, and
+only before its barrier (`resuming()`), returns `Some`; the trait default and `TapeHost::replay`
+(rewind, branch, evaluation, lenient) return `None`, and `TapeHost::approve` is unchanged. After
+the barrier every approval is a live prompt. The mode is a distinct `Mode::Resume`, so no
+`ReplayOptions` value reaches the honour path.
 
 **What may be honoured.** An approval or `declassify` the replay reaches whose key has, in the
 prefix:
@@ -553,25 +602,28 @@ prefix:
 - an `issue` line with `b` `session.request_approval` or `declassify` and an entry holding a
   boolean (`Ok(bool)`); an error entry, an `ended` outcome (a withdrawn prompt) or no entry (a
   pending prompt) is never honoured;
-- a request digest equal to `q`, the digest `TapeHost` rebuilds now from the live request by
-  `digest_args` (the kind, the summary and detail, and for `declassify` the keyed digest `x` of
-  the value declassified, with `ResumeOptions::redaction_key`). So the answer is bound to the
+- a request digest equal to `q`, the digest `honour` rebuilds now from the live `EffectRequest`
+  by `digest_args` (`tape/mod.rs` 2481-2524: the kind, the summary and detail, and for
+  `declassify` the keyed digest `x` of the value declassified, built from the request's first
+  argument at 2509-2519, with `ResumeOptions::redaction_key`). So the answer is bound to the
   effect key (frame path, site, occurrence) and to exactly what was asked;
 - and a replay that has not diverged: the `turn_start` checks of root path, root caps and root
   width (`tape/mod.rs` 2575-2590) passed, and the approval's frame opened with the room the
   verified prefix gives it (`frame_room`).
 
-**Who decides.** Ratio then asks `Resolver::approval(frame, key, req, recorded)`. The default is
-`AskLive`. RH-16's resolver answers `Honour` only if Imperium's own approval journal (written by
-its approval path, not by tape lines) holds the same decision under that effect key, and the
+**Who decides.** Ratio then asks `Resolver::approval(frame, key, req, q, recorded)`. The default
+is `AskLive`. RH-16's resolver answers `Honour` only if Imperium's own approval journal (written
+by its approval path, not by tape lines) holds the same decision under that effect key, bound to
+the same `q` (RH-16 journals the entry's `q`, which the sink hands it with the entry line, beside
+the decision, and compares the rebuilt `q` with that, independently of the prefix text), and the
 session's **rules epoch** (a counter Imperium bumps whenever the session's rules, grants or
 permission mode narrow, or it becomes unattended) is the one recorded with that decision. The
 tape supplies the candidate; the host's journal is the authority.
 
 **Then.**
 
-- `Honour`: `approve` returns the recorded answer without a prompt and buffers a `honoured`
-  line. A recorded denial is honoured as a denial.
+- `Honour`: `honour` returns the recorded answer, the call is answered without a prompt, and a
+  `honoured` line is buffered. A recorded denial is honoured as a denial.
 - `AskLive`, or any condition above unmet: asked live under the session's own rules (unattended:
   refused or the host's recommendation). If the live answer differs from the recorded one the
   run diverges at once, naming the key, with nothing sent or issued (the program would otherwise
@@ -618,6 +670,9 @@ wall time since they started, whether the daemon was running or not.
 - **Crafted `us` values.** `verify` keeps `timer` times monotonic, and the resumed run clamps a
   `timer`'s `us` to `since_start`; a crafted `us` can at most lengthen a soft program timeout,
   never a `wall` cap, which does not read the tape.
+- **Sleeps.** A sleep or retry backoff open at the cut ends at its true end, the shifted turn
+  start plus its `sleep` event's `us` plus its duration; one that ended during the downtime ends at
+  the switch (step 2 of [the resumed run](#the-resumed-run-step-by-step)).
 - A timeout that fired before the cut fired at its recorded point (`timeout` event), as in replay.
 
 ### Scope (question 6)
@@ -654,11 +709,11 @@ against the scripted and testing hosts. RH-16 (Imperium, optional, consumes R-27
 | `RESUMES_TAPE_VERSIONS` | new | Additive |
 | `TapeSink`, `TapeHost::record_to`, `TapeHost::resumable` | new | Additive |
 | `TapeHost::resume`, `ResumeOptions`, `ResumeError`, `Resolver`, `Resolution`, `ApprovalResolution`, `open_calls`, `live` | new | Additive |
-| `Tape` trait (`pub`): `resuming`, `interrupted`, `elapsed_before`, `timer_entered` | new defaulted methods | Compatible: an outside implementor keeps compiling and gets the non-resuming defaults |
+| `Tape` trait (`pub`): `resuming`, `interrupted`, `elapsed_before`, `timer_entered`, `sleep_started`, `honour` | new defaulted methods | Compatible: an outside implementor keeps compiling and gets the non-resuming defaults |
 | `Plan` | new `pub`, `#[non_exhaustive]` (it is in `Tape::interrupted`'s signature) | Additive |
-| `Event` | `Issue`, `Timer`, `Resume`, `Interrupted`, `Honoured` variants; `ended` outcome `interrupted` | Additive to the format; `Event` is `pub`, so an exhaustive `match` outside the crate breaks: mark `Event` `#[non_exhaustive]` in the same slice |
+| `Event` | `Issue`, `Timer`, `Sleep`, `Resume`, `Interrupted`, `Honoured` variants; `ended` outcome `interrupted` | Additive to the format; `Event` is `pub`, so an exhaustive `match` outside the crate breaks: mark `Event` `#[non_exhaustive]` in the same slice |
 | `crates/ratio/src/lib.rs` (line 98) | add `RESUMES_TAPE_VERSIONS`, `TapeSink`, `ResumeOptions`, `ResumeError`, `Resolver`, `Resolution`, `ApprovalResolution` to `pub use ratio_eval::tape::{…}` beside `TAPE_VERSION` and `TapeHost` (the module itself is already re-exported) | Additive |
-| `TapeHost::approve` invariant (`tape/mod.rs` 2300-2310) | "never answered from the tape" becomes "never answered from the tape alone; a resume before its barrier may honour a prefix answer its resolver vouches for" | Behaviour, resume only |
+| `TapeHost::approve` invariant (`tape/mod.rs` 2300-2310) | `approve` itself unchanged; its comment "a tape can never approve anything" gains "alone: a resume before its barrier may honour a prefix answer its resolver vouches for, through `Tape::honour` at `start_call`" | Behaviour, resume only |
 | `ToolFailed` | may carry `data.interrupted: true` | Compatible (data documented per kind) |
 | `Host`, `HOST_API_VERSION` | unchanged | None |
 | `IR_VERSION`, the language | unchanged | None |
@@ -667,7 +722,7 @@ against the scripted and testing hosts. RH-16 (Imperium, optional, consumes R-27
 
 - Chapter 01: replace "A later stage may instead resume by replay" with the rule as built (the
   barrier, interrupted calls, the clock with downtime counted, approval honouring); in *The
-  effect tape*, the `issue`, `timer`, `resume`, `interrupted` and `honoured` events and the
+  effect tape*, the `issue`, `timer`, `sleep`, `resume`, `interrupted` and `honoured` events and the
   write-ahead rule; in *Tape storage*, version 10, and **R4's bullet** ("The user's answers are
   never taken from a tape") becomes: never taken from a tape alone; a resume, before its barrier,
   honours a recorded approval or `declassify` answer only when the host vouches from its own
@@ -688,15 +743,16 @@ against the scripted and testing hosts. RH-16 (Imperium, optional, consumes R-27
 
 Each slice is one pull request with its tests and its specification text.
 
-1. **S1, format version 10, settled whole (R7).** `Event::{Issue, Timer, Resume, Interrupted,
-   Honoured}` and the `interrupted` outcome (parse, print, `event_fields` bounds); the driver
+1. **S1, format version 10, settled whole (R7).** `Event::{Issue, Timer, Sleep, Resume,
+   Interrupted, Honoured}` and the `interrupted` outcome (parse, print, `event_fields` bounds); the driver
    records `issue` before every non-admitted input-bearing call (operations, approvals,
-   `declassify`, `session.ask`, counts) and `timer` at every `with timeout` scope entry
-   (`sync_scopes`, record mode); `verify` (`Complete` mode) gains the write-ahead check and every
-   version 10 rule (`timer`, `resume` numbering, `interrupted` charging and re-admission,
+   `declassify`, `session.ask`, counts) `timer` at every `with timeout` scope entry
+   (`sync_scopes`, record mode) and `sleep` at every sleep or retry backoff start
+   (`driver/control.rs` `ControlReq::Sleep`, record mode); `verify` (`Complete` mode) gains the write-ahead check and every
+   version 10 rule (`timer`, `sleep`, `resume` numbering, `interrupted` charging and re-admission,
    `honoured`); `TAPE_VERSION` 10, `READS_TAPE_VERSIONS`, `RESUMES_TAPE_VERSIONS`; `Event`
    `#[non_exhaustive]`; module docs and chapter 01/10 text. **Format acceptance:** hand-built
-   joined tapes for every scenario of T2, T3, T6 and T7 (one per row) verify in `Complete` mode,
+   joined tapes for every scenario of T2, T3, T6, T7 and T14 (one per row) verify in `Complete` mode,
    so S3 to S5 can be built without a format change. Needs nothing. **R-1.0 depends on this
    slice** (OD4): the roadmap gains the edge R-27/S1 → R-1.0.
 2. **S2, the sink.** `TapeSink`, `record_to`, `resumable`, blobs sent before their first entry,
@@ -704,10 +760,13 @@ Each slice is one pull request with its tests and its specification text.
 3. **S3, prefix verification and loading.** `verify` `Prefix` mode and the open-set computation;
    `TapeHost::resume` loading and refusing (`ResumeError`: corrupt, version, headless, mode,
    `TimeRanOut`), the reserved `p + 1`; `open_calls`; the `lib.rs` re-exports. Needs S1.
-4. **S4, the resumed run.** The `Tape` trait additions and `Plan`; scheduler: queries and effects
-   not on the prefix held at the barrier, consumption counting, quiescence divergence, the switch
-   (the `resume` line, flush, timers from `timer` events, emits, delivery), the `wall` offset,
-   end-of-turn state and cache writes in resume mode; approval honouring and `Resolver::approval`.
+4. **S4, the resumed run.** The `Tape` trait additions and `Plan`; scheduler: absence-means-no
+   queries answered "not (yet)", recorded-when-made queries and effects not on the prefix parked
+   at the barrier without their slots, buffered `steps` and `timer` events, parked recorded sleeps, consumption counting, quiescence divergence, the switch
+   (the `resume` line, flush, timers from `timer` events, sleep ends from `sleep` events, emits,
+   delivery), the `wall` offset (`checked_sub`),
+   end-of-turn state and cache writes in resume mode; approval honouring (`Tape::honour` at `start_call`) and
+   `Resolver::approval`.
    Open calls are all treated as `Reissue` in this slice. Needs S2, S3.
 5. **S5, interrupted calls.** `Resolver`'s call methods, `Resolution`, the policy table,
    `ToolFailed` interrupted, charging holds, re-admission, pending user calls, cancelled open
@@ -735,16 +794,16 @@ configured `Honour` or `AskLive`).
 | T1 no duplicates at any cut | S6 (S4 for model-only programs) | For every cut of every recorded test and `conformance/replay/` tape: no tool call or operation whose call had started before the cut is started again, except those the policy table re-issues; every call never started is started at most once; the reply digest equals the uncut recording's when the scripted host answers deterministically. **This is the stage test at the library level.** |
 | T2 policy matrix | S5 | Each row of the interrupted-call table times `Answer`, `Reissue`, `Unknown`: answered, re-issued exactly once, or failed with `ToolFailed`, `data.interrupted: true`, caught by a `try`. Includes `model.chat` under `Unknown`: failed, the scripted conversation not appended again; a pending approval and a pending `session.ask`: asked live after the barrier; an open count: re-issued. Results reach the program only after `live()`. |
 | T3 cancelled open calls | S5 | A call cut while its scope was being cancelled, and an outstanding drain cut while running: `ended interrupted`, charged their holds, never re-issued; the drain fence is released and a later drain call proceeds; a withdrawn approval stays withdrawn. |
-| T4 prefix vs corrupt | S3 | Every line prefix of a valid v10 tape verifies in `Prefix` mode (property over all test tapes). Refused: a sequence gap, a missing blob, an entry without `admit` or `issue` (an approval, `declassify`, `session.ask` and count entry each), a `truncated` line, a ledger mismatch, `interrupted` for a key not open, a second `admit` or `issue` without `reissued`, an interrupted completion under its hold, `honoured` for a non-approval or after-cut key, a `resume` not numbered right after its predecessor, a non-monotonic `timer`, a v8 or v9 prefix, a headless prefix, a prefix of another mode. |
+| T4 prefix vs corrupt | S3 | Every line prefix of a valid v10 tape verifies in `Prefix` mode (property over all test tapes). Refused: a sequence gap, a missing blob, an entry without `admit` or `issue` (an approval, `declassify`, `session.ask` and count entry each), a `truncated` line, a ledger mismatch, `interrupted` for a key not open, a second `admit` or `issue` without `reissued`, an interrupted completion under its hold, `honoured` for a non-approval or after-cut key, a `resume` not numbered right after its predecessor, a non-monotonic `timer` or `sleep`, a `sleep` point named twice, a v8 or v9 prefix, a headless prefix, a prefix of another mode. |
 | T5 caps across the join | S5 | A program at its `cost` cap with a model call open at the cut: the hold is charged, the re-issue is refused with `Budget { which: cost }`, and the scripted host's real spend never exceeds the cap. Same for `tool_calls`. |
-| T6 approvals | S4 | Honoured when every condition holds and the resolver says `Honour`: no prompt reaches the scripted host, the program gets the recorded answer, a `honoured` line follows `resume`. Asked live (and the same answer resumes) when the resolver says `AskLive` (the default), the rebuilt digest differs (a changed summary, a different declassified value), the key differs, the root caps or width differ, or the entry is an error or withdrawn; a different live answer fails as `Replay` with nothing sent and no live call. Never honoured by `TapeHost::replay` in any `ReplayOptions` (rewind, branch, evaluation, lenient), nor in a full replay of a joined tape with `honoured` lines; `session.ask` never honoured. A `declassify` likewise. |
-| T7 time | S3, S4 | `time.now` before the cut equals the recorded reading and after it the live one; `since_start` at or past the root `wall` cap: `ResumeError::TimeRanOut`, nothing replayed, nothing sent; `since_start` near the cap: `wall` runs out at the right point after the switch; a nested frame whose `wall` passed during the downtime fails at the switch; a `with timeout` scope open at the cut fires at its entry time plus its duration (at the switch if already past), a crafted `timer.us` beyond `since_start` is clamped. |
+| T6 approvals | S4 | Honoured when every condition holds and the resolver says `Honour`: no prompt reaches the scripted host, the program gets the recorded answer, a `honoured` line follows `resume`. The honour check runs at `start_call` through `Tape::honour` and the scripted resolver receives the rebuilt `q`. Asked live (and the same answer resumes) when the resolver says `AskLive` (the default), the rebuilt digest differs (a changed summary; a `declassify` of a **different value under the same `because`**, which `ApprovalRequest` alone cannot tell apart), the resolver's journalled `q` differs from the rebuilt one, the root caps or width differ, or the entry is an error or withdrawn; a different live answer fails as `Replay` with nothing sent and no live call. Never honoured by `TapeHost::replay` in any `ReplayOptions` (rewind, branch, evaluation, lenient), nor in a full replay of a joined tape with `honoured` lines; `session.ask` never honoured. A `declassify` likewise. |
+| T7 time | S3, S4 | `time.now` before the cut equals the recorded reading and after it the live one; `since_start` at or past the root `wall` cap: `ResumeError::TimeRanOut`, nothing replayed, nothing sent; `since_start` near the cap: `wall` runs out at the right point after the switch; a nested frame whose `wall` passed during the downtime fails at the switch; a `with timeout` scope open at the cut fires at its entry time plus its duration (at the switch if already past), a crafted `timer.us` beyond `since_start` is clamped; a scope entered in the replay phase without a prefix `timer` event gets a buffered `timer` with the `resume` event's `us`, and the joined tape (with a later `timeout` for it) verifies in `Complete` mode; a sleep open at the cut ends at its `sleep` event's `us` plus its duration (at the switch if past), a sleep that finished before the cut does not wait, a sleep started after the cut runs its full duration from the switch; `since_start` larger than the process's `Instant` range (`checked_sub` fails) still yields correct deadlines. |
 | T8 joined tapes | S6 | The joined tape replays (with `permute`) and verifies in `Complete` mode; cutting a joined tape and resuming again passes T1. |
 | T9 barrier | S4 | Before `live()`: no sink write, and no `generate`, `call_tool`, non-user `operate`, `emit` or other output effect reaches the host (approvals asked live and `session.ask` may); an unreachable prefix entry diverges naming it. |
-| T10 versions | S1 | v8 and v9 tapes still replay; a v10 tape round-trips; the v10 events' shapes (`issue` with `b`, `timer`, `resume` with `us`, `interrupted`, `honoured`) are checked on load; a recorded v10 tape has an `issue` for every approval, `declassify`, `session.ask`, count and operation entry. |
+| T10 versions | S1 | v8 and v9 tapes still replay; a v10 tape round-trips; the v10 events' shapes (`issue` with `b`, `timer`, `sleep`, `resume` with `us`, `interrupted`, `honoured`) are checked on load; a recorded v10 tape has an `issue` for every approval, `declassify`, `session.ask`, count and operation entry. |
 | T11 sink failure | S2 | A failing sink: the turn completes, `resumable()` is false, `tape()` is whole. |
 | T12 write-ahead order | S2 | A scripted host asserts, at the start of every tool call, operation, approval and count, that the sink's last accepted line is that call's `admit` or `issue` (or a later line). |
-| T14 order independence | S4, S6 | For prefixes cut inside races, `par` with failures and open calls resolved `Fail` or `Answer`: the resume passes the barrier and yields the same joined tape for every `permute` seed tried (at least 16). |
+| T14 order independence and progress | S4, S6 | For prefixes cut inside races, `par` with failures and open calls resolved `Fail` or `Answer`, inside `par_fold` with `order: completion`, and with branches that started only after the cut: the resume passes the barrier (no branch start stalls on `cancel_point`, `step_total`, `skipped` or `timeout_point`) and yields the same joined tape for every `permute` seed tried (at least 16). With `width` 1 and 2 and more post-cut branches than slots, prefix branches still reach every prefix entry (barrier waiters hold no slot). A branch ending before the barrier without a recorded total records its `steps` into the buffer. |
 
 RH-16's end-to-end restart tests (Imperium) kill the daemon during a tool call of each class,
 during a model call, during a `model.chat` append, during an approval prompt, after an approval
@@ -758,9 +817,10 @@ that a downtime past the `wall` cap fails with the time-ran-out reason.
 - **Host resources do not survive.** A background command, browser session or other host handle
   the prefix obtained refers to the old daemon; after the switch the host answers it `NotFound`
   or `ToolFailed`. RH-16 may refuse to resume a turn whose prefix holds such handles.
-- **Sleeps spanning the cut are shortened** (the replay phase cannot tell a finished sleep from
-  one cut off). Programs that rely on a sleep for correctness rather than pacing are rare; revisit
-  if one appears.
+- **A sleep open at the cut may end early** when the replay releases parked recorded sleeps at
+  quiescence to reach an unreached prefix item that does not in fact depend on it (the release
+  cannot tell which sleep the prefix needs). It is then at most shortened, never lengthened, and
+  nothing live runs before the barrier; revisit if a program relies on a sleep for correctness.
 - **`session.ask` in the prefix** is asked again; the user (or, unattended, the host's
   recommendation) must answer it the same way or the resume diverges and the turn fails as today.
   Turns that ask the user for free text before a restart will often not resume.
@@ -816,3 +876,17 @@ All four are decided (final).
 | F9 T9 contradicts pre-barrier prompts | T9 restated |
 | F10 re-exports; headless and mode | [Affected interfaces](#affected-interfaces) (`lib.rs`, `Tape` is `pub`, `Plan`); [Prefix verification](#prefix-verification-valid-truncated-vs-corrupt) (headless, mode); `ResumeError::Unresumable`; T4 |
 | G6 RH-16 obligations | [Scope](#scope-question-6) (approval journal and rules epoch, prompt count, turn-start time, `model.chat` answers) |
+
+## Revision 3 (critic round 2)
+
+| Finding | Closed in |
+| --- | --- |
+| N1 absence-means-no queries stalled at the barrier; waiters starved prefix branches of width | [The resumed run](#the-resumed-run-step-by-step) step 2 (`cancel_point`, `step_total`, `timeout_point`, `skipped` answer "not (yet)"; only recorded-when-made queries wait; buffered `steps` totals; barrier waiters park without their slot); Decision summary; S4; T14 |
+| N2 declassify's value digest unreachable from `TapeHost::approve` | `Tape::honour(&FrameCtx, &EffectRequest)` at `start_call`; `Resolver::approval` receives the rebuilt `q`; [Approvals](#approvals-and-declassify-question-4) *Where*, *What*, *Who*; Affected interfaces; T6 |
+| N3 scopes entered in the replay phase lacked `timer` events | Step 2 (buffered `timer` with the `resume` event's `us`); step 3 buffer list; T7 |
+| N4 sleeps spanning the cut (root decision: record sleep starts in v10) | `sleep` event in [Version 10 format](#version-10-tape-format) and its rules; step 2 sleep handling; `Tape::sleep_started`; S1, S4; T4, T7, T10; Risks |
+| N5 `wall` offset on an `Instant` | [Limits](#limits-across-the-join-question-3-t13) implementation note (`checked_sub`, saturating remainder); T7 |
+
+The version 10 event set to freeze in S1 is: `issue`, `timer`, `sleep`, `resume`, `interrupted`,
+`honoured`, and the `ended` outcome `interrupted`. Buffered `steps` totals use the existing
+`steps` event.
