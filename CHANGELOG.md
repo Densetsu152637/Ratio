@@ -3,9 +3,12 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## Unreleased
+## 0.8.0 (unreleased)
 
-Spec draft 0.48. Additive: `HOST_API_VERSION` stays 5 and `TAPE_VERSION` 9.
+Spec draft 0.48. A minor version: new public API (`Prepared::enum_value`), and `TAPE_VERSION`
+10. `HOST_API_VERSION` stays 5 and `IR_VERSION` 2. Imperium, pinned at 0.7.0, needs a pin bump
+to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
+`context.pending` (an empty list when nothing is pending).
 
 ### Added
 
@@ -15,14 +18,23 @@ Spec draft 0.48. Additive: `HOST_API_VERSION` stays 5 and `TAPE_VERSION` 9.
   taped as those calls and replay from the tape. A host needs no new method: `chat` with tool
   calls and the typed tool answers of host API 5 are enough. It stops on a reply without tool
   calls (`done`), after `max_steps` model calls (`max_steps`, with the last step's calls
-  answered), or when `until` holds after a step (`until`); `max_steps` below 1 is `Invalid`.
+  answered), or when `until` holds after a step (`until`); `max_steps` below 1 is `Invalid`
+  (unlike `std:default`'s `run`, which stops at once). As in `run`, a reply without calls is
+  followed by `context.pending(conv)`, and a pending steering message keeps the loop going for
+  another step.
 - `Prepared::enum_value(enum, variant, payload)`: a host builds a value of any prelude enum
   (`PermissionMode`, `Effort`, `StepStatus`, `PendingKind`, `Access`, ...), with a record payload
   for a variant that has one, so the enum fields of `session.info`, `session.plan` and
-  `context.pending` match `is` and `match` instead of arriving as text.
+  `context.pending` match `is` and `match` instead of arriving as text. As in a record literal,
+  a payload may leave out only optional fields.
 
 ### Changed
 
+- `TAPE_VERSION` 10: an enum value in a host answer is taped by its enum's and its variant's
+  names (`["e","PendingKind","steering"]`) and rebuilt in the program on replay; versions 8 and
+  9 still read, and a version 9 reader refuses a version 10 tape. An answer a recording cannot
+  write now fails the turn (it was left off the tape, so only a replay found it missing).
+  Version 10 is shared with R-27's resume by replay.
 - Every prelude enum is lowered into every program, so a host can build values of enums a
   program does not name (no IR hash changes: the canonical form names only the enums a package
   refers to). `LoopStop` joins `RUNTIME_ENUMS`.

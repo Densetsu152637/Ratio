@@ -673,7 +673,7 @@ first runs the call, a session stop drains). A host supplies a `Fixture`; `Scrip
 `ScriptedHost`'s. The scheduler's own cancellation cases (race and the fence, re-parenting,
 `defer`, a command killed by its timeout but not by a race) are `tests/scheduler.rs`.
 
-**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 9 since a model's tool calls (on a `model.chat` entry) and typed tool results (`{ tool_results: [...] }`) are taped, a version 8 tape still reading and replaying; 8 since a plain `model.chat` is taped as the host's reply facts (text, usage, finish) and the `ModelReply` is built from them live and in replay; 7, slice X, which added the `select` event of a `model.examples`' choice (`src/model/examples.rs`: pools are verified, one `model.embed` per pool and per query, the cosine of `vec.cosine`, the choice compared in replay); 6, slice C, added the `fit` event of a `model.fit`'s decision; 5, slice D, added the card's decoding capabilities to `admit`, the mechanism to model entries and `count` entries; 4, slice R, added the `cap` event of a cascade's `budget` node; 3, stage 12, added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
+**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 10 since an enum value in a host answer is taped by its enum's and variant's names (`["e","PendingKind","steering"]`) and rebuilt in the program on replay, an answer that cannot be written failing the turn, versions 8 and 9 still reading; 9 since a model's tool calls (on a `model.chat` entry) and typed tool results (`{ tool_results: [...] }`) are taped, a version 8 tape still reading and replaying; 8 since a plain `model.chat` is taped as the host's reply facts (text, usage, finish) and the `ModelReply` is built from them live and in replay; 7, slice X, which added the `select` event of a `model.examples`' choice (`src/model/examples.rs`: pools are verified, one `model.embed` per pool and per query, the cosine of `vec.cosine`, the choice compared in replay); 6, slice C, added the `fit` event of a `model.fit`'s decision; 5, slice D, added the card's decoding capabilities to `admit`, the mechanism to model entries and `count` entries; 4, slice R, added the `cap` event of a cascade's `budget` node; 3, stage 12, added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
 (uncompressed: `.jsonl.zst` compression is the host's, applied to the file): a header (tape and
 IR versions, the library version, the mode, the turn's seed, the session frame's caps and
 width), blob lines (a body above 1 KiB, once, named by its BLAKE3 digest; in a headless tape a
@@ -1010,8 +1010,10 @@ host API 5 seams: each step makes `model.chat(conv, tools, opts)` and, for a rep
 calls, `tools.dispatch_all(conv, calls, concurrent)` as plain host calls at the loop's call
 site (`TaskStep::Host`), so each is admitted, permission-checked, guarded and taped as the
 written-out call and a replay drives the loop from those entries. It ends on a reply without
-calls (`done`), when `until` holds after a step that dispatched calls (`until`), or after
-`max_steps` model calls (`max_steps`, the last step's calls answered). A host builds the enum
+calls (`done`) unless `context.pending(conv)` (asked then, as `std:default`'s `run` does) holds a
+steering message, which keeps it going for another step; when `until` holds after a step that
+dispatched calls (`until`); or after `max_steps` model calls (`max_steps`, the last step's calls
+answered). A host builds the enum
 values engine reads return (`session.info`, `session.plan`, `context.pending`) with
 `Prepared::enum_value`; every prelude enum is in every prepared program. Tests:
 `tests/model_loop.rs` (including Imperium's Aedile harness as a fixture).

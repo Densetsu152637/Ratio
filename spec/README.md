@@ -8,7 +8,8 @@ and `ratio check`) are built in this repository.
 
 **Changes in draft 0.48.** `model.loop` is evaluated, and a host can build enum values (R-LOOP).
 No grammar change, no new checker code, no new built-in or shared type; `HOST_API_VERSION` stays
-5, `TAPE_VERSION` 9 and the IR version 2, and no package hash changes.
+5 and the IR version 2, and no package hash changes. `TAPE_VERSION` is 10 (enum values in host
+answers; the version R-27's resume by replay also takes, the two landing in it together).
 
 - Chapter 06, `model.loop`: evaluated over the existing seams. Each step is a `model.chat` and,
   for a reply with tool calls, a `tools.dispatch_all` of them, both made at the loop's call site
@@ -16,11 +17,19 @@ No grammar change, no new checker code, no new built-in or shared type; `HOST_AP
   those calls), so a host implements nothing new for it. The order within a step is stated: a
   reply without calls ends the loop (`done`); otherwise its calls are dispatched, then `until`
   is asked, then `max_steps` is checked. `max_steps` below 1 is `Invalid`; it has no upper bound.
-  The result carries the labels of every reply, tool result and `until` answer. `model.loop`
-  does not read `context.pending`.
+  As the native loop's body and `std:default`'s `run` (chapter 08), a reply without calls is
+  followed by `context.pending(conv)`, and a steering message there keeps the loop going for
+  another step (the next `model.chat` takes it at its safe point; at `max_steps` the loop stops
+  there). The result carries the labels of every reply, tool result, `context.pending` answer
+  and `until` answer.
 - Chapter 10, *The public API*: `Prepared::enum_value(enum, variant, payload)` builds a value of
   a prelude enum, so a host answers the enum fields of `session.info`, `session.plan` and
-  `context.pending` (and builds `TaskInput.access`) as enum values rather than text.
+  `context.pending` (and builds `TaskInput.access`) as enum values rather than text. As in a
+  record literal, a payload may leave out only the variant's optional fields.
+- Chapter 10, *Versions*: `TAPE_VERSION` 10 writes an enum value in a host answer by its enum's
+  and its variant's names (`["e","PendingKind","steering"]`, the payload record after them), and
+  replay rebuilds it in the replaying program; versions 8 and 9 still read. An answer a
+  recording cannot write fails the turn instead of leaving its entry out.
 - Library: every prelude enum is lowered into every program (the canonical form names only the
   enums a package refers to, so no IR hash changes); `LoopStop` joins the enums the interpreter
   builds values of.
@@ -28,8 +37,15 @@ No grammar change, no new checker code, no new built-in or shared type; `HOST_AP
   without tool calls (`done` wins); the last step's calls are dispatched before a `max_steps`
   stop, so the conversation never ends with unanswered calls; `max_steps` has no upper bound
   (budgets end a long loop).
-- **Compatibility.** Additive for hosts. A program that called `model.loop` and caught its
-  `Unsupported` now runs the loop.
+- **Deviations, for root's acceptance:** `max_steps` below 1 is `Invalid`, where `std:default`'s
+  `run` and the native loop stop at once with no model call: a `LoopResult`'s `last` needs a
+  reply. A harness that passes `session.info().max_steps` straight through (Aedile) raises
+  `Invalid` when `agents.max_steps` is 0.
+- **Compatibility.** Additive for hosts, which must answer `context.pending` (an empty list when
+  nothing is pending) for a loop that reaches a reply without calls. A version 9 reader refuses a
+  version 10 tape. A program that called `model.loop` and caught its `Unsupported` now runs the
+  loop, so a tape recorded of it by an earlier release diverges on replay. Imperium (pinned at
+  ratio-lang 0.7.0) needs a pin bump to 0.8.0 for `model.loop`.
 
 **Changes in draft 0.47** (kept for reference). A model's tool calls cross the host boundary (R-HOST5): `HOST_API_VERSION`
 5 and `TAPE_VERSION` 9. No grammar change, no new checker code, no new built-in or shared type;

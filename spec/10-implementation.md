@@ -322,10 +322,12 @@ the enum fields of an engine read's answer (`session.info`'s `mode` and `effort`
 (`TaskInput.access`). An enum value is the program's own, by its prepared index, so text in its
 place matches no variant (`is` and `match` see none). Every prelude enum is in every prepared
 program, whether or not the program names it. A payload is a record of fields the variant
-declares (one left out is absent, as in a record literal). An enum the prelude lacks, a variant
-the enum lacks, a payload on a unit variant, none where one is needed, a payload that is not a
-record or one with an undeclared field is refused (`Fault::Invalid`). The host answers each
-field's type itself, as for every other answer.
+declares; as in a record literal (which the checker refuses otherwise), only an optional field
+may be left out, and it is then absent. An enum the prelude lacks, a variant the enum lacks, a
+payload on a unit variant, none where one is needed, a payload that is not a record, has an
+undeclared field or leaves out a field that is not optional is refused (`Fault::Invalid`). The
+host answers each field's type itself, as for every other answer. The tape writes such a value
+by its names (`TAPE_VERSION` 10, *Versions*).
 
 A host builds a `Json` value (an `eval.task`'s `raw`, an `eval.fixture`) from JSON text with
 `ratio::Value::json_from_str(text, labels)`, by `json.parse`'s rules and limits (at most 16 MiB of
@@ -446,7 +448,7 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
   trim indexes are strictly increasing and below `units`, each `how` is `dropped`, `truncated` or
   `summarised`, `tokens` is at most `budget`, and a key named twice is refused; in replay the
   call recomputes the decision from the recorded counts and a difference, or no event, is a
-  `Replay` error naming the key. `TAPE_VERSION` 7 (slice X) adds the `select` event, a `model.examples`' (or `model.examples_framed`'s) choice under the call's key: `{ pool, n, chosen: [index, …] }`, `pool` the BLAKE3 digest of the pool chosen from (64 hex digits), `n` its size (1 to 10,000) and `chosen` the indexes taken, in the order rendered (at most 16, distinct, each below `n`). On load any other shape and a key named twice are refused; in replay the call recomputes the choice from the recorded embeddings and a difference, or no event, is a `Replay` error naming the key. `TAPE_VERSION` 8 changes the entry of a plain `model.chat`: it holds the host's reply facts, `{ text, usage: { input, output, cost }, finish, model }` with `finish` one of `stop`, `length` or `cancelled`, not the program's `ModelReply`; live and replay both build the `ModelReply` from those facts, so a replay returns the same usage and finish, and an entry that is plain text (version 7) is read as that text with zero usage and `stop`. A tape of any other version, a version 7 tape included, is refused by its version. `TAPE_VERSION` 9 (`HOST_API_VERSION` 5) records a model's tool calls and their results: a plain `model.chat` entry gains `tool_calls: [{ id, name, arguments }]` (the arguments as labelled JSON text) when the reply has some, and `finish` may be `tool_calls`; a typed `tools.dispatch`, `tools.dispatch_all` or `tools.refuse` answer is taped as the host gave it, `{ tool_results: [{ call_id, name, outcome, by?, hook?, reason?, text }] }`, and live and replay both build the program's `ToolResult`s from it. Version 9 only adds to version 8's entries, so a version 8 tape still reads and replays; any other version is refused by its version. It is separate from
+  `Replay` error naming the key. `TAPE_VERSION` 7 (slice X) adds the `select` event, a `model.examples`' (or `model.examples_framed`'s) choice under the call's key: `{ pool, n, chosen: [index, …] }`, `pool` the BLAKE3 digest of the pool chosen from (64 hex digits), `n` its size (1 to 10,000) and `chosen` the indexes taken, in the order rendered (at most 16, distinct, each below `n`). On load any other shape and a key named twice are refused; in replay the call recomputes the choice from the recorded embeddings and a difference, or no event, is a `Replay` error naming the key. `TAPE_VERSION` 8 changes the entry of a plain `model.chat`: it holds the host's reply facts, `{ text, usage: { input, output, cost }, finish, model }` with `finish` one of `stop`, `length` or `cancelled`, not the program's `ModelReply`; live and replay both build the `ModelReply` from those facts, so a replay returns the same usage and finish, and an entry that is plain text (version 7) is read as that text with zero usage and `stop`. A tape of any other version, a version 7 tape included, is refused by its version. `TAPE_VERSION` 9 (`HOST_API_VERSION` 5) records a model's tool calls and their results: a plain `model.chat` entry gains `tool_calls: [{ id, name, arguments }]` (the arguments as labelled JSON text) when the reply has some, and `finish` may be `tool_calls`; a typed `tools.dispatch`, `tools.dispatch_all` or `tools.refuse` answer is taped as the host gave it, `{ tool_results: [{ call_id, name, outcome, by?, hook?, reason?, text }] }`, and live and replay both build the program's `ToolResult`s from it. Version 9 only adds to version 8's entries, so a version 8 tape still reads and replays. `TAPE_VERSION` 10 (R-LOOP) writes an enum value in a host answer (one built with `Prepared::enum_value`) by its enum's and its variant's names, `["e", "<Enum>", "<variant>"]`, with the payload record after them for a variant that has one, and replay rebuilds it in the replaying program (an enum or variant the program lacks, or a payload the variant does not declare, is a `Replay` error); a recording that cannot write an answer fails the turn rather than leaving its entry out, which only a replay would find missing. Request and output digests are unchanged. A version 9 reader refuses such a tape, so the version moves; versions 8 and 9 hold no enum value and still read and replay. Version 10 is also the version of resume by replay (R-27), the two landing in it together. Any other version is refused by its version. It is separate from
   `IR_VERSION`: a tape is replayable only when both match, because its keys come from the IR and
   its encoding from the tape format.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
@@ -456,8 +458,8 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
   source changed, or the IR did) is a **pin miss**: at the session's next turn the user gets a
   notice and the session runs `native` until they re-select, which shows the diff as any
   re-selection does. Replay refuses a tape whose `IR_VERSION` or `TAPE_VERSION` differs from the
-  running library's, naming both (a `TAPE_VERSION` the library still reads excepted: version 8
-  under version 9).
+  running library's, naming both (a `TAPE_VERSION` the library still reads excepted: versions 8
+  and 9 under version 10).
 - **A version notice for user and plugin pins.** A pinned `user:` or `plugin:` package whose
   recorded `ratio-lang` version differs from the running one (with the same `IR_VERSION`, so the
   pin still holds) keeps running, and each session using it gets one notice naming the package,

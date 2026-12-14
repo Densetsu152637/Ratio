@@ -3,16 +3,19 @@
 //!
 //! The task is the loop `std:default` writes out in Ratio (chapter 08), over the host seams a
 //! program already has (`HOST_API_VERSION` 5): each step is a `model.chat` on `conv` (offering
-//! `tools` with `opts`); a reply without tool calls ends the loop (`done`); otherwise its calls
-//! go to `tools.dispatch_all` (with `concurrent`), and the loop stops when `until` holds for the
-//! reply (`until`) or after `max_steps` model calls (`max_steps`). Both calls are plain host
-//! calls made at the `model.loop` call's site ([`TaskStep::Host`]), so each is admitted,
+//! `tools` with `opts`); a reply without tool calls ends the loop (`done`) unless
+//! `context.pending(conv)` holds a steering message, which keeps it going for another step, as
+//! `std:default`'s `run` does (the next `model.chat`'s safe point takes the message); otherwise
+//! its calls go to `tools.dispatch_all` (with `concurrent`), and the loop stops when `until`
+//! holds for the reply (`until`) or after `max_steps` model calls (`max_steps`). The calls are
+//! plain host calls made at the `model.loop` call's site ([`TaskStep::Host`]), so each is admitted,
 //! charged, permission-checked, guarded and taped exactly as the same call written in the
 //! program, and a replay drives the task through the same answers. A host needs no method of
 //! its own for it.
 //!
-//! The result is labelled with every reply's, every tool result's and every `until` answer's
-//! labels: how many steps ran and why the loop stopped follow from them.
+//! The result is labelled with every reply's, every tool result's, every `context.pending`
+//! answer's and every `until` answer's labels: how many steps ran and why the loop stopped
+//! follow from them.
 
 use std::sync::Arc;
 
@@ -29,7 +32,8 @@ use crate::value::Value;
 ///
 /// # Errors
 ///
-/// `Invalid` for a `max_steps` below 1, before any model call. The specification sets no upper
+/// `Invalid` for a `max_steps` below 1, before any model call (unlike `std:default`'s `run`,
+/// which stops at once: a `LoopResult` needs its `last` reply). The specification sets no upper
 /// bound: the frame's budgets end a long loop.
 pub(crate) fn start(c: Ctx, _heap: &Heap) -> Result<Box<dyn Task>, RtError> {
     let max_steps = util::int_in(&c, "max_steps", 50, 1, i64::MAX)?;
@@ -55,6 +59,8 @@ enum St {
     Chat,
     /// The reply's calls are being dispatched.
     Dispatch,
+    /// A reply without calls: `context.pending` says whether steering keeps the loop going.
+    Pending,
     /// `until` runs on the reply.
     Until,
     Over,
@@ -135,7 +141,8 @@ impl Task for LoopTask {
                     .filter(|c| c.elements().is_some_and(|e| !e.is_empty()));
                 self.last = reply;
                 let Some(calls) = calls else {
-                    return self.done(cx, "done");
+                    self.st = St::Pending;
+                    return Ok(self.host("context.pending", vec![self.conv.clone()]));
                 };
                 self.st = St::Dispatch;
                 Ok(self.host(
@@ -152,6 +159,19 @@ impl Task for LoopTask {
                     }
                     None => self.next(cx),
                 }
+            }
+            (St::Pending, Resume::Value(pending)) => {
+                self.labels |= pending.quick();
+                let steering = pending.elements().unwrap_or_default().iter().any(|p| {
+                    p.field("kind")
+                        .and_then(|k| util::variant_of(cx.p, &k))
+                        .is_some_and(|(e, v, _)| e == "PendingKind" && v == "steering")
+                });
+                if steering {
+                    // The next step's `model.chat` takes the steering message at its safe point.
+                    return self.next(cx);
+                }
+                self.done(cx, "done")
             }
             (St::Until, Resume::Value(stop)) => {
                 self.labels |= stop.quick();

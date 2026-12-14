@@ -357,6 +357,7 @@ impl Evaluation {
     #[must_use]
     pub fn with_tape(mut self, tape: Arc<dyn Tape>) -> Evaluation {
         let root = self.machine().frame().clone();
+        tape.program(self.machine().prepared());
         tape.turn_start(self.s.host.seed(), &root);
         // A replay's frames open with the rooms the recording's did.
         if tape.replaying()
@@ -2628,8 +2629,13 @@ impl Scheduler {
         // can check the outcome against it.
         if outcome == CancelOutcome::Drained
             && let Some(t) = &self.tape
+            && let Err(msg) = t.answered(&d.call.req, &a.result)
+            && !t.replaying()
+            && self.abort.is_none()
         {
-            let _ = t.answered(&d.call.req, &a.result);
+            // An answer the recording cannot write fails the turn (a replay reports its own
+            // divergence).
+            self.abort = Some(self.fault(0, &msg));
         }
         let digest = match &a.result {
             Ok(v) => self.tape.as_ref().map(|t| t.value_digest(v)),

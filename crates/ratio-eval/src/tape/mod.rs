@@ -10,7 +10,7 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 9; version 8 tapes still read). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 10; versions 8 and 9 still read). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
@@ -38,6 +38,8 @@
 
 pub(crate) mod codec;
 pub(crate) mod json;
+#[cfg(test)]
+mod variant_tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -132,13 +134,21 @@ use crate::value::Value;
 /// text }] }` with `outcome` one of `ok`, `failed`, `denied` (with `by`), `blocked` (with
 /// `hook`) and `refused` (with `reason`), and live and replay both build the program's
 /// `ToolResult`s from it, paired with the calls by id. Nothing else changes, so a version 8
-/// tape (which has neither) still reads and replays ([`READS_TAPE_VERSIONS`]); any other
-/// version is refused by its version.
-pub const TAPE_VERSION: u32 = 9;
+/// tape (which has neither) still reads and replays ([`READS_TAPE_VERSIONS`]).
+///
+/// Version 10 records a host answer that holds an enum value (one a host built with
+/// `Prepared::enum_value`: `context.pending`'s `kind`, `session.info`'s `mode`) by the enum's
+/// and the variant's names, `["e","PendingKind","steering"]` (with the payload record after
+/// them for a variant that has one), and replay rebuilds it in the replaying program. A
+/// version 9 reader refuses such a value, so the version moves; earlier tapes hold none and
+/// still read. An answer that cannot be written is an error of the turn, never an entry left
+/// out. (Version 10 is also the version of resume by replay, R-27: the two land in it
+/// together.) Any other version is refused by its version.
+pub const TAPE_VERSION: u32 = 10;
 
-/// The tape versions this library reads: its own, and version 8, whose entries version 9 only
-/// adds to.
-pub const READS_TAPE_VERSIONS: [u32; 2] = [8, TAPE_VERSION];
+/// The tape versions this library reads: its own, and versions 8 and 9, whose entries the
+/// later versions only add to.
+pub const READS_TAPE_VERSIONS: [u32; 3] = [8, 9, TAPE_VERSION];
 
 /// The most examples a pool holds (`model.example_pool`).
 pub const MAX_POOL: u32 = 10_000;
@@ -1336,6 +1346,11 @@ pub trait Tape: Send + Sync {
     fn replaying(&self) -> bool;
     /// The turn starts, with its seed and the session's frame.
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx);
+    /// The prepared program the turn runs: a recording writes the enum values of host answers
+    /// by their names in it, and a replay restores them in it.
+    fn program(&self, program: &Arc<Prepared>) {
+        let _ = program;
+    }
     /// Appends a scheduling event to the turn sequence (record mode).
     fn record(&self, ev: Event);
     /// An output-only effect (in `full` mode, a digest-only entry; in replay, checked).
@@ -1675,6 +1690,8 @@ pub struct TapeHost {
     mode: Mode,
     rec: Mutex<Recording>,
     rep: Mutex<ReplayState>,
+    /// The program the turn runs ([`Tape::program`]): how enum values are written and read.
+    program: Mutex<Option<Arc<Prepared>>>,
 }
 
 impl fmt::Debug for TapeHost {
@@ -1704,6 +1721,7 @@ impl TapeHost {
                 ..Recording::default()
             }),
             rep: Mutex::new(ReplayState::default()),
+            program: Mutex::new(None),
         }
     }
 
@@ -1734,7 +1752,13 @@ impl TapeHost {
                 outputs_seen: Vec::new(),
                 stream_usage: std::collections::HashMap::new(),
             }),
+            program: Mutex::new(None),
         })
+    }
+
+    /// The program the turn runs, once the evaluation named it.
+    fn program_of(&self) -> Option<Arc<Prepared>> {
+        lock(&self.program).clone()
     }
 
     fn loaded(&self) -> Option<&Loaded> {
@@ -1929,8 +1953,10 @@ impl TapeHost {
             }
             return None;
         }
+        let program = self.program_of();
+        let decode = |j: &J| codec::decode_in(j, program.as_deref());
         let decoded = match &e.res {
-            Res::Value(j) => codec::decode(j).map(Ok),
+            Res::Value(j) => decode(j).map(Ok),
             Res::Error(j) => codec::decode_error(j).map(Err),
             Res::ErrorBlob { name, labels } => match l.blobs.get(name) {
                 Some(Some(data)) => json::parse(data)
@@ -1948,7 +1974,7 @@ impl TapeHost {
                 None => Err(format!("the blob `{name}` is missing")),
             },
             Res::Blob { name, labels } => match l.blobs.get(name) {
-                Some(Some(data)) => json::parse(data).and_then(|j| codec::decode(&j)).map(|v| {
+                Some(Some(data)) => json::parse(data).and_then(|j| decode(&j)).map(|v| {
                     let own = v.labels() | *labels;
                     Ok(v.with_labels(own))
                 }),
@@ -2571,6 +2597,10 @@ impl Tape for TapeHost {
         matches!(self.mode, Mode::Replay(..))
     }
 
+    fn program(&self, program: &Arc<Prepared>) {
+        *lock(&self.program) = Some(Arc::clone(program));
+    }
+
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx) {
         if let Some(l) = self.loaded() {
             // The load verified the tape against ledgers built from its header: the header
@@ -2679,13 +2709,18 @@ impl Tape for TapeHost {
         let labelled = args.iter().any(|(_, v)| crate::sink::check(v).is_err());
         let q = self.digest(&codec::request_text(&builtin, &args), labelled);
         let key = req.key().to_string();
-        let mut m = vec![("e".to_owned(), J::Str(key)), ("q".to_owned(), J::Str(q))];
+        let mut m = vec![
+            ("e".to_owned(), J::Str(key.clone())),
+            ("q".to_owned(), J::Str(q)),
+        ];
         let stored = match result {
             Ok(v) => {
-                let Ok(j) = codec::encode(v, true) else {
-                    // Not recordable: the entry is left out, and replay will diverge there.
-                    return Ok(());
-                };
+                // An answer that cannot be written fails the turn: an entry left out would
+                // only be found missing by a replay.
+                let program = self.program_of();
+                let j = codec::encode_in(v, true, program.as_deref()).map_err(|m| {
+                    format!("the answer to `{builtin}` at `{key}` cannot be recorded: {m}")
+                })?;
                 let labelled = crate::sink::check(v).is_err();
                 self.store_body(&o, &mut m, ("v", "b"), j, labelled, v.labels())
             }
@@ -2818,7 +2853,8 @@ impl Tape for TapeHost {
     }
 
     fn value_digest(&self, v: &Value) -> String {
-        let text = codec::encode(v, false)
+        let program = self.program_of();
+        let text = codec::encode_in(v, false, program.as_deref())
             .map(|j| j.text())
             .unwrap_or_default();
         self.digest(&text, crate::sink::check(v).is_err())
@@ -3756,21 +3792,29 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 let entry = l.entries.get(key);
                 match (outcome.as_str(), digest, entry) {
                     ("drained", Some(d), Some(e)) => {
-                        let v = match &e.res {
-                            Res::Value(j) => codec::decode(j).ok(),
+                        let body = match &e.res {
+                            Res::Value(j) => Some(j.clone()),
                             Res::Blob { name, .. } => l
                                 .blobs
                                 .get(name)
                                 .and_then(Option::as_ref)
-                                .and_then(|t| json::parse(t).ok())
-                                .and_then(|j| codec::decode(&j).ok()),
+                                .and_then(|t| json::parse(t).ok()),
                             Res::Error(_) | Res::ErrorBlob { .. } => None,
                         };
+                        // A body holding an enum value is read back only in its program: its
+                        // digest is that of its text without labels, as it was taken.
+                        let v = body.and_then(|j| match codec::decode(&j) {
+                            Ok(v) => Some(value_digest(&v).hex()),
+                            Err(_) if codec::holds_variant(&j) => {
+                                Some(blake3(codec::unlabelled(&j).text().as_bytes()).hex())
+                            }
+                            Err(_) => None,
+                        });
                         // A keyed digest (a labelled answer of a headless tape) can only be
                         // checked with the session's key; its body is redacted anyway.
                         let keyed = d.starts_with("k:")
                             && matches!(&e.res, Res::Blob { name, .. } if name.starts_with("r:"));
-                        if !keyed && v.is_none_or(|v| value_digest(&v).hex() != *d) {
+                        if !keyed && v.is_none_or(|v| v != *d) {
                             return Err(format!(
                                 "{}: the drained call `{key}` does not match its response",
                                 at()

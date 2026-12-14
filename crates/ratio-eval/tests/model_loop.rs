@@ -1,8 +1,9 @@
 //! `model.loop` (R-LOOP): the tool-using agent loop over the `HOST_API_VERSION` 5 seams. Each
 //! step is a `model.chat` and, when the reply has tool calls, a `tools.dispatch_all` of them, at
 //! the loop's call site; the loop ends on a reply without calls (`done`), after `max_steps`
-//! model calls (`max_steps`), or when `until` holds after a step (`until`). It is taped as those
-//! calls and replays from the tape alone. Also: a host builds the program's enum values
+//! model calls (`max_steps`), or when `until` holds after a step (`until`); a steering message
+//! in `context.pending` keeps it going past a reply without calls, as `std:default` does. It is
+//! taped as those calls and replays from the tape alone. Also: a host builds the program's enum values
 //! (`Prepared::enum_value`), so `context.pending` and the enum fields of engine reads can be
 //! answered.
 
@@ -32,6 +33,10 @@ fn until_called() -> LoopResult {
   model.loop(c, until: |r| not r.tool_calls.is_empty())
 }
 fn offered() -> LoopResult { let c = context.current(); model.loop(c, tools: [read_file]) }
+fn until_labelled() -> LoopResult {
+  let c = context.current()
+  model.loop(c, until: |r| session.info().max_steps > 100)
+}
 fn stopped_by_steps() -> Bool { let c = context.current(); model.loop(c, max_steps: 1).stopped is max_steps }
 fn pending() -> [Pending] { let c = context.current(); context.pending(c) }
 fn steering() -> Bool { let c = context.current(); context.pending(c).any(|p| p.kind is steering) }
@@ -61,11 +66,24 @@ fn card() -> ModelCard {
 }
 
 /// A host whose model gives `replies` in order and whose `dispatch` tool answers each
-/// `tools.dispatch_all` from `answers`, in order.
+/// `tools.dispatch_all` from `answers`, in order; nothing is pending when the loop reaches a
+/// reply without calls.
 fn host(replies: Vec<Scripted>, answers: Vec<Value>) -> Arc<ScriptedHost> {
+    host_pending(replies, answers, vec![nothing_pending()])
+}
+
+/// As [`host`], with `context.pending` answered from `pending`, in order.
+fn host_pending(
+    replies: Vec<Scripted>,
+    answers: Vec<Value>,
+    pending: Vec<Value>,
+) -> Arc<ScriptedHost> {
     let h = Arc::new(ScriptedHost::new("turn", Scope::session()));
     h.card(card());
     h.op("context.current", Ok(Value::int(3)));
+    for p in pending {
+        h.op("context.pending", Ok(p));
+    }
     for r in replies {
         h.script(r);
     }
@@ -77,6 +95,24 @@ fn host(replies: Vec<Scripted>, answers: Vec<Value>) -> Arc<ScriptedHost> {
         );
     }
     h
+}
+
+fn nothing_pending() -> Value {
+    Value::list(Vec::new()).expect("a list")
+}
+
+/// `context.pending`'s answer holding one steering message (its `kind` built by the host).
+fn steering_pending(p: &Prepared) -> Value {
+    let item = Value::record(vec![
+        (
+            "kind",
+            p.enum_value("PendingKind", "steering", None)
+                .expect("builds"),
+        ),
+        ("text", Value::text("also run the tests")),
+    ])
+    .expect("a record");
+    Value::list(vec![item]).expect("a list")
 }
 
 fn with_calls(text: &str, calls: Vec<ToolCall>) -> Scripted {
@@ -330,11 +366,9 @@ fn a_host_builds_enum_values_the_program_matches() {
     ])
     .expect("a record");
     let list = Value::list(vec![item]).expect("a list");
-    let h = host(Vec::new(), Vec::new());
-    h.op("context.pending", Ok(list.clone()));
+    let h = host_pending(Vec::new(), Vec::new(), vec![list.clone()]);
     assert_eq!(shown(&p, &run(&p, "steering", &h)), "true");
-    let h = host(Vec::new(), Vec::new());
-    h.op("context.pending", Ok(list));
+    let h = host_pending(Vec::new(), Vec::new(), vec![list]);
     assert_eq!(
         shown(&p, &run(&p, "pending", &h)),
         r#"[{"kind":"steering","text":"stop and run the tests"}]"#
@@ -395,6 +429,219 @@ fn the_enum_constructor_builds_payloads_and_refuses_what_the_prelude_lacks() {
         ),
         "a field the variant does not declare"
     );
+    // As in a record literal: an optional field may be left out, any other may not.
+    let routed = p
+        .enum_value(
+            "ModelRef",
+            "Routed",
+            Some(Value::record(vec![("tags", Value::list(vec![]).expect("l"))]).expect("r")),
+        )
+        .expect("`tier` and `location` are optional");
+    assert_eq!(
+        ratio_eval::to_json_text(&p, &routed),
+        r#"{"kind":"routed","location":null,"tags":[],"tier":null}"#
+    );
+    assert!(
+        bad(
+            "ModelRef",
+            "Routed",
+            Some(
+                Value::record(vec![(
+                    "tier",
+                    p.enum_value("Tier", "strong", None).expect("t")
+                )])
+                .expect("r")
+            )
+        ),
+        "`tags` is not optional"
+    );
+    assert!(
+        bad("ModelRef", "Named", Some(Value::record(vec![]).expect("r"))),
+        "`id` is not optional"
+    );
+}
+
+/// A steering message pending when the model gives a reply without calls keeps the loop going
+/// for another step, as `std:default`'s `run` does; the next step's `model.chat` takes it.
+#[test]
+fn a_pending_steering_message_keeps_the_loop_going() {
+    let p = support::prepared(SRC);
+    let h = host_pending(
+        vec![
+            Scripted::text("first answer", Labels::NONE),
+            Scripted::text("after steering", Labels::NONE),
+        ],
+        Vec::new(),
+        vec![steering_pending(&p), nothing_pending()],
+    );
+    let got = shown(&p, &run(&p, "looped", &h));
+    assert!(
+        got.contains(r#""text":"after steering""#)
+            && got.contains(r#""steps":2"#)
+            && got.contains(r#""stopped":"done""#),
+        "{got}"
+    );
+    assert_eq!(h.chats().len(), 2, "one more model call for the steering");
+    let asked = h
+        .ops_seen()
+        .iter()
+        .filter(|(b, _)| b == "context.pending")
+        .count();
+    assert_eq!(asked, 2, "asked after each reply without calls");
+    // Only steering continues: a background notice alone ends the loop.
+    let notice = Value::list(vec![
+        Value::record(vec![
+            (
+                "kind",
+                p.enum_value("PendingKind", "background_notice", None)
+                    .expect("builds"),
+            ),
+            ("text", Value::text("a job finished")),
+        ])
+        .expect("a record"),
+    ])
+    .expect("a list");
+    let h = host_pending(
+        vec![Scripted::text("only", Labels::NONE)],
+        Vec::new(),
+        vec![notice],
+    );
+    let got = shown(&p, &run(&p, "looped", &h));
+    assert!(
+        got.contains(r#""steps":1"#) && got.contains(r#""stopped":"done""#),
+        "{got}"
+    );
+    // At max_steps the steering waits: the loop stops there, as `run` does.
+    let h = host_pending(
+        vec![Scripted::text("one", Labels::NONE)],
+        Vec::new(),
+        vec![steering_pending(&p)],
+    );
+    assert_eq!(shown(&p, &run(&p, "stopped_by_steps", &h)), "true");
+    assert_eq!(h.chats().len(), 1);
+}
+
+/// Records `name` over `inner`, then replays the tape over a host with no replies, tools or
+/// operations: the replay gives the recording's result. Returns the result and the tape.
+fn record_and_replay(p: &Arc<Prepared>, name: &str, inner: &Arc<ScriptedHost>) -> (String, String) {
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(inner) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = start(p, name, Arc::clone(&tape) as Arc<dyn Host>, inner)
+        .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    let live = support::with_timeout(move || ratio_eval::block_on(eval));
+    let live = shown(p, &live);
+    let text = tape.tape();
+    let bare = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    bare.card(card());
+    let replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&bare) as Arc<dyn Host>,
+            &text,
+            ReplayOptions::default(),
+        )
+        .expect("loads"),
+    );
+    let eval = start(p, name, Arc::clone(&replay) as Arc<dyn Host>, &bare)
+        .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
+    let replayed = support::with_timeout(move || ratio_eval::block_on(eval));
+    assert_eq!(replay.divergence(), None);
+    assert_eq!(
+        shown(p, &replayed),
+        live,
+        "the replay gives the recording's result"
+    );
+    (live, text)
+}
+
+/// Host answers holding enum values (built with `Prepared::enum_value`) are on the tape by
+/// their names, and a replay restores them: `context.pending`'s steering inside `model.loop`,
+/// and `session.info`'s `mode`.
+#[test]
+fn enum_values_in_host_answers_replay_from_the_tape() {
+    let p = support::prepared(SRC);
+    let inner = host_pending(
+        vec![
+            Scripted::text("first answer", Labels::NONE),
+            Scripted::text("after steering", Labels::NONE),
+        ],
+        Vec::new(),
+        vec![steering_pending(&p), nothing_pending()],
+    );
+    let (live, tape) = record_and_replay(&p, "looped", &inner);
+    assert!(
+        live.contains(r#""steps":2"#) && live.contains(r#""text":"after steering""#),
+        "{live}"
+    );
+    assert!(
+        tape.contains(r#"["e","PendingKind","steering"]"#),
+        "the steering message's kind is on the tape by name: {tape}"
+    );
+    assert!(tape.starts_with(r#"{"tape":10,"#), "{tape}");
+    let inner = host(Vec::new(), Vec::new());
+    let auto = p
+        .enum_value("PermissionMode", "auto", None)
+        .expect("builds");
+    inner.op(
+        "session.info",
+        Ok(Value::record(vec![("mode", auto)]).expect("a record")),
+    );
+    let (live, tape) = record_and_replay(&p, "mode_is_auto", &inner);
+    assert_eq!(live, "true");
+    assert!(tape.contains(r#"["e","PermissionMode","auto"]"#), "{tape}");
+}
+
+/// A reply's calls carry the reply's labels: a secret-labelled reply's calls are refused at
+/// `tools.dispatch_all` (the sink), and no tool runs.
+#[test]
+fn a_secret_replys_calls_are_refused_at_dispatch() {
+    let p = support::prepared(SRC);
+    let calls = vec![call("s1", "read_file", r#"{"path":"a"}"#)];
+    let h = host(
+        vec![Scripted::text("", Labels::source(1)).with_tool_calls(calls.clone())],
+        vec![ran(&calls)],
+    );
+    let got = shown(&p, &run(&p, "looped", &h));
+    assert!(got.starts_with("raise Denied"), "{got}");
+    assert_eq!(
+        dispatched(&h),
+        Vec::<Vec<String>>::new(),
+        "the host never saw the dispatch"
+    );
+}
+
+/// The result carries the labels of every reply, every tool result and every `until` answer,
+/// each of which decided how the loop went.
+#[test]
+fn the_result_carries_the_labels_of_replies_tool_results_and_until() {
+    let p = support::prepared(SRC);
+    let (reply, tool, until) = (Labels::source(4), Labels::source(2), Labels::source(5));
+    let c1 = vec![call("l1", "read_file", "{}")];
+    let results: Vec<ToolResult> = c1
+        .iter()
+        .map(|c| ToolResult::ok(c, Labelled::new("secret".to_owned(), tool)))
+        .collect();
+    let h = host(
+        vec![with_calls("", c1.clone()), Scripted::text("done", reply)],
+        vec![ToolOutcome::results(&results).value],
+    );
+    h.op(
+        "session.info",
+        Ok(Value::record(vec![("max_steps", Value::int(5).with_labels(until))]).expect("a record")),
+    );
+    let f = run(&p, "until_labelled", &h);
+    let Outcome::Returned(v) = &f.outcome else {
+        panic!("{}", shown(&p, &f))
+    };
+    assert!(shown(&p, &f).contains(r#""stopped":"done""#));
+    for (what, l) in [
+        ("a reply's", reply),
+        ("a tool result's", tool),
+        ("until's", until),
+    ] {
+        assert!(v.labels().contains(l), "{what} labels are on the result");
+    }
 }
 
 /// Imperium's Aedile worker harness (`harnesses/aedile/main.ratio` of Imperium-AI at
