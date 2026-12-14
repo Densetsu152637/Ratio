@@ -325,7 +325,7 @@ mod tests {
         assert!(c.open_at_resume(K));
         c.entry(K);
         assert!(c.open_at_resume(K), "still the state at the resume");
-        assert!(c.open().is_empty());
+        assert_eq!(c.open(), Vec::<&str>::new());
         assert!(c.finished(K));
         assert!(!c.open_at_resume("turn/e2#0"));
     }

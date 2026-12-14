@@ -701,6 +701,7 @@ fn t8_second_resumes_and_waits_join() {
 
 /// T4 (the version 10 rules on complete tapes): what a resumed run never writes is refused.
 #[test]
+#[allow(clippy::too_many_lines)] // one table of refused tapes; splitting would only scatter it
 fn t4_the_version_10_rules_refuse() {
     refuses(
         "an approval entry without its `issue`",
