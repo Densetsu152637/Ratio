@@ -15,7 +15,7 @@ test "a call option cap leaves the answer as scripted" {
 type Ans = { answer: Str }
 
 test "a cap on a structured call does not fail it" {
-  eval.script_model([{ text: "{\"answer\": \"4\"}" }])
+  eval.script_model([{ text: "\{\"answer\": \"4\"\}" }])
   let a = trust(model.generate_as::<Ans>(prompt { instruct "2 + 2?" }, opts: { thinking: { budget_tokens: 64 } }), because: "scripted")
   assert_eq(a.answer, "4")
 }

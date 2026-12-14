@@ -263,6 +263,8 @@ struct Scheduler {
     states_checked: bool,
     /// The sites a once-per-site warning was made at.
     warned: HashSet<([u8; 32], u32)>,
+    /// The call sites already warned that their model cannot enforce a thinking cap.
+    cap_warned: HashSet<([u8; 32], u32)>,
 }
 
 /// An evaluation, as a future.
@@ -327,6 +329,7 @@ impl Evaluation {
                 seed,
                 states_checked: false,
                 warned: HashSet::new(),
+                cap_warned: HashSet::new(),
             },
         }
     }
@@ -1772,11 +1775,11 @@ impl Scheduler {
         let Ok(card) = self.host.resolve_model(frame, &model) else {
             return;
         };
-        if card.card.thinking_cap || !self.warned.insert(key.site) {
+        if card.card.thinking_cap || !self.cap_warned.insert(key.site) {
             return;
         }
         let message = format!(
-            "`thinking.budget_tokens` ({cap}) is advisory: the backend of the model `{}` cannot              enforce a thinking cap",
+            "`thinking.budget_tokens` ({cap}) is advisory: the backend of the model `{}` cannot enforce a thinking cap",
             model.0
         );
         let ev = crate::host::RatioEvent {

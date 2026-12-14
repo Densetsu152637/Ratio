@@ -10,8 +10,8 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 - Host API 6: the hard thinking cap. `ModelRequest::thinking_cap` and `ChatRequest::thinking_cap`
   carry `thinking.budget_tokens` (the call's `opts.thinking`, else the frame's `thinking`) to the
   host, which enforces it where its backend can (`Card::thinking_cap`); elsewhere the cap is
-  advisory and a `log.warn` event names the model once per call site. The cap joins a model
-  request's tape digest only when set. Chosen over a `think.steps(visible: false)` default
+  advisory and a `log.warn` event names the model once per call site. A cap on the call's `opts` is digested with
+  them as before; a cap taken from the frame joins the model request's tape digest. Chosen over a `think.steps(visible: false)` default
   because the cap must hold for every call, not only for programs that use `think.steps`.
 
 ## 0.7.0

@@ -349,7 +349,9 @@ not, runs the call as before and a `log.warn` event names the model once per cal
 is then advisory, so a program that must bound reasoning on such a backend uses
 `think.steps(visible: false)` with a step limit instead, which bounds it by construction. A cap
 never raises `max_tokens`: reasoning counts against it. A call with no cap sends none and keeps
-its tape digest; a call with one adds it to the digest, so a replay is checked against it.
+its tape digest; a cap set in the call's `opts` is in the digest with them (the digest is what it
+was before the cap existed), and a cap taken from the frame is added to it, so a replay is checked
+against either.
 `thinking: off` sends `chat_template_kwargs.enable_thinking = false` where the template has that
 switch.
 

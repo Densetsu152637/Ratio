@@ -251,7 +251,13 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     if m.require_schema {
         flags.push_str(" require_schema");
     }
-    if let Some(cap) = m.thinking_cap {
+    // A cap set on the call's `opts` is already digested with them (a tape recorded before R-TC
+    // keeps its digest); only a frame-sourced cap is new information.
+    if let Some(cap) = m.thinking_cap
+        && !a
+            .iter()
+            .any(|(n, v)| &**n == "opts" && opts_thinking_cap(v).is_some())
+    {
         let _ = write!(flags, " think{cap}");
     }
     a.push((Arc::from("~call"), Value::text(&flags)));
@@ -316,16 +322,21 @@ fn model_of(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> ModelRef {
 /// `opts.thinking` field, else the frame's `thinking` setting, else none. A negative or
 /// absent value is no cap; `0` is a cap of zero.
 pub(crate) fn thinking_cap_of(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> Option<u64> {
-    let budget = |t: &Value| {
-        t.field("budget_tokens")
-            .and_then(|b| b.as_int())
-            .and_then(|b| u64::try_from(b).ok())
-    };
     arg(args, "opts")
-        .and_then(|o| o.field("thinking"))
-        .as_ref()
-        .and_then(budget)
-        .or_else(|| frame.settings.thinking.as_ref().and_then(budget))
+        .and_then(opts_thinking_cap)
+        .or_else(|| frame.settings.thinking.as_ref().and_then(budget_of))
+}
+
+/// The cap a `thinking` value sets: its `budget_tokens`, when not negative.
+fn budget_of(t: &Value) -> Option<u64> {
+    t.field("budget_tokens")
+        .and_then(|b| b.as_int())
+        .and_then(|b| u64::try_from(b).ok())
+}
+
+/// The cap a call's `opts` value sets (`opts.thinking.budget_tokens`).
+fn opts_thinking_cap(opts: &Value) -> Option<u64> {
+    opts.field("thinking").as_ref().and_then(budget_of)
 }
 
 /// The bound a `drain` operation is failed at.

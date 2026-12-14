@@ -95,14 +95,22 @@ fn main() -> () {
     );
     let w = warnings(&h);
     assert_eq!(w.len(), 1, "{w:?}");
-    assert!(w[0].contains("advisory"), "{w:?}");
+    assert!(
+        w[0].contains(
+            "`thinking.budget_tokens` (64) is advisory: the backend of the model `default` cannot enforce a thinking cap"
+        ),
+        "{w:?}"
+    );
     assert_eq!(caps(&h), vec![Some(64); 3]);
 }
 
 #[test]
 fn no_cap_means_no_warning() {
     let h = host(1);
-    run("fn main() -> () {\n  let r = model.generate(prompt { instruct \"hi\" })\n}\n", &h);
-    assert!(warnings(&h).is_empty());
+    run(
+        "fn main() -> () {\n  let r = model.generate(prompt { instruct \"hi\" })\n}\n",
+        &h,
+    );
+    assert_eq!(warnings(&h), Vec::<String>::new());
     assert_eq!(caps(&h), vec![None]);
 }

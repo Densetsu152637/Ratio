@@ -14,8 +14,8 @@ no new checker code, no new built-in or shared type; `TAPE_VERSION` stays 9 and 
   backend that cannot enforce it gets a once-per-site `log.warn` and the call as before; the alternative for a
   program that must bound reasoning there is `think.steps(visible: false)` with a step limit.
 - Chapter 10, *The `Host` trait*: `ModelRequest::thinking_cap` and `ChatRequest::thinking_cap`
-  (`Option<u64>`) carry the cap; `Card::thinking_cap` says the backend can enforce it. The cap joins a model
-  request's tape digest only when set, so every existing tape replays.
+  (`Option<u64>`) carry the cap; `Card::thinking_cap` says the backend can enforce it. A cap set on the call's `opts` is digested
+  with them already, so every existing tape replays; only a cap taken from the frame joins the request's digest.
 - **Compatibility.** `HOST_API_VERSION` 6 is a breaking change for hosts (the structs gain a field); a host
   that does not enforce caps sets `Card::thinking_cap` false and keeps its behaviour, plus the warning.
 
