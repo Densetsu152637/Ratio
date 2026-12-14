@@ -25,13 +25,13 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`:
 
 | Job | What it runs |
 | --- | --- |
-| `rust` (Linux, Windows, macOS) | `scripts/check-rust.sh`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` |
+| `rust` (Linux, Windows, macOS) | `scripts/check-rust.sh`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and the tests under `cargo nextest` plus the doctests (the whole workspace; on a pull request the affected packages, see "Faster CI") |
 | `conformance` | The conformance runner (`cargo test -p ratio-syntax --test conformance`) and the check that the corpus and the specification agree (`cargo test -p ratio-lang --test spec`) |
 | `msrv` | `cargo +1.89 check --workspace --all-targets --locked` |
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
 | `license` | `scripts/ci/check-license.py`: `LICENSE` is MIT and every crate declares MIT |
-| `workflows` | actionlint (the image pinned by digest) |
-| `CI gate` | Passes when every job above passed, or was skipped by the documentation fast path |
+| `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
+| `CI gate` | Passes when every job above passed, or was skipped by the documentation fast path or because no Rust package is affected |
 
 A change that only edits documentation takes a fast path. The `changes` job runs
 `scripts/ci/docs-only.sh` (on a pull request, the copy at the base revision, so a pull request
@@ -47,6 +47,87 @@ on the fast path; it is the one check to require. Any other change or any error 
 runs the full CI. `scripts/ci/docs-only-test.sh` tests the script and runs in the `changes` job.
 Before adding a path to the allow-list, check with `git grep` that nothing embeds, reads or
 packages it.
+
+### Faster CI
+
+Four things keep CI time down without lowering what a merge needs to pass.
+
+- **Affected packages only.** On a pull request, `scripts/ci/affected.py` (run by `changes`, from
+  `cargo metadata --no-deps` and `git diff`) lists the Rust packages the change touches plus
+  everything that depends on them (normal, dev or build edges, transitively). `rust` runs clippy and
+  the tests for those packages only (`RATIO_RUST_PACKAGES` in `scripts/check-rust.sh`; `fmt` always
+  covers the workspace), `msrv` checks them, and each `conformance` step and the two single-crate
+  steps of `check-rust.sh` (the evaluator's fast-paths-off run, the `ratio check --std` run) run
+  only when their crate is in the set. A skipped job reports as skipped, which `CI gate` accepts
+  exactly when `changes` says nothing Rust is affected (the same rule as the documentation fast
+  path). Everything runs when the change touches `Cargo.lock`, a root `Cargo.toml`, the toolchain or
+  formatter files, `.gitattributes`, `.github/`, `scripts/`, `conformance/`, `spec/` or `std/` (most
+  crates' tests read the corpus and the specification, and `ratio-lang` embeds `std/`), or any path
+  outside a package that is not known to be Rust-free (`docs/**/*.md`, `CHANGELOG.md`,
+  `CONTRIBUTING.md`, `LICENSE`). `README.md` is read by the CLI's tests and affects `ratio-cli` and
+  `ratio-lang` (the table `EXTRA_READERS` in the script). `ALWAYS_RUN` names the packages whose
+  tests scan the whole workspace and so run whenever anything is affected; none of Ratio's do today.
+  `scripts/ci/test-affected.sh` (run in `changes`) fails when a test or build script reads across a
+  package boundary and no rule covers it (an `include_str!` or `include_bytes!` of a `..` path, a
+  `.join("..")` from `CARGO_MANIFEST_DIR`, or a string that names a top-level path where a package
+  reads the repository root); add the path to `EXTRA_READERS`, or the package to `ALWAYS_RUN`. On a
+  pull request `changes` runs the script from the base commit, not the change's own copy, so a
+  change cannot alter its own classification; a base without the script, any error, an empty diff,
+  and every event that is not a pull request (a push to `main`, a merge group, a manual run) run
+  everything.
+- **Compiler cache.** Hosted runners compile through sccache (`.github/actions/sccache`, the GitHub
+  cache backend, with `SCCACHE_IGNORE_SERVER_IO_ERROR=1` so a cache outage falls back to plain
+  compilation) on top of `Swatinem/rust-cache`, which keeps the dependency artifacts and drops the
+  workspace crates' own; sccache keeps those, so unchanged crates are not recompiled across pull
+  requests. A self-hosted runner skips sccache.
+- **nextest.** `check-rust.sh` runs the tests under `cargo nextest` (pinned in `ci.yml`, settings
+  in `.config/nextest.toml`) and the doctests under `cargo test --doc`, because nextest does not run
+  doctests; without nextest installed it falls back to `cargo test`. No Ratio test target sets
+  `harness = false`, and each test runs in its own process under nextest, so a test that relies on
+  state shared with another test of its binary would fail there: write tests that do not.
+- **Local runners (opt-in).** See the next section.
+
+### Which runner runs what
+
+For a pull request from this repository by its owner, `ci.yml` can route the Windows leg of `rust`
+to a self-hosted runner labelled `imperium-local`; every other event (forks and bots, pushes to
+`main`, merge groups) runs the whole workflow on GitHub-hosted runners. Each such `runs-on` is
+`(owner's own pull request && switch) && local label || hosted label`, and **the switch is
+opt-in**: the repository variable `IMPERIUM_LOCAL_RUNNERS` must be `on`. No runner is registered
+for this repository (the Imperium runners are registered on `Imperium-AI` only), and a job routed
+to a label that nothing serves waits for a runner forever, so with the variable unset (the default,
+and any value but `on`) every job runs hosted. To use local runners, register a Windows runner for
+this repository with only the custom label `imperium-local` (no default labels) and Git Bash first
+on `PATH` (the `rust` job sets `shell: bash` and needs `python3`, `cargo` and `git`), then run
+`gh variable set IMPERIUM_LOCAL_RUNNERS --body on`. To send every job back to the hosted runners at
+once, with no commit, run `gh variable delete IMPERIUM_LOCAL_RUNNERS`.
+
+The `workflows` job runs `scripts/ci/check-runner-routing.py`, an allowlist over every
+`.github/workflows/*.y*ml` (parsed as YAML, so quoting and comments cannot hide anything). Each
+job's `runs-on` must be exactly one of: a hosted label (`ubuntu-*`, `windows-*`, `macos-*`);
+`${{ matrix.X }}` where every value of X, `include` entries too, is a hosted label; or
+`${{ (owner-pull-request condition && switch) && L || F }}`, where L is one `fromJSON` list or
+quoted label made only of `imperium-local` / `imperium-local-linux` (or `matrix.X` whose values are
+local or hosted labels, which is how the `rust` matrix gives its Windows leg `runner:
+"imperium-local"`) and F is a quoted hosted label or a hosted `matrix.X`, with no other `||`, `&&`
+or function. Anything else fails: lists, default labels such as `windows` or `Linux`, `format()`,
+`toJSON`, `vars` or `needs` outputs, and the opt-out form `!= 'off'` of the switch. It also fails
+when `self-hosted` or a local label appears anywhere else in a workflow (env, outputs, inputs, an
+unused matrix axis), when a job-level `uses:` names a workflow outside this repository, and on a
+duplicate mapping key. `scripts/ci/test-check-runner-routing.sh` runs each bypass found so far
+(weakened guards, a label in the fallback or an inner `||`, a quoted `#`, default and computed
+labels, matrices, env, a `.yaml` file) and requires the guard to catch it.
+
+| Job | Runner for an owner pull request with the switch on | Stays hosted because |
+| --- | --- | --- |
+| `rust` | Windows leg: `imperium-local`; the Linux and macOS legs hosted | the other two legs are the cross-platform check |
+| `changes` | hosted | `cargo metadata` and the base-commit scripts run on Linux, and it must not wait on a runner |
+| `conformance`, `msrv`, `docs`, `license`, `workflows` | hosted | Linux jobs (`docs` and `workflows` use Docker-based actions) |
+| `CI gate`, `release` | hosted | the required gate and the release never depend on a local machine |
+
+This repository has no merge queue or merge train. If one is added, its `merge_group` events and
+train-branch pushes already run everything, hosted: the owner guard requires
+`github.event_name == 'pull_request'`, and `affected.py` narrows pull requests only.
 
 Run `bash scripts/check-rust.sh` before pushing; the Python checks need Python 3.11 or newer.
 

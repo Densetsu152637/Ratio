@@ -1,0 +1,17 @@
+name: sccache
+description: Compiler cache for hosted runners (GitHub cache backend); a no-op on self-hosted runners.
+runs:
+  using: composite
+  steps:
+    - if: runner.environment == 'github-hosted'
+      uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+    - if: runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        {
+          echo "SCCACHE_GHA_ENABLED=true"
+          echo "RUSTC_WRAPPER=sccache"
+          echo "CARGO_INCREMENTAL=0"
+          # A cache backend outage must fall back to plain compilation, not fail the build.
+          echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
+        } >> "$GITHUB_ENV"
