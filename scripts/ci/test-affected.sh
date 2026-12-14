@@ -61,6 +61,17 @@ check "an unknown path runs everything" "rust_scope=full" policy/rules.md
 check "a full run turns every step on" "rust_cli=true" Cargo.toml
 check "a docs change next to a code change does not hide the code" "rust_packages=ratio-cli" docs/testing.md crates/ratio-cli/src/main.rs
 
+# No Cargo.toml (a change that removes the root manifest, an empty checkout) runs everything.
+empty="$(mktemp -d)"
+for event in pull_request push ""; do
+  got="$(cd "$empty" && env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY EVENT_NAME="$event" DIFF_BASE=abc python3 "$here/affected.py" 2> /dev/null)"
+  for want in rust_scope=full rust_affected=true rust_cli=true; do
+    grep -qx "$want" <<< "$got" || { echo "FAILED: empty directory, event '$event': wanted $want in: $got" >&2; exit 1; }
+  done
+done
+rmdir "$empty"
+echo "ok: an empty directory runs everything"
+
 # With GITHUB_OUTPUT exported (as on a runner) the outputs go to the file, not to stdout.
 printf 'crates/ratio-cli/src/main.rs\n' > "$dir/changed"
 : > "$dir/out"

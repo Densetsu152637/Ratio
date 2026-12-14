@@ -242,9 +242,8 @@ def main(argv):
         event = "pull_request"
     try:
         if not os.path.exists("Cargo.toml") and meta is None:
-            res = ("full", set(), "no Cargo.toml", set())
-            out = {k: "false" for k in ("rust_affected", *JOBS)}
-            out.update(rust_scope="full", rust_packages="")
+            res = ("full", set(), "no Cargo.toml: running everything", set())
+            out = outputs("full", set())
         else:
             if event != "pull_request":
                 raise RuntimeError(f"event {event or 'none'} runs everything")

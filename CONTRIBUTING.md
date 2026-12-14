@@ -61,7 +61,7 @@ Four things keep CI time down without lowering what a merge needs to pass.
   only when their crate is in the set. A skipped job reports as skipped, which `CI gate` accepts
   exactly when `changes` says nothing Rust is affected (the same rule as the documentation fast
   path). Everything runs when the change touches `Cargo.lock`, a root `Cargo.toml`, the toolchain or
-  formatter files, `.gitattributes`, `.github/`, `scripts/`, `conformance/`, `spec/` or `std/` (most
+  formatter files, `deny.toml`, `.gitattributes`, `.github/`, `.cargo/`, `.config/`, `scripts/`, `conformance/`, `spec/` or `std/` (most
   crates' tests read the corpus and the specification, and `ratio-lang` embeds `std/`), or any path
   outside a package that is not known to be Rust-free (`docs/**/*.md`, `CHANGELOG.md`,
   `CONTRIBUTING.md`, `LICENSE`). `README.md` is read by the CLI's tests and affects `ratio-cli` and
@@ -122,7 +122,7 @@ labels, matrices, env, a `.yaml` file) and requires the guard to catch it.
 | --- | --- | --- |
 | `rust` | Windows leg: `imperium-local`; the Linux and macOS legs hosted | the other two legs are the cross-platform check |
 | `changes` | hosted | `cargo metadata` and the base-commit scripts run on Linux, and it must not wait on a runner |
-| `conformance`, `msrv`, `docs`, `license`, `workflows` | hosted | Linux jobs (`docs` and `workflows` use Docker-based actions) |
+| `conformance`, `msrv`, `docs`, `license`, `workflows` | hosted | Linux jobs (`workflows` runs actionlint in a Docker container) |
 | `CI gate`, `release` | hosted | the required gate and the release never depend on a local machine |
 
 This repository has no merge queue or merge train. If one is added, its `merge_group` events and

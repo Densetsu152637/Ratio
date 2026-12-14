@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Runner routing (scripts/ci/check-runner-routing.py enforces it). A `runs-on` is a hosted label, a
@@ -134,7 +134,9 @@ jobs:
       - uses: ./.github/actions/sccache
       # cargo-nextest runs the tests in parallel across test binaries (.config/nextest.toml);
       # check-rust.sh falls back to `cargo test` without it and runs the doctests with `cargo test --doc`.
+      # A failed install is tolerated: check-rust.sh then runs the plain test command.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        continue-on-error: true
         with:
           tool: cargo-nextest@0.9.152
       - shell: bash
