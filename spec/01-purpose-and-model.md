@@ -212,7 +212,33 @@ number from a single turn-global sequence, in the order the events happen:
 - **readings**: each wall-clock reading (`time.now`, `time.since`, `time.today`), which replay
   answers from the tape, and, at the start of the turn, the digest of each package's stored state
   (keyed when labelled in a headless tape), which replay checks against the replaying session's
-  store: state is read from that store and never from a tape.
+  store: state is read from that store and never from a tape;
+- **write-ahead and clock events** (version 10, for resume by replay): immediately before it
+  issues an input-bearing call that has no admission (an operation, `session.ask` included; an
+  approval or `declassify`; a program's `model.count_tokens`), the tape host records an `issue`
+  event with the call's key and built-in name, so that every call that may have run has a line
+  on the tape before it starts (an admitted call's line is its admission); when a branch enters
+  a `with timeout` scope, a `timer` event (the branch, the scope and the time since the turn
+  started); when a `time.sleep` or a retry's backoff starts, a `sleep` event (the branch, its
+  point and the time). A full replay ignores the times. A resumed turn (stage 27) also records a
+  `resume` event at the join, an `interrupted` event for each call the cut left open (answered,
+  failed or re-issued), the `ended` outcome `interrupted` for an open call whose scope was
+  cancelled, and a `honoured` event for a recorded approval it did not ask again.
+
+The **write-ahead rule**: on load, every entry of a version 10 tape (but a session-cache hit's)
+must follow its call's `admit` or `issue`. A call is **open** when the tape holds an `issue` for
+it, or an `admit` not followed by a `refuse` or a `wait` of its key, and neither its entry nor an
+`ended` outcome: one definition, shared by `verify` and the resumed run. The version 10 events are
+checked like every other: an `issue` names a call of a frame already open, is never admitted, and
+is issued again only after an `interrupted … "reissued"`; a `timer`'s scope and a `sleep`'s point
+are named once, a `timeout` follows its scope's `timer`, and times never decrease; `interrupted`
+and the `interrupted` outcome follow a `resume`, name a call open at it, once per `resume`, and
+are followed by completions charging every reservation the call still held all it held, before
+its entry or its next admission; a call open at a `resume` is admitted or issued again only after
+`reissued`; `failed` needs an entry that is a `ToolFailed` with `data.interrupted: true`; a
+`honoured` event follows a `resume`, once per key, and names an approval or `declassify` answered
+with a Boolean before that `resume` and never ended. A call refused after its last admission (a
+part-way refusal) needs no entry or outcome.
 
 A hit on a `session`-scoped cache entry also records the entry's value, as an entry whose request
 digest is `cache` (chapter 06, `control`).
@@ -238,10 +264,13 @@ lift a limit on what the replay really consumes (chapter 07, T13).
 host compresses and decompresses the file, and the library reads and writes the uncompressed
 lines.
 
-- The format is `TAPE_VERSION` 8 since the `model.chat` entry change (a plain `model.chat` is taped as the host's reply facts: text, usage and finish; chapter 10, *Versions*); 7, slice X, added the `select` event of a choice of examples (slice C added the `fit` event; chapter 10,
+- The format is `TAPE_VERSION` 10 since stage 27's slice S1 (the write-ahead `issue` event, the
+  `timer` and `sleep` events and the lines a resumed turn writes, above); 9 recorded a model's
+  tool calls and their results, 8 changed the `model.chat` entry (a plain `model.chat` is taped as the host's reply facts: text, usage and finish; chapter 10, *Versions*); 7, slice X, added the `select` event of a choice of examples (slice C added the `fit` event; chapter 10,
   *Versions*, lists what each version added: stage 11b the cache, `par_fold` delivery, clock,
-  reading and stored-state events and the `cache` entries); a reader refuses a tape of another
-  version by its version.
+  reading and stored-state events and the `cache` entries). Versions 8 and 9 still read and
+  replay (they hold no version 10 line, and one holding such a line is refused); a reader refuses
+  a tape of any other version by its version. Only a version 10 tape can be resumed.
 - A response body above 1 KiB is stored once per tape, in a blob line named by its BLAKE3 digest,
   and entries refer to it; in the journal, a `ratio_effect` whose body is already journalled (a
   `tool_finished` payload, a conversation message) refers to that event instead of copying it.

@@ -1,12 +1,25 @@
 # The Ratio specification
 
-Version: draft 0.47 (2026-12-13). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.48 (2026-12-14). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.47.** A model's tool calls cross the host boundary (R-HOST5): `HOST_API_VERSION`
+**Changes in draft 0.48.** Tape version 10 (stage 27, resume by replay, slice S1): the format
+resume needs, settled before 1.0 freezes `TAPE_VERSION`. No grammar, checker, built-in, IR or host
+API change (`HOST_API_VERSION` stays 5, the IR version 2).
+
+- Chapter 01, *The turn sequence*: the write-ahead `issue` event before every input-bearing call
+  that has no admission (operations, `session.ask` included; approvals and `declassify`; a
+  program's count), the `timer` and `sleep` events, and the lines a resumed turn writes
+  (`resume`, `interrupted`, `honoured`, the `ended` outcome `interrupted`); the write-ahead rule,
+  the definition of an open call, and the load rules of the new events; a part-way refusal needs
+  no entry. *Tape storage*: version 10; versions 8 and 9 still read; only version 10 resumes.
+- Chapter 10, *Versions*: `TAPE_VERSION` 10 and `RESUMES_TAPE_VERSIONS`; stage 27's row names its
+  six slices and the S1 → 1.0 edge.
+
+**Changes in draft 0.47** (kept for reference). A model's tool calls cross the host boundary (R-HOST5): `HOST_API_VERSION`
 5 and `TAPE_VERSION` 9. No grammar change, no new checker code, no new built-in or shared type;
 the IR version stays 2 and no package hash changes.
 

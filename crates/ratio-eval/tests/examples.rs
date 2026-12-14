@@ -925,7 +925,7 @@ fn a_crafted_select_event_is_refused_or_diverges() {
 /// is refused by its version; the version is 9 (8 still reads).
 #[test]
 fn a_tape_of_another_version_is_refused() {
-    assert_eq!(ratio_eval::tape::TAPE_VERSION, 9);
+    assert_eq!(ratio_eval::tape::TAPE_VERSION, 10);
     let p = main_program();
     let rec = run(&p, "1,0", 3, 0.0, true);
     let o = support::value(&p, "ranked", Vec::new());
