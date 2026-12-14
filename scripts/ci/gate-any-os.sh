@@ -7,18 +7,24 @@
 #   - a leg concluded `success`            -> the family passes now; slower or stuck legs are ignored;
 #   - every leg completed, none succeeded  -> the family fails (a skipped leg counts as not green);
 #   - otherwise (a leg running or queued, or no leg listed yet) -> wait, until the deadline.
-# Legs of a family are the jobs named `<family>` or `<family> (...)` (a matrix) or `<family> / ...`
-# (a reusable workflow's jobs). The caller names the families that should run in FAMILIES (those whose
-# code exists and was not skipped by the documentation fast path). Pushes, merge groups, pull requests
+# Legs of a family are the jobs named `<family>` or `<family> (...)` (a matrix leg per OS of ONE test)
+# or `<family> / ...` (a reusable workflow's jobs). Only like-for-like legs belong to a family: a test
+# that runs on one OS only, or a different test per OS, is not a family but a REQUIRED_JOBS entry,
+# an exact job name that must succeed. The caller names the families that should run in FAMILIES (those
+# whose code exists and was not skipped by the documentation fast path). Pushes, merge groups, pull requests
 # into main and tags never come here: their gate (gate.sh) needs every leg.
 #
-# Env: FAMILIES (space separated; empty passes at once), REPO, RUN_ID, GH_TOKEN (gh reads the jobs),
+# Env: FAMILIES (`;` separated; empty passes at once), REQUIRED_JOBS (`;` separated exact job names that
+#      must succeed, e.g. a Linux-only end-to-end test), REPO, RUN_ID, GH_TOKEN (gh reads the jobs),
 #      POLL_SECONDS (default 30), DEADLINE_SECONDS (default 7200).
 # Test hook: JOBS_FILE holds tab separated "name status conclusion" lines instead of the API, and the
 #      script judges them once: exit 0 pass, 1 a family failed, 2 still pending.
 set -euo pipefail
 
-families="${FAMILIES:-}"
+split() { tr ';' '
+' <<< "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true; }
+families="$(split "${FAMILIES:-}")"
+required="$(split "${REQUIRED_JOBS:-}")"
 poll="${POLL_SECONDS:-30}"
 deadline=$((SECONDS + ${DEADLINE_SECONDS:-7200}))
 
@@ -33,10 +39,11 @@ jobs_tsv() {
 
 # judge: prints one line per family and sets verdict to pass, fail or pending.
 judge() {
-  local tsv fam legs ok done total
+  local tsv fam job legs ok done total
   tsv="$(jobs_tsv)"
   verdict=pass
-  for fam in $families; do
+  while IFS= read -r fam; do
+    [ -n "$fam" ] || continue
     legs="$(awk -F'\t' -v f="$fam" '$1 == f || index($1, f " (") == 1 || index($1, f " / ") == 1' <<< "$tsv")"
     total="$(grep -c . <<< "$legs" || true)"
     ok="$(awk -F'\t' '$3 == "success"' <<< "$legs" | grep -c . || true)"
@@ -50,7 +57,20 @@ judge() {
       echo "$fam: waiting ($done of $total legs finished, none green)"
       [ "$verdict" = fail ] || verdict=pending
     fi
-  done
+  done <<< "$families"
+  while IFS= read -r job; do
+    [ -n "$job" ] || continue
+    legs="$(awk -F'	' -v j="$job" '$1 == j' <<< "$tsv")"
+    if awk -F'	' '$3 == "success"' <<< "$legs" | grep -q .; then
+      echo "$job: passed (required)"
+    elif awk -F'	' '$2 == "completed"' <<< "$legs" | grep -q .; then
+      echo "::error::$job: required job did not succeed"
+      verdict=fail
+    else
+      echo "$job: waiting (required)"
+      [ "$verdict" = fail ] || verdict=pending
+    fi
+  done <<< "$required"
 }
 
 while :; do

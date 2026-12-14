@@ -2,7 +2,8 @@
 # Per-platform stability markers for `experimental`. Run by ci.yml's `stable-markers` job after a
 # push to experimental, once every other job of the run has finished. For each OS (windows, linux,
 # macos) whose legs ALL passed for this commit, it moves the lightweight tag `experimental-stable-<os>`
-# to the commit (PATCH with force, POST when missing); an OS that failed or did not run keeps its tag
+# to the commit (PATCH with force, POST when missing), but only forward: never to a commit that is
+# not a descendant of the one the tag holds; an OS that failed or did not run keeps its tag
 # on the last commit that passed. A table of passed, failed or not run, with each tag's commit, goes
 # to the run summary. Nothing moves when an OS-independent job (docs, web, lint, ...) failed.
 #
@@ -14,7 +15,7 @@
 #
 # Env: REPO, RUN_ID, SHA, GH_TOKEN, SELF (this job's own name, left out), SUMMARY (a file; default
 #      $GITHUB_STEP_SUMMARY), LINUX_JOB (optional: the exact name of a Linux-only job whose name has no
-#      platform word, e.g. Imperium-Cloud's `Rust (fmt, clippy, test)`). Test hooks: JOBS_FILE (tab separated "name status conclusion" lines
+#      platform word, e.g. Imperium-Cloud's `Rust (fmt, clippy, test)`). Test hooks: COMPARE_FILE ("old-sha status" lines), JOBS_FILE (tab separated "name status conclusion" lines
 #      instead of the API), TAGS_FILE ("os sha" lines for the current tags) and DRY_RUN=1 (print the
 #      moves instead of calling the API).
 set -euo pipefail
@@ -40,8 +41,26 @@ tag_sha() {
   fi
 }
 
+# A marker only moves forward: the commit it holds must be an ancestor of this one (the compare API
+# says `ahead`, or `identical`), so rerunning an old run cannot move it back. Test hook: COMPARE_FILE
+# holds "old-sha status" lines (a sha it does not list is `ahead`).
+compare_status() {
+  if [ -n "${COMPARE_FILE:-}" ]; then
+    awk -v o="$1" '$1 == o { print $2; f = 1 } END { if (!f) print "ahead" }' "$COMPARE_FILE"
+  else
+    gh api "repos/$REPO/compare/$1...$sha" --jq '.status' 2> /dev/null || echo error
+  fi
+}
+
+# move_tag OS: returns 0 moved, 1 refused by the API, 2 kept (the marker is already ahead of, or
+# diverged from, this commit).
 move_tag() {
-  local os="$1" ref="tags/experimental-stable-$1"
+  local os="$1" ref="tags/experimental-stable-$1" cur status
+  cur="$(tag_sha "$os")"
+  if [ -n "$cur" ]; then
+    status="$(compare_status "$cur")"
+    case "$status" in ahead | identical) ;; *) return 2 ;; esac
+  fi
   if [ -n "${DRY_RUN:-}" ]; then
     echo "would move experimental-stable-$os to $sha"
   elif [ -n "$(tag_sha "$os")" ]; then
@@ -102,13 +121,20 @@ for os in windows linux macos; do
   else state="passed"; fi
   moved=''
   if [ "$state" = passed ] && [ -z "$blocked" ]; then
-    if move_tag "$os"; then moved=yes; else echo "::error::could not move experimental-stable-$os (a tag ruleset may block it)"; moved=blocked; fi
+    rc=0
+    move_tag "$os" || rc=$?
+    case "$rc" in
+      0) moved=yes ;;
+      2) moved=kept ;;
+      *) echo "::error::could not move experimental-stable-$os (a tag ruleset may block it)"; moved=blocked ;;
+    esac
   fi
   at="$(tag_sha "$os")"
   [ "$moved" = yes ] && at="$sha"
   case "$moved" in
     yes) at="\`${at:0:12}\` (moved here)" ;;
     blocked) at="\`${at:0:12}\` (move refused: check the tag rules)" ;;
+    kept) at="\`${at:0:12}\` (kept: not older than this commit)" ;;
     *) if [ -n "$at" ]; then at="\`${at:0:12}\`"; else at="no marker yet"; fi ;;
   esac
   echo "| $os | $state | ${pass[$os]} | ${fail[$os]} | $at |" >> "$summary"

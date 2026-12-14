@@ -12,7 +12,7 @@ t=$'\t'
 expect() {
   local what="$1" want="$2" families="$3" got=0
   cat > "$file"
-  FAMILIES="$families" JOBS_FILE="$file" bash "$script" > /dev/null 2>&1 || got=$?
+  REQUIRED_JOBS="${REQUIRED_JOBS:-}" FAMILIES="$families" JOBS_FILE="$file" bash "$script" > /dev/null 2>&1 || got=$?
   if [ "$got" != "$want" ]; then
     echo "FAILED: $what: exit $got, expected $want" >&2
     exit 1
@@ -43,7 +43,7 @@ expect "no leg listed yet" 2 rust < /dev/null
 expect "a skipped family is not green" 1 rust <<EOF2
 rust${t}completed${t}skipped
 EOF2
-expect "each family needs its own green leg" 1 "rust limits" <<EOF2
+expect "each family needs its own green leg" 1 "rust;limits" <<EOF2
 rust (ubuntu-22.04)${t}completed${t}success
 limits (ubuntu-22.04)${t}completed${t}failure
 limits (macos-latest)${t}completed${t}failure
@@ -52,8 +52,24 @@ expect "a similarly named job is not a leg" 1 limits <<EOF2
 limits-dbus${t}completed${t}success
 limits (macos-latest)${t}completed${t}failure
 EOF2
-expect "a reusable workflow's legs count" 0 presence-e2e <<EOF2
-presence-e2e / presence e2e (linux)${t}completed${t}failure
-presence-e2e / presence check on a headless runner (windows-latest)${t}completed${t}success
+H="presence-e2e / presence check on a headless runner"
+L="presence-e2e / presence e2e (linux)"
+expect "a reusable workflow's headless legs form a family" 0 "$H" <<EOF2
+${H} (macos-latest)${t}completed${t}failure
+${H} (windows-latest)${t}completed${t}success
 EOF2
+REQUIRED_JOBS="$L" expect "the Linux-only e2e failed, a headless leg is green: fails" 1 "$H" <<EOF2
+${L}${t}completed${t}failure
+${H} (windows-latest)${t}completed${t}success
+EOF2
+REQUIRED_JOBS="$L" expect "the Linux-only e2e still runs: waits" 2 "$H" <<EOF2
+${L}${t}in_progress${t}
+${H} (windows-latest)${t}completed${t}success
+EOF2
+REQUIRED_JOBS="$L" expect "the Linux-only e2e and a headless leg passed" 0 "$H" <<EOF2
+${L}${t}completed${t}success
+${H} (windows-latest)${t}completed${t}success
+${H} (macos-latest)${t}completed${t}failure
+EOF2
+REQUIRED_JOBS="$L" expect "the required job is missing: waits" 2 "" < /dev/null
 expect "no families wanted" 0 "" < /dev/null

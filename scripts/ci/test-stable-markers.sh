@@ -15,7 +15,7 @@ printf '%s\n' "$tags" > "$dir/tags"
 check() {
   local what="$1" want="$2" grep_for="$3" out moved
   cat > "$dir/jobs"
-  out="$(SHA=bbbbbbbbbbbbbbbb JOBS_FILE="$dir/jobs" TAGS_FILE="$dir/tags" DRY_RUN=1 SUMMARY="$dir/sum" bash "$script")"
+  out="$(SHA=bbbbbbbbbbbbbbbb COMPARE_FILE="${COMPARE_FILE:-/dev/null}" JOBS_FILE="$dir/jobs" TAGS_FILE="$dir/tags" DRY_RUN=1 SUMMARY="$dir/sum" bash "$script")"
   moved="$(sed -n 's/^would move experimental-stable-\([a-z]*\) to .*/\1/p' <<< "$out" | tr '\n' ' ' | sed 's/ $//')"
   if [ "$moved" != "$want" ] || { [ -n "$grep_for" ] && ! grep -qF -- "$grep_for" "$dir/sum"; }; then
     echo "FAILED: $what: moved '$moved', expected '$want'; summary:" >&2
@@ -98,4 +98,32 @@ $(all_ok)
 CI gate${t}completed${t}failure
 rust (ubuntu-22.04)${t}completed${t}success
 rust (macos-latest)${t}completed${t}failure
+EOF2
+
+# A marker never moves backwards: an old run rerun finds the tag already ahead of its commit.
+printf 'aaaaaaaaaaaa behind
+' > "$dir/cmp"
+COMPARE_FILE="$dir/cmp" check "the marker is ahead of this commit (an old run rerun): nothing moves" "" "kept: not older" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}completed${t}success
+rust (windows-latest)${t}completed${t}success
+EOF2
+printf 'aaaaaaaaaaaa diverged
+' > "$dir/cmp"
+COMPARE_FILE="$dir/cmp" check "the marker diverged from this commit: nothing moves" "" "kept: not older" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}completed${t}success
+EOF2
+printf 'aaaaaaaaaaaa error
+' > "$dir/cmp"
+COMPARE_FILE="$dir/cmp" check "the compare API failed: nothing moves" "" "kept: not older" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}completed${t}success
+EOF2
+printf 'aaaaaaaaaaaa identical
+' > "$dir/cmp"
+COMPARE_FILE="$dir/cmp" check "the marker already holds this commit" "windows linux" "" <<EOF2
+$(all_ok)
+rust (ubuntu-22.04)${t}completed${t}success
+rust (windows-latest)${t}completed${t}success
 EOF2

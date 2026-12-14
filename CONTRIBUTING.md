@@ -37,20 +37,25 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `mai
 faster; merging `experimental` into `main`, a pull request into `main`, pushes and the merge group
 need every leg (Linux, Windows, macOS) of `rust` green, and `release.yml` needs `main`'s push run to
 have succeeded, so a release tag always has a fully green run behind it. `needs:` would wait for a
-stuck macOS runner, so two jobs carry the check name `CI gate`, exclusive by their `if:`: `gate`
-(needs every job; skipped on a pull request into `experimental`) and `gate-any-os` (the reverse).
+stuck macOS runner, so two gate jobs exist, exclusive by their `if:`: `CI gate` (`gate`; needs every
+job; skipped on a pull request into `experimental`) and `CI gate (experimental)` (`gate-any-os`; the
+reverse). The names differ on purpose: GitHub counts a skipped job as success, so a skipped twin
+named `CI gate` could satisfy a requirement on `CI gate` before the full gate, which waits for
+every leg, has a check run. Tooling that watches a pull request into `experimental` reads
+`CI gate (experimental)`.
 `gate-any-os` needs only the OS-independent jobs (`conformance`, `msrv`, `docs`, `license`,
 `workflows`, `changes`), then `scripts/ci/gate-any-os.sh` polls this run's job list through the API
 (`actions: read`, the workflow's read-only token) every 30 seconds: `rust` passes as soon as one leg
 succeeds, without waiting for the others, which keep running and report as information; it fails
-when every leg finished and none succeeded; the job's 130-minute timeout bounds the wait. The
-skipped twin counts as passing for branch protection. `scripts/ci/test-gate-any-os.sh` tests the
+when every leg finished and none succeeded; the job's 130-minute timeout bounds the wait. `scripts/ci/test-gate-any-os.sh` tests the
 judgement offline.
 
 **Stability markers.** After a push to `experimental` (never a pull request, a fork or a
 self-hosted runner), the `stable-markers` job runs `scripts/ci/stable-markers.sh`. For each OS
 (`windows`, `linux`, `macos`) whose legs all passed for that commit it moves the lightweight tag
-`experimental-stable-<os>` to it (a forced `PATCH` of `git/refs/tags/...`; a `POST` when missing); an
+`experimental-stable-<os>` to it (a forced `PATCH` of `git/refs/tags/...`; a `POST` when missing), only
+forward (the commit the marker holds must be an ancestor of the new one, so rerunning an old run
+cannot move it back); an
 OS that failed or did not run keeps its tag on the last commit that passed, and nothing moves while
 an OS-independent job failed. The run summary tabulates passed, failed, not run and each tag's
 commit. Only that job holds `contents: write`, and it cannot redden the run (`continue-on-error`).

@@ -244,8 +244,10 @@ jobs:
   # `changes` says no Rust package is affected; any other skip, a failure or a cancellation fails
   # the gate.
   #
-  # A pull request into `experimental` has its own gate below (`gate-any-os`), named the same: this
-  # one is skipped there, and gate-any-os is skipped everywhere else, so one `CI gate` check runs.
+  # A pull request into `experimental` has its own gate below (`gate-any-os`, named `CI gate
+  # (experimental)`): this one is skipped there. The names differ so that the only check called
+  # `CI gate` is this gate: a skipped twin of the same name would read as success before this gate,
+  # which waits for every leg, has a check run at all.
   gate:
     name: CI gate
     if: ${{ always() && !(github.event_name == 'pull_request' && github.base_ref == 'experimental') }}
@@ -279,7 +281,7 @@ jobs:
           done
           exit "$status"
 
-  # The `CI gate` of a pull request into `experimental` (experimental PRs iterate faster): the
+  # The `CI gate (experimental)` of a pull request into `experimental` (experimental PRs iterate faster): the
   # OS-independent jobs (conformance, msrv, docs, license, workflows) must pass as in `gate`, but
   # `rust` (Linux, Windows, macOS legs) needs only ONE green leg, and the gate does not wait for the
   # others once it has one, so a stuck macOS runner cannot hold it. `rust` is therefore not in
@@ -288,7 +290,7 @@ jobs:
   # still run and report. A pull request into main, pushes and merge groups use `gate`, which needs
   # every leg, and release.yml needs main's push run to have succeeded.
   gate-any-os:
-    name: CI gate
+    name: CI gate (experimental)
     if: ${{ always() && github.event_name == 'pull_request' && github.base_ref == 'experimental' }}
     needs: [changes, conformance, msrv, docs, license, workflows]
     runs-on: ubuntu-latest
