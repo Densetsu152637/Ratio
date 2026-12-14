@@ -41,12 +41,25 @@ assistant message cut in the middle of a tool call would break the pairing of ca
 | --- | --- | --- | --- | --- |
 | `model.chat` | `(conv: Conversation, tools: ToolSet? = none, opts: GenOpts = {}) -> ModelReply` | Runs a safe point on `conv` (steering, background notices, due compaction), sends the conversation with its system prompt and the offered tools (`tools`, default the frame's offered set, always intersected with the frame's tool set; `opts.tool_choice` as chapter 05), appends the assistant message to `conv`, and returns it. The reply's `tool_calls` are the calls the model requested, in its order, each with its `id` (unique within the reply), `name` and `arguments`, labelled as the reply is and with the arguments' own labels; `finish` is `tool_calls` when the model stopped for them. A reply with tool calls to a `model.chat` offering `tools: []` fails (`ModelFailed`), as does one whose calls have an empty or repeated id or arguments that are not JSON. On the main conversation it streams `text_delta` to clients | `ModelFailed`, `Invalid` (`conv` has unanswered tool calls, belongs to another frame, or is the main conversation before the turn was appended) | `model ×1` |
 | `model.chat_as` | `<T>(conv: Conversation, instructions: Prompt? = none, opts: GenOpts = {}) -> Untrusted<T>` | A structured reply on a conversation: appends `instructions` (if given) as a user message, asks for a `T` with no tools offered, by the mechanisms of `generate_as`, appends the reply, and returns it decoded. The interpreter renders the instructions (chapter 05, rule 6 included) with the `format` part and sends them rendered; no host renders a prompt. The rendered `format` part is always sent as the request's instructions, so a call without `instructions` sends that part alone, and the host appends it to the conversation as the user's message as it would given instructions. A repair sends the instructions again with the reply and its violations as data. `T` may not hold a `Quote` (`C0055`; `Invalid` if one reaches the call): a conversation's messages are not evidence | `SchemaMismatch`, `ModelFailed`, `Invalid` (as `chat`, or a `Quote` in `T`), `Unsupported` (`decoding: constrained` on a model that enforces no schema) | `model ×1..1+repairs` |
-| `model.loop` | `(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult` | The tool-using agent loop: `model.chat`; if the reply has no tool calls, stop; else `tools.dispatch_all` the calls (concurrently when `concurrent` and the engine allows) and repeat; stop early when `until` is given and holds after a step. Returns `{ text, steps, stopped: done \| max_steps \| until, last: ModelReply }` | `ModelFailed` | `model ×1..max_steps`, plus each dispatched tool's own permission |
+| `model.loop` | `(conv: Conversation, max_steps: Int = 50, tools: ToolSet? = none, until: fn(ModelReply) -> Bool = none, concurrent: Bool = true, opts: GenOpts = {}) -> LoopResult` | The tool-using agent loop: `model.chat`; if the reply has no tool calls, stop; else `tools.dispatch_all` the calls (concurrently when `concurrent` and the engine allows) and repeat; stop early when `until` is given and holds after a step. Returns `{ text, steps, stopped: done \| max_steps \| until, last: ModelReply }` | `ModelFailed`, `Invalid` (`max_steps` below 1), and whatever a step's `model.chat` or `tools.dispatch_all` raises | `model ×1..max_steps`, plus each dispatched tool's own permission |
 
 `model.loop` is the native loop's body in one built-in; `std:default` (chapter 08) shows it
-written out in Ratio, which is how a harness changes one part of it. `model.loop` arrives with
-stage 13 (conversations); until then it raises `Unsupported`. `model.chat_as` is evaluated since
-slice D: its request reaches the host's `chat` with its rendered instructions and its schema.
+written out in Ratio, which is how a harness changes one part of it. It is evaluated over the
+seams a program already has: each step is a `model.chat(conv, tools, opts)` and, when the reply
+has tool calls, a `tools.dispatch_all(conv, calls, concurrent)`, both made at the `model.loop`
+call's site exactly as the written-out calls would be (admitted, charged, permission-checked,
+guarded and taped as those calls; a replay drives the loop from their tape entries), so a host
+implements nothing for it beyond `chat` with tool calls and the typed tool answers of
+`HOST_API_VERSION` 5. The order within a step: the reply is counted as a step; a reply without
+tool calls ends the loop (`done`, whatever `until` would say); otherwise its calls are
+dispatched, so the conversation never ends with unanswered calls; then `until`, when given, is
+called with the reply (`until`); then, if `steps` has reached `max_steps`, the loop stops
+(`max_steps`). `text` is the last reply's text and `last` the last reply; the result carries
+the labels of every reply, every tool result and every `until` answer. `max_steps` has no upper
+bound: the frame's budgets end a long loop. `model.loop` does not read `context.pending`: a
+harness that keeps a turn going for a steering message writes the loop out, as `std:default`
+does. `model.chat_as` is evaluated since slice D: its request reaches the host's `chat` with its
+rendered instructions and its schema.
 
 ## Language tasks
 

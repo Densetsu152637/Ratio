@@ -244,7 +244,11 @@ fn a_bad_max_steps_and_a_failed_step_are_errors() {
     );
     let got = shown(&p, &run(&p, "looped", &h));
     assert!(got.starts_with("raise ModelFailed"), "{got}");
-    assert!(dispatched(&h).is_empty());
+    assert_eq!(
+        dispatched(&h),
+        Vec::<Vec<String>>::new(),
+        "no dispatch after a failed step"
+    );
 }
 
 #[test]

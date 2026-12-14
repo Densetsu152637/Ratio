@@ -316,6 +316,17 @@ imports (a selected `std:emperor` importing `std:consul`, both with `main.ratio:
 `Prepared::find(path, name)` searches every package, and which of several same-named items it
 finds is unspecified; `Prepared::find_in(package, path, name)` names the package.
 
+A host builds a value of a prelude enum with `Prepared::enum_value(enum, variant, payload)`:
+the enum fields of an engine read's answer (`session.info`'s `mode` and `effort`,
+`session.plan`'s step `status`, `context.pending`'s `kind`) and of an entry's argument
+(`TaskInput.access`). An enum value is the program's own, by its prepared index, so text in its
+place matches no variant (`is` and `match` see none). Every prelude enum is in every prepared
+program, whether or not the program names it. A payload is a record of fields the variant
+declares (one left out is absent, as in a record literal). An enum the prelude lacks, a variant
+the enum lacks, a payload on a unit variant, none where one is needed, a payload that is not a
+record or one with an undeclared field is refused (`Fault::Invalid`). The host answers each
+field's type itself, as for every other answer.
+
 A host builds a `Json` value (an `eval.task`'s `raw`, an `eval.fixture`) from JSON text with
 `ratio::Value::json_from_str(text, labels)`, by `json.parse`'s rules and limits (at most 16 MiB of
 text, nesting at most 128, at most 1,000,000 elements in a container, integers that fit `Int` as

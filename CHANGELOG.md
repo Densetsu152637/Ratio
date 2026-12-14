@@ -3,6 +3,30 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## Unreleased
+
+Spec draft 0.48. Additive: `HOST_API_VERSION` stays 5 and `TAPE_VERSION` 9.
+
+### Added
+
+- `model.loop` is evaluated (it raised `Unsupported`). Each step is a `model.chat` and, when the
+  reply has tool calls, a `tools.dispatch_all` of them, made at the loop's call site as the
+  written-out calls would be, so they are admitted, charged, permission-checked, guarded and
+  taped as those calls and replay from the tape. A host needs no new method: `chat` with tool
+  calls and the typed tool answers of host API 5 are enough. It stops on a reply without tool
+  calls (`done`), after `max_steps` model calls (`max_steps`, with the last step's calls
+  answered), or when `until` holds after a step (`until`); `max_steps` below 1 is `Invalid`.
+- `Prepared::enum_value(enum, variant, payload)`: a host builds a value of any prelude enum
+  (`PermissionMode`, `Effort`, `StepStatus`, `PendingKind`, `Access`, ...), with a record payload
+  for a variant that has one, so the enum fields of `session.info`, `session.plan` and
+  `context.pending` match `is` and `match` instead of arriving as text.
+
+### Changed
+
+- Every prelude enum is lowered into every program, so a host can build values of enums a
+  program does not name (no IR hash changes: the canonical form names only the enums a package
+  refers to). `LoopStop` joins `RUNTIME_ENUMS`.
+
 ## 0.7.0
 
 Spec drafts 0.40 to 0.47. Besides the host API change below, this release adds:

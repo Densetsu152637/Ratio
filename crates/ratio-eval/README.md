@@ -1005,9 +1005,18 @@ Replay checks the program's `budget` against the `cap` event and takes the node'
 `carry: true` adds the rejected candidate's reply, framed as data, to the next tier's prompt.
 Tests: `tests/cascade.rs`.
 
-**Not in this stage** (it needs the engine's tool loop, stage 13): `model.loop` raises
-`Unsupported`; `model.chat` reaches `Host::chat` and returns the reply text.
-`think.scratchpad`, `think.note` and `think.notes` arrive with a later stage
+**`model.loop`** ([`src/model/agent.rs`](src/model/agent.rs), R-LOOP) is a task over the
+host API 5 seams: each step makes `model.chat(conv, tools, opts)` and, for a reply with tool
+calls, `tools.dispatch_all(conv, calls, concurrent)` as plain host calls at the loop's call
+site (`TaskStep::Host`), so each is admitted, permission-checked, guarded and taped as the
+written-out call and a replay drives the loop from those entries. It ends on a reply without
+calls (`done`), when `until` holds after a step that dispatched calls (`until`), or after
+`max_steps` model calls (`max_steps`, the last step's calls answered). A host builds the enum
+values engine reads return (`session.info`, `session.plan`, `context.pending`) with
+`Prepared::enum_value`; every prelude enum is in every prepared program. Tests:
+`tests/model_loop.rs` (including Imperium's Aedile harness as a fixture).
+
+**Not in this stage:** `think.scratchpad`, `think.note` and `think.notes` arrive with a later stage
 (`Unsupported`). `think.clarify` and the engine reads (`window`, `resolve`, `list`, `current`,
 `can_reason`, and `model.count_tokens` of a conversation) are host operations.
 
