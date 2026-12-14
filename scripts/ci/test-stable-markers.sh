@@ -77,3 +77,25 @@ $(all_ok)
 stable-markers${t}in_progress${t}
 rust (ubuntu-22.04)${t}completed${t}success
 EOF2
+
+# A Linux-only repository names its one build job without a platform word (LINUX_JOB).
+LINUX_JOB="Rust (fmt, clippy, test)" check "LINUX_JOB leg passed" "linux" "| linux | passed | 1 |" <<EOF2
+Changes${t}completed${t}success
+Rust (fmt, clippy, test)${t}completed${t}success
+CI gate${t}completed${t}success
+EOF2
+LINUX_JOB="Rust (fmt, clippy, test)" check "LINUX_JOB skipped (documentation fast path): nothing moves" "" "| linux | not run |" <<EOF2
+Changes${t}completed${t}success
+Rust (fmt, clippy, test)${t}completed${t}skipped
+EOF2
+LINUX_JOB="Rust (fmt, clippy, test)" check "LINUX_JOB failed" "" "| linux | failed |" <<EOF2
+Changes${t}completed${t}success
+Rust (fmt, clippy, test)${t}completed${t}failure
+EOF2
+
+check "a red CI gate (another OS failed) does not hold back the passing OS" "linux" "" <<EOF2
+$(all_ok)
+CI gate${t}completed${t}failure
+rust (ubuntu-22.04)${t}completed${t}success
+rust (macos-latest)${t}completed${t}failure
+EOF2

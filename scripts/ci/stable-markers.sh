@@ -10,8 +10,11 @@
 # `macos` (`rust (macos-latest)`, `presence-e2e / ... (linux)`); the other jobs are OS-independent.
 # An OS with a leg still running is `not finished` and does not move. Needs gh for the API only.
 #
+# The `CI gate` job is left out too: it fails when any OS fails, which must not hold back the other OSes.
+#
 # Env: REPO, RUN_ID, SHA, GH_TOKEN, SELF (this job's own name, left out), SUMMARY (a file; default
-#      $GITHUB_STEP_SUMMARY). Test hooks: JOBS_FILE (tab separated "name status conclusion" lines
+#      $GITHUB_STEP_SUMMARY), LINUX_JOB (optional: the exact name of a Linux-only job whose name has no
+#      platform word, e.g. Imperium-Cloud's `Rust (fmt, clippy, test)`). Test hooks: JOBS_FILE (tab separated "name status conclusion" lines
 #      instead of the API), TAGS_FILE ("os sha" lines for the current tags) and DRY_RUN=1 (print the
 #      moves instead of calling the API).
 set -euo pipefail
@@ -48,7 +51,7 @@ move_tag() {
   fi
 }
 
-tsv="$(jobs_tsv | awk -F'\t' -v self="$self" '$1 != self')"
+tsv="$(jobs_tsv | awk -F'\t' -v self="$self" '$1 != self && $1 != "CI gate"')"
 
 # os-of NAME: windows, linux, macos, or empty for an OS-independent job.
 os_of() {
@@ -56,6 +59,7 @@ os_of() {
     *windows*) echo windows ;;
     *macos*) echo macos ;;
     *ubuntu* | *linux*) echo linux ;;
+    *) if [ -n "${LINUX_JOB:-}" ] && [ "$1" = "$LINUX_JOB" ]; then echo linux; fi ;;
   esac
 }
 
@@ -105,7 +109,7 @@ for os in windows linux macos; do
   case "$moved" in
     yes) at="\`${at:0:12}\` (moved here)" ;;
     blocked) at="\`${at:0:12}\` (move refused: check the tag rules)" ;;
-    *) at="${at:+\`${at:0:12}\`}${at:-no marker yet}" ;;
+    *) if [ -n "$at" ]; then at="\`${at:0:12}\`"; else at="no marker yet"; fi ;;
   esac
   echo "| $os | $state | ${pass[$os]} | ${fail[$os]} | $at |" >> "$summary"
 done
