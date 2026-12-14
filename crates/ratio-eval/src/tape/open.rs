@@ -288,20 +288,32 @@ mod tests {
         let sub = format!("{K}~1");
         // A part-way refusal, before and after its give-back.
         assert_eq!(open(&[admit(K), refuse(&sub)], &[]), Vec::<String>::new());
-        assert_eq!(open(&[admit(K), refuse(&sub), complete(K)], &[]), Vec::<String>::new());
+        assert_eq!(
+            open(&[admit(K), refuse(&sub), complete(K)], &[]),
+            Vec::<String>::new()
+        );
         // An embed that gave back and waited.
-        assert_eq!(open(&[admit(K), complete(K), wait(K)], &[]), Vec::<String>::new());
+        assert_eq!(
+            open(&[admit(K), complete(K), wait(K)], &[]),
+            Vec::<String>::new()
+        );
         // Only `wait` (or `cap`).
         assert_eq!(open(&[wait(K)], &[]), Vec::<String>::new());
         // Answered, or ended.
-        assert_eq!(open(&[admit(K), complete(K)], &[(K, 2)]), Vec::<String>::new());
+        assert_eq!(
+            open(&[admit(K), complete(K)], &[(K, 2)]),
+            Vec::<String>::new()
+        );
         assert_eq!(open(&[issue(K)], &[(K, 1)]), Vec::<String>::new());
         let ended = Event::Ended {
             key: K.to_owned(),
             outcome: "aborted".to_owned(),
             digest: None,
         };
-        assert_eq!(open(&[admit(K), complete(K), ended], &[]), Vec::<String>::new());
+        assert_eq!(
+            open(&[admit(K), complete(K), ended], &[]),
+            Vec::<String>::new()
+        );
         // A re-admission after a wait is open again.
         assert_eq!(open(&[admit(K), complete(K), wait(K), admit(K)], &[]), [K]);
     }
