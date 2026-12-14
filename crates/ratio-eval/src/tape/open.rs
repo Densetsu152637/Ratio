@@ -14,8 +14,12 @@
 //! entry: it ran, and its result is unknown). A key whose admission ended in a `refuse` (a
 //! refused call is never issued and records no entry) or in a give-back followed by `wait` (an
 //! admission that waited) is not open, nor is a key with only `cap` or `wait` events.
+//!
+//! Among open calls, the replay tells issued ones from never-issued ones by the number of
+//! distinct reservations (`key`, `key~1`, …) admitted after the key's last `wait` event
+//! ([`OpenCalls::admitted_since_wait`]): an admission that waited gave back all it held.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Event;
 
@@ -25,13 +29,15 @@ pub(crate) fn base(key: &str) -> &str {
 }
 
 /// What the tape says of one call so far.
-#[derive(Clone, Copy, Debug, Default)]
-struct Call {
+#[derive(Clone, Debug, Default)]
+struct Call<'a> {
     issued: bool,
     /// The ordinal of its last `admit`, `refuse` and `wait` event (0: none).
     admit: u64,
     refuse: u64,
     wait: u64,
+    /// The distinct reservations admitted since its last `wait` event.
+    since_wait: HashSet<&'a str>,
     answered: bool,
     ended: bool,
     /// The resume count when this state last changed, and whether the call was open at that
@@ -40,8 +46,8 @@ struct Call {
     open_at_resume: bool,
 }
 
-impl Call {
-    fn open(self) -> bool {
+impl Call<'_> {
+    fn open(&self) -> bool {
         !self.answered
             && !self.ended
             && (self.issued || (self.admit > 0 && self.admit > self.refuse.max(self.wait)))
@@ -51,7 +57,7 @@ impl Call {
 /// The open calls of a tape, followed event by event and entry by entry in the tape's order.
 #[derive(Debug, Default)]
 pub(crate) struct OpenCalls<'a> {
-    calls: HashMap<&'a str, Call>,
+    calls: HashMap<&'a str, Call<'a>>,
     /// Events seen (each event's ordinal).
     seen: u64,
     /// `resume` events seen.
@@ -61,7 +67,7 @@ pub(crate) struct OpenCalls<'a> {
 impl<'a> OpenCalls<'a> {
     /// The state of `key`'s call, about to change: remembers whether it was open at the last
     /// `resume` before the first change after it.
-    fn touch(&mut self, key: &'a str) -> &mut Call {
+    fn touch(&mut self, key: &'a str) -> &mut Call<'a> {
         let resumes = self.resumes;
         let c = self.calls.entry(base(key)).or_insert(Call {
             epoch: resumes,
@@ -80,9 +86,17 @@ impl<'a> OpenCalls<'a> {
         let n = self.seen;
         match ev {
             Event::Issue { key, .. } => self.touch(key).issued = true,
-            Event::Admit { key, .. } => self.touch(key).admit = n,
+            Event::Admit { key, .. } => {
+                let c = self.touch(key);
+                c.admit = n;
+                c.since_wait.insert(key);
+            }
             Event::Refuse { key, .. } => self.touch(key).refuse = n,
-            Event::Wait { key } => self.touch(key).wait = n,
+            Event::Wait { key } => {
+                let c = self.touch(key);
+                c.wait = n;
+                c.since_wait.clear();
+            }
             Event::Ended { key, .. } => self.touch(key).ended = true,
             Event::Resume { .. } => self.resumes += 1,
             _ => {}
@@ -92,11 +106,6 @@ impl<'a> OpenCalls<'a> {
     /// Takes an entry of the tape (an answer for `key`).
     pub(crate) fn entry(&mut self, key: &'a str) {
         self.touch(key).answered = true;
-    }
-
-    /// Whether the call `key` names is open now.
-    pub(crate) fn is_open(&self, key: &str) -> bool {
-        self.calls.get(base(key)).is_some_and(|c| c.open())
     }
 
     /// Whether the call `key` names was open at the last `resume` (never, before one).
@@ -121,6 +130,29 @@ impl<'a> OpenCalls<'a> {
     /// Whether the call `key` names was issued (has an `issue` event).
     pub(crate) fn issued(&self, key: &str) -> bool {
         self.calls.get(base(key)).is_some_and(|c| c.issued)
+    }
+
+    /// Whether the call `key` names has its entry or its `ended` event: it can never be issued
+    /// again.
+    pub(crate) fn finished(&self, key: &str) -> bool {
+        self.calls
+            .get(base(key))
+            .is_some_and(|c| c.answered || c.ended)
+    }
+
+    /// How many distinct reservations of the call `key` names (`key`, `key~1`, …) were
+    /// admitted after its last `wait` event (all of them, without one). Among open calls, the
+    /// replay, which knows how many the call needs, tells an issued call (all admitted) from
+    /// one never issued (fewer).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "R-27 S4 and S5: the resumed run's replay classes its open calls with it"
+        )
+    )]
+    pub(crate) fn admitted_since_wait(&self, key: &str) -> usize {
+        self.calls.get(base(key)).map_or(0, |c| c.since_wait.len())
     }
 
     /// Whether the call `key` names was admitted at least once.
@@ -149,12 +181,20 @@ impl<'a> OpenCalls<'a> {
     }
 }
 
-/// The base keys of the calls open at the end of `events`, given where each entry is among them
-/// (`entry_at`: the number of events before its line), sorted.
+/// The calls open at the end of `events`, given where each entry is among them (`entry_at`:
+/// the number of events before its line): each base key, sorted, with the count of
+/// [`OpenCalls::admitted_since_wait`].
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "R-27 S3: `TapeHost::resume` computes a prefix's open set with it"
+    )
+)]
 pub(crate) fn open_calls<'a>(
     events: &'a [Event],
     entry_at: &'a HashMap<String, usize>,
-) -> Vec<&'a str> {
+) -> Vec<(&'a str, usize)> {
     let mut entries: Vec<(usize, &'a str)> =
         entry_at.iter().map(|(k, at)| (*at, k.as_str())).collect();
     entries.sort_unstable();
@@ -169,7 +209,11 @@ pub(crate) fn open_calls<'a>(
     for (_, k) in next {
         calls.entry(*k);
     }
-    calls.open()
+    calls
+        .open()
+        .into_iter()
+        .map(|k| (k, calls.admitted_since_wait(k)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -219,7 +263,7 @@ mod tests {
             entries.iter().map(|(k, a)| ((*k).to_owned(), *a)).collect();
         open_calls(events, &at)
             .into_iter()
-            .map(str::to_owned)
+            .map(|(k, _)| k.to_owned())
             .collect()
     }
 
@@ -280,7 +324,30 @@ mod tests {
         assert!(c.open_at_resume(K));
         c.entry(K);
         assert!(c.open_at_resume(K), "still the state at the resume");
-        assert!(!c.is_open(K));
+        assert!(c.open().is_empty());
+        assert!(c.finished(K));
         assert!(!c.open_at_resume("turn/e2#0"));
+    }
+
+    #[test]
+    fn reservations_admitted_since_the_last_wait_are_counted() {
+        let sub = format!("{K}~1");
+        let at = HashMap::new();
+        // Both admitted, then given back with a wait, then the first admitted again: 1.
+        let evs = [
+            admit(K),
+            admit(&sub),
+            complete(K),
+            complete(&sub),
+            wait(K),
+            admit(K),
+        ];
+        assert_eq!(open_calls(&evs, &at), [(K, 1)]);
+        // Both admitted, no wait: 2.
+        assert_eq!(open_calls(&[admit(K), admit(&sub)], &at), [(K, 2)]);
+        // A part-way admission: 1.
+        assert_eq!(open_calls(&[admit(K)], &at), [(K, 1)]);
+        // An issued call admits nothing.
+        assert_eq!(open_calls(&[issue(K)], &at), [(K, 0)]);
     }
 }

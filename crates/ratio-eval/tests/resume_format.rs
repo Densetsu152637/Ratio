@@ -389,6 +389,41 @@ fn t4_a_part_way_refusal_needs_no_entry() {
     );
 }
 
+/// T10: the rules only version 10 recordings can meet (the write-ahead check and a `timeout`
+/// needing its `timer`) are not applied to a version 8 or 9 tape, which has no such lines; a
+/// version 10 line in one is refused by its version.
+#[test]
+fn t10_the_version_10_rules_skip_older_tapes() {
+    for v in [8, 9] {
+        accepts(
+            &format!("version {v}: an operation entry without its `issue`"),
+            &tape_v(v, "{}").entry(G, UNIT),
+        );
+        accepts(
+            &format!("version {v}: a timeout without its `timer`"),
+            &tape_v(v, "{}").timeout("turn", 1),
+        );
+        refuses(
+            &format!("version {v}: an `interrupted` outcome"),
+            &tape_v(v, r#"{"tool_calls":1}"#)
+                .admit(K)
+                .complete(K, TOOL)
+                .ended(K, "interrupted"),
+            "version",
+        );
+    }
+    refuses(
+        "version 10: an operation entry without its `issue`",
+        &tape().entry(G, UNIT),
+        "write-ahead",
+    );
+    refuses(
+        "version 10: a timeout without its `timer`",
+        &tape().timeout("turn", 1),
+        "without its `timer`",
+    );
+}
+
 /// T2: every resolution of an interrupted call, as the resumed run writes it.
 #[test]
 fn t2_interrupted_calls_join() {
@@ -688,6 +723,18 @@ fn t4_the_version_10_rules_refuse() {
             .issue(K, "memory.read")
             .issue(K, "memory.read")
             .entry(K, UNIT),
+        "issued twice",
+    );
+    refuses(
+        "a second `issue` after the entry, on a `reissued` never spent",
+        &tape()
+            .issue(K, "memory.read")
+            .resume(10)
+            .interrupted(K, "reissued")
+            .resume(20)
+            .interrupted(K, "answered")
+            .entry(K, UNIT)
+            .issue(K, "memory.read"),
         "issued twice",
     );
     refuses(

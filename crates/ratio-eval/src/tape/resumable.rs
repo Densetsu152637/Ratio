@@ -119,7 +119,10 @@ impl<'a> Resumable<'a> {
                 if self.calls.admitted(key) {
                     return Err(err(i, format!("`{key}` is both admitted and issued")));
                 }
-                if self.calls.issued(key) && !self.reissue.remove(key) {
+                // Once again after each `reissued`, and never once the call has its entry or
+                // its outcome.
+                if self.calls.issued(key) && (self.calls.finished(key) || !self.reissue.remove(key))
+                {
                     return Err(err(i, format!("`{key}` is issued twice")));
                 }
                 if let Some(b) = self.issued.insert(key, builtin.as_str())
@@ -349,14 +352,11 @@ impl<'a> Resumable<'a> {
                 "the interrupted reservation `{key}` is never completed"
             ));
         }
-        let mut keys: Vec<&&str> = self.issued.keys().collect();
-        keys.sort_unstable();
-        for key in keys {
-            if !self.l.entries.contains_key(*key) && !self.l.ended.contains_key(*key) {
-                return Err(format!(
-                    "`{key}` was issued but has neither an answer nor an outcome"
-                ));
-            }
+        // A complete tape leaves no call open (the one definition of an open call).
+        if let Some(key) = self.calls.open().first() {
+            return Err(format!(
+                "`{key}` is open at the end: it was issued or admitted but has neither an answer                  nor an outcome"
+            ));
         }
         for (key, failed) in &self.resolved {
             let ok = match self.l.entries.get(*key) {
