@@ -304,8 +304,26 @@ fn a_version_8_or_9_tape_still_replays() {
     let p = support::prepared(SRC);
     let h = host(Scripted::text("hello there", Labels::NONE), None, None);
     let (live, tape) = record(&p, "whole", &h);
+    // A version 8 or 9 tape holds no write-ahead `issue` lines (version 10 added them): drop
+    // them and renumber the events, as a recorder of that version would have written the same
+    // turn.
     for v in [8, 9] {
-        let old = tape.replacen("{\"tape\":10,", &format!("{{\"tape\":{v},"), 1);
+        let mut next = 0;
+        let old = tape
+            .replacen("{\"tape\":10,", &format!("{{\"tape\":{v},"), 1)
+            .lines()
+            .filter(|l| !l.contains("\"ev\":\"issue\""))
+            .map(|l| match l.strip_prefix("{\"seq\":") {
+                Some(rest) => {
+                    next += 1;
+                    let tail = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                    format!("{{\"seq\":{next}{tail}")
+                }
+                None => l.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join("
+");
         assert!(old.starts_with(&format!("{{\"tape\":{v},")));
         assert_eq!(shown(&p, &replay(&p, "whole", &old)), shown(&p, &live));
     }

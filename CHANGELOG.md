@@ -30,7 +30,16 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
 
 ### Changed
 
-- `TAPE_VERSION` 10: an enum value in a host answer is taped by its enum's and its variant's
+- Tape version 10 (stage 27, resume by replay, slice S1). A recording writes an `issue` event
+  (the call's key and built-in) immediately before every input-bearing call that has no
+  admission (operations, `session.ask`, approvals, `declassify`, a program's count), a `timer`
+  event at every `with timeout` scope entry and a `sleep` event at every sleep or retry backoff.
+  The format also holds the lines a resumed turn will write: `resume`, `interrupted`,
+  `honoured` and the `ended` outcome `interrupted`, each with its load rules. On load, every
+  entry of a version 10 tape (but a session-cache hit's) must follow its `admit` or `issue`.
+  Versions 8 and 9 still read and replay (`READS_TAPE_VERSIONS` is `[8, 9, 10]`); the new
+  `RESUMES_TAPE_VERSIONS` is `[10]`. `tape::Event` is `#[non_exhaustive]`.
+- `TAPE_VERSION` 10, enum values: an enum value in a host answer is taped by its enum's and its variant's
   names (`["e","PendingKind","steering"]`) and rebuilt in the program on replay; versions 8 and
   9 still read, and a version 9 reader refuses a version 10 tape. An answer a recording cannot
   write now fails the turn (it was left off the tape, so only a replay found it missing).
@@ -38,6 +47,11 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
 - Every prelude enum is lowered into every program, so a host can build values of enums a
   program does not name (no IR hash changes: the canonical form names only the enums a package
   refers to). `LoopStop` joins `RUNTIME_ENUMS`.
+
+### Fixed
+
+- A complete tape holding a part-way refusal (`admit k`, `refuse k~1`, no entry: a refused call
+  records none) no longer fails its own end-of-tape check.
 
 ## 0.7.0
 

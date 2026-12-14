@@ -1144,6 +1144,14 @@ fn main(name: Str) -> Int {
     assert_eq!(kind(&p, &same.expect("loads")), "none");
 }
 
+/// `line` with its sequence number one higher: the same event recorded a second time.
+fn next_seq(line: &str) -> String {
+    let (head, rest) = line.split_once("\"seq\":").expect("a seq");
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    let n: u64 = rest[..digits].parse().expect("a number");
+    format!("{head}\"seq\":{}{}", n + 1, &rest[digits..])
+}
+
 /// A tape holding a `fit` event of another shape is refused on load; a consistent event that is
 /// not what the replay recomputes is a divergence; no event at all is one too.
 #[test]
@@ -1185,10 +1193,7 @@ fn a_crafted_fit_event_is_refused_or_diverges() {
         args(400, 3, &b),
         per_byte,
         &[],
-        &with(&format!(
-            "{line}\n{}",
-            line.replacen("\"seq\":1", "\"seq\":2", 1)
-        )),
+        &with(&format!("{line}\n{}", next_seq(&line))),
     );
     let f = r.expect("loads");
     assert_eq!(kind(&p, &f), "Replay", "{}", shown(&p, &f));

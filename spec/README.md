@@ -6,10 +6,12 @@ taint, the IR and core interpreter, the `text` and `re` built-ins with the offlo
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.48.** `model.loop` is evaluated, and a host can build enum values (R-LOOP).
-No grammar change, no new checker code, no new built-in or shared type; `HOST_API_VERSION` stays
-5 and the IR version 2, and no package hash changes. `TAPE_VERSION` is 10 (enum values in host
-answers; the version R-27's resume by replay also takes, the two landing in it together).
+**Changes in draft 0.48.** `model.loop` is evaluated, and a host can build enum values
+(R-LOOP); tape version 10 (stage 27, resume by replay, slice S1) settles the format resume needs,
+before 1.0 freezes `TAPE_VERSION`. No grammar change, no new checker code, no new built-in or
+shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package hash changes.
+`TAPE_VERSION` is 10: enum values in host answers (R-LOOP) and the lines resume by replay needs
+(R-27), the two landing in it together.
 
 - Chapter 06, `model.loop`: evaluated over the existing seams. Each step is a `model.chat` and,
   for a reply with tool calls, a `tools.dispatch_all` of them, both made at the loop's call site
@@ -46,6 +48,14 @@ answers; the version R-27's resume by replay also takes, the two landing in it t
   version 10 tape. A program that called `model.loop` and caught its `Unsupported` now runs the
   loop, so a tape recorded of it by an earlier release diverges on replay. Imperium (pinned at
   ratio-lang 0.7.0) needs a pin bump to 0.8.0 for `model.loop`.
+- Chapter 01, *The turn sequence*: the write-ahead `issue` event before every input-bearing call
+  that has no admission (operations, `session.ask` included; approvals and `declassify`; a
+  program's count), the `timer` and `sleep` events, and the lines a resumed turn writes
+  (`resume`, `interrupted`, `honoured`, the `ended` outcome `interrupted`); the write-ahead rule,
+  the definition of an open call, and the load rules of the new events; a part-way refusal needs
+  no entry. *Tape storage*: version 10; versions 8 and 9 still read; only version 10 resumes.
+- Chapter 10, *Versions*: `TAPE_VERSION` 10 and `RESUMES_TAPE_VERSIONS`; stage 27's row names its
+  six slices and the S1 → 1.0 edge.
 
 **Changes in draft 0.47** (kept for reference). A model's tool calls cross the host boundary (R-HOST5): `HOST_API_VERSION`
 5 and `TAPE_VERSION` 9. No grammar change, no new checker code, no new built-in or shared type;
