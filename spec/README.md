@@ -35,6 +35,16 @@ shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package has
 - Library: every prelude enum is lowered into every program (the canonical form names only the
   enums a package refers to, so no IR hash changes); `LoopStop` joins the enums the interpreter
   builds values of.
+- Chapter 06, *Compaction and pinning*: `context.safe_point` and `context.compact` are declared
+  as plain engine operations in the checker's table, like every other `context.*` built-in that
+  is not itself a rendered model request. They had been declared with the `model` effect kind,
+  which routes a call to the model path, where no request is rendered for them, so a run that
+  called either failed `Unsupported` (the guard had no rule) and never reached the host. They
+  now reach the host as operations; the summary `compact` makes is the engine's compactor's, and
+  its row keeps `model ×1..6` as the budget it may use. Both stay `secrecy_sink`s, so, as before,
+  no statically secret value reaches them. They no longer count as `model` effects for the
+  guarded-effect lint. The closure hash of a package that calls either changes (the built-in
+  table's digest does); no `IR_VERSION` or `HOST_API_VERSION` change.
 - **Readings chosen where the specification was silent:** `until` is not asked after a reply
   without tool calls (`done` wins); the last step's calls are dispatched before a `max_steps`
   stop, so the conversation never ends with unanswered calls; `max_steps` has no upper bound

@@ -479,9 +479,9 @@ fn append_assistant(conv: Conversation, text: Untrusted<Str>) -> () {}
 @local fn snapshot(conv: Conversation) -> Transcript {}
 @local fn system(conv: Conversation) -> Prompt {}
 @local fn system_default(role: AgentRole = root) -> TrustedPrompt {}
-@effect(model) fn safe_point(conv: Conversation) -> SafePoint {}
+fn safe_point(conv: Conversation) -> SafePoint {}
 @local fn pending(conv: Conversation) -> [Pending] {}
-@effect(model) fn compact(conv: Conversation, keep_turns: Int = 2, focus: Str? = none) -> Compaction {}
+fn compact(conv: Conversation, keep_turns: Int = 2, focus: Str? = none) -> Compaction {}
 fn clear_stale(conv: Conversation, older_than_turns: Int = 2) -> Int {}
 fn pin(conv: Conversation, from: Mark, to: Mark? = none, reason: Str) -> Pin {}
 fn unpin(pin: Pin) -> () {}
