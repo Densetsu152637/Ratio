@@ -672,6 +672,7 @@ pub fn sinks(f: &dyn Fixture) {
         logprobs: false,
         raw: false,
         secret: true,
+        thinking_cap: None,
     };
     let r = run_for(
         Arc::clone(&host).generate(frame.clone(), cx, req),
@@ -896,6 +897,7 @@ fn plain_request(model: ModelRef, schema: Option<&str>, require_schema: bool) ->
         logprobs: false,
         raw: false,
         secret: false,
+        thinking_cap: None,
     }
 }
 

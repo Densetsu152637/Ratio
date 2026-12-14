@@ -118,6 +118,11 @@ host answers `tools.dispatch`, `tools.dispatch_all` and `tools.refuse` with type
 pairs with the calls by id. `HOST_API_VERSION` 5 and `TAPE_VERSION` 9 (a version 8 tape still
 replays); `Outcome` joins the runtime enums. Spec draft 0.47.
 
+Host API 6 (R-TC) carries the hard thinking cap: `ModelRequest::thinking_cap` and
+`ChatRequest::thinking_cap` (the resolved `thinking.budget_tokens`) and `Card::thinking_cap` (the
+backend can enforce one); a backend that cannot gets a once-per-site `log.warn`. `HOST_API_VERSION`
+6; `TAPE_VERSION` stays 9. Spec draft 0.48.
+
 Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
 parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`
 section kind a `priority` clause lowers to. Only a package that uses the clause gets a new hash;

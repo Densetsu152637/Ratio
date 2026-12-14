@@ -263,6 +263,8 @@ struct Scheduler {
     states_checked: bool,
     /// The sites a once-per-site warning was made at.
     warned: HashSet<([u8; 32], u32)>,
+    /// The call sites already warned that their model cannot enforce a thinking cap.
+    cap_warned: HashSet<([u8; 32], u32)>,
 }
 
 /// An evaluation, as a future.
@@ -327,6 +329,7 @@ impl Evaluation {
                 seed,
                 states_checked: false,
                 warned: HashSet::new(),
+                cap_warned: HashSet::new(),
             },
         }
     }
@@ -1279,6 +1282,9 @@ impl Scheduler {
                 return;
             }
         }
+        if input.is_none() && !self.tape.as_ref().is_some_and(|t| t.replaying()) {
+            self.warn_thinking_cap(&frame, &call, &key);
+        }
         // A live model call's input is counted first (the host's tokenizer may be async); a
         // replay takes the recorded admission instead. Admission's own count has no effect
         // context: it is the call's, never recorded (slice D).
@@ -1751,6 +1757,41 @@ impl Scheduler {
             | Call::StreamNext
             | Call::StreamCancel => Ok(Vec::new()),
         }
+    }
+
+    /// A request with a hard thinking cap (`thinking.budget_tokens`, host API 6) to a model whose
+    /// card says its backend cannot enforce one: the cap is advisory there, and a `log.warn`
+    /// event names the model once per call site. The call is sent as it was.
+    fn warn_thinking_cap(&mut self, frame: &FrameCtx, call: &Call, key: &EffectKey) {
+        let cap = match call {
+            Call::Model(m) | Call::Stream(m) => m.thinking_cap,
+            Call::Chat(_, c) => c.thinking_cap,
+            _ => None,
+        };
+        let Some(cap) = cap else {
+            return;
+        };
+        let model = model_ref(call);
+        let Ok(card) = self.host.resolve_model(frame, &model) else {
+            return;
+        };
+        if card.card.thinking_cap || !self.cap_warned.insert(key.site) {
+            return;
+        }
+        let message = format!(
+            "`thinking.budget_tokens` ({cap}) is advisory: the backend of the model `{}` cannot enforce a thinking cap",
+            model.0
+        );
+        let ev = crate::host::RatioEvent {
+            builtin: Arc::from("log.warn"),
+            key: key.clone(),
+            args: vec![(Arc::from("message"), Value::text(&message))],
+            secret: false,
+        };
+        if let Some(t) = &self.tape {
+            t.output(&ev);
+        }
+        let _ = self.host.emit(frame, ev);
     }
 
     /// A request that requires its schema enforced (`decoding: constrained`) on a model
