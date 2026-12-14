@@ -49,8 +49,8 @@ seams a program already has: each step is a `model.chat(conv, tools, opts)` and,
 has tool calls, a `tools.dispatch_all(conv, calls, concurrent)`, both made at the `model.loop`
 call's site exactly as the written-out calls would be (admitted, charged, permission-checked,
 guarded and taped as those calls; a replay drives the loop from their tape entries), so a host
-implements nothing for it beyond `chat` with tool calls and the typed tool answers of
-`HOST_API_VERSION` 5. The order within a step: the reply is counted as a step; a reply without
+implements nothing for it beyond `chat` with tool calls, the typed tool answers of
+`HOST_API_VERSION` 5 and `context.pending` (an empty list when nothing is pending). The order within a step: the reply is counted as a step; a reply without
 tool calls ends the loop (`done`, whatever `until` would say); otherwise its calls are
 dispatched, so the conversation never ends with unanswered calls; then `until`, when given, is
 called with the reply (`until`); then, if `steps` has reached `max_steps`, the loop stops

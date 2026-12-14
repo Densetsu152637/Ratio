@@ -16,7 +16,7 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
   reply has tool calls, a `tools.dispatch_all` of them, made at the loop's call site as the
   written-out calls would be, so they are admitted, charged, permission-checked, guarded and
   taped as those calls and replay from the tape. A host needs no new method: `chat` with tool
-  calls and the typed tool answers of host API 5 are enough. It stops on a reply without tool
+  calls, the typed tool answers of host API 5 and an answer to `context.pending` are enough. It stops on a reply without tool
   calls (`done`), after `max_steps` model calls (`max_steps`, with the last step's calls
   answered), or when `until` holds after a step (`until`); `max_steps` below 1 is `Invalid`
   (unlike `std:default`'s `run`, which stops at once). As in `run`, a reply without calls is

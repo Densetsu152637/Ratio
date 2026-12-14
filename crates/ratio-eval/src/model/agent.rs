@@ -11,7 +11,7 @@
 //! plain host calls made at the `model.loop` call's site ([`TaskStep::Host`]), so each is admitted,
 //! charged, permission-checked, guarded and taped exactly as the same call written in the
 //! program, and a replay drives the task through the same answers. A host needs no method of
-//! its own for it.
+//! its own for it, though it must answer `context.pending`.
 //!
 //! The result is labelled with every reply's, every tool result's, every `context.pending`
 //! answer's and every `until` answer's labels: how many steps ran and why the loop stopped

@@ -14,7 +14,7 @@ answers; the version R-27's resume by replay also takes, the two landing in it t
 - Chapter 06, `model.loop`: evaluated over the existing seams. Each step is a `model.chat` and,
   for a reply with tool calls, a `tools.dispatch_all` of them, both made at the loop's call site
   as the written-out calls would be (admitted, charged, permission-checked, guarded and taped as
-  those calls), so a host implements nothing new for it. The order within a step is stated: a
+  those calls), so a host implements nothing new for it beyond answering `context.pending`. The order within a step is stated: a
   reply without calls ends the loop (`done`); otherwise its calls are dispatched, then `until`
   is asked, then `max_steps` is checked. `max_steps` below 1 is `Invalid`; it has no upper bound.
   As the native loop's body and `std:default`'s `run` (chapter 08), a reply without calls is
