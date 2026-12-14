@@ -1961,6 +1961,17 @@ impl Machine {
                     self.mode = Mode::Effect(req);
                     return;
                 }
+                Ok(TaskStep::Host(h)) => {
+                    self.ctl.push(K::Task {
+                        task,
+                        class,
+                        n,
+                        loc,
+                    });
+                    let req = self.effect_request(h.builtin, h.args, h.site, loc, None);
+                    self.mode = Mode::Effect(req);
+                    return;
+                }
                 Ok(TaskStep::Fit(f)) => {
                     self.ctl.push(K::Task {
                         task,

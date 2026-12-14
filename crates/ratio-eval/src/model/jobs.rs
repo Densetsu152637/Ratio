@@ -97,18 +97,6 @@ pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtEr
                 None,
             )?
         }
-        "model.loop" => {
-            return Err(raise(
-                &c.p,
-                Kind::Unsupported,
-                &format!(
-                    "`{b}` needs the engine's conversations and tool loop (stage 13's seams); \
-                     use `model.chat` and `tools.dispatch_all`"
-                ),
-                Labels::NONE,
-                c.loc,
-            ));
-        }
         "model.classify" => {
             let e = ty(c, 0)?;
             let unit_only = c.p.types.get(e as usize).is_some_and(|t| {

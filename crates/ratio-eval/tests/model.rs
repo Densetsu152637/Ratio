@@ -418,17 +418,14 @@ fn model_logprobs_returns_tokens_or_is_unsupported() {
 }
 
 #[test]
-fn model_loop_waits_for_the_engines_conversations_and_chat_as_is_asked() {
+fn chat_as_is_asked() {
+    // `model.loop` is evaluated since R-LOOP (`tests/model_loop.rs`).
     let p = support::prepared(
         r#"
 type A = { a: Int }
 fn main() -> Untrusted<A> { let c = context.current(); model.chat_as::<A>(c) }
-fn looped() -> LoopResult { let c = context.current(); model.loop(c) }
 "#,
     );
-    let h = host(&[]);
-    h.op("context.current", Ok(Value::int(3)));
-    assert_eq!(kind(&p, &run(&p, "looped", &h)), "Unsupported");
     // Slice D: `model.chat_as` reaches the host's `chat`, its schema and its rendered
     // instructions (here only the `format` part) with it, and its reply is validated.
     let h = host(&[r#"{"a":1}"#]);

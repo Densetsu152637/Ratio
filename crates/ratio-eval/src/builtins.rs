@@ -219,6 +219,10 @@ pub(crate) enum TaskStep {
     /// Make a model call, an effect of the built-in's own (stage 12), and resume with its
     /// answer.
     Model(Box<crate::model::Effect>),
+    /// Make a plain host call, an effect as the program would make it by writing the call
+    /// (`model.chat` and `tools.dispatch_all` for `model.loop`), at the task's call site, and
+    /// resume with its answer.
+    Host(Box<HostStep>),
     /// Start a concurrent construct (stage 12) and resume with its result.
     Fork(Box<crate::model::Fork>),
     /// The `fit` decision of a `model.fit` (slice C): recorded on the tape live, compared with
@@ -227,6 +231,15 @@ pub(crate) enum TaskStep {
     /// The choice of a `model.examples` (slice X): recorded on the tape live, compared with the
     /// tape's in replay; the task resumes with [`Resume::Charged`] once it agrees.
     Select(Box<SelectStep>),
+}
+
+/// A plain host call a task makes: the built-in it names and its arguments in that built-in's
+/// parameter order, at the task's own call site.
+#[derive(Debug)]
+pub(crate) struct HostStep {
+    pub builtin: std::sync::Arc<str>,
+    pub args: Vec<Option<Value>>,
+    pub site: u32,
 }
 
 /// A `model.examples`' choice, at the call's site.
