@@ -9,8 +9,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Runner routing (scripts/ci/check-runner-routing.py enforces it). A `runs-on` is a hosted label, a
+# hosted matrix, or `(OWNER_PR && SWITCH) && LOCAL || HOSTED`: OWNER_PR is a pull request from this
+# repository by its owner (never a fork, a bot, a push or a merge group, which always run on
+# GitHub-hosted runners), SWITCH the repository variable IMPERIUM_LOCAL_RUNNERS being `on` (unset
+# means hosted: no runner is registered for this repository until someone registers one and sets
+# the variable, and a job routed to a label nothing serves queues forever), LOCAL the local runner's
+# label (`imperium-local`, Windows; a matrix job names it in its `runner` matrix key, and only the
+# Windows leg has one), HOSTED the usual hosted label. CONTRIBUTING.md has the job table.
 
 jobs:
   # The documentation fast path (scripts/ci/docs-only.sh): a change that touches only
@@ -26,6 +35,14 @@ jobs:
     outputs:
       docs_only: ${{ steps.decide.outputs.docs_only }}
       base_green: ${{ steps.decide.outputs.base_green }}
+      # What a pull request affects (scripts/ci/affected.py); everything else runs everything.
+      rust_affected: ${{ steps.affected.outputs.rust_affected }}
+      rust_packages: ${{ steps.affected.outputs.rust_packages }}
+      rust_syntax_conformance: ${{ steps.affected.outputs.rust_syntax_conformance }}
+      rust_lint_conformance: ${{ steps.affected.outputs.rust_lint_conformance }}
+      rust_spec: ${{ steps.affected.outputs.rust_spec }}
+      rust_eval: ${{ steps.affected.outputs.rust_eval }}
+      rust_cli: ${{ steps.affected.outputs.rust_cli }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,6 +52,10 @@ jobs:
       # job, which runs the full CI and fails the CI gate.
       - name: Test the decision script
         run: bash scripts/ci/docs-only-test.sh
+      # The affected-packages script's tests, as changed by this pull request, and its guard that
+      # every source read across a package boundary is covered by a rule.
+      - name: Test the affected-packages script
+        run: bash scripts/ci/test-affected.sh
       - name: Documentation only, on a green base?
         id: decide
         env:
@@ -61,17 +82,45 @@ jobs:
             fi
           fi
           bash "$script"
+      # Which Rust packages a pull request changes, with their dependents. Pushes, merge groups and
+      # any doubt run everything.
+      - id: affected
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DIFF_BASE: ${{ github.event.pull_request.base.sha }}
+        # On a pull request the BASE commit's copy of the script classifies the change, so a pull
+        # request cannot alter its own classification; a base without a copy runs everything.
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            git cat-file -e "$DIFF_BASE^{commit}" 2> /dev/null || git fetch -q --no-tags --depth=1 origin "$DIFF_BASE"
+            if git show "$DIFF_BASE:scripts/ci/affected.py" > "$RUNNER_TEMP/affected-base.py" 2> /dev/null; then
+              python3 "$RUNNER_TEMP/affected-base.py"
+            else
+              echo "The base commit has no scripts/ci/affected.py: running everything." >&2
+              printf '%s\n' rust_scope=full rust_affected=true rust_packages= rust_syntax_conformance=true \
+                rust_lint_conformance=true rust_spec=true rust_eval=true rust_cli=true >> "$GITHUB_OUTPUT"
+            fi
+          else
+            python3 scripts/ci/affected.py
+          fi
 
-  # fmt, clippy -D warnings and every test, on the three platforms Imperium ships for.
+  # fmt, clippy -D warnings and every test, on the three platforms Imperium ships for. On a pull
+  # request, clippy and the tests cover the affected packages only (RATIO_RUST_PACKAGES).
   rust:
     needs: changes
-    # Runs unless the fast path applies; also runs when `changes` failed (empty outputs).
-    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') }}
+    # Runs unless the fast path applies or nothing Rust is affected; also runs when `changes` failed
+    # (empty outputs).
+    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') && needs.changes.outputs.rust_affected != 'false' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        # `runner` is the local runner for the Windows leg (scripts/ci/check-runner-routing.py).
+        include:
+          - { os: ubuntu-latest, runner: ubuntu-latest }
+          - { os: windows-latest, runner: "imperium-local" }
+          - { os: macos-latest, runner: macos-latest }
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'Densetsu152637' && vars.IMPERIUM_LOCAL_RUNNERS == 'on') && matrix.runner || matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,13 +131,26 @@ jobs:
           toolchain: 1.99.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/sccache
+      # cargo-nextest runs the tests in parallel across test binaries (.config/nextest.toml);
+      # check-rust.sh falls back to `cargo test` without it and runs the doctests with `cargo test --doc`.
+      # A failed install is tolerated: check-rust.sh then runs the plain test command.
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        continue-on-error: true
+        with:
+          tool: cargo-nextest@0.9.152
       - shell: bash
+        env:
+          # Empty runs the whole workspace; on a pull request, the changed packages and their dependents.
+          RATIO_RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
+          RATIO_RUST_EVAL: ${{ needs.changes.outputs.rust_eval }}
+          RATIO_RUST_CLI: ${{ needs.changes.outputs.rust_cli }}
         run: bash scripts/check-rust.sh
 
   # The conformance runner and the spec agreement checks, reported on their own.
   conformance:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') && needs.changes.outputs.rust_affected != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -99,17 +161,22 @@ jobs:
         with:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/sccache
+      # Each step runs unless `changes` says its crate is unaffected (empty on a failed `changes`).
       - name: Conformance corpus
+        if: ${{ needs.changes.outputs.rust_syntax_conformance != 'false' }}
         run: cargo test --locked -p ratio-syntax --test conformance
       - name: Lint corpus
+        if: ${{ needs.changes.outputs.rust_lint_conformance != 'false' }}
         run: cargo test --locked -p ratio-lint --test conformance
       - name: Corpus and specification agree
+        if: ${{ needs.changes.outputs.rust_spec != 'false' }}
         run: cargo test --locked -p ratio-lang --test spec
 
   # The minimum supported Rust version, which matches Imperium's.
   msrv:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.docs_only != 'true' || needs.changes.outputs.base_green != 'true') && needs.changes.outputs.rust_affected != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -120,7 +187,16 @@ jobs:
         with:
           toolchain: "1.89"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo +1.89 check --workspace --all-targets --locked
+      - uses: ./.github/actions/sccache
+      - env:
+          RATIO_RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
+        run: |
+          scope=(--workspace)
+          if [ -n "$RATIO_RUST_PACKAGES" ]; then
+            scope=()
+            for crate in $RATIO_RUST_PACKAGES; do scope+=(-p "$crate"); done
+          fi
+          cargo +1.89 check "${scope[@]}" --all-targets --locked
 
   docs:
     runs-on: ubuntu-latest
@@ -155,9 +231,16 @@ jobs:
         uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
         with:
           args: -color
+      # Only the allowed runs-on forms may reach a local runner (the owner-PR guard and opt-in
+      # switch); the guard's own bypass tests run first.
+      - name: Local runner routing guard
+        run: |
+          bash scripts/ci/test-check-runner-routing.sh
+          python3 scripts/ci/check-runner-routing.py
 
-  # The one check to require. Heavy jobs may be skipped only by the documentation fast path;
-  # any other skip, a failure or a cancellation fails the gate.
+  # The one check to require. Heavy jobs may be skipped only by the documentation fast path or when
+  # `changes` says no Rust package is affected; any other skip, a failure or a cancellation fails
+  # the gate.
   gate:
     name: CI gate
     if: always()
@@ -165,7 +248,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      FAST_PATH: ${{ needs.changes.outputs.docs_only == 'true' && needs.changes.outputs.base_green == 'true' }}
+      FAST_PATH: ${{ (needs.changes.outputs.docs_only == 'true' && needs.changes.outputs.base_green == 'true') || needs.changes.outputs.rust_affected == 'false' }}
       HEAVY: rust=${{ needs.rust.result }} conformance=${{ needs.conformance.result }} msrv=${{ needs.msrv.result }}
       ALWAYS: changes=${{ needs.changes.result }} docs=${{ needs.docs.result }} license=${{ needs.license.result }} workflows=${{ needs.workflows.result }}
     steps:
@@ -177,7 +260,7 @@ jobs:
               success) ;;
               skipped)
                 if [ "$FAST_PATH" != true ]; then
-                  echo "::error::${job%%=*} was skipped outside the documentation fast path"
+                  echo "::error::${job%%=*} was skipped outside the documentation fast path or an unaffected change"
                   status=1
                 fi ;;
               *) echo "::error::${job%%=*}: ${job#*=}"; status=1 ;;

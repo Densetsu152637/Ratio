@@ -1,0 +1,8 @@
+# cargo-nextest settings (scripts/check-rust.sh, CI's `rust` job). Each test runs in its own
+# process, so a test that relies on state shared with another test of its binary would fail here;
+# `cargo test` ran them inside one process. No Ratio test shares a machine-wide resource, so no
+# test group limits parallelism today: add one under [test-groups] when a test needs it.
+
+[profile.default]
+# A hung test stops the run after ten minutes instead of the job's timeout.
+slow-timeout = { period = "60s", terminate-after = 10 }
