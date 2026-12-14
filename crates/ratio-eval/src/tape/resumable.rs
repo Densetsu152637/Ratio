@@ -355,7 +355,7 @@ impl<'a> Resumable<'a> {
         // A complete tape leaves no call open (the one definition of an open call).
         if let Some(key) = self.calls.open().first() {
             return Err(format!(
-                "`{key}` is open at the end: it was issued or admitted but has neither an answer                  nor an outcome"
+                "`{key}` is open at the end: it was issued or admitted but has neither an answer nor an outcome"
             ));
         }
         for (key, failed) in &self.resolved {
