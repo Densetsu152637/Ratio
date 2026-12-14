@@ -1,11 +1,12 @@
 # Design record: resume by replay (stage 27, roadmap node R-27)
 
-Status: proposed, revision 3, for review before implementation. Base: `origin/main` at `df01b4f`
+Status: proposed, revision 4, for review before implementation. Base: `origin/main` at `df01b4f`
 (0.7.0, tape version 9, host API 5). This record is a design note, not specification: the
 specification changes it calls for are listed under [Specification changes](#specification-changes)
 and land with the implementation slices. Revision 2 closes critic round 1 and builds in the owner's
 decisions OD1 to OD4 (see [Owner decisions](#owner-decisions) and [Revision 2](#revision-2-critic-round-1));
-revision 3 closes critic round 2 ([Revision 3](#revision-3-critic-round-2)).
+revision 3 closes critic round 2 ([Revision 3](#revision-3-critic-round-2)); revision 4 closes
+critic round 3 ([Revision 4](#revision-4-critic-round-3)).
 
 ## Problem
 
@@ -67,7 +68,7 @@ across a restart (background commands, browser sessions: see [Risks](#risks-and-
 
 | Question | Decision |
 | --- | --- |
-| How replay hands over to live | A **barrier**: the resumed run answers from the tape; a query whose absence from the tape means "not (yet)" (cancel, timeout, skip, step total) answers so; every effect, and every other scheduling query, the tape cannot answer parks without its width slot, until every entry and write-ahead record of the prefix has been reached; then the run switches to live once, for good. A run that cannot reach the whole prefix diverges and issues nothing live. |
+| How replay hands over to live | A **barrier**: the resumed run answers from the tape; a query whose absence from the tape means "not (yet)" (cancel, timeout, skip, step total) answers so; every effect, and every other scheduling query, the tape cannot answer parks without its width slot (a frame open the prefix lacks included), until every line of the prefix has been consumed; then the run switches to live once, for good. A run that cannot reach the whole prefix diverges and issues nothing live. |
 | In-flight effects at the cut | Ratio knows them exactly from **write-ahead records** (`admit`, and a new `issue` event before every input-bearing call that has no admission: operations, approvals, `declassify`, `session.ask`, counts). Each is resolved once, when the replay reaches it, and its result is delivered at the switch: the host's resolver may give the answer from its journal, or vouch that it may be issued again; otherwise Ratio's per-class default applies (re-issue calls without side effects; fail every other with `ToolFailed`, `data.interrupted: true`, `model.chat` included; OD2). |
 | Valid truncated tape vs corrupt | A **prefix** passes every per-event check `verify` makes today; only the end-of-tape completeness checks are lifted, and what they would have refused becomes the open set. Anything else (a gap, a missing blob, an entry without its write-ahead record, a `truncated` marker, a ledger mismatch, a headless or wrong-mode prefix) is refused. |
 | The switch API | A new constructor, `TapeHost::resume(inner, prefix, ResumeOptions, sink, resolver)`, not a `ReplayOptions` flag and not a `Host` method. |
@@ -330,7 +331,7 @@ pub enum ResumeError {
     Unresumable(String),
     /// The root frame's `wall` cap ran out while the daemon was down: nothing replays and
     /// nothing goes live. Shown as "the turn's time limit ran out while the daemon was down".
-    TimeRanOut { wall: Duration, since_start: Duration },
+    TimeRanOut { wall: Duration, origin: Duration },
 }
 
 impl TapeHost {
@@ -399,7 +400,7 @@ fn resuming(&self) -> bool { false }
 /// The resolution of an open call, asked once when the replay reaches it (before its admission).
 fn interrupted(&self, frame: &FrameCtx, req: &EffectRequest, call: &Call) -> Option<Plan> { None }
 /// The wall time between the turn's start and this evaluation's start (a resumed turn's
-/// `since_start`).
+/// origin `e`, max(`since_start`, the prefix's largest `us`)).
 fn elapsed_before(&self) -> Duration { Duration::ZERO }
 /// When the `with timeout` scope `(branch, scope)` was entered, from its `timer` event
 /// (a resumed turn).
@@ -421,9 +422,13 @@ the `EffectRequest` carries the declassified value its digest binds (`TapeHost::
 ### The resumed run, step by step
 
 1. **Load.** `TapeHost::resume` checks the redaction key, loads the prefix, verifies it in
-   `Prefix` mode (version, headless, mode included), then checks the root `wall` cap from the
-   header against `since_start`: if `since_start` is at or past it, it returns
-   `ResumeError::TimeRanOut` and nothing replays. It computes the open set and seeds the
+   `Prefix` mode (version, headless, mode included), then computes the **resume origin** `e` =
+   max(`since_start`, the largest `us` of any `timer`, `sleep` or `resume` event on the prefix)
+   and checks the root `wall` cap from the header against `e`: if `e` is at or past it, it
+   returns `ResumeError::TimeRanOut` and nothing replays. (`us` values count from the recording
+   scheduler's start `Instant`, `since_start` from the host's journalled turn start on a wall
+   clock that can step; taking the larger keeps `resume.us` monotonic and is the conservative
+   reading under OD3.) It computes the open set and seeds the
    continuation recording: blob names from the prefix (so a body is stored once per joined
    tape), the prefix's header values (seed, mode, root caps, width), and the sequence counter
    with **`p + 1` reserved for the `resume` event**, `p` being the prefix's last event number;
@@ -432,6 +437,9 @@ the `EffectRequest` carries the declassified value its digest binds (`TapeHost::
 2. **Replay phase.** The scheduler runs in replay mode with these differences:
    - an effect whose key has an entry is answered from the tape (request digest checked, labels
      unioned with the replaying host's source labels), with the recorded admission and charge;
+   - every prefix line is **consumed** exactly once, by the replay step that reads it; the
+     table under [Prefix consumption](#prefix-consumption-by-line-kind) lists every line kind,
+     its consuming step, and what happens when the replay meets that step with no line;
    - a scheduling query the prefix answers (`winner`, `first_failure`, `cancel_point`,
      `timeout_point`, `skipped`, `step_total`, `cache_decision`, `cache_outcome`,
      `cache_promotion`, `fold_order`, `clock`, `reading`, `fit`, `select`, `cap`, `admitted_card`,
@@ -455,6 +463,14 @@ the `EffectRequest` carries the declassified value its digest binds (`TapeHost::
        decision can cancel a branch whose prefix entries are still unreached. S4 audits that each
        such query's event is recorded no later than every event that depends on it; one that is
        not would show as a divergence (fail-closed), never as a wrong state;
+   - a **frame open** whose path has a `frame` event is checked against it as in replay; one
+     whose path has none was opened after the cut in the original run (frame events are
+     recorded when the frame opens). `TapeHost::open_frame` (`tape/mod.rs` 2244-2262) today
+     diverges ("the tape has no frame"); in a resume before the barrier the machine instead
+     suspends before `open_frame` (a new suspension at the call in `machine.rs` 4328) and the
+     task parks; after the switch it opens the frame live, with the room the live ledgers then
+     give it, and records its `frame` event. So neither divergence nor a post-cut frame's room
+     depends on replay order;
    - a task waiting at the barrier **parks and releases its width slot** (as a task parked on a
      cache lookup does), and takes one back at the switch in the scheduler's usual order. So
      branches the original run started only after the cut cannot hold the slots prefix
@@ -475,28 +491,47 @@ the `EffectRequest` carries the declassified value its digest binds (`TapeHost::
      in replay): one with no `sleep` event on the prefix started after the cut and waits at the
      barrier, starting its full duration at the switch (its `sleep` event recorded then). One
      with a `sleep` event parks without its slot. When the scheduler would otherwise be
-     quiescent with prefix items unreached, every parked recorded sleep is released (the prefix
-     needs them finished, so they ended before the cut); a recorded sleep still parked at the
-     barrier was open at the cut and ends at its true end, the shifted turn start plus its
-     `sleep` event's `us` plus its duration (at once if past), bounded by its deadline;
-   - emits (output-only effects) are suppressed; deadlines are not armed.
-3. **Barrier.** The phase ends when every entry, `admit` key and `issue` key of the prefix has
-   been reached (counted as the replay consumes them). Then, once: the `resume` event is
-   recorded as `p + 1` with `us` = `since_start` plus the replay's own running time, and sent;
-   the buffered lines (`p + 2` on: honoured markers, interrupted resolutions, ended outcomes,
-   `steps` totals of branches that ended, `timer` events of scopes entered after the cut) are
-   sent in order; timers are armed; emits flow; open-call results are delivered; the waiting
-   queries are decided live and the waiting effects released into the live scheduler. If
+     quiescent with prefix items unreached, the parked recorded sleeps whose branch has a later
+     prefix event (a `sleep`, `timer`, `cancel`, `timeout` or `steps` naming that branch after
+     the sleep's `seq`) are released first, since they surely ended before the cut; only if the
+     run is still quiescent are the other parked recorded sleeps released. A recorded sleep
+     still parked at the barrier was open at the cut and ends at the origin plus
+     min(its `us`, `e`) plus its duration (at once if that is not after the switch point `e`),
+     bounded by its deadline; so its remaining time never exceeds its duration;
+   - **output-only effects** (`session.emit`, `session.notify`, `log.*`, `trace.event`; the
+     `Call::Event` arm, `driver.rs` 1217-1224) are **at most once repeated** (owner decision,
+     no format line):
+     - `full` mode: an output whose `out` line is on the prefix is checked
+       (`TapeHost::output`, `tape/mod.rs` 2639-2652) and suppressed; one with no `out` line,
+       which `output` diverges on today, is held and, at the switch, recorded and emitted;
+     - `default` mode (no `out` lines): every emit is held in its task's queue; when that task,
+       or a task it started after the emit, consumes a later prefix line, the emits it holds
+       from before that point are dropped (they happened before the cut); at the switch the
+       rest are emitted in order. An emit made just before the cut, with no later prefix line in
+       its branch, is emitted a second time;
+   - deadlines are not armed.
+3. **Barrier.** The phase ends when **every line of the prefix has been consumed**: every
+   event of the turn sequence, every entry and every `out` line (blobs are consumed with the
+   entries naming them; header and earlier `resume` lines at load). Nothing of the prefix
+   remains to answer anything after the switch. Then, once: the `resume` event is recorded as
+   `p + 1` with `us` = `e` plus the replay's own running time, and sent; the buffered lines
+   (`p + 2` on: honoured markers, interrupted resolutions, ended outcomes, `steps` totals of
+   branches that ended, `timer` events of scopes entered after the cut) are sent in order; the
+   tape host leaves replay (`replaying()` turns false); timers are armed; held emits flow;
+   open-call results are delivered; parked frame opens, queries and effects are released into
+   the live scheduler. If
    instead the scheduler becomes quiescent (no task runnable, every task done or waiting at the
    barrier) while part of the prefix is unreached, the run fails with a `Replay` divergence
    naming the first unreached key, **having sent nothing to the sink and issued no live effect**
    (R2). A prefix with nothing to reach (a cut right after the header) passes the barrier at once.
    A cut of the resumed run before its barrier leaves the journal holding the original prefix,
    which resumes again.
-4. **Live phase.** The run continues as a recording on the same sink: admissions against the
-   ledgers the prefix and the interruptions left, the reply digest as the `end` line. Prefix
-   decisions still answer the queries they cover (a race the prefix decided stays decided).
-   Package state and session-cache writes happen at the end of the turn as in any live turn: the
+4. **Live phase.** The run continues as a plain recording on the same sink: admissions against
+   the ledgers the prefix and the interruptions left, the reply digest as the `end` line. Every
+   `replaying()`-gated site takes its record-mode path, and no query consults the prefix (it is
+   all consumed), so no prefix event is recorded twice: `verify`'s duplicate checks ("the fit
+   … is recorded twice", "the select … recorded twice", `tape/mod.rs` 3552-3560; "the cascade
+   node … named twice", 3637; "admitted twice", 3683) hold on the joined tape. Package state and session-cache writes happen at the end of the turn as in any live turn: the
    resumed turn is a live turn whose prefix was answered from the tape, not a replay ("a replay
    writes no state" does not apply to it).
 
@@ -505,6 +540,52 @@ replay treats `interrupted` keys from the tape: `answered` and `failed` keys are
 their entries and charged their holds; `reissued` keys charge the lost hold and then admit as the
 second `admit` records. A full replay asks every approval live, `honoured` lines included: they
 are an audit record, never an answer.
+
+### Prefix consumption, by line kind
+
+Every line kind a version 10 prefix can hold, the replay step that consumes it, and the
+resume's rule when the replay reaches that step and the prefix has no such line ("park" = the
+task parks without its slot until the switch, then does it live and records it; "not (yet)" =
+answer as if no event, record nothing).
+
+| Line | Consumed when | Absent before the barrier |
+| --- | --- | --- |
+| header, `resume` (an earlier resume's) | at load | — |
+| `blob` | with the first entry naming it | — |
+| `frame` | the frame opens (`open_frame`) | park (C1) |
+| `state` | the package's state is read at turn start | park |
+| `admit`, `wait`, `refuse`, `cap` | the call reaches admission (`admit` ~1502, `admitted_card` 1256) | park: the call was never issued |
+| `issue` | the call starts | park, as above |
+| entry (`e`) | the call is answered (`answer`) | open call if `admit`/`issue` is on the prefix (resolved, delivered at the switch), else park |
+| `complete` | the call completes and is charged (`charged` 1876) | written for open calls by their resolution |
+| `ended` | the cancelled call's outcome | `interrupted` outcome for cancelled open calls |
+| `reparent` | the drain moves at its frame's close | park the closing task |
+| `cancel` | the branch reaches its recorded point (905-915, 2160) | not (yet) |
+| `steps` | the branch ends (`check_steps`, 2176; control 1307) | the total is buffered |
+| `timeout` | the scope fires at its point (1053) | not (yet) |
+| `skipped` | the construct's branch would start (2116) | not (yet) |
+| `race_won`, `par_failed` | the construct joins (2315) | park the joining task |
+| `fold` | `par_fold` delivers (control 1077) | park past the recorded deliveries (1275 does not fault in a resume) |
+| `cache_miss`, `cache_wait`, `cache_hit`, `cache_cycle` | the lookup (control 378) | park |
+| `cache_done`, `cache_promote`, `cache_leave` | the producer ends or the waiter leaves (control 728, 839) | the producer's cache bookkeeping is deferred to the switch; waiters stay parked |
+| `clock` | the reading (control 169) | park |
+| `reading` | `budget_left()`/`spent()` (control 263) | park |
+| `fit`, `select` | the decision (control 215, 242) | park |
+| `timer` | the scope is entered (`sync_scopes` 1013) | buffered `timer` with the `resume` event's `us` |
+| `sleep` | the sleep starts (control 191) | park; full duration from the switch |
+| `interrupted`, `honoured` (an earlier resume's) | with the key they name (its call reached) | — |
+| `out` (`full` mode) | the output is emitted (`output`) | held to the switch |
+| `truncated`, `end` | never: refused at load | — |
+
+The other `replaying()`-gated sites follow the same split: the stall check (603, 653) becomes
+the barrier's quiescence rule; `record` (686) writes only the buffered kinds above before the
+switch; live input counting (1286) and the rated-model check (1383) apply only to calls on the
+prefix, since the others park before admission; replay-only cancellation (2255) and
+`replay_cancel_after` (control 134) act only on recorded points; cache entry expiry (control 825)
+for entries stored before the switch counts from the switch; `commit` (control 986) runs, as in
+any live turn; the stream abort grace (`stream.rs` 200) is armed only after the switch. S4's
+review checks this table against every `replaying()` site and every `Tape` query in the code
+at the time, and a site the table does not cover is a defect of S4.
 
 ### Interrupted calls (question 1)
 
@@ -570,12 +651,13 @@ twice.
 - `steps` are recounted exactly by the replay (pure computation is deterministic).
 - `wall`: every frame's `wall` deadline is already measured from the scheduler's start, the turn's
   (`driver.rs` `deadline`, `self.started + wall`, an `Instant`). A resumed scheduler measures from
-  a start `since_start` before the resume. Implementation note: `started` is then
-  `resume_instant.checked_sub(since_start)`; where that is `None` (the start would precede what
-  `Instant` can represent in this process), deadlines are computed as
-  `resume_instant + limit.saturating_sub(since_start)` instead, and a zero remainder is a
-  deadline already past. The same applies to timeout scopes and sleeps measured from `us`. The offset is the host's measurement, not
-  the tape's, so a crafted tape cannot lift a `wall` cap. `budget_left().wall` readings after the
+  a start `e` before the resume (the origin of step 1, at least `since_start`). Implementation
+  note: `started` is then `resume_instant.checked_sub(e)`; where that is `None` (the start would
+  precede what `Instant` can represent in this process), deadlines are computed as
+  `resume_instant + limit.saturating_sub(e)` instead, and a zero remainder is a deadline already
+  past. The same applies to timeout scopes and sleeps measured from `us`. The offset is at least
+  the host's measurement; the tape can only make it larger (earlier deadlines), so a crafted
+  tape cannot lift a `wall` cap. `budget_left().wall` readings after the
   switch agree with it.
 - A second resume of a joined tape re-verifies the first resume's `interrupted` events by the same
   rules, so a crafted joined tape cannot charge an interrupted call less than its hold.
@@ -654,7 +736,10 @@ wall time since they started, whether the daemon was running or not.
 - **The start.** The host measures `since_start`: wall time from the turn's start, which RH-16
   journals when the turn begins, to the `resume` call (G6). Ratio trusts the host, which is inside
   the trust boundary, not the tape.
-- **Refusal before replay.** If `since_start` has reached the root frame's `wall` cap,
+- **The origin.** Ratio uses `e` = max(`since_start`, the prefix's largest `us`) for the `resume`
+  line, every deadline and the refusal below, so `resume.us` stays monotonic even when the
+  host's clock stepped back or the two origins differ.
+- **Refusal before replay.** If `e` has reached the root frame's `wall` cap,
   `TapeHost::resume` returns `ResumeError::TimeRanOut` and the host reports the turn failed with
   "the turn's time limit ran out while the daemon was down"; nothing replays and nothing goes
   live.
@@ -663,15 +748,18 @@ wall time since they started, whether the daemon was running or not.
   switch with its ordinary `Budget { which: wall }`.
 - **Deadlines.** "Replay ignores deadlines" (chapter 03) still holds in the replay phase. At the
   switch, every `with timeout` scope still open gets its timer at its true deadline, the shifted
-  start plus its `timer` event's `us` plus its duration; one already past fires at the switch,
+  start plus its `timer` event's `us` plus its duration (remaining time
+  `us + duration - e`, never more than the duration since `us` ≤ `e`); one already past fires at the switch,
   at the point its branch has reached. Scopes entered after the switch are measured normally
   (and record their `timer` event). The effect deadline passed to the host is, as always, the
   earliest of the open scopes' deadlines and the end of the frame's `wall`.
-- **Crafted `us` values.** `verify` keeps `timer` times monotonic, and the resumed run clamps a
-  `timer`'s `us` to `since_start`; a crafted `us` can at most lengthen a soft program timeout,
-  never a `wall` cap, which does not read the tape.
+- **Crafted `us` values.** `verify` keeps `timer` and `sleep` times monotonic, and every `us` is
+  at most `e` by construction, so a scope or sleep open at the cut never gets more remaining time
+  than its duration; a crafted large `us` only raises `e`, which shortens every limit (fail-closed,
+  possibly `TimeRanOut`) and never lifts a `wall` cap.
 - **Sleeps.** A sleep or retry backoff open at the cut ends at its true end, the shifted turn
-  start plus its `sleep` event's `us` plus its duration; one that ended during the downtime ends at
+  start plus its `sleep` event's `us` plus its duration (never more than its duration from the
+  switch); one that ended during the downtime ends at
   the switch (step 2 of [the resumed run](#the-resumed-run-step-by-step)).
 - A timeout that fired before the cut fired at its recorded point (`timeout` event), as in replay.
 
@@ -759,14 +847,20 @@ Each slice is one pull request with its tests and its specification text.
    header first, sink failure handling. Needs nothing (can run beside S1).
 3. **S3, prefix verification and loading.** `verify` `Prefix` mode and the open-set computation;
    `TapeHost::resume` loading and refusing (`ResumeError`: corrupt, version, headless, mode,
-   `TimeRanOut`), the reserved `p + 1`; `open_calls`; the `lib.rs` re-exports. Needs S1.
-4. **S4, the resumed run.** The `Tape` trait additions and `Plan`; scheduler: absence-means-no
-   queries answered "not (yet)", recorded-when-made queries and effects not on the prefix parked
-   at the barrier without their slots, buffered `steps` and `timer` events, parked recorded sleeps, consumption counting, quiescence divergence, the switch
-   (the `resume` line, flush, timers from `timer` events, sleep ends from `sleep` events, emits,
-   delivery), the `wall` offset (`checked_sub`),
-   end-of-turn state and cache writes in resume mode; approval honouring (`Tape::honour` at `start_call`) and
-   `Resolver::approval`.
+   `TimeRanOut` against the origin `e`), the reserved `p + 1`; `open_calls`; the `Resolver` trait
+   with all its defaulted methods (`Unknown`, `AskLive`), `Resolution` and `ApprovalResolution`,
+   since `resume` takes an `Arc<dyn Resolver>` (S4 and S5 only consult it); the `lib.rs`
+   re-exports. Needs S1.
+4. **S4, the resumed run.** The `Tape` trait additions and `Plan`; machine: a suspension before
+   `open_frame`; scheduler: consumption of every prefix line kind per the
+   [consumption table](#prefix-consumption-by-line-kind) (absence-means-no queries answered
+   "not (yet)"; frame opens, recorded-when-made queries and effects not on the prefix parked
+   without their slots; buffered `steps` and `timer` events; parked recorded sleeps with the
+   two-tier release), quiescence divergence, the switch (the `resume` line, flush, leaving
+   replay, timers from `timer` events, sleep ends from `sleep` events, held emits by the
+   at-most-one-repeat rule, delivery), the origin `e` and `wall` offset (`checked_sub`),
+   end-of-turn state and cache writes in resume mode; approval honouring (`Tape::honour` at
+   `start_call`) and `Resolver::approval`.
    Open calls are all treated as `Reissue` in this slice. Needs S2, S3.
 5. **S5, interrupted calls.** `Resolver`'s call methods, `Resolution`, the policy table,
    `ToolFailed` interrupted, charging holds, re-admission, pending user calls, cancelled open
@@ -791,14 +885,16 @@ configured `Honour` or `AskLive`).
 
 | Test | Slice | Checks |
 | --- | --- | --- |
-| T1 no duplicates at any cut | S6 (S4 for model-only programs) | For every cut of every recorded test and `conformance/replay/` tape: no tool call or operation whose call had started before the cut is started again, except those the policy table re-issues; every call never started is started at most once; the reply digest equals the uncut recording's when the scripted host answers deterministically. **This is the stage test at the library level.** |
+| T1 no duplicates at any cut | S6 (S4 for model-only programs without `model.chat`, since S4 re-issues every open call) | For every cut of every recorded test and `conformance/replay/` tape: no tool call or operation whose call had started before the cut is started again, except those the policy table re-issues; every call never started is started at most once; the reply digest equals the uncut recording's when the scripted host answers deterministically. **This is the stage test at the library level.** |
 | T2 policy matrix | S5 | Each row of the interrupted-call table times `Answer`, `Reissue`, `Unknown`: answered, re-issued exactly once, or failed with `ToolFailed`, `data.interrupted: true`, caught by a `try`. Includes `model.chat` under `Unknown`: failed, the scripted conversation not appended again; a pending approval and a pending `session.ask`: asked live after the barrier; an open count: re-issued. Results reach the program only after `live()`. |
 | T3 cancelled open calls | S5 | A call cut while its scope was being cancelled, and an outstanding drain cut while running: `ended interrupted`, charged their holds, never re-issued; the drain fence is released and a later drain call proceeds; a withdrawn approval stays withdrawn. |
 | T4 prefix vs corrupt | S3 | Every line prefix of a valid v10 tape verifies in `Prefix` mode (property over all test tapes). Refused: a sequence gap, a missing blob, an entry without `admit` or `issue` (an approval, `declassify`, `session.ask` and count entry each), a `truncated` line, a ledger mismatch, `interrupted` for a key not open, a second `admit` or `issue` without `reissued`, an interrupted completion under its hold, `honoured` for a non-approval or after-cut key, a `resume` not numbered right after its predecessor, a non-monotonic `timer` or `sleep`, a `sleep` point named twice, a v8 or v9 prefix, a headless prefix, a prefix of another mode. |
 | T5 caps across the join | S5 | A program at its `cost` cap with a model call open at the cut: the hold is charged, the re-issue is refused with `Budget { which: cost }`, and the scripted host's real spend never exceeds the cap. Same for `tool_calls`. |
 | T6 approvals | S4 | Honoured when every condition holds and the resolver says `Honour`: no prompt reaches the scripted host, the program gets the recorded answer, a `honoured` line follows `resume`. The honour check runs at `start_call` through `Tape::honour` and the scripted resolver receives the rebuilt `q`. Asked live (and the same answer resumes) when the resolver says `AskLive` (the default), the rebuilt digest differs (a changed summary; a `declassify` of a **different value under the same `because`**, which `ApprovalRequest` alone cannot tell apart), the resolver's journalled `q` differs from the rebuilt one, the root caps or width differ, or the entry is an error or withdrawn; a different live answer fails as `Replay` with nothing sent and no live call. Never honoured by `TapeHost::replay` in any `ReplayOptions` (rewind, branch, evaluation, lenient), nor in a full replay of a joined tape with `honoured` lines; `session.ask` never honoured. A `declassify` likewise. |
-| T7 time | S3, S4 | `time.now` before the cut equals the recorded reading and after it the live one; `since_start` at or past the root `wall` cap: `ResumeError::TimeRanOut`, nothing replayed, nothing sent; `since_start` near the cap: `wall` runs out at the right point after the switch; a nested frame whose `wall` passed during the downtime fails at the switch; a `with timeout` scope open at the cut fires at its entry time plus its duration (at the switch if already past), a crafted `timer.us` beyond `since_start` is clamped; a scope entered in the replay phase without a prefix `timer` event gets a buffered `timer` with the `resume` event's `us`, and the joined tape (with a later `timeout` for it) verifies in `Complete` mode; a sleep open at the cut ends at its `sleep` event's `us` plus its duration (at the switch if past), a sleep that finished before the cut does not wait, a sleep started after the cut runs its full duration from the switch; `since_start` larger than the process's `Instant` range (`checked_sub` fails) still yields correct deadlines. |
-| T8 joined tapes | S6 | The joined tape replays (with `permute`) and verifies in `Complete` mode; cutting a joined tape and resuming again passes T1. |
+| T7 time | S3, S4 | `time.now` before the cut equals the recorded reading and after it the live one; `since_start` at or past the root `wall` cap: `ResumeError::TimeRanOut`, nothing replayed, nothing sent; `since_start` below the prefix's largest `us` (a clock stepped back, or skewed origins): `resume.us` is at least that `us`, the joined tape verifies, and `TimeRanOut` and deadlines use `e`; a crafted `us` beyond `since_start` raises `e` (earlier limits, never later); `since_start` near the cap: `wall` runs out at the right point after the switch; a nested frame whose `wall` passed during the downtime fails at the switch; a `with timeout` scope open at the cut fires at its entry time plus its duration (at the switch if already past), a crafted `timer.us` or `sleep.us` never gives a scope or sleep more remaining time than its duration; a scope entered in the replay phase without a prefix `timer` event gets a buffered `timer` with the `resume` event's `us`, and the joined tape (with a later `timeout` for it) verifies in `Complete` mode; a sleep open at the cut ends at its `sleep` event's `us` plus its duration (at the switch if past), a sleep that finished before the cut does not wait (a sleep whose branch has a later prefix event is released before any other at quiescence), a sleep started after the cut runs its full duration from the switch; `since_start` larger than the process's `Instant` range (`checked_sub` fails) still yields correct deadlines. |
+| T8 joined tapes | S6 | The joined tape replays (with `permute`) and verifies in `Complete` mode; cutting a joined tape and resuming again passes T1. Over every cut, and in particular a cut right after each non-entry line kind of the [consumption table](#prefix-consumption-by-line-kind) (`frame`, `cap`, `refuse`, `wait`, `clock`, `reading`, `fit`, `select`, `cache_*`, `race_won`, `par_failed`, `fold`, `timeout`, `cancel`, `skipped`, `steps`, `state`, `timer`, `sleep`, `out`), including sequential programs: the joined tape holds no keyed event twice and verifies; a race decided on the prefix is never decided again live. |
+| T15 frames after the cut | S4 | A `with budget` block (and an agent call) that opens after the cut in one `par` branch while another branch still has prefix items: no divergence for 16 `permute` seeds, the frame opens after the switch with the room the live ledgers give it, and the joined tape has its `frame` event once. |
+| T16 emits | S4 | `full` mode: an output on the prefix is not emitted again; a post-cut output reached before the barrier does not diverge and is emitted and recorded once after the switch. `default` mode: an emit followed by a later prefix line in its branch is not emitted again; an emit with no later prefix line is emitted at most twice in all (once before the cut, once after the switch); a post-cut emit is emitted once. No emit reaches the host before `live()`. |
 | T9 barrier | S4 | Before `live()`: no sink write, and no `generate`, `call_tool`, non-user `operate`, `emit` or other output effect reaches the host (approvals asked live and `session.ask` may); an unreachable prefix entry diverges naming it. |
 | T10 versions | S1 | v8 and v9 tapes still replay; a v10 tape round-trips; the v10 events' shapes (`issue` with `b`, `timer`, `sleep`, `resume` with `us`, `interrupted`, `honoured`) are checked on load; a recorded v10 tape has an `issue` for every approval, `declassify`, `session.ask`, count and operation entry. |
 | T11 sink failure | S2 | A failing sink: the turn completes, `resumable()` is false, `tape()` is whole. |
@@ -817,7 +913,8 @@ that a downtime past the `wall` cap fails with the time-ran-out reason.
 - **Host resources do not survive.** A background command, browser session or other host handle
   the prefix obtained refers to the old daemon; after the switch the host answers it `NotFound`
   or `ToolFailed`. RH-16 may refuse to resume a turn whose prefix holds such handles.
-- **A sleep open at the cut may end early** when the replay releases parked recorded sleeps at
+- **A sleep open at the cut may end early** (narrowed by the two-tier release: only sleeps with no
+  later prefix event in their branch remain at risk) when the replay releases parked recorded sleeps at
   quiescence to reach an unreached prefix item that does not in fact depend on it (the release
   cannot tell which sleep the prefix needs). It is then at most shortened, never lengthened, and
   nothing live runs before the barrier; revisit if a program relies on a sleep for correctness.
@@ -828,6 +925,11 @@ that a downtime past the `wall` cap fails with the time-ran-out reason.
   The rules epoch catches narrowed rules, not an unexpressed change of mind (OD1 accepts this).
 - **Downtime counts**, so a turn resumed after a long downtime often fails at once with
   `TimeRanOut`, or fails at the switch on a nested `wall` or a timeout (OD3 accepts this).
+- **Emits may repeat once** (owner decision, C3): in `default` mode an emit made just before the
+  cut with no later prefix line in its branch is emitted again after the switch; in `full` mode an
+  output whose `out` line was written but whose emit the cut stopped is not emitted at all (the
+  line precedes the emit). Exactly-once emits would need a new line before R-1.0 freezes the
+  format.
 - **Streams** re-issued after the cut start over; the client may already have shown part of the
   first attempt's deltas. Imperium's client view is RH-16's.
 - **Conversation digests.** Chat request digests today cover the conversation id, not its chained
@@ -890,3 +992,20 @@ All four are decided (final).
 The version 10 event set to freeze in S1 is: `issue`, `timer`, `sleep`, `resume`, `interrupted`,
 `honoured`, and the `ended` outcome `interrupted`. Buffered `steps` totals use the existing
 `steps` event.
+
+## Revision 4 (critic round 3)
+
+| Finding | Closed in |
+| --- | --- |
+| C1 a frame opened after the cut diverged in `open_frame` (`tape/mod.rs` 2244-2262), order-dependent | Step 2 frame-open bullet (machine suspension before `open_frame`, task parks, opens live after the switch); [consumption table](#prefix-consumption-by-line-kind) `frame` row; S4; T15 |
+| C2 the barrier counted only entries and write-ahead keys; trailing prefix events were re-recorded live and refused by `verify` (3552-3560, 3637, 3683) | Step 3 (barrier = every prefix line consumed); step 4 (plain recording, no prefix lookups, `replaying()` false); [consumption table](#prefix-consumption-by-line-kind) covering every line kind and every `replaying()`-gated site; Decision summary; S4; T8 |
+| C3 output-only effects (`TapeHost::output` 2639-2652; `driver.rs` 1217-1224) | Owner decision, at most one repeat, no format line: step 2 output bullet (`full`: suppress on prefix, hold others to the switch and record; `default`: drop held emits once a later prefix line in the branch is consumed, emit the rest at the switch); T16; Risks |
+| C4 `resume.us` monotonicity and unclamped `sleep.us` | Step 1 origin `e` = max(`since_start`, largest prefix `us`); `TimeRanOut`, deadlines, `resume.us` from `e`; sleep and timer remaining time ≤ duration; [Clock](#clock-and-time-question-5); [Limits](#limits-across-the-join-question-3-t13); T7 |
+| C5 slices and tests | S3 defines `Resolver` with its defaults; T1 in S4 excludes `model.chat`; tests T7, T8, T14, T15, T16 cover C1-C4 |
+| Improvement: two-tier sleep release | Step 2 sleep bullet; T7 |
+
+The version 10 event set is unchanged and complete for freezing: `issue`, `timer`, `sleep`,
+`resume`, `interrupted`, `honoured`, and the `ended` outcome `interrupted`. C1 to C4 needed no
+new line: post-cut frames record the existing `frame` event after the switch, the barrier
+consumes existing lines, emits use the existing `out` line (`full` mode) or none (the owner
+accepted at most one repeat), and the origin `e` is computed from existing `us` fields.
