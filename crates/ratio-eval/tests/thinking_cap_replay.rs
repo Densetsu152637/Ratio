@@ -40,7 +40,7 @@ fn main() -> Int {
 /// The request digest of [`FRAME_PROGRAM`]'s call as `main` at df01b4f (before R-TC) recorded it.
 /// It equals the pre-R-TC digest by construction: a frame's `thinking` was never digested and
 /// the cap is not digested now, so this call's digest is what it was before.
-const FRAME_PINNED: &str = "FRAME_PLACEHOLDER";
+const FRAME_PINNED: &str = "eeb1e235beee41c1fc29e3d1b8c1e0b2f1e10b0800e5b44641392c29c84ed879";
 
 /// The request digests of `source`'s `main`, recorded, space-separated.
 fn recorded_digests(source: &str) -> String {
