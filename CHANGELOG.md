@@ -3,7 +3,7 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## Unreleased
+## 0.8.0 (unreleased)
 
 Spec draft 0.48.
 

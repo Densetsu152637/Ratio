@@ -30,6 +30,7 @@ pub(crate) fn base(key: &str) -> &str {
 
 /// What the tape says of one call so far.
 #[derive(Clone, Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // four independent facts, each set by its own event
 struct Call<'a> {
     issued: bool,
     /// The ordinal of its last `admit`, `refuse` and `wait` event (0: none).
@@ -202,12 +203,12 @@ pub(crate) fn open_calls<'a>(
     let mut next = entries.iter().peekable();
     for (i, ev) in events.iter().enumerate() {
         while let Some((_, k)) = next.next_if(|(at, _)| *at <= i) {
-            calls.entry(*k);
+            calls.entry(k);
         }
         calls.event(ev);
     }
     for (_, k) in next {
-        calls.entry(*k);
+        calls.entry(k);
     }
     calls
         .open()
@@ -286,21 +287,21 @@ mod tests {
     fn refused_waited_and_answered_calls_are_not_open() {
         let sub = format!("{K}~1");
         // A part-way refusal, before and after its give-back.
-        assert!(open(&[admit(K), refuse(&sub)], &[]).is_empty());
-        assert!(open(&[admit(K), refuse(&sub), complete(K)], &[]).is_empty());
+        assert_eq!(open(&[admit(K), refuse(&sub)], &[]), Vec::<String>::new());
+        assert_eq!(open(&[admit(K), refuse(&sub), complete(K)], &[]), Vec::<String>::new());
         // An embed that gave back and waited.
-        assert!(open(&[admit(K), complete(K), wait(K)], &[]).is_empty());
+        assert_eq!(open(&[admit(K), complete(K), wait(K)], &[]), Vec::<String>::new());
         // Only `wait` (or `cap`).
-        assert!(open(&[wait(K)], &[]).is_empty());
+        assert_eq!(open(&[wait(K)], &[]), Vec::<String>::new());
         // Answered, or ended.
-        assert!(open(&[admit(K), complete(K)], &[(K, 2)]).is_empty());
-        assert!(open(&[issue(K)], &[(K, 1)]).is_empty());
+        assert_eq!(open(&[admit(K), complete(K)], &[(K, 2)]), Vec::<String>::new());
+        assert_eq!(open(&[issue(K)], &[(K, 1)]), Vec::<String>::new());
         let ended = Event::Ended {
             key: K.to_owned(),
             outcome: "aborted".to_owned(),
             digest: None,
         };
-        assert!(open(&[admit(K), complete(K), ended], &[]).is_empty());
+        assert_eq!(open(&[admit(K), complete(K), ended], &[]), Vec::<String>::new());
         // A re-admission after a wait is open again.
         assert_eq!(open(&[admit(K), complete(K), wait(K), admit(K)], &[]), [K]);
     }
