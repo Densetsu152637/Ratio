@@ -1,10 +1,10 @@
 // expect: test-pass 3
 
-// `thinking.budget_tokens` is a hard cap the host enforces (chapter 05, "Reasoning effort and
-// budgets"). The interpreter resolves it and sends it with the request; the testing host's
-// scripted model enforces nothing, so a call under a cap is answered as any other and the cap
-// changes neither the result nor what the call is charged. (The request seam itself is checked
-// by the scripted-host tests in `crates/ratio-eval/tests/thinking_cap.rs`.)
+// This file checks parsing and plumbing only: `thinking.budget_tokens` is accepted on a call's
+// `opts` (chapter 05, "Reasoning effort and budgets") and the call runs. The scripted host
+// enforces nothing, so the cap changes neither the result nor what the call is charged. The real
+// check, that the cap reaches the host and a backend that cannot enforce it is warned about, is
+// `crates/ratio-eval/tests/thinking_cap.rs`.
 
 test "a call option cap leaves the answer as scripted" {
   eval.script_model([{ text: "Paris" }])

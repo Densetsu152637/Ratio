@@ -132,3 +132,25 @@ fn main() -> () {
     );
     assert_eq!(caps(&h), vec![Some(256)]);
 }
+
+#[test]
+fn a_conversation_carries_and_warns_about_the_cap_too() {
+    let h = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    h.card(card("default", false));
+    h.reply("ok", Labels::NONE);
+    h.reply("{\"n\": 1}", Labels::NONE);
+    run(
+        r#"
+type Item = { n: Int }
+fn main() -> () {
+  let c = context.new()
+  context.append_user(c, prompt { instruct "hi" })
+  let a = model.chat(c, opts: { thinking: { budget_tokens: 32 } })
+  let b = model.chat_as::<Item>(c, instructions: prompt { instruct "again" }, opts: { thinking: { budget_tokens: 32 } })
+}
+"#,
+        &h,
+    );
+    assert_eq!(caps(&h), vec![Some(32), Some(32)]);
+    assert_eq!(warnings(&h).len(), 2, "{:?}", warnings(&h));
+}

@@ -23,7 +23,8 @@ fn main() -> Int {
 }
 "#;
 
-/// The request digest of [`OPTS_PROGRAM`]'s call as `main` at df01b4f (before R-TC) recorded it.
+/// The request digest of [`OPTS_PROGRAM`]'s call. It equals the pre-R-TC digest by construction:
+/// `model_digest_args` is unchanged from df01b4f and the cap is not digested.
 const OPTS_PINNED: &str = "bad335b324479d32a54d1f848a4c2f1cfa431306635abcf517514c925d3304f9";
 
 /// The same call under a frame's `thinking` setting.
@@ -37,9 +38,8 @@ fn main() -> Int {
 }
 "#;
 
-/// The request digest of [`FRAME_PROGRAM`]'s call as `main` at df01b4f (before R-TC) recorded it.
-/// It equals the pre-R-TC digest by construction: a frame's `thinking` was never digested and
-/// the cap is not digested now, so this call's digest is what it was before.
+/// The request digest of [`FRAME_PROGRAM`]'s call. It equals the pre-R-TC digest by construction:
+/// `model_digest_args` is unchanged from df01b4f and the cap is not digested.
 const FRAME_PINNED: &str = "eeb1e235beee41c1fc29e3d1b8c1e0b2f1e10b0800e5b44641392c29c84ed879";
 
 /// The request digests of `source`'s `main`, recorded, space-separated.
