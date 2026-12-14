@@ -746,6 +746,112 @@ impl Prepared {
         names.into_iter().map(|(k, _)| k).collect()
     }
 
+    /// A value of the prelude enum `enum_name` (`PermissionMode`, `Effort`, `StepStatus`,
+    /// `PendingKind`, ...): its variant `variant`, with `payload` for a variant that has one.
+    /// This is how a host builds the enum fields of an engine read's answer (`session.info`'s
+    /// `mode` and `effort`, `session.plan`'s step `status`, `context.pending`'s `kind`): an
+    /// enum value is the program's own (by its prepared index), so text in its place matches
+    /// no variant. Every prelude enum is in every prepared program.
+    ///
+    /// A payload is a record (as [`Value::record`] builds) of the fields the variant declares.
+    /// As in a record literal (which the checker refuses otherwise), an optional field may be
+    /// left out and is then absent (`none`); every other declared field must be given. The host
+    /// is responsible for the fields' types, as for every other answer.
+    ///
+    /// # Errors
+    ///
+    /// `Fault::Invalid` for an enum the prelude does not declare, a variant the enum lacks, a
+    /// payload given to a unit variant or missing from one that has a payload, or a payload
+    /// that is not a record, has a field the variant does not declare or leaves out a field
+    /// that is not optional.
+    pub fn enum_value(
+        &self,
+        enum_name: &str,
+        variant: &str,
+        payload: Option<Value>,
+    ) -> Result<Value, crate::value::Fault> {
+        let e = self
+            .rt
+            .prelude_enums
+            .get(enum_name)
+            .copied()
+            .ok_or_else(|| {
+                crate::value::Fault::Invalid(format!("the prelude has no enum `{enum_name}`"))
+            })?;
+        self.variant_value(e, variant, payload)
+    }
+
+    /// A value of the enum at index `e` (see [`Prepared::enum_value`], whose checks it makes):
+    /// also how a tape restores a recorded variant.
+    pub(crate) fn variant_value(
+        &self,
+        e: u32,
+        variant: &str,
+        payload: Option<Value>,
+    ) -> Result<Value, crate::value::Fault> {
+        use crate::value::Fault;
+        let en = self
+            .enums
+            .get(e as usize)
+            .ok_or_else(|| Fault::Invalid(format!("no enum at index {e}")))?;
+        let enum_name = &*en.name;
+        let i = en
+            .variant(variant)
+            .ok_or_else(|| Fault::Invalid(format!("`{enum_name}` has no variant `{variant}`")))?;
+        let heap = crate::heap::Heap::unmetered();
+        let weight = self.variant_weight(e, i);
+        let payload = match (self.layout_of(e, i), payload) {
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err(Fault::Invalid(format!(
+                    "`{enum_name}.{variant}` has no payload"
+                )));
+            }
+            (Some(_), None) => {
+                return Err(Fault::Invalid(format!(
+                    "`{enum_name}.{variant}` needs a payload"
+                )));
+            }
+            (Some(layout), Some(given)) => {
+                let crate::value::Repr::Record(r) = &given.repr else {
+                    return Err(Fault::Invalid(format!(
+                        "`{enum_name}.{variant}`'s payload must be a record"
+                    )));
+                };
+                if let Some(extra) = r.layout.names.iter().find(|n| !layout.names.contains(n)) {
+                    return Err(Fault::Invalid(format!(
+                        "`{enum_name}.{variant}` has no field `{extra}`"
+                    )));
+                }
+                // A declared field left out must be optional, as in a record literal.
+                let declared = en.variants[i as usize].payload_ty.and_then(|t| {
+                    match self.types.get(t as usize) {
+                        Some(ir::Type::Record(fields)) => Some(fields),
+                        _ => None,
+                    }
+                });
+                if let Some(missing) = declared
+                    .into_iter()
+                    .flatten()
+                    .find(|f| !f.optional && !r.layout.names.iter().any(|n| **n == *f.name))
+                {
+                    return Err(Fault::Invalid(format!(
+                        "`{enum_name}.{variant}` needs its field `{}`",
+                        missing.name
+                    )));
+                }
+                let items = layout
+                    .names
+                    .iter()
+                    .map(|n| given.field(n).unwrap_or_else(Value::none))
+                    .collect();
+                let rec = Value::new_record(&heap, Arc::clone(layout), items)?;
+                Some(rec.with_labels(given.labels()))
+            }
+        };
+        Value::new_variant(&heap, e, i, weight, payload)
+    }
+
     /// The item called `name` in the module at `path` (of any package), if it is a function
     /// or constant the evaluator can run. When several packages have an item at the same path
     /// and name (a selected package and a package it imports, each with `main.ratio::turn`),

@@ -5,7 +5,28 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 
 ## 0.8.0 (unreleased)
 
-Spec draft 0.48.
+Spec draft 0.48. A minor version: new public API (`Prepared::enum_value`), and `TAPE_VERSION`
+10. `HOST_API_VERSION` stays 5 and `IR_VERSION` 2. Imperium, pinned at 0.7.0, needs a pin bump
+to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
+`context.pending` (an empty list when nothing is pending).
+
+### Added
+
+- `model.loop` is evaluated (it raised `Unsupported`). Each step is a `model.chat` and, when the
+  reply has tool calls, a `tools.dispatch_all` of them, made at the loop's call site as the
+  written-out calls would be, so they are admitted, charged, permission-checked, guarded and
+  taped as those calls and replay from the tape. A host needs no new method: `chat` with tool
+  calls, the typed tool answers of host API 5 and an answer to `context.pending` are enough. It stops on a reply without tool
+  calls (`done`), after `max_steps` model calls (`max_steps`, with the last step's calls
+  answered), or when `until` holds after a step (`until`); `max_steps` below 1 is `Invalid`
+  (unlike `std:default`'s `run`, which stops at once). As in `run`, a reply without calls is
+  followed by `context.pending(conv)`, and a pending steering message keeps the loop going for
+  another step.
+- `Prepared::enum_value(enum, variant, payload)`: a host builds a value of any prelude enum
+  (`PermissionMode`, `Effort`, `StepStatus`, `PendingKind`, `Access`, ...), with a record payload
+  for a variant that has one, so the enum fields of `session.info`, `session.plan` and
+  `context.pending` match `is` and `match` instead of arriving as text. As in a record literal,
+  a payload may leave out only optional fields.
 
 ### Changed
 
@@ -18,6 +39,14 @@ Spec draft 0.48.
   entry of a version 10 tape (but a session-cache hit's) must follow its `admit` or `issue`.
   Versions 8 and 9 still read and replay (`READS_TAPE_VERSIONS` is `[8, 9, 10]`); the new
   `RESUMES_TAPE_VERSIONS` is `[10]`. `tape::Event` is `#[non_exhaustive]`.
+- `TAPE_VERSION` 10, enum values: an enum value in a host answer is taped by its enum's and its variant's
+  names (`["e","PendingKind","steering"]`) and rebuilt in the program on replay; versions 8 and
+  9 still read, and a version 9 reader refuses a version 10 tape. An answer a recording cannot
+  write now fails the turn (it was left off the tape, so only a replay found it missing).
+  Version 10 is shared with R-27's resume by replay.
+- Every prelude enum is lowered into every program, so a host can build values of enums a
+  program does not name (no IR hash changes: the canonical form names only the enums a package
+  refers to). `LoopStop` joins `RUNTIME_ENUMS`.
 
 ### Fixed
 

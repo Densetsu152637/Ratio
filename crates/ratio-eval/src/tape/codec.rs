@@ -4,8 +4,13 @@
 //! `["b",true]`, `["i",5]`, `["f","<bits as hex>"]` (exact), `["d",us]` duration, `["m",µ$]`
 //! money, `["s","text"]`, `["l",[…]]` list, `["t",[…]]` tuple, `["r",{…}]` record, and JSON
 //! as `["jn"]`, `["jb",b]`, `["ji",i]`, `["jf","<bits>"]`, `["js","…"]`, `["ja",[…]]`,
-//! `["jo",[[k,v],…]]`. A labelled value is wrapped: `["L",bits,…]`. Other kinds (functions,
-//! maps, variants) never come from a host and are not written.
+//! `["jo",[[k,v],…]]`. A labelled value is wrapped: `["L",bits,…]`. A variant (tape version 10)
+//! is written by its enum's and its own name, `["e","PendingKind","steering"]`, with its payload
+//! record after them when it has one (`["e","ModelRef","Named",["r",{…}]]`): an enum's index is
+//! the prepared program's own, so names are what a later run of the program reads back. Writing
+//! and reading one needs that program ([`encode_in`], [`decode_in`]); without it a variant is
+//! refused, so a digest (which never has the program) is that of earlier versions. Other kinds
+//! (functions, maps) never come from a host and are not written.
 
 use std::sync::Arc;
 
@@ -14,6 +19,7 @@ use crate::heap::Heap;
 use crate::host::{CancelOutcome, DeniedBy, HostError, Labelled};
 use crate::labels::Labels;
 use crate::plist::List;
+use crate::prepare::Prepared;
 use crate::value::{Json, Repr, Str, Value};
 
 fn tag(t: &str, rest: impl IntoIterator<Item = J>) -> J {
@@ -27,8 +33,15 @@ fn float_bits(f: f64) -> J {
 }
 
 /// Encodes `v`; `labels` keeps the labels (a digest leaves them out, since replay may add
-/// labels but must reproduce the value).
+/// labels but must reproduce the value). A variant is refused: see [`encode_in`].
 pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
+    encode_in(v, labels, None)
+}
+
+/// Encodes `v` as [`encode`] does, and a variant by its names in `program` (refused without
+/// one, or when its enum's name is not the only enum of that name in the program).
+pub(crate) fn encode_in(v: &Value, labels: bool, program: Option<&Prepared>) -> Result<J, String> {
+    let encode = |x: &Value, labels: bool| encode_in(x, labels, program);
     let inner = match &v.repr {
         Repr::Unit => tag("u", []),
         Repr::None => tag("n", []),
@@ -89,7 +102,8 @@ pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
                     .collect::<Result<_, String>>()?,
             )],
         ),
-        Repr::Json(j) => encode_json(&j.node, labels)?,
+        Repr::Json(j) => encode_json(&j.node, labels, program)?,
+        Repr::Variant(..) | Repr::VariantP(_) => encode_variant(v, labels, program)?,
         _ => return Err(format!("a {} cannot be recorded", v.kind_name())),
     };
     Ok(if labels && !v.labels.is_empty() {
@@ -99,7 +113,58 @@ pub(crate) fn encode(v: &Value, labels: bool) -> Result<J, String> {
     })
 }
 
-fn encode_json(n: &Json, labels: bool) -> Result<J, String> {
+/// A variant by its enum's and its own name, then its payload record.
+fn encode_variant(v: &Value, labels: bool, program: Option<&Prepared>) -> Result<J, String> {
+    // Without the program, the text of earlier versions: a request digest (which never has the
+    // program) names a variant argument by it, so digests are unchanged.
+    let Some(p) = program else {
+        return Err(format!("a {} cannot be recorded", v.kind_name()));
+    };
+    let (e, i, payload) = match &v.repr {
+        Repr::Variant(e, i, _) => (*e, *i, None),
+        Repr::VariantP(d) => (d.enum_, d.index, Some(&d.payload)),
+        _ => return Err("not a variant".to_owned()),
+    };
+    let en = p
+        .enums
+        .get(e as usize)
+        .ok_or_else(|| format!("a variant of enum {e}, which the program lacks"))?;
+    if enum_named(p, &en.name) != Some(e) {
+        return Err(format!(
+            "a variant of `{}`, a name several enums of the program share, cannot be recorded",
+            en.name
+        ));
+    }
+    let name = en
+        .variants
+        .get(i as usize)
+        .ok_or_else(|| format!("a variant `{}` #{i}, which the enum lacks", en.name))?;
+    let mut rest = vec![J::Str(en.name.to_string()), J::Str(name.name.to_string())];
+    if let Some(payload) = payload {
+        rest.push(encode_in(payload, labels, program)?);
+    }
+    Ok(tag("e", rest))
+}
+
+/// The enum the program names `name`: a prelude enum, else the only enum of that name.
+fn enum_named(p: &Prepared, name: &str) -> Option<u32> {
+    if let Some(e) = p.rt.prelude_enums.get(name) {
+        return Some(*e);
+    }
+    let mut found = p
+        .enums
+        .iter()
+        .enumerate()
+        .filter(|(_, en)| &*en.name == name)
+        .map(|(i, _)| u32::try_from(i).ok());
+    match (found.next(), found.next()) {
+        (Some(e), None) => e,
+        _ => None,
+    }
+}
+
+fn encode_json(n: &Json, labels: bool, program: Option<&Prepared>) -> Result<J, String> {
+    let encode = |x: &Value, labels: bool| encode_in(x, labels, program);
     Ok(match n {
         Json::Null => tag("jn", []),
         Json::Bool(b) => tag("jb", [J::Bool(*b)]),
@@ -139,8 +204,16 @@ fn bits(j: &J) -> Result<f64, String> {
     }
 }
 
-/// Decodes a value (bounded by the parser's own depth bound).
+/// Decodes a value (bounded by the parser's own depth bound). A variant is refused: see
+/// [`decode_in`].
 pub(crate) fn decode(j: &J) -> Result<Value, String> {
+    decode_in(j, None)
+}
+
+/// Decodes a value as [`decode`] does, and a variant by its names in `program` (refused
+/// without one, or when the program has no such enum or variant, or the payload does not fit).
+pub(crate) fn decode_in(j: &J, program: Option<&Prepared>) -> Result<Value, String> {
+    let decode = |x: &J| decode_in(x, program);
     let bad = || "a malformed value on the tape".to_owned();
     let J::Arr(xs) = j else { return Err(bad()) };
     let Some(J::Str(t)) = xs.first() else {
@@ -196,6 +269,24 @@ pub(crate) fn decode(j: &J) -> Result<Value, String> {
         "c" => {
             return Err("a `Computed` cannot be restored: only an evaluator makes one".to_owned());
         }
+        "e" => {
+            let (Some(J::Str(en)), Some(J::Str(variant))) = (xs.get(1), xs.get(2)) else {
+                return Err(bad());
+            };
+            if xs.len() > 4 {
+                return Err(bad());
+            }
+            let Some(p) = program else {
+                return Err(format!(
+                    "the variant `{en}.{variant}` cannot be restored without its program"
+                ));
+            };
+            let e = enum_named(p, en)
+                .ok_or_else(|| format!("the program has no single enum `{en}`"))?;
+            let payload = xs.get(3).map(decode).transpose()?;
+            p.variant_value(e, variant, payload)
+                .map_err(|f| format!("the variant `{en}.{variant}`: {f:?}"))?
+        }
         "r" => {
             let J::Obj(m) = arg(1)? else {
                 return Err(bad());
@@ -244,6 +335,64 @@ pub(crate) fn decode(j: &J) -> Result<Value, String> {
         }
         _ => return Err(bad()),
     })
+}
+
+/// Whether an encoded value holds a variant (`["e",…]`) anywhere.
+pub(crate) fn holds_variant(j: &J) -> bool {
+    let J::Arr(xs) = j else { return false };
+    let Some(J::Str(t)) = xs.first() else {
+        return false;
+    };
+    match (t.as_str(), xs.get(1)) {
+        ("e", _) => true,
+        ("L", _) => xs.get(2).is_some_and(holds_variant),
+        ("l" | "t" | "ja", Some(J::Arr(items))) => items.iter().any(holds_variant),
+        ("jo", Some(J::Arr(items))) => items.iter().any(|kv| match kv {
+            J::Arr(kv) => kv.iter().any(holds_variant),
+            _ => false,
+        }),
+        ("r" | "c", Some(J::Obj(m))) => m.iter().any(|(_, v)| holds_variant(v)),
+        _ => false,
+    }
+}
+
+/// An encoded value without its labels: what [`encode`] writes for a digest, from what it
+/// wrote with them (a label only ever wraps a value, `["L",bits,…]`).
+pub(crate) fn unlabelled(j: &J) -> J {
+    let J::Arr(xs) = j else { return j.clone() };
+    let Some(J::Str(t)) = xs.first() else {
+        return j.clone();
+    };
+    let each = |items: &[J]| J::Arr(items.iter().map(unlabelled).collect());
+    match (t.as_str(), xs.get(1)) {
+        ("L", _) => xs.get(2).map_or_else(|| j.clone(), unlabelled),
+        ("l" | "t" | "ja", Some(J::Arr(items))) => tag(t, [each(items)]),
+        ("jo", Some(J::Arr(items))) => tag(
+            t,
+            [J::Arr(
+                items
+                    .iter()
+                    .map(|kv| match kv {
+                        J::Arr(kv) => each(kv),
+                        other => other.clone(),
+                    })
+                    .collect(),
+            )],
+        ),
+        ("r" | "c", Some(J::Obj(m))) => tag(
+            t,
+            [J::Obj(
+                m.iter().map(|(k, v)| (k.clone(), unlabelled(v))).collect(),
+            )],
+        ),
+        ("e", _) => J::Arr(
+            xs.iter()
+                .enumerate()
+                .map(|(i, x)| if i == 3 { unlabelled(x) } else { x.clone() })
+                .collect(),
+        ),
+        _ => j.clone(),
+    }
 }
 
 /// A host error on the tape.

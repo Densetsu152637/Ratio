@@ -59,7 +59,7 @@ fn internal<T>(what: impl Into<String>) -> Res_<T> {
 }
 
 /// The prelude enums the interpreter builds values of itself (errors and results).
-pub const RUNTIME_ENUMS: [&str; 24] = [
+pub const RUNTIME_ENUMS: [&str; 25] = [
     "ErrorKind",
     "BudgetKind",
     "DeniedBy",
@@ -93,6 +93,8 @@ pub const RUNTIME_ENUMS: [&str; 24] = [
     "LookupWhy",
     // Host API 5: a typed tool answer builds a `ToolResult`'s `outcome`.
     "Outcome",
+    // `model.loop` builds a `LoopResult`, whose `stopped` is one.
+    "LoopStop",
 ];
 
 /// The prelude enums the frame readers (`meta.frame`, `meta.permissions`) build values of
@@ -198,17 +200,13 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
         max_depth,
         stages: Vec::new(),
     };
-    // The enums the interpreter itself builds values of.
+    // Every prelude enum, so the interpreter ([`RUNTIME_ENUMS`], [`FRAME_ENUMS`]) and a host
+    // (answering an engine read such as `session.info`, whose fields hold them) can build its
+    // values whether or not the program names it. The canonical form names only the enums a
+    // package refers to, so this changes no IR hash.
     for (id, r) in checked.enum_items.iter().enumerate() {
         if r.origin == Origin::Std(0) {
-            let def = checked
-                .types
-                .enum_def(EnumId(u32::try_from(id).unwrap_or(u32::MAX)));
-            if RUNTIME_ENUMS.contains(&def.name.as_str())
-                || FRAME_ENUMS.contains(&def.name.as_str())
-            {
-                l.enum_index(EnumId(u32::try_from(id).unwrap_or(u32::MAX)))?;
-            }
+            l.enum_index(EnumId(u32::try_from(id).unwrap_or(u32::MAX)))?;
         }
     }
     let mut packages: Vec<Package> = Vec::new();

@@ -300,32 +300,35 @@ fn argument_and_result_labels_are_kept_live_and_in_replay() {
 }
 
 #[test]
-fn a_version_8_tape_still_replays() {
+fn a_version_8_or_9_tape_still_replays() {
     let p = support::prepared(SRC);
     let h = host(Scripted::text("hello there", Labels::NONE), None, None);
     let (live, tape) = record(&p, "whole", &h);
-    // A version 8 tape holds no write-ahead `issue` lines (version 10 added them): drop them
-    // and renumber the events, as a recorder of version 8 would have written the same turn.
-    let mut next = 0;
-    let old = tape
-        .replacen("{\"tape\":10,", "{\"tape\":8,", 1)
-        .lines()
-        .filter(|l| !l.contains("\"ev\":\"issue\""))
-        .map(|l| match l.strip_prefix("{\"seq\":") {
-            Some(rest) => {
-                next += 1;
-                let tail = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-                format!("{{\"seq\":{next}{tail}")
-            }
-            None => l.to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join(
-            "
+    // A version 8 or 9 tape holds no write-ahead `issue` lines (version 10 added them): drop
+    // them and renumber the events, as a recorder of that version would have written the same
+    // turn.
+    for v in [8, 9] {
+        let mut next = 0;
+        let old = tape
+            .replacen("{\"tape\":10,", &format!("{{\"tape\":{v},"), 1)
+            .lines()
+            .filter(|l| !l.contains("\"ev\":\"issue\""))
+            .map(|l| match l.strip_prefix("{\"seq\":") {
+                Some(rest) => {
+                    next += 1;
+                    let tail = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                    format!("{{\"seq\":{next}{tail}")
+                }
+                None => l.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(
+                "
 ",
-        );
-    assert!(old.starts_with("{\"tape\":8,"));
-    assert_eq!(shown(&p, &replay(&p, "whole", &old)), shown(&p, &live));
+            );
+        assert!(old.starts_with(&format!("{{\"tape\":{v},")));
+        assert_eq!(shown(&p, &replay(&p, "whole", &old)), shown(&p, &live));
+    }
 }
 
 #[test]

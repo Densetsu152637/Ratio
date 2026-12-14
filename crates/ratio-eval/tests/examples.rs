@@ -921,7 +921,7 @@ fn a_crafted_select_event_is_refused_or_diverges() {
     assert!(message(&f).contains("no example choice"), "{}", message(&f));
 }
 
-/// Tape compatibility: a tape of version 7 (before `model.chat` recorded its reply facts) or 10
+/// Tape compatibility: a tape of version 7 (before `model.chat` recorded its reply facts) or 11
 /// is refused by its version; the version is 10 (8 and 9 still read).
 #[test]
 fn a_tape_of_another_version_is_refused() {
