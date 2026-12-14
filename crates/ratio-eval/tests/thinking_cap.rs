@@ -137,6 +137,8 @@ fn main() -> () {
 fn a_conversation_carries_and_warns_about_the_cap_too() {
     let h = Arc::new(ScriptedHost::new("turn", Scope::session()));
     h.card(card("default", false));
+    h.op("context.new", Ok(Value::int(7)));
+    h.op("context.append_user", Ok(Value::unit()));
     h.reply("ok", Labels::NONE);
     h.reply("{\"n\": 1}", Labels::NONE);
     run(
