@@ -72,7 +72,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 5);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 6);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -113,7 +113,12 @@ use crate::value::Value;
 /// [`ToolOutcome::result`], [`ToolOutcome::results`], [`ToolResult::into_value`]), which the
 /// interpreter pairs with their calls by id. A reply to a request that offers no tools (every
 /// request but `model.chat`'s) with tool calls is refused (`ModelFailed`).
-pub const HOST_API_VERSION: u32 = 5;
+///
+/// Version 6 (R-TC) carries the hard thinking cap: [`ModelRequest::thinking_cap`] and
+/// [`ChatRequest::thinking_cap`] (the resolved `thinking.budget_tokens`), and
+/// [`Card::thinking_cap`] (the backend can enforce one). The cap joins a model request's tape
+/// digest only when set, so a tape without one keeps its digests and replays.
+pub const HOST_API_VERSION: u32 = 6;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -465,6 +470,14 @@ pub struct ModelRequest {
     pub raw: bool,
     /// Whether any part of the request is labelled.
     pub secret: bool,
+    /// The hard cap on the call's reasoning tokens (`HOST_API_VERSION` 6, R-TC):
+    /// `opts.thinking.budget_tokens`, else the frame's `thinking` setting, `None` when neither
+    /// sets one. A host whose backend can enforce a cap ([`Card::thinking_cap`]) must not let
+    /// the model reason past it, by the backend's own control or by stopping and truncating
+    /// the reasoning; one that cannot is warned about once per site (the cap is then
+    /// advisory) and sends the call as before. Reasoning counts against `max_tokens`
+    /// whatever the cap.
+    pub thinking_cap: Option<u64>,
 }
 
 /// A generated token with its log probability and the most likely alternatives.
@@ -775,6 +788,9 @@ pub struct ChatRequest {
     /// the set allows ([`ToolSet::allows`](crate::frame::ToolSet::allows)), never a tool
     /// outside the frame's scope; the set is the program's word, the specs the host's.
     pub tools: Option<crate::frame::ToolSet>,
+    /// The hard cap on the call's reasoning tokens (`HOST_API_VERSION` 6): as
+    /// [`ModelRequest::thinking_cap`].
+    pub thinking_cap: Option<u64>,
 }
 
 /// Which family of engine operations an [`Operation`] belongs to.

@@ -1,12 +1,25 @@
 # The Ratio specification
 
-Version: draft 0.47 (2026-12-13). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.48 (2026-12-14). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.47.** A model's tool calls cross the host boundary (R-HOST5): `HOST_API_VERSION`
+**Changes in draft 0.48.** A hard thinking cap on the host trait (R-TC): `HOST_API_VERSION` 6. No grammar change,
+no new checker code, no new built-in or shared type; `TAPE_VERSION` stays 9 and the IR version 2.
+
+- Chapter 05, *Reasoning effort and budgets*: `thinking.budget_tokens` is a hard cap the host enforces, not a
+  hint a backend may ignore. The interpreter resolves it (`opts.thinking`, then the frame's `thinking`) and a
+  backend that cannot enforce it gets a once-per-site `log.warn` and the call as before; the alternative for a
+  program that must bound reasoning there is `think.steps(visible: false)` with a step limit.
+- Chapter 10, *The `Host` trait*: `ModelRequest::thinking_cap` and `ChatRequest::thinking_cap`
+  (`Option<u64>`) carry the cap; `Card::thinking_cap` says the backend can enforce it. The cap joins a model
+  request's tape digest only when set, so every existing tape replays.
+- **Compatibility.** `HOST_API_VERSION` 6 is a breaking change for hosts (the structs gain a field); a host
+  that does not enforce caps sets `Card::thinking_cap` false and keeps its behaviour, plus the warning.
+
+**Changes in draft 0.47** (kept for reference). A model's tool calls cross the host boundary (R-HOST5): `HOST_API_VERSION`
 5 and `TAPE_VERSION` 9. No grammar change, no new checker code, no new built-in or shared type;
 the IR version stays 2 and no package hash changes.
 

@@ -1553,6 +1553,7 @@ impl Host for ScriptedHost {
             logprobs: false,
             raw: false,
             secret: req.secret,
+            thinking_cap: req.thinking_cap,
         };
         // A chat's reply is the model's whole reply, tool calls included: answered here, not
         // through the guard's single-request rule.

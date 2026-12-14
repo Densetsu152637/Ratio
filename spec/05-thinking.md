@@ -335,8 +335,21 @@ without paying for it in the main conversation's context.
 services and local servers, `reasoning.effort` for OpenRouter, a `thinking.budget_tokens` value
 for Anthropic, nothing where no control exists. It is sent only to models that can reason.
 
-`thinking: { effort: high, budget_tokens: 8k }` adds a token budget for backends that accept one;
-elsewhere the budget is ignored and a `ratio_log` warning names the backend once per call site.
+`thinking: { effort: high, budget_tokens: 8k }` adds a token budget for backends that accept one.
+
+**The thinking cap.** `budget_tokens` is a *hard cap* on the call's reasoning tokens, enforced by
+the host, not a hint. The interpreter resolves it field by field (the call's `opts.thinking`,
+then the frame's `thinking` setting) and sends it with the request (`ModelRequest::thinking_cap`;
+the same field on `ChatRequest`, chapter 10), and the model's card says whether its backend can
+enforce one (`Card::thinking_cap`). A host whose backend can enforce a cap must not let the model
+reason past it: through the backend's own control (`thinking.budget_tokens` for Anthropic,
+`thinking_budget` or a template switch on a local server) or, where there is none, by stopping the
+reasoning at the cap and continuing with the answer. A backend that cannot enforce one, local or
+not, runs the call as before and a `log.warn` event names the model once per call site; the cap
+is then advisory, so a program that must bound reasoning on such a backend uses
+`think.steps(visible: false)` with a step limit instead, which bounds it by construction. A cap
+never raises `max_tokens`: reasoning counts against it. A call with no cap sends none and keeps
+its tape digest; a call with one adds it to the digest, so a replay is checked against it.
 `thinking: off` sends `chat_template_kwargs.enable_thinking = false` where the template has that
 switch.
 
