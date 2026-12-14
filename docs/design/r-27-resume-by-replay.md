@@ -1,6 +1,6 @@
 # Design record: resume by replay (stage 27, roadmap node R-27)
 
-Status: proposed, revision 6, for review before implementation. Base: `origin/main` at `df01b4f`
+Status: proposed, revision 7, for review before implementation. Base: `origin/main` at `df01b4f`
 (0.7.0, tape version 9, host API 5). This record is a design note, not specification: the
 specification changes it calls for are listed under [Specification changes](#specification-changes)
 and land with the implementation slices. Revision 2 closes critic round 1 and builds in the owner's
@@ -8,7 +8,8 @@ decisions OD1 to OD4 (see [Owner decisions](#owner-decisions) and [Revision 2](#
 revision 3 closes critic round 2 ([Revision 3](#revision-3-critic-round-2)); revision 4 closes
 critic round 3 ([Revision 4](#revision-4-critic-round-3)); revision 5 closes critic round 4
 ([Revision 5](#revision-5-critic-round-4)); revision 6 closes critic round 5
-([Revision 6](#revision-6-critic-round-5)).
+([Revision 6](#revision-6-critic-round-5)); revision 7 closes critic round 6
+([Revision 7](#revision-7-critic-round-6)).
 
 ## Problem
 
@@ -177,7 +178,9 @@ alone:
 
   The tape alone cannot tell how many reservations a call needs, so among open calls the
   replay, which knows the count when it reaches the call, tells **issued** ones (all `n`
-  admitted) from **never issued** ones (fewer: a part-way admission, or an embed's give-back
+  admitted) from **never issued** ones (fewer; both counts take only the distinct reservations
+  `key`, `key~1`, … admitted after the key's last `wait` line, since an admission that waited
+  gave back everything it held before, `driver.rs` 1677-1679: a part-way admission, or an embed's give-back
   cut before its `wait` line, which the tape cannot tell from a call cut before its entry);
   both kinds are open and get an `interrupted` line (step 2 of
   [the resumed run](#the-resumed-run-step-by-step));
@@ -265,7 +268,8 @@ Load and verify rules (complete tapes and prefixes alike):
   follows it.
 - `interrupted` and the `interrupted` outcome are accepted only after a `resume`, only for a key
   open at that `resume` (computed by the same open-set rule over the events before it), and at
-  most once per key.
+  most once per key for each `resume` (a key re-issued at one resume and cut again before its
+  entry is open at the next, which records its own `interrupted` for it).
 - `honoured`: only after a `resume`, only for a key with an `issue` whose `b` is `declassify` or
   `session.request_approval` and whose entry precedes that `resume`, holds a boolean and has no
   `ended` outcome; at most once per key. (Verify cannot check that the host vouched; the line is
@@ -279,12 +283,19 @@ Load and verify rules (complete tapes and prefixes alike):
 - **Re-admission:** before any `resume`, today's rule stands: an `admit` of a key whose reservation
   is still held is refused (`tape/mod.rs` 3682-3684), and a key whose reservations were given back
   without an entry (an admission that waited or was refused part-way: the zero `complete` lines of
-  `driver.rs` 1618-1624 and 1655-1663) may be admitted again, as recordings do today. After a
+  `driver.rs` 1628-1636 and 1655-1663) may be admitted again, as recordings do today. After a
   `resume` the same held-based rule applies to every key that was not open at it (by the
   open-call definition above: a give-back followed by `wait`, a finished refusal), so its live
   re-admission needs no `interrupted` line. A key open at a `resume` may be admitted (or, for
   an `issue` key, issued) again only after `interrupted ... "how":"reissued"` (and its
-  completions), and then once; a second `issue` of a key is otherwise refused.
+  completions). From that line on its admissions follow the same held-based rule: "once" means
+  **one issued attempt**, not one `admit` line, so a re-issued embed whose live admission waits
+  part-way gives back and admits again (`driver.rs` 1677-1680, then 1331) as any recording does
+  (F1). The single attempt is bounded by what `verify` already checks: the key has at most one
+  entry, every `admit` is completed before the end, and a second `interrupted` for the key is
+  refused unless a later `resume` finds it open again (the per-`resume` `interrupted` rule).
+  An `issue` key may be issued again once after `reissued` (an `issue` never waits); a second
+  `issue` of a key is otherwise refused.
 - `how: "answered"` and `how: "failed"` require the key's entry to exist; `"failed"` requires an
   error entry of kind `ToolFailed` whose data has `interrupted: true`. `reissued` requires the
   entry to come from the re-issued call (it is the only entry for the key, so this needs no extra
@@ -551,8 +562,10 @@ the `EffectRequest` carries the declassified value its digest binds (`TapeHost::
        "named twice" (3637) cannot trigger; it may record further `wait` lines, which are
        allowed; its re-admission is the held-based case of the re-admission rule, with no
        `interrupted` line;
-     - **issued** (open, all `n` reservations admitted): an open call, below;
-     - **never issued** (open, fewer than `n` admitted, none refused after them: a part-way
+     - **issued** (open, all `n` reservations admitted after the key's last `wait`): an open
+       call, below;
+     - **never issued** (open, fewer than `n` admitted after the key's last `wait`, none
+       refused after them: a part-way
        admission with reservations still held, or an embed's give-back cut before its `wait`
        line): the call never reached the host (every admission loop is synchronous and
        `start_call` creates the host future only after `admission` returns `Ok`). It is
@@ -699,7 +712,7 @@ answer as if no event, record nothing).
 | `blob` | with the first entry naming it | — |
 | `frame` | the frame opens (`Machine::open_frame`, `machine.rs` 4283) | park: the machine suspends at the start of `open_frame`, before `open_work` and `frames.open`, and opens live after the switch (C1, D3) |
 | `state` | the package's state is read at turn start | park |
-| `admit`, `wait`, `refuse`, `cap`, give-back `complete` | all of the key's, when its call reaches admission (`admission` 1495-1615, `admitted_card` 1256), whether it then proceeds or parks (D2) | classes of step 2, by the one open-call definition (E1). Refused (not open): replayed, no `interrupted`. Absent, no `admit` or a give-back followed by `wait` (not open): park, never issued; after the switch the admission runs live, `open_cap` reuses the node a consumed `cap` opened (no second `cap`), further `wait` lines allowed, no `interrupted`. Open with fewer than `n` admitted: never issued, resolved `Reissue` with an `interrupted` line |
+| `admit`, `wait`, `refuse`, `cap`, give-back `complete` | all of the key's, when its call reaches admission (`admission` 1495-1615, `admitted_card` 1256), whether it then proceeds or parks (D2) | classes of step 2, by the one open-call definition (E1). Refused (not open): replayed, no `interrupted`. Absent, no `admit` or a give-back followed by `wait` (not open): park, never issued; after the switch the admission runs live, `open_cap` reuses the node a consumed `cap` opened (no second `cap`), further `wait` lines allowed, no `interrupted`. Open with fewer than `n` admitted after the key's last `wait`: never issued, resolved `Reissue` with an `interrupted` line |
 | `issue` | the call starts | park, as above |
 | entry (`e`) | the call is answered (`answer`) | open call if the key is open by the [definition](#write-ahead-records-and-the-open-set) and, for an `admit` key, all its reservations were admitted (resolved when reached; recorded and delivered at the switch, after the deferred decisions), else park |
 | `complete` | the call completes and is charged (`charged` 1876) | written for open calls by their resolution |
@@ -749,7 +762,7 @@ applies (results delivered at the switch):
 | tool call, `drain` class (every unlisted tool) | `r` | re-issue | fail |
 | `tools.dispatch`, `tools.dispatch_all` | `r` | re-issue | re-issue only if every dispatched call is `abort`, not `remote`; else fail |
 | `tools.refuse` | `r` | re-issue | re-issue (it runs nothing) |
-| any open call **never issued**: fewer reservations admitted than the call needs, none refused after them (a part-way admission, or an embed's give-back cut before its `wait`; D2, E1) | (resolver not asked) | | re-issue: it was never issued, since a host call starts only after its whole admission |
+| any open call **never issued**: fewer reservations admitted after the key's last `wait` than the call needs, none refused after them (a part-way admission, or an embed's give-back cut before its `wait`; D2, E1) | (resolver not asked) | | re-issue: it was never issued, since a host call starts only after its whole admission |
 | approval, `declassify`, `session.ask` (`issue` key, no entry: pending at the cut) | (no resolver method) | | asked live after the barrier, never honoured (it was never answered) |
 | any other taped operation (`issue` key) | `r` | re-issue | fail |
 
@@ -1054,7 +1067,7 @@ configured `Honour` or `AskLive`).
 | T5 caps across the join | S5 | A program at its `cost` cap with a model call open at the cut: the hold is charged, the re-issue is refused with `Budget { which: cost }`, and the scripted host's real spend never exceeds the cap. Same for `tool_calls`. |
 | T6 approvals | S4 | Honoured when every condition holds and the resolver says `Honour`: no prompt reaches the scripted host, the program gets the recorded answer, a `honoured` line follows `resume`. The honour check runs at `start_call` through `Tape::honour` and the scripted resolver receives the rebuilt `q`. Asked live (and the same answer resumes) when the resolver says `AskLive` (the default), the rebuilt digest differs (a changed summary; a `declassify` of a **different value under the same `because`**, which `ApprovalRequest` alone cannot tell apart), the resolver's journalled `q` differs from the rebuilt one, the root caps or width differ, or the entry is an error or withdrawn; a different live answer fails as `Replay` with nothing sent and no live call. Never honoured by `TapeHost::replay` in any `ReplayOptions` (rewind, branch, evaluation, lenient), nor in a full replay of a joined tape with `honoured` lines; `session.ask` never honoured. A `declassify` likewise. |
 | T7 time | S3, S4 | `time.now` before the cut equals the recorded reading and after it the live one; `since_start` at or past the root `wall` cap: `ResumeError::TimeRanOut`, nothing replayed, nothing sent; `since_start` below the prefix's largest `us` (a clock stepped back, or skewed origins): `resume.us` is at least that `us`, the joined tape verifies, and `TimeRanOut` and deadlines use `e`; a crafted `us` beyond `since_start` raises `e` (earlier limits, never later); `since_start` near the cap: `wall` runs out at the right point after the switch; a nested frame whose `wall` passed during the downtime fails at the switch; a `with timeout` scope open at the cut fires at its entry time plus its duration (at the switch if already past), a crafted `timer.us` or `sleep.us` never gives a scope or sleep more remaining time than its duration; a scope entered in the replay phase without a prefix `timer` event gets a buffered `timer` with the `resume` event's `us`, and the joined tape (with a later `timeout` for it) verifies in `Complete` mode; a sleep open at the cut ends at its `sleep` event's `us` plus its duration (at the switch if past), a sleep that finished before the cut does not wait (a sleep whose branch has a later prefix event is released before any other at quiescence), a sleep started after the cut runs its full duration from the switch; `since_start` larger than the process's `Instant` range (`checked_sub` fails) still yields correct deadlines. |
-| T8 joined tapes | S6 | The joined tape replays (with `permute`) and verifies in `Complete` mode; cutting a joined tape and resuming again passes T1. Over every cut, and in particular a cut right after each non-entry line kind of the [consumption table](#prefix-consumption-by-line-kind) (`frame`, `cap`, `refuse`, `wait`, `clock`, `reading`, `fit`, `select`, `cache_*`, `race_won`, `par_failed`, `fold`, `timeout`, `cancel`, `skipped`, `steps`, `state`, `timer`, `sleep`, `out`), including sequential programs: the joined tape holds no keyed event twice and verifies; a race decided on the prefix is never decided again live. Admission stage (D2): a cut right after a model call's `wait` (the call waiting for a ledger release, no `admit`), right after an embed's give-back and `wait`, right after a cascade attempt's `cap` (no `admit`), and right after a refusal's `refuse` before its give-back `complete`: the barrier is reached for every `permute` seed, the call is admitted live once after the switch, the joined tape has the `cap` line once (no "named twice", `tape/mod.rs` 3637) and verifies in `Complete` mode, and a second resume of it passes T1. E1: a cut right after an embed's give-back and `wait`, and right after a two-reservation tool call's part-way `refuse` (before and after its give-back `complete`): the joined tape has no `interrupted` line for either key, the embed is re-admitted live once and the refusal is replayed, and the joined tape verifies in `Complete` mode; a cut after the give-back but before the `wait` yields `interrupted ... reissued` and also verifies. |
+| T8 joined tapes | S6 | The joined tape replays (with `permute`) and verifies in `Complete` mode; cutting a joined tape and resuming again passes T1. Over every cut, and in particular a cut right after each non-entry line kind of the [consumption table](#prefix-consumption-by-line-kind) (`frame`, `cap`, `refuse`, `wait`, `clock`, `reading`, `fit`, `select`, `cache_*`, `race_won`, `par_failed`, `fold`, `timeout`, `cancel`, `skipped`, `steps`, `state`, `timer`, `sleep`, `out`), including sequential programs: the joined tape holds no keyed event twice and verifies; a race decided on the prefix is never decided again live. Admission stage (D2): a cut right after a model call's `wait` (the call waiting for a ledger release, no `admit`), right after an embed's give-back and `wait`, right after a cascade attempt's `cap` (no `admit`), and right after a refusal's `refuse` before its give-back `complete`: the barrier is reached for every `permute` seed, the call is admitted live once after the switch, the joined tape has the `cap` line once (no "named twice", `tape/mod.rs` 3637) and verifies in `Complete` mode, and a second resume of it passes T1. E1: a cut right after an embed's give-back and `wait`, and right after a two-reservation tool call's part-way `refuse` (before and after its give-back `complete`): the joined tape has no `interrupted` line for either key, the embed is re-admitted live once and the refusal is replayed, and the joined tape verifies in `Complete` mode; a cut after the give-back but before the `wait` yields `interrupted ... reissued` and also verifies. F1: a re-issued two-batch embed (17 or more texts) whose live admission after the switch admits its first batch, waits on the second, gives back and admits both again: one entry, the joined tape verifies in `Complete` mode, and a cut of it after the second-round first `admit` resumes as never issued (only the admits after the last `wait` counted). |
 | T15 frames after the cut | S4 | A `with budget` block (and an agent call) that opens after the cut in one `par` branch while another branch still has prefix items: no divergence for 16 `permute` seeds, the frame opens after the switch with the room the live ledgers give it, and the joined tape has its `frame` event once. For every seed the frame's caps equal the live ledgers' remaining room at the switch (not a room computed mid-replay), and its `open_work` is charged once (the branch's `steps` total equals the uncut recording's when the scripted host answers deterministically) (D3). |
 | T16 emits | S4 | `full` mode: an output on the prefix is not emitted again; a post-cut output reached before the barrier does not diverge and is emitted and recorded once after the switch. `default` mode: an emit followed by a later prefix line in its branch is not emitted again; an emit with no later prefix line is emitted at most twice in all (once before the cut, once after the switch); a post-cut emit is emitted once. An emit whose own suspension consumes a prefix `timer` line (a `with timeout` scope entered just before it, the `timer` recorded by `sync_scopes` at that suspension) and that has no later prefix line in its branch is not dropped: it is emitted after the switch (C3 ordering). An emit held by a loser that a deferred decision made before the cut cancels at the switch is dropped (D1). No emit reaches the host before `live()`. |
 | T9 barrier | S4 | Before `live()`: no sink write, and no `generate`, `call_tool`, non-user `operate`, `emit` or other output effect reaches the host (approvals asked live and `session.ask` may); an unreachable prefix entry diverges naming it. |
@@ -1215,3 +1228,13 @@ issued by the replay, which knows the reservation count.
 
 The version 10 line set is unchanged: `issue`, `timer`, `sleep`, `resume`, `interrupted`,
 `honoured`, and the `ended` outcome `interrupted`. E1 is a definition change.
+
+## Revision 7 (critic round 6)
+
+| Finding | Closed in |
+| --- | --- |
+| F1 (low-medium) after `reissued` a key could be admitted again only once, so a re-issued embed of 17 or more texts whose live admission waits part-way (gives back and admits again, `driver.rs` 1677-1680) made `verify` refuse the joined tape | Format *Re-admission* rule: after `reissued` the key's admissions follow the held-based rule, "once" meaning one issued attempt (at most one entry, every `admit` completed), an `issue` still at most once more; `interrupted` at most once per key for each `resume`, so a key re-issued and cut again resumes again; T8 case (re-issued two-batch embed that waits once live, joined tape verifies) |
+| Precision: "fewer than `n` admitted" must count only the admits after the key's last `wait` | [Write-ahead records](#write-ahead-records-and-the-open-set) issued / never-issued split; step 2 *issued* and *never issued* classes; consumption-table admission row; interrupted-call table row; T8 (a cut after a second-round first `admit` resumes as never issued) |
+
+The version 10 line set is unchanged: `issue`, `timer`, `sleep`, `resume`, `interrupted`,
+`honoured`, and the `ended` outcome `interrupted`. F1 changes a `verify` rule's text only.
