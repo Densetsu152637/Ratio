@@ -28,7 +28,7 @@ Today's replay (`crates/ratio-eval/src/tape/mod.rs`) assumes a **complete** tape
   input-bearing call (an operation, `Call::Op`; an approval or `declassify`, `Call::Approve`;
   `session.ask`, a `from_user` operation; a program's `model.count_tokens`, `Call::Count`) is
   admitted as nothing (`driver.rs` 1745-1752) and still gets an entry when it answers
-  (`TapeHost::answered`, `tape/mod.rs` 2666, request digest from `digest_args` 2484-2524), so it
+  (`TapeHost::answered`, `tape/mod.rs` 2666, request digest from `digest_args` 2481-2524), so it
   leaves no trace on the tape until it has answered, and its entry cannot be told from an
   admitted call's by the line alone.
 
