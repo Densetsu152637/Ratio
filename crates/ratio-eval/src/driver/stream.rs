@@ -121,7 +121,11 @@ impl Scheduler {
         {
             // The cancelled request was not ended within the grace: charged all it held, and
             // taped so (a replay charges the same).
-            let s = self.tasks[id].stream.take().expect("open");
+            let Some(s) = self.tasks[id].stream.take() else {
+                // Open a moment ago (`as_mut` above): the same recovery as no stream at all.
+                self.tasks[id].state = State::Ready;
+                return true;
+            };
             let usage = self.close_held(&s);
             let outcome = if s.overrun {
                 Err(overrun())
@@ -169,7 +173,11 @@ impl Scheduler {
                 }
             }
             StreamItem::End(end) => {
-                let s = self.tasks[id].stream.take().expect("open");
+                let Some(s) = self.tasks[id].stream.take() else {
+                    // Open a moment ago (`as_mut` above): the same recovery as no stream at all.
+                    self.tasks[id].state = State::Ready;
+                    return true;
+                };
                 self.close_stream(&s, end.usage);
                 if s.overrun {
                     let e = overrun();
@@ -182,7 +190,11 @@ impl Scheduler {
             }
             StreamItem::Failed(e, usage) => {
                 // A failure is charged what the host reports, or the text it delivered.
-                let s = self.tasks[id].stream.take().expect("open");
+                let Some(s) = self.tasks[id].stream.take() else {
+                    // Open a moment ago (`as_mut` above): the same recovery as no stream at all.
+                    self.tasks[id].state = State::Ready;
+                    return true;
+                };
                 let usage = usage.unwrap_or_else(|| delivered(&s));
                 self.close_stream(&s, usage);
                 let e = if s.overrun { overrun() } else { e };
