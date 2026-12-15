@@ -1,0 +1,3 @@
+# rust-lld links faster and with less memory than MSVC link.exe (benchmark 2026-12-15).
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
