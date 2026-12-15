@@ -137,10 +137,6 @@ impl Checker<'_> {
     /// result; a model's, another agent's or a chosen tool's result is stated, its quotes as
     /// stated as their haystack), the callback rows' parameters, `state`, and the inputs of the
     /// two formal built-ins.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the default rule, then each kind of row"
-    )]
     fn builtin_stated(
         &self,
         st: &mut St<'_>,
@@ -150,42 +146,75 @@ impl Checker<'_> {
     ) -> (Dep, Dep) {
         let sig = call.sig;
         let row = stated::callbacks(module, name);
-        // The callback rows' parameters, for closures written at the call.
-        let mut row_params: HashMap<&str, Vec<(Dep, Dep)>> = HashMap::new();
-        if let Some(Row::Callbacks(cbs, _)) = row {
-            for cb in cbs {
-                let bits: Vec<(Dep, Dep)> = cb
-                    .params
-                    .iter()
-                    .map(|src| self.src_flow(st, call, *src).bits())
-                    .collect();
-                if let Some(e) = Self::param_named(sig, cb.param)
-                    .and_then(|i| Self::param_expr(call.info, i, call.args, call.receiver))
-                {
-                    for c in callback_exprs(e, cb.field) {
-                        let key = span_key(c);
-                        let entry = st.cb_params.entry(key).or_default();
-                        if entry.len() < bits.len() {
-                            entry.resize(bits.len(), (Dep::NONE, Dep::NONE));
+        let row_params = self.register_row_params(st, call, row);
+        let out = self.default_flow(st, call, &row_params);
+        let (mut s, mut q) = self.result_bits(st, call, module, name, out);
+        let all_stated = match row {
+            Some(Row::Stated | Row::Callbacks(_, true)) => true,
+            Some(Row::Callbacks(_, false)) => false,
+            None => sig.params.iter().any(|p| self.holds_fn(p.ty, 0)),
+        };
+        if all_stated {
+            s = Dep::STATED;
+            q = Dep::STATED;
+        }
+        self.state_rule(st, call, (module, name), out, (s, q))
+    }
+
+    /// The callback rows' parameters, for closures written at the call: records them for each
+    /// closure (growing what the closure's parameters may hold) and returns, by parameter name,
+    /// the bits of the rows that hold the callback itself.
+    fn register_row_params(
+        &self,
+        st: &mut St<'_>,
+        call: &Call<'_>,
+        row: Option<Row>,
+    ) -> HashMap<&'static str, Vec<(Dep, Dep)>> {
+        let mut row_params: HashMap<&'static str, Vec<(Dep, Dep)>> = HashMap::new();
+        let Some(Row::Callbacks(cbs, _)) = row else {
+            return row_params;
+        };
+        for cb in cbs {
+            let bits: Vec<(Dep, Dep)> = cb
+                .params
+                .iter()
+                .map(|src| self.src_flow(st, call, *src).bits())
+                .collect();
+            if let Some(e) = Self::param_named(call.sig, cb.param)
+                .and_then(|i| Self::param_expr(call.info, i, call.args, call.receiver))
+            {
+                for c in callback_exprs(e, cb.field) {
+                    let key = span_key(c);
+                    let entry = st.cb_params.entry(key).or_default();
+                    if entry.len() < bits.len() {
+                        entry.resize(bits.len(), (Dep::NONE, Dep::NONE));
+                        st.changed_s = true;
+                    }
+                    for (have, add) in entry.iter_mut().zip(&bits) {
+                        let next = (have.0 | add.0, have.1 | add.1);
+                        if next != *have {
+                            *have = next;
                             st.changed_s = true;
-                        }
-                        for (have, add) in entry.iter_mut().zip(&bits) {
-                            let next = (have.0 | add.0, have.1 | add.1);
-                            if next != *have {
-                                *have = next;
-                                st.changed_s = true;
-                            }
                         }
                     }
                 }
-                if cb.field.is_none() {
-                    row_params.insert(cb.param, bits);
-                }
+            }
+            if cb.field.is_none() {
+                row_params.insert(cb.param, bits);
             }
         }
-        // The default rule.
+        row_params
+    }
+
+    /// The default rule: the join of every data argument's flow and every callback's result.
+    fn default_flow(
+        &self,
+        st: &St<'_>,
+        call: &Call<'_>,
+        row_params: &HashMap<&'static str, Vec<(Dep, Dep)>>,
+    ) -> Flow {
         let mut out = Flow::CLEAN;
-        for (i, p) in sig.params.iter().enumerate() {
+        for (i, p) in call.sig.params.iter().enumerate() {
             if self.holds_fn(p.ty, 0) {
                 if let Some(e) = Self::param_expr(call.info, i, call.args, call.receiver) {
                     let params = row_params.get(crate::builtins::builtin_name(&p.name));
@@ -202,10 +231,24 @@ impl Checker<'_> {
                 out |= call.param(i);
             }
         }
-        // A named tool's result (a file read, an MCP tool the program names, a test run) is
-        // data: the tool is never a source of stated values. It still takes its arguments'
-        // bits under the default rule, or a tool that echoes what it is given (an MCP tool, a
-        // file at a path a model wrote) would turn a stated value into data.
+        out
+    }
+
+    /// The value and quote bits of a built-in's result, from the default flow `out`.
+    ///
+    /// A named tool's result (a file read, an MCP tool the program names, a test run) is
+    /// data: the tool is never a source of stated values. It still takes its arguments' bits
+    /// under the default rule, or a tool that echoes what it is given (an MCP tool, a file at a
+    /// path a model wrote) would turn a stated value into data.
+    fn result_bits(
+        &self,
+        st: &St<'_>,
+        call: &Call<'_>,
+        module: &str,
+        name: &str,
+        out: Flow,
+    ) -> (Dep, Dep) {
+        let sig = call.sig;
         let (mut s, mut q) = out.bits();
         let result_ty = self.tables[st.module.0]
             .types
@@ -229,15 +272,19 @@ impl Checker<'_> {
             // It makes quotes and has no haystack row.
             q = Dep::STATED;
         }
-        let all_stated = match row {
-            Some(Row::Stated | Row::Callbacks(_, true)) => true,
-            Some(Row::Callbacks(_, false)) => false,
-            None => sig.params.iter().any(|p| self.holds_fn(p.ty, 0)),
-        };
-        if all_stated {
-            s = Dep::STATED;
-            q = Dep::STATED;
-        }
+        (s, q)
+    }
+
+    /// The rules of `state.get`, `state.set`, `state.update` and the two formal built-ins, on
+    /// the result bits `(s, q)`; the other built-ins pass them through.
+    fn state_rule(
+        &self,
+        st: &mut St<'_>,
+        call: &Call<'_>,
+        (module, name): (&str, &str),
+        out: Flow,
+        (mut s, mut q): (Dep, Dep),
+    ) -> (Dep, Dep) {
         let global = st.global;
         let state = global.state.get(&st.package).copied().unwrap_or_default();
         let guard = st.sguard();

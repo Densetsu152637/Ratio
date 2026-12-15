@@ -56,7 +56,6 @@ impl Checker<'_> {
     /// worklist from every item, re-walking an item's callers when its summary grows. Past
     /// [`MAX_WALKS_PER_ITEM`] walks per item, every result and `state` counts as stated and
     /// every parameter as reaching an input.
-    #[allow(clippy::too_many_lines, reason = "the graph, then the worklist")]
     pub(super) fn stated_fixpoint(
         &self,
         results: &Results,
@@ -68,6 +67,58 @@ impl Checker<'_> {
             formal: self.uses_formal(),
             ..Global::default()
         };
+        let CallGraph { nodes, callers } = self.call_graph();
+        for &node in &nodes {
+            global.summaries.insert(node, StatedSummary::default());
+        }
+        let in_package: Vec<usize> = nodes.iter().map(|(m, _)| packages[m.0]).collect();
+        let mut queued = vec![true; nodes.len()];
+        let mut work: VecDeque<usize> = (0..nodes.len()).collect();
+        let budget = self
+            .stated_budget
+            .unwrap_or_else(|| nodes.len().saturating_mul(MAX_WALKS_PER_ITEM) + 1024);
+        let mut spent = 0usize;
+        while let Some(i) = work.pop_front() {
+            queued[i] = false;
+            spent += 1;
+            if spent > budget {
+                self.give_up(&mut global, &nodes);
+                return global;
+            }
+            let (module, index) = nodes[i];
+            let (summary, writes) = {
+                let st = self.walk(
+                    module,
+                    index,
+                    results,
+                    &binds[module.0],
+                    &global,
+                    packages,
+                    false,
+                );
+                (self.summary_of(&st, module, index), st.state_writes)
+            };
+            let old = global.summaries.entry((module, index)).or_default();
+            let grown = grow_summary(summary, old);
+            if grown != *old {
+                *old = grown;
+                enqueue(callers[i].iter().copied(), &mut queued, &mut work);
+            }
+            let package = packages[module.0];
+            let e = global.state.entry(package).or_default();
+            let next = (e.0 | writes.0, e.1 | writes.1);
+            if next != *e {
+                *e = next;
+                let same = (0..nodes.len()).filter(|&n| in_package[n] == package);
+                enqueue(same, &mut queued, &mut work);
+            }
+        }
+        global
+    }
+
+    /// The call graph of the checked modules: every item as a node, and for each node the nodes
+    /// that name it (a use of an item belongs to the item whose span holds it).
+    fn call_graph(&self) -> CallGraph {
         let mut nodes: Vec<(ModuleId, usize)> = Vec::new();
         let mut node_of: HashMap<(ModuleId, usize), usize> = HashMap::new();
         let mut starts: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.loaded.modules.len()];
@@ -79,9 +130,6 @@ impl Checker<'_> {
                 node_of.insert((ModuleId(m), index), nodes.len());
                 nodes.push((ModuleId(m), index));
                 starts.push((item.span.start, index));
-                global
-                    .summaries
-                    .insert((ModuleId(m), index), StatedSummary::default());
             }
             starts.sort_unstable();
         }
@@ -114,65 +162,7 @@ impl Checker<'_> {
             c.sort_unstable();
             c.dedup();
         }
-        let in_package: Vec<usize> = nodes.iter().map(|(m, _)| packages[m.0]).collect();
-        let mut queued = vec![true; nodes.len()];
-        let mut work: VecDeque<usize> = (0..nodes.len()).collect();
-        let budget = self
-            .stated_budget
-            .unwrap_or_else(|| nodes.len().saturating_mul(MAX_WALKS_PER_ITEM) + 1024);
-        let mut spent = 0usize;
-        while let Some(i) = work.pop_front() {
-            queued[i] = false;
-            spent += 1;
-            if spent > budget {
-                self.give_up(&mut global, &nodes);
-                return global;
-            }
-            let (module, index) = nodes[i];
-            let (summary, writes) = {
-                let st = self.walk(
-                    module,
-                    index,
-                    results,
-                    &binds[module.0],
-                    &global,
-                    packages,
-                    false,
-                );
-                (self.summary_of(&st, module, index), st.state_writes)
-            };
-            let old = global.summaries.entry((module, index)).or_default();
-            let mut grown = summary;
-            grown.result = (grown.result.0 | old.result.0, grown.result.1 | old.result.1);
-            grown.reach |= old.reach;
-            if grown.sections.len() == old.sections.len() {
-                for (n, o) in grown.sections.iter_mut().zip(&old.sections) {
-                    n.1 |= o.1;
-                }
-            }
-            if grown != *old {
-                *old = grown;
-                for &c in &callers[i] {
-                    if !queued[c] {
-                        queued[c] = true;
-                        work.push_back(c);
-                    }
-                }
-            }
-            let package = packages[module.0];
-            let e = global.state.entry(package).or_default();
-            let next = (e.0 | writes.0, e.1 | writes.1);
-            if next != *e {
-                *e = next;
-                for (n, p) in in_package.iter().enumerate() {
-                    if *p == package && !queued[n] {
-                        queued[n] = true;
-                        work.push_back(n);
-                    }
-                }
-            }
-        }
-        global
+        CallGraph { nodes, callers }
     }
 
     /// The analysis did not settle within its budget: everything counts as stated, and every
@@ -212,6 +202,37 @@ impl Checker<'_> {
             result: st.result.bits(),
             reach: st.reach.params(),
             sections,
+        }
+    }
+}
+
+/// The items of the checked modules and, for each, the items that name it.
+struct CallGraph {
+    nodes: Vec<(ModuleId, usize)>,
+    callers: Vec<Vec<usize>>,
+}
+
+/// `summary`, grown by what `old` already held: a summary only ever gains bits.
+fn grow_summary(mut summary: StatedSummary, old: &StatedSummary) -> StatedSummary {
+    summary.result = (
+        summary.result.0 | old.result.0,
+        summary.result.1 | old.result.1,
+    );
+    summary.reach |= old.reach;
+    if summary.sections.len() == old.sections.len() {
+        for (n, o) in summary.sections.iter_mut().zip(&old.sections) {
+            n.1 |= o.1;
+        }
+    }
+    summary
+}
+
+/// Queues each node of `nodes` that is not queued yet.
+fn enqueue(nodes: impl Iterator<Item = usize>, queued: &mut [bool], work: &mut VecDeque<usize>) {
+    for n in nodes {
+        if !queued[n] {
+            queued[n] = true;
+            work.push_back(n);
         }
     }
 }

@@ -107,7 +107,151 @@ impl Checker<'_> {
         Code::Mismatch
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of expression")]
+    /// A `do` block: a chain block when it binds, else a plain block.
+    fn do_expr(&mut self, b: &mut Body, block: &ast::Block, expected: Option<TypeId>) -> TypeId {
+        b.in_do += 1;
+        let t = if block
+            .stmts
+            .iter()
+            .any(|s| matches!(s.kind, ast::StmtKind::Bind { .. }))
+        {
+            self.chain_block(b, block, expected)
+        } else {
+            self.block(b, block, expected)
+        };
+        b.in_do -= 1;
+        t
+    }
+
+    /// `par`: a tuple of the parts' types, each checked as a branch.
+    fn par_expr(
+        &mut self,
+        b: &mut Body,
+        items: &[Expr],
+        expected: Option<TypeId>,
+        span: Span,
+    ) -> TypeId {
+        if items.len() > 8 {
+            self.report(
+                b.origin(),
+                Code::TupleArity,
+                span,
+                format!(
+                    "`par` gives a tuple, of at most 8 values, not {}",
+                    items.len()
+                ),
+            );
+        }
+        let wants = self.tuple_expectation(expected, items.len());
+        b.branch += 1;
+        let ts = items
+            .iter()
+            .zip(wants)
+            .map(|(x, want)| self.expr(b, x, want))
+            .collect();
+        b.branch -= 1;
+        self.types.tuple(ts)
+    }
+
+    /// `with_timeout`: the body and its `else` block joined into one type.
+    fn with_timeout_expr(
+        &mut self,
+        b: &mut Body,
+        (duration, body, else_): (&Expr, &ast::Block, Option<&ast::Block>),
+        expected: Option<TypeId>,
+        span: Span,
+    ) -> TypeId {
+        self.expect(b, duration, TypeId::DURATION);
+        let first = self.block(b, body, expected);
+        match else_ {
+            Some(other) => {
+                let second = self.block(b, other, expected);
+                self.join_all(
+                    b,
+                    &[(first, body.span), (second, other.span)],
+                    expected,
+                    span,
+                )
+            }
+            None => first,
+        }
+    }
+
+    /// `with`: the configuration is a harness configuration; the body is a block.
+    fn with_expr(
+        &mut self,
+        b: &mut Body,
+        config: &ast::RecordLit,
+        body: &ast::Block,
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        let want = self.known_type("HarnessConfig");
+        let got = self.record_lit(b, config, Some(want), Code::RecordFields);
+        self.mismatch(b, config.span, got, want);
+        self.config_rules(b, config, false);
+        self.block(b, body, expected)
+    }
+
+    /// `continue`: refused outside a loop, and where a sugar's body has become a closure.
+    fn continue_expr(&mut self, b: &mut Body, span: Span) -> TypeId {
+        if let Some(what) = b
+            .fns
+            .last()
+            .filter(|f| f.loops.is_empty())
+            .and_then(|f| f.sugar.clone())
+        {
+            self.report(
+                b.origin(),
+                Code::MisplacedJump,
+                span,
+                format!(
+                    "`continue` cannot leave {what}, whose body becomes a closure; use a `for` loop"
+                ),
+            );
+        } else if b.fns.last().is_none_or(|f| f.loops.is_empty()) {
+            self.report(
+                b.origin(),
+                Code::MisplacedJump,
+                span,
+                "`continue` outside a loop".to_owned(),
+            );
+        }
+        TypeId::NEVER
+    }
+
+    /// `_`: the hole of the innermost implicit closure.
+    fn placeholder_expr(&mut self, b: &mut Body, span: Span) -> TypeId {
+        if let Some(id) = b.holes.last().copied() {
+            self.res(b, span, crate::tables::Res::Local(id));
+            self.local_info(b, id).ty
+        } else {
+            self.report(
+                b.origin(),
+                Code::UnknownName,
+                span,
+                "`_` here belongs to no implicit closure".to_owned(),
+            );
+            TypeId::ERROR
+        }
+    }
+
+    /// `for`: the pattern binds an element of the iterated value, in a scope of its own.
+    fn for_expr(
+        &mut self,
+        b: &mut Body,
+        pattern: &ast::Pattern,
+        iter: &Expr,
+        body: &ast::Block,
+    ) -> TypeId {
+        b.push_scope();
+        let elem = self.iterated(b, iter);
+        self.irrefutable_binding(b, pattern, elem);
+        self.loop_body(b, body, false, None);
+        b.pop_scope();
+        TypeId::UNIT
+    }
+
+    /// The type of one expression, by kind: the larger forms are checked by their own methods.
     fn expr_inner(&mut self, b: &mut Body, e: &Expr, expected: Option<TypeId>) -> TypeId {
         match &e.kind {
             ExprKind::Error => TypeId::ERROR,
@@ -121,20 +265,7 @@ impl Checker<'_> {
                 self.variant_lit(b, path, fields, expected, e.span)
             }
             ExprKind::Block(block) => self.block(b, block, expected),
-            ExprKind::Do(block) => {
-                b.in_do += 1;
-                let t = if block
-                    .stmts
-                    .iter()
-                    .any(|s| matches!(s.kind, ast::StmtKind::Bind { .. }))
-                {
-                    self.chain_block(b, block, expected)
-                } else {
-                    self.block(b, block, expected)
-                };
-                b.in_do -= 1;
-                t
-            }
+            ExprKind::Do(block) => self.do_expr(b, block, expected),
             ExprKind::Unary { op, operand } => self.unary(b, *op, operand),
             ExprKind::Binary { op, lhs, rhs } => self.binary(b, e, *op, lhs, rhs, expected),
             ExprKind::Call {
@@ -161,14 +292,7 @@ impl Checker<'_> {
                 pattern,
                 iter,
                 body,
-            } => {
-                b.push_scope();
-                let elem = self.iterated(b, iter);
-                self.irrefutable_binding(b, pattern, elem);
-                self.loop_body(b, body, false, None);
-                b.pop_scope();
-                TypeId::UNIT
-            }
+            } => self.for_expr(b, pattern, iter, body),
             ExprKind::While { cond, body } => {
                 b.push_scope();
                 self.condition(b, cond);
@@ -185,28 +309,7 @@ impl Checker<'_> {
                 TypeId::UNIT
             }
             ExprKind::Try { body, catch } => self.try_expr(b, body, catch, expected, e.span),
-            ExprKind::Par(items) => {
-                if items.len() > 8 {
-                    self.report(
-                        b.origin(),
-                        Code::TupleArity,
-                        e.span,
-                        format!(
-                            "`par` gives a tuple, of at most 8 values, not {}",
-                            items.len()
-                        ),
-                    );
-                }
-                let wants = self.tuple_expectation(expected, items.len());
-                b.branch += 1;
-                let ts = items
-                    .iter()
-                    .zip(wants)
-                    .map(|(x, want)| self.expr(b, x, want))
-                    .collect();
-                b.branch -= 1;
-                self.types.tuple(ts)
-            }
+            ExprKind::Par(items) => self.par_expr(b, items, expected, e.span),
             ExprKind::Race(items) => {
                 b.branch += 1;
                 let found: Vec<(TypeId, Span)> = items
@@ -220,29 +323,8 @@ impl Checker<'_> {
                 duration,
                 body,
                 else_,
-            } => {
-                self.expect(b, duration, TypeId::DURATION);
-                let first = self.block(b, body, expected);
-                match else_ {
-                    Some(other) => {
-                        let second = self.block(b, other, expected);
-                        self.join_all(
-                            b,
-                            &[(first, body.span), (second, other.span)],
-                            expected,
-                            e.span,
-                        )
-                    }
-                    None => first,
-                }
-            }
-            ExprKind::With { config, body } => {
-                let want = self.known_type("HarnessConfig");
-                let got = self.record_lit(b, config, Some(want), Code::RecordFields);
-                self.mismatch(b, config.span, got, want);
-                self.config_rules(b, config, false);
-                self.block(b, body, expected)
-            }
+            } => self.with_timeout_expr(b, (duration, body, else_.as_ref()), expected, e.span),
+            ExprKind::With { config, body } => self.with_expr(b, config, body, expected),
             ExprKind::Closure { params, body } => self.closure(b, params, body, expected),
             ExprKind::FnExpr { params, ret, body } => self.fn_expr(b, params, ret.as_ref(), body),
             ExprKind::Prompt(body) => self.prompt_body(b, body),
@@ -254,29 +336,7 @@ impl Checker<'_> {
                 self.break_expr(b, value.as_deref(), e.span);
                 TypeId::NEVER
             }
-            ExprKind::Continue => {
-                if let Some(what) = b
-                    .fns
-                    .last()
-                    .filter(|f| f.loops.is_empty())
-                    .and_then(|f| f.sugar.clone())
-                {
-                    self.report(
-                        b.origin(),
-                        Code::MisplacedJump,
-                        e.span,
-                        format!("`continue` cannot leave {what}, whose body becomes a closure; use a `for` loop"),
-                    );
-                } else if b.fns.last().is_none_or(|f| f.loops.is_empty()) {
-                    self.report(
-                        b.origin(),
-                        Code::MisplacedJump,
-                        e.span,
-                        "`continue` outside a loop".to_owned(),
-                    );
-                }
-                TypeId::NEVER
-            }
+            ExprKind::Continue => self.continue_expr(b, e.span),
             ExprKind::Raise(value) => {
                 let error = self.known_type("Error");
                 self.expect(b, value, error);
@@ -285,20 +345,7 @@ impl Checker<'_> {
             ExprKind::Comprehension { element, clauses } => {
                 self.comprehension(b, element, clauses, expected)
             }
-            ExprKind::Placeholder => {
-                if let Some(id) = b.holes.last().copied() {
-                    self.res(b, e.span, crate::tables::Res::Local(id));
-                    self.local_info(b, id).ty
-                } else {
-                    self.report(
-                        b.origin(),
-                        Code::UnknownName,
-                        e.span,
-                        "`_` here belongs to no implicit closure".to_owned(),
-                    );
-                    TypeId::ERROR
-                }
-            }
+            ExprKind::Placeholder => self.placeholder_expr(b, e.span),
             ExprKind::Implicit { hole, body } => self.implicit(b, *hole, body, expected, None),
             ExprKind::Receiver => b.stages.last().copied().unwrap_or(TypeId::ERROR),
             ExprKind::Propagate(inner) => self.propagate(b, e.span, inner, expected),

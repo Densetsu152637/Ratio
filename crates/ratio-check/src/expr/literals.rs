@@ -12,6 +12,14 @@ use crate::pattern::quote;
 use crate::tables::{Coercion, Key};
 use crate::types::{Erase, Field, Ty, TypeId};
 
+/// What a record literal is checked against: its declared fields, the type they came from,
+/// and the code a field mistake is reported with.
+struct RecordCx<'a> {
+    declared: Option<&'a [Field]>,
+    target: Option<TypeId>,
+    code: Code,
+}
+
 impl Checker<'_> {
     pub(super) fn literal(
         &mut self,
@@ -246,10 +254,6 @@ impl Checker<'_> {
     /// A record literal: against an expected record type (exactly its fields), a
     /// `Map<Str, V>` (a map), a `ToolSet` (`{ need, want }`), or on its own. Field mistakes
     /// are reported with `code` (`C0006`, or `C0007` for a variant's payload).
-    #[allow(
-        clippy::too_many_lines,
-        reason = "each form of field, checked in written order"
-    )]
     pub(crate) fn record_lit(
         &mut self,
         b: &mut Body,
@@ -259,72 +263,24 @@ impl Checker<'_> {
     ) -> TypeId {
         let target = expected.map(|t| self.strip_option(t));
         if target == Some(TypeId::TOOL_SET) {
-            // A `ToolSet` record is built from its written fields only, so a spread is
-            // refused as in a configuration record (`C0047`) rather than dropped.
-            for init in &lit.fields {
-                if let FieldInit::Spread(x) = init {
-                    self.report(
-                        b.origin(),
-                        Code::ConfigSpread,
-                        x.span,
-                        "a `ToolSet` record takes no `..` spread: write `need` and `want`"
-                            .to_owned(),
-                    );
-                }
-            }
-            let names = self.types.list(TypeId::TOOL_NAME);
-            let shape = self.types.record(vec![
-                Field {
-                    name: "need".into(),
-                    ty: names,
-                    optional: true,
-                },
-                Field {
-                    name: "want".into(),
-                    ty: names,
-                    optional: true,
-                },
-            ]);
-            let got = self.record_lit(b, lit, Some(shape), code);
-            self.mismatch(b, lit.span, got, shape);
-            self.table(b.module)
-                .coercions
-                .insert(Key::from(lit.span), Coercion::ToolSet);
-            return TypeId::TOOL_SET;
+            return self.tool_set_record(b, lit, code);
         }
         if let Some(target) = target
             && let Ty::Map(key, value) = self.types.get(target).clone()
             && self.types.subtype(&mut self.memo, TypeId::STR, key)
         {
-            for init in &lit.fields {
-                match init {
-                    FieldInit::Field { value: v, .. } => {
-                        self.expect(b, v, value);
-                    }
-                    FieldInit::Shorthand(id) => {
-                        let t = self.name_expr(b, id, Some(value), id.span);
-                        self.record_type(b.module, id.span, t);
-                        self.mismatch(b, id.span, t, value);
-                    }
-                    FieldInit::Spread(x) => {
-                        self.report(
-                            b.origin(),
-                            code,
-                            x.span,
-                            "a map built from a record literal cannot spread".to_owned(),
-                        );
-                    }
-                }
-            }
-            self.table(b.module)
-                .coercions
-                .insert(Key::from(lit.span), Coercion::RecordToMap);
+            self.record_to_map(b, lit, value, code);
             return target;
         }
         let declared: Option<Vec<Field>> = target.and_then(|t| match self.types.get(t) {
             Ty::Record(fields) => Some(fields.to_vec()),
             _ => None,
         });
+        let cx = RecordCx {
+            declared: declared.as_deref(),
+            target,
+            code,
+        };
         let mut given: Vec<Field> = Vec::new();
         let mut written: HashSet<&str> = HashSet::new();
         let mut base: Vec<Field> = Vec::new();
@@ -332,53 +288,10 @@ impl Checker<'_> {
         for init in &lit.fields {
             let (name, span, value_ty) = match init {
                 FieldInit::Spread(x) => {
-                    let t = self.expr(b, x, None);
-                    let resolved = self.types.resolve(t);
-                    base_span = x.span;
-                    match self.types.get(resolved) {
-                        Ty::Record(fields) => base = fields.to_vec(),
-                        Ty::Error => {}
-                        // A spread would build a record that looks like a `Quote` nobody checked.
-                        Ty::Quote => {
-                            self.report(
-                                b.origin(),
-                                Code::QuoteUnchecked,
-                                x.span,
-                                "a `Quote` cannot be spread: only checking a reply against its evidence makes one"
-                                    .to_owned(),
-                            );
-                        }
-                        // A spread would build a record that looks like a `Verified` nobody made.
-                        Ty::Verified => {
-                            self.report(
-                                b.origin(),
-                                Code::VerifiedUnminted,
-                                x.span,
-                                "a `Verified` cannot be spread: only `model.verify_example` makes one"
-                                    .to_owned(),
-                            );
-                        }
-                        // A spread would build a record that looks like a `Computed` nobody
-                        // evaluated.
-                        Ty::Computed(_) => {
-                            self.report(
-                                b.origin(),
-                                Code::ComputedUnminted,
-                                x.span,
-                                "a `Computed` cannot be spread: only an evaluator makes one"
-                                    .to_owned(),
-                            );
-                        }
-                        _ => {
-                            let shown = self.types.display(t);
-                            self.report(
-                                b.origin(),
-                                code,
-                                x.span,
-                                format!("`..` spreads a record, not `{shown}`"),
-                            );
-                        }
+                    if let Some(fields) = self.spread_fields(b, x, code) {
+                        base = fields;
                     }
+                    base_span = x.span;
                     continue;
                 }
                 FieldInit::Field { name, value } => {
@@ -393,46 +306,188 @@ impl Checker<'_> {
                     (id, id.span, t)
                 }
             };
-            if !written.insert(&name.name) {
+            self.given_field(b, &cx, (&mut written, &mut given), name, (span, value_ty));
+        }
+        self.fill_from_spread(b, &cx, (&written, &mut given), (base, base_span));
+        let Some(fields) = cx.declared else {
+            return self.types.record(given);
+        };
+        self.report_missing(b, lit, &cx, fields, given);
+        // The literal has exactly the declared fields, each checked against its type.
+        target.unwrap_or(TypeId::ERROR)
+    }
+
+    /// A `ToolSet` record (`{ need, want }`), built from its written fields only.
+    fn tool_set_record(&mut self, b: &mut Body, lit: &RecordLit, code: Code) -> TypeId {
+        // A `ToolSet` record is built from its written fields only, so a spread is
+        // refused as in a configuration record (`C0047`) rather than dropped.
+        for init in &lit.fields {
+            if let FieldInit::Spread(x) = init {
                 self.report(
                     b.origin(),
-                    code,
-                    name.span,
-                    format!("the field `{}` is given twice", name.name),
+                    Code::ConfigSpread,
+                    x.span,
+                    "a `ToolSet` record takes no `..` spread: write `need` and `want`".to_owned(),
                 );
-                continue;
             }
-            if let Some(fields) = &declared {
-                if let Some(f) = crate::types::field_index(fields, &name.name).map(|i| &fields[i]) {
-                    let want = if f.optional {
-                        self.types.option(f.ty)
-                    } else {
-                        f.ty
-                    };
-                    self.mismatch(b, span, value_ty, want);
-                } else {
-                    let shown = self.types.display(target.unwrap_or(TypeId::ERROR));
+        }
+        let names = self.types.list(TypeId::TOOL_NAME);
+        let shape = self.types.record(vec![
+            Field {
+                name: "need".into(),
+                ty: names,
+                optional: true,
+            },
+            Field {
+                name: "want".into(),
+                ty: names,
+                optional: true,
+            },
+        ]);
+        let got = self.record_lit(b, lit, Some(shape), code);
+        self.mismatch(b, lit.span, got, shape);
+        self.table(b.module)
+            .coercions
+            .insert(Key::from(lit.span), Coercion::ToolSet);
+        TypeId::TOOL_SET
+    }
+
+    /// A record literal where a `Map<Str, V>` is expected: each field is a `V`.
+    fn record_to_map(&mut self, b: &mut Body, lit: &RecordLit, value: TypeId, code: Code) {
+        for init in &lit.fields {
+            match init {
+                FieldInit::Field { value: v, .. } => {
+                    self.expect(b, v, value);
+                }
+                FieldInit::Shorthand(id) => {
+                    let t = self.name_expr(b, id, Some(value), id.span);
+                    self.record_type(b.module, id.span, t);
+                    self.mismatch(b, id.span, t, value);
+                }
+                FieldInit::Spread(x) => {
                     self.report(
                         b.origin(),
                         code,
-                        name.span,
-                        format!("`{shown}` has no field `{}`", name.name),
+                        x.span,
+                        "a map built from a record literal cannot spread".to_owned(),
                     );
                 }
             }
-            given.push(Field {
-                name: name.name.as_str().into(),
-                ty: value_ty,
-                optional: false,
-            });
         }
-        // Spread fields fill what was not written; against a declared type, those it does not
-        // declare are left out (spread builds narrower records), the others are checked.
+        self.table(b.module)
+            .coercions
+            .insert(Key::from(lit.span), Coercion::RecordToMap);
+    }
+
+    /// The fields a spread (`..x`) brings, when `x` is a record; a `Quote`, `Verified` or
+    /// `Computed` cannot be spread, and anything else is not a record.
+    fn spread_fields(&mut self, b: &mut Body, x: &Expr, code: Code) -> Option<Vec<Field>> {
+        let t = self.expr(b, x, None);
+        let resolved = self.types.resolve(t);
+        match self.types.get(resolved) {
+            Ty::Record(fields) => return Some(fields.to_vec()),
+            Ty::Error => {}
+            // A spread would build a record that looks like a `Quote` nobody checked.
+            Ty::Quote => {
+                self.report(
+                    b.origin(),
+                    Code::QuoteUnchecked,
+                    x.span,
+                    "a `Quote` cannot be spread: only checking a reply against its evidence makes one"
+                        .to_owned(),
+                );
+            }
+            // A spread would build a record that looks like a `Verified` nobody made.
+            Ty::Verified => {
+                self.report(
+                    b.origin(),
+                    Code::VerifiedUnminted,
+                    x.span,
+                    "a `Verified` cannot be spread: only `model.verify_example` makes one"
+                        .to_owned(),
+                );
+            }
+            // A spread would build a record that looks like a `Computed` nobody
+            // evaluated.
+            Ty::Computed(_) => {
+                self.report(
+                    b.origin(),
+                    Code::ComputedUnminted,
+                    x.span,
+                    "a `Computed` cannot be spread: only an evaluator makes one".to_owned(),
+                );
+            }
+            _ => {
+                let shown = self.types.display(t);
+                self.report(
+                    b.origin(),
+                    code,
+                    x.span,
+                    format!("`..` spreads a record, not `{shown}`"),
+                );
+            }
+        }
+        None
+    }
+
+    /// Checks a written field (`name: value_ty` at `span`) and records it as given, unless the
+    /// name was already written (reported).
+    fn given_field<'l>(
+        &mut self,
+        b: &mut Body,
+        cx: &RecordCx<'_>,
+        (written, given): (&mut HashSet<&'l str>, &mut Vec<Field>),
+        name: &'l ast::Ident,
+        (span, value_ty): (Span, TypeId),
+    ) {
+        if !written.insert(&name.name) {
+            self.report(
+                b.origin(),
+                cx.code,
+                name.span,
+                format!("the field `{}` is given twice", name.name),
+            );
+            return;
+        }
+        if let Some(fields) = cx.declared {
+            if let Some(f) = crate::types::field_index(fields, &name.name).map(|i| &fields[i]) {
+                let want = if f.optional {
+                    self.types.option(f.ty)
+                } else {
+                    f.ty
+                };
+                self.mismatch(b, span, value_ty, want);
+            } else {
+                let shown = self.types.display(cx.target.unwrap_or(TypeId::ERROR));
+                self.report(
+                    b.origin(),
+                    cx.code,
+                    name.span,
+                    format!("`{shown}` has no field `{}`", name.name),
+                );
+            }
+        }
+        given.push(Field {
+            name: name.name.as_str().into(),
+            ty: value_ty,
+            optional: false,
+        });
+    }
+
+    /// Spread fields fill what was not written; against a declared type, those it does not
+    /// declare are left out (spread builds narrower records), the others are checked.
+    fn fill_from_spread(
+        &mut self,
+        b: &mut Body,
+        cx: &RecordCx<'_>,
+        (written, given): (&HashSet<&str>, &mut Vec<Field>),
+        (base, base_span): (Vec<Field>, Span),
+    ) {
         for f in base {
             if written.contains(&*f.name) {
                 continue;
             }
-            if let Some(fields) = &declared {
+            if let Some(fields) = cx.declared {
                 let Some(want) = crate::types::field_index(fields, &f.name).map(|i| &fields[i])
                 else {
                     continue;
@@ -451,27 +506,32 @@ impl Checker<'_> {
             }
             given.push(f);
         }
-        let Some(fields) = declared else {
-            return self.types.record(given);
-        };
-        let mut given_sorted = given;
-        given_sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+
+    /// `C0006`: the declared fields a literal leaves out.
+    fn report_missing(
+        &mut self,
+        b: &mut Body,
+        lit: &RecordLit,
+        cx: &RecordCx<'_>,
+        fields: &[Field],
+        mut given: Vec<Field>,
+    ) {
+        given.sort_by(|a, b| a.name.cmp(&b.name));
         let missing: Vec<&str> = fields
             .iter()
-            .filter(|f| !f.optional && crate::types::field_index(&given_sorted, &f.name).is_none())
+            .filter(|f| !f.optional && crate::types::field_index(&given, &f.name).is_none())
             .map(|f| &*f.name)
             .collect();
         if !missing.is_empty() {
-            let shown = self.types.display(target.unwrap_or(TypeId::ERROR));
+            let shown = self.types.display(cx.target.unwrap_or(TypeId::ERROR));
             self.report(
                 b.origin(),
-                code,
+                cx.code,
                 lit.span,
                 format!("missing field(s) {} of `{shown}`", quote(&missing)),
             );
         }
-        // The literal has exactly the declared fields, each checked against its type.
-        target.unwrap_or(TypeId::ERROR)
     }
 
     fn field_expectation(&mut self, declared: Option<&[Field]>, name: &str) -> Option<TypeId> {

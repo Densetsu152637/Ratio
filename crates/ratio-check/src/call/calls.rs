@@ -13,6 +13,7 @@ use crate::diag::Code;
 use crate::tables::{ArgSource, CallInfo, ItemRef, Key, LocalId, Origin, Res, Sugar};
 use crate::types::{ParamId, Ty, TypeId};
 
+use super::sig::CallSite;
 use super::{Callable, SArg, carries_data, stage_receiver};
 
 impl Checker<'_> {
@@ -179,9 +180,18 @@ impl Checker<'_> {
         expected: Option<TypeId>,
     ) -> TypeId {
         match target {
-            Callable::Sig(r, sig) => {
-                self.call_sig(b, span, r, &sig, receiver, type_args, args, expected)
-            }
+            Callable::Sig(r, sig) => self.call_sig(
+                b,
+                &CallSite {
+                    span,
+                    r,
+                    sig: &sig,
+                    receiver,
+                    type_args,
+                    args,
+                    expected,
+                },
+            ),
             Callable::Value(t) => self.call_value(b, span, t, receiver, type_args, args),
         }
     }
@@ -279,13 +289,15 @@ impl Checker<'_> {
         self.record_type(b.module, callee.span, ty);
         let ty = self.call_sig(
             b,
-            e.span,
-            Some(r),
-            &sig,
-            Some((base, object.span)),
-            type_args,
-            args,
-            expected,
+            &CallSite {
+                span: e.span,
+                r: Some(r),
+                sig: &sig,
+                receiver: Some((base, object.span)),
+                type_args,
+                args,
+                expected,
+            },
         );
         wrap(self, ty)
     }
@@ -544,13 +556,15 @@ impl Checker<'_> {
         };
         let got = self.call_sig(
             b,
-            span,
-            Some(r),
-            &sig,
-            Some((t, pool.span)),
-            &[],
-            args,
-            None,
+            &CallSite {
+                span,
+                r: Some(r),
+                sig: &sig,
+                receiver: Some((t, pool.span)),
+                type_args: &[],
+                args,
+                expected: None,
+            },
         );
         self.types.resolve(got) == TypeId::TRUSTED_PROMPT
     }

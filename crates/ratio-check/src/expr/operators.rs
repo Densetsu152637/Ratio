@@ -37,7 +37,104 @@ impl Checker<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per group of operators")]
+    /// `l ?? r`: `l` is an option, and the result joins its content with `r`.
+    fn coalesce_expr(
+        &mut self,
+        b: &mut Body,
+        (lhs, rhs): (&Expr, &Expr),
+        expected: Option<TypeId>,
+        span: Span,
+    ) -> TypeId {
+        let want = expected.map(|t| self.types.option(t));
+        let l = self.expr(b, lhs, want);
+        let resolved = self.types.resolve(l);
+        let inner = match self.types.get(resolved) {
+            Ty::Option(inner) => *inner,
+            Ty::Error => TypeId::ERROR,
+            _ => {
+                let shown = self.types.display(l);
+                let hint = if self.chain_kind_of(l) == Some(ChainKind::Result) {
+                    "; for a `Result`, write `r.unwrap_or(d)`"
+                } else {
+                    ""
+                };
+                self.report(
+                    b.origin(),
+                    Code::Operator,
+                    lhs.span,
+                    format!("`??` needs an option on its left, not `{shown}`{hint}"),
+                );
+                TypeId::ERROR
+            }
+        };
+        let r = self.expr(b, rhs, expected.or(Some(inner)));
+        self.join_all(b, &[(inner, lhs.span), (r, rhs.span)], expected, span)
+    }
+
+    /// `<`, `<=`, `>` and `>=`: two numbers of one type, or two texts.
+    fn order_expr(
+        &mut self,
+        b: &mut Body,
+        op: BinaryOp,
+        (lhs, rhs): (&Expr, &Expr),
+        span: Span,
+    ) -> TypeId {
+        let l = self.expr(b, lhs, None);
+        let r = self.expr(b, rhs, Some(l));
+        let (l, r) = (self.types.resolve(l), self.types.resolve(r));
+        let ordered = l == TypeId::ERROR
+            || r == TypeId::ERROR
+            || (l == r
+                && matches!(
+                    self.types.get(l),
+                    Ty::Int | Ty::Float | Ty::Duration | Ty::Money
+                ))
+            || (self.types.is_text(l) && self.types.is_text(r));
+        if !ordered {
+            let (l, r) = (self.types.display(l), self.types.display(r));
+            self.report(
+                b.origin(),
+                Code::Operator,
+                span,
+                format!(
+                    "`{}` orders two numbers of one type or two texts, not `{l}` and `{r}`",
+                    op.as_str()
+                ),
+            );
+        }
+        TypeId::BOOL
+    }
+
+    /// `l in r`: membership of a list, map, range or text.
+    fn membership_expr(&mut self, b: &mut Body, lhs: &Expr, rhs: &Expr) -> TypeId {
+        let r = self.expr(b, rhs, None);
+        let r = self.types.resolve(r);
+        let want = match self.types.get(r).clone() {
+            Ty::List(elem) => Some(elem),
+            Ty::Map(key, _) => Some(key),
+            Ty::Range => Some(TypeId::INT),
+            Ty::Str | Ty::UserText | Ty::Brief | Ty::UntrustedStr => Some(TypeId::UNTRUSTED_STR),
+            Ty::Error => Some(TypeId::ERROR),
+            _ => None,
+        };
+        if let Some(want) = want {
+            let l = self.expr(b, lhs, Some(want));
+            if self.types.join(&mut self.memo, l, want).is_none() {
+                self.mismatch(b, lhs.span, l, want);
+            }
+        } else {
+            self.expr(b, lhs, None);
+            let shown = self.types.display(r);
+            self.report(
+                b.origin(),
+                Code::Operator,
+                rhs.span,
+                format!("`in` tests membership of a list, map, range or text, not `{shown}`"),
+            );
+        }
+        TypeId::BOOL
+    }
+
     pub(super) fn binary(
         &mut self,
         b: &mut Body,
@@ -54,32 +151,7 @@ impl Checker<'_> {
                 self.expect(b, rhs, TypeId::BOOL);
                 TypeId::BOOL
             }
-            BinaryOp::Coalesce => {
-                let want = expected.map(|t| self.types.option(t));
-                let l = self.expr(b, lhs, want);
-                let resolved = self.types.resolve(l);
-                let inner = match self.types.get(resolved) {
-                    Ty::Option(inner) => *inner,
-                    Ty::Error => TypeId::ERROR,
-                    _ => {
-                        let shown = self.types.display(l);
-                        let hint = if self.chain_kind_of(l) == Some(ChainKind::Result) {
-                            "; for a `Result`, write `r.unwrap_or(d)`"
-                        } else {
-                            ""
-                        };
-                        self.report(
-                            b.origin(),
-                            Code::Operator,
-                            lhs.span,
-                            format!("`??` needs an option on its left, not `{shown}`{hint}"),
-                        );
-                        TypeId::ERROR
-                    }
-                };
-                let r = self.expr(b, rhs, expected.or(Some(inner)));
-                self.join_all(b, &[(inner, lhs.span), (r, rhs.span)], expected, e.span)
-            }
+            BinaryOp::Coalesce => self.coalesce_expr(b, (lhs, rhs), expected, e.span),
             BinaryOp::Eq | BinaryOp::Ne => {
                 let l = self.expr(b, lhs, None);
                 let r = self.expr(b, rhs, Some(l));
@@ -95,63 +167,9 @@ impl Checker<'_> {
                 TypeId::BOOL
             }
             BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
-                let l = self.expr(b, lhs, None);
-                let r = self.expr(b, rhs, Some(l));
-                let (l, r) = (self.types.resolve(l), self.types.resolve(r));
-                let ordered = l == TypeId::ERROR
-                    || r == TypeId::ERROR
-                    || (l == r
-                        && matches!(
-                            self.types.get(l),
-                            Ty::Int | Ty::Float | Ty::Duration | Ty::Money
-                        ))
-                    || (self.types.is_text(l) && self.types.is_text(r));
-                if !ordered {
-                    let (l, r) = (self.types.display(l), self.types.display(r));
-                    self.report(
-                        b.origin(),
-                        Code::Operator,
-                        e.span,
-                        format!(
-                            "`{}` orders two numbers of one type or two texts, not `{l}` and `{r}`",
-                            op.as_str()
-                        ),
-                    );
-                }
-                TypeId::BOOL
+                self.order_expr(b, op, (lhs, rhs), e.span)
             }
-            BinaryOp::In => {
-                let r = self.expr(b, rhs, None);
-                let r = self.types.resolve(r);
-                let want = match self.types.get(r).clone() {
-                    Ty::List(elem) => Some(elem),
-                    Ty::Map(key, _) => Some(key),
-                    Ty::Range => Some(TypeId::INT),
-                    Ty::Str | Ty::UserText | Ty::Brief | Ty::UntrustedStr => {
-                        Some(TypeId::UNTRUSTED_STR)
-                    }
-                    Ty::Error => Some(TypeId::ERROR),
-                    _ => None,
-                };
-                if let Some(want) = want {
-                    let l = self.expr(b, lhs, Some(want));
-                    if self.types.join(&mut self.memo, l, want).is_none() {
-                        self.mismatch(b, lhs.span, l, want);
-                    }
-                } else {
-                    self.expr(b, lhs, None);
-                    let shown = self.types.display(r);
-                    self.report(
-                        b.origin(),
-                        Code::Operator,
-                        rhs.span,
-                        format!(
-                            "`in` tests membership of a list, map, range or text, not `{shown}`"
-                        ),
-                    );
-                }
-                TypeId::BOOL
-            }
+            BinaryOp::In => self.membership_expr(b, lhs, rhs),
             BinaryOp::Is => {
                 let l = self.expr(b, lhs, None);
                 self.is_test(b, l, rhs);
