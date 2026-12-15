@@ -386,7 +386,7 @@ rounding to rebuild, and any difference would break comparison. A host that seed
 generators, or checks one, derives the seeds with `ratio::suite::run_seed(suite, task, run)`
 (SHA-256 of `ratio-suite`, the suite's name, a zero byte, the task's id and the run index as four
 little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, which is
-`run_seed("score", task, 0)`; the test vectors in `crates/ratio-eval/src/suite.rs` pin both.
+`run_seed("score", task, 0)`; the test vectors in `crates/ratio-eval/src/suite/tests.rs` pin both.
 
 ### Versions
 

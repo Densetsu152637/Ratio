@@ -2361,3 +2361,99 @@ fn a_context_prompts_prior_turns_are_framed_as_data() {
             .any(|p| p.trusted && p.text == "Plan carefully.")
     );
 }
+
+// ---- the problems a job's reply check reports ----
+
+/// The problem lines a job's check names, in the words a repair request or an error carries.
+#[test]
+fn job_reply_checks_report_their_problems_in_the_same_words() {
+    // Zero repairs: the problems are the error's message.
+    let score = r#"fn main() -> Untrusted<Scores> {
+  model.score("draft", criteria: [{ name: "clear", description: "is clear", weight: 1.0 }, { name: "short", description: "is short", weight: 3.0 }], opts: { model: "m" })
+}"#;
+    let p = support::prepared(score);
+    let h = host(&[
+        "{\"scores\": [{\"name\": \"clear\", \"score\": 1.0, \"reason\": \"a\"}], \"total\": 0.5}",
+    ]);
+    let got = shown(&p, &run(&p, "main", &h));
+    assert!(
+        got.starts_with("raise SchemaMismatch")
+            && got.contains("/scores: `short` must be scored once")
+            && got.contains("/scores: one score per criterion, and no others"),
+        "{got}"
+    );
+    let p = support::prepared(
+        r#"fn main() -> Untrusted<[Hypothesis]> { think.hypothesize("it is slow", n: 2, opts: { model: "m" }) }"#,
+    );
+    let h = host(&["[{\"statement\": \"s\", \"check\": \"c\", \"likelihood\": 0.5}]"]);
+    let got = shown(&p, &run(&p, "main", &h));
+    assert!(
+        got.starts_with("raise SchemaMismatch") && got.contains("/: exactly 2 items"),
+        "{got}"
+    );
+
+    // Repairs: the problems are in the second request.
+    let part = "{\"title\": \"t\", \"brief\": \"b\", \"depends_on\": [], \"kind\": \"change\"}";
+    let h = expect(
+        r#"fn main() -> Int { list.len(think.decompose("build it", max_parts: 2, opts: { model: "m" })) }"#,
+        &[&format!("[{part}, {part}, {part}]"), &format!("[{part}]")],
+        "1",
+    );
+    assert!(requests(&h)[1].contains("/: at most 2 items"));
+    let step =
+        |t: &str| format!("{{\"title\": \"{t}\", \"status\": \"pending\", \"depends_on\": []}}");
+    let plan = |steps: &str| {
+        format!(
+            "{{\"goal\": \"g\", \"steps\": [{steps}], \"assumptions\": [], \"open_questions\": []}}"
+        )
+    };
+    let h = expect(
+        r#"fn main() -> Int { list.len(think.plan("ship it", max_steps: 1, opts: { model: "m" }).steps) }"#,
+        &[
+            &plan(&format!("{}, {}", step("a"), step("b"))),
+            &plan(&step("a")),
+        ],
+        "1",
+    );
+    assert!(requests(&h)[1].contains("/steps: at most 1 steps"));
+    let h = expect(
+        r#"
+fn plan() -> Plan {
+  { goal: "g", steps: [{ title: "a", status: done, depends_on: [] }, { title: "b", status: pending, depends_on: [] }], assumptions: [], open_questions: [] }
+}
+fn main() -> Int { list.len(think.replan(plan(), "b", "it broke", opts: { model: "m" }).steps) }
+"#,
+        &[
+            &plan(&step("c")),
+            &plan(&format!(
+                "{{\"title\": \"a\", \"status\": \"done\", \"depends_on\": []}}, {}",
+                step("c")
+            )),
+        ],
+        "2",
+    );
+    assert!(requests(&h)[1].contains("/steps: the done step `a` must be kept unchanged"));
+    let issue = |pass: bool| {
+        format!(
+            "{{\"pass\": {pass}, \"issues\": [{{\"severity\": \"blocker\", \"problem\": \"crash\"}}], \"summary\": \"s\"}}"
+        )
+    };
+    let h = expect(
+        r#"fn main() -> Bool { think.critique("work", rubric: "r", opts: { model: "m" }).pass }"#,
+        &[&issue(true), &issue(false)],
+        "false",
+    );
+    assert!(requests(&h)[1].contains("/pass: must be false when an issue is a blocker"));
+    let h = expect(
+        r#"fn main() -> Int { list.len(think.verify("claim", ["only evidence"], opts: { model: "m" }).citations) }"#,
+        &[
+            "{\"status\": \"supported\", \"citations\": [2], \"reasons\": \"r\"}",
+            "{\"status\": \"supported\", \"citations\": [1], \"reasons\": \"r\"}",
+        ],
+        "1",
+    );
+    assert!(
+        requests(&h)[1]
+            .contains("/citations: each must be the number of a piece of evidence, from 1 to 1")
+    );
+}
