@@ -556,45 +556,49 @@ impl Types {
         }
         let rounds = 3 * self.enums.iter().map(|d| d.params.len()).sum::<usize>() + 1;
         for _ in 0..rounds {
-            let mut changed = false;
-            for e in 0..self.enums.len() {
-                if self.enums[e].params.is_empty() {
-                    continue;
-                }
-                let payloads: Vec<TypeId> = self.enums[e]
-                    .variants
-                    .iter()
-                    .filter_map(|v| v.payload)
-                    .collect();
-                let mut found = vec![Variance::Bivariant; self.enums[e].params.len()];
-                let mut seen: HashSet<(TypeId, Variance)> = HashSet::new();
-                let mut work: Vec<(TypeId, Variance)> = payloads
-                    .into_iter()
-                    .map(|t| (t, Variance::Covariant))
-                    .collect();
-                while let Some((t, pol)) = work.pop() {
-                    if pol == Variance::Bivariant || !seen.insert((t, pol)) || !self.burn() {
-                        continue;
-                    }
-                    if let Ty::Param(p) = self.get(t)
-                        && let Some(i) = self.enums[e].params.iter().position(|q| q == p)
-                    {
-                        found[i] = found[i].join(pol);
-                        continue;
-                    }
-                    for (inner, v) in self.parts(t) {
-                        work.push((inner, pol.compose(v)));
-                    }
-                }
-                if found != self.enums[e].variance {
-                    self.enums[e].variance = found;
-                    changed = true;
-                }
-            }
+            let changed =
+                (0..self.enums.len()).fold(false, |changed, e| self.refine_variance(e) | changed);
             if !changed {
                 return;
             }
         }
+    }
+
+    /// One round of the variance fixpoint for enum `e`: whether its variances changed.
+    fn refine_variance(&mut self, e: usize) -> bool {
+        if self.enums[e].params.is_empty() {
+            return false;
+        }
+        let payloads: Vec<TypeId> = self.enums[e]
+            .variants
+            .iter()
+            .filter_map(|v| v.payload)
+            .collect();
+        let mut found = vec![Variance::Bivariant; self.enums[e].params.len()];
+        let mut seen: HashSet<(TypeId, Variance)> = HashSet::new();
+        let mut work: Vec<(TypeId, Variance)> = payloads
+            .into_iter()
+            .map(|t| (t, Variance::Covariant))
+            .collect();
+        while let Some((t, pol)) = work.pop() {
+            if pol == Variance::Bivariant || !seen.insert((t, pol)) || !self.burn() {
+                continue;
+            }
+            if let Ty::Param(p) = self.get(t)
+                && let Some(i) = self.enums[e].params.iter().position(|q| q == p)
+            {
+                found[i] = found[i].join(pol);
+                continue;
+            }
+            for (inner, v) in self.parts(t) {
+                work.push((inner, pol.compose(v)));
+            }
+        }
+        if found == self.enums[e].variance {
+            return false;
+        }
+        self.enums[e].variance = found;
+        true
     }
 
     /// Whether the inference variable `v` occurs in `t` (through bindings too): binding `v` to
@@ -1069,19 +1073,11 @@ impl Types {
                 },
                 Ty::Untrusted(inner) if !matches!(self.get(inner), Ty::Enum(..)) => {}
                 Ty::Enum(id, _) => {
-                    for i in 0..self.enum_def(id).variants.len() {
-                        if let Some(p) = self.payload(x, i) {
-                            work.push(p);
-                        }
-                    }
+                    self.push_payloads(x, id, &mut work);
                 }
                 Ty::Untrusted(inner) if matches!(self.get(inner), Ty::Enum(..)) => {
                     let id = self.as_enum(x).unwrap_or(EnumId(0));
-                    for i in 0..self.enum_def(id).variants.len() {
-                        if let Some(p) = self.payload(x, i) {
-                            work.push(p);
-                        }
-                    }
+                    self.push_payloads(x, id, &mut work);
                 }
                 _ => work.extend(self.parts(x).into_iter().map(|(p, _)| p)),
             }
@@ -1104,19 +1100,11 @@ impl Types {
             match self.get(x).clone() {
                 Ty::Verified => return true,
                 Ty::Enum(id, _) => {
-                    for i in 0..self.enum_def(id).variants.len() {
-                        if let Some(p) = self.payload(x, i) {
-                            work.push(p);
-                        }
-                    }
+                    self.push_payloads(x, id, &mut work);
                 }
                 Ty::Untrusted(inner) if matches!(self.get(inner), Ty::Enum(..)) => {
                     let id = self.as_enum(x).unwrap_or(EnumId(0));
-                    for i in 0..self.enum_def(id).variants.len() {
-                        if let Some(p) = self.payload(x, i) {
-                            work.push(p);
-                        }
-                    }
+                    self.push_payloads(x, id, &mut work);
                 }
                 _ => work.extend(self.parts(x).into_iter().map(|(p, _)| p)),
             }
@@ -1139,19 +1127,11 @@ impl Types {
             match self.get(x).clone() {
                 Ty::Computed(_) => return true,
                 Ty::Enum(id, _) => {
-                    for i in 0..self.enum_def(id).variants.len() {
-                        if let Some(p) = self.payload(x, i) {
-                            work.push(p);
-                        }
-                    }
+                    self.push_payloads(x, id, &mut work);
                 }
                 Ty::Untrusted(inner) if matches!(self.get(inner), Ty::Enum(..)) => {
                     let id = self.as_enum(x).unwrap_or(EnumId(0));
-                    for i in 0..self.enum_def(id).variants.len() {
-                        if let Some(p) = self.payload(x, i) {
-                            work.push(p);
-                        }
-                    }
+                    self.push_payloads(x, id, &mut work);
                 }
                 _ => work.extend(self.parts(x).into_iter().map(|(p, _)| p)),
             }
@@ -1174,24 +1154,22 @@ impl Types {
             match self.get(x).clone() {
                 Ty::Quote => return true,
                 Ty::Enum(id, _) => {
-                    for i in 0..self.enum_def(id).variants.len() {
-                        if let Some(p) = self.payload(x, i) {
-                            work.push(p);
-                        }
-                    }
+                    self.push_payloads(x, id, &mut work);
                 }
                 Ty::Untrusted(inner) if matches!(self.get(inner), Ty::Enum(..)) => {
                     let id = self.as_enum(x).unwrap_or(EnumId(0));
-                    for i in 0..self.enum_def(id).variants.len() {
-                        if let Some(p) = self.payload(x, i) {
-                            work.push(p);
-                        }
-                    }
+                    self.push_payloads(x, id, &mut work);
                 }
                 _ => work.extend(self.parts(x).into_iter().map(|(p, _)| p)),
             }
         }
         false
+    }
+
+    /// Pushes the payload type of every variant of enum `id` (as `x` instantiates it) onto `work`.
+    fn push_payloads(&mut self, x: TypeId, id: EnumId, work: &mut Vec<TypeId>) {
+        let variants = self.enum_def(id).variants.len();
+        work.extend((0..variants).filter_map(|i| self.payload(x, i)));
     }
 
     /// The payload record of variant `index` of the enum type `t` (an `Enum` or an

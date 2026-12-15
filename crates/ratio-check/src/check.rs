@@ -285,6 +285,14 @@ impl<'a> Checker<'a> {
         std.chain(user).collect()
     }
 
+    /// The modules the pipeline checks (those not skipped as empty), in order.
+    pub(crate) fn checked_modules(&self) -> Vec<ModuleId> {
+        (0..self.loaded.modules.len())
+            .filter(|&m| self.checked[m])
+            .map(ModuleId)
+            .collect()
+    }
+
     pub(crate) fn items(&self, origin: Origin) -> &'a [ast::Item] {
         match origin {
             Origin::Module(m) => &self.loaded.modules[m.0].ast.items,
@@ -1036,7 +1044,7 @@ impl<'a> Checker<'a> {
     /// Lowers every alias, so each is checked even when unused.
     pub(crate) fn lower_aliases(&mut self) {
         for origin in self.origins() {
-            for index in 0..self.items(origin).len() {
+            for (index, _) in self.items(origin).iter().enumerate() {
                 let r = ItemRef { origin, index };
                 if let ItemSig::Alias {
                     params,
