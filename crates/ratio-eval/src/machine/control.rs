@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use ratio_ir::Loc;
 
-use super::{K, Machine, Mode, fault};
+use super::Machine;
+use super::state::{K, Mode};
+use super::types::fault;
 use crate::builtins::{CallArgs, Resume};
 use crate::control::{
     CacheAnswer, Changed, ClockKind, ControlReq, Internal, Lookup, LookupKind, Note, ReadingKind,
@@ -1232,7 +1234,7 @@ impl Machine {
         let f = arg(1).unwrap_or_default();
         let init = arg(2).unwrap_or_default();
         let step = arg(3).unwrap_or_default();
-        let limit = match super::branch_limit(arg(4)) {
+        let limit = match super::fork::branch_limit(arg(4)) {
             Ok(l) => l.or(Some(4)),
             Err(l) => return self.invalid("`limit` must be at least 1", l, loc),
         };
