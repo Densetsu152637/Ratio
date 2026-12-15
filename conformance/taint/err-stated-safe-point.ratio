@@ -1,0 +1,19 @@
+// expect: check-error C0058 at 12:40
+// expect: check-error C0058 at 18:40
+
+// `context.safe_point`'s result holds steering text another agent wrote, and `context.compact`'s
+// is the engine's own model summarising: they are not tool results, so, like a model's reply,
+// neither can be an input of a formal evaluation (`C0058`).
+
+fn steered_text() -> Computed<Float> {
+  let c = context.current()
+  let sp = context.safe_point(c)
+  let n = text.parse_float(sp.steered[0]) ?? 0.0
+  formal.eval::<Float>(expr, "n", { n: n })
+}
+
+fn compacted() -> Computed<Float> {
+  let c = context.current()
+  let k = context.compact(c)
+  formal.eval::<Float>(expr, "n", { n: k.tokens_after })
+}

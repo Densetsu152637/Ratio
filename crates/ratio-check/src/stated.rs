@@ -361,7 +361,11 @@ pub(crate) fn callbacks(module: &str, name: &str) -> Option<Row> {
             }],
             false,
         ),
-        ("model", "stream" | "loop" | "rank")
+        // `context.safe_point` brings another agent's steering text into the result and
+        // `context.compact` is the engine's model summarising: neither declares the `model`
+        // effect (the bridge sends those to the model path), so their results are stated here.
+        ("context", "safe_point" | "compact")
+        | ("model", "stream" | "loop" | "rank")
         | (
             "think",
             "consensus" | "refine" | "vote" | "self_consistency" | "best_of" | "debate"
