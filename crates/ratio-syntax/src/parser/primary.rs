@@ -10,10 +10,6 @@ use crate::diag::Code;
 use crate::token::{BraceKind, Contextual, Keyword, TokenKind};
 
 impl Parser {
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one arm per primary form of the grammar, in its order"
-    )]
     pub(super) fn primary(&mut self) -> Expr {
         let start = self.span();
         let kind = match self.kind() {
@@ -33,14 +29,7 @@ impl Parser {
             TokenKind::Contextual(Contextual::Par | Contextual::Race)
                 if matches!(self.nth(1), TokenKind::LBrace(_)) =>
             {
-                let race = matches!(self.kind(), TokenKind::Contextual(Contextual::Race));
-                self.bump();
-                let branches = self.branches(if race { "`race`" } else { "`par`" });
-                if race {
-                    ExprKind::Race(branches)
-                } else {
-                    ExprKind::Par(branches)
-                }
+                self.par_or_race()
             }
             TokenKind::Ident(name) if name == "_" => {
                 self.bump();
@@ -54,47 +43,20 @@ impl Parser {
             TokenKind::LBrace(_) => ExprKind::Block(self.block()),
             TokenKind::Keyword(Keyword::If) => return self.if_expr(),
             TokenKind::Keyword(Keyword::Match) => self.match_expr(),
-            TokenKind::Keyword(Keyword::For) => {
-                self.bump();
-                let pattern = self.pattern();
-                self.expect(&TokenKind::Keyword(Keyword::In), "`in`");
-                let iter = Box::new(self.expr());
-                let body = self.block();
-                ExprKind::For {
-                    pattern,
-                    iter,
-                    body,
-                }
-            }
-            TokenKind::Keyword(Keyword::While) => {
-                self.bump();
-                let cond = Box::new(self.condition());
-                let body = self.block();
-                ExprKind::While { cond, body }
-            }
+            TokenKind::Keyword(Keyword::For) => self.for_loop(),
+            TokenKind::Keyword(Keyword::While) => self.while_loop(),
             TokenKind::Keyword(Keyword::Loop) => {
                 self.bump();
                 ExprKind::Loop(self.block())
             }
-            TokenKind::Keyword(Keyword::Repeat) => {
-                self.bump();
-                let count = Box::new(self.expr());
-                let body = self.block();
-                ExprKind::Repeat { count, body }
-            }
+            TokenKind::Keyword(Keyword::Repeat) => self.repeat_loop(),
             TokenKind::Keyword(Keyword::Try) => self.try_expr(),
             TokenKind::Keyword(Keyword::With) => self.with_expr(),
             TokenKind::Keyword(Keyword::Do) => {
                 self.bump();
                 ExprKind::Do(self.block_with(true))
             }
-            TokenKind::Keyword(Keyword::Fn) => {
-                self.bump();
-                let params = self.params();
-                let ret = self.ret_type();
-                let body = self.block();
-                ExprKind::FnExpr { params, ret, body }
-            }
+            TokenKind::Keyword(Keyword::Fn) => self.fn_expr(),
             TokenKind::Keyword(Keyword::Prompt) => {
                 self.bump();
                 ExprKind::Prompt(self.prompt_body())
@@ -102,17 +64,7 @@ impl Parser {
             TokenKind::Pipe | TokenKind::PipePipe => self.closure(),
             TokenKind::Keyword(
                 Keyword::Return | Keyword::Break | Keyword::Continue | Keyword::Raise,
-            ) => {
-                let word = describe(self.kind());
-                self.error_here(
-                    Code::UnexpectedToken,
-                    format!(
-                        "{word} starts a statement, an argument, an element, an arm or a closure \
-                         body, not an operand; put it in parentheses"
-                    ),
-                );
-                return self.jump();
-            }
+            ) => return self.jump_as_operand(),
             _ => {
                 self.expected("an expression");
                 return self.error_expr();
@@ -122,6 +74,70 @@ impl Parser {
             kind,
             span: self.finish(start),
         }
+    }
+
+    /// `par { … }` or `race { … }`, at the keyword.
+    fn par_or_race(&mut self) -> ExprKind {
+        let race = matches!(self.kind(), TokenKind::Contextual(Contextual::Race));
+        self.bump();
+        let branches = self.branches(if race { "`race`" } else { "`par`" });
+        if race {
+            ExprKind::Race(branches)
+        } else {
+            ExprKind::Par(branches)
+        }
+    }
+
+    /// `for p in xs { … }`, at the keyword.
+    fn for_loop(&mut self) -> ExprKind {
+        self.bump();
+        let pattern = self.pattern();
+        self.expect(&TokenKind::Keyword(Keyword::In), "`in`");
+        let iter = Box::new(self.expr());
+        let body = self.block();
+        ExprKind::For {
+            pattern,
+            iter,
+            body,
+        }
+    }
+
+    /// `while c { … }`, at the keyword.
+    fn while_loop(&mut self) -> ExprKind {
+        self.bump();
+        let cond = Box::new(self.condition());
+        let body = self.block();
+        ExprKind::While { cond, body }
+    }
+
+    /// `repeat n { … }`, at the keyword.
+    fn repeat_loop(&mut self) -> ExprKind {
+        self.bump();
+        let count = Box::new(self.expr());
+        let body = self.block();
+        ExprKind::Repeat { count, body }
+    }
+
+    /// `fn(params) -> T { … }` as an expression, at the keyword.
+    fn fn_expr(&mut self) -> ExprKind {
+        self.bump();
+        let params = self.params();
+        let ret = self.ret_type();
+        let body = self.block();
+        ExprKind::FnExpr { params, ret, body }
+    }
+
+    /// A jump keyword where an operand is expected: reported, then parsed as the jump.
+    fn jump_as_operand(&mut self) -> Expr {
+        let word = describe(self.kind());
+        self.error_here(
+            Code::UnexpectedToken,
+            format!(
+                "{word} starts a statement, an argument, an element, an arm or a closure \
+                 body, not an operand; put it in parentheses"
+            ),
+        );
+        self.jump()
     }
 
     /// `[a, b]`, or a comprehension `[e for p in xs if c …]`: a `for` after the
