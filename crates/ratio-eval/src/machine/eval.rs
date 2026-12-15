@@ -64,28 +64,7 @@ impl Machine {
                 Ok(v) => self.mode = Mode::Ret(v),
                 Err(e) => self.fail(e),
             },
-            PKind::Item(i) => match &p.items[*i as usize].kind {
-                PItemKind::Func(_) => self.mode = Mode::Ret(Value::item(*i)),
-                PItemKind::Const { node: c, slots } => {
-                    if let Some(v) = &self.consts[*i as usize] {
-                        self.mode = Mode::Ret(v.clone());
-                    } else {
-                        self.push_env(*slots, 0);
-                        self.ctl.push(K::Const(*i));
-                        self.mode = Mode::Eval(*c);
-                    }
-                }
-                PItemKind::State { .. } => {
-                    let e = raise(
-                        p,
-                        Kind::Unsupported,
-                        "package state needs the host (stage 11)",
-                        Labels::NONE,
-                        loc,
-                    );
-                    self.fail(e);
-                }
-            },
+            PKind::Item(i) => self.eval_item(p, loc, *i),
             PKind::Builtin(b) => self.mode = Mode::Ret(Value::builtin(*b)),
             PKind::Unsupported(what) => {
                 let e = raise(p, Kind::Unsupported, what, Labels::NONE, loc);
@@ -95,35 +74,8 @@ impl Machine {
                 let e = raise(p, Kind::Invalid, what, Labels::NONE, loc);
                 self.fail(e);
             }
-            PKind::Closure(func) => {
-                let f = &p.funcs[*func as usize];
-                let mut captured = Vec::with_capacity(f.captures.len());
-                for (outer, own) in &f.captures {
-                    let v = self.get(*outer).unwrap_or_default();
-                    // Capturing reads the local: a frame without `secrets` may not.
-                    if self.refuses_secret(&v) {
-                        let e = self.sees_refusal("a secret local was captured");
-                        return self.fail(e);
-                    }
-                    captured.push((*own, v));
-                }
-                match Value::new_closure(&self.heap, *func, captured) {
-                    Ok(v) => self.mode = Mode::Ret(v),
-                    Err(f) => self.fault_at(f, Labels::NONE, loc),
-                }
-            }
-            PKind::Block(stmts) => {
-                if stmts.is_empty() {
-                    self.mode = Mode::Ret(Value::unit());
-                } else {
-                    self.ctl.push(K::Block {
-                        node,
-                        next: 0,
-                        defers: Vec::new(),
-                    });
-                    self.block_next(p, Value::unit());
-                }
-            }
+            PKind::Closure(func) => self.eval_closure(p, loc, *func),
+            PKind::Block(stmts) => self.eval_block(p, node, stmts),
             PKind::If(c, t, e) => {
                 self.ctl.push(K::If(*t, *e));
                 self.mode = Mode::Eval(*c);
@@ -164,14 +116,7 @@ impl Machine {
                 });
                 self.loop_next(p, loc);
             }
-            PKind::Loop(_) => {
-                self.ctl.push(K::Loop {
-                    node,
-                    iter: Iter::Forever,
-                    phase: Phase::Body,
-                });
-                self.loop_next(p, loc);
-            }
+            PKind::Loop(_) => self.eval_loop(p, node, loc),
             PKind::Continue => self.mode = Mode::Unwind(Signal::Continue),
             PKind::Break(None) => self.mode = Mode::Unwind(Signal::Break(Value::unit())),
             PKind::Return(None) => self.mode = Mode::Unwind(Signal::Return(Value::unit())),
@@ -179,41 +124,9 @@ impl Machine {
                 self.ctl.push(K::Try(node));
                 self.mode = Mode::Eval(*body);
             }
-            PKind::Prompt(list) => {
-                self.prompts.push(Vec::new());
-                self.ctl.push(K::PromptRoot);
-                self.ctl.push(K::PromptRun {
-                    list: *list,
-                    idx: 0,
-                });
-                self.mode = Mode::Ret(Value::unit());
-            }
-            PKind::Race(xs) => {
-                if xs.is_empty() {
-                    return self.invalid("an empty race", Labels::NONE, loc);
-                }
-                self.fork(
-                    node,
-                    ForkKind::Race,
-                    Branches::Nodes(xs.to_vec()),
-                    None,
-                    Labels::NONE,
-                    loc,
-                );
-            }
-            PKind::Par(xs) => {
-                if xs.is_empty() {
-                    return self.finish(p, node, Vec::new());
-                }
-                self.fork(
-                    node,
-                    ForkKind::All,
-                    Branches::Nodes(xs.to_vec()),
-                    None,
-                    Labels::NONE,
-                    loc,
-                );
-            }
+            PKind::Prompt(list) => self.eval_prompt(*list),
+            PKind::Race(xs) => self.eval_race(node, loc, xs),
+            PKind::Par(xs) => self.eval_par(p, node, loc, xs),
             PKind::Timeout(d, _, _) => {
                 self.ctl.push(K::TimeoutDur(node));
                 self.mode = Mode::Eval(*d);
@@ -235,6 +148,113 @@ impl Machine {
                 None => self.finish(p, node, Vec::new()),
             },
         }
+    }
+
+    /// The `Item` arm of [`Machine::eval`].
+    fn eval_item(&mut self, p: &Prepared, loc: Loc, i: u32) {
+        match &p.items[i as usize].kind {
+            PItemKind::Func(_) => self.mode = Mode::Ret(Value::item(i)),
+            PItemKind::Const { node: c, slots } => {
+                if let Some(v) = &self.consts[i as usize] {
+                    self.mode = Mode::Ret(v.clone());
+                } else {
+                    self.push_env(*slots, 0);
+                    self.ctl.push(K::Const(i));
+                    self.mode = Mode::Eval(*c);
+                }
+            }
+            PItemKind::State { .. } => {
+                let e = raise(
+                    p,
+                    Kind::Unsupported,
+                    "package state needs the host (stage 11)",
+                    Labels::NONE,
+                    loc,
+                );
+                self.fail(e);
+            }
+        }
+    }
+
+    /// The `Closure` arm of [`Machine::eval`].
+    fn eval_closure(&mut self, p: &Prepared, loc: Loc, func: u32) {
+        let f = &p.funcs[func as usize];
+        let mut captured = Vec::with_capacity(f.captures.len());
+        for (outer, own) in &f.captures {
+            let v = self.get(*outer).unwrap_or_default();
+            // Capturing reads the local: a frame without `secrets` may not.
+            if self.refuses_secret(&v) {
+                let e = self.sees_refusal("a secret local was captured");
+                return self.fail(e);
+            }
+            captured.push((*own, v));
+        }
+        match Value::new_closure(&self.heap, func, captured) {
+            Ok(v) => self.mode = Mode::Ret(v),
+            Err(f) => self.fault_at(f, Labels::NONE, loc),
+        }
+    }
+
+    /// The `Block` arm of [`Machine::eval`].
+    fn eval_block(&mut self, p: &Prepared, node: NodeId, stmts: &[PStmt]) {
+        if stmts.is_empty() {
+            self.mode = Mode::Ret(Value::unit());
+        } else {
+            self.ctl.push(K::Block {
+                node,
+                next: 0,
+                defers: Vec::new(),
+            });
+            self.block_next(p, Value::unit());
+        }
+    }
+
+    /// The `Loop` arm of [`Machine::eval`].
+    fn eval_loop(&mut self, p: &Prepared, node: NodeId, loc: Loc) {
+        self.ctl.push(K::Loop {
+            node,
+            iter: Iter::Forever,
+            phase: Phase::Body,
+        });
+        self.loop_next(p, loc);
+    }
+
+    /// The `Prompt` arm of [`Machine::eval`].
+    fn eval_prompt(&mut self, list: u32) {
+        self.prompts.push(Vec::new());
+        self.ctl.push(K::PromptRoot);
+        self.ctl.push(K::PromptRun { list, idx: 0 });
+        self.mode = Mode::Ret(Value::unit());
+    }
+
+    /// The `Race` arm of [`Machine::eval`].
+    fn eval_race(&mut self, node: NodeId, loc: Loc, xs: &[NodeId]) {
+        if xs.is_empty() {
+            return self.invalid("an empty race", Labels::NONE, loc);
+        }
+        self.fork(
+            node,
+            ForkKind::Race,
+            Branches::Nodes(xs.to_vec()),
+            None,
+            Labels::NONE,
+            loc,
+        );
+    }
+
+    /// The `Par` arm of [`Machine::eval`].
+    fn eval_par(&mut self, p: &Prepared, node: NodeId, loc: Loc, xs: &[NodeId]) {
+        if xs.is_empty() {
+            return self.finish(p, node, Vec::new());
+        }
+        self.fork(
+            node,
+            ForkKind::All,
+            Branches::Nodes(xs.to_vec()),
+            None,
+            Labels::NONE,
+            loc,
+        );
     }
 
     /// Runs the next statement of the block on top of the stack (after `last`, the previous
