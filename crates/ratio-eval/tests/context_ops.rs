@@ -93,6 +93,6 @@ fn compact_reaches_the_host_with_its_arguments() {
         .find(|(b, _)| b == "context.compact")
         .unwrap_or_else(|| panic!("compact never reached the host: {seen:?}"));
     let arg = |n: &str| args.iter().find(|(k, _)| &**k == n).map(|(_, v)| v);
-    assert_eq!(arg("keep_turns").and_then(|v| v.as_int()), Some(1));
+    assert_eq!(arg("keep_turns").and_then(Value::as_int), Some(1));
     assert_eq!(arg("focus").and_then(|v| v.as_text()), Some("the plan"));
 }
