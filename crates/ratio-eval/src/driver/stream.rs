@@ -109,6 +109,13 @@ impl Scheduler {
         self.tasks[id].state = State::Streaming;
     }
 
+    /// A polled stream that was open a moment ago is gone: fatal, as for a control without one.
+    fn stream_lost(&mut self, id: TaskId) -> bool {
+        let e = self.fatal("a polled stream was not open");
+        self.resume(id, Err(e));
+        true
+    }
+
     /// Polls the open stream of a task in `State::Streaming`; whether it progressed.
     pub(super) fn poll_stream(&mut self, id: TaskId, cx: &mut Context<'_>) -> bool {
         let Some(s) = self.tasks[id].stream.as_mut() else {
@@ -122,9 +129,7 @@ impl Scheduler {
             // The cancelled request was not ended within the grace: charged all it held, and
             // taped so (a replay charges the same).
             let Some(s) = self.tasks[id].stream.take() else {
-                // Open a moment ago (`as_mut` above): the same recovery as no stream at all.
-                self.tasks[id].state = State::Ready;
-                return true;
+                return self.stream_lost(id);
             };
             let usage = self.close_held(&s);
             let outcome = if s.overrun {
@@ -174,9 +179,7 @@ impl Scheduler {
             }
             StreamItem::End(end) => {
                 let Some(s) = self.tasks[id].stream.take() else {
-                    // Open a moment ago (`as_mut` above): the same recovery as no stream at all.
-                    self.tasks[id].state = State::Ready;
-                    return true;
+                    return self.stream_lost(id);
                 };
                 self.close_stream(&s, end.usage);
                 if s.overrun {
@@ -191,9 +194,7 @@ impl Scheduler {
             StreamItem::Failed(e, usage) => {
                 // A failure is charged what the host reports, or the text it delivered.
                 let Some(s) = self.tasks[id].stream.take() else {
-                    // Open a moment ago (`as_mut` above): the same recovery as no stream at all.
-                    self.tasks[id].state = State::Ready;
-                    return true;
+                    return self.stream_lost(id);
                 };
                 let usage = usage.unwrap_or_else(|| delivered(&s));
                 self.close_stream(&s, usage);

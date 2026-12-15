@@ -39,6 +39,8 @@ mod computed_tests;
 pub mod control;
 // Temporary module-wide exemption from `clippy::too_many_lines`: the open pull requests
 // (#66, #72) own these files, so their long functions cannot take a per-function allow yet.
+// An attribute on a module also covers its other files; their long functions carry their own
+// reasoned allow as well, so only the owned files depend on this one.
 // Narrow each to a per-function `#[allow(.., reason = ..)]` or split it once those land.
 #[allow(
     clippy::too_many_lines,
@@ -53,6 +55,8 @@ pub mod frame;
 mod heap;
 // Temporary module-wide exemption from `clippy::too_many_lines`: the open pull requests
 // (#66, #72) own these files, so their long functions cannot take a per-function allow yet.
+// An attribute on a module also covers its other files; their long functions carry their own
+// reasoned allow as well, so only the owned files depend on this one.
 // Narrow each to a per-function `#[allow(.., reason = ..)]` or split it once those land.
 #[allow(
     clippy::too_many_lines,
@@ -83,6 +87,8 @@ mod stack;
 pub mod suite;
 // Temporary module-wide exemption from `clippy::too_many_lines`: the open pull requests
 // (#66, #72) own these files, so their long functions cannot take a per-function allow yet.
+// An attribute on a module also covers its other files; their long functions carry their own
+// reasoned allow as well, so only the owned files depend on this one.
 // Narrow each to a per-function `#[allow(.., reason = ..)]` or split it once those land.
 #[allow(
     clippy::too_many_lines,
@@ -96,6 +102,8 @@ pub mod work;
 #[cfg(feature = "host-tests")]
 // Temporary module-wide exemption from `clippy::too_many_lines`: the open pull requests
 // (#66, #72) own these files, so their long functions cannot take a per-function allow yet.
+// An attribute on a module also covers its other files; their long functions carry their own
+// reasoned allow as well, so only the owned files depend on this one.
 // Narrow each to a per-function `#[allow(.., reason = ..)]` or split it once those land.
 #[allow(
     clippy::too_many_lines,

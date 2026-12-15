@@ -95,6 +95,10 @@ impl<'a> Resumable<'a> {
 
     /// Checks event `i` before `verify` applies it to the ledgers. `known` says whether a frame
     /// is open; `held` is what is held now.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per kind of event"
+    )]
     pub(super) fn check(
         &mut self,
         i: usize,

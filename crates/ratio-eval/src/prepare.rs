@@ -1224,7 +1224,6 @@ impl Preparer<'_> {
         xs.iter().map(|x| self.expr(x)).collect()
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of node")]
     /// Enters one level of the tree; `false` (and the preparation refused) beyond the bound.
     fn enter(&mut self) -> bool {
         self.depth += 1;
