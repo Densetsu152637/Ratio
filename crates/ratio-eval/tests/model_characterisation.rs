@@ -2,17 +2,18 @@
 //! `model/jobs` split and kept so the texts stay the same.
 
 #![allow(
+    clippy::format_push_string,
     clippy::needless_raw_string_hashes,
-    reason = "programs and JSON written as raw strings"
+    reason = "requests rendered by appending; programs and JSON written as raw strings"
 )]
 
 mod support;
 
 use std::sync::Arc;
 
-use ratio_eval::frame::{Card, FrameOrigin, Location, Prices, Scope};
-use ratio_eval::host::Host;
-use ratio_eval::scripted::{Scripted, ScriptedHost};
+use ratio_eval::frame::{Card, Location, Prices, Scope};
+use ratio_eval::host::{Host, ModelCard};
+use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::{CancelToken, Finished, Labels, Limits, Outcome, Prepared, Value};
 
 fn card(name: &str, location: Location) -> ModelCard {
@@ -116,7 +117,6 @@ requests: {:#?}",
 }
 
 // ---- rendering ----
-
 
 // ---- the problems a job's reply check reports ----
 
