@@ -6,16 +6,18 @@ use super::Machine;
 use super::fast::FastEnd;
 use super::state::{Branches, K, Mode};
 use super::types::Cx;
-use crate::builtins::{CallArgs, Class, Resume, TaskStep, output_size};
+use crate::builtins::{CallArgs, Class, Resume, Task, TaskStep, output_size};
 use crate::labels::Labels;
 use crate::prepare::Prepared;
+use crate::value::Value;
 
 impl Machine {
     /// Resumes the task on top of the stack.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the task-resume state machine: one arm per task state"
-    )]
+    ///
+    /// The task is a small state machine of its own: each resumption answers with the step it
+    /// wants next. The steps that need nothing from the machine loop here (a charge, a
+    /// callback that finishes at once); every other step parks the task on the stack and sets
+    /// the machine's next mode.
     pub(super) fn drive_task(&mut self, p: &Prepared, input: Resume) {
         let Some(K::Task {
             mut task,
@@ -52,46 +54,26 @@ impl Machine {
                     continue;
                 }
                 Ok(TaskStep::Model(e)) => {
-                    self.ctl.push(K::Task {
-                        task,
-                        class,
-                        n,
-                        loc,
-                    });
+                    self.park_task(task, class, n, loc);
                     let req = self.effect_request(e.builtin, e.args, e.site, loc, Some(e.spec));
                     self.mode = Mode::Effect(req);
                     return;
                 }
                 Ok(TaskStep::Host(h)) => {
-                    self.ctl.push(K::Task {
-                        task,
-                        class,
-                        n,
-                        loc,
-                    });
+                    self.park_task(task, class, n, loc);
                     let req = self.effect_request(h.builtin, h.args, h.site, loc, None);
                     self.mode = Mode::Effect(req);
                     return;
                 }
                 Ok(TaskStep::Fit(f)) => {
-                    self.ctl.push(K::Task {
-                        task,
-                        class,
-                        n,
-                        loc,
-                    });
+                    self.park_task(task, class, n, loc);
                     self.frames.flush(self.steps);
                     let at = self.at_site(f.site, loc);
                     self.mode = Mode::Control(crate::control::ControlReq::Fit { at, rec: f.rec });
                     return;
                 }
                 Ok(TaskStep::Select(f)) => {
-                    self.ctl.push(K::Task {
-                        task,
-                        class,
-                        n,
-                        loc,
-                    });
+                    self.park_task(task, class, n, loc);
                     self.frames.flush(self.steps);
                     let at = self.at_site(f.site, loc);
                     self.mode = Mode::Control(crate::control::ControlReq::Select {
@@ -102,26 +84,8 @@ impl Machine {
                     return;
                 }
                 Ok(TaskStep::Fork(f)) => {
-                    self.ctl.push(K::Task {
-                        task,
-                        class,
-                        n,
-                        loc,
-                    });
-                    let f = *f;
-                    self.fork(
-                        f.node,
-                        f.kind,
-                        Branches::Thunks(f.thunks),
-                        f.limit,
-                        f.own,
-                        loc,
-                    );
-                    if let Some((step, init)) = f.fold
-                        && let Some(K::Join(fs)) = self.ctl.last_mut()
-                    {
-                        fs.fold = Some(super::control::FoldState { step, init });
-                    }
+                    self.park_task(task, class, n, loc);
+                    self.task_fork(*f, loc);
                     return;
                 }
                 Ok(TaskStep::Done(v)) => {
@@ -144,39 +108,80 @@ impl Machine {
                     return self.fail(e);
                 }
             };
-            // The callback. A simple one is evaluated directly: its value resumes the
-            // task at once, unless a checkpoint is due first.
-            let end = if let Some(func) = self.fast_target(p, &f, &args) {
-                self.fast_call(p, func, &f, args, loc)
-            } else {
-                self.ctl.push(K::Task {
-                    task,
-                    class,
-                    n,
-                    loc,
-                });
-                return self.invoke(p, &f, args, &[], loc);
-            };
-            if let FastEnd::Value(v) = end {
-                input = Resume::Value(v);
-                continue;
-            }
-            self.ctl.push(K::Task {
-                task,
-                class,
-                n,
-                loc,
-            });
-            match end {
-                FastEnd::Raised(e) => self.fail(e),
-                FastEnd::YieldAfter(v) => self.mode = Mode::Ret(v),
-                FastEnd::Suspended(state) => {
-                    self.ctl.push(K::Fast(state));
-                    self.mode = Mode::Fast;
+            match self.task_callback(p, task, class, n, loc, &f, args) {
+                Some((resumed, v)) => {
+                    task = resumed;
+                    input = Resume::Value(v);
                 }
-                FastEnd::Value(_) => {}
+                None => return,
             }
-            return;
         }
+    }
+
+    /// Puts the task back on the stack, to resume when what it waits for arrives.
+    fn park_task(&mut self, task: Box<dyn Task>, class: Class, n: u64, loc: Loc) {
+        self.ctl.push(K::Task {
+            task,
+            class,
+            n,
+            loc,
+        });
+    }
+
+    /// A task's concurrent construct: its branches run, and a fold's step rides on the join.
+    fn task_fork(&mut self, f: crate::model::Fork, loc: Loc) {
+        self.fork(
+            f.node,
+            f.kind,
+            Branches::Thunks(f.thunks),
+            f.limit,
+            f.own,
+            loc,
+        );
+        if let Some((step, init)) = f.fold
+            && let Some(K::Join(fs)) = self.ctl.last_mut()
+        {
+            fs.fold = Some(super::fold::FoldState { step, init });
+        }
+    }
+
+    /// The callback `f` a task asked for. A simple one is evaluated directly: its value
+    /// comes back (`Some`, with the task) to resume it at once, unless a checkpoint is due
+    /// first; otherwise the task is parked and the machine's next mode is set (`None`).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a parked task's parts and the callback"
+    )]
+    fn task_callback(
+        &mut self,
+        p: &Prepared,
+        task: Box<dyn Task>,
+        class: Class,
+        n: u64,
+        loc: Loc,
+        f: &Value,
+        args: CallArgs,
+    ) -> Option<(Box<dyn Task>, Value)> {
+        let end = if let Some(func) = self.fast_target(p, f, &args) {
+            self.fast_call(p, func, f, args, loc)
+        } else {
+            self.park_task(task, class, n, loc);
+            self.invoke(p, f, args, &[], loc);
+            return None;
+        };
+        if let FastEnd::Value(v) = end {
+            return Some((task, v));
+        }
+        self.park_task(task, class, n, loc);
+        match end {
+            FastEnd::Raised(e) => self.fail(e),
+            FastEnd::YieldAfter(v) => self.mode = Mode::Ret(v),
+            FastEnd::Suspended(state) => {
+                self.ctl.push(K::Fast(state));
+                self.mode = Mode::Fast;
+            }
+            FastEnd::Value(_) => {}
+        }
+        None
     }
 }

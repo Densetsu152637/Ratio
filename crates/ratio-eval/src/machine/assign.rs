@@ -17,10 +17,6 @@ use crate::value::{Fault, Repr, Value};
 impl Machine {
     /// Performs an assignment: reads the place, applies the operator, rebuilds the containers
     /// on the path (immutable values: a new value is made at each step).
-    #[allow(
-        clippy::too_many_lines,
-        reason = "a match with one arm per assignment place and operator"
-    )]
     pub(super) fn assign(&mut self, p: &Prepared, block: NodeId, stmt: u32, mut vals: Vec<Value>) {
         let PKind::Block(stmts) = &p.node(block).kind else {
             return;
@@ -35,13 +31,40 @@ impl Machine {
         else {
             return;
         };
-        let loc = *loc;
+        let (slot, op, loc) = (*slot, *op, *loc);
         let Some(value) = vals.pop() else {
             return self.invalid("an assignment without a value", Labels::NONE, loc);
         };
+        let Some(root) = self.assign_root(slot, op, !path.is_empty(), loc) else {
+            return;
+        };
+        let Some((mut chain, keys)) = self.assign_descend(op, path, root, vals, loc) else {
+            return;
+        };
+        let old = chain.pop().unwrap_or_default();
+        let new = if op == AssignOp::Set {
+            value
+        } else {
+            match self.assign_operate(p, op, slot, path.is_empty(), old, &value, loc) {
+                Ok(v) => v,
+                Err(e) => return self.fail(e),
+            }
+        };
+        let Some(acc) = self.assign_rebuild(path, chain, keys, new, loc) else {
+            return;
+        };
+        self.set(slot, acc);
+        // What an in-place update of this statement's call displaced is given back here, where
+        // the walk drops the old value.
+        self.retired.clear();
+        self.mode = Mode::Ret(Value::unit());
+    }
+
+    /// The local an assignment writes, checked: `None` once it has raised.
+    fn assign_root(&mut self, slot: u32, op: AssignOp, into_part: bool, loc: Loc) -> Option<Value> {
         // The branch restriction (chapter 03): a `var` declared outside a concurrent branch
         // cannot be assigned inside it.
-        let declared = self.local(*slot).map(|s| s.level);
+        let declared = self.local(slot).map(|s| s.level);
         if declared != Some(self.level) {
             let mut e = raise(
                 &self.p,
@@ -52,25 +75,41 @@ impl Machine {
             );
             // A program defect: fatal, so a sibling `race` branch cannot hide it.
             e.class = ErrClass::Fatal;
-            return self.fail(e);
+            self.fail(e);
+            return None;
         }
-        let Some(root) = self.get(*slot) else {
-            return self.invalid("a local slot out of range", Labels::NONE, loc);
+        let Some(root) = self.get(slot) else {
+            self.invalid("a local slot out of range", Labels::NONE, loc);
+            return None;
         };
         // A compound assignment, or one into a part of a container, reads the place: a frame
         // without `secrets` may not read a secret there.
-        if (*op != AssignOp::Set || !path.is_empty()) && self.refuses_secret(&root) {
+        if (op != AssignOp::Set || into_part) && self.refuses_secret(&root) {
             let e = self.sees_refusal("a secret local was read by an assignment");
-            return self.fail(e);
+            self.fail(e);
+            return None;
         }
-        // Walk down the path, keeping each container.
+        Some(root)
+    }
+
+    /// Walks down the path from `root`, keeping each container (the chain, ending in the old
+    /// value of the place) and each index key; `None` once it has raised. `idx` holds the
+    /// evaluated index operands.
+    fn assign_descend(
+        &mut self,
+        op: AssignOp,
+        path: &[PStep],
+        root: Value,
+        idx: Vec<Value>,
+        loc: Loc,
+    ) -> Option<(Vec<Value>, Vec<Value>)> {
         let mut chain = vec![root];
-        let mut idx = vals.into_iter();
+        let mut idx = idx.into_iter();
         let mut keys: Vec<Value> = Vec::new();
         for (i, step) in path.iter().enumerate() {
             let cur = chain.last().cloned().unwrap_or_default();
             // A plain `=` does not read the place it writes (a map key may be new).
-            let reads = *op != AssignOp::Set || i + 1 < path.len();
+            let reads = op != AssignOp::Set || i + 1 < path.len();
             let next = match step {
                 PStep::Field(name) => cur.field(name),
                 PStep::Index(_) if !reads => {
@@ -82,47 +121,69 @@ impl Machine {
                     if let Repr::Map(m) = &cur.repr
                         && let Err(e) = self.charge(ops::key_charge(m.len(), &k), loc)
                     {
-                        return self.fail(e);
+                        self.fail(e);
+                        return None;
                     }
                     let got = self.index_value(&cur, &k, loc);
                     keys.push(k);
                     match got {
                         Ok(v) => Some(v),
-                        Err(e) => return self.fail(e),
+                        Err(e) => {
+                            self.fail(e);
+                            return None;
+                        }
                     }
                 }
             };
             let Some(next) = next else {
-                return self.invalid(
+                self.invalid(
                     "an assignment to a field the value does not have",
                     cur.labels,
                     loc,
                 );
+                return None;
             };
             chain.push(next);
         }
-        let old = chain.pop().unwrap_or_default();
-        let new = if *op == AssignOp::Set {
-            value
-        } else {
-            let bop = match op {
-                AssignOp::Add => BinOp::Add,
-                AssignOp::Sub => BinOp::Sub,
-                AssignOp::Mul => BinOp::Mul,
-                _ => BinOp::Div,
-            };
-            // `s += t` reads and writes the whole local: the last use of its value.
-            let made = if bop == BinOp::Add && path.is_empty() && p.fast_paths() {
-                self.add_in_place(p, *slot, old, &value, loc, false)
-            } else {
-                self.binary(p, bop, &old, &value, loc)
-            };
-            match made {
-                Ok(v) => v,
-                Err(e) => return self.fail(e),
-            }
+        Some((chain, keys))
+    }
+
+    /// The new value of a compound assignment: `old` operated on by `value`.
+    #[allow(clippy::too_many_arguments, reason = "the parts of one assignment")]
+    fn assign_operate(
+        &mut self,
+        p: &Prepared,
+        op: AssignOp,
+        slot: u32,
+        whole_local: bool,
+        old: Value,
+        value: &Value,
+        loc: Loc,
+    ) -> Result<Value, RtError> {
+        let bop = match op {
+            AssignOp::Add => BinOp::Add,
+            AssignOp::Sub => BinOp::Sub,
+            AssignOp::Mul => BinOp::Mul,
+            _ => BinOp::Div,
         };
-        // Rebuild from the leaf up.
+        // `s += t` reads and writes the whole local: the last use of its value.
+        if bop == BinOp::Add && whole_local && p.fast_paths() {
+            self.add_in_place(p, slot, old, value, loc, false)
+        } else {
+            self.binary(p, bop, &old, value, loc)
+        }
+    }
+
+    /// Rebuilds the containers from the leaf up, `new` being the place's new value: the new
+    /// value of the local, or `None` once it has raised.
+    fn assign_rebuild(
+        &mut self,
+        path: &[PStep],
+        mut chain: Vec<Value>,
+        keys: Vec<Value>,
+        new: Value,
+        loc: Loc,
+    ) -> Option<Value> {
         let mut acc = new;
         let mut keys = keys.into_iter().rev();
         for step in path.iter().rev() {
@@ -134,21 +195,21 @@ impl Machine {
                     if let Repr::Map(m) = &container.repr
                         && let Err(e) = self.charge(ops::key_charge(m.len(), &k), loc)
                     {
-                        return self.fail(e);
+                        self.fail(e);
+                        return None;
                     }
                     self.with_index(&container, &k, acc, loc)
                 }
             };
             match rebuilt {
                 Ok(v) => acc = v,
-                Err(e) => return self.fail(e),
+                Err(e) => {
+                    self.fail(e);
+                    return None;
+                }
             }
         }
-        self.set(*slot, acc);
-        // What an in-place update of this statement's call displaced is given back here, where
-        // the walk drops the old value.
-        self.retired.clear();
-        self.mode = Mode::Ret(Value::unit());
+        Some(acc)
     }
 
     pub(super) fn with_field(

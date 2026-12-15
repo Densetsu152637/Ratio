@@ -51,7 +51,9 @@ impl Machine {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of node")]
+    /// Evaluates a node: the single dispatch on its kind. Leaves and small forms answer in
+    /// place; a form with children pushes the frame that gathers them (`K::Collect` and the
+    /// like) and evaluates the first; the larger forms are the `eval_*` methods below.
     pub(super) fn eval(&mut self, p: &Prepared, node: NodeId) {
         let n = p.node(node);
         let loc = n.loc;

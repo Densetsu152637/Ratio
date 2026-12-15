@@ -22,6 +22,25 @@ use crate::value::{Repr, Value};
 impl Machine {
     // ---- returning a value to the frame below ----
 
+    /// Returns `v` to the frame on top of the stack: the single dispatch on the kind of
+    /// frame, which is the machine's continuation. An empty stack ends the evaluation.
+    ///
+    /// The frames fall into phases, in the order of `K`:
+    /// - gathering: `Collect`, `Assign`, `Section` collect the values of children, then finish
+    ///   the node;
+    /// - statements: `Block`, `Let`, `Var`, `Discard` and `Defers` run a block's statements and
+    ///   its deferred ones;
+    /// - branching: `If`, `IfLet`, `And`, `Or`, `Coalesce`, `Opt`, `Match`, `Guard` choose a
+    ///   continuation from the value;
+    /// - loops: `LoopInit` and `Loop` start and advance iteration;
+    /// - calls: `Entry`, `CallRet`, `Override`, `Task`, `Try` bind parameters, return from
+    ///   calls and run built-in tasks;
+    /// - scheduling, caching and state: `BranchRoot`, `Join`, `TimeoutDur`, `TimeoutScope`,
+    ///   `Produce`, `StateInit`, `Retry` and the waits that the scheduler answers;
+    /// - prompts: `PromptRoot`, `PromptRun`, `PromptIf`, `PromptFor*`, `Const`;
+    /// - frames: `Open`, `WithCfg`, `FrameClose`.
+    ///
+    /// Arms of more than a few lines are the `ret_*` methods below.
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
     pub(super) fn ret(&mut self, p: &Prepared, v: Value) {
         let Some(k) = self.ctl.pop() else {

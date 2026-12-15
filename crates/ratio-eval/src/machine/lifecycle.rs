@@ -256,10 +256,6 @@ impl Machine {
     }
 
     /// Runs until the next checkpoint, effect, construct or the end.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the machine's step loop: one arm per instruction"
-    )]
     pub fn run(&mut self) -> Suspend {
         let arc = Arc::clone(&self.p);
         let p: &Prepared = &arc;
@@ -274,21 +270,8 @@ impl Machine {
             }
             if self.yield_due {
                 self.yield_due = false;
-                self.check_credit();
-                if self.cancel.is_cancelled() && !matches!(self.mode, Mode::Done | Mode::Effect(_))
-                {
-                    let loc = Loc::default();
-                    let e = raise(
-                        &self.p,
-                        Kind::Cancelled,
-                        "the evaluation was cancelled",
-                        Labels::NONE,
-                        loc,
-                    );
-                    self.mode = Mode::Unwind(Signal::Raise(e));
-                } else {
-                    self.frames.flush(self.steps);
-                    return Suspend::Yield;
+                if let Some(suspend) = self.checkpoint() {
+                    return suspend;
                 }
             }
             match std::mem::replace(&mut self.mode, Mode::Done) {
@@ -311,68 +294,107 @@ impl Machine {
                     self.frames.flush(self.steps);
                     return Suspend::Control(crate::control::ControlRequest(req));
                 }
-                Mode::Wait(w) => match w.job.try_take() {
-                    Some(Ok(ran)) => {
-                        let Waiting {
-                            builtin,
-                            n,
-                            pre,
-                            loc,
-                            ..
-                        } = *w;
-                        self.finish_pure(builtin, n, pre, loc, ran, true);
+                Mode::Wait(w) => {
+                    if let Some(suspend) = self.run_wait(w) {
+                        return suspend;
                     }
-                    Some(Err(_)) => {
-                        self.invalid("a built-in failed on the pool", Labels::NONE, w.loc);
-                    }
-                    None if self.cancel.is_cancelled() => {
-                        // Stop waiting at once. The job runs to its end and keeps its place
-                        // in the session's cap, its steps and its heap until then.
-                        let e = raise(
-                            &self.p,
-                            Kind::Cancelled,
-                            "the evaluation was cancelled",
-                            Labels::NONE,
-                            w.loc,
-                        );
-                        self.mode = Mode::Unwind(Signal::Raise(e));
-                    }
-                    None => {
-                        let waiter = w.job.waiter();
-                        self.mode = Mode::Wait(w);
-                        return Suspend::Wait(waiter);
-                    }
-                },
+                }
                 Mode::Done => {
-                    if let Some(o) = self.outcome.take() {
-                        self.check_credit();
-                        self.credit.settle();
-                        self.frames.flush(self.steps);
-                        return Suspend::Done(o);
+                    if let Some(suspend) = self.run_done() {
+                        return suspend;
                     }
-                    // An effect is outstanding and was not answered.
-                    if let Some(K::Effect) = self.ctl.last() {
-                        let loc = Loc::default();
-                        let e = raise(
-                            &self.p,
-                            Kind::Unsupported,
-                            "an effect was not answered",
-                            Labels::NONE,
-                            loc,
-                        );
-                        self.resume_effect(Err(e));
-                        continue;
-                    }
-                    let e = raise(
-                        &self.p,
-                        Kind::Invalid,
-                        "the evaluation has ended",
-                        Labels::NONE,
-                        Loc::default(),
-                    );
-                    return Suspend::Done(Outcome::Raised(e));
                 }
             }
         }
+    }
+
+    /// A yield is due: the cancellation check, or the yield itself (`Some`).
+    fn checkpoint(&mut self) -> Option<Suspend> {
+        self.check_credit();
+        if self.cancel.is_cancelled() && !matches!(self.mode, Mode::Done | Mode::Effect(_)) {
+            let loc = Loc::default();
+            let e = raise(
+                &self.p,
+                Kind::Cancelled,
+                "the evaluation was cancelled",
+                Labels::NONE,
+                loc,
+            );
+            self.mode = Mode::Unwind(Signal::Raise(e));
+            None
+        } else {
+            self.frames.flush(self.steps);
+            Some(Suspend::Yield)
+        }
+    }
+
+    /// The machine waits for a built-in running on the pool: its result, a cancellation, or
+    /// the wait itself (`Some`).
+    fn run_wait(&mut self, w: Box<Waiting>) -> Option<Suspend> {
+        match w.job.try_take() {
+            Some(Ok(ran)) => {
+                let Waiting {
+                    builtin,
+                    n,
+                    pre,
+                    loc,
+                    ..
+                } = *w;
+                self.finish_pure(builtin, n, pre, loc, ran, true);
+            }
+            Some(Err(_)) => {
+                self.invalid("a built-in failed on the pool", Labels::NONE, w.loc);
+            }
+            None if self.cancel.is_cancelled() => {
+                // Stop waiting at once. The job runs to its end and keeps its place
+                // in the session's cap, its steps and its heap until then.
+                let e = raise(
+                    &self.p,
+                    Kind::Cancelled,
+                    "the evaluation was cancelled",
+                    Labels::NONE,
+                    w.loc,
+                );
+                self.mode = Mode::Unwind(Signal::Raise(e));
+            }
+            None => {
+                let waiter = w.job.waiter();
+                self.mode = Mode::Wait(w);
+                return Some(Suspend::Wait(waiter));
+            }
+        }
+        None
+    }
+
+    /// The stack is done: the evaluation's outcome, or what an unanswered effect left (`None`
+    /// once the machine has more to run).
+    fn run_done(&mut self) -> Option<Suspend> {
+        if let Some(o) = self.outcome.take() {
+            self.check_credit();
+            self.credit.settle();
+            self.frames.flush(self.steps);
+            return Some(Suspend::Done(o));
+        }
+        // An effect is outstanding and was not answered.
+        if let Some(K::Effect) = self.ctl.last() {
+            let loc = Loc::default();
+            let e = raise(
+                &self.p,
+                Kind::Unsupported,
+                "an effect was not answered",
+                Labels::NONE,
+                loc,
+            );
+            self.resume_effect(Err(e));
+            return None;
+        }
+        let e = raise(
+            &self.p,
+            Kind::Invalid,
+            "the evaluation has ended",
+            Labels::NONE,
+            Loc::default(),
+        );
+        Some(Suspend::Done(Outcome::Raised(e)))
     }
 }

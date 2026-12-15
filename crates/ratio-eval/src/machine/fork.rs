@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ratio_ir::Loc;
 
 use super::Machine;
-use super::control::FoldState;
+use super::fold::FoldState;
 use super::state::{Branches, Credit, ForkState, HostRef, K, Mode, Signal};
 use super::types::{CHECKPOINT, fault};
 use crate::builtins::{CallArgs, ReCache};

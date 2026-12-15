@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use ratio_ir::Loc;
 
-use super::control::{FoldState, Retry, StateOp};
+use super::control::{Retry, StateOp};
 use super::fast::FastState;
+use super::fold::FoldState;
 use super::types::{CancelToken, Cx, EffectRequest};
 use crate::builtins::{Builtin, CallArgs, Class, Compiled, PureFn, Task};
 use crate::error::RtError;

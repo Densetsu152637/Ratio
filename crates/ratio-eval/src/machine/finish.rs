@@ -123,7 +123,6 @@ impl Machine {
     }
 
     /// Builds the value of a node from its gathered children.
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of node")]
     pub(super) fn finish(&mut self, p: &Prepared, node: NodeId, vals: Vec<Value>) {
         let n = p.node(node);
         let loc = n.loc;

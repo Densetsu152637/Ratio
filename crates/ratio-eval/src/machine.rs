@@ -17,6 +17,16 @@
 //! `⌈n / 64⌉` over the operands' weights. **Call depth** counts nested function and closure
 //! calls (callbacks included). The **heap** is the live-value ledger of [`crate::heap`].
 //! Exhausting any of them raises `Budget`, which no code inside the turn can catch.
+//!
+//! **Layout.** This file holds the [`Machine`] state; the walk is split by responsibility into
+//! the modules below, each an `impl Machine` block. The core dispatches stay one place each:
+//! [`Machine::run`] (`lifecycle`) on the machine's mode, [`Machine::eval`] (`eval`) on the kind
+//! of node, [`Machine::finish`] (`finish`) on the kind of node whose children are gathered,
+//! [`Machine::ret`] (`ret`) on the kind of continuation frame, and [`Machine::unwind`]
+//! (`unwind`) on the kind of frame a signal reaches. Their arms of more than a few lines are
+//! named methods beside them. `state` holds the private types of the walk (`K`, `Mode`, the
+//! credit), `types` the public ones, and `call`, `builtin`, `task`, `assign`, `pattern`,
+//! `branch`, `prompt`, `frame`, `fork`, `dispatch` and `env` the rest of the walk.
 
 use std::sync::Arc;
 
@@ -34,21 +44,28 @@ use crate::value::{Section, Value};
 mod assign;
 mod branch;
 mod builtin;
+mod cache;
 mod call;
+mod clock;
 mod control;
+mod conversation;
 mod dispatch;
 mod env;
 mod eval;
 mod fast;
 mod finish;
+mod fold;
 mod fork;
 mod frame;
 mod helpers;
 mod inplace;
 mod lifecycle;
+mod package_state;
 mod pattern;
 mod prompt;
+mod random;
 mod ret;
+mod retry;
 mod state;
 mod task;
 mod types;

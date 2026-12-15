@@ -72,68 +72,10 @@ impl Machine {
         loc: Loc,
         paid: Paid,
     ) {
-        let Paid {
-            regex,
-            n,
-            pre,
-            scratch,
-        } = paid;
         match builtin.imp {
-            Imp::Pure(f) => {
-                // What the frame (and every enclosing scope) has left, not only the turn.
-                let steps_left = self.frames.step_limit.saturating_sub(self.steps);
-                if let Some(session) = self.offload_for(builtin, args, pre, steps_left) {
-                    let p = Arc::clone(&self.p);
-                    let heap = self.heap.clone();
-                    let cancel = self.cancel.clone();
-                    let args = args.to_vec();
-                    let type_args = type_args.to_vec();
-                    let job = session.submit(move || {
-                        // The arguments and the working memory stay charged until the job
-                        // ends, whether or not anyone still waits for it.
-                        let _scratch = scratch;
-                        if cancel.is_cancelled() {
-                            // Cancelled while it was queued: it ends without running.
-                            return Ran {
-                                result: Err(raise(
-                                    &p,
-                                    Kind::Cancelled,
-                                    "the evaluation was cancelled",
-                                    Labels::NONE,
-                                    loc,
-                                )),
-                                debit: 0,
-                                work: 0,
-                            };
-                        }
-                        run_pure(
-                            f, &p, &heap, &cancel, loc, &type_args, regex, steps_left, &args,
-                        )
-                    });
-                    self.mode = Mode::Wait(Box::new(Waiting {
-                        job,
-                        builtin,
-                        n,
-                        pre,
-                        loc,
-                    }));
-                } else {
-                    let ran = run_pure(
-                        f,
-                        p,
-                        &self.heap,
-                        &self.cancel,
-                        loc,
-                        type_args,
-                        regex,
-                        steps_left,
-                        args,
-                    );
-                    drop(scratch);
-                    self.finish_pure(builtin, n, pre, loc, ran, false);
-                }
-            }
+            Imp::Pure(_) => self.run_pure_builtin(p, builtin, args, type_args, loc, paid),
             Imp::Task(mk) => {
+                let Paid { n, scratch, .. } = paid;
                 drop(scratch);
                 let mut cx = Cx {
                     p,
@@ -161,6 +103,80 @@ impl Machine {
                     Err(e) => self.fail(e),
                 }
             }
+        }
+    }
+
+    /// Runs a pure built-in: on the pool when it is large enough to be worth offloading, else
+    /// here.
+    fn run_pure_builtin(
+        &mut self,
+        p: &Prepared,
+        builtin: Builtin,
+        args: &[Option<Value>],
+        type_args: &[u32],
+        loc: Loc,
+        paid: Paid,
+    ) {
+        let Imp::Pure(f) = builtin.imp else {
+            return;
+        };
+        let Paid {
+            regex,
+            n,
+            pre,
+            scratch,
+        } = paid;
+        // What the frame (and every enclosing scope) has left, not only the turn.
+        let steps_left = self.frames.step_limit.saturating_sub(self.steps);
+        if let Some(session) = self.offload_for(builtin, args, pre, steps_left) {
+            let p = Arc::clone(&self.p);
+            let heap = self.heap.clone();
+            let cancel = self.cancel.clone();
+            let args = args.to_vec();
+            let type_args = type_args.to_vec();
+            let job = session.submit(move || {
+                // The arguments and the working memory stay charged until the job
+                // ends, whether or not anyone still waits for it.
+                let _scratch = scratch;
+                if cancel.is_cancelled() {
+                    // Cancelled while it was queued: it ends without running.
+                    return Ran {
+                        result: Err(raise(
+                            &p,
+                            Kind::Cancelled,
+                            "the evaluation was cancelled",
+                            Labels::NONE,
+                            loc,
+                        )),
+                        debit: 0,
+                        work: 0,
+                    };
+                }
+                run_pure(
+                    f, &p, &heap, &cancel, loc, &type_args, regex, steps_left, &args,
+                )
+            });
+            self.mode = Mode::Wait(Box::new(Waiting {
+                job,
+                builtin,
+                n,
+                pre,
+                loc,
+            }));
+        } else {
+            let ran = run_pure(
+                f,
+                p,
+                &self.heap,
+                &self.cancel,
+                loc,
+                type_args,
+                regex,
+                steps_left,
+                args,
+            );
+            drop(scratch);
+            self.finish_pure(builtin, n, pre, loc, ran, false);
         }
     }
 
