@@ -480,6 +480,7 @@ impl List {
         }
     }
 
+    /// The list of no elements.
     #[must_use]
     pub fn empty() -> List {
         List { root: None }
@@ -505,11 +506,13 @@ impl List {
         })
     }
 
+    /// The number of elements.
     #[must_use]
     pub fn len(&self) -> u64 {
         self.root.as_ref().map_or(0, |n| n.len)
     }
 
+    /// Whether the list has no element.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.root.is_none()

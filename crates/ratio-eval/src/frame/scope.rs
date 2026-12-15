@@ -56,6 +56,7 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Every mode.
     pub const ALL: [Mode; 6] = [
         Mode::Plan,
         Mode::Ask,
@@ -78,6 +79,7 @@ impl Mode {
         }
     }
 
+    /// The mode written `name`, if there is one.
     #[must_use]
     pub fn named(name: &str) -> Option<Mode> {
         Mode::ALL.into_iter().find(|m| m.name() == name)
@@ -122,8 +124,10 @@ pub enum Location {
 }
 
 impl Location {
+    /// Every location.
     pub const ALL: [Location; 3] = [Location::Local, Location::Cloud, Location::Any];
 
+    /// The location as written in source.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -133,11 +137,13 @@ impl Location {
         }
     }
 
+    /// The location written `name`, if there is one.
     #[must_use]
     pub fn named(name: &str) -> Option<Location> {
         Location::ALL.into_iter().find(|l| l.name() == name)
     }
 
+    /// Whether `self` is no wider than `other` (`local`, then `cloud`, then `any`).
     #[must_use]
     pub const fn within(self, other: Location) -> bool {
         self as u8 <= other as u8
@@ -249,15 +255,18 @@ impl ToolSet {
         ToolSet(out)
     }
 
+    /// The patterns in the set.
     pub fn iter(&self) -> impl Iterator<Item = &ToolPat> {
         self.0.iter()
     }
 
+    /// The number of patterns in the set.
     #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// Whether the set names no tool.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -478,6 +487,7 @@ impl Paths {
         }
     }
 
+    /// Whether these paths stay inside `parent`'s.
     #[must_use]
     pub fn within(&self, parent: &Paths) -> bool {
         match (self, parent) {
@@ -502,6 +512,7 @@ pub enum BudgetKind {
 }
 
 impl BudgetKind {
+    /// Every budget kind.
     pub const ALL: [BudgetKind; 6] = [
         BudgetKind::Tokens,
         BudgetKind::Cost,
@@ -548,6 +559,7 @@ impl Caps {
         tool_calls: None,
     };
 
+    /// The cap on `k`, if there is one.
     #[must_use]
     pub const fn get(&self, k: BudgetKind) -> Option<u64> {
         match k {
@@ -560,6 +572,7 @@ impl Caps {
         }
     }
 
+    /// Sets the cap on `k` (`None` removes it).
     pub fn set(&mut self, k: BudgetKind, v: Option<u64>) {
         let slot = match k {
             BudgetKind::Tokens => &mut self.tokens,
@@ -620,6 +633,7 @@ pub enum SeesItem {
 }
 
 impl SeesItem {
+    /// Every item a frame can see.
     pub const ALL: [SeesItem; 9] = [
         SeesItem::Turn,
         SeesItem::Attachments,
@@ -658,44 +672,54 @@ impl SeesItem {
 pub struct Sees(u16);
 
 impl Sees {
+    /// The empty set.
     pub const NONE: Sees = Sees(0);
+    /// Every item.
     pub const ALL: Sees = Sees((1 << 9) - 1);
 
+    /// Whether `item` is in the set.
     #[must_use]
     pub const fn has(self, item: SeesItem) -> bool {
         self.0 & item.bit() != 0
     }
 
+    /// The set with `item` added.
     #[must_use]
     pub const fn with(self, item: SeesItem) -> Sees {
         Sees(self.0 | item.bit())
     }
 
+    /// The set with `item` removed.
     #[must_use]
     pub const fn without(self, item: SeesItem) -> Sees {
         Sees(self.0 & !item.bit())
     }
 
+    /// The items in both sets.
     #[must_use]
     pub const fn meet(self, other: Sees) -> Sees {
         Sees(self.0 & other.0)
     }
 
+    /// The items in either set.
     #[must_use]
     pub const fn union(self, other: Sees) -> Sees {
         Sees((self.0 | other.0) & Sees::ALL.0)
     }
 
+    /// Whether every item of `self` is in `other`.
     #[must_use]
     pub const fn within(self, other: Sees) -> bool {
         self.0 & !other.0 == 0
     }
 
+    /// The set as a bit mask, one bit per item.
     #[must_use]
     pub const fn bits(self) -> u16 {
         self.0
     }
 
+    /// The set a bit mask names; bits that are no item are dropped.
     #[must_use]
     pub const fn from_bits(bits: u16) -> Sees {
         Sees(bits & Sees::ALL.0)
@@ -719,8 +743,10 @@ pub enum Context {
 }
 
 impl Context {
+    /// Every context.
     pub const ALL: [Context; 4] = [Context::Fresh, Context::Fork, Context::None, Context::Main];
 
+    /// The context as written in source.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -731,6 +757,7 @@ impl Context {
         }
     }
 
+    /// The context written `name`, if there is one.
     #[must_use]
     pub fn named(name: &str) -> Option<Context> {
         Context::ALL.into_iter().find(|c| c.name() == name)
@@ -880,6 +907,7 @@ pub enum Dimension {
 }
 
 impl Dimension {
+    /// The dimension as written in diagnostics.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {

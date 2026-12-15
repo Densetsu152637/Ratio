@@ -38,6 +38,7 @@ pub struct ToolCall {
 }
 
 impl ToolCall {
+    /// A call to the tool `name` with `arguments`, identified by `id`.
     #[must_use]
     pub fn new(id: &str, name: &str, arguments: Labelled<String>) -> ToolCall {
         ToolCall {

@@ -69,6 +69,7 @@ impl RelPath {
         resolve(&folder, text)
     }
 
+    /// The path as written, `/`-separated.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0

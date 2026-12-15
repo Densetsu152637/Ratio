@@ -56,6 +56,7 @@ pub enum FixKind {
 }
 
 impl FixKind {
+    /// The kind as written in output and configuration.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -77,6 +78,7 @@ pub enum Needs {
 }
 
 impl Needs {
+    /// The analysis as written in output and configuration.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

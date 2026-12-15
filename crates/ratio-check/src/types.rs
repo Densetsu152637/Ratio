@@ -48,6 +48,7 @@ pub enum Handle {
 }
 
 impl Handle {
+    /// Every handle kind.
     pub const ALL: [Handle; 7] = [
         Handle::Conversation,
         Handle::Process,
@@ -58,6 +59,7 @@ impl Handle {
         Handle::Checkpoint,
     ];
 
+    /// The handle's type name as written in source.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -287,6 +289,7 @@ pub struct FieldMeta {
 }
 
 impl FieldMeta {
+    /// Whether the field carries no metadata.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == FieldMeta::default()
@@ -386,6 +389,7 @@ impl Default for Types {
 }
 
 impl Types {
+    /// A table holding only the fixed types.
     #[must_use]
     pub fn new() -> Self {
         let mut types = Types {
@@ -685,10 +689,12 @@ impl Types {
 
     // ---- constructors ----
 
+    /// The type of `handle`.
     pub fn handle(&mut self, handle: Handle) -> TypeId {
         self.intern(Ty::Handle(handle))
     }
 
+    /// The type of the parameter `param`.
     pub fn param(&mut self, param: ParamId) -> TypeId {
         self.intern(Ty::Param(param))
     }
@@ -701,14 +707,17 @@ impl Types {
         }
     }
 
+    /// The type `List<t>`.
     pub fn list(&mut self, t: TypeId) -> TypeId {
         self.wrap(t, Ty::List)
     }
 
+    /// The type `Task<t>`.
     pub fn task(&mut self, t: TypeId) -> TypeId {
         self.wrap(t, Ty::Task)
     }
 
+    /// The type `Secret<t>`.
     pub fn secret(&mut self, t: TypeId) -> TypeId {
         self.wrap(t, Ty::Secret)
     }
@@ -725,6 +734,7 @@ impl Types {
         self.intern(make(t))
     }
 
+    /// The type `Map<k, v>`; an error type if either is one.
     pub fn map(&mut self, k: TypeId, v: TypeId) -> TypeId {
         if k == TypeId::ERROR || v == TypeId::ERROR {
             return TypeId::ERROR;
@@ -752,6 +762,7 @@ impl Types {
         self.intern(Ty::Record(fields.into()))
     }
 
+    /// The enum `id` applied to `args`; an error type if an argument is one.
     pub fn enum_type(&mut self, id: EnumId, args: Vec<TypeId>) -> TypeId {
         if args.contains(&TypeId::ERROR) {
             return TypeId::ERROR;
@@ -759,6 +770,7 @@ impl Types {
         self.intern(Ty::Enum(id, args.into()))
     }
 
+    /// The function type from `params` to `ret`; an error type if any is one.
     pub fn function(&mut self, params: Vec<TypeId>, ret: TypeId) -> TypeId {
         if params.contains(&TypeId::ERROR) || ret == TypeId::ERROR {
             return TypeId::ERROR;
@@ -766,6 +778,7 @@ impl Types {
         self.intern(Ty::Fn(params.into(), ret))
     }
 
+    /// The harness type from `params` to `ret`; an error type if any is one.
     pub fn harness(&mut self, params: Vec<TypeId>, ret: TypeId) -> TypeId {
         if params.contains(&TypeId::ERROR) || ret == TypeId::ERROR {
             return TypeId::ERROR;

@@ -65,8 +65,11 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// The most steps any evaluation may be given.
     pub const MAX_STEPS: u64 = 100_000_000;
+    /// The most heap bytes any evaluation may be given.
     pub const MAX_HEAP: u64 = 512 * 1024 * 1024;
+    /// The deepest call nesting any evaluation may be given.
     pub const MAX_CALL_DEPTH: u32 = 4096;
 
     /// The limits clamped to the maxima.
@@ -105,11 +108,13 @@ struct CancelInner {
 }
 
 impl CancelToken {
+    /// A token that is not cancelled.
     #[must_use]
     pub fn new() -> CancelToken {
         CancelToken::default()
     }
 
+    /// Cancels the token and wakes everything waiting on it.
     pub fn cancel(&self) {
         self.0.flag.store(true, Ordering::Relaxed);
         let wakers =
@@ -119,6 +124,7 @@ impl CancelToken {
         }
     }
 
+    /// Whether the token has been cancelled.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.0.flag.load(Ordering::Relaxed)
@@ -1026,6 +1032,7 @@ impl Machine {
         &self.work_log
     }
 
+    /// The prepared program being run.
     #[must_use]
     pub fn prepared(&self) -> &Arc<Prepared> {
         &self.p

@@ -680,16 +680,19 @@ impl Map {
         }
     }
 
+    /// The map of no entries.
     #[must_use]
     pub fn empty() -> Map {
         Map { root: None }
     }
 
+    /// The number of entries.
     #[must_use]
     pub fn len(&self) -> u64 {
         self.root.as_ref().map_or(0, |n| n.len)
     }
 
+    /// Whether the map has no entry.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.root.is_none()

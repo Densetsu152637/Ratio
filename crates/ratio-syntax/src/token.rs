@@ -106,6 +106,7 @@ pub enum BraceKind {
 }
 
 impl BraceKind {
+    /// The kind's name as a diagnostic prints it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

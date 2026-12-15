@@ -1065,6 +1065,7 @@ pub enum TestOutcome {
 }
 
 impl TestOutcome {
+    /// The outcome as reports write it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {

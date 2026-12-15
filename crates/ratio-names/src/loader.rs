@@ -127,6 +127,7 @@ impl<'a> Loader<'a> {
         }
     }
 
+    /// The loader with `limits` in place of the defaults.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;

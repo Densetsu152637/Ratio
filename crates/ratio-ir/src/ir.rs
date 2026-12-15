@@ -97,6 +97,7 @@ pub struct ItemId {
     pub item: u32,
 }
 
+/// One lowered item: its name and what it is.
 #[derive(Clone, Debug)]
 pub struct Item {
     /// The item's name; `test@<source index>` for a test (never an identifier, so it names no
@@ -112,6 +113,7 @@ pub struct Item {
     pub test: Option<String>,
 }
 
+/// What an item is.
 #[derive(Clone, Debug)]
 pub enum ItemKind {
     Fn(Func),
@@ -147,6 +149,7 @@ pub struct Func {
     pub body: Expr,
 }
 
+/// A parameter of a lowered function.
 #[derive(Clone, Debug)]
 pub struct Param {
     /// What the argument is bound to (a slot, or a pattern for closure parameters).
@@ -179,12 +182,14 @@ pub enum Lit {
     Str(String),
 }
 
+/// A prefix operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnOp {
     Neg,
     Not,
 }
 
+/// An infix operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinOp {
     Eq,
@@ -204,6 +209,7 @@ pub enum BinOp {
 }
 
 impl BinOp {
+    /// The operator as written in source.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -243,6 +249,7 @@ pub enum ArgFrom {
     Default,
 }
 
+/// One element of a list expression.
 #[derive(Clone, Debug)]
 pub enum ListItem {
     One(Expr),
@@ -250,6 +257,7 @@ pub enum ListItem {
     Spread(Expr),
 }
 
+/// One part of a record expression.
 #[derive(Clone, Debug)]
 pub enum RecordPart {
     Field(String, Expr),
@@ -264,6 +272,7 @@ pub enum PlaceStep {
     Index(Expr),
 }
 
+/// The operator of an assignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssignOp {
     Set,
@@ -273,6 +282,7 @@ pub enum AssignOp {
     Div,
 }
 
+/// A lowered statement.
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Let {
@@ -294,6 +304,7 @@ pub enum Stmt {
     Expr(Expr),
 }
 
+/// One arm of a `match` or `catch`: a pattern, an optional guard and a body.
 #[derive(Clone, Debug)]
 pub struct Arm {
     pub pattern: Pattern,
@@ -301,6 +312,7 @@ pub struct Arm {
     pub body: Expr,
 }
 
+/// The handler of a `catch`.
 #[derive(Clone, Debug)]
 pub enum Catch {
     Arms(Vec<Arm>),
@@ -331,6 +343,7 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
+    /// The section kind as written in source.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -350,6 +363,7 @@ impl SectionKind {
     }
 }
 
+/// One part of a prompt body.
 #[derive(Clone, Debug)]
 pub enum PromptPart {
     /// A section with its values (a `data` section's label, an `example`'s output).
@@ -369,6 +383,7 @@ pub enum PromptPart {
     },
 }
 
+/// The forms a lowered expression takes.
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Lit(Lit),
@@ -517,6 +532,7 @@ pub enum ExprKind {
     ToolSet(Box<Expr>),
 }
 
+/// A lowered pattern.
 #[derive(Clone, Debug)]
 pub enum Pattern {
     Wild,
@@ -542,6 +558,7 @@ pub enum Pattern {
     Or(Vec<Pattern>),
 }
 
+/// A record pattern: its fields and whether a trailing `..` ignores the rest.
 #[derive(Clone, Debug)]
 pub struct RecordPat {
     /// Fields in written order.
@@ -569,6 +586,7 @@ impl EnumDef {
     }
 }
 
+/// One variant of an enum definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VariantDef {
     pub name: String,
@@ -626,6 +644,7 @@ pub enum Type {
     Param(String),
 }
 
+/// One field of a record type.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FieldType {
     pub name: String,

@@ -29,6 +29,7 @@ use crate::types::TypeId;
 pub struct Effects(u8);
 
 impl Effects {
+    /// No effect.
     pub const NONE: Effects = Effects(0);
     /// Writes files or other persistent state the user owns.
     pub const WRITE: Effects = Effects(1);
@@ -75,21 +76,25 @@ impl Effects {
             .map(|(e, _)| *e)
     }
 
+    /// The effects of both sets together.
     #[must_use]
     pub const fn union(self, other: Effects) -> Effects {
         Effects(self.0 | other.0)
     }
 
+    /// Whether the sets have an effect in common.
     #[must_use]
     pub const fn intersects(self, other: Effects) -> bool {
         self.0 & other.0 != 0
     }
 
+    /// Whether every effect of `other` is in `self`.
     #[must_use]
     pub const fn contains(self, other: Effects) -> bool {
         self.0 & other.0 == other.0
     }
 
+    /// Whether the set has no effect.
     #[must_use]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
