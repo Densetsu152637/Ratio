@@ -212,6 +212,10 @@ pub(crate) fn decode(j: &J) -> Result<Value, String> {
 
 /// Decodes a value as [`decode`] does, and a variant by its names in `program` (refused
 /// without one, or when the program has no such enum or variant, or the payload does not fit).
+#[allow(
+    clippy::too_many_lines,
+    reason = "a match with one arm per kind of value"
+)]
 pub(crate) fn decode_in(j: &J, program: Option<&Prepared>) -> Result<Value, String> {
     let decode = |x: &J| decode_in(x, program);
     let bad = || "a malformed value on the tape".to_owned();

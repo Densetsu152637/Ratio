@@ -64,6 +64,7 @@ pub enum Class {
 }
 
 impl Class {
+    /// The class's name as the built-in table and diagnostics write it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {

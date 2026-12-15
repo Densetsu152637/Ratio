@@ -311,6 +311,10 @@ fn field_value(cx: &Cx<'_>, f: Field<'_>, labels: Labels) -> Result<Value, RtErr
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "a single-pass CSV state machine (field, quoted, after-quote); its states share locals"
+)]
 pub(super) fn csv_parse(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let s = arg(cx, args, 0)?;
     let header_arg = opt(args, 1);

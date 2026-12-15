@@ -379,11 +379,8 @@ impl Checker<'_> {
         let binds = self.all_binds();
         let packages = self.packages();
         let global = self.stated_fixpoint(results, &binds, &packages);
-        for m in 0..self.loaded.modules.len() {
-            if !self.checked[m] {
-                continue;
-            }
-            let module = ModuleId(m);
+        for module in self.checked_modules() {
+            let m = module.0;
             let mut seen: Vec<(Key, Flow)> = Vec::new();
             for (index, item) in self.loaded.modules[m].ast.items.iter().enumerate() {
                 let allowed = item.attrs.iter().any(|a| {

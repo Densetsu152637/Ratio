@@ -26,6 +26,7 @@ pub struct Sleep {
 }
 
 impl Sleep {
+    /// A sleep that completes at `at`.
     #[must_use]
     pub fn until(at: Instant) -> Sleep {
         Sleep { at, shared: None }

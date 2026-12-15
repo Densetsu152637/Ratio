@@ -422,6 +422,10 @@ fn default_port(scheme: &str) -> Option<u16> {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "a URL parser that follows the RFC's component order in one pass"
+)]
 fn parse_url(s: &str) -> Option<Parsed> {
     if s.len() > MAX_URL || s.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
         return None;

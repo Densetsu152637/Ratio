@@ -663,6 +663,7 @@ fn enum_env(p: &Prepared, e: u32, args: &[u32]) -> Vec<(String, u32)> {
 
 /// `json.encode::<T>(v)`: a schema-able value as `Json`, each node labelled as the value it
 /// came from (chapter 03).
+#[allow(clippy::too_many_lines, reason = "a match with one arm per value kind")]
 pub(crate) fn encode(
     p: &Prepared,
     heap: &Heap,

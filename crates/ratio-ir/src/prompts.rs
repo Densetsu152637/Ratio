@@ -22,6 +22,7 @@ pub const TASK_FROM: &str = "agent";
 pub const STEPS_HEAD: &str = "Work through these steps in order:";
 /// The headings of an `example` pair.
 pub const EXAMPLE_INPUT: &str = "Example input:";
+/// The heading of an `example` pair's output.
 pub const EXAMPLE_OUTPUT: &str = "Example output:";
 /// The heading of a `format` section, before the JSON Schema.
 pub const FORMAT_HEAD: &str =

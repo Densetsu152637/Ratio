@@ -160,6 +160,10 @@ impl Scheduler {
         self.queue.insert((0, order), id);
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per control effect"
+    )]
     fn answer_control(&mut self, id: TaskId, req: ControlReq, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
         match req {

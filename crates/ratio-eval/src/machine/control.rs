@@ -288,6 +288,7 @@ impl Machine {
 
     // ---- rand ----
 
+    #[allow(clippy::too_many_lines, reason = "one arm per random-draw built-in")]
     fn draw(
         &mut self,
         which: Internal,
@@ -662,6 +663,7 @@ impl Machine {
     // ---- caches ----
 
     /// The lookup a `cached` or `once` call makes.
+    #[allow(clippy::too_many_lines, reason = "one arm per cache built-in")]
     fn lookup_of(
         &mut self,
         node: NodeId,

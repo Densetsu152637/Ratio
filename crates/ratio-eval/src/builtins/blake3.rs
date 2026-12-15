@@ -222,6 +222,10 @@ mod tests {
 
     /// Digests from the reference implementation (`blake3` 1.8.7) of the test inputs.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a table of reference digests; the data is the length"
+    )]
     fn the_reference_digests() {
         let cases: [(usize, &str); 32] = [
             (

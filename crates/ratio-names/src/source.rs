@@ -114,6 +114,7 @@ impl PackageName {
         }
     }
 
+    /// The package name as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -148,6 +149,7 @@ impl PluginName {
         }
     }
 
+    /// The plugin name as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -168,6 +170,7 @@ pub struct PackageId {
 }
 
 impl PackageId {
+    /// The package `name` as `source` supplies it.
     #[must_use]
     pub fn new(source: Source, name: PackageName) -> Self {
         PackageId { source, name }

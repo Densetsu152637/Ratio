@@ -65,8 +65,11 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// The most steps any evaluation may be given.
     pub const MAX_STEPS: u64 = 100_000_000;
+    /// The most heap bytes any evaluation may be given.
     pub const MAX_HEAP: u64 = 512 * 1024 * 1024;
+    /// The deepest call nesting any evaluation may be given.
     pub const MAX_CALL_DEPTH: u32 = 4096;
 
     /// The limits clamped to the maxima.
@@ -105,11 +108,13 @@ struct CancelInner {
 }
 
 impl CancelToken {
+    /// A token that is not cancelled.
     #[must_use]
     pub fn new() -> CancelToken {
         CancelToken::default()
     }
 
+    /// Cancels the token and wakes everything waiting on it.
     pub fn cancel(&self) {
         self.0.flag.store(true, Ordering::Relaxed);
         let wakers =
@@ -119,6 +124,7 @@ impl CancelToken {
         }
     }
 
+    /// Whether the token has been cancelled.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.0.flag.load(Ordering::Relaxed)
@@ -1026,6 +1032,7 @@ impl Machine {
         &self.work_log
     }
 
+    /// The prepared program being run.
     #[must_use]
     pub fn prepared(&self) -> &Arc<Prepared> {
         &self.p
@@ -1115,6 +1122,10 @@ impl Machine {
     }
 
     /// Runs until the next checkpoint, effect, construct or the end.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the machine's step loop: one arm per instruction"
+    )]
     pub fn run(&mut self) -> Suspend {
         let arc = Arc::clone(&self.p);
         let p: &Prepared = &arc;
@@ -1361,6 +1372,10 @@ impl Machine {
     /// examined (chapter 03, "What the guarantee covers"): each node matched against a
     /// pattern other than `_`, a binding or an alternation (whose alternatives examine it),
     /// as far as the match went. Nodes a failed pattern never reached add nothing.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per pattern kind"
+    )]
     fn test(
         &mut self,
         p: &Prepared,
@@ -1915,6 +1930,10 @@ impl Machine {
     }
 
     /// Resumes the task on top of the stack.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the task-resume state machine: one arm per task state"
+    )]
     fn drive_task(&mut self, p: &Prepared, input: Resume) {
         let Some(K::Task {
             mut task,
@@ -2442,6 +2461,10 @@ impl Machine {
 
     /// Performs an assignment: reads the place, applies the operator, rebuilds the containers
     /// on the path (immutable values: a new value is made at each step).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per assignment place and operator"
+    )]
     fn assign(&mut self, p: &Prepared, block: NodeId, stmt: u32, mut vals: Vec<Value>) {
         let PKind::Block(stmts) = &p.node(block).kind else {
             return;

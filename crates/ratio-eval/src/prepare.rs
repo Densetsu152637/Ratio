@@ -957,6 +957,10 @@ fn layout_from(types: &[ir::Type], ty: u32) -> Arc<Layout> {
     Arc::new(Layout { names })
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "builds each table of the prepared package in turn, one block per table"
+)]
 fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, PrepareError> {
     let enums: Vec<PEnum> = program
         .enums
@@ -1220,7 +1224,6 @@ impl Preparer<'_> {
         xs.iter().map(|x| self.expr(x)).collect()
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of node")]
     /// Enters one level of the tree; `false` (and the preparation refused) beyond the bound.
     fn enter(&mut self) -> bool {
         self.depth += 1;
@@ -1240,6 +1243,10 @@ impl Preparer<'_> {
         id
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per kind of expression"
+    )]
     fn expr_inner(&mut self, e: &ir::Expr) -> NodeId {
         use ir::ExprKind as E;
         let kind = match &e.kind {

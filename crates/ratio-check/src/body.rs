@@ -547,13 +547,9 @@ impl Checker<'_> {
     // ---- pass 4: item bodies ----
 
     pub(crate) fn bodies(&mut self) {
-        for m in 0..self.loaded.modules.len() {
-            if !self.checked[m] {
-                continue;
-            }
-            let module = ModuleId(m);
+        for module in self.checked_modules() {
             let origin = Origin::Module(module);
-            for index in 0..self.items(origin).len() {
+            for (index, _) in self.items(origin).iter().enumerate() {
                 let r = ItemRef { origin, index };
                 self.item_body(module, r);
             }
@@ -914,8 +910,9 @@ impl Checker<'_> {
     /// Replaces inference variables in the recorded types by their bindings (or by the error
     /// type, where inference failed and was reported).
     pub(crate) fn finish_tables(&mut self) {
-        for m in 0..self.tables.len() {
-            let mut table = std::mem::take(&mut self.tables[m]);
+        // `finish` reads only the type table, so the tables can be taken whole.
+        let mut tables = std::mem::take(&mut self.tables);
+        for table in &mut tables {
             for t in table.types.values_mut() {
                 *t = self.finish(*t);
             }
@@ -927,8 +924,8 @@ impl Checker<'_> {
                     *t = self.finish(*t);
                 }
             }
-            self.tables[m] = table;
         }
+        self.tables = tables;
     }
 
     fn finish(&mut self, t: TypeId) -> TypeId {

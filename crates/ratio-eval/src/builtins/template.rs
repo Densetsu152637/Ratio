@@ -361,6 +361,10 @@ impl Task for Render {
 }
 
 impl Render {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the template task's resumable state machine: one arm per step state"
+    )]
     fn run(&mut self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
         if self.parsed.is_none() {
             let tpl = self.tpl.clone();

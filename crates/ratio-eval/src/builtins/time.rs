@@ -405,6 +405,10 @@ fn digits(s: &[u8], at: &mut usize, n: usize, upto: bool) -> Option<i64> {
 }
 
 /// Parses `text` with `fmt`: `Ok(None)` when it does not match, `Err` for a bad format.
+#[allow(
+    clippy::too_many_lines,
+    reason = "a format-directive scanner: one arm per directive"
+)]
 fn parse_with(text: &str, fmt: &str) -> Result<Option<i64>, String> {
     let s = text.as_bytes();
     let f: Vec<char> = fmt.chars().collect();
