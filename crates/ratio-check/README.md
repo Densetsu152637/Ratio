@@ -290,7 +290,7 @@ The shared types (`Turn`, `ModelRef`, `GenOpts`, `Error`, `ErrorKind`, `Result<T
 `HarnessConfig`, …) are declared in Ratio in [`src/std/prelude.ratio`](src/std/prelude.ratio);
 shapes the specification does not spell out (`Site`, `PermissionRequest`) are marked
 provisional there. Built-in functions are a declarative table in
-[`src/builtins/signatures.rs`](src/builtins/signatures.rs): one Ratio source per standard module, `fn` declarations
+[`src/builtins/modules.rs`](src/builtins/modules.rs): one Ratio source per standard module, `fn` declarations
 with empty bodies, `@pure` where chapter 06's Needs column is `pure`. A declaration without
 `@pure` counts as effectful (of an unknown kind), so one added carelessly fails closed. Stage 5's
 attributes say the rest: `@audited(trust | as_task | declassify)`, `@effect(write | command |

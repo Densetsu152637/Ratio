@@ -42,9 +42,11 @@
 use crate::analysis::Effects;
 use crate::types::{Bound, Handle, TypeId};
 
+mod modules;
 mod signatures;
 
-pub(crate) use signatures::{FRAME_MODULES, FRAME_PRELUDE, MODULES, PRELUDE};
+pub(crate) use modules::MODULES;
+pub(crate) use signatures::{FRAME_MODULES, FRAME_PRELUDE, PRELUDE};
 
 /// The conversions chapter 03 audits ("Conversion"): each call is a trust site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -9,9 +9,6 @@ use crate::tables::{Key, Origin, Res};
 use super::St;
 
 impl Checker<'_> {
-    /// A block. A bind of a chain block guards the statements after it by its source (the
-    /// closure the rest becomes is the callback of `and_then`), and so does a `?` on a derived
-    /// `Result`.
     /// An item's body with its `where` bindings first, as one list of statements (they are
     /// lowered so): a `?` in a binding guards the body.
     pub(super) fn lint_body(&self, st: &mut St<'_>, body: &Block, where_: Option<&Block>) -> Flow {
@@ -23,6 +20,9 @@ impl Checker<'_> {
         self.lint_stmts(st, &stmts)
     }
 
+    /// A block. A bind of a chain block guards the statements after it by its source (the
+    /// closure the rest becomes is the callback of `and_then`), and so does a `?` on a derived
+    /// `Result`.
     pub(super) fn lint_block(&self, st: &mut St<'_>, block: &Block) -> Flow {
         let stmts: Vec<&ast::Stmt> = block.stmts.iter().collect();
         self.lint_stmts(st, &stmts)
