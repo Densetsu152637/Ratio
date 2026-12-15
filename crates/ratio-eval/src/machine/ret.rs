@@ -36,9 +36,10 @@ impl Machine {
     /// - calls: `Entry` binds parameters, `CallRet` returns from a call, `Override` applies a
     ///   call's overrides, `Task` resumes a built-in task and `Try` passes the value through;
     /// - concurrency: `BranchRoot`, `Join`, `TimeoutDur` and `TimeoutScope`;
-    /// - built-in answers: `Const`, `Produce`, `MemoArg`, `StateInit`, `StateUpdate`, `Retry`,
+    /// - built-in answers: `Produce`, `MemoArg`, `StateInit`, `StateUpdate`, `Retry`,
     ///   and the waits the scheduler answers (`CacheWait`, `Clock`, `Sleep`, `Reading`,
     ///   `RetrySleep`), which a value never reaches;
+    /// - constant-evaluation frames: `Const`;
     /// - prompts: `PromptRoot`, `PromptRun`, `PromptIf`, `PromptForInit`, `PromptFor`;
     /// - frames: `Open`, `WithCfg`, `FrameClose`;
     /// - `Effect` and `Fast`: a value never reaches them (the host's answer and a stopped

@@ -164,7 +164,7 @@ impl Machine {
         } else {
             let ran = run_pure(
                 f,
-                &Arc::clone(&self.p),
+                &self.p,
                 &self.heap,
                 &self.cancel,
                 loc,

@@ -192,8 +192,8 @@ impl Machine {
         }
     }
 
-    /// A signal reaches a running built-in task (`frame` is its `K::Task`): a task that
-    /// catches resumes with a catchable error, any other error passes.
+    /// A signal reaches a running built-in task (`task`, `class`, `n`, `loc` are its parts):
+    /// a task that catches resumes with a catchable error, any other error passes.
     fn unwind_task(
         &mut self,
         p: &Prepared,
