@@ -51,7 +51,6 @@ impl Lowerer<'_> {
         self.table().res.get(&Key::from(span)).cloned()
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of expression")]
     pub(super) fn expr_inner(&mut self, e: &ast::Expr) -> Res_<Expr> {
         use ast::ExprKind as K;
         let kind = match &e.kind {
@@ -60,46 +59,9 @@ impl Lowerer<'_> {
             K::Name(id) => self.name(id.span, e.span)?,
             K::Paren(inner) => return self.expr(inner),
             K::Tuple(items) => ExprKind::Tuple(self.exprs(items)?),
-            K::List(items) => {
-                let mut out = Vec::with_capacity(items.len());
-                for item in items {
-                    let x = self.expr(&item.expr)?;
-                    out.push(if item.spread {
-                        ListItem::Spread(x)
-                    } else {
-                        ListItem::One(x)
-                    });
-                }
-                let list = self.expr_of(ExprKind::List(out), e.span);
-                if self.table().coercions.get(&Key::from(e.span)) == Some(&Coercion::ToolSet) {
-                    ExprKind::ToolSet(Box::new(list))
-                } else {
-                    return Ok(list);
-                }
-            }
+            K::List(items) => return self.list_expr(items, e.span),
             K::Record(lit) => return self.record_lit(lit, e.span),
-            K::Variant { fields, .. } => {
-                let Some(Res::Variant(en, index)) = self.res(e.span) else {
-                    return internal("a variant literal the checker did not resolve");
-                };
-                let enum_ = self.enum_index(en)?;
-                let payload_ty = self.checked.types.enum_def(en).variants[index].payload;
-                let payload = match payload_ty {
-                    Some(t) => {
-                        let ty = self.type_index(t)?;
-                        let parts = self.record_parts(fields)?;
-                        Some(Box::new(
-                            self.expr_of(ExprKind::Record { parts, ty }, fields.span),
-                        ))
-                    }
-                    None => None,
-                };
-                ExprKind::Variant {
-                    enum_,
-                    index: u32::try_from(index).unwrap_or(u32::MAX),
-                    payload,
-                }
-            }
+            K::Variant { fields, .. } => self.variant_literal(e.span, fields)?,
             K::Do(b)
                 if b.stmts
                     .iter()
@@ -131,20 +93,7 @@ impl Lowerer<'_> {
                 config: Box::new(self.record_lit(config, config.span)?),
             },
             K::If { cond, then, else_ } => {
-                if let Condition::Let { .. } = cond.as_ref() {
-                    // The pattern's bindings are declared before the branch that uses them.
-                    return self.if_let(e, cond, then, else_.as_deref());
-                }
-                let Condition::Expr(c) = cond.as_ref() else {
-                    return internal("an if without a condition");
-                };
-                let cond = self.boxed(c)?;
-                let then = Box::new(self.block(then)?);
-                ExprKind::If {
-                    cond,
-                    then,
-                    else_: self.else_branch(else_.as_deref())?,
-                }
+                return self.if_expr(e, cond, then, else_.as_deref());
             }
             K::Match { scrutinee, arms } => ExprKind::Match {
                 scrutinee: self.boxed(scrutinee)?,
@@ -154,84 +103,26 @@ impl Lowerer<'_> {
                 pattern,
                 iter,
                 body,
-            } => {
-                let iter = self.boxed(iter)?;
-                let pattern = self.pattern(pattern, None)?;
-                ExprKind::For {
-                    pattern,
-                    iter,
-                    body: Box::new(self.block(body)?),
-                }
-            }
-            K::While { cond, body } => match cond.as_ref() {
-                Condition::Expr(c) => ExprKind::While {
-                    cond: self.boxed(c)?,
-                    body: Box::new(self.block(body)?),
-                },
-                Condition::Let { pattern, value } => {
-                    let unwrap = self.unwraps(pattern, value);
-                    let value = self.boxed(value)?;
-                    let pattern = self.pattern(pattern, None)?;
-                    ExprKind::WhileLet {
-                        pattern,
-                        value,
-                        unwrap,
-                        body: Box::new(self.block(body)?),
-                    }
-                }
-            },
+            } => self.for_loop(pattern, iter, body)?,
+            K::While { cond, body } => self.while_loop(cond, body)?,
             K::Loop(b) => ExprKind::Loop(Box::new(self.block(b)?)),
             K::Repeat { count, body } => ExprKind::Repeat {
                 count: self.boxed(count)?,
                 body: Box::new(self.block(body)?),
             },
-            K::Try { body, catch } => {
-                let body = Box::new(self.block(body)?);
-                let catch = match catch {
-                    ast::Catch::Arms(arms) => Catch::Arms(self.arms(arms)?),
-                    ast::Catch::Bind { name, body } => {
-                        let slot = self.bound_at(name.span)?;
-                        Catch::Bind(slot, Box::new(self.block(body)?))
-                    }
-                };
-                ExprKind::Try { body, catch }
-            }
+            K::Try { body, catch } => self.try_expr(body, catch)?,
             K::Par(xs) => ExprKind::Par(self.exprs(xs)?),
             K::Race(xs) => ExprKind::Race(self.exprs(xs)?),
             K::WithTimeout {
                 duration,
                 body,
                 else_,
-            } => ExprKind::WithTimeout {
-                duration: self.boxed(duration)?,
-                body: Box::new(self.block(body)?),
-                else_: match else_ {
-                    Some(b) => Some(Box::new(self.block(b)?)),
-                    None => None,
-                },
-            },
+            } => self.timeout_expr(duration, body, else_.as_ref())?,
             K::With { config, body } => ExprKind::With {
                 config: Box::new(self.record_lit(config, config.span)?),
                 body: Box::new(self.block(body)?),
             },
-            K::Closure { params, body } => {
-                self.push_frame();
-                let mut ps = Vec::with_capacity(params.len());
-                for p in params {
-                    ps.push(Param {
-                        pattern: self.pattern(&p.pattern, None)?,
-                        default: None,
-                    });
-                }
-                let body = self.expr(body)?;
-                let frame = self.pop_frame()?;
-                ExprKind::Closure(Box::new(Func {
-                    params: ps,
-                    slots: frame.next,
-                    captures: frame.captures,
-                    body,
-                }))
-            }
+            K::Closure { params, body } => self.closure_expr(params, body)?,
             K::FnExpr { params, body, .. } => {
                 ExprKind::Closure(Box::new(self.func(params, body, None)?))
             }
@@ -242,21 +133,7 @@ impl Lowerer<'_> {
             K::Raise(x) => ExprKind::Raise(self.boxed(x)?),
             K::Comprehension { element, clauses } => return self.comp_group(element, clauses),
             K::Placeholder => self.name(e.span, e.span)?,
-            K::Implicit { hole, body } => {
-                self.push_frame();
-                let slot = self.bound_at(*hole)?;
-                let body = self.expr(body)?;
-                let frame = self.pop_frame()?;
-                ExprKind::Closure(Box::new(Func {
-                    params: vec![Param {
-                        pattern: Pattern::Bind { slot, sub: None },
-                        default: None,
-                    }],
-                    slots: frame.next,
-                    captures: frame.captures,
-                    body,
-                }))
-            }
+            K::Implicit { hole, body } => self.implicit_closure(*hole, body)?,
             K::Receiver => {
                 return match self.stages.last_mut().and_then(Option::take) {
                     Some(x) => Ok(x),
@@ -269,6 +146,177 @@ impl Lowerer<'_> {
             }
         };
         Ok(self.expr_of(kind, e.span))
+    }
+
+    /// A list literal; a list the checker coerced to a tool set is one.
+    fn list_expr(&mut self, items: &[ast::ListItem], span: Span) -> Res_<Expr> {
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let x = self.expr(&item.expr)?;
+            out.push(if item.spread {
+                ListItem::Spread(x)
+            } else {
+                ListItem::One(x)
+            });
+        }
+        let list = self.expr_of(ExprKind::List(out), span);
+        if self.table().coercions.get(&Key::from(span)) == Some(&Coercion::ToolSet) {
+            Ok(self.expr_of(ExprKind::ToolSet(Box::new(list)), span))
+        } else {
+            Ok(list)
+        }
+    }
+
+    /// A variant literal `V { … }`, with its payload record when the variant has one.
+    fn variant_literal(&mut self, span: Span, fields: &ast::RecordLit) -> Res_<ExprKind> {
+        let Some(Res::Variant(en, index)) = self.res(span) else {
+            return internal("a variant literal the checker did not resolve");
+        };
+        let enum_ = self.enum_index(en)?;
+        let payload_ty = self.checked.types.enum_def(en).variants[index].payload;
+        let payload = match payload_ty {
+            Some(t) => {
+                let ty = self.type_index(t)?;
+                let parts = self.record_parts(fields)?;
+                Some(Box::new(
+                    self.expr_of(ExprKind::Record { parts, ty }, fields.span),
+                ))
+            }
+            None => None,
+        };
+        Ok(ExprKind::Variant {
+            enum_,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            payload,
+        })
+    }
+
+    /// `if c { … } else { … }`; an `if let` declares its pattern's bindings before its branch.
+    fn if_expr(
+        &mut self,
+        e: &ast::Expr,
+        cond: &Condition,
+        then: &ast::Block,
+        else_: Option<&Else>,
+    ) -> Res_<Expr> {
+        if let Condition::Let { .. } = cond {
+            return self.if_let(e, cond, then, else_);
+        }
+        let Condition::Expr(c) = cond else {
+            return internal("an if without a condition");
+        };
+        let cond = self.boxed(c)?;
+        let then = Box::new(self.block(then)?);
+        let kind = ExprKind::If {
+            cond,
+            then,
+            else_: self.else_branch(else_)?,
+        };
+        Ok(self.expr_of(kind, e.span))
+    }
+
+    /// `for p in xs { … }`.
+    fn for_loop(
+        &mut self,
+        pattern: &ast::Pattern,
+        iter: &ast::Expr,
+        body: &ast::Block,
+    ) -> Res_<ExprKind> {
+        let iter = self.boxed(iter)?;
+        let pattern = self.pattern(pattern, None)?;
+        Ok(ExprKind::For {
+            pattern,
+            iter,
+            body: Box::new(self.block(body)?),
+        })
+    }
+
+    /// `while c { … }` and `while let p = v { … }`.
+    fn while_loop(&mut self, cond: &Condition, body: &ast::Block) -> Res_<ExprKind> {
+        Ok(match cond {
+            Condition::Expr(c) => ExprKind::While {
+                cond: self.boxed(c)?,
+                body: Box::new(self.block(body)?),
+            },
+            Condition::Let { pattern, value } => {
+                let unwrap = self.unwraps(pattern, value);
+                let value = self.boxed(value)?;
+                let pattern = self.pattern(pattern, None)?;
+                ExprKind::WhileLet {
+                    pattern,
+                    value,
+                    unwrap,
+                    body: Box::new(self.block(body)?),
+                }
+            }
+        })
+    }
+
+    /// `try { … } catch …`, with arms or a bound error.
+    fn try_expr(&mut self, body: &ast::Block, catch: &ast::Catch) -> Res_<ExprKind> {
+        let body = Box::new(self.block(body)?);
+        let catch = match catch {
+            ast::Catch::Arms(arms) => Catch::Arms(self.arms(arms)?),
+            ast::Catch::Bind { name, body } => {
+                let slot = self.bound_at(name.span)?;
+                Catch::Bind(slot, Box::new(self.block(body)?))
+            }
+        };
+        Ok(ExprKind::Try { body, catch })
+    }
+
+    /// `with timeout d { … } else { … }`.
+    fn timeout_expr(
+        &mut self,
+        duration: &ast::Expr,
+        body: &ast::Block,
+        else_: Option<&ast::Block>,
+    ) -> Res_<ExprKind> {
+        Ok(ExprKind::WithTimeout {
+            duration: self.boxed(duration)?,
+            body: Box::new(self.block(body)?),
+            else_: match else_ {
+                Some(b) => Some(Box::new(self.block(b)?)),
+                None => None,
+            },
+        })
+    }
+
+    /// `|a, b| body`: a closure in its own frame.
+    fn closure_expr(&mut self, params: &[ast::ClosureParam], body: &ast::Expr) -> Res_<ExprKind> {
+        self.push_frame();
+        let mut ps = Vec::with_capacity(params.len());
+        for p in params {
+            ps.push(Param {
+                pattern: self.pattern(&p.pattern, None)?,
+                default: None,
+            });
+        }
+        let body = self.expr(body)?;
+        let frame = self.pop_frame()?;
+        Ok(ExprKind::Closure(Box::new(Func {
+            params: ps,
+            slots: frame.next,
+            captures: frame.captures,
+            body,
+        })))
+    }
+
+    /// The one-parameter closure a `_` in an expression makes: `hole` is the `_`'s span.
+    fn implicit_closure(&mut self, hole: Span, body: &ast::Expr) -> Res_<ExprKind> {
+        self.push_frame();
+        let slot = self.bound_at(hole)?;
+        let body = self.expr(body)?;
+        let frame = self.pop_frame()?;
+        Ok(ExprKind::Closure(Box::new(Func {
+            params: vec![Param {
+                pattern: Pattern::Bind { slot, sub: None },
+                default: None,
+            }],
+            slots: frame.next,
+            captures: frame.captures,
+            body,
+        })))
     }
 
     pub(super) fn opt(&mut self, x: Option<&ast::Expr>) -> Res_<Option<Box<Expr>>> {
