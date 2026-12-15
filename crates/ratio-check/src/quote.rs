@@ -4,7 +4,7 @@
 //! place that keeps a value past the call that checked it, or reads it from outside, may hold
 //! one: a package's `state`, an entry's parameters and result (`@turn` and `@task`). The call
 //! sites that restore a value (`json.decode`, `cached`, `memo`, `once`) are checked at the call
-//! (`call.rs`); a `run_harness` argument is refused at run time (`ratio::offerable`).
+//! (`call/`); a `run_harness` argument is refused at run time (`ratio::offerable`).
 
 use ratio_syntax::ast::ItemKind;
 
