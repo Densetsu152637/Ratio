@@ -57,7 +57,7 @@ pub struct LiveRun<'a> {
     pub task: &'a Task,
     /// The run's index, from 0.
     pub index: u32,
-    /// The run's seed: [`run_seed`] of the suite's name, the task's id and `index`.
+    /// The run's seed: [`run_seed`](super::run_seed) of the suite's name, the task's id and `index`.
     pub seed: [u8; 32],
     /// The scope the run's session has: unattended, `sees` only `secrets`, and the suite's
     /// `budget`. Ratio builds the session with it; a host's own records must be within it.

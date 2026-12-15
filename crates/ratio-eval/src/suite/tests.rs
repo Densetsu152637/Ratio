@@ -1,6 +1,6 @@
 //! Tests of the suite: statistics, seeds, suite files and comparison.
 
-use super::compare::{compare, sign_test};
+use super::comparison::{compare, sign_test};
 use super::entry::{run_seed, scorer_seed};
 use super::report::{RunResult, SuiteReport, TaskResult};
 use super::spec::{ScorerSpec, Suite, money, parse_tasks};

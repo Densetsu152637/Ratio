@@ -3,7 +3,7 @@
 /// The 97.5th percentile of the standard normal distribution.
 const Z: f64 = 1.959_963_984_540_054;
 
-/// A suite's figures: what [`SuiteReport::to_json`] puts in `summary`, and more.
+/// A suite's figures: what [`SuiteReport::to_json`](super::SuiteReport::to_json) puts in `summary`, and more.
 #[derive(Clone, Copy, Debug)]
 pub struct Stats {
     /// Runs in all, and how many passed.

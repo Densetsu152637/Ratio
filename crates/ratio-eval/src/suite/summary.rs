@@ -46,7 +46,7 @@ impl Summary {
         self.scorer_hash.clone().unwrap_or_default()
     }
 
-    /// The summary of a report written by [`SuiteReport::to_json`].
+    /// The summary of a report written by [`SuiteReport::to_json`](super::SuiteReport::to_json).
     ///
     /// # Errors
     ///

@@ -29,7 +29,7 @@
 //! a paired bootstrap 95 % interval (10,000 resamples, seeded from the two reports' digests). It
 //! reports numbers, never a verdict.
 
-mod compare;
+mod comparison;
 mod entry;
 mod host;
 mod json;
@@ -44,7 +44,7 @@ mod task;
 #[cfg(test)]
 mod tests;
 
-pub use compare::{Comparison, RESAMPLES, compare, sign_test};
+pub use comparison::{Comparison, RESAMPLES, compare, sign_test};
 pub use entry::{run_seed, scorer_seed};
 pub use host::{LiveHost, LiveHosts, LiveRun, RunHost, Tapes};
 pub use report::{RunResult, SuiteReport, TaskResult};
