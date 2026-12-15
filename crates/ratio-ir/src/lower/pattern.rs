@@ -39,7 +39,6 @@ impl Lowerer<'_> {
         Ok(slot)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of pattern")]
     pub(super) fn pattern_inner(
         &mut self,
         p: &ast::Pattern,
@@ -51,30 +50,7 @@ impl Lowerer<'_> {
         let out = match &p.kind {
             PatternKind::Error => return internal("an error pattern in a clean program"),
             PatternKind::Wildcard => Pattern::Wild,
-            PatternKind::Lit(lit) => match (lit, recorded) {
-                (_, Some(PatRes::Variant(en, index))) => Pattern::Variant {
-                    enum_: self.enum_index(en)?,
-                    index: u32::try_from(index).unwrap_or(u32::MAX),
-                    fields: None,
-                },
-                (ast::Lit::Int(v) | ast::Lit::Quantity(v), _) => Pattern::Lit(Lit::Int(*v)),
-                (ast::Lit::Float(v), _) => Pattern::Lit(Lit::Float(*v)),
-                (ast::Lit::Duration(v), _) => Pattern::Lit(Lit::Duration(*v)),
-                (ast::Lit::Money(v), _) => Pattern::Lit(Lit::Money(*v)),
-                (ast::Lit::Bool(v), _) => Pattern::Lit(Lit::Bool(*v)),
-                (ast::Lit::None, _) => Pattern::Lit(Lit::None),
-                (ast::Lit::Str(s), _) => {
-                    let text: String = s
-                        .parts
-                        .iter()
-                        .map(|x| match x {
-                            StrPart::Text(t) => t.as_str(),
-                            StrPart::Interp { .. } => "",
-                        })
-                        .collect();
-                    Pattern::Lit(Lit::Str(text))
-                }
-            },
+            PatternKind::Lit(lit) => self.lit_pattern(lit, recorded)?,
             PatternKind::Name(id) => match recorded {
                 Some(PatRes::Variant(en, index)) => Pattern::Variant {
                     enum_: self.enum_index(en)?,
@@ -95,18 +71,7 @@ impl Lowerer<'_> {
                 }
             }
             PatternKind::Variant { fields, .. } => {
-                let Some(PatRes::Variant(en, index)) = recorded else {
-                    return internal("a variant pattern the checker did not resolve");
-                };
-                let fields = match fields {
-                    Some(rp) => Some(self.record_pattern(rp, or_names, names)?),
-                    None => None,
-                };
-                Pattern::Variant {
-                    enum_: self.enum_index(en)?,
-                    index: u32::try_from(index).unwrap_or(u32::MAX),
-                    fields,
-                }
+                self.variant_pattern(fields.as_ref(), recorded, or_names, names)?
             }
             PatternKind::Tuple(items) => {
                 let mut out = Vec::with_capacity(items.len());
@@ -115,54 +80,120 @@ impl Lowerer<'_> {
                 }
                 Pattern::Tuple(out)
             }
-            PatternKind::List(items) => {
-                let mut before = Vec::new();
-                let mut after = Vec::new();
-                let mut rest = None;
-                for item in items {
-                    match item {
-                        ListPattern::Pattern(q) => {
-                            let q = self.pattern_inner(q, or_names, names)?;
-                            if rest.is_some() {
-                                after.push(q);
-                            } else {
-                                before.push(q);
-                            }
-                        }
-                        ListPattern::Rest(name) => {
-                            rest = Some(match name {
-                                Some(n) => Some(self.bind_name(n.span, &n.name, or_names, names)?),
-                                None => None,
-                            });
-                        }
-                    }
-                }
-                Pattern::List {
-                    before,
-                    rest,
-                    after,
-                }
-            }
+            PatternKind::List(items) => self.list_pattern(items, or_names, names)?,
             PatternKind::Record(rp) => Pattern::Record(self.record_pattern(rp, or_names, names)?),
-            PatternKind::Or(alts) => {
-                let mut out = Vec::with_capacity(alts.len());
-                let mut first: Option<HashMap<String, u32>> = None;
-                for alt in alts {
-                    let mut own = HashMap::new();
-                    let map = first.as_ref().or(or_names);
-                    out.push(self.pattern_inner(alt, map, &mut own)?);
-                    if first.is_none() {
-                        let mut merged = or_names.cloned().unwrap_or_default();
-                        merged.extend(own.iter().map(|(k, v)| (k.clone(), *v)));
-                        names.extend(own);
-                        first = Some(merged);
-                    }
-                }
-                Pattern::Or(out)
-            }
+            PatternKind::Or(alts) => self.or_pattern(alts, or_names, names)?,
         };
         self.leave();
         Ok(out)
+    }
+
+    /// A literal pattern, or the variant a literal-looking name resolved to.
+    fn lit_pattern(&mut self, lit: &ast::Lit, recorded: Option<PatRes>) -> Res_<Pattern> {
+        Ok(match (lit, recorded) {
+            (_, Some(PatRes::Variant(en, index))) => Pattern::Variant {
+                enum_: self.enum_index(en)?,
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+                fields: None,
+            },
+            (ast::Lit::Int(v) | ast::Lit::Quantity(v), _) => Pattern::Lit(Lit::Int(*v)),
+            (ast::Lit::Float(v), _) => Pattern::Lit(Lit::Float(*v)),
+            (ast::Lit::Duration(v), _) => Pattern::Lit(Lit::Duration(*v)),
+            (ast::Lit::Money(v), _) => Pattern::Lit(Lit::Money(*v)),
+            (ast::Lit::Bool(v), _) => Pattern::Lit(Lit::Bool(*v)),
+            (ast::Lit::None, _) => Pattern::Lit(Lit::None),
+            (ast::Lit::Str(s), _) => {
+                let text: String = s
+                    .parts
+                    .iter()
+                    .map(|x| match x {
+                        StrPart::Text(t) => t.as_str(),
+                        StrPart::Interp { .. } => "",
+                    })
+                    .collect();
+                Pattern::Lit(Lit::Str(text))
+            }
+        })
+    }
+
+    /// A variant pattern, with its payload's record pattern when it has one.
+    fn variant_pattern(
+        &mut self,
+        fields: Option<&ast::RecordPattern>,
+        recorded: Option<PatRes>,
+        or_names: Option<&HashMap<String, u32>>,
+        names: &mut HashMap<String, u32>,
+    ) -> Res_<Pattern> {
+        let Some(PatRes::Variant(en, index)) = recorded else {
+            return internal("a variant pattern the checker did not resolve");
+        };
+        let fields = match fields {
+            Some(rp) => Some(self.record_pattern(rp, or_names, names)?),
+            None => None,
+        };
+        Ok(Pattern::Variant {
+            enum_: self.enum_index(en)?,
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            fields,
+        })
+    }
+
+    /// A list pattern: the patterns before and after an optional rest.
+    fn list_pattern(
+        &mut self,
+        items: &[ListPattern],
+        or_names: Option<&HashMap<String, u32>>,
+        names: &mut HashMap<String, u32>,
+    ) -> Res_<Pattern> {
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let mut rest = None;
+        for item in items {
+            match item {
+                ListPattern::Pattern(q) => {
+                    let q = self.pattern_inner(q, or_names, names)?;
+                    if rest.is_some() {
+                        after.push(q);
+                    } else {
+                        before.push(q);
+                    }
+                }
+                ListPattern::Rest(name) => {
+                    rest = Some(match name {
+                        Some(n) => Some(self.bind_name(n.span, &n.name, or_names, names)?),
+                        None => None,
+                    });
+                }
+            }
+        }
+        Ok(Pattern::List {
+            before,
+            rest,
+            after,
+        })
+    }
+
+    /// An or-pattern: the first alternative's names are the ones the others must bind.
+    fn or_pattern(
+        &mut self,
+        alts: &[ast::Pattern],
+        or_names: Option<&HashMap<String, u32>>,
+        names: &mut HashMap<String, u32>,
+    ) -> Res_<Pattern> {
+        let mut out = Vec::with_capacity(alts.len());
+        let mut first: Option<HashMap<String, u32>> = None;
+        for alt in alts {
+            let mut own = HashMap::new();
+            let map = first.as_ref().or(or_names);
+            out.push(self.pattern_inner(alt, map, &mut own)?);
+            if first.is_none() {
+                let mut merged = or_names.cloned().unwrap_or_default();
+                merged.extend(own.iter().map(|(k, v)| (k.clone(), *v)));
+                names.extend(own);
+                first = Some(merged);
+            }
+        }
+        Ok(Pattern::Or(out))
     }
 
     pub(super) fn record_pattern(
