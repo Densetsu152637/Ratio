@@ -69,7 +69,7 @@ impl Lexer<'_> {
         }
     }
 
-    pub(super) fn after_operator(&mut self, kind: &TokenKind) {
+    fn after_operator(&mut self, kind: &TokenKind) {
         match kind {
             TokenKind::Semi { .. } => self.on_semi(),
             TokenKind::Eq | TokenKind::Colon => self.clear_pats(PatEnd::Let),
@@ -120,7 +120,7 @@ impl Lexer<'_> {
     }
 
     /// The `:` of an interpolation and the format spec after it, up to the closing `}`.
-    pub(super) fn format_spec(&mut self, m: Mark) {
+    fn format_spec(&mut self, m: Mark) {
         self.bump();
         let text_start = self.pos;
         loop {
@@ -154,7 +154,7 @@ impl Lexer<'_> {
         self.push_tok(TokenKind::FormatSpec(text), m);
     }
 
-    pub(super) fn find_close_target(&self, want: Want) -> Option<usize> {
+    fn find_close_target(&self, want: Want) -> Option<usize> {
         for (index, frame) in self.stack.iter().enumerate().rev().take(CLOSE_SEARCH_DEPTH) {
             match frame {
                 Frame::Str(_) => return None,
@@ -175,7 +175,7 @@ impl Lexer<'_> {
         None
     }
 
-    pub(super) fn close(&mut self, want: Want, kind: TokenKind, m: Mark) {
+    fn close(&mut self, want: Want, kind: TokenKind, m: Mark) {
         let Some(target) = self.find_close_target(want) else {
             let span = self.span_from(m);
             self.report(

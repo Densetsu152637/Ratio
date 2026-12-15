@@ -216,7 +216,7 @@ impl Lowerer<'_> {
         Ok(self.expr_of(kind, span))
     }
 
-    pub(super) fn value_call(
+    fn value_call(
         &mut self,
         span: Span,
         f: Expr,
@@ -313,7 +313,7 @@ impl Lowerer<'_> {
 
     /// A record type with the written field names (for configuration records, whose type the
     /// tables do not hold): every field of type `Error`.
-    pub(super) fn synth_record(&mut self, parts: &[RecordPart]) -> u32 {
+    fn synth_record(&mut self, parts: &[RecordPart]) -> u32 {
         let err = self.intern_type(Type::Error);
         let mut fields: Vec<FieldType> = parts
             .iter()

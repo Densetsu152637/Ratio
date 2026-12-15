@@ -74,7 +74,7 @@ impl Lexer<'_> {
         }
     }
 
-    pub(super) fn contextual(&self, text: &str, stmt_start: bool) -> Option<Contextual> {
+    fn contextual(&self, text: &str, stmt_start: bool) -> Option<Contextual> {
         let next = skip_trivia(self.rest());
         match text {
             "meta" => {
@@ -102,25 +102,11 @@ impl Lexer<'_> {
     }
 
     /// What a keyword tells the reader about the next `{` and the patterns around it.
-    pub(super) fn keyword_effects(&mut self, keyword: Keyword, ctx: WordCtx) {
+    fn keyword_effects(&mut self, keyword: Keyword, ctx: WordCtx) {
         let next = skip_trivia(self.rest());
         let prompt_section = ctx.stmt_start && self.in_prompt_body();
         match keyword {
-            Keyword::If | Keyword::While => {
-                let depth = self.stack.len();
-                let in_guard = keyword == Keyword::If
-                    && self
-                        .pats
-                        .last()
-                        .is_some_and(|p| p.depth == depth && p.end == PatEnd::Arrow);
-                if in_guard {
-                    self.clear_pats(PatEnd::Arrow);
-                } else if keyword == Keyword::If && prompt_section {
-                    self.add_pending(PendKind::PromptBlock);
-                } else {
-                    self.add_pending(PendKind::Block);
-                }
-            }
+            Keyword::If | Keyword::While => self.condition_effects(keyword, prompt_section),
             Keyword::For => {
                 self.add_pat(PatEnd::In);
                 if prompt_section {
@@ -159,31 +145,7 @@ impl Lexer<'_> {
                     self.add_pending(kind);
                 }
             }
-            Keyword::Fn => {
-                let head = if next.starts_with(is_ident_start) {
-                    true
-                } else if let Some(inner) = next.strip_prefix('(') {
-                    let inner = skip_trivia(inner);
-                    if let Some(after) = inner.strip_prefix(')') {
-                        if self.type_decl || self.format_section {
-                            false
-                        } else if ctx.prev_colon {
-                            // After a `:` it is a field type or a field value (`a: fn() {}`).
-                            fn_expr_ahead(after)
-                        } else {
-                            !ctx.prev_type_position
-                        }
-                    } else {
-                        named_param(inner)
-                    }
-                } else {
-                    false
-                };
-                if head {
-                    let item = self.stack.is_empty() && next.starts_with(is_ident_start);
-                    self.add_head(false, item);
-                }
-            }
+            Keyword::Fn => self.fn_effects(next, ctx),
             Keyword::Harness => {
                 if next.starts_with(is_ident_start) {
                     let item = self.stack.is_empty();
@@ -201,6 +163,51 @@ impl Lexer<'_> {
             Keyword::In => self.clear_pats(PatEnd::In),
             Keyword::Type => self.type_decl = true,
             _ => {}
+        }
+    }
+
+    /// `if` and `while`: a guard ends its arm's pattern, otherwise a block (or, in a prompt
+    /// body, a prompt block) follows.
+    fn condition_effects(&mut self, keyword: Keyword, prompt_section: bool) {
+        let depth = self.stack.len();
+        let in_guard = keyword == Keyword::If
+            && self
+                .pats
+                .last()
+                .is_some_and(|p| p.depth == depth && p.end == PatEnd::Arrow);
+        if in_guard {
+            self.clear_pats(PatEnd::Arrow);
+        } else if keyword == Keyword::If && prompt_section {
+            self.add_pending(PendKind::PromptBlock);
+        } else {
+            self.add_pending(PendKind::Block);
+        }
+    }
+
+    /// `fn`: a declaration head when a name or a parameter list follows, not a function type.
+    fn fn_effects(&mut self, next: &str, ctx: WordCtx) {
+        let head = if next.starts_with(is_ident_start) {
+            true
+        } else if let Some(inner) = next.strip_prefix('(') {
+            let inner = skip_trivia(inner);
+            if let Some(after) = inner.strip_prefix(')') {
+                if self.type_decl || self.format_section {
+                    false
+                } else if ctx.prev_colon {
+                    // After a `:` it is a field type or a field value (`a: fn() {}`).
+                    fn_expr_ahead(after)
+                } else {
+                    !ctx.prev_type_position
+                }
+            } else {
+                named_param(inner)
+            }
+        } else {
+            false
+        };
+        if head {
+            let item = self.stack.is_empty() && next.starts_with(is_ident_start);
+            self.add_head(false, item);
         }
     }
 

@@ -56,7 +56,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn binary(op: BinaryOp, lhs: Expr, rhs: Expr) -> Expr {
+    fn binary(op: BinaryOp, lhs: Expr, rhs: Expr) -> Expr {
         let span = join(lhs.span, rhs.span);
         Expr {
             kind: ExprKind::Binary {
@@ -69,7 +69,7 @@ impl Parser {
     }
 
     /// A left-associative chain: `next { op next }`.
-    pub(super) fn left_chain(
+    fn left_chain(
         &mut self,
         next: fn(&mut Self) -> Expr,
         op_of: fn(&TokenKind) -> Option<BinaryOp>,
@@ -92,7 +92,7 @@ impl Parser {
     /// `coalesce { "|>" ( postfix | "." MEMBER postfix ) }`: a stage that starts with `.` is a
     /// method stage, its object the piped value. A stage holding a `_` is itself
     /// the implicit closure, applied to the piped value.
-    pub(super) fn pipe(&mut self) -> Expr {
+    fn pipe(&mut self) -> Expr {
         let mut lhs = self.coalesce();
         let mut chain = 0;
         while self.at(&TokenKind::PipeGt) {
@@ -119,7 +119,7 @@ impl Parser {
     }
 
     /// `or [ "??" coalesce ]`, right-associative, read as a loop.
-    pub(super) fn coalesce(&mut self) -> Expr {
+    fn coalesce(&mut self) -> Expr {
         let mut operands = vec![self.or_expr()];
         let mut chain = 0;
         while self.at(&TokenKind::QuestionQuestion) {
@@ -138,15 +138,15 @@ impl Parser {
         acc
     }
 
-    pub(super) fn or_expr(&mut self) -> Expr {
+    fn or_expr(&mut self) -> Expr {
         self.left_chain(Self::and_expr, or_op)
     }
 
-    pub(super) fn and_expr(&mut self) -> Expr {
+    fn and_expr(&mut self) -> Expr {
         self.left_chain(Self::not_expr, and_op)
     }
 
-    pub(super) fn not_expr(&mut self) -> Expr {
+    fn not_expr(&mut self) -> Expr {
         let mut nots = Vec::new();
         while self.at_kw(Keyword::Not) {
             nots.push(self.span());
@@ -172,7 +172,7 @@ impl Parser {
     }
 
     /// A non-associative level: `next [ op next ]`; a second operator is `P0005`.
-    pub(super) fn non_assoc(
+    fn non_assoc(
         &mut self,
         next: fn(&mut Self) -> Expr,
         op_of: fn(&TokenKind) -> Option<BinaryOp>,
@@ -196,7 +196,7 @@ impl Parser {
         lhs
     }
 
-    pub(super) fn compare(&mut self) -> Expr {
+    fn compare(&mut self) -> Expr {
         self.non_assoc(
             Self::range,
             compare_op,
@@ -204,19 +204,19 @@ impl Parser {
         )
     }
 
-    pub(super) fn range(&mut self) -> Expr {
+    fn range(&mut self) -> Expr {
         self.non_assoc(Self::add, range_op, "ranges do not chain; add parentheses")
     }
 
-    pub(super) fn add(&mut self) -> Expr {
+    fn add(&mut self) -> Expr {
         self.left_chain(Self::mul, add_op)
     }
 
-    pub(super) fn mul(&mut self) -> Expr {
+    fn mul(&mut self) -> Expr {
         self.left_chain(Self::unary, mul_op)
     }
 
-    pub(super) fn unary(&mut self) -> Expr {
+    fn unary(&mut self) -> Expr {
         let mut minuses = Vec::new();
         while self.at(&TokenKind::Minus) {
             minuses.push(self.span());
@@ -242,7 +242,7 @@ impl Parser {
     }
 
     /// Whether the token after the expression so far continues it as a postfix operation.
-    pub(super) fn postfix_follows(&self, expr: &Expr) -> bool {
+    fn postfix_follows(&self, expr: &Expr) -> bool {
         match self.kind() {
             TokenKind::ColonColon
             | TokenKind::LParen
@@ -263,14 +263,14 @@ impl Parser {
         }
     }
 
-    pub(super) fn postfix_expr(&mut self) -> Expr {
+    fn postfix_expr(&mut self) -> Expr {
         let before = self.holes.len();
         let expr = self.primary();
         self.postfix_from(expr, before)
     }
 
     /// The postfix operations after `expr`; `before` is where the `_`s of the chain start.
-    pub(super) fn postfix_from(&mut self, mut expr: Expr, before: usize) -> Expr {
+    fn postfix_from(&mut self, mut expr: Expr, before: usize) -> Expr {
         let mut chain = 0;
         while self.postfix_follows(&expr) {
             chain += 1;
@@ -287,7 +287,7 @@ impl Parser {
     /// closure, with everything of the chain before it (`a.f(_)`).
     /// In a method stage (`xs |> .map(_)`) the call is the stage, whose object is the piped
     /// value, so it cannot be the closure: a bare `_` argument there is `P0012`.
-    pub(super) fn call_with_holes(&mut self, before: usize, bare: usize, call: Expr) -> Expr {
+    fn call_with_holes(&mut self, before: usize, bare: usize, call: Expr) -> Expr {
         if bare == 0 {
             return call;
         }
@@ -305,7 +305,7 @@ impl Parser {
         self.wrap_holes(before, call)
     }
 
-    pub(super) fn postfix(&mut self, expr: Expr, before: usize) -> Expr {
+    fn postfix(&mut self, expr: Expr, before: usize) -> Expr {
         let start = expr.span;
         let kind = match self.kind() {
             TokenKind::Question => {
@@ -416,7 +416,7 @@ impl Parser {
 
     /// The arguments of a call, and how many of them are a bare `_` (left in `holes` for the
     /// call to take). Every other argument holding a `_` is its own implicit closure.
-    pub(super) fn call_args_holes(&mut self) -> (Vec<Arg>, usize) {
+    fn call_args_holes(&mut self) -> (Vec<Arg>, usize) {
         self.bump();
         let mut named_seen = false;
         let mut bare = 0usize;

@@ -29,7 +29,7 @@ impl Parser {
     }
 
     /// Statements up to the `}` (not consumed).
-    pub(super) fn block_body(&mut self, binds: bool) -> Vec<Stmt> {
+    fn block_body(&mut self, binds: bool) -> Vec<Stmt> {
         let mut stmts = Vec::new();
         loop {
             if self.at(&TokenKind::RBrace) || self.at_hard_stop() {
@@ -54,7 +54,7 @@ impl Parser {
     /// the statement's end there is a `<` immediately followed by `-`, and every token before
     /// it can be part of a pattern (a name, a literal, `.`, `..`, `@`, `|`, `,`, a bracketed
     /// group not directly after a name). Linear in the statement's tokens.
-    pub(super) fn bind_ahead(&self) -> bool {
+    fn bind_ahead(&self) -> bool {
         let mut depth = 0usize;
         let mut i = 0usize;
         let mut prev_name = false;
@@ -104,7 +104,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn statement(&mut self, binds: bool) -> Option<Stmt> {
+    fn statement(&mut self, binds: bool) -> Option<Stmt> {
         if self.at(&TokenKind::At) {
             self.error_here(
                 Code::MisplacedModifier,

@@ -6,30 +6,30 @@ use crate::diag::Code;
 use crate::token::TokenKind;
 
 #[derive(Clone, Copy)]
-pub(super) enum Cell {
+enum Cell {
     /// A character of the text piece with this index, and whether an escape produced it.
     Ch(usize, char, bool),
     Interp,
 }
 
-pub(super) fn is_indent(cell: &Cell) -> bool {
+fn is_indent(cell: &Cell) -> bool {
     matches!(cell, Cell::Ch(_, ' ' | '\t', false))
 }
 
-pub(super) fn is_line_break(cell: &Cell) -> bool {
+fn is_line_break(cell: &Cell) -> bool {
     matches!(cell, Cell::Ch(_, '\n', false))
 }
 
-pub(super) fn is_blank(line: &[Cell]) -> bool {
+fn is_blank(line: &[Cell]) -> bool {
     line.iter().all(is_indent)
 }
 
-pub(super) fn indent_of(line: &[Cell]) -> usize {
+fn indent_of(line: &[Cell]) -> usize {
     line.iter().take_while(|cell| is_indent(cell)).count()
 }
 
 /// The text of every run of a string, with escapes already decoded; a long string is dedented.
-pub(super) fn cook(sf: &StrFrame) -> Vec<String> {
+fn cook(sf: &StrFrame) -> Vec<String> {
     if !sf.long {
         return sf
             .texts
@@ -68,7 +68,7 @@ pub(super) fn cook(sf: &StrFrame) -> Vec<String> {
 /// indentation of the other non-blank lines (an interpolation makes its line non-blank) is
 /// stripped. Only literal spaces and tabs count as indentation, and only literal line feeds
 /// split lines.
-pub(super) fn dedent_cells(cells: Vec<Cell>) -> Vec<Cell> {
+fn dedent_cells(cells: Vec<Cell>) -> Vec<Cell> {
     let mut lines: Vec<Vec<Cell>> = vec![Vec::new()];
     let mut breaks: Vec<Cell> = Vec::new();
     for cell in cells {
@@ -175,34 +175,11 @@ impl Lexer<'_> {
                 '\\' if !sf.raw => self.escape(&mut buf),
                 '{' if !sf.raw => {
                     self.flush_text(&mut sf, &mut buf, tm);
-                    let open = self.mark();
-                    self.bump();
-                    let span = self.span_from(open);
-                    self.push_tok_span(TokenKind::InterpStart, span);
-                    sf.items.push(Item::Interp);
-                    self.stack.push(Frame::Str(sf));
-                    self.stack.push(Frame::Interp { open });
-                    self.interp_depth += 1;
-                    self.nesting += 1;
-                    if self.interp_depth > self.opts.max_interpolation_depth {
-                        let message = format!(
-                            "interpolations nest deeper than {}",
-                            self.opts.max_interpolation_depth
-                        );
-                        self.report(Code::InterpolationTooDeep, message, span);
-                    }
-                    self.check_nesting(open);
+                    self.open_interpolation(sf);
                     return;
                 }
                 '}' if !sf.raw => {
-                    let at = self.mark();
-                    self.bump();
-                    let span = self.span_from(at);
-                    self.report(
-                        Code::LoneCloseBrace,
-                        "a lone `}` in a string; write `\\}`",
-                        span,
-                    );
+                    self.lone_close_brace();
                     buf.push(('}', false));
                 }
                 '\n' | '\r' if self.line_break_here() => {
@@ -220,16 +197,7 @@ impl Lexer<'_> {
                         return;
                     }
                 }
-                '\r' => {
-                    let at = self.mark();
-                    self.bump();
-                    let span = self.span_from(at);
-                    self.report(
-                        Code::BareCarriageReturn,
-                        "a carriage return must be followed by a line feed",
-                        span,
-                    );
-                }
+                '\r' => self.bare_carriage_return(),
                 other => {
                     self.bump();
                     buf.push((other, false));
@@ -238,7 +206,52 @@ impl Lexer<'_> {
         }
     }
 
-    pub(super) fn unterminated_string_error(&mut self, start: Mark) {
+    /// A `{` in string text: pushes the string back with an interpolation frame above it.
+    fn open_interpolation(&mut self, mut sf: StrFrame) {
+        let open = self.mark();
+        self.bump();
+        let span = self.span_from(open);
+        self.push_tok_span(TokenKind::InterpStart, span);
+        sf.items.push(Item::Interp);
+        self.stack.push(Frame::Str(sf));
+        self.stack.push(Frame::Interp { open });
+        self.interp_depth += 1;
+        self.nesting += 1;
+        if self.interp_depth > self.opts.max_interpolation_depth {
+            let message = format!(
+                "interpolations nest deeper than {}",
+                self.opts.max_interpolation_depth
+            );
+            self.report(Code::InterpolationTooDeep, message, span);
+        }
+        self.check_nesting(open);
+    }
+
+    /// A `}` in string text outside an interpolation: reported, and kept as text by the caller.
+    fn lone_close_brace(&mut self) {
+        let at = self.mark();
+        self.bump();
+        let span = self.span_from(at);
+        self.report(
+            Code::LoneCloseBrace,
+            "a lone `}` in a string; write `\\}`",
+            span,
+        );
+    }
+
+    /// A carriage return not followed by a line feed: reported and dropped.
+    fn bare_carriage_return(&mut self) {
+        let at = self.mark();
+        self.bump();
+        let span = self.span_from(at);
+        self.report(
+            Code::BareCarriageReturn,
+            "a carriage return must be followed by a line feed",
+            span,
+        );
+    }
+
+    fn unterminated_string_error(&mut self, start: Mark) {
         let span = Self::point_span(start);
         self.report(
             Code::UnterminatedString,
@@ -248,12 +261,7 @@ impl Lexer<'_> {
     }
 
     /// Ends a run of text: emits its token (the cooked text is filled in when the string ends).
-    pub(super) fn flush_text(
-        &mut self,
-        sf: &mut StrFrame,
-        buf: &mut Vec<(char, bool)>,
-        from: Mark,
-    ) {
+    fn flush_text(&mut self, sf: &mut StrFrame, buf: &mut Vec<(char, bool)>, from: Mark) {
         if sf.raw {
             sf.raw_chars.append(buf);
             return;
@@ -269,7 +277,7 @@ impl Lexer<'_> {
         buf.clear();
     }
 
-    pub(super) fn escape(&mut self, buf: &mut Vec<(char, bool)>) {
+    fn escape(&mut self, buf: &mut Vec<(char, bool)>) {
         let at = self.mark();
         self.bump();
         let Some(c) = self.peek() else {
@@ -306,7 +314,7 @@ impl Lexer<'_> {
     }
 
     /// `\u{hex}` after the `\u`.
-    pub(super) fn unicode_escape(&mut self, at: Mark, buf: &mut Vec<(char, bool)>) {
+    fn unicode_escape(&mut self, at: Mark, buf: &mut Vec<(char, bool)>) {
         if self.peek() != Some('{') {
             let span = self.span_from(at);
             self.report(

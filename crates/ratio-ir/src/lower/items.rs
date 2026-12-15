@@ -49,7 +49,7 @@ pub(super) fn type_text(t: &ast::Type) -> String {
     out
 }
 
-pub(super) fn write_type(t: &ast::Type, out: &mut String, depth: usize) {
+fn write_type(t: &ast::Type, out: &mut String, depth: usize) {
     use ast::TypeKind as T;
     if depth > 256 {
         out.push('…');
@@ -249,7 +249,7 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    pub(super) fn params(&mut self, params: &[ast::Param]) -> Res_<Vec<Param>> {
+    fn params(&mut self, params: &[ast::Param]) -> Res_<Vec<Param>> {
         let mut out = Vec::with_capacity(params.len());
         for p in params {
             let slot = self.bound_at(p.name.span)?;
@@ -287,7 +287,7 @@ impl Lowerer<'_> {
 
     /// An item's body: its `where` bindings first, in written order, then the body's
     /// statements, in one block.
-    pub(super) fn body(&mut self, b: &ast::Block, where_: Option<&ast::Block>) -> Res_<Expr> {
+    fn body(&mut self, b: &ast::Block, where_: Option<&ast::Block>) -> Res_<Expr> {
         let Some(w) = where_ else {
             return self.block(b);
         };

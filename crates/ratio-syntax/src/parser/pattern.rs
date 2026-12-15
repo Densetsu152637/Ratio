@@ -7,7 +7,7 @@ use crate::diag::Code;
 use crate::token::{Keyword, TokenKind};
 
 impl Parser {
-    pub(super) fn error_pattern(&self) -> Pattern {
+    fn error_pattern(&self) -> Pattern {
         Pattern {
             kind: PatternKind::Error,
             span: point(self.span()),
@@ -110,7 +110,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn tuple_pattern(&mut self) -> PatternKind {
+    fn tuple_pattern(&mut self) -> PatternKind {
         self.bump();
         let first = self.pattern();
         if !self.at(&TokenKind::Comma) {
@@ -144,7 +144,7 @@ impl Parser {
 
     /// `{ a, b: p, .. }`. Any brace kind is accepted: a pattern's `{` is never a block, and the
     /// token reader cannot always tell a closure parameter's pattern from a block.
-    pub(super) fn record_pattern(&mut self) -> RecordPattern {
+    fn record_pattern(&mut self) -> RecordPattern {
         let start = self.span();
         self.bump();
         let mut fields = Vec::new();

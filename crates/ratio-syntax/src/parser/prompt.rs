@@ -38,7 +38,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn section(&mut self) -> Option<Section> {
+    fn section(&mut self) -> Option<Section> {
         let start = self.span();
         let word = match self.kind() {
             TokenKind::Contextual(c) => Contextual::prompt_section(c.as_str()),
@@ -98,7 +98,7 @@ impl Parser {
     }
 
     /// `examples pool, name: value, …`: the arguments after the pool are named.
-    pub(super) fn examples_section(&mut self) -> SectionKind {
+    fn examples_section(&mut self) -> SectionKind {
         let pool = self.expr();
         let mut args = Vec::new();
         while self.eat(&TokenKind::Comma) {
@@ -118,7 +118,7 @@ impl Parser {
 
     /// A prompt `if` or `for` section, at the `if` or `for`: a level of nesting, like an
     /// expression.
-    pub(super) fn nested_section(&mut self) -> Option<SectionKind> {
+    fn nested_section(&mut self) -> Option<SectionKind> {
         if !self.enter() {
             self.leave();
             return None;
@@ -152,7 +152,7 @@ impl Parser {
     /// (not a prompt `if` or `for`): a word that only means this after a complete section, since
     /// an expression never juxtaposes. Every clause past the first, and any after a prompt `if`
     /// or `for`, is `P0014`.
-    pub(super) fn section_priority(&mut self, kind: &SectionKind) -> Option<Priority> {
+    fn section_priority(&mut self, kind: &SectionKind) -> Option<Priority> {
         let takes_clause = !matches!(kind, SectionKind::If { .. } | SectionKind::For { .. });
         let mut priority = None;
         while let Some(clause) = self.priority_clause() {
@@ -175,7 +175,7 @@ impl Parser {
         priority
     }
 
-    pub(super) fn priority_clause(&mut self) -> Option<Priority> {
+    fn priority_clause(&mut self) -> Option<Priority> {
         if !matches!(self.kind(), TokenKind::Ident(word) if word == "priority") {
             return None;
         }
@@ -188,7 +188,7 @@ impl Parser {
     /// After a `,` of an `examples` section: an argument that is not `name: value` is
     /// positional, reported and read past (`examples pool, q`). Every argument after the pool is
     /// named.
-    pub(super) fn examples_positional(&mut self) -> bool {
+    fn examples_positional(&mut self) -> bool {
         if self.at_ident() && matches!(self.nth(1), TokenKind::Colon) {
             return false;
         }

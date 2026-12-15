@@ -22,7 +22,7 @@ impl Lowerer<'_> {
         out
     }
 
-    pub(super) fn bind_name(
+    fn bind_name(
         &mut self,
         key: Span,
         name: &str,
@@ -39,7 +39,7 @@ impl Lowerer<'_> {
         Ok(slot)
     }
 
-    pub(super) fn pattern_inner(
+    fn pattern_inner(
         &mut self,
         p: &ast::Pattern,
         or_names: Option<&HashMap<String, u32>>,
@@ -196,7 +196,7 @@ impl Lowerer<'_> {
         Ok(Pattern::Or(out))
     }
 
-    pub(super) fn record_pattern(
+    fn record_pattern(
         &mut self,
         rp: &ast::RecordPattern,
         or_names: Option<&HashMap<String, u32>>,

@@ -46,7 +46,7 @@ impl Lowerer<'_> {
     }
 
     /// A one-parameter closure binding `pattern`, whose body `body` lowers in its frame.
-    pub(super) fn lambda(
+    fn lambda(
         &mut self,
         pattern: &ast::Pattern,
         loc: Span,
@@ -85,11 +85,7 @@ impl Lowerer<'_> {
         out
     }
 
-    pub(super) fn comp_group_inner(
-        &mut self,
-        element: &ast::Expr,
-        clauses: &[ast::CompClause],
-    ) -> Res_<Expr> {
+    fn comp_group_inner(&mut self, element: &ast::Expr, clauses: &[ast::CompClause]) -> Res_<Expr> {
         use ast::CompClauseKind as C;
         let Some((head, rest)) = clauses.split_first() else {
             return internal("a comprehension without a clause");
@@ -146,7 +142,7 @@ impl Lowerer<'_> {
 
     /// A comprehension's source: the list, `map.entries(m)` or `list.range(a, b)` (the calls
     /// recorded at the pattern's span).
-    pub(super) fn comp_source(&mut self, pattern: &ast::Pattern, iter: &ast::Expr) -> Res_<Expr> {
+    fn comp_source(&mut self, pattern: &ast::Pattern, iter: &ast::Expr) -> Res_<Expr> {
         if let ast::ExprKind::Binary {
             op: BinaryOp::Range,
             lhs,
@@ -187,7 +183,7 @@ impl Lowerer<'_> {
     }
 
     /// `either.and_then(source, |p| rest)` (or `maybe.and_then`) for the bind heading `stmts`.
-    pub(super) fn chain_from(&mut self, stmts: &[ast::Stmt]) -> Res_<Expr> {
+    fn chain_from(&mut self, stmts: &[ast::Stmt]) -> Res_<Expr> {
         // Each bind nests a closure: one level, as the checker counts it.
         self.enter()?;
         let out = self.chain_from_inner(stmts);
@@ -195,7 +191,7 @@ impl Lowerer<'_> {
         out
     }
 
-    pub(super) fn chain_from_inner(&mut self, stmts: &[ast::Stmt]) -> Res_<Expr> {
+    fn chain_from_inner(&mut self, stmts: &[ast::Stmt]) -> Res_<Expr> {
         let Some((bind, rest)) = stmts.split_first() else {
             return internal("an empty chain");
         };
@@ -215,7 +211,7 @@ impl Lowerer<'_> {
 
     /// The body of a bind's closure: the statements up to the next bind, then that bind's
     /// call or the chain's value; a block only when there are such statements.
-    pub(super) fn chain_body(&mut self, rest: &[ast::Stmt], result: bool) -> Res_<Expr> {
+    fn chain_body(&mut self, rest: &[ast::Stmt], result: bool) -> Res_<Expr> {
         let next = rest
             .iter()
             .position(|s| matches!(s.kind, ast::StmtKind::Bind { .. }));
@@ -241,7 +237,7 @@ impl Lowerer<'_> {
     }
 
     /// A chain's value: `Ok { value: e }` for a `Result` chain, `e` for an option chain.
-    pub(super) fn chain_value(&mut self, e: &ast::Expr, result: bool) -> Res_<Expr> {
+    fn chain_value(&mut self, e: &ast::Expr, result: bool) -> Res_<Expr> {
         let value = self.expr(e)?;
         if !result {
             return Ok(value);
@@ -276,7 +272,7 @@ impl Lowerer<'_> {
     }
 
     /// The prelude's enum `name`.
-    pub(super) fn prelude_enum(&self, name: &str) -> Option<EnumId> {
+    fn prelude_enum(&self, name: &str) -> Option<EnumId> {
         self.checked
             .enum_items
             .iter()

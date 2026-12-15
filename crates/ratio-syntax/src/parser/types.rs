@@ -54,7 +54,7 @@ impl Parser {
         types
     }
 
-    pub(super) fn base_type(&mut self) -> Type {
+    fn base_type(&mut self) -> Type {
         let start = self.span();
         let kind = match self.kind() {
             TokenKind::Ident(_) | TokenKind::Contextual(_) => {

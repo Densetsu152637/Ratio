@@ -13,7 +13,7 @@ impl Lowerer<'_> {
         Ok(self.expr_of(ExprKind::Prompt(parts), body.span))
     }
 
-    pub(super) fn prompt_parts(&mut self, body: &ast::PromptBody) -> Res_<Vec<PromptPart>> {
+    fn prompt_parts(&mut self, body: &ast::PromptBody) -> Res_<Vec<PromptPart>> {
         use ast::SectionKind as S;
         self.enter()?;
         let mut out = Vec::with_capacity(body.sections.len());
@@ -102,12 +102,7 @@ impl Lowerer<'_> {
 
     /// The call an `examples` section lowers to, as the checker recorded it at the section's
     /// span: the pool is the receiver, the named arguments follow in the order written.
-    pub(super) fn examples_call(
-        &mut self,
-        span: Span,
-        pool: &ast::Expr,
-        args: &[Arg],
-    ) -> Res_<Expr> {
+    fn examples_call(&mut self, span: Span, pool: &ast::Expr, args: &[Arg]) -> Res_<Expr> {
         let Some(info) = self.table().calls.get(&Key::from(span)).cloned() else {
             return internal(format!(
                 "an `examples` section at {}:{} the checker did not record",
@@ -129,7 +124,7 @@ impl Lowerer<'_> {
     /// `S priority n`: an `include-inline` of `model.prioritize(prompt { S }, n)`, the call as the
     /// checker recorded it at the word `priority`. The splice adds no included mark, so `S`
     /// renders as written in place (chapter 05, "Fitting a prompt").
-    pub(super) fn prioritised(
+    fn prioritised(
         &mut self,
         part: PromptPart,
         priority: &ast::Priority,

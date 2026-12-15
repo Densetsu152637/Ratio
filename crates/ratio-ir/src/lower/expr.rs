@@ -22,7 +22,7 @@ pub(super) fn join_spans(a: Span, b: Span) -> Span {
 }
 
 /// Whether `e` is a method stage of a pipe (`.m(a)`): its innermost object is the piped value.
-pub(super) fn stage_receiver(mut e: &ast::Expr) -> bool {
+fn stage_receiver(mut e: &ast::Expr) -> bool {
     loop {
         match &e.kind {
             ast::ExprKind::Receiver => return true,
@@ -43,7 +43,7 @@ impl Lowerer<'_> {
         out
     }
 
-    pub(super) fn boxed(&mut self, e: &ast::Expr) -> Res_<Box<Expr>> {
+    fn boxed(&mut self, e: &ast::Expr) -> Res_<Box<Expr>> {
         Ok(Box::new(self.expr(e)?))
     }
 
@@ -51,7 +51,7 @@ impl Lowerer<'_> {
         self.table().res.get(&Key::from(span)).cloned()
     }
 
-    pub(super) fn expr_inner(&mut self, e: &ast::Expr) -> Res_<Expr> {
+    fn expr_inner(&mut self, e: &ast::Expr) -> Res_<Expr> {
         use ast::ExprKind as K;
         let kind = match &e.kind {
             K::Error => return internal("an error node in a clean program"),
@@ -319,18 +319,18 @@ impl Lowerer<'_> {
         })))
     }
 
-    pub(super) fn opt(&mut self, x: Option<&ast::Expr>) -> Res_<Option<Box<Expr>>> {
+    fn opt(&mut self, x: Option<&ast::Expr>) -> Res_<Option<Box<Expr>>> {
         match x {
             Some(x) => Ok(Some(self.boxed(x)?)),
             None => Ok(None),
         }
     }
 
-    pub(super) fn exprs(&mut self, xs: &[ast::Expr]) -> Res_<Vec<Expr>> {
+    fn exprs(&mut self, xs: &[ast::Expr]) -> Res_<Vec<Expr>> {
         xs.iter().map(|x| self.expr(x)).collect()
     }
 
-    pub(super) fn arms(&mut self, arms: &[ast::Arm]) -> Res_<Vec<Arm>> {
+    fn arms(&mut self, arms: &[ast::Arm]) -> Res_<Vec<Arm>> {
         let mut out = Vec::with_capacity(arms.len());
         for a in arms {
             let pattern = self.pattern(&a.pattern, None)?;
@@ -348,7 +348,7 @@ impl Lowerer<'_> {
     }
 
     /// Whether `if let pattern = value` matches the present value of an option.
-    pub(super) fn unwraps(&self, pattern: &ast::Pattern, value: &ast::Expr) -> bool {
+    fn unwraps(&self, pattern: &ast::Pattern, value: &ast::Expr) -> bool {
         let is_option = self
             .type_at(value.span)
             .is_some_and(|t| matches!(self.checked.types.get(t), Ty::Option(_)));
@@ -360,7 +360,7 @@ impl Lowerer<'_> {
         is_option && !none_pattern
     }
 
-    pub(super) fn else_branch(&mut self, else_: Option<&Else>) -> Res_<Option<Box<Expr>>> {
+    fn else_branch(&mut self, else_: Option<&Else>) -> Res_<Option<Box<Expr>>> {
         Ok(match else_ {
             Some(Else::If(x)) => Some(self.boxed(x)?),
             Some(Else::Block(b)) => Some(Box::new(self.block(b)?)),
@@ -368,7 +368,7 @@ impl Lowerer<'_> {
         })
     }
 
-    pub(super) fn if_let(
+    fn if_let(
         &mut self,
         e: &ast::Expr,
         cond: &Condition,
@@ -395,7 +395,7 @@ impl Lowerer<'_> {
         ))
     }
 
-    pub(super) fn literal(&mut self, lit: &ast::Lit, span: Span) -> Res_<Expr> {
+    fn literal(&mut self, lit: &ast::Lit, span: Span) -> Res_<Expr> {
         let kind = match lit {
             ast::Lit::Int(v) | ast::Lit::Quantity(v) => ExprKind::Lit(Lit::Int(*v)),
             ast::Lit::Float(v) => ExprKind::Lit(Lit::Float(*v)),
@@ -415,7 +415,7 @@ impl Lowerer<'_> {
         Ok(self.expr_of(kind, span))
     }
 
-    pub(super) fn string(&mut self, s: &ast::StringLit, span: Span) -> Res_<Expr> {
+    fn string(&mut self, s: &ast::StringLit, span: Span) -> Res_<Expr> {
         let plain = s.parts.iter().all(|p| matches!(p, StrPart::Text(_)));
         if plain {
             let text: String = s
@@ -457,7 +457,7 @@ impl Lowerer<'_> {
     }
 
     /// A string literal where a `ModelRef` is expected: `ModelRef.Named { id }`.
-    pub(super) fn model_name(&mut self, text: String, span: Span) -> Res_<Expr> {
+    fn model_name(&mut self, text: String, span: Span) -> Res_<Expr> {
         let Some(t) = self.type_at(span) else {
             return internal("a model name without a type");
         };
@@ -501,7 +501,7 @@ impl Lowerer<'_> {
         self.resolved(res, span)
     }
 
-    pub(super) fn resolved(&mut self, res: Option<Res>, span: Span) -> Res_<ExprKind> {
+    fn resolved(&mut self, res: Option<Res>, span: Span) -> Res_<ExprKind> {
         Ok(match res {
             Some(Res::Local(id)) => ExprKind::Local(self.local(id)?),
             Some(Res::Item(r)) => self.item_ref(r)?,
@@ -533,7 +533,7 @@ impl Lowerer<'_> {
         })
     }
 
-    pub(super) fn member(
+    fn member(
         &mut self,
         e: &ast::Expr,
         object: &ast::Expr,
@@ -579,7 +579,7 @@ impl Lowerer<'_> {
         }
     }
 
-    pub(super) fn binary(
+    fn binary(
         &mut self,
         e: &ast::Expr,
         op: BinaryOp,

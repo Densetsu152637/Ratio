@@ -142,7 +142,7 @@ impl Parser {
 
     /// `[a, b]`, or a comprehension `[e for p in xs if c …]`: a `for` after the
     /// first element, which no other list allows.
-    pub(super) fn list_or_comprehension(&mut self) -> ExprKind {
+    fn list_or_comprehension(&mut self) -> ExprKind {
         self.bump();
         let mut items = Vec::new();
         if !self.at(&TokenKind::RBracket) && !self.at(&TokenKind::DotDot) && !self.at_hard_stop() {
@@ -174,7 +174,7 @@ impl Parser {
 
     /// The clauses of a comprehension, from its first `for` to the `]`. The element and every
     /// clause but the first source are closure bodies, so a `_` does not cross them.
-    pub(super) fn comprehension(&mut self, element: Expr) -> ExprKind {
+    fn comprehension(&mut self, element: Expr) -> ExprKind {
         let mut clauses = Vec::new();
         loop {
             let start = self.span();
@@ -288,7 +288,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn interpolation(&mut self) -> StrPart {
+    fn interpolation(&mut self) -> StrPart {
         let start = self.span();
         self.bump();
         let expr = self.expr();
@@ -311,7 +311,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn paren_or_tuple(&mut self) -> ExprKind {
+    fn paren_or_tuple(&mut self) -> ExprKind {
         self.bump();
         if self.at(&TokenKind::RParen) {
             self.error_here(
@@ -381,7 +381,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn condition(&mut self) -> Condition {
+    fn condition(&mut self) -> Condition {
         if self.eat_kw(Keyword::Let) {
             let pattern = self.pattern();
             self.expect(&TokenKind::Eq, "`=`");
@@ -392,7 +392,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn if_expr(&mut self) -> Expr {
+    fn if_expr(&mut self) -> Expr {
         let start = self.span();
         self.bump();
         let cond = Box::new(self.condition());
@@ -418,7 +418,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn arms(&mut self, what: &str) -> Vec<Arm> {
+    fn arms(&mut self, what: &str) -> Vec<Arm> {
         if !self.open_brace(BraceKind::MatchBody, what) {
             return Vec::new();
         }
@@ -450,14 +450,14 @@ impl Parser {
         arms
     }
 
-    pub(super) fn match_expr(&mut self) -> ExprKind {
+    fn match_expr(&mut self) -> ExprKind {
         self.bump();
         let scrutinee = Box::new(self.expr());
         let arms = self.arms("the arms of a `match`");
         ExprKind::Match { scrutinee, arms }
     }
 
-    pub(super) fn try_expr(&mut self) -> ExprKind {
+    fn try_expr(&mut self) -> ExprKind {
         self.bump();
         let body = self.block();
         let catch = if self.eat_kw(Keyword::Catch) {
@@ -475,7 +475,7 @@ impl Parser {
         ExprKind::Try { body, catch }
     }
 
-    pub(super) fn with_expr(&mut self) -> ExprKind {
+    fn with_expr(&mut self) -> ExprKind {
         self.bump();
         let timeout = match self.kind() {
             TokenKind::Contextual(Contextual::Timeout) => true,
@@ -504,7 +504,7 @@ impl Parser {
     }
 
     /// The `{ e; e }` of `par` and `race`.
-    pub(super) fn branches(&mut self, what: &str) -> Vec<Expr> {
+    fn branches(&mut self, what: &str) -> Vec<Expr> {
         let mut branches = Vec::new();
         if !self.open_brace(BraceKind::Block, &format!("the branches of {what}")) {
             return branches;
@@ -537,7 +537,7 @@ impl Parser {
         branches
     }
 
-    pub(super) fn closure(&mut self) -> ExprKind {
+    fn closure(&mut self) -> ExprKind {
         let params = if self.eat(&TokenKind::PipePipe) {
             Vec::new()
         } else {

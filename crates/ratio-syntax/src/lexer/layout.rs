@@ -100,7 +100,7 @@ impl Lexer<'_> {
         true
     }
 
-    pub(super) fn line_comment(&mut self) {
+    fn line_comment(&mut self) {
         let m = self.mark();
         // `////…` is a documentation comment too: it starts with `///`.
         let doc = self.rest().starts_with("///");
@@ -123,7 +123,7 @@ impl Lexer<'_> {
 
     /// A line end in code mode: insert a semicolon when the rules say so. `len` is the length
     /// of the line terminator in characters.
-    pub(super) fn newline_in_code(&mut self, len: usize) {
+    fn newline_in_code(&mut self, len: usize) {
         if self.short_open > 0 {
             let m = self.mark();
             for _ in 0..len {
@@ -163,7 +163,7 @@ impl Lexer<'_> {
     }
 
     /// Conditions 1 and 2 of the insertion rule, then condition 3 by looking ahead.
-    pub(super) fn should_insert(&mut self) -> bool {
+    fn should_insert(&mut self) -> bool {
         let innermost_is_block = matches!(
             self.stack.last(),
             None | Some(Frame::Delim {
@@ -184,7 +184,7 @@ impl Lexer<'_> {
 
     /// Condition 3: the next non-blank line starts with `.`, `?.`, `|>`, `??`, `and`, `or`,
     /// `else` or `catch`. Comment-only lines count as blank; a doc comment does not.
-    pub(super) fn continuation_follows(&mut self) -> bool {
+    fn continuation_follows(&mut self) -> bool {
         if let Some((until, answer)) = self.cont_cache
             && self.pos < until
         {
@@ -264,7 +264,7 @@ impl Lexer<'_> {
     }
 
     /// The end of the source ends the last line.
-    pub(super) fn should_insert_at_end(&self) -> bool {
+    fn should_insert_at_end(&self) -> bool {
         !self.head_pending_here()
             && self.attr.is_none()
             && self.prev_kind().is_some_and(ends_statement)

@@ -89,7 +89,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn import(&mut self) -> Import {
+    fn import(&mut self) -> Import {
         self.bump();
         let path = if matches!(self.kind(), TokenKind::StringStart { .. }) {
             ImportPath::File(self.string_lit())
@@ -122,7 +122,7 @@ impl Parser {
         Import { path, alias, names }
     }
 
-    pub(super) fn source_name(&mut self) -> SourceName {
+    fn source_name(&mut self) -> SourceName {
         let start = self.span();
         let first = self.ident("an import path");
         let (source, first) = if self.eat(&TokenKind::Colon) {
@@ -152,7 +152,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn type_params(&mut self) -> Vec<Ident> {
+    fn type_params(&mut self) -> Vec<Ident> {
         if !self.at(&TokenKind::Lt) {
             return Vec::new();
         }
@@ -172,7 +172,7 @@ impl Parser {
         params
     }
 
-    pub(super) fn type_decl(&mut self) -> TypeDecl {
+    fn type_decl(&mut self) -> TypeDecl {
         self.bump();
         let name = self.ident("a type name");
         let params = self.type_params();
@@ -181,7 +181,7 @@ impl Parser {
         TypeDecl { name, params, ty }
     }
 
-    pub(super) fn enum_decl(&mut self) -> EnumDecl {
+    fn enum_decl(&mut self) -> EnumDecl {
         self.bump();
         let name = self.ident("an enum name");
         let params = self.type_params();
@@ -216,7 +216,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn const_decl(&mut self) -> ConstDecl {
+    fn const_decl(&mut self) -> ConstDecl {
         self.bump();
         let name = self.ident("a constant name");
         let ty = if self.eat(&TokenKind::Colon) {
@@ -231,7 +231,7 @@ impl Parser {
         ConstDecl { name, ty, value }
     }
 
-    pub(super) fn fn_decl(&mut self) -> FnDecl {
+    fn fn_decl(&mut self) -> FnDecl {
         self.bump();
         let name = self.ident("a function name");
         let type_params = self.type_params();
@@ -249,7 +249,7 @@ impl Parser {
         }
     }
 
-    pub(super) fn harness_decl(&mut self) -> HarnessDecl {
+    fn harness_decl(&mut self) -> HarnessDecl {
         self.bump();
         let name = self.ident("a harness name");
         let params = self.params();
@@ -273,7 +273,7 @@ impl Parser {
 
     /// `where { let …; … }` after an item's body. The token reader makes `where` a
     /// keyword only directly after the `}` of a `fn` or `harness` item's body.
-    pub(super) fn where_block(&mut self) -> Option<Block> {
+    fn where_block(&mut self) -> Option<Block> {
         if !matches!(self.kind(), TokenKind::Contextual(Contextual::Where)) {
             return None;
         }
@@ -291,7 +291,7 @@ impl Parser {
         Some(block)
     }
 
-    pub(super) fn prompt_decl(&mut self) -> PromptDecl {
+    fn prompt_decl(&mut self) -> PromptDecl {
         self.bump();
         let name = self.ident("a prompt name");
         let params = self.params();
@@ -299,7 +299,7 @@ impl Parser {
         PromptDecl { name, params, body }
     }
 
-    pub(super) fn state_decl(&mut self) -> StateDecl {
+    fn state_decl(&mut self) -> StateDecl {
         self.bump();
         self.expect(&TokenKind::Colon, "`:`");
         let ty = self.ty();
@@ -310,7 +310,7 @@ impl Parser {
         StateDecl { ty, value }
     }
 
-    pub(super) fn test_decl(&mut self) -> TestDecl {
+    fn test_decl(&mut self) -> TestDecl {
         self.bump();
         let name = if matches!(self.kind(), TokenKind::StringStart { .. }) {
             self.string_lit()
