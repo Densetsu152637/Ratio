@@ -359,6 +359,10 @@ impl FrameStack {
         clippy::too_many_arguments,
         reason = "what a frame opens with, each from a different source"
     )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "opens a frame: the checks and the new frame's fields in the order the spec lists them"
+    )]
     pub(crate) fn open(
         &mut self,
         steps: u64,

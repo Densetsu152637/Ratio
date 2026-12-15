@@ -927,6 +927,10 @@ fn denied(dimension: Dimension, message: String) -> Refusal {
 /// `Budget { which: depth }` when a harness call would pass the parent's depth limit;
 /// `Denied { by: attenuation }` when a required tool, a `cloud` location, a `sees` item, an
 /// attended frame or the main conversation cannot be had.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the attenuation checks, one block per rule (chapter 03), in the order the spec lists them"
+)]
 pub fn attenuate(
     parent: &Scope,
     room: &Caps,

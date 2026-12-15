@@ -840,6 +840,10 @@ impl Validator<'_, '_> {
         Ok(ok)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one flat match over the keyword family of an object schema, one arm per keyword"
+    )]
     fn members(&mut self, inst: &Value, kw: &Kw<'_>, depth: u32) -> Check {
         let Some(entries) = object(inst) else {
             return Ok(true);

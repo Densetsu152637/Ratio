@@ -20,6 +20,10 @@ use crate::value::Value;
 /// # Errors
 ///
 /// A malformed call, before any model call.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the job table: one arm per model built-in, mapping its call to its job"
+)]
 pub(crate) fn job_for(c: &Ctx, heap: &Heap) -> Result<Option<Box<dyn Job>>, RtError> {
     let b = &*c.builtin;
     let job: Box<dyn Job> = match b {
@@ -772,6 +776,10 @@ impl Job for Simple {
         self.quotes.clone()
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per kind of job result"
+    )]
     fn check(&self, c: &Ctx, v: &Value) -> Vec<String> {
         let mut out = Vec::new();
         match &self.shape {

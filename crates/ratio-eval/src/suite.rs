@@ -219,6 +219,10 @@ impl Suite {
     /// # Errors
     ///
     /// What is wrong with it, naming the field.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "reads every field of the suite file, naming the field on error"
+    )]
     pub fn parse(text: &str) -> Result<Suite, String> {
         let j = parse_json(text).map_err(|e| format!("not JSON: {e}"))?;
         let Some(fields) = members(&j) else {
@@ -1241,6 +1245,10 @@ struct Ran {
 }
 
 /// Runs the package's entry once on `task`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "runs one task through its set-up, run and check steps in order"
+)]
 fn run_task(
     p: &Arc<Prepared>,
     package: &str,

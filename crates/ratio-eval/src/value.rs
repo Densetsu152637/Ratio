@@ -905,6 +905,10 @@ impl Value {
     }
 
     /// A copy with each direct part replaced by `f`'s result.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per value kind, rebuilding its parts"
+    )]
     fn map_children(
         &self,
         heap: &Heap,

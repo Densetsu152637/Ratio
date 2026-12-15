@@ -357,6 +357,10 @@ impl Fit {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the fit task state machine: one arm per (state, event) pair"
+    )]
     fn step(&mut self, cx: &mut Cx<'_>, ev: Ev) -> Result<Out, RtError> {
         let st = std::mem::replace(&mut self.st, St::Over);
         match (st, ev) {

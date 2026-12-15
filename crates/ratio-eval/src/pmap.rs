@@ -775,6 +775,10 @@ impl Map {
     /// # Errors
     ///
     /// As [`Map::insert`].
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the balanced-tree insert: one arm per node shape and rotation"
+    )]
     pub(crate) fn insert_in_place(
         &mut self,
         heap: &Heap,
