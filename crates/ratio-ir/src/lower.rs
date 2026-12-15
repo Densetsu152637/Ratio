@@ -290,22 +290,35 @@ impl Lowerer<'_> {
         self.frames.push(Frame::default());
     }
 
-    fn fresh_slot(&mut self) -> u32 {
-        let f = self.frames.last_mut().expect("a frame");
+    /// The innermost open frame: the one place the "a frame is open while lowering a body"
+    /// invariant is checked, as an internal error rather than a panic.
+    fn frame(&mut self) -> Res_<&mut Frame> {
+        match self.frames.last_mut() {
+            Some(f) => Ok(f),
+            None => internal("no frame is open"),
+        }
+    }
+
+    /// Closes the innermost frame, which the matching `push_frame` opened.
+    fn pop_frame(&mut self) -> Res_<Frame> {
+        match self.frames.pop() {
+            Some(f) => Ok(f),
+            None => internal("no frame is open"),
+        }
+    }
+
+    fn fresh_slot(&mut self) -> Res_<u32> {
+        let f = self.frame()?;
         let s = f.next;
         f.next += 1;
-        s
+        Ok(s)
     }
 
     /// Declares a local of the current frame.
-    fn declare(&mut self, id: LocalId) -> u32 {
-        let slot = self.fresh_slot();
-        self.frames
-            .last_mut()
-            .expect("a frame")
-            .slots
-            .insert(id, slot);
-        slot
+    fn declare(&mut self, id: LocalId) -> Res_<u32> {
+        let slot = self.fresh_slot()?;
+        self.frame()?.slots.insert(id, slot);
+        Ok(slot)
     }
 
     /// The slot of local `id` in frame `level`, capturing it from enclosing frames if needed.
@@ -334,7 +347,7 @@ impl Lowerer<'_> {
         match self.table().patterns.get(&Key::from(span)) {
             Some(PatRes::Bind(id)) => {
                 let id = *id;
-                Ok(self.declare(id))
+                self.declare(id)
             }
             _ => internal(format!("no binding recorded at {}:{}", span.line, span.col)),
         }
@@ -500,7 +513,7 @@ impl Lowerer<'_> {
                     None => None,
                 };
                 let body = self.body(&d.body, d.where_.as_ref())?;
-                let frame = self.frames.pop().expect("a frame");
+                let frame = self.pop_frame()?;
                 let func = Func {
                     params,
                     slots: frame.next,
@@ -513,7 +526,7 @@ impl Lowerer<'_> {
                 self.push_frame();
                 let params = self.params(&d.params)?;
                 let body = self.prompt_expr(&d.body)?;
-                let frame = self.frames.pop().expect("a frame");
+                let frame = self.pop_frame()?;
                 (
                     d.name.name.clone(),
                     ItemKind::Prompt(Func {
@@ -527,7 +540,7 @@ impl Lowerer<'_> {
             ast::ItemKind::Const(d) => {
                 self.push_frame();
                 let value = self.expr(&d.value)?;
-                let frame = self.frames.pop().expect("a frame");
+                let frame = self.pop_frame()?;
                 (
                     d.name.name.clone(),
                     ItemKind::Const {
@@ -539,7 +552,7 @@ impl Lowerer<'_> {
             ast::ItemKind::State(d) => {
                 self.push_frame();
                 let value = self.expr(&d.value)?;
-                let frame = self.frames.pop().expect("a frame");
+                let frame = self.pop_frame()?;
                 (
                     "state".to_owned(),
                     ItemKind::State {
@@ -643,7 +656,7 @@ impl Lowerer<'_> {
         self.push_frame();
         let params = self.params(params)?;
         let body = self.body(body, where_)?;
-        let frame = self.frames.pop().expect("a frame");
+        let frame = self.pop_frame()?;
         Ok(Func {
             params,
             slots: frame.next,
@@ -779,7 +792,7 @@ impl Lowerer<'_> {
         self.push_frame();
         let pattern = self.pattern(pattern, None)?;
         let body = body(self)?;
-        let frame = self.frames.pop().expect("a frame");
+        let frame = self.pop_frame()?;
         Ok(self.expr_of(
             ExprKind::Closure(Box::new(Func {
                 params: vec![Param {
@@ -1020,7 +1033,7 @@ impl Lowerer<'_> {
     ) -> Res_<Expr> {
         let receiver = self.expr(object)?;
         let argument = self.expr(arg)?;
-        let (r_slot, a_slot) = (self.fresh_slot(), self.fresh_slot());
+        let (r_slot, a_slot) = (self.fresh_slot()?, self.fresh_slot()?);
         let first_at = if then { object.span } else { arg.span };
         let arity = match self.type_at(first_at).map(|t| self.checked.types.get(t)) {
             Some(Ty::Fn(ps, _)) => ps.len(),
@@ -1280,7 +1293,7 @@ impl Lowerer<'_> {
                     });
                 }
                 let body = self.expr(body)?;
-                let frame = self.frames.pop().expect("a frame");
+                let frame = self.pop_frame()?;
                 ExprKind::Closure(Box::new(Func {
                     params: ps,
                     slots: frame.next,
@@ -1302,7 +1315,7 @@ impl Lowerer<'_> {
                 self.push_frame();
                 let slot = self.bound_at(*hole)?;
                 let body = self.expr(body)?;
-                let frame = self.frames.pop().expect("a frame");
+                let frame = self.pop_frame()?;
                 ExprKind::Closure(Box::new(Func {
                     params: vec![Param {
                         pattern: Pattern::Bind { slot, sub: None },
@@ -1553,7 +1566,7 @@ impl Lowerer<'_> {
             Some(Res::Field(_)) | None => {
                 let obj = self.expr(object)?;
                 if optional {
-                    let slot = self.fresh_slot();
+                    let slot = self.fresh_slot()?;
                     let local = self.expr_of(ExprKind::Local(slot), object.span);
                     let then = self.expr_of(
                         ExprKind::Field {
@@ -1709,7 +1722,7 @@ impl Lowerer<'_> {
         // Optional receiver: `x?.f(a)` is `none` when `x` is.
         if let Some((object, true)) = receiver {
             let obj = self.expr(object)?;
-            let slot = self.fresh_slot();
+            let slot = self.fresh_slot()?;
             let local = self.expr_of(ExprKind::Local(slot), object.span);
             let then = self.finish_call(
                 span,
@@ -1740,7 +1753,7 @@ impl Lowerer<'_> {
             && matches!(self.res(callee.span), Some(Res::Field(_)))
         {
             let obj = self.expr(object)?;
-            let slot = self.fresh_slot();
+            let slot = self.fresh_slot()?;
             let local = self.expr_of(ExprKind::Local(slot), object.span);
             let field = self.expr_of(
                 ExprKind::Field {
