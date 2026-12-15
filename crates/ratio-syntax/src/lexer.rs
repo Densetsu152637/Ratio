@@ -76,7 +76,9 @@ impl LexOptions {
 /// The result of reading a source: tokens (always ending in `Eof`) and diagnostics.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lexed {
+    /// The tokens, always ending in `Eof`.
     pub tokens: Vec<Token>,
+    /// The problems found, in source order.
     pub diagnostics: Vec<Diagnostic>,
 }
 

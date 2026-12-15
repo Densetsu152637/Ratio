@@ -38,7 +38,9 @@ use self::ops::{is_closer, is_opener};
 /// failed) and every diagnostic of the token reader and the parser, in source order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parsed {
+    /// The module, with `Error` nodes where parsing failed.
     pub module: Module,
+    /// The diagnostics of the reader and the parser, in source order.
     pub diagnostics: Vec<Diagnostic>,
 }
 
