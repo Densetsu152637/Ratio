@@ -18,7 +18,6 @@ use crate::value::{Fault, Repr, Value};
 
 impl Machine {
     /// The lookup a `cached` or `once` call makes.
-    #[allow(clippy::too_many_lines, reason = "one arm per cache built-in")]
     pub(super) fn lookup_of(
         &mut self,
         node: NodeId,
@@ -34,44 +33,8 @@ impl Machine {
         let (kind, ttl) = if which == Internal::Once {
             (LookupKind::Once, None)
         } else {
-            let scope = match arg(2) {
-                None => Scope::Turn,
-                Some(s) => {
-                    labels |= s.labels;
-                    match variant(self, &s).map(|(_, n, _)| n).as_deref() {
-                        Some("turn") => Scope::Turn,
-                        Some("frame") => Scope::Frame,
-                        Some("session") => Scope::Session,
-                        _ => {
-                            return Err(raise(
-                                &self.p,
-                                Kind::Invalid,
-                                "a malformed `CacheScope`",
-                                s.labels,
-                                loc,
-                            ));
-                        }
-                    }
-                }
-            };
-            let ttl = match arg(3) {
-                Some(t) if !t.is_none() => {
-                    labels |= t.labels;
-                    match t.repr {
-                        Repr::Duration(us) if us >= 0 => Some(us),
-                        _ => {
-                            return Err(raise(
-                                &self.p,
-                                Kind::Invalid,
-                                "`ttl` must be a duration of at least 0",
-                                t.labels,
-                                loc,
-                            ));
-                        }
-                    }
-                }
-                _ => None,
-            };
+            let scope = self.cache_scope(arg(2), &mut labels, loc)?;
+            let ttl = self.cache_ttl(arg(3), &mut labels, loc)?;
             (LookupKind::Cached(scope), ttl)
         };
         let Some(text) = key.as_text() else {
@@ -99,26 +62,7 @@ impl Machine {
         let type_digest = type_digest.unwrap_or([0; 32]);
         let package = self.namespace_of(loc);
         let frame = Arc::clone(&self.frames.top().ctx.path);
-        let mut input = Vec::with_capacity(text.len() + 128);
-        for part in [
-            package.as_bytes(),
-            match kind {
-                LookupKind::Once => b"once",
-                LookupKind::Cached(_) => b"cached",
-                LookupKind::Memo => b"memo",
-            },
-            match kind {
-                LookupKind::Cached(Scope::Frame) => frame.as_bytes(),
-                LookupKind::Cached(Scope::Turn) => b"turn",
-                _ => b"session",
-            },
-            text.as_bytes(),
-            &type_digest,
-        ] {
-            input.extend_from_slice(&(part.len() as u64).to_le_bytes());
-            input.extend_from_slice(part);
-        }
-        let digest_key = crate::builtins::blake3::hash(&input);
+        let digest_key = cache_key(kind, &package, &frame, text, &type_digest);
         let at = self.at(node);
         Ok(Lookup {
             kind,
@@ -134,6 +78,57 @@ impl Machine {
             arg: None,
             loc,
         })
+    }
+
+    /// The `scope` argument of `cached` (the turn without it); its labels join `labels`.
+    fn cache_scope(
+        &self,
+        arg: Option<Value>,
+        labels: &mut Labels,
+        loc: Loc,
+    ) -> Result<Scope, RtError> {
+        let Some(s) = arg else {
+            return Ok(Scope::Turn);
+        };
+        *labels |= s.labels;
+        match variant(self, &s).map(|(_, n, _)| n).as_deref() {
+            Some("turn") => Ok(Scope::Turn),
+            Some("frame") => Ok(Scope::Frame),
+            Some("session") => Ok(Scope::Session),
+            _ => Err(raise(
+                &self.p,
+                Kind::Invalid,
+                "a malformed `CacheScope`",
+                s.labels,
+                loc,
+            )),
+        }
+    }
+
+    /// The `ttl` argument of `cached` in microseconds (none without it); its labels join
+    /// `labels`.
+    fn cache_ttl(
+        &self,
+        arg: Option<Value>,
+        labels: &mut Labels,
+        loc: Loc,
+    ) -> Result<Option<i64>, RtError> {
+        match arg {
+            Some(t) if !t.is_none() => {
+                *labels |= t.labels;
+                match t.repr {
+                    Repr::Duration(us) if us >= 0 => Ok(Some(us)),
+                    _ => Err(raise(
+                        &self.p,
+                        Kind::Invalid,
+                        "`ttl` must be a duration of at least 0",
+                        t.labels,
+                        loc,
+                    )),
+                }
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Suspends for the scheduler to look `l` up.
@@ -330,7 +325,38 @@ impl Machine {
 }
 
 impl Lookup {
-    pub(super) fn at_loc(&self) -> Loc {
+    fn at_loc(&self) -> Loc {
         self.loc
     }
+}
+
+/// The digest a lookup is keyed by: the package, the built-in, the scope, the key text and the
+/// value type's digest, each length-prefixed.
+fn cache_key(
+    kind: LookupKind,
+    package: &str,
+    frame: &str,
+    text: &str,
+    type_digest: &[u8; 32],
+) -> [u8; 32] {
+    let mut input = Vec::with_capacity(text.len() + 128);
+    for part in [
+        package.as_bytes(),
+        match kind {
+            LookupKind::Once => b"once",
+            LookupKind::Cached(_) => b"cached",
+            LookupKind::Memo => b"memo",
+        },
+        match kind {
+            LookupKind::Cached(Scope::Frame) => frame.as_bytes(),
+            LookupKind::Cached(Scope::Turn) => b"turn",
+            _ => b"session",
+        },
+        text.as_bytes(),
+        type_digest,
+    ] {
+        input.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        input.extend_from_slice(part);
+    }
+    crate::builtins::blake3::hash(&input)
 }

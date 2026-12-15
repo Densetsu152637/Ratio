@@ -26,12 +26,7 @@ impl Machine {
 
     /// Whether anything a new frame received (its bound parameters, configuration values and
     /// settings) holds a secret its `sees` does not allow.
-    pub(super) fn frame_refuses(
-        &self,
-        values: &[Option<&Value>],
-        settings: bool,
-        params: bool,
-    ) -> bool {
+    fn frame_refuses(&self, values: &[Option<&Value>], settings: bool, params: bool) -> bool {
         if self.frames.top().ctx.scope.sees.has(SeesItem::Secrets) {
             return false;
         }
@@ -95,7 +90,7 @@ impl Machine {
 
     /// Opens a frame of `kind` with `request`, then runs `body` in it; a refusal raises in
     /// the caller's frame.
-    pub(super) fn open_frame(
+    fn open_frame(
         &mut self,
         kind: FrameKind,
         (request, settings): (Request, Settings),
@@ -181,7 +176,7 @@ impl Machine {
     /// What the just-opened top frame, of `kind`, does to the main conversation's system
     /// prompt: `system` replaces it and `system_append` adds to it, on an entry's own frame
     /// with `context: main` only. `Err` is the error kind and message to raise.
-    pub(super) fn main_system(
+    fn main_system(
         &self,
         kind: FrameKind,
     ) -> Result<Option<crate::frame::MainSystem>, (Kind<'static>, String)> {

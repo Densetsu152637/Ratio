@@ -180,7 +180,7 @@ impl Machine {
         Ok(true)
     }
 
-    pub(super) fn record_fields(
+    fn record_fields(
         &mut self,
         p: &Prepared,
         fields: &[(Arc<str>, PatId)],

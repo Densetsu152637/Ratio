@@ -212,13 +212,7 @@ impl Machine {
         Some(acc)
     }
 
-    pub(super) fn with_field(
-        &self,
-        r: &Value,
-        name: &str,
-        v: Value,
-        loc: Loc,
-    ) -> Result<Value, RtError> {
+    fn with_field(&self, r: &Value, name: &str, v: Value, loc: Loc) -> Result<Value, RtError> {
         if matches!(r.repr, Repr::Computed(_)) {
             return Err(raise(
                 &self.p,
@@ -262,13 +256,7 @@ impl Machine {
             .map_err(|f| fault(&self.p, f, r.labels, loc))
     }
 
-    pub(super) fn with_index(
-        &self,
-        c: &Value,
-        k: &Value,
-        v: Value,
-        loc: Loc,
-    ) -> Result<Value, RtError> {
+    fn with_index(&self, c: &Value, k: &Value, v: Value, loc: Loc) -> Result<Value, RtError> {
         // Which element changed depends on the index, and for a map on every key the index
         // was compared with (and what is inside a composite key).
         let labels = c.labels
@@ -329,7 +317,7 @@ impl Machine {
     }
 
     /// `c[k]`.
-    pub(super) fn index_value(&self, c: &Value, k: &Value, loc: Loc) -> Result<Value, RtError> {
+    fn index_value(&self, c: &Value, k: &Value, loc: Loc) -> Result<Value, RtError> {
         // A map lookup (a hit or a miss) depends on every key on its path, composite keys'
         // parts included.
         let labels = c.labels

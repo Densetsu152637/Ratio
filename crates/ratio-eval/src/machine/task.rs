@@ -119,7 +119,7 @@ impl Machine {
     }
 
     /// Puts the task back on the stack, to resume when what it waits for arrives.
-    fn park_task(&mut self, task: Box<dyn Task>, class: Class, n: u64, loc: Loc) {
+    pub(super) fn park_task(&mut self, task: Box<dyn Task>, class: Class, n: u64, loc: Loc) {
         self.ctl.push(K::Task {
             task,
             class,

@@ -91,7 +91,7 @@ impl Machine {
     /// frame credit while the pattern is tested, then the tuple pattern's step and each part's
     /// ([`Machine::test`], as [`Machine::matches`] would), each part carrying the map's own
     /// labels, as the tuple's elements do.
-    pub(super) fn bind_pair(
+    fn bind_pair(
         &mut self,
         p: &Prepared,
         pair: Pair,

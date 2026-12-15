@@ -5,7 +5,7 @@ use ratio_ir::Loc;
 use super::Machine;
 use super::state::{Exit, K, Mode, Signal};
 use super::types::Outcome;
-use crate::builtins::Resume;
+use crate::builtins::{Class, Resume, Task};
 use crate::error::{Class as ErrClass, Kind, raise};
 use crate::host::FrameOutcome;
 use crate::labels::Labels;
@@ -80,16 +80,7 @@ impl Machine {
                 class,
                 n,
                 loc,
-            } => self.unwind_task(
-                p,
-                K::Task {
-                    task,
-                    class,
-                    n,
-                    loc,
-                },
-                s,
-            ),
+            } => self.unwind_task(p, (task, class, n, loc), s),
             K::Try(node) => self.unwind_try(p, node, s),
             K::BranchRoot => {
                 self.unwind_branch_root(s);
@@ -203,15 +194,17 @@ impl Machine {
 
     /// A signal reaches a running built-in task (`frame` is its `K::Task`): a task that
     /// catches resumes with a catchable error, any other error passes.
-    fn unwind_task(&mut self, p: &Prepared, frame: K, s: Signal) -> Option<Signal> {
+    fn unwind_task(
+        &mut self,
+        p: &Prepared,
+        (task, class, n, loc): (Box<dyn Task>, Class, u64, Loc),
+        s: Signal,
+    ) -> Option<Signal> {
         let Signal::Raise(e) = s else {
             return Some(s);
         };
-        let K::Task { task, .. } = &frame else {
-            return None;
-        };
         if task.catches() && e.class == ErrClass::Catchable {
-            self.ctl.push(frame);
+            self.park_task(task, class, n, loc);
             self.drive_task(p, Resume::Raised(e));
         } else {
             self.unwind_on(Signal::Raise(e));
@@ -315,7 +308,7 @@ impl Machine {
         s
     }
 
-    pub(super) fn unwind_on(&mut self, s: Signal) {
+    fn unwind_on(&mut self, s: Signal) {
         self.mode = Mode::Unwind(s);
     }
 }

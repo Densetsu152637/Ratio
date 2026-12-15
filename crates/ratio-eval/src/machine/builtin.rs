@@ -7,6 +7,7 @@ use ratio_ir::Loc;
 use super::Machine;
 use super::state::{BuiltinWork, K, Mode, Paid, Ran, Waiting, large, output_part, run_pure};
 use super::types::{Cx, fault};
+use crate::builtins::PureFn;
 use crate::builtins::{Builtin, Class, Compiled, Imp, Resume, output_size, pre_work};
 use crate::error::{Class as ErrClass, Kind, RtError, raise};
 use crate::labels::Labels;
@@ -73,7 +74,7 @@ impl Machine {
         paid: Paid,
     ) {
         match builtin.imp {
-            Imp::Pure(_) => self.run_pure_builtin(p, builtin, args, type_args, loc, paid),
+            Imp::Pure(f) => self.run_pure_builtin(f, builtin, args, type_args, loc, paid),
             Imp::Task(mk) => {
                 let Paid { n, scratch, .. } = paid;
                 drop(scratch);
@@ -110,16 +111,13 @@ impl Machine {
     /// here.
     fn run_pure_builtin(
         &mut self,
-        p: &Prepared,
+        f: PureFn,
         builtin: Builtin,
         args: &[Option<Value>],
         type_args: &[u32],
         loc: Loc,
         paid: Paid,
     ) {
-        let Imp::Pure(f) = builtin.imp else {
-            return;
-        };
         let Paid {
             regex,
             n,
@@ -166,7 +164,7 @@ impl Machine {
         } else {
             let ran = run_pure(
                 f,
-                p,
+                &Arc::clone(&self.p),
                 &self.heap,
                 &self.cancel,
                 loc,
@@ -184,7 +182,7 @@ impl Machine {
     /// argument past the thresholds, a charge before running of more than
     /// [`crate::pool::OFFLOAD_STEPS`] (a heavy pattern over a short text), or a built-in that
     /// debits as it goes (an iteration over matches) when the steps left could pay for more.
-    pub(super) fn offload_for(
+    fn offload_for(
         &self,
         builtin: Builtin,
         args: &[Option<Value>],

@@ -111,7 +111,6 @@ impl Machine {
     // ---- dispatch ----
 
     /// An internal built-in (`args` in parameter order, `None` for a default).
-    #[allow(clippy::too_many_lines, reason = "one arm per built-in")]
     pub(super) fn internal(
         &mut self,
         p: &Prepared,

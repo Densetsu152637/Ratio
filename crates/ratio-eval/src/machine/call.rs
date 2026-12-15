@@ -112,7 +112,7 @@ impl Machine {
 
     /// Runs `func`'s body; a harness first evaluates its declared configuration (with the
     /// parameters bound) and opens its frame.
-    pub(super) fn start_body(&mut self, p: &Prepared, func: u32) {
+    fn start_body(&mut self, p: &Prepared, func: u32) {
         let f = &p.funcs[func as usize];
         if f.kind != FuncKind::Harness {
             self.mode = Mode::Eval(f.body);

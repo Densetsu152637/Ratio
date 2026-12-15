@@ -24,9 +24,16 @@
 //! of node, [`Machine::finish`] (`finish`) on the kind of node whose children are gathered,
 //! [`Machine::ret`] (`ret`) on the kind of continuation frame, and [`Machine::unwind`]
 //! (`unwind`) on the kind of frame a signal reaches. Their arms of more than a few lines are
-//! named methods beside them. `state` holds the private types of the walk (`K`, `Mode`, the
-//! credit), `types` the public ones, and `call`, `builtin`, `task`, `assign`, `pattern`,
-//! `branch`, `prompt`, `frame`, `fork`, `dispatch` and `env` the rest of the walk.
+//! named methods beside them. `state` holds the private types of the walk (`K`, `Mode`, the credit),
+//! `types` the public ones, and `helpers` the free functions the walk shares. The rest of the
+//! walk, by responsibility: `env` (accounting, locals), `pattern`, `call`, `builtin` (running
+//! and paying for built-ins), `task` (resumable built-in tasks), `assign`, `branch` (loops,
+//! short-circuit operators, match arms), `dispatch` (calls and effect requests), `prompt`,
+//! `frame` (host frames and `with` blocks) and `fork` (concurrent constructs and timeouts).
+//! The built-ins the machine answers itself: `control` (their dispatch and shared types),
+//! `random`, `clock`, `retry`, `cache`, `package_state`, `fold` and `conversation`. The
+//! direct evaluation of simple callbacks lives in `fast`, and the in-place update of a
+//! collection a built-in is about to replace in `inplace`.
 
 use std::sync::Arc;
 

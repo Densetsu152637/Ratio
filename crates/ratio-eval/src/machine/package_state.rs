@@ -20,7 +20,7 @@ use crate::value::Value;
 impl Machine {
     /// Whether the frames allow a state write: the top frame, past `with` blocks, is an
     /// entry's own frame or a `fork` frame of one (chapter 06, `state`).
-    pub(super) fn may_write_state(&self) -> bool {
+    fn may_write_state(&self) -> bool {
         for (kind, context) in self.frames.kinds().into_iter().rev() {
             match kind {
                 FrameKind::Block => {}
@@ -102,14 +102,7 @@ impl Machine {
 
     /// Runs `op` on the package's state, loading it first (from the session's store, or the
     /// initialiser) when the turn has not read it yet.
-    pub(super) fn with_state(
-        &mut self,
-        item: u32,
-        package: Arc<str>,
-        op: StateOp,
-        ty: Option<u32>,
-        loc: Loc,
-    ) {
+    fn with_state(&mut self, item: u32, package: Arc<str>, op: StateOp, ty: Option<u32>, loc: Loc) {
         let current = self
             .shared
             .state
@@ -142,7 +135,7 @@ impl Machine {
     /// The stored state of `package` at type `ty`: as stored when its type digest is `ty`'s;
     /// decoded at `ty` when it is not but `ty` holds no trusted text; otherwise (or when it no
     /// longer decodes) none, with a notice, so the initialiser is used.
-    pub(super) fn state_from_store(&mut self, package: &str, ty: u32, loc: Loc) -> Option<Value> {
+    fn state_from_store(&mut self, package: &str, ty: u32, loc: Loc) -> Option<Value> {
         let store = self.shared.store.clone()?;
         let r = store.state_get(package)?;
         let text = r.value?;
@@ -170,7 +163,7 @@ impl Machine {
     }
 
     /// Evaluates the package's `state` initialiser, then runs `op` on it.
-    pub(super) fn init_state(&mut self, item: u32, package: Arc<str>, op: StateOp, loc: Loc) {
+    fn init_state(&mut self, item: u32, package: Arc<str>, op: StateOp, loc: Loc) {
         let arc = Arc::clone(&self.p);
         let p: &Prepared = &arc;
         let Some(PItemKind::State { node, slots }) = p.items.get(item as usize).map(|i| &i.kind)
@@ -210,7 +203,7 @@ impl Machine {
         self.state_op(package, op, v, loc);
     }
 
-    pub(super) fn state_op(&mut self, package: &Arc<str>, op: StateOp, current: Value, loc: Loc) {
+    fn state_op(&mut self, package: &Arc<str>, op: StateOp, current: Value, loc: Loc) {
         let arc = Arc::clone(&self.p);
         let p: &Prepared = &arc;
         match op {
@@ -236,7 +229,7 @@ impl Machine {
     }
 
     /// Replaces the package's state with `v` of type `ty`, refusing more than 64 KiB of JSON.
-    pub(super) fn state_store(
+    fn state_store(
         &mut self,
         package: &Arc<str>,
         v: Value,

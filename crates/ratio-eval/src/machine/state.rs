@@ -112,7 +112,7 @@ pub(super) fn slots_of(n: usize) -> u64 {
 }
 
 /// The bytes a frame credit draws from the ledger at a time.
-pub(super) const CREDIT_CHUNK: u64 = 2048;
+const CREDIT_CHUNK: u64 = 2048;
 
 /// The most a frame credit holds beyond what is in use: how far the ledger's live
 /// total may run ahead of the walk's.

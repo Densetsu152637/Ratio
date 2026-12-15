@@ -67,7 +67,7 @@ pub const CHECKPOINT: u64 = 1_000;
 pub struct CancelToken(Arc<CancelInner>);
 
 #[derive(Debug, Default)]
-pub(super) struct CancelInner {
+struct CancelInner {
     pub(super) flag: AtomicBool,
     pub(super) wakers: Mutex<Vec<Waker>>,
 }

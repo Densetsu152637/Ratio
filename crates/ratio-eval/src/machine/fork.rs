@@ -323,12 +323,7 @@ impl Machine {
         }
     }
 
-    pub(super) fn branch_list(
-        &self,
-        vals: Vec<Value>,
-        own: Labels,
-        loc: Loc,
-    ) -> Result<Value, RtError> {
+    fn branch_list(&self, vals: Vec<Value>, own: Labels, loc: Loc) -> Result<Value, RtError> {
         List::from_vec(&self.heap, vals)
             .map(|l| Value::new_list(l).with_labels(own))
             .map_err(|f| fault(&self.p, f, own, loc))
@@ -430,7 +425,7 @@ impl Machine {
         self.fence = Some(fence);
     }
 
-    pub(super) fn push_timeout(&mut self, node: NodeId, micros: i64) {
+    fn push_timeout(&mut self, node: NodeId, micros: i64) {
         let id = self.next_scope;
         self.next_scope = self.next_scope.saturating_add(1);
         self.ctl.push(K::TimeoutScope {

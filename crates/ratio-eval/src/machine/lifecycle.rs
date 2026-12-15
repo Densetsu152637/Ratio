@@ -231,7 +231,7 @@ impl Machine {
         }
     }
 
-    pub(super) fn declassify(&self, req: &EffectRequest, answer: &Value) -> Result<Value, RtError> {
+    fn declassify(&self, req: &EffectRequest, answer: &Value) -> Result<Value, RtError> {
         match answer.as_bool() {
             Some(true) => {
                 let x = req.args.first().cloned().flatten().unwrap_or_default();

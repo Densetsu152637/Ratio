@@ -26,19 +26,23 @@ impl Machine {
     /// frame, which is the machine's continuation. An empty stack ends the evaluation.
     ///
     /// The frames fall into phases, in the order of `K`:
-    /// - gathering: `Collect`, `Assign`, `Section` collect the values of children, then finish
-    ///   the node;
-    /// - statements: `Block`, `Let`, `Var`, `Discard` and `Defers` run a block's statements and
-    ///   its deferred ones;
-    /// - branching: `If`, `IfLet`, `And`, `Or`, `Coalesce`, `Opt`, `Match`, `Guard` choose a
-    ///   continuation from the value;
+    /// - gathering: `Collect`, `Assign` and `Section` collect the values of children, then
+    ///   finish the node;
+    /// - statements: `Block`, `Let`, `Var`, `Discard` and `Defers` run a block's statements
+    ///   and its deferred ones;
+    /// - branching: `If`, `IfLet`, `And`, `Or`, `Coalesce`, `Opt`, `Match`, `Guard` and
+    ///   `AddLabels` choose a continuation from the value or relabel it;
     /// - loops: `LoopInit` and `Loop` start and advance iteration;
-    /// - calls: `Entry`, `CallRet`, `Override`, `Task`, `Try` bind parameters, return from
-    ///   calls and run built-in tasks;
-    /// - scheduling, caching and state: `BranchRoot`, `Join`, `TimeoutDur`, `TimeoutScope`,
-    ///   `Produce`, `StateInit`, `Retry` and the waits that the scheduler answers;
-    /// - prompts: `PromptRoot`, `PromptRun`, `PromptIf`, `PromptFor*`, `Const`;
-    /// - frames: `Open`, `WithCfg`, `FrameClose`.
+    /// - calls: `Entry` binds parameters, `CallRet` returns from a call, `Override` applies a
+    ///   call's overrides, `Task` resumes a built-in task and `Try` passes the value through;
+    /// - concurrency: `BranchRoot`, `Join`, `TimeoutDur` and `TimeoutScope`;
+    /// - built-in answers: `Const`, `Produce`, `MemoArg`, `StateInit`, `StateUpdate`, `Retry`,
+    ///   and the waits the scheduler answers (`CacheWait`, `Clock`, `Sleep`, `Reading`,
+    ///   `RetrySleep`), which a value never reaches;
+    /// - prompts: `PromptRoot`, `PromptRun`, `PromptIf`, `PromptForInit`, `PromptFor`;
+    /// - frames: `Open`, `WithCfg`, `FrameClose`;
+    /// - `Effect` and `Fast`: a value never reaches them (the host's answer and a stopped
+    ///   simple callback resume through their own paths).
     ///
     /// Arms of more than a few lines are the `ret_*` methods below.
     #[allow(clippy::too_many_lines, reason = "one arm per kind of frame")]
