@@ -33,7 +33,10 @@ use crate::labels::Labels;
 use crate::prepare::{FastOp, PCallee, PItemKind, PKind, Prepared};
 use crate::value::{Repr, Value};
 
-use super::{K, Machine, Mode, Short, Signal, arrange, fault, field_value, unary_value};
+use super::Machine;
+use super::helpers::{Short, arrange, field_value, unary_value};
+use super::state::{K, Mode, Signal};
+use super::types::fault;
 
 /// A simple callback stopped at a checkpoint ([`K::Fast`]).
 #[derive(Debug)]

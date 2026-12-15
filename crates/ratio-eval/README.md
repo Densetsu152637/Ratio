@@ -728,7 +728,8 @@ end. Any failure raises `Replay`.
 Stage 11b runs the rest of chapter 06's `control` (`par_fold`; single-flight `cached`, `memo`
 and `once`; `retry`, `fallback`, `ensure`, `cancelled`, `budget_left`, `spent`), `rand`, `time`
 and package `state` ([`src/control/`](src/control/mod.rs); the machine's half in
-[`src/machine/control.rs`](src/machine/control.rs), the scheduler's in
+[`src/machine/control.rs`](src/machine/control.rs) and its siblings `random`, `clock`, `retry`,
+`cache`, `package_state` and `fold`, the scheduler's in
 [`src/driver/control.rs`](src/driver/control.rs)). None of them reaches a host. The machine
 answers `rand`, `state`, `cancelled()` and makes `memo`'s function values; it suspends with
 `Suspend::Control` (opaque to hosts) for a cache lookup, a clock or budget reading and a wait,

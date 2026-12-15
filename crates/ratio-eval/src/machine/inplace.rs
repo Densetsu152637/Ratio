@@ -34,7 +34,9 @@
 
 use ratio_ir::{BinOp, Loc};
 
-use super::{Machine, Ran, fault};
+use super::Machine;
+use super::state::Ran;
+use super::types::fault;
 use crate::builtins::{BUILTINS, CallArgs, Imp};
 use crate::error::{Kind, RtError, raise};
 use crate::heap::cost;
