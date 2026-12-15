@@ -6,8 +6,8 @@ mod support;
 
 use std::sync::Arc;
 
-use ratio_eval::frame::Scope;
-use ratio_eval::host::Host;
+use ratio_eval::frame::{Card, Location, Scope};
+use ratio_eval::host::{Host, ModelCard};
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::{CancelToken, Finished, Limits, Outcome, Prepared, Value};
 
@@ -19,6 +19,13 @@ fn pause() -> Int {
 fn shrink() -> Int {
   let c = context.current()
   context.compact(c, keep_turns: 1, focus: "the plan").tokens_after
+}
+fn twice_on_one_call() -> Int {
+  let c = context.current()
+  with { budget: { model_calls: 1 } } {
+    context.compact(c).tokens_after
+    context.compact(c).tokens_after
+  }
 }
 "#;
 
@@ -41,6 +48,16 @@ fn run(p: &Arc<Prepared>, name: &str, h: &Arc<ScriptedHost>) -> Finished {
 
 fn host() -> Arc<ScriptedHost> {
     let h = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    h.card(ModelCard {
+        name: Arc::from("default"),
+        location: Location::Local,
+        card: Card {
+            max_output: Some(200),
+            window: Some(8000),
+            local: true,
+            ..Card::default()
+        },
+    });
     h.op("context.current", Ok(Value::int(3)));
     h
 }
@@ -95,4 +112,35 @@ fn compact_reaches_the_host_with_its_arguments() {
     let arg = |n: &str| args.iter().find(|(k, _)| &**k == n).map(|(_, v)| v);
     assert_eq!(arg("keep_turns").and_then(Value::as_int), Some(1));
     assert_eq!(arg("focus").and_then(|v| v.as_text()), Some("the plan"));
+}
+
+fn compaction(tokens_after: i64) -> Value {
+    Value::record(vec![
+        ("tokens_before", Value::int(900)),
+        ("tokens_after", Value::int(tokens_after)),
+        ("summarised", Value::int(4)),
+        ("model", Value::text("default")),
+    ])
+    .expect("a record")
+}
+
+#[test]
+fn compact_is_charged_a_model_call_against_the_budget() {
+    // `compact` makes model calls the engine runs: the first spends the frame's one model call,
+    // so the second is refused by the budget instead of reaching the host.
+    let p = support::prepared(SRC);
+    let h = host();
+    h.op("context.compact", Ok(compaction(300)))
+        .op("context.compact", Ok(compaction(200)));
+    let f = run(&p, "twice_on_one_call", &h);
+    match &f.outcome {
+        Outcome::Raised(e) => assert_eq!(e.budget(&p).as_deref(), Some("model_calls")),
+        Outcome::Returned(v) => panic!("the second compaction ran: {v:?}"),
+    }
+    let compactions = h
+        .ops_seen()
+        .iter()
+        .filter(|(b, _)| b == "context.compact")
+        .count();
+    assert_eq!(compactions, 1, "only the first compaction reaches the host");
 }

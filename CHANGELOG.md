@@ -53,8 +53,14 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
 - `context.safe_point` and `context.compact` reach the host. They were declared with the `model`
   effect kind, so a call was routed to the model path, found no rendered request and failed
   `Unsupported` ("reaches no host") instead of being asked of the host. They are now plain
-  engine operations like the other `context.*` built-ins; they no longer count as model effects
-  for the guarded-effect lint, and the closure hash of a package that calls either changes.
+  engine operations like the other `context.*` built-ins. Their results stay stated (a steering
+  text is another agent's, so it still cannot feed `formal.eval`, `C0058`), `compact` is
+  admitted for, and charged, the one model call it always makes against the frame's
+  `model_calls` budget, and they no longer count as `model` effects in a harness's effect
+  summary.
+- Every closure hash changes (it names the digest of the built-in table, which the two
+  declarations changed), so every `scorer_hash` in a saved evaluation report or baseline must be
+  regenerated; the conformance reports are.
 - A complete tape holding a part-way refusal (`admit k`, `refuse k~1`, no entry: a refused call
   records none) no longer fails its own end-of-tape check.
 

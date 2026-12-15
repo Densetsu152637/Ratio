@@ -492,6 +492,22 @@ fn model_max_tokens(call: &mut Call) -> Option<&mut Option<u64>> {
     }
 }
 
+/// Whether an operation is `context.compact`, whose compactor makes model calls the host runs.
+fn is_compaction(o: &crate::host::Operation) -> bool {
+    &*o.builtin == "context.compact"
+}
+
+/// The model (`None`: the default) and the number of model calls a call is admitted for before
+/// it runs: an embedding's batches, and the one model call a compaction always makes. Any other
+/// call is admitted by its own rule.
+fn model_floor(call: &Call) -> Option<(Option<crate::host::ModelRef>, u64)> {
+    match call {
+        Call::Embed(texts, model) => Some((model.clone(), embed_calls(texts.len()))),
+        Call::Op(o) if is_compaction(o) => Some((None, 1)),
+        _ => None,
+    }
+}
+
 /// The model calls an embedding of `n` texts makes: one per batch of 16.
 fn embed_calls(n: usize) -> u64 {
     (n as u64).div_ceil(16).max(1)
@@ -1490,7 +1506,15 @@ impl Scheduler {
             Call::Approve(a) => answer(host.approve(frame, ecx, a), |b| {
                 (Value::bool(b), Amounts::default())
             }),
-            Call::Op(o) => answer(host.operate(frame, ecx, o), |v| (v, Amounts::default())),
+            Call::Op(o) => {
+                // A compaction is charged the model call it was admitted for; the compactor's
+                // further calls (up to six) and its tokens are the host's, not reported to it.
+                let charge = Amounts {
+                    model_calls: u64::from(is_compaction(&o)),
+                    ..Amounts::default()
+                };
+                answer(host.operate(frame, ecx, o), move |v| (v, charge))
+            }
             Call::Event(_) | Call::Unknown(_) | Call::StreamNext | Call::StreamCancel => return,
         };
         // A drain call is bound by the scheduler too: failed at its declared bound.
@@ -1568,6 +1592,7 @@ impl Scheduler {
                 Call::Tool(_, n) => *n,
                 Call::Model(_) | Call::Stream(_) | Call::Chat(..) => 1,
                 Call::Embed(texts, _) => embed_calls(texts.len()),
+                Call::Op(o) if is_compaction(o) => 1,
                 _ => return Ok(Vec::new()),
             };
             // The replay holds what the recording held, and (`complete`) charges what it
@@ -1673,17 +1698,20 @@ impl Scheduler {
                 Ok(held)
             }
             // An embedding is ⌈n / 16⌉ model calls (chapter 06, `model.embed`), each admitted
-            // for its share of the input and one output token.
-            Call::Embed(texts, model) => {
-                let name = model
-                    .clone()
-                    .unwrap_or_else(|| crate::host::ModelRef(Arc::from("default")));
+            // for its share of the input and one output token. A compaction (`context.compact`,
+            // `model ×1..6`) is admitted for the one model call it always makes, on the
+            // default model.
+            Call::Embed(..) | Call::Op(_) => {
+                // Any other operation admits nothing.
+                let Some((model, calls)) = model_floor(call) else {
+                    return Ok(Vec::new());
+                };
+                let name = model.unwrap_or_else(|| crate::host::ModelRef(Arc::from("default")));
                 let card = self
                     .host
                     .resolve_model(frame, &name)
                     .map_err(|e| Refusal(self.rt(id, e, loc)))?
                     .card;
-                let calls = embed_calls(texts.len());
                 let mut held: Vec<Reservation> = Vec::new();
                 let release = |s: &Self, held: &[Reservation]| {
                     for (j, h) in held.iter().enumerate() {
@@ -1777,7 +1805,6 @@ impl Scheduler {
                 }
             }
             Call::Approve(_)
-            | Call::Op(_)
             | Call::Count(..)
             | Call::Event(_)
             | Call::Unknown(_)

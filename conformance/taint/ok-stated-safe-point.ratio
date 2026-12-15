@@ -1,0 +1,12 @@
+// expect: check-ok
+
+// Positive control for `err-stated-safe-point.ratio`: a safe point or a compaction run for its
+// effect does not stop a formal evaluation of values the program itself holds.
+
+fn after_a_safe_point() -> Computed<Float> {
+  let c = context.current()
+  context.safe_point(c)
+  context.compact(c)
+  let base = 2.0
+  formal.eval::<Float>(expr, "n * 3", { n: base })
+}

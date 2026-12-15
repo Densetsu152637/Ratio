@@ -40,11 +40,17 @@ shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package has
   is not itself a rendered model request. They had been declared with the `model` effect kind,
   which routes a call to the model path, where no request is rendered for them, so a run that
   called either failed `Unsupported` (the guard had no rule) and never reached the host. They
-  now reach the host as operations; the summary `compact` makes is the engine's compactor's, and
-  its row keeps `model ×1..6` as the budget it may use. Both stay `secrecy_sink`s, so, as before,
-  no statically secret value reaches them. They no longer count as `model` effects for the
-  guarded-effect lint. The closure hash of a package that calls either changes (the built-in
-  table's digest does); no `IR_VERSION` or `HOST_API_VERSION` change.
+  now reach the host as operations. Both stay `secrecy_sink`s, and both keep stated results (an
+  explicit row in the stated-value analysis: `SafePoint.steered` is another agent's text, so,
+  as before, it cannot be an input of a formal evaluation, `C0058`). `compact` is admitted for
+  and charged one model call against the frame's budgets, the floor of its `model ×1..6`
+  row; the compactor's further calls and its tokens are the host's and are not reported to the
+  evaluator. Neither counts as a `model` effect in a harness's effect summary any more; the
+  guarded-effect lint is unchanged (`model` is not a guarded kind).
+- Compatibility: every closure hash changes, because it names the digest of the built-in table
+  and the two declarations changed it, whether or not a package calls either built-in; every
+  saved `scorer_hash` (evaluation reports, baselines, the conformance suites') is regenerated.
+  No `IR_VERSION` or `HOST_API_VERSION` change.
 - **Readings chosen where the specification was silent:** `until` is not asked after a reply
   without tool calls (`done` wins); the last step's calls are dispatched before a `max_steps`
   stop, so the conversation never ends with unanswered calls; `max_steps` has no upper bound
