@@ -1,0 +1,367 @@
+//! Items: attributes, imports and the declarations (`type`, `enum`, `const`, `fn`, `harness`,
+//! `prompt`, `state`, `test`), with their signatures.
+
+use super::{ITEM_WORDS, Parser, point};
+use crate::ast::{
+    Attribute, Block, ConstDecl, EnumDecl, FnDecl, HarnessDecl, Ident, Import, ImportPath, Item,
+    ItemKind, Param, PromptDecl, SourceName, StateDecl, StmtKind, StringLit, TestDecl, Type,
+    TypeDecl, Variant,
+};
+use crate::diag::Code;
+use crate::token::{BraceKind, Contextual, Keyword, TokenKind};
+
+impl Parser {
+    pub(super) fn end_item(&mut self) {
+        if self.eat_semi() {
+            return;
+        }
+        self.expected("`;` or a line end after the item");
+        self.recover_item();
+    }
+
+    pub(super) fn item(&mut self) -> Option<Item> {
+        self.holes.clear();
+        let start = self.span();
+        let mut docs = self.take_docs();
+        let mut attrs = Vec::new();
+        while self.at(&TokenKind::At) {
+            attrs.push(self.attribute());
+            docs.extend(self.take_docs());
+        }
+        let public = self.eat_kw(Keyword::Pub);
+        if public {
+            docs.extend(self.take_docs());
+        }
+        let kind = match self.kind() {
+            TokenKind::Keyword(Keyword::Import) => ItemKind::Import(self.import()),
+            TokenKind::Keyword(Keyword::Type) => ItemKind::Type(self.type_decl()),
+            TokenKind::Keyword(Keyword::Enum) => ItemKind::Enum(self.enum_decl()),
+            TokenKind::Keyword(Keyword::Const) => ItemKind::Const(self.const_decl()),
+            TokenKind::Keyword(Keyword::Fn) => ItemKind::Fn(self.fn_decl()),
+            TokenKind::Keyword(Keyword::Harness) => ItemKind::Harness(self.harness_decl()),
+            TokenKind::Keyword(Keyword::Prompt) => ItemKind::Prompt(self.prompt_decl()),
+            TokenKind::Contextual(Contextual::State) => ItemKind::State(self.state_decl()),
+            TokenKind::Keyword(Keyword::Test) => {
+                if public || !attrs.is_empty() {
+                    self.report(
+                        Code::MisplacedModifier,
+                        "a test takes no attributes and no `pub`",
+                        start,
+                    );
+                }
+                ItemKind::Test(self.test_decl())
+            }
+            _ => {
+                self.expected(ITEM_WORDS);
+                return None;
+            }
+        };
+        if let Some(&hole) = self.holes.first() {
+            self.report(
+                Code::BarePlaceholder,
+                "a `_` with nothing around it to make a closure of: write a closure (`|a| …`)",
+                hole,
+            );
+            self.holes.clear();
+        }
+        Some(Item {
+            docs,
+            attrs,
+            public,
+            kind,
+            span: self.finish(start),
+        })
+    }
+
+    pub(super) fn attribute(&mut self) -> Attribute {
+        let start = self.span();
+        self.bump();
+        let name = self.ident("an attribute name");
+        let args = if self.at(&TokenKind::LParen) {
+            Some(self.call_args())
+        } else {
+            None
+        };
+        Attribute {
+            name,
+            args,
+            span: self.finish(start),
+        }
+    }
+
+    fn import(&mut self) -> Import {
+        self.bump();
+        let path = if matches!(self.kind(), TokenKind::StringStart { .. }) {
+            ImportPath::File(self.string_lit())
+        } else {
+            ImportPath::Source(self.source_name())
+        };
+        let alias = if self.eat_kw(Keyword::As) {
+            Some(self.ident("a name after `as`"))
+        } else {
+            None
+        };
+        let names = if matches!(self.kind(), TokenKind::LBrace(_)) {
+            self.open_brace(BraceKind::Record, "the imported names");
+            let names = self.comma_list(&TokenKind::RBrace, false, "import lists", |p| {
+                if let Some(name) = p.ident_opt() {
+                    Some(name)
+                } else {
+                    p.expected("a name to import");
+                    None
+                }
+            });
+            if names.is_empty() {
+                self.expected("a name to import");
+            }
+            self.close(&TokenKind::RBrace, "`}`");
+            Some(names)
+        } else {
+            None
+        };
+        Import { path, alias, names }
+    }
+
+    fn source_name(&mut self) -> SourceName {
+        let start = self.span();
+        let first = self.ident("an import path");
+        let (source, first) = if self.eat(&TokenKind::Colon) {
+            (Some(first), None)
+        } else {
+            (None, Some(first))
+        };
+        let mut parts = vec![self.name_path(first, "a package name")];
+        while self.eat(&TokenKind::Slash) {
+            parts.push(self.name_path(None, "a package name"));
+        }
+        let version = if self.eat(&TokenKind::At) {
+            if matches!(self.kind(), TokenKind::StringStart { .. }) {
+                Some(self.string_lit())
+            } else {
+                self.expected("a version string (`@\"^1\"`)");
+                None
+            }
+        } else {
+            None
+        };
+        SourceName {
+            source,
+            parts,
+            version,
+            span: self.finish(start),
+        }
+    }
+
+    fn type_params(&mut self) -> Vec<Ident> {
+        if !self.at(&TokenKind::Lt) {
+            return Vec::new();
+        }
+        self.bump();
+        let params = self.comma_list(&TokenKind::Gt, false, "type parameters", |p| {
+            if let Some(name) = p.ident_opt() {
+                Some(name)
+            } else {
+                p.expected("a type parameter");
+                None
+            }
+        });
+        if params.is_empty() {
+            self.expected("a type parameter");
+        }
+        self.close(&TokenKind::Gt, "`>`");
+        params
+    }
+
+    fn type_decl(&mut self) -> TypeDecl {
+        self.bump();
+        let name = self.ident("a type name");
+        let params = self.type_params();
+        self.expect(&TokenKind::Eq, "`=`");
+        let ty = self.ty();
+        TypeDecl { name, params, ty }
+    }
+
+    fn enum_decl(&mut self) -> EnumDecl {
+        self.bump();
+        let name = self.ident("an enum name");
+        let params = self.type_params();
+        let mut variants = Vec::new();
+        if self.open_brace(BraceKind::EnumBody, "the variants of an enum") {
+            variants = self.comma_list(&TokenKind::RBrace, true, "enum bodies", |p| {
+                let start = p.span();
+                let Some(name) = p.ident_opt() else {
+                    p.expected("a variant name");
+                    return None;
+                };
+                let fields = if matches!(p.kind(), TokenKind::LBrace(_)) {
+                    Some(p.record_type_fields())
+                } else {
+                    None
+                };
+                Some(Variant {
+                    name,
+                    fields,
+                    span: p.finish(start),
+                })
+            });
+            if variants.is_empty() {
+                self.expected("a variant (an enum has at least one)");
+            }
+            self.close(&TokenKind::RBrace, "`}`");
+        }
+        EnumDecl {
+            name,
+            params,
+            variants,
+        }
+    }
+
+    fn const_decl(&mut self) -> ConstDecl {
+        self.bump();
+        let name = self.ident("a constant name");
+        let ty = if self.eat(&TokenKind::Colon) {
+            Some(self.ty())
+        } else {
+            None
+        };
+        self.expect(&TokenKind::Eq, "`=`");
+        let before = self.holes.len();
+        let value = self.expr();
+        let value = self.capture(before, value);
+        ConstDecl { name, ty, value }
+    }
+
+    fn fn_decl(&mut self) -> FnDecl {
+        self.bump();
+        let name = self.ident("a function name");
+        let type_params = self.type_params();
+        let params = self.params();
+        let ret = self.ret_type();
+        let body = self.block();
+        let where_ = self.where_block();
+        FnDecl {
+            name,
+            type_params,
+            params,
+            ret,
+            body,
+            where_,
+        }
+    }
+
+    fn harness_decl(&mut self) -> HarnessDecl {
+        self.bump();
+        let name = self.ident("a harness name");
+        let params = self.params();
+        let ret = self.ret_type();
+        let config = if self.eat_kw(Keyword::With) {
+            Some(self.record_lit())
+        } else {
+            None
+        };
+        let body = self.block();
+        let where_ = self.where_block();
+        HarnessDecl {
+            name,
+            params,
+            ret,
+            config,
+            body,
+            where_,
+        }
+    }
+
+    /// `where { let …; … }` after an item's body. The token reader makes `where` a
+    /// keyword only directly after the `}` of a `fn` or `harness` item's body.
+    fn where_block(&mut self) -> Option<Block> {
+        if !matches!(self.kind(), TokenKind::Contextual(Contextual::Where)) {
+            return None;
+        }
+        self.bump();
+        let block = self.block();
+        for stmt in &block.stmts {
+            if !matches!(stmt.kind, StmtKind::Let { .. }) {
+                self.report(
+                    Code::WhereNotLet,
+                    "a `where` block holds `let` statements only",
+                    stmt.span,
+                );
+            }
+        }
+        Some(block)
+    }
+
+    fn prompt_decl(&mut self) -> PromptDecl {
+        self.bump();
+        let name = self.ident("a prompt name");
+        let params = self.params();
+        let body = self.prompt_body();
+        PromptDecl { name, params, body }
+    }
+
+    fn state_decl(&mut self) -> StateDecl {
+        self.bump();
+        self.expect(&TokenKind::Colon, "`:`");
+        let ty = self.ty();
+        self.expect(&TokenKind::Eq, "`=`");
+        let before = self.holes.len();
+        let value = self.expr();
+        let value = self.capture(before, value);
+        StateDecl { ty, value }
+    }
+
+    fn test_decl(&mut self) -> TestDecl {
+        self.bump();
+        let name = if matches!(self.kind(), TokenKind::StringStart { .. }) {
+            self.string_lit()
+        } else {
+            self.expected("the test's name, a string");
+            StringLit {
+                long: false,
+                raw: false,
+                parts: Vec::new(),
+                span: point(self.span()),
+            }
+        };
+        let body = self.block();
+        TestDecl { name, body }
+    }
+
+    pub(super) fn ret_type(&mut self) -> Option<Type> {
+        if self.eat(&TokenKind::Arrow) {
+            Some(self.ty())
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn params(&mut self) -> Vec<Param> {
+        if !self.expect(&TokenKind::LParen, "`(`") {
+            return Vec::new();
+        }
+        let params = self.comma_list(&TokenKind::RParen, true, "parameter lists", |p| {
+            let start = p.span();
+            let Some(name) = p.ident_opt() else {
+                p.expected("a parameter name");
+                return None;
+            };
+            p.expect(&TokenKind::Colon, "`:` and the parameter's type");
+            let ty = p.ty();
+            let default = if p.eat(&TokenKind::Eq) {
+                let before = p.holes.len();
+                let value = p.expr();
+                Some(p.capture(before, value))
+            } else {
+                None
+            };
+            Some(Param {
+                name,
+                ty,
+                default,
+                span: p.finish(start),
+            })
+        });
+        self.close(&TokenKind::RParen, "`,` or `)`");
+        params
+    }
+}
