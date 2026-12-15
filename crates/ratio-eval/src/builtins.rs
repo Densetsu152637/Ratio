@@ -45,8 +45,7 @@ use sizing::{s_weight_first, sz, weight};
 
 pub(crate) use table::BUILTINS;
 
-// The BLAKE3 hash (tape blob names, digests); the same file as stage 9's `hash` module uses.
-/// The BLAKE3 hash, shared with the tape.
+/// The BLAKE3 hash (tape blob names, digests); the same file as stage 9's `hash` module uses.
 pub(crate) mod blake3;
 mod ecma;
 mod either;
