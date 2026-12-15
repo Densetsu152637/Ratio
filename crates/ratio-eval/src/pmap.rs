@@ -106,6 +106,12 @@ fn mk(
     }))
 }
 
+/// The fault for a tree without the shape its balance rules guarantee (never raised on a tree
+/// built by this module: it is a refusal where a panic would otherwise be).
+fn shape(why: &str) -> Fault {
+    Fault::Invalid(format!("map tree shape: {why}"))
+}
+
 /// A node for `key` over `left` and `right`, rotated so that the heights stay balanced (given
 /// that they differ by at most two).
 fn bal(
@@ -117,7 +123,7 @@ fn bal(
 ) -> Result<Arc<MNode>, Fault> {
     let (hl, hr) = (height(left.as_ref()), height(right.as_ref()));
     if hl > hr.saturating_add(1) {
-        let l = left.expect("taller, so present");
+        let l = left.ok_or_else(|| shape("taller, so present"))?;
         if height(l.left.as_ref()) >= height(l.right.as_ref()) {
             let new_right = mk(heap, key, value, l.right.clone(), right)?;
             return mk(
@@ -131,7 +137,7 @@ fn bal(
         let lr = l
             .right
             .clone()
-            .expect("taller than its sibling, so present");
+            .ok_or_else(|| shape("taller than its sibling, so present"))?;
         let new_left = mk(
             heap,
             l.key.clone(),
@@ -149,7 +155,7 @@ fn bal(
         );
     }
     if hr > hl.saturating_add(1) {
-        let r = right.expect("taller, so present");
+        let r = right.ok_or_else(|| shape("taller, so present"))?;
         if height(r.right.as_ref()) >= height(r.left.as_ref()) {
             let new_left = mk(heap, key, value, left, r.left.clone())?;
             return mk(
@@ -160,7 +166,7 @@ fn bal(
                 r.right.clone(),
             );
         }
-        let rl = r.left.clone().expect("taller than its sibling, so present");
+        let rl = (r.left.clone()).ok_or_else(|| shape("taller than its sibling, so present"))?;
         let new_left = mk(heap, key, value, left, rl.left.clone())?;
         let new_right = mk(
             heap,
@@ -387,6 +393,12 @@ fn recharge(n: &mut MNode, charge: Option<Charge>, old: &mut Retired) {
     ));
 }
 
+/// The node behind `n`, which the plan found no other tree shares (`Arc::get_mut`).
+///
+/// The commit phase (`commit_insert`, `rotate`) cannot fail, because the charges are already
+/// taken and could not be undone. So the invariants the plan established are asserted here,
+/// and in `rotate` where it takes the taller child or grandchild the rotation kind names: the
+/// plan chose the kind from the heights it measured.
 fn alone(n: &mut Arc<MNode>) -> &mut MNode {
     Arc::get_mut(n).expect("planned as held alone")
 }
@@ -815,7 +827,7 @@ impl Map {
                 } else {
                     &n.right
                 };
-                n = next.as_deref().expect("the planned path");
+                n = next.as_deref().ok_or_else(|| shape("the planned path"))?;
             }
             meta.add(&key.clone().with_labels(n.key.quick()));
             meta.add(value);
