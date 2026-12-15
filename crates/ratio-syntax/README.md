@@ -51,5 +51,9 @@ at both ends) and diagnostics. It implements chapter 02's lexical structure:
   never before a continuation line, and never after a line holding only attributes. Hostile shapes must each read within a generous time bound. The crate has
   no dependencies, so the generator is a small xorshift rather than `proptest`.
 - `tests/lexer.rs` covers single behaviours the corpus does not express well.
+- `tests/frontend_snapshot.rs` pins the reader's tokens and diagnostics (code, span, message, order), the
+  span-carrying tree, the dump and the printed form over every conformance source and two
+  truncated prefixes of each, against `tests/frontend_snapshot.txt` (`RATIO_BLESS=1` rewrites it).
+  A restructuring of the lexer or parser must leave it unchanged.
 - `conformance/builtins.txt` is generated from chapter 06 and checked by the facade's
   `tests/spec.rs` (stage 7; see [`ratio`](../ratio/README.md)).

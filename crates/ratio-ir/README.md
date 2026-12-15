@@ -74,5 +74,8 @@ packages of the load, load order and the platform do not. Chapter 07 pins author
 keys caller-tier approvals by it. `Program::signatures` keeps every harness's parameter names,
 types and defaults for a host's `run_harness` decoding; it is not part of the canonical form.
 
+`tests/lowering_snapshot.rs` pins the IR hash, closure hash, overlay hash, canonical text and the
+whole lowered program of every conformance program that checks cleanly (`RATIO_BLESS=1` rewrites
+`tests/lowering_snapshot.txt`); a restructuring of the lowering must leave it unchanged.
 `tests/hash.rs` holds a hash snapshot that CI checks on Linux, Windows and macOS, and checks that
 layout does not change the hash, that meaning does, and that every expression has its own site.
