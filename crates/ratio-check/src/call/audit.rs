@@ -1,7 +1,7 @@
 //! Audited calls, bounds and overrides, and the test operator.
 
 use ratio_syntax::Span;
-use ratio_syntax::ast::{Arg, Expr, ExprKind, RecordLit};
+use ratio_syntax::ast::{Expr, ExprKind, RecordLit};
 
 use crate::body::Body;
 use crate::builtins::TrustKind;
@@ -11,23 +11,23 @@ use crate::tables::{ArgSource, Res};
 use crate::types::{Bound, Erase, ParamId, Ty, TypeId};
 
 use super::literal_text;
+use super::sig::CallSite;
 
 impl Checker<'_> {
     /// A call of `trust`, `as_task` or `declassify`: the type it converts to, which must be
     /// monomorphic (`C0036`), recorded as a trust site. `trust`'s `T`, unless given, is the
     /// argument's type with its trust labels removed (`Untrusted<Verdict>` gives `Verdict`),
     /// never what generic inference would bind (the argument's own, untrusted, type).
-    #[allow(clippy::too_many_arguments, reason = "a call's parts")]
     pub(super) fn audited(
         &mut self,
         b: &Body,
-        span: Span,
+        site: &CallSite<'_>,
         kind: TrustKind,
         targs: &mut [TypeId],
-        explicit: bool,
-        args: &[Arg],
         slots: &[Option<ArgSource>],
     ) -> TypeId {
+        let (span, args) = (site.span, site.args);
+        let explicit = !site.type_args.is_empty();
         let to = match kind {
             TrustKind::Trust => {
                 let t = targs.first().copied().unwrap_or(TypeId::ERROR);

@@ -13,130 +13,161 @@ impl Checker<'_> {
     /// The schema metadata a record field's declaration gives: its description (the trailing
     /// string, else the `///` comment) and its refinements, each checked against the field's
     /// type (`C0038`).
-    #[allow(clippy::too_many_lines, reason = "one arm per attribute")]
     pub(crate) fn field_meta(
         &mut self,
         origin: Origin,
         f: &ast::FieldType,
         ty: TypeId,
     ) -> FieldMeta {
-        let mut meta = FieldMeta::default();
-        if let Some(d) = &f.description {
-            match plain(d) {
-                Some(text) => meta.description = Some(text),
-                None => self.report(
-                    origin,
-                    Code::NotSchemaable,
-                    d.span,
-                    "a field description is plain text, without interpolations".to_owned(),
-                ),
-            }
-        } else if !f.docs.is_empty() {
-            let lines: Vec<&str> = f
-                .docs
-                .iter()
-                .map(|d| d.text.strip_prefix(' ').unwrap_or(&d.text).trim_end())
-                .collect();
-            meta.description = Some(lines.join("\n"));
-        }
+        let mut meta = FieldMeta {
+            description: self.field_description(origin, f),
+            ..FieldMeta::default()
+        };
         let inner = match self.types.get(ty) {
             Ty::Option(inner) => *inner,
             _ => ty,
         };
         for a in &f.attrs {
             let args: Vec<&ast::Expr> = a.args.iter().flatten().map(|x| &x.value).collect();
-            let fits = match a.name.name.as_str() {
-                "len" => match (
-                    matches!(self.types.get(inner), Ty::List(_)),
-                    args.as_slice(),
-                ) {
-                    (true, [lo, hi]) => match (int_value(lo), int_value(hi)) {
-                        (Some(lo), Some(hi)) if 0 <= lo && lo <= hi => {
-                            meta.len = u64::try_from(lo).ok().zip(u64::try_from(hi).ok());
-                            meta.len.is_some()
-                        }
-                        _ => false,
-                    },
-                    _ => false,
-                },
-                "range" => match (
-                    matches!(self.types.get(inner), Ty::Int | Ty::Float),
-                    args.as_slice(),
-                ) {
-                    (true, [lo, hi]) => match (number_value(lo), number_value(hi)) {
-                        (Some(lo), Some(hi)) => {
-                            meta.range = Some((lo, hi));
-                            true
-                        }
-                        _ => false,
-                    },
-                    _ => false,
-                },
-                "pattern" => match (self.types.is_text(inner), args.as_slice()) {
-                    (
-                        true,
-                        [
-                            ast::Expr {
-                                kind: ExprKind::Lit(Lit::Str(s)),
-                                ..
-                            },
-                        ],
-                    ) => match plain(s) {
-                        Some(p) => match regex_problem(&p) {
-                            None => {
-                                meta.pattern = Some(p);
-                                true
-                            }
-                            Some(why) => {
-                                self.report(
-                                    origin,
-                                    Code::NotSchemaable,
-                                    a.span,
-                                    format!("`@pattern` is not a valid regular expression: {why}"),
-                                );
-                                continue;
-                            }
-                        },
-                        None => false,
-                    },
-                    _ => false,
-                },
-                "example" => match args.as_slice() {
-                    [value] => {
-                        meta.example = example(value, 0);
-                        meta.example.is_some()
+            if self.apply_attr(origin, a, inner, &args, &mut meta) == Some(false) {
+                self.report_misfit(origin, f, a, ty);
+            }
+        }
+        meta
+    }
+
+    /// A field's description: the trailing string, else the `///` comment.
+    fn field_description(&mut self, origin: Origin, f: &ast::FieldType) -> Option<String> {
+        if let Some(d) = &f.description {
+            let text = plain(d);
+            if text.is_none() {
+                self.report(
+                    origin,
+                    Code::NotSchemaable,
+                    d.span,
+                    "a field description is plain text, without interpolations".to_owned(),
+                );
+            }
+            text
+        } else if f.docs.is_empty() {
+            None
+        } else {
+            let lines: Vec<&str> = f
+                .docs
+                .iter()
+                .map(|d| d.text.strip_prefix(' ').unwrap_or(&d.text).trim_end())
+                .collect();
+            Some(lines.join(
+                "
+",
+            ))
+        }
+    }
+
+    /// Records the refinement of one schema attribute `a` in `meta`, if it fits the field's
+    /// (unwrapped) type `inner`: whether it does, or `None` when the attribute was refused with
+    /// a report of its own (an unknown attribute, an invalid `@pattern`).
+    fn apply_attr(
+        &mut self,
+        origin: Origin,
+        a: &ast::Attribute,
+        inner: TypeId,
+        args: &[&ast::Expr],
+        meta: &mut FieldMeta,
+    ) -> Option<bool> {
+        let fits = match a.name.name.as_str() {
+            "len" => match (matches!(self.types.get(inner), Ty::List(_)), args) {
+                (true, [lo, hi]) => match (int_value(lo), int_value(hi)) {
+                    (Some(lo), Some(hi)) if 0 <= lo && lo <= hi => {
+                        meta.len = u64::try_from(lo).ok().zip(u64::try_from(hi).ok());
+                        meta.len.is_some()
                     }
                     _ => false,
                 },
-                other => {
-                    self.report(
-                        origin,
-                        Code::NotSchemaable,
-                        a.span,
-                        format!(
-                            "`@{other}` is not a schema attribute (a field takes `@len`, \
-                             `@range`, `@pattern` and `@example`)"
-                        ),
-                    );
-                    continue;
+                _ => false,
+            },
+            "range" => match (matches!(self.types.get(inner), Ty::Int | Ty::Float), args) {
+                (true, [lo, hi]) => match (number_value(lo), number_value(hi)) {
+                    (Some(lo), Some(hi)) => {
+                        meta.range = Some((lo, hi));
+                        true
+                    }
+                    _ => false,
+                },
+                _ => false,
+            },
+            "pattern" => match (self.types.is_text(inner), args) {
+                (
+                    true,
+                    [
+                        ast::Expr {
+                            kind: ExprKind::Lit(Lit::Str(s)),
+                            ..
+                        },
+                    ],
+                ) => match plain(s) {
+                    Some(p) => match regex_problem(&p) {
+                        None => {
+                            meta.pattern = Some(p);
+                            true
+                        }
+                        Some(why) => {
+                            self.report(
+                                origin,
+                                Code::NotSchemaable,
+                                a.span,
+                                format!("`@pattern` is not a valid regular expression: {why}"),
+                            );
+                            return None;
+                        }
+                    },
+                    None => false,
+                },
+                _ => false,
+            },
+            "example" => match args {
+                [value] => {
+                    meta.example = example(value, 0);
+                    meta.example.is_some()
                 }
-            };
-            if !fits {
-                let shown = self.types.display(ty);
+                _ => false,
+            },
+            other => {
                 self.report(
                     origin,
                     Code::NotSchemaable,
                     a.span,
                     format!(
-                        "`@{}` does not fit the field `{}: {shown}`: `@len(min, max)` takes two \
-                         whole numbers on a list, `@range(min, max)` two numbers on a number, \
-                         `@pattern(r\"…\")` a string on text, and `@example(value)` a literal",
-                        a.name.name, f.name.name
+                        "`@{other}` is not a schema attribute (a field takes `@len`, \
+                         `@range`, `@pattern` and `@example`)"
                     ),
                 );
+                return None;
             }
-        }
-        meta
+        };
+        Some(fits)
+    }
+
+    /// `C0038`: the attribute `a` does not fit the field.
+    fn report_misfit(
+        &mut self,
+        origin: Origin,
+        f: &ast::FieldType,
+        a: &ast::Attribute,
+        ty: TypeId,
+    ) {
+        let shown = self.types.display(ty);
+        self.report(
+            origin,
+            Code::NotSchemaable,
+            a.span,
+            format!(
+                "`@{}` does not fit the field `{}: {shown}`: `@len(min, max)` takes two \
+                 whole numbers on a list, `@range(min, max)` two numbers on a number, \
+                 `@pattern(r\"…\")` a string on text, and `@example(value)` a literal",
+                a.name.name, f.name.name
+            ),
+        );
     }
 }
 

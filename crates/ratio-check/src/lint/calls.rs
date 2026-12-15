@@ -8,6 +8,7 @@ use crate::check::{Checker, FnKind, ItemSig};
 use crate::stated::{self, Dep, Flow, Row};
 use crate::tables::{ArgSource, CallInfo, Key, Origin, Res};
 
+use super::rules::CallParts;
 use super::{St, callback_exprs, span_key};
 
 impl Checker<'_> {
@@ -60,16 +61,15 @@ impl Checker<'_> {
         if let Some(top) = st.raised.last_mut() {
             *top |= call_raises;
         }
-        let (s, q) = self.call_stated(
-            st,
+        let parts = CallParts {
             span,
             info,
             args,
-            &flows,
-            recv_flow,
-            receiver_expr,
-            effects,
-        );
+            flows: &flows,
+            recv: recv_flow,
+            receiver: receiver_expr,
+        };
+        let (s, q) = self.call_stated(st, &parts, effects);
         Self::warn_model_guard(st, span, effects, model_only);
         if st.collect {
             if effects.intersects(Effects::SINK) {

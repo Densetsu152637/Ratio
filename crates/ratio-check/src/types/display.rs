@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::{Ty, TypeId, Types};
+use super::{Field, Ty, TypeId, Types};
 
 impl Types {
     /// `t` as written in messages, cut to about 120 characters.
@@ -21,7 +21,7 @@ impl Types {
         out
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of type")]
+    /// Writes `t` to `out`, giving up once `out` is long enough to be cut.
     fn write(&self, t: TypeId, out: &mut String) {
         if out.len() > 120 {
             return;
@@ -58,24 +58,9 @@ impl Types {
             Ty::ToolName => out.push_str("ToolName"),
             Ty::ToolSet => out.push_str("ToolSet"),
             Ty::Handle(h) => out.push_str(h.name()),
-            Ty::Task(a) => {
-                out.push_str("Task<");
-                self.write(*a, out);
-                out.push('>');
-            }
-            Ty::Computed(a) => {
-                out.push_str("Computed<");
-                self.write(*a, out);
-                out.push('>');
-            }
-            Ty::Option(a) => {
-                let fn_like = matches!(self.get(*a), Ty::Fn(..) | Ty::Harness(..));
-                if fn_like {
-                    out.push('(');
-                }
-                self.write(*a, out);
-                out.push_str(if fn_like { ")?" } else { "?" });
-            }
+            Ty::Task(a) => self.write_wrapped("Task<", *a, out),
+            Ty::Computed(a) => self.write_wrapped("Computed<", *a, out),
+            Ty::Option(a) => self.write_option(*a, out),
             Ty::List(a) => {
                 out.push('[');
                 self.write(*a, out);
@@ -93,17 +78,7 @@ impl Types {
                 list(self, ts, out);
                 out.push(')');
             }
-            Ty::Record(fields) => {
-                out.push_str("{ ");
-                for (i, f) in fields.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    let _ = write!(out, "{}{}: ", f.name, if f.optional { "?" } else { "" });
-                    self.write(f.ty, out);
-                }
-                out.push_str(" }");
-            }
+            Ty::Record(fields) => self.write_record(fields, out),
             Ty::Enum(id, args) => {
                 out.push_str(&self.enum_def(*id).name);
                 if !args.is_empty() {
@@ -112,16 +87,8 @@ impl Types {
                     out.push('>');
                 }
             }
-            Ty::Untrusted(a) => {
-                out.push_str("Untrusted<");
-                self.write(*a, out);
-                out.push('>');
-            }
-            Ty::Secret(a) => {
-                out.push_str("Secret<");
-                self.write(*a, out);
-                out.push('>');
-            }
+            Ty::Untrusted(a) => self.write_wrapped("Untrusted<", *a, out),
+            Ty::Secret(a) => self.write_wrapped("Secret<", *a, out),
             Ty::Fn(ps, r) | Ty::Harness(ps, r) => {
                 out.push_str(if matches!(self.get(t), Ty::Fn(..)) {
                     "fn("
@@ -138,5 +105,35 @@ impl Types {
                 None => out.push_str(&self.param_def(self.vars[v.0 as usize].param).name),
             },
         }
+    }
+
+    /// `open` (such as `Task<`), the type `a`, and `>`.
+    fn write_wrapped(&self, open: &str, a: TypeId, out: &mut String) {
+        out.push_str(open);
+        self.write(a, out);
+        out.push('>');
+    }
+
+    /// An option, with a function type in parentheses: `(fn() -> Int)?`.
+    fn write_option(&self, a: TypeId, out: &mut String) {
+        let fn_like = matches!(self.get(a), Ty::Fn(..) | Ty::Harness(..));
+        if fn_like {
+            out.push('(');
+        }
+        self.write(a, out);
+        out.push_str(if fn_like { ")?" } else { "?" });
+    }
+
+    /// A record's fields in order: `{ a: Int, b?: Str }`.
+    fn write_record(&self, fields: &[Field], out: &mut String) {
+        out.push_str("{ ");
+        for (i, f) in fields.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            let _ = write!(out, "{}{}: ", f.name, if f.optional { "?" } else { "" });
+            self.write(f.ty, out);
+        }
+        out.push_str(" }");
     }
 }

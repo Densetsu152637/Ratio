@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use ratio_names::ModuleId;
 use ratio_syntax::Span;
 use ratio_syntax::ast::{self, Expr, ExprKind, FieldInit};
 
@@ -20,19 +21,13 @@ impl Checker<'_> {
     /// ([`Checker::builtin_stated`]); a declaration's summary at its arguments, after checking
     /// the arguments for the parameters that reach a formal evaluation (a harness's result is
     /// stated); a call of a function value is stated.
-    #[allow(clippy::too_many_arguments, reason = "a call's parts")]
     pub(super) fn call_stated(
         &self,
         st: &mut St<'_>,
-        span: Span,
-        info: Option<&CallInfo>,
-        args: &[ast::Arg],
-        flows: &[Flow],
-        recv: Flow,
-        receiver: Option<&Expr>,
+        parts: &CallParts<'_>,
         effects: Effects,
     ) -> (Dep, Dep) {
-        let Some(info) = info else {
+        let Some(info) = parts.info else {
             return (Dep::STATED, Dep::STATED);
         };
         let Some(r) = info.callee else {
@@ -42,13 +37,13 @@ impl Checker<'_> {
             return (Dep::STATED, Dep::STATED);
         };
         let call = Call {
-            span,
+            span: parts.span,
             info,
             sig,
-            args,
-            flows,
-            recv,
-            receiver,
+            args: parts.args,
+            flows: parts.flows,
+            recv: parts.recv,
+            receiver: parts.receiver,
         };
         match r.origin {
             Origin::Std(_) => {
@@ -57,64 +52,89 @@ impl Checker<'_> {
                 };
                 self.builtin_stated(st, &call, module, name)
             }
-            Origin::Module(m) => {
-                let bits: Vec<(Dep, Dep)> = (0..sig.params.len())
-                    .map(|i| call.param(i).bits())
-                    .collect();
-                let global = st.global;
-                // A missing summary fails closed: a stated result, and every parameter reaches.
-                let summary = global.summaries.get(&(m, r.index));
-                let reach = summary.map_or_else(|| self.reach_all(r, global.formal), |s| s.reach);
-                let result = summary.map_or((Dep::STATED, Dep::STATED), |s| s.result);
-                let callee_name = crate::check::item_name(&self.item(r).kind)
-                    .map_or("the function", |n| n.name.as_str());
-                for (i, quote) in reach.each_param() {
-                    let Some((value, haystack)) = bits.get(i).copied() else {
-                        continue;
-                    };
-                    let at = Self::param_expr(info, i, args, receiver).map_or(span, |e| e.span);
-                    let pname = sig.params.get(i).map_or("", |p| p.name.as_str());
-                    let what = if quote {
-                        format!(
-                            "this argument holds a `Quote` or `Computed` a model's choice or \
-                             statement decided, and `{callee_name}`'s parameter `{pname}` reaches \
-                             an input of a formal evaluation"
-                        )
-                    } else {
-                        format!(
-                            "this argument is a value a model stated, and `{callee_name}`'s \
-                             parameter `{pname}` reaches an input of a formal evaluation"
-                        )
-                    };
-                    Self::input(st, if quote { haystack } else { value }, at, &what);
-                }
-                if sig.kind == FnKind::Harness {
-                    // A harness's result is stated. A `Computed` it returns is as stated as its
-                    // summary says, as a function's is, when the harness is known (in the
-                    // caller's package, called by name), so a harness's computed verdict
-                    // composes; a `Quote`, or anything from another package, stays stated.
-                    let same_package = global.packages.get(m.0) == Some(&st.package);
-                    let computed_only = self.tables[st.module.0]
-                        .types
-                        .get(&Key::from(span))
-                        .is_some_and(|t| {
-                            self.holds_evidence(*t, true, 0, &mut Vec::new())
-                                && !self.holds_evidence(*t, false, 0, &mut Vec::new())
-                        });
-                    let q = if same_package && computed_only && summary.is_some() {
-                        result.1.subst(&bits)
-                    } else {
-                        Dep::STATED
-                    };
-                    return (Dep::STATED, q);
-                }
-                let mut s = result.0.subst(&bits);
-                let q = result.1.subst(&bits);
-                if effects.intersects(STATED_EFFECTS) {
-                    s |= Dep::STATED;
-                }
-                (s, q)
-            }
+            Origin::Module(m) => self.declared_stated(st, &call, (m, r), effects),
+        }
+    }
+
+    /// The stated bits of a call of a declaration of a checked module: its summary at the
+    /// arguments, after checking the arguments of the parameters that reach a formal evaluation.
+    fn declared_stated(
+        &self,
+        st: &mut St<'_>,
+        call: &Call<'_>,
+        (m, r): (ModuleId, ItemRef),
+        effects: Effects,
+    ) -> (Dep, Dep) {
+        let (span, sig) = (call.span, call.sig);
+        let bits: Vec<(Dep, Dep)> = (0..sig.params.len())
+            .map(|i| call.param(i).bits())
+            .collect();
+        let global = st.global;
+        // A missing summary fails closed: a stated result, and every parameter reaches.
+        let summary = global.summaries.get(&(m, r.index));
+        let reach = summary.map_or_else(|| self.reach_all(r, global.formal), |s| s.reach);
+        let result = summary.map_or((Dep::STATED, Dep::STATED), |s| s.result);
+        self.check_reaching_args(st, call, r, &bits, reach);
+        if sig.kind == FnKind::Harness {
+            // A harness's result is stated. A `Computed` it returns is as stated as its
+            // summary says, as a function's is, when the harness is known (in the
+            // caller's package, called by name), so a harness's computed verdict
+            // composes; a `Quote`, or anything from another package, stays stated.
+            let same_package = global.packages.get(m.0) == Some(&st.package);
+            let computed_only = self.tables[st.module.0]
+                .types
+                .get(&Key::from(span))
+                .is_some_and(|t| {
+                    self.holds_evidence(*t, true, 0, &mut Vec::new())
+                        && !self.holds_evidence(*t, false, 0, &mut Vec::new())
+                });
+            let q = if same_package && computed_only && summary.is_some() {
+                result.1.subst(&bits)
+            } else {
+                Dep::STATED
+            };
+            return (Dep::STATED, q);
+        }
+        let mut s = result.0.subst(&bits);
+        let q = result.1.subst(&bits);
+        if effects.intersects(STATED_EFFECTS) {
+            s |= Dep::STATED;
+        }
+        (s, q)
+    }
+
+    /// `C0058`: a stated argument passed for a parameter of `r` that reaches an input of a
+    /// formal evaluation.
+    fn check_reaching_args(
+        &self,
+        st: &mut St<'_>,
+        call: &Call<'_>,
+        r: ItemRef,
+        bits: &[(Dep, Dep)],
+        reach: Dep,
+    ) {
+        let callee_name =
+            crate::check::item_name(&self.item(r).kind).map_or("the function", |n| n.name.as_str());
+        for (i, quote) in reach.each_param() {
+            let Some((value, haystack)) = bits.get(i).copied() else {
+                continue;
+            };
+            let at = Self::param_expr(call.info, i, call.args, call.receiver)
+                .map_or(call.span, |e| e.span);
+            let pname = call.sig.params.get(i).map_or("", |p| p.name.as_str());
+            let what = if quote {
+                format!(
+                    "this argument holds a `Quote` or `Computed` a model's choice or \
+                     statement decided, and `{callee_name}`'s parameter `{pname}` reaches \
+                     an input of a formal evaluation"
+                )
+            } else {
+                format!(
+                    "this argument is a value a model stated, and `{callee_name}`'s \
+                     parameter `{pname}` reaches an input of a formal evaluation"
+                )
+            };
+            Self::input(st, if quote { haystack } else { value }, at, &what);
         }
     }
 
@@ -345,96 +365,20 @@ impl Checker<'_> {
     }
 
     /// The bits of the haystack of the quotes a quote-making built-in makes.
-    #[allow(
-        clippy::many_single_char_names,
-        reason = "short names for a call's parts, as elsewhere in the walk"
-    )]
-    fn haystack_dep(&self, st: &St<'_>, call: &Call<'_>, h: Haystack) -> Dep {
+    fn haystack_dep(&self, st: &St<'_>, call: &Call<'_>, haystack: Haystack) -> Dep {
         let named = |n: &str| Self::param_named(call.sig, n);
-        match h {
+        match haystack {
             Haystack::Arg(n) => named(n).map_or(Dep::STATED, |i| call.param(i).choice()),
             Haystack::Sections => {
-                let opts = named("opts")
-                    .and_then(|i| Self::param_expr(call.info, i, call.args, call.receiver));
-                let ground = match opts {
-                    None => Ground::Absent,
-                    Some(o) if !matches!(bare(o).kind, ExprKind::Record(_)) => Ground::Unknown,
-                    Some(o) => match record_field(o, "quote") {
-                        None => Ground::Absent,
-                        Some(q) if !matches!(bare(q).kind, ExprKind::Record(_)) => Ground::Unknown,
-                        Some(q) => match record_field(q, "ground").map(|g| &bare(g).kind) {
-                            None => Ground::Absent,
-                            Some(ExprKind::List(items)) => {
-                                let labels: Option<Vec<String>> = items
-                                    .iter()
-                                    .map(|i| {
-                                        if i.spread {
-                                            None
-                                        } else {
-                                            literal_text(&i.expr)
-                                        }
-                                    })
-                                    .collect();
-                                labels.map_or(Ground::Unknown, Ground::Labels)
-                            }
-                            Some(_) => Ground::Unknown,
-                        },
-                    },
-                };
-                let Some(p) = named("p")
+                let ground = Self::sections_ground(call);
+                let Some(prompt) = named("p")
                     .and_then(|i| Self::param_expr(call.info, i, call.args, call.receiver))
                 else {
                     return Dep::STATED;
                 };
-                let mut sections = Vec::new();
-                if let ExprKind::Prompt(body) = &bare(p).kind {
-                    self.sections(st, body, &mut sections);
-                } else {
-                    // A call of a named prompt item: its sections at the call's arguments.
-                    let inner = bare(p);
-                    let Some(info) = self.tables[st.module.0].calls.get(&Key::from(inner.span))
-                    else {
-                        return Dep::STATED;
-                    };
-                    let Some(ItemRef {
-                        origin: Origin::Module(m),
-                        index,
-                    }) = info.callee
-                    else {
-                        return Dep::STATED;
-                    };
-                    let r = ItemRef {
-                        origin: Origin::Module(m),
-                        index,
-                    };
-                    let ItemSig::Fn(sig) = self.sig(r) else {
-                        return Dep::STATED;
-                    };
-                    if sig.kind != FnKind::Prompt {
-                        return Dep::STATED;
-                    }
-                    let Some(summary) = st.global.summaries.get(&(m, index)) else {
-                        return Dep::STATED;
-                    };
-                    let inner_args: &[ast::Arg] = if let ExprKind::Call { args, .. } = &inner.kind {
-                        args
-                    } else {
-                        &[]
-                    };
-                    let bits: Vec<(Dep, Dep)> = (0..sig.params.len())
-                        .map(|i| match info.args.get(i) {
-                            Some(ArgSource::Arg(k)) => inner_args
-                                .get(*k)
-                                .and_then(|a| st.seen.get(&Key::from(a.value.span)))
-                                .map_or((Dep::STATED, Dep::STATED), |f| f.bits()),
-                            Some(ArgSource::Default) => (Dep::NONE, Dep::NONE),
-                            _ => (Dep::STATED, Dep::STATED),
-                        })
-                        .collect();
-                    for (label, dep) in &summary.sections {
-                        sections.push((label.clone(), dep.subst(&bits)));
-                    }
-                }
+                let Some(sections) = self.prompt_sections(st, bare(prompt)) else {
+                    return Dep::STATED;
+                };
                 sections
                     .into_iter()
                     .filter(|(label, _)| match (&ground, label) {
@@ -444,6 +388,91 @@ impl Checker<'_> {
                     .fold(Dep::NONE, |acc, (_, dep)| acc | dep)
             }
         }
+    }
+
+    /// What the options of a quote-making call say a quote is grounded in: the labels written
+    /// in `opts.quote.ground`, none when it is absent, or unknown when it is not written out.
+    fn sections_ground(call: &Call<'_>) -> Ground {
+        let opts = Self::param_named(call.sig, "opts")
+            .and_then(|i| Self::param_expr(call.info, i, call.args, call.receiver));
+        let Some(opts) = opts else {
+            return Ground::Absent;
+        };
+        if !matches!(bare(opts).kind, ExprKind::Record(_)) {
+            return Ground::Unknown;
+        }
+        let Some(quote) = record_field(opts, "quote") else {
+            return Ground::Absent;
+        };
+        if !matches!(bare(quote).kind, ExprKind::Record(_)) {
+            return Ground::Unknown;
+        }
+        match record_field(quote, "ground").map(|g| &bare(g).kind) {
+            None => Ground::Absent,
+            Some(ExprKind::List(items)) => {
+                let labels: Option<Vec<String>> = items
+                    .iter()
+                    .map(|item| {
+                        if item.spread {
+                            None
+                        } else {
+                            literal_text(&item.expr)
+                        }
+                    })
+                    .collect();
+                labels.map_or(Ground::Unknown, Ground::Labels)
+            }
+            Some(_) => Ground::Unknown,
+        }
+    }
+
+    /// The labelled sections of the prompt `inner` (written out, or a call of a named prompt
+    /// item, at its arguments) with their stated bits; `None` when they cannot be known.
+    fn prompt_sections(&self, st: &St<'_>, inner: &Expr) -> Option<Vec<(Option<String>, Dep)>> {
+        let mut sections = Vec::new();
+        if let ExprKind::Prompt(body) = &inner.kind {
+            self.sections(st, body, &mut sections);
+            return Some(sections);
+        }
+        // A call of a named prompt item: its sections at the call's arguments.
+        let info = self.tables[st.module.0].calls.get(&Key::from(inner.span))?;
+        let ItemRef {
+            origin: Origin::Module(m),
+            index,
+        } = info.callee?
+        else {
+            return None;
+        };
+        let r = ItemRef {
+            origin: Origin::Module(m),
+            index,
+        };
+        let ItemSig::Fn(sig) = self.sig(r) else {
+            return None;
+        };
+        if sig.kind != FnKind::Prompt {
+            return None;
+        }
+        let summary = st.global.summaries.get(&(m, index))?;
+        let inner_args: &[ast::Arg] = if let ExprKind::Call { args, .. } = &inner.kind {
+            args
+        } else {
+            &[]
+        };
+        let bits: Vec<(Dep, Dep)> = (0..sig.params.len())
+            .map(|i| match info.args.get(i) {
+                Some(ArgSource::Arg(k)) => inner_args
+                    .get(*k)
+                    .and_then(|a| st.seen.get(&Key::from(a.value.span)))
+                    .map_or((Dep::STATED, Dep::STATED), |f| f.bits()),
+                Some(ArgSource::Default) => (Dep::NONE, Dep::NONE),
+                _ => (Dep::STATED, Dep::STATED),
+            })
+            .collect();
+        for (label, dep) in &summary.sections {
+            sections.push((label.clone(), dep.subst(&bits)));
+        }
+        Some(sections)
     }
 
     /// The inputs of `formal.eval` (its object, operands and solver) or `think.formalise` (its
@@ -647,6 +676,17 @@ impl Checker<'_> {
             st.errors.push((span, SECRET_INSTANCE.to_owned()));
         }
     }
+}
+
+/// A call as the walk has it, before its callee is known to be a declaration with a
+/// signature: what [`Checker::call_stated`] builds a [`Call`] from.
+pub(super) struct CallParts<'c> {
+    pub(super) span: Span,
+    pub(super) info: Option<&'c CallInfo>,
+    pub(super) args: &'c [ast::Arg],
+    pub(super) flows: &'c [Flow],
+    pub(super) recv: Flow,
+    pub(super) receiver: Option<&'c Expr>,
 }
 
 /// A call being walked: what the stated rules read of it.

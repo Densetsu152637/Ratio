@@ -16,8 +16,18 @@ use crate::types::{ParamId, Ty, TypeId};
 use super::sig::CallSite;
 use super::{Callable, SArg, carries_data, stage_receiver};
 
+/// What a call is given besides its callee: the written type arguments and arguments, and the
+/// type expected of the call.
+#[derive(Clone, Copy)]
+struct CallParts<'a> {
+    type_args: &'a [ast::Type],
+    args: &'a [Arg],
+    expected: Option<TypeId>,
+}
+
 impl Checker<'_> {
-    #[allow(clippy::too_many_arguments, reason = "a call's parts")]
+    /// A call `callee(args)`: a method call, `maybe.unwrap_or` (which is `??`), or a call of a
+    /// declaration or a value.
     pub(crate) fn call(
         &mut self,
         b: &mut Body,
@@ -52,12 +62,20 @@ impl Checker<'_> {
             && self.module_path(b, object).is_none()
             && self.type_path(b, object).is_none()
         {
-            return self.method_call(
-                b, e, callee, object, name, *optional, type_args, args, expected,
-            );
+            let parts = CallParts {
+                type_args,
+                args,
+                expected,
+            };
+            return self.method_call(b, e, callee, (object, name, *optional), parts);
         }
         let target = self.callable(b, callee);
-        self.apply(b, e.span, target, None, type_args, args, expected)
+        let parts = CallParts {
+            type_args,
+            args,
+            expected,
+        };
+        self.apply(b, e.span, target, None, parts)
     }
 
     pub(crate) fn pipe(
@@ -112,15 +130,12 @@ impl Checker<'_> {
         };
         let target = self.callable(b, callee);
         // The call's result is recorded at the pipe expression only (by `expr`).
-        self.apply(
-            b,
-            e.span,
-            target,
-            Some((left, lhs.span)),
+        let parts = CallParts {
             type_args,
             args,
             expected,
-        )
+        };
+        self.apply(b, e.span, target, Some((left, lhs.span)), parts)
     }
 
     /// What a call's callee is: a declaration, or a value.
@@ -168,17 +183,20 @@ impl Checker<'_> {
         Callable::Value(t)
     }
 
-    #[allow(clippy::too_many_arguments, reason = "a call's parts")]
+    /// Calls what the callee is: a declaration (checked against its signature) or a value.
     fn apply(
         &mut self,
         b: &mut Body,
         span: Span,
         target: Callable,
         receiver: Option<(TypeId, Span)>,
-        type_args: &[ast::Type],
-        args: &[Arg],
-        expected: Option<TypeId>,
+        parts: CallParts<'_>,
     ) -> TypeId {
+        let CallParts {
+            type_args,
+            args,
+            expected,
+        } = parts;
         match target {
             Callable::Sig(r, sig) => self.call_sig(
                 b,
@@ -196,19 +214,21 @@ impl Checker<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments, reason = "a method call's parts")]
+    /// `object.name(args)` (`object?.name(args)` when `optional`): a field holding a function, or
+    /// a method of the object's type, found in the type's module or in scope.
     fn method_call(
         &mut self,
         b: &mut Body,
         e: &Expr,
         callee: &Expr,
-        object: &Expr,
-        name: &Ident,
-        optional: bool,
-        type_args: &[ast::Type],
-        args: &[Arg],
-        expected: Option<TypeId>,
+        (object, name, optional): (&Expr, &Ident, bool),
+        parts: CallParts<'_>,
     ) -> TypeId {
+        let CallParts {
+            type_args,
+            args,
+            expected,
+        } = parts;
         let origin = b.origin();
         let t = self.expr(b, object, None);
         let t = self.types.resolve(t);

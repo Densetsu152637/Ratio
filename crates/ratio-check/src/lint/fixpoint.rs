@@ -10,7 +10,7 @@ use crate::check::{Checker, ItemSig};
 use crate::stated::{Dep, StatedSummary};
 use crate::tables::{ItemRef, LocalId, Origin, Res};
 
-use super::{Global, MAX_WALKS_PER_ITEM, St};
+use super::{Global, MAX_WALKS_PER_ITEM, St, WalkCx};
 
 impl Checker<'_> {
     /// Every parameter bit of `r`, for a summary that fails closed (missing, unsettled, or past
@@ -87,15 +87,13 @@ impl Checker<'_> {
             }
             let (module, index) = nodes[i];
             let (summary, writes) = {
-                let st = self.walk(
-                    module,
-                    index,
+                let cx = WalkCx {
                     results,
-                    &binds[module.0],
-                    &global,
+                    binds,
+                    global: &global,
                     packages,
-                    false,
-                );
+                };
+                let st = self.walk(&cx, module, index, false);
                 (self.summary_of(&st, module, index), st.state_writes)
             };
             let old = global.summaries.entry((module, index)).or_default();

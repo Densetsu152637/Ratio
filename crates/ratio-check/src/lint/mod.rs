@@ -371,68 +371,100 @@ enum Ground {
 
 impl Checker<'_> {
     /// Runs the lint over every checked module.
-    #[allow(
-        clippy::too_many_lines,
-        clippy::needless_range_loop,
-        reason = "one pass over the items, then the reports of each kind; modules by index"
-    )]
     pub(crate) fn lint(&mut self, results: &Results) {
-        let mut found: Vec<(ModuleId, Span, String)> = Vec::new();
-        let mut trusted: Vec<(ModuleId, Span, String)> = Vec::new();
-        let mut errors: Vec<(ModuleId, Span, String)> = Vec::new();
-        let mut quotes: Vec<(ModuleId, Span, Vec<TypeId>, u8)> = Vec::new();
-        let mut stated_errors: Vec<(ModuleId, Span, String)> = Vec::new();
-        let mut exposed: Vec<(usize, Vec<(Key, Flow)>)> = Vec::new();
         let binds = self.all_binds();
         let packages = self.packages();
         let global = self.stated_fixpoint(results, &binds, &packages);
+        let cx = WalkCx {
+            results,
+            binds: &binds,
+            global: &global,
+            packages: &packages,
+        };
+        let mut found = Findings::default();
+        let mut exposed: Vec<(usize, Vec<(Key, Flow)>)> = Vec::new();
         for module in self.checked_modules() {
-            let m = module.0;
-            let mut seen: Vec<(Key, Flow)> = Vec::new();
-            for (index, item) in self.loaded.modules[m].ast.items.iter().enumerate() {
-                let allowed = item.attrs.iter().any(|a| {
-                    a.name.name == "allow"
-                        && a.args.iter().flatten().any(|x| {
-                            matches!(&x.value.kind, ExprKind::Name(id) if id.name == "model_guard")
-                        })
-                });
-                let st = self.walk(module, index, results, &binds[m], &global, &packages, true);
-                errors.extend(st.errors.into_iter().map(|(s, w)| (module, s, w)));
-                quotes.extend(st.quotes.into_iter().map(|(s, t, k)| (module, s, t, k)));
-                if !allowed {
-                    found.extend(st.warnings.into_iter().map(|(s, w)| (module, s, w)));
-                    trusted.extend(st.trust.into_iter().map(|(s, w)| (module, s, w)));
-                }
-                {
-                    stated_errors.extend(st.stated_errors.into_iter().map(|(s, w)| (module, s, w)));
-                    for (span, r) in st.fn_values {
-                        let Origin::Module(om) = r.origin else {
-                            continue;
-                        };
-                        let reach = global
-                            .summaries
-                            .get(&(om, r.index))
-                            .map_or_else(|| self.reach_all(r, global.formal), |s| s.reach);
-                        if reach.has_params() {
-                            stated_errors.push((
-                                module,
-                                span,
-                                "a function whose parameter reaches an input of a formal \
-                                 evaluation cannot be named as a value: its calls' arguments \
-                                 cannot be checked for values a model stated"
-                                    .to_owned(),
-                            ));
-                        }
-                    }
-                    seen.extend(
-                        st.seen
-                            .into_iter()
-                            .filter(|(_, f)| !f.s.is_empty() || !f.q.is_empty()),
-                    );
-                }
-            }
-            exposed.push((m, seen));
+            let seen = self.lint_module(&cx, module, &mut found);
+            exposed.push((module.0, seen));
         }
+        self.expose_stated(exposed);
+        self.report_findings(results, found);
+    }
+
+    /// Walks every item of `module`, collecting what they report into `found`; returns the
+    /// expressions whose flow is stated, for the side tables.
+    fn lint_module(
+        &self,
+        cx: &WalkCx<'_>,
+        module: ModuleId,
+        found: &mut Findings,
+    ) -> Vec<(Key, Flow)> {
+        let mut seen: Vec<(Key, Flow)> = Vec::new();
+        for (index, item) in self.loaded.modules[module.0].ast.items.iter().enumerate() {
+            let allowed = allows_model_guard(item);
+            let st = self.walk(cx, module, index, true);
+            self.collect_item(cx.global, module, st, allowed, found, &mut seen);
+        }
+        seen
+    }
+
+    /// Moves what one item's last walk reported into `found`: the warnings and trust sites
+    /// unless the item allows `model_guard`, the errors and quotes always, and `C0058` for the
+    /// stated values and for functions named as values whose parameters reach a formal input.
+    fn collect_item(
+        &self,
+        global: &Global,
+        module: ModuleId,
+        st: St<'_>,
+        allowed: bool,
+        found: &mut Findings,
+        seen: &mut Vec<(Key, Flow)>,
+    ) {
+        found
+            .errors
+            .extend(st.errors.into_iter().map(|(s, w)| (module, s, w)));
+        found
+            .quotes
+            .extend(st.quotes.into_iter().map(|(s, t, k)| (module, s, t, k)));
+        if !allowed {
+            found
+                .warnings
+                .extend(st.warnings.into_iter().map(|(s, w)| (module, s, w)));
+            found
+                .trusted
+                .extend(st.trust.into_iter().map(|(s, w)| (module, s, w)));
+        }
+        found
+            .stated_errors
+            .extend(st.stated_errors.into_iter().map(|(s, w)| (module, s, w)));
+        for (span, r) in st.fn_values {
+            let Origin::Module(om) = r.origin else {
+                continue;
+            };
+            let reach = global
+                .summaries
+                .get(&(om, r.index))
+                .map_or_else(|| self.reach_all(r, global.formal), |s| s.reach);
+            if reach.has_params() {
+                found.stated_errors.push((
+                    module,
+                    span,
+                    "a function whose parameter reaches an input of a formal \
+                     evaluation cannot be named as a value: its calls' arguments \
+                     cannot be checked for values a model stated"
+                        .to_owned(),
+                ));
+            }
+        }
+        seen.extend(
+            st.seen
+                .into_iter()
+                .filter(|(_, f)| !f.s.is_empty() || !f.q.is_empty()),
+        );
+    }
+
+    /// Records the stated expressions of each module in its side table.
+    fn expose_stated(&mut self, exposed: Vec<(usize, Vec<(Key, Flow)>)>) {
         for (m, seen) in exposed {
             let table = &mut self.tables[m].stated;
             for (key, f) in seen {
@@ -446,7 +478,19 @@ impl Checker<'_> {
                 );
             }
         }
-        for (module, span, message) in found {
+    }
+
+    /// Reports what the walks found: `C0039`, `C0053`, `C0058`, then the secrets passed where
+    /// the callee cannot see their label (`C0054` for quotes, in [`Checker::quote_instances`]).
+    fn report_findings(&mut self, results: &Results, found: Findings) {
+        let Findings {
+            warnings,
+            trusted,
+            mut errors,
+            quotes,
+            mut stated_errors,
+        } = found;
+        for (module, span, message) in warnings {
             self.report(Origin::Module(module), Code::ModelGuard, span, message);
         }
         for (module, span, message) in trusted {
@@ -513,48 +557,16 @@ impl Checker<'_> {
     }
 
     /// Walks one item until its locals settle; with `collect`, once more to report.
-    #[allow(clippy::too_many_arguments, reason = "the item and the shared tables")]
-    fn walk<'r>(
-        &self,
-        module: ModuleId,
-        index: usize,
-        results: &'r Results,
-        binds: &'r [(usize, usize, LocalId)],
-        global: &'r Global,
-        packages: &[usize],
-        collect: bool,
-    ) -> St<'r> {
+    fn walk<'r>(&self, cx: &WalkCx<'r>, module: ModuleId, index: usize, collect: bool) -> St<'r> {
         let item = &self.loaded.modules[module.0].ast.items[index];
-        let mut st = St::new(module, results, binds, global, packages[module.0]);
-        let (mut settled, mut settled_s) = (false, false);
-        for _ in 0..MAX_ROUNDS {
-            st.changed = false;
-            st.changed_s = false;
-            self.lint_item(&mut st, item);
-            settled |= !st.changed;
-            settled_s |= !st.changed_s;
-            if settled && settled_s {
-                break;
-            }
-        }
-        if !settled || !settled_s {
-            for (start, end, l) in binds {
-                if *start >= item.span.start && *end <= item.span.end {
-                    if !settled {
-                        st.derived.insert(*l);
-                    }
-                    if !settled_s {
-                        st.add_local(*l, Dep::STATED, Dep::STATED);
-                    }
-                }
-            }
-            if !settled_s {
-                for params in st.cb_params.values_mut() {
-                    params.fill((Dep::STATED, Dep::STATED));
-                }
-                st.unsettled = true;
-            }
-        }
+        let mut st = St::new(
+            module,
+            cx.results,
+            &cx.binds[module.0],
+            cx.global,
+            cx.packages[module.0],
+        );
+        self.settle(&mut st, item);
         if collect {
             st.collect = true;
             self.lint_item(&mut st, item);
@@ -572,10 +584,77 @@ impl Checker<'_> {
                     origin: Origin::Module(module),
                     index,
                 },
-                global.formal,
+                cx.global.formal,
             );
             st.state_writes = (Dep::STATED, Dep::STATED);
         }
         st
     }
+
+    /// Walks `item` until its derived and stated locals settle, at most [`MAX_ROUNDS`] times;
+    /// past that every local of the item counts as derived and stated, and the item is marked
+    /// unsettled.
+    fn settle(&self, st: &mut St<'_>, item: &ast::Item) {
+        let (mut settled, mut settled_s) = (false, false);
+        for _ in 0..MAX_ROUNDS {
+            st.changed = false;
+            st.changed_s = false;
+            self.lint_item(st, item);
+            settled |= !st.changed;
+            settled_s |= !st.changed_s;
+            if settled && settled_s {
+                return;
+            }
+        }
+        for (start, end, l) in st.binds {
+            if *start >= item.span.start && *end <= item.span.end {
+                if !settled {
+                    st.derived.insert(*l);
+                }
+                if !settled_s {
+                    st.add_local(*l, Dep::STATED, Dep::STATED);
+                }
+            }
+        }
+        if !settled_s {
+            for params in st.cb_params.values_mut() {
+                params.fill((Dep::STATED, Dep::STATED));
+            }
+            st.unsettled = true;
+        }
+    }
+}
+
+/// What an item's walks need besides the item: the analysis results and the tables shared by
+/// every walk.
+struct WalkCx<'r> {
+    results: &'r Results,
+    /// Every checked module's bindings, by module.
+    binds: &'r [Vec<(usize, usize, LocalId)>],
+    global: &'r Global,
+    packages: &'r [usize],
+}
+
+/// What the walks of every item report, by module.
+#[derive(Default)]
+struct Findings {
+    /// `C0039`, silenced by `@allow(model_guard)`.
+    warnings: Vec<(ModuleId, Span, String)>,
+    /// `C0053`, silenced like `C0039`.
+    trusted: Vec<(ModuleId, Span, String)>,
+    /// Secrets passed where the callee cannot see their label.
+    errors: Vec<(ModuleId, Span, String)>,
+    quotes: Vec<(ModuleId, Span, Vec<TypeId>, u8)>,
+    stated_errors: Vec<(ModuleId, Span, String)>,
+}
+
+/// Whether `item` carries `@allow(model_guard)`.
+fn allows_model_guard(item: &ast::Item) -> bool {
+    item.attrs.iter().any(|a| {
+        a.name.name == "allow"
+            && a.args
+                .iter()
+                .flatten()
+                .any(|x| matches!(&x.value.kind, ExprKind::Name(id) if id.name == "model_guard"))
+    })
 }

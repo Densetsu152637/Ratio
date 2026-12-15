@@ -53,12 +53,7 @@ impl Checker<'_> {
     /// arguments, the rules of its attributes, and its result.
     pub(super) fn call_sig(&mut self, b: &mut Body, site: &CallSite<'_>) -> TypeId {
         let CallSite {
-            span,
-            r,
-            sig,
-            type_args,
-            args,
-            ..
+            span, r, sig, args, ..
         } = *site;
         let name = r.and_then(|r| item_name(&self.item(r).kind)).map_or_else(
             || "this function".to_owned(),
@@ -102,8 +97,7 @@ impl Checker<'_> {
         let mut targs: Vec<TypeId> = pairs.iter().map(|(_, t)| self.types.resolve(*t)).collect();
         let traits = &sig.traits;
         if let Some(kind) = traits.audited {
-            let explicit = !type_args.is_empty();
-            result = self.audited(b, span, kind, &mut targs, explicit, args, &slots);
+            result = self.audited(b, site, kind, &mut targs, &slots);
         }
         self.secrecy_rules(b, site, &callee, &targs, &fitted);
         self.std_rules(b, site, &callee, &targs, &slots);
@@ -491,7 +485,7 @@ impl Checker<'_> {
         targs: &[TypeId],
         slots: &[Option<ArgSource>],
     ) {
-        let (span, sig, args) = (site.span, site.sig, site.args);
+        let (span, sig) = (site.span, site.sig);
         if let Some((module, fname)) = &callee.std_name {
             let named: Vec<(String, TypeId)> = sig
                 .type_params
@@ -502,7 +496,7 @@ impl Checker<'_> {
             self.quote_call_rules(b, module, fname, &named, span);
             self.verified_call_rules(b, module, fname, &named, span);
             self.computed_call_rules(b, module, fname, &named, span);
-            self.formal_call_rules(b, module, fname, &named, args, slots, span);
+            self.formal_call_rules(b, site, (module, fname), &named, slots);
         }
     }
 

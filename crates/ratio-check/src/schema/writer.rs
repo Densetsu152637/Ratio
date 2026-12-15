@@ -169,7 +169,6 @@ impl SchemaWriter<'_> {
         self.body(t, depth)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of type")]
     pub(super) fn body(&mut self, t: TypeId, depth: usize) -> Result<J, SchemaError> {
         let d = depth + 1;
         Ok(match self.types.get(t).clone() {
@@ -201,60 +200,9 @@ impl SchemaWriter<'_> {
                 ("type", J::Str("array".to_owned())),
                 ("items", self.schema(a, d)?),
             ]),
-            Ty::Tuple(ts) => {
-                let mut items = Vec::with_capacity(ts.len());
-                for x in &*ts {
-                    items.push(self.schema(*x, d)?);
-                }
-                J::Obj(vec![
-                    ("type", J::Str("array".to_owned())),
-                    ("prefixItems", J::Arr(items)),
-                    ("items", J::Raw("false".to_owned())),
-                ])
-            }
-            Ty::Record(_) => {
-                let (props, required) = self.properties(t, d)?;
-                J::Obj(vec![
-                    ("type", J::Str("object".to_owned())),
-                    ("properties", J::Map(props)),
-                    (
-                        "required",
-                        J::Arr(required.into_iter().map(J::Str).collect()),
-                    ),
-                    ("additionalProperties", J::Raw("false".to_owned())),
-                ])
-            }
-            Ty::Map(k, v) => {
-                let mut pairs = vec![
-                    ("type", J::Str("object".to_owned())),
-                    ("additionalProperties", self.schema(v, d)?),
-                ];
-                match self.types.get(k).clone() {
-                    Ty::Int => pairs.push((
-                        "propertyNames",
-                        J::Obj(vec![("pattern", J::Str("^-?[0-9]+$".to_owned()))]),
-                    )),
-                    Ty::Bool => pairs.push((
-                        "propertyNames",
-                        J::Obj(vec![(
-                            "enum",
-                            J::Arr(vec![J::Str("false".to_owned()), J::Str("true".to_owned())]),
-                        )]),
-                    )),
-                    Ty::Enum(id, _) => {
-                        let names = self
-                            .types
-                            .enum_def(id)
-                            .variants
-                            .iter()
-                            .map(|v| J::Str(snake_case(&v.name)))
-                            .collect();
-                        pairs.push(("propertyNames", J::Obj(vec![("enum", J::Arr(names))])));
-                    }
-                    _ => {}
-                }
-                J::Obj(pairs)
-            }
+            Ty::Tuple(ts) => self.tuple_schema(&ts, d)?,
+            Ty::Record(_) => self.record_schema(t, d)?,
+            Ty::Map(k, v) => self.map_schema(k, v, d)?,
             Ty::Enum(..) | Ty::Untrusted(_) => self.enum_body(t, d)?,
             _ => {
                 let shown = self.types.display(t);
@@ -263,6 +211,66 @@ impl SchemaWriter<'_> {
                 )));
             }
         })
+    }
+
+    /// A tuple: an array of its elements' schemas, of exactly that length.
+    fn tuple_schema(&mut self, ts: &[TypeId], d: usize) -> Result<J, SchemaError> {
+        let mut items = Vec::with_capacity(ts.len());
+        for x in ts {
+            items.push(self.schema(*x, d)?);
+        }
+        Ok(J::Obj(vec![
+            ("type", J::Str("array".to_owned())),
+            ("prefixItems", J::Arr(items)),
+            ("items", J::Raw("false".to_owned())),
+        ]))
+    }
+
+    /// A record: an object of its fields, with no others.
+    fn record_schema(&mut self, t: TypeId, d: usize) -> Result<J, SchemaError> {
+        let (props, required) = self.properties(t, d)?;
+        Ok(J::Obj(vec![
+            ("type", J::Str("object".to_owned())),
+            ("properties", J::Map(props)),
+            (
+                "required",
+                J::Arr(required.into_iter().map(J::Str).collect()),
+            ),
+            ("additionalProperties", J::Raw("false".to_owned())),
+        ]))
+    }
+
+    /// A map: an object whose values are `v`, with the key type's names constrained.
+    fn map_schema(&mut self, k: TypeId, v: TypeId, d: usize) -> Result<J, SchemaError> {
+        let mut pairs = vec![
+            ("type", J::Str("object".to_owned())),
+            ("additionalProperties", self.schema(v, d)?),
+        ];
+        match self.types.get(k).clone() {
+            Ty::Int => pairs.push((
+                "propertyNames",
+                J::Obj(vec![("pattern", J::Str("^-?[0-9]+$".to_owned()))]),
+            )),
+            Ty::Bool => pairs.push((
+                "propertyNames",
+                J::Obj(vec![(
+                    "enum",
+                    J::Arr(vec![J::Str("false".to_owned()), J::Str("true".to_owned())]),
+                )]),
+            )),
+            Ty::Enum(id, _) => {
+                let names = self
+                    .types
+                    .enum_def(id)
+                    .variants
+                    .iter()
+                    .map(|v| J::Str(snake_case(&v.name)))
+                    .collect();
+                pairs.push(("propertyNames", J::Obj(vec![("enum", J::Arr(names))])));
+            }
+            _ => {}
+        }
+        Ok(J::Obj(pairs))
     }
 
     fn enum_body(&mut self, t: TypeId, depth: usize) -> Result<J, SchemaError> {

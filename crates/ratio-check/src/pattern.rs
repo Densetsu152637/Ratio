@@ -61,7 +61,6 @@ impl Checker<'_> {
         shape
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of pattern")]
     fn pattern_inner(
         &mut self,
         b: &mut Body,
@@ -91,23 +90,7 @@ impl Checker<'_> {
         }
         match &p.kind {
             PatternKind::Error | PatternKind::Wildcard => DPat::Wild,
-            PatternKind::Name(id) => {
-                if cx == PatCx::Refutable
-                    && let Some((enum_id, index)) = self.variant_named(ty, &id.name)
-                {
-                    self.table(b.module)
-                        .patterns
-                        .insert(Key::from(p.span), PatRes::Variant(enum_id, index));
-                    return DPat::Ctor(Ctor::Variant(index), Vec::new());
-                }
-                binders.push(Binder {
-                    name: id.name.clone(),
-                    span: id.span,
-                    key: p.span,
-                    ty,
-                });
-                DPat::Wild
-            }
+            PatternKind::Name(id) => self.name_pattern(b, p, id, (ty, cx), binders),
             PatternKind::Bind { name, pattern } => {
                 binders.push(Binder {
                     name: name.name.clone(),
@@ -119,66 +102,121 @@ impl Checker<'_> {
             }
             PatternKind::Lit(lit) => self.literal_pattern(b, lit, ty, p.span),
             PatternKind::Variant { path, fields } => {
-                self.variant_pattern(b, path, fields.as_ref(), ty, cx, binders, p.span)
+                self.variant_pattern(b, path, fields.as_ref(), (ty, cx, p.span), binders)
             }
-            PatternKind::Tuple(items) => {
-                let elems = match self.types.get(ty) {
-                    Ty::Tuple(ts) if ts.len() == items.len() => ts.to_vec(),
-                    Ty::Error => vec![TypeId::ERROR; items.len()],
-                    _ => {
-                        self.no_fit(b, ty, "a tuple pattern", p.span);
-                        vec![TypeId::ERROR; items.len()]
-                    }
-                };
-                let subs = items
-                    .iter()
-                    .zip(elems)
-                    .map(|(q, t)| self.pattern(b, q, t, cx, binders))
-                    .collect();
-                DPat::Ctor(Ctor::Single, subs)
-            }
+            PatternKind::Tuple(items) => self.tuple_pattern(b, p, items, (ty, cx), binders),
             PatternKind::List(items) => self.list_pattern(b, items, ty, cx, binders, p.span),
-            PatternKind::Record(rp) => {
-                let fields = match self.types.get(ty) {
-                    Ty::Record(fields) => Some(fields.to_vec()),
-                    Ty::Error => None,
-                    _ => {
-                        self.no_fit(b, ty, "a record pattern", p.span);
-                        None
-                    }
-                };
-                self.record_pattern(b, rp, fields.as_deref(), cx, binders)
+            PatternKind::Record(rp) => self.record_pattern_of(b, p, rp, (ty, cx), binders),
+            PatternKind::Or(alts) => self.or_pattern(b, alts, (ty, cx), binders),
+        }
+    }
+
+    /// A bare name: a variant of the matched enum when the context is refutable and one is
+    /// named so, else a binding.
+    fn name_pattern(
+        &mut self,
+        b: &mut Body,
+        p: &Pattern,
+        id: &ast::Ident,
+        (ty, cx): (TypeId, PatCx),
+        binders: &mut Vec<Binder>,
+    ) -> DPat {
+        if cx == PatCx::Refutable
+            && let Some((enum_id, index)) = self.variant_named(ty, &id.name)
+        {
+            self.table(b.module)
+                .patterns
+                .insert(Key::from(p.span), PatRes::Variant(enum_id, index));
+            return DPat::Ctor(Ctor::Variant(index), Vec::new());
+        }
+        binders.push(Binder {
+            name: id.name.clone(),
+            span: id.span,
+            key: p.span,
+            ty,
+        });
+        DPat::Wild
+    }
+
+    /// A tuple pattern: one sub-pattern per element of the matched tuple.
+    fn tuple_pattern(
+        &mut self,
+        b: &mut Body,
+        p: &Pattern,
+        items: &[Pattern],
+        (ty, cx): (TypeId, PatCx),
+        binders: &mut Vec<Binder>,
+    ) -> DPat {
+        let elems = match self.types.get(ty) {
+            Ty::Tuple(ts) if ts.len() == items.len() => ts.to_vec(),
+            Ty::Error => vec![TypeId::ERROR; items.len()],
+            _ => {
+                self.no_fit(b, ty, "a tuple pattern", p.span);
+                vec![TypeId::ERROR; items.len()]
             }
-            PatternKind::Or(alts) => {
-                let mut first: Option<Vec<Binder>> = None;
-                let mut shapes = Vec::with_capacity(alts.len());
-                for alt in alts {
-                    let mut own = Vec::new();
-                    shapes.push(self.pattern(b, alt, ty, cx, &mut own));
-                    let mut names: Vec<&str> = own.iter().map(|x| x.name.as_str()).collect();
-                    names.sort_unstable();
-                    match &first {
-                        None => first = Some(own),
-                        Some(prev) => {
-                            let mut want: Vec<&str> =
-                                prev.iter().map(|x| x.name.as_str()).collect();
-                            want.sort_unstable();
-                            if want != names {
-                                self.report(
-                                    b.origin(),
-                                    Code::PatternMismatch,
-                                    alt.span,
-                                    "every alternative of an or-pattern must bind the same names"
-                                        .to_owned(),
-                                );
-                            }
-                        }
+        };
+        let subs = items
+            .iter()
+            .zip(elems)
+            .map(|(q, t)| self.pattern(b, q, t, cx, binders))
+            .collect();
+        DPat::Ctor(Ctor::Single, subs)
+    }
+
+    /// A record pattern against the matched type, when it is a record.
+    fn record_pattern_of(
+        &mut self,
+        b: &mut Body,
+        p: &Pattern,
+        rp: &RecordPattern,
+        (ty, cx): (TypeId, PatCx),
+        binders: &mut Vec<Binder>,
+    ) -> DPat {
+        let fields = match self.types.get(ty) {
+            Ty::Record(fields) => Some(fields.to_vec()),
+            Ty::Error => None,
+            _ => {
+                self.no_fit(b, ty, "a record pattern", p.span);
+                None
+            }
+        };
+        self.record_pattern(b, rp, fields.as_deref(), cx, binders)
+    }
+
+    /// An or-pattern: every alternative must bind the same names.
+    fn or_pattern(
+        &mut self,
+        b: &mut Body,
+        alts: &[Pattern],
+        (ty, cx): (TypeId, PatCx),
+        binders: &mut Vec<Binder>,
+    ) -> DPat {
+        let mut first: Option<Vec<Binder>> = None;
+        let mut shapes = Vec::with_capacity(alts.len());
+        for alt in alts {
+            let mut own = Vec::new();
+            shapes.push(self.pattern(b, alt, ty, cx, &mut own));
+            let mut names: Vec<&str> = own.iter().map(|x| x.name.as_str()).collect();
+            names.sort_unstable();
+            match &first {
+                None => first = Some(own),
+                Some(prev) => {
+                    let mut want: Vec<&str> = prev.iter().map(|x| x.name.as_str()).collect();
+                    want.sort_unstable();
+                    if want != names {
+                        self.report(
+                            b.origin(),
+                            Code::PatternMismatch,
+                            alt.span,
+                            "every alternative of an or-pattern must bind the same names"
+                                .to_owned(),
+                        );
                     }
                 }
-                binders.extend(first.unwrap_or_default());
-                DPat::Or(shapes)
             }
         }
+        binders.extend(first.unwrap_or_default());
+        DPat::Or(shapes)
     }
 
     fn no_fit(&mut self, b: &Body, ty: TypeId, what: &str, span: Span) {
@@ -255,19 +293,15 @@ impl Checker<'_> {
         shape
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the pattern's parts and its context"
-    )]
+    /// A variant pattern `path(fields)` of the enum `ty`: the variant's payload is matched as a
+    /// record against `fields`.
     fn variant_pattern(
         &mut self,
         b: &mut Body,
         path: &[ast::Ident],
         fields: Option<&RecordPattern>,
-        ty: TypeId,
-        cx: PatCx,
+        (ty, cx, span): (TypeId, PatCx, Span),
         binders: &mut Vec<Binder>,
-        span: Span,
     ) -> DPat {
         let Some(last) = path.last() else {
             return DPat::Wild;

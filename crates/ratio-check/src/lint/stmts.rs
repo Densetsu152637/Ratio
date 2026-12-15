@@ -28,7 +28,6 @@ impl Checker<'_> {
         self.lint_stmts(st, &stmts)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of statement")]
     fn lint_stmts(&self, st: &mut St<'_>, stmts: &[&ast::Stmt]) -> Flow {
         let mut last = Flow::CLEAN;
         let mut pushed = 0usize;
@@ -50,54 +49,9 @@ impl Checker<'_> {
                     spushed += 1;
                     Flow::CLEAN
                 }
-                StmtKind::Let { pattern, value, .. } => {
-                    let f = self.ex(st, value);
-                    Self::bind(st, pattern.span, f);
-                    self.bind_fn_value(st, pattern.span, value);
-                    if matches!(pattern.kind, PatternKind::Name(_))
-                        && let Some(m) = self.maker_call(st, value)
-                        && let Some(l) = self.pattern_local(st, pattern.span)
-                    {
-                        st.exempt.insert(l, m);
-                    }
-                    Flow::CLEAN
-                }
-                StmtKind::Var { name, value, .. } => {
-                    let f = self.ex(st, value);
-                    Self::bind(st, name.span, f);
-                    if let Some(m) = self.maker_call(st, value)
-                        && let Some(l) = self.pattern_local(st, name.span)
-                    {
-                        st.exempt.insert(l, m);
-                    }
-                    Flow::CLEAN
-                }
-                StmtKind::Assign { target, value, .. } => {
-                    let f = self.ex(st, value);
-                    let derived = f.d || st.guards.iter().any(|(d, _)| *d);
-                    let chosen = f.chosen(st.sguard());
-                    self.ex(st, target);
-                    let mut root = target;
-                    while let ExprKind::Member { object, .. } | ExprKind::Index { object, .. } =
-                        &root.kind
-                    {
-                        root = object;
-                    }
-                    let local = match self.tables[st.module.0].res.get(&Key::from(root.span)) {
-                        Some(Res::Local(l)) => Some(*l),
-                        _ => None,
-                    };
-                    if derived && local.is_some_and(|l| st.derived.insert(l)) {
-                        st.changed = true;
-                    }
-                    if let Some(l) = local {
-                        st.add_local(l, chosen.s, chosen.q);
-                        if st.reassigned.insert(l) {
-                            st.changed_s = true;
-                        }
-                    }
-                    Flow::CLEAN
-                }
+                StmtKind::Let { pattern, value, .. } => self.lint_let(st, pattern, value),
+                StmtKind::Var { name, value, .. } => self.lint_var(st, name, value),
+                StmtKind::Assign { target, value, .. } => self.lint_assign(st, target, value),
                 StmtKind::Defer(b) => {
                     self.lint_block(st, b);
                     Flow::CLEAN
@@ -123,6 +77,59 @@ impl Checker<'_> {
         // A chain block's value is decided by every bind (each `and_then` adds its receiver's
         // labels).
         last | chain
+    }
+
+    /// `let`: the pattern takes the value's flow; a function value and a quote maker are noted.
+    fn lint_let(&self, st: &mut St<'_>, pattern: &ast::Pattern, value: &Expr) -> Flow {
+        let f = self.ex(st, value);
+        Self::bind(st, pattern.span, f);
+        self.bind_fn_value(st, pattern.span, value);
+        if matches!(pattern.kind, PatternKind::Name(_))
+            && let Some(m) = self.maker_call(st, value)
+            && let Some(l) = self.pattern_local(st, pattern.span)
+        {
+            st.exempt.insert(l, m);
+        }
+        Flow::CLEAN
+    }
+
+    /// `var`: the name takes the value's flow; a quote maker is noted.
+    fn lint_var(&self, st: &mut St<'_>, name: &ast::Ident, value: &Expr) -> Flow {
+        let f = self.ex(st, value);
+        Self::bind(st, name.span, f);
+        if let Some(m) = self.maker_call(st, value)
+            && let Some(l) = self.pattern_local(st, name.span)
+        {
+            st.exempt.insert(l, m);
+        }
+        Flow::CLEAN
+    }
+
+    /// An assignment: the target's root local gains the value's flow, and becomes derived when the
+    /// value or an enclosing guard is.
+    fn lint_assign(&self, st: &mut St<'_>, target: &Expr, value: &Expr) -> Flow {
+        let f = self.ex(st, value);
+        let derived = f.d || st.guards.iter().any(|(d, _)| *d);
+        let chosen = f.chosen(st.sguard());
+        self.ex(st, target);
+        let mut root = target;
+        while let ExprKind::Member { object, .. } | ExprKind::Index { object, .. } = &root.kind {
+            root = object;
+        }
+        let local = match self.tables[st.module.0].res.get(&Key::from(root.span)) {
+            Some(Res::Local(l)) => Some(*l),
+            _ => None,
+        };
+        if derived && local.is_some_and(|l| st.derived.insert(l)) {
+            st.changed = true;
+        }
+        if let Some(l) = local {
+            st.add_local(l, chosen.s, chosen.q);
+            if st.reassigned.insert(l) {
+                st.changed_s = true;
+            }
+        }
+        Flow::CLEAN
     }
 
     /// Expressions evaluated in order: after one holding a `?` on a derived `Result`, the rest

@@ -1,13 +1,14 @@
 //! The checks of the built-in call forms: verified, computed, formal and quote calls.
 
 use ratio_syntax::Span;
-use ratio_syntax::ast::Arg;
 
 use crate::body::Body;
 use crate::check::Checker;
 use crate::diag::Code;
 use crate::tables::ArgSource;
 use crate::types::{Ty, TypeId};
+
+use super::sig::CallSite;
 
 impl Checker<'_> {
     /// `C0056`: a `Verified` in the type argument of a built-in that keeps a value past the call
@@ -211,20 +212,15 @@ impl Checker<'_> {
     /// `C0015`: what `think.formalise` and `formal.eval` can check when `kind` is written as a
     /// variant: the result type `T` the kind produces, and the operands it takes (chapter 06,
     /// `formal`).
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the call's pieces, as the other rules take them"
-    )]
     pub(super) fn formal_call_rules(
         &mut self,
         b: &Body,
-        module: &str,
-        fname: &str,
+        site: &CallSite<'_>,
+        (module, fname): (&str, &str),
         named: &[(String, TypeId)],
-        args: &[Arg],
         slots: &[Option<ArgSource>],
-        span: Span,
     ) {
+        let (span, args) = (site.span, site.args);
         let index = match (module, fname) {
             ("think", "formalise") => 1,
             ("formal", "eval") => 0,
@@ -265,47 +261,69 @@ impl Checker<'_> {
         }
         let kind = self.types.enum_def(kinds).variants[variant].name.clone();
         if let Some(t) = t {
-            let list_of_span = |this: &Self| matches!(this.types.get(t), Ty::List(_));
-            let ok = match kind.as_str() {
-                "expr" => matches!(self.types.get(t), Ty::Int | Ty::Float | Ty::Bool),
-                "regex" => matches!(self.types.get(t), Ty::Int | Ty::Bool) || list_of_span(self),
-                "constraint" => {
-                    matches!(self.types.get(t), Ty::Bool | Ty::Enum(..))
-                }
-                _ => true,
-            };
-            if !ok {
-                let shown = self.types.display(t);
-                self.report(
-                    b.origin(),
-                    Code::TypeArguments,
-                    span,
-                    format!("a `{kind}` formal object cannot produce `{shown}` for `{module}.{fname}`'s `T`"),
-                );
-            }
+            self.formal_result_fits(b, span, (module, fname), &kind, t);
         }
         let operands = named
             .iter()
             .find(|(n, _)| n == "Operands")
             .map(|(_, t)| self.types.resolve(*t));
-        if let Some(r) = operands
-            && let Ty::Record(fields) = self.types.get(r).clone()
-        {
-            let text = fields.iter().filter(|f| self.is_operand_text(f.ty)).count();
-            let bad = match kind.as_str() {
-                "regex" => (fields.len() != 1 || text != 1)
-                    .then_some("exactly one text field, the subject"),
-                _ => (text > 0).then_some("no text field (only a `regex` takes text)"),
-            };
-            if let Some(want) = bad {
-                let shown = self.types.display(r);
-                self.report(
-                    b.origin(),
-                    Code::TypeArguments,
-                    span,
-                    format!("a `{kind}` formal object takes {want}, not `{shown}`"),
-                );
+        if let Some(r) = operands {
+            self.formal_operands_fit(b, span, &kind, r);
+        }
+    }
+
+    /// `C0015`: the formal object of `kind` cannot produce `t`.
+    fn formal_result_fits(
+        &mut self,
+        b: &Body,
+        span: Span,
+        (module, fname): (&str, &str),
+        kind: &str,
+        t: TypeId,
+    ) {
+        let list_of_span = matches!(self.types.get(t), Ty::List(_));
+        let ok = match kind {
+            "expr" => matches!(self.types.get(t), Ty::Int | Ty::Float | Ty::Bool),
+            "regex" => matches!(self.types.get(t), Ty::Int | Ty::Bool) || list_of_span,
+            "constraint" => {
+                matches!(self.types.get(t), Ty::Bool | Ty::Enum(..))
             }
+            _ => true,
+        };
+        if !ok {
+            let shown = self.types.display(t);
+            self.report(
+                b.origin(),
+                Code::TypeArguments,
+                span,
+                format!(
+                    "a `{kind}` formal object cannot produce `{shown}` for `{module}.{fname}`'s `T`"
+                ),
+            );
+        }
+    }
+
+    /// `C0015`: the operands record `r` is not what the formal object of `kind` takes (a
+    /// `regex` takes exactly one text field, the subject; the others take no text).
+    fn formal_operands_fit(&mut self, b: &Body, span: Span, kind: &str, r: TypeId) {
+        let Ty::Record(fields) = self.types.get(r).clone() else {
+            return;
+        };
+        let text = fields.iter().filter(|f| self.is_operand_text(f.ty)).count();
+        let bad = match kind {
+            "regex" => {
+                (fields.len() != 1 || text != 1).then_some("exactly one text field, the subject")
+            }
+            _ => (text > 0).then_some("no text field (only a `regex` takes text)"),
+        };
+        if let Some(want) = bad {
+            let shown = self.types.display(r);
+            self.report(
+                b.origin(),
+                Code::TypeArguments,
+                span,
+                format!("a `{kind}` formal object takes {want}, not `{shown}`"),
+            );
         }
     }
 

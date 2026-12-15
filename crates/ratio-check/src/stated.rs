@@ -283,10 +283,6 @@ const UNTIL_STATE: Src = Src::Join(&[Src::Arg("init"), Src::Result("step")]);
 /// a row only adds to: a built-in's result has the bits of every data argument and of every
 /// callback's result. A built-in with a function parameter and no row gets stated callback
 /// parameters and a stated result.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one table, one arm per group of built-ins"
-)]
 pub(crate) fn callbacks(module: &str, name: &str) -> Option<Row> {
     use Src::{Arg, Clean, Join, Minted, Result, State, Stated};
     Some(match (module, name) {
