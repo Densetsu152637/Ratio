@@ -160,6 +160,10 @@ impl Scheduler {
         self.queue.insert((0, order), id);
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per control effect"
+    )]
     fn answer_control(&mut self, id: TaskId, req: ControlReq, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
         match req {
@@ -195,6 +199,16 @@ impl Scheduler {
                     }
                     return;
                 }
+                // Where and when the sleep started (version 10): a resumed turn ends it there.
+                let (effects, steps) = self.point(id);
+                let now = self.host.now();
+                let us = self.tape_us(now);
+                self.record(Event::Sleep {
+                    branch: self.tasks[id].label.to_string(),
+                    effects,
+                    steps,
+                    us,
+                });
                 let mut d = Duration::from_micros(u64::try_from(micros).unwrap_or(0));
                 // A wait ends at the deadline at the latest (its scope fires there), and at the
                 // earlier of the host's timer and Ratio's own clock.

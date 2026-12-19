@@ -607,6 +607,10 @@ fn read_options(c: &Ctx, labels: Labels) -> Result<(Opts, bool, Option<Vec<Strin
 ///
 /// `Invalid`, before any model call: a call that cannot check a quote with a `Quote` in its
 /// type, evidence that is missing or not named, options out of range, or too much evidence.
+#[allow(
+    clippy::too_many_lines,
+    reason = "validates every option of the call in the spec's order, then plans the check"
+)]
 pub(crate) fn plan(
     c: &Ctx,
     heap: &Heap,

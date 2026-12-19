@@ -72,6 +72,7 @@ pub struct Item {
     pub span: Span,
 }
 
+/// What an item is: one variant per declaration form.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemKind {
     Import(Import),
@@ -94,6 +95,7 @@ pub struct Import {
     pub names: Option<Vec<Ident>>,
 }
 
+/// Where an `import` reads from: a file path or a named source.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ImportPath {
     /// `import "./helpers.ratio"`.
@@ -112,6 +114,7 @@ pub struct SourceName {
     pub span: Span,
 }
 
+/// A `type` alias declaration: `type Name<Params> = ty`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeDecl {
     pub name: Ident,
@@ -119,6 +122,7 @@ pub struct TypeDecl {
     pub ty: Type,
 }
 
+/// An `enum` declaration with its type parameters and variants.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnumDecl {
     pub name: Ident,
@@ -126,6 +130,7 @@ pub struct EnumDecl {
     pub variants: Vec<Variant>,
 }
 
+/// One variant of an enum declaration, with an optional record payload.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {
     pub name: Ident,
@@ -134,6 +139,7 @@ pub struct Variant {
     pub span: Span,
 }
 
+/// A `const` declaration, with an optional written type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstDecl {
     pub name: Ident,
@@ -141,6 +147,7 @@ pub struct ConstDecl {
     pub value: Expr,
 }
 
+/// A function declaration: its type parameters, parameters, return type and body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FnDecl {
     pub name: Ident,
@@ -152,6 +159,7 @@ pub struct FnDecl {
     pub where_: Option<Block>,
 }
 
+/// A `harness` declaration: a function-like unit that runs under a configuration record.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HarnessDecl {
     pub name: Ident,
@@ -164,6 +172,7 @@ pub struct HarnessDecl {
     pub where_: Option<Block>,
 }
 
+/// A `prompt` declaration: a parameterised prompt body.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PromptDecl {
     pub name: Ident,
@@ -196,12 +205,14 @@ pub struct Param {
 
 // ---- types ----
 
+/// A written type with its source span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Type {
     pub kind: TypeKind,
     pub span: Span,
 }
 
+/// The forms a written type takes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TypeKind {
     /// What the parser puts where it could not read a type.
@@ -238,18 +249,21 @@ pub struct FieldType {
 
 // ---- blocks and statements ----
 
+/// A braced sequence of statements, with its source span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
     pub span: Span,
 }
 
+/// A statement with its source span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {
     pub kind: StmtKind,
     pub span: Span,
 }
 
+/// The forms a statement takes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StmtKind {
     Let {
@@ -278,6 +292,7 @@ pub enum StmtKind {
     },
 }
 
+/// The operator of an assignment statement (`=` and the compound forms).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssignOp {
     Set,
@@ -288,6 +303,7 @@ pub enum AssignOp {
 }
 
 impl AssignOp {
+    /// The operator as written in source (`=`, `+=`, ...).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -302,12 +318,14 @@ impl AssignOp {
 
 // ---- expressions ----
 
+/// An expression with its source span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
 }
 
+/// The forms an expression takes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
     /// What the parser puts where it could not read an expression (a diagnostic says why).
@@ -441,6 +459,7 @@ pub struct CompClause {
     pub span: Span,
 }
 
+/// One clause of a comprehension, after its head expression.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CompClauseKind {
     /// `for pattern in source`.
@@ -449,6 +468,7 @@ pub enum CompClauseKind {
     If(Expr),
 }
 
+/// A literal value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lit {
     Int(i64),
@@ -474,6 +494,7 @@ pub struct StringLit {
     pub span: Span,
 }
 
+/// One part of a string literal: text, or an interpolated expression.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(
     clippy::large_enum_variant,
@@ -490,6 +511,7 @@ pub enum StrPart {
     },
 }
 
+/// One element of a list literal, which may splice another list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListItem {
     /// `..xs` splices a list.
@@ -497,12 +519,14 @@ pub struct ListItem {
     pub expr: Expr,
 }
 
+/// A record literal: its field initialisers and source span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordLit {
     pub fields: Vec<FieldInit>,
     pub span: Span,
 }
 
+/// One field of a record literal.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldInit {
     /// `name: value`.
@@ -520,12 +544,14 @@ pub struct Arg {
     pub value: Expr,
 }
 
+/// A prefix operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnaryOp {
     Neg,
     Not,
 }
 
+/// An infix operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinaryOp {
     Pipe,
@@ -550,6 +576,7 @@ pub enum BinaryOp {
 }
 
 impl BinaryOp {
+    /// The operator as written in source (`|>`, `??`, `or`, ...).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -605,6 +632,7 @@ pub enum Condition {
     Let { pattern: Pattern, value: Expr },
 }
 
+/// What follows an `else`: another `if` expression or a block.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Else {
     If(Expr),
@@ -620,6 +648,7 @@ pub struct Arm {
     pub span: Span,
 }
 
+/// The handler of a `catch`: match arms, or a name bound to the error with a block.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Catch {
     /// `catch { arms }`.
@@ -628,6 +657,7 @@ pub enum Catch {
     Bind { name: Ident, body: Block },
 }
 
+/// A parameter of a closure: a pattern with an optional written type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClosureParam {
     pub pattern: Pattern,
@@ -636,12 +666,14 @@ pub struct ClosureParam {
 
 // ---- patterns ----
 
+/// A pattern with its source span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pattern {
     pub kind: PatternKind,
     pub span: Span,
 }
 
+/// The forms a pattern takes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PatternKind {
     /// What the parser puts where it could not read a pattern.
@@ -667,6 +699,7 @@ pub enum PatternKind {
     Or(Vec<Pattern>),
 }
 
+/// One element of a list pattern: a pattern or a rest (`..`, `..rest`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListPattern {
     Pattern(Pattern),
@@ -674,6 +707,7 @@ pub enum ListPattern {
     Rest(Option<Ident>),
 }
 
+/// A record pattern: its field patterns and whether a trailing `..` ignores the rest.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordPattern {
     pub fields: Vec<FieldPattern>,
@@ -682,6 +716,7 @@ pub struct RecordPattern {
     pub span: Span,
 }
 
+/// One field of a record pattern: a name, bound as itself unless a pattern follows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldPattern {
     pub name: Ident,
@@ -690,12 +725,14 @@ pub struct FieldPattern {
 
 // ---- prompts ----
 
+/// The sections of a prompt body, with the body's source span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PromptBody {
     pub sections: Vec<Section>,
     pub span: Span,
 }
 
+/// One section of a prompt body: its kind and optional trim priority.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub kind: SectionKind,
@@ -713,6 +750,7 @@ pub struct Priority {
     pub value: Expr,
 }
 
+/// The kind of a prompt section, with the expression it renders.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SectionKind {
     System(Expr),

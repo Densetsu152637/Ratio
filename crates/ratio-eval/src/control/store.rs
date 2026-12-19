@@ -156,6 +156,10 @@ fn bad() -> Fault {
 
 /// Reads back what [`encode_json`] wrote, charging `heap` for what it builds: every node keeps
 /// its labels. Iterative, and refused deeper than JSON may nest.
+#[allow(
+    clippy::too_many_lines,
+    reason = "an iterative decoder with an explicit stack: one arm per token kind"
+)]
 pub(crate) fn decode_json(heap: &Heap, text: &str) -> Result<Value, Fault> {
     let j = json::parse(text).map_err(|_| bad())?;
     let J::Arr(tokens) = j else { return Err(bad()) };

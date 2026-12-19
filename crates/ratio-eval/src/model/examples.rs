@@ -603,6 +603,10 @@ fn variant(c: &Ctx, name: &str, allowed: &[&str], default: &str) -> Result<Strin
 /// `Invalid`: `k` outside 0..=16; `diversity` outside 0..=1; a pool of no example or more than
 /// 10,000; an example without a passed check report; `similar` on a pool without vectors, or
 /// whose vectors are not one per example or not of one size; `by`, `order` not the enums.
+#[allow(
+    clippy::too_many_lines,
+    reason = "validates every option of the call in the spec's order, then starts the selection"
+)]
 pub(crate) fn start_select(c: Ctx, heap: &Heap, framed: bool) -> Result<Box<dyn Task>, RtError> {
     let labels = util::args_labels(&c.args);
     let name = if framed {

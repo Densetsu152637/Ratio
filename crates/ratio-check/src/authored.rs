@@ -17,7 +17,7 @@
 //!   harness is "not runnable by models".
 //!
 //! The fourth rule, results forced untrusted at `meta.harness` (`C0045`), is checked at the
-//! call (`call.rs`), since it applies to callers of every source.
+//! call (`call/`), since it applies to callers of every source.
 
 use std::collections::BTreeSet;
 

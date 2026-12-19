@@ -121,7 +121,7 @@ replays); `Outcome` joins the runtime enums. Spec draft 0.47.
 Host API 6 (R-TC) carries the hard thinking cap: `ModelRequest::thinking_cap` and
 `ChatRequest::thinking_cap` (the resolved `thinking.budget_tokens`) and `Card::thinking_cap` (the
 backend can enforce one); a backend that cannot gets a once-per-site `log.warn`. `HOST_API_VERSION`
-6; `TAPE_VERSION` stays 9. Spec draft 0.48.
+6; `TAPE_VERSION` stays 10 (a version 10 tape is unchanged by the cap). Spec draft 0.49.
 
 Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
 parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`

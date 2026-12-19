@@ -75,27 +75,38 @@ fn children(n: &Node) -> Option<(&Arc<Node>, &Arc<Node>)> {
     }
 }
 
+/// The children of `n`, which the balance rules say is a branch (`why` says which rule). A
+/// leaf here means the tree broke its own shape: refused as a fault, never a panic.
+fn branch_of<'a>(n: &'a Node, why: &str) -> Result<(&'a Arc<Node>, &'a Arc<Node>), Fault> {
+    children(n).ok_or_else(|| shape(why))
+}
+
+/// The fault for a tree without the shape the balance rules guarantee.
+fn shape(why: &str) -> Fault {
+    Fault::Invalid(format!("list tree shape: {why}"))
+}
+
 /// `l` and `r` under one node, rotated so the heights stay within one of each other (given
 /// that they differ by at most two).
 fn balance(heap: &Heap, l: Arc<Node>, r: Arc<Node>) -> Result<Arc<Node>, Fault> {
     if l.height > r.height.saturating_add(1) {
-        let (ll, lr) = children(&l).expect("a node of height > 2 is a branch");
+        let (ll, lr) = branch_of(&l, "a node of height > 2 is a branch")?;
         if ll.height >= lr.height {
             let right = branch(heap, Arc::clone(lr), r)?;
             return branch(heap, Arc::clone(ll), right);
         }
-        let (lrl, lrr) = children(lr).expect("taller than its sibling, so a branch");
+        let (lrl, lrr) = branch_of(lr, "taller than its sibling, so a branch")?;
         let left = branch(heap, Arc::clone(ll), Arc::clone(lrl))?;
         let right = branch(heap, Arc::clone(lrr), r)?;
         return branch(heap, left, right);
     }
     if r.height > l.height.saturating_add(1) {
-        let (rl, rr) = children(&r).expect("a node of height > 2 is a branch");
+        let (rl, rr) = branch_of(&r, "a node of height > 2 is a branch")?;
         if rr.height >= rl.height {
             let left = branch(heap, l, Arc::clone(rl))?;
             return branch(heap, left, Arc::clone(rr));
         }
-        let (rll, rlr) = children(rl).expect("taller than its sibling, so a branch");
+        let (rll, rlr) = branch_of(rl, "taller than its sibling, so a branch")?;
         let left = branch(heap, l, Arc::clone(rll))?;
         let right = branch(heap, Arc::clone(rlr), Arc::clone(rr))?;
         return branch(heap, left, right);
@@ -106,12 +117,12 @@ fn balance(heap: &Heap, l: Arc<Node>, r: Arc<Node>) -> Result<Arc<Node>, Fault> 
 /// The concatenation of two trees, balanced, in O(|height difference|).
 fn join(heap: &Heap, a: Arc<Node>, b: Arc<Node>) -> Result<Arc<Node>, Fault> {
     if a.height > b.height.saturating_add(1) {
-        let (al, ar) = children(&a).expect("taller, so a branch");
+        let (al, ar) = branch_of(&a, "taller, so a branch")?;
         let right = join(heap, Arc::clone(ar), b)?;
         return balance(heap, Arc::clone(al), right);
     }
     if b.height > a.height.saturating_add(1) {
-        let (bl, br) = children(&b).expect("taller, so a branch");
+        let (bl, br) = branch_of(&b, "taller, so a branch")?;
         let left = join(heap, a, Arc::clone(bl))?;
         return balance(heap, left, Arc::clone(br));
     }
@@ -236,6 +247,13 @@ enum Bottom<'a> {
 /// Each node above the bottom takes one of `charges` (made before, in the copy's order) and
 /// gives its old one to `old`; when `charges` is empty (they were made as one, and the same bytes
 /// retired as one), each keeps its own.
+///
+/// # Panics
+///
+/// Never on a plan `push_in_place` made: it counts `levels` down a spine of branches that this
+/// call alone holds (`Arc::get_mut`) ending at the leaf a `Grow` extends. This is the one
+/// place those invariants are asserted, because a failure after the charges are made could not
+/// be undone.
 fn commit_spine(
     n: &mut Arc<Node>,
     levels: usize,
@@ -462,6 +480,7 @@ impl List {
         }
     }
 
+    /// The list of no elements.
     #[must_use]
     pub fn empty() -> List {
         List { root: None }
@@ -487,11 +506,13 @@ impl List {
         })
     }
 
+    /// The number of elements.
     #[must_use]
     pub fn len(&self) -> u64 {
         self.root.as_ref().map_or(0, |n| n.len)
     }
 
+    /// Whether the list has no element.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.root.is_none()
@@ -645,7 +666,8 @@ impl List {
                     shared = r;
                 }
             }
-            let copy = into_last(heap, shared, v)?.expect("the last leaf has room");
+            let copy =
+                into_last(heap, shared, v)?.ok_or_else(|| shape("the last leaf has room"))?;
             let mut charges = match charge_run(heap, alone, cost::LIST_NODE)? {
                 Ok(all) => {
                     old.charges.push(all);
@@ -657,7 +679,7 @@ impl List {
             return Ok(());
         }
         let Kind::Leaf(items) = &n.kind else {
-            unreachable!("the spine ends at a leaf");
+            return Err(shape("the spine ends at a leaf"));
         };
         // What `leaf` computes and charges for the grown leaf, then `branch` for each node
         // above it.

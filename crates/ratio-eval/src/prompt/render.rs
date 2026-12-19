@@ -51,6 +51,7 @@ pub enum Role {
 }
 
 impl Role {
+    /// The role as the wire form writes it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -99,6 +100,7 @@ impl Message {
         join(&self.parts)
     }
 
+    /// The union of the labels of every part.
     #[must_use]
     pub fn labels(&self) -> Labels {
         self.parts.iter().fold(Labels::NONE, |l, p| l | p.labels)
@@ -170,6 +172,7 @@ impl Rendered {
             .sum()
     }
 
+    /// Whether there is no message.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0

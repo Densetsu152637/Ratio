@@ -185,6 +185,10 @@ fn entries(mut list: Vec<(String, Value)>, charge: Charge) -> Frame {
 }
 
 /// Writes `v`: a scalar whole, or the opening of a container (pushing its frame).
+#[allow(
+    clippy::too_many_lines,
+    reason = "a match with one arm per value kind, each opening or writing a node"
+)]
 fn open(
     cx: &mut Cx<'_>,
     out: &mut TextBuf,

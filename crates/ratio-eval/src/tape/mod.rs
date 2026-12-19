@@ -10,7 +10,7 @@
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
 //!
-//! **Format** ([`TAPE_VERSION`] 9; version 8 tapes still read). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
+//! **Format** ([`TAPE_VERSION`] 10; versions 8 and 9 still read). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
 //! the header; then, in recorded order, blob lines, entry lines and event lines; the last line
 //! is the end of the turn.
@@ -32,12 +32,49 @@
 //! {"end":"<reply digest>"}
 //! ```
 //!
+//! # Version 10 lines
+//!
+//! Version 10 adds these events (stage 27, resume by replay), numbered on the turn sequence
+//! like every event:
+//!
+//! ```text
+//! {"seq":n,"ev":"issue","key":"<key>","b":"<builtin>"}          before a call with no admission
+//! {"seq":n,"ev":"timer","branch":"<path>","scope":k,"us":t}     a `with timeout` scope entered
+//! {"seq":n,"ev":"sleep","branch":"<path>","effects":e,"steps":s,"us":t}   a sleep or backoff
+//! {"seq":n,"ev":"resume","us":t}                                 a resumed turn's join
+//! {"seq":n,"ev":"interrupted","key":"<key>","how":"answered"|"failed"|"reissued"}
+//! {"seq":n,"ev":"honoured","key":"<key>"}                        a prefix approval honoured
+//! {"seq":n,"ev":"ended","key":"<key>","outcome":"interrupted"}  a cancelled open call
+//! ```
+//!
+//! `us` is the wall time in microseconds since the turn started (monotonic over the tape); a
+//! full replay ignores it. A recording writes `issue` (with `b`, the built-in's name as the
+//! request digest names it) immediately before it starts an operation, an approval, a
+//! `declassify` or a program's count, so every input-bearing call leaves a line before it is
+//! issued: on load, every entry whose request digest is not `cache` must follow an `admit` of its
+//! key or an `issue`. A recording writes `timer` when a branch enters a `with timeout` scope and
+//! `sleep` when a `time.sleep` or a retry's backoff starts. The other lines are written only by a
+//! resumed turn. Their load rules (`verify`): an `issue` names a call of a frame already open, is
+//! never admitted, and is issued again only after an `interrupted … "reissued"`; a `timer`'s
+//! `(branch, scope)` and a `sleep`'s point are named once, a `timeout` follows its scope's `timer`,
+//! and `us` never decreases; `interrupted` and the `interrupted` outcome follow a `resume`, name
+//! a call open at it ([`open`]) once per `resume`, and are followed by `complete` events charging
+//! every reservation the call still held all it held, before its entry or its next admission;
+//! a key open at a `resume` is admitted or issued again only after `reissued`; `answered` and
+//! `failed` need the key's entry (`failed` a `ToolFailed` with `data.interrupted: true`);
+//! `honoured` follows a `resume`, once per key, and names an approval or `declassify` (an
+//! `issue` whose `b` says so) answered with a Boolean before that `resume` and never ended.
+//!
 //! Values are written by [`codec`] with their labels; a replayed value carries the union of
 //! its recorded labels and those the replaying host's source rules give it
 //! ([`Host::source_labels`]): replay can add labels, never remove them.
 
 pub(crate) mod codec;
 pub(crate) mod json;
+pub(crate) mod open;
+mod resumable;
+#[cfg(test)]
+mod variant_tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -134,11 +171,35 @@ use crate::value::Value;
 /// `ToolResult`s from it, paired with the calls by id. Nothing else changes, so a version 8
 /// tape (which has neither) still reads and replays ([`READS_TAPE_VERSIONS`]); any other
 /// version is refused by its version.
-pub const TAPE_VERSION: u32 = 9;
+///
+/// Version 10 records a host answer that holds an enum value (one a host built with
+/// `Prepared::enum_value`: `context.pending`'s `kind`, `session.info`'s `mode`) by the enum's
+/// and the variant's names, `["e","PendingKind","steering"]` (with the payload record after
+/// them for a variant that has one), and replay rebuilds it in the replaying program. A
+/// version 9 reader refuses such a value, so the version moves; earlier tapes hold none and
+/// still read. An answer that cannot be written is an error of the turn, never an entry left
+/// out. (Version 10 is also the version of resume by replay, R-27: the two land in it
+/// together.)
+///
+/// Version 10 (stage 27, slice S1) settles every line resume by replay needs (see
+/// [Version 10 lines](#version-10-lines) in the module documentation): the write-ahead `issue`
+/// event before every input-bearing call that has no admission (an operation, `session.ask`
+/// included; an approval or `declassify`; a program's `model.count_tokens`), the `timer` and
+/// `sleep` events at every `with timeout` scope entry and every sleep or retry backoff, and the
+/// lines a resumed turn writes: `resume`, `interrupted`, `honoured` and the `ended` outcome
+/// `interrupted`. On load every entry but a session-cache hit's must have its write-ahead line
+/// (an `admit` or an `issue`) before it. A version 8 or 9 tape still reads and replays; it holds
+/// none of these lines, and a version 10 line in it is refused.
+pub const TAPE_VERSION: u32 = 10;
 
-/// The tape versions this library reads: its own, and version 8, whose entries version 9 only
-/// adds to.
-pub const READS_TAPE_VERSIONS: [u32; 2] = [8, TAPE_VERSION];
+/// The tape versions this library reads: its own, and versions 8 and 9, whose entries and
+/// events version 10 only adds to.
+pub const READS_TAPE_VERSIONS: [u32; 3] = [8, 9, TAPE_VERSION];
+
+/// The tape versions a turn can be resumed from: only version 10, the first whose every
+/// input-bearing call leaves a write-ahead line, so that a call that may have run can be told
+/// from one never issued.
+pub const RESUMES_TAPE_VERSIONS: [u32; 1] = [TAPE_VERSION];
 
 /// The most examples a pool holds (`model.example_pool`).
 pub const MAX_POOL: u32 = 10_000;
@@ -259,6 +320,11 @@ fn event_fields(ev: &Event) -> Vec<&str> {
         Event::Reading {
             key, frame, kind, ..
         } => vec![key, frame, kind],
+        Event::Issue { key, builtin } => vec![key, builtin],
+        Event::Timer { branch, .. } | Event::Sleep { branch, .. } => vec![branch],
+        Event::Interrupted { key, how } => vec![key, how],
+        Event::Honoured { key } => vec![key],
+        Event::Resume { .. } => Vec::new(),
     }
 }
 
@@ -596,6 +662,7 @@ impl SelectRec {
 
 /// A scheduling event on the turn sequence.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Event {
     /// A frame opened, with its ledgers' caps (the replay model is built from these).
     Frame {
@@ -761,6 +828,44 @@ pub enum Event {
         key: String,
         rec: SelectRec,
     },
+    /// The write-ahead line of an input-bearing call that has no admission (an operation, an
+    /// approval or `declassify`, a program's count), recorded just before the call is issued;
+    /// `builtin` is the built-in's name as its request digest names it (version 10).
+    Issue {
+        key: String,
+        builtin: String,
+    },
+    /// A `with timeout` scope `scope` of `branch` was entered, `us` microseconds after the turn
+    /// started (version 10).
+    Timer {
+        branch: String,
+        scope: u32,
+        us: u64,
+    },
+    /// A sleep or retry backoff started at this point of `branch`, `us` microseconds after the
+    /// turn started (version 10).
+    Sleep {
+        branch: String,
+        effects: u64,
+        steps: u64,
+        us: u64,
+    },
+    /// A resumed turn's join: the continuation follows, `us` microseconds of wall time after
+    /// the turn started (version 10).
+    Resume {
+        us: u64,
+    },
+    /// How a call open at the last `resume` was resolved: `answered`, `failed` or `reissued`
+    /// (version 10).
+    Interrupted {
+        key: String,
+        how: String,
+    },
+    /// A recorded approval or `declassify` answer honoured by a resume rather than asked again
+    /// (version 10): an audit record, never an answer.
+    Honoured {
+        key: String,
+    },
 }
 
 impl Event {
@@ -796,6 +901,20 @@ impl Event {
         }
     }
 
+    /// A line version 10 added: a tape of an earlier version holding one is refused.
+    fn since_version_10(&self) -> bool {
+        match self {
+            Event::Issue { .. }
+            | Event::Timer { .. }
+            | Event::Sleep { .. }
+            | Event::Resume { .. }
+            | Event::Interrupted { .. }
+            | Event::Honoured { .. } => true,
+            Event::Ended { outcome, .. } => outcome == "interrupted",
+            _ => false,
+        }
+    }
+
     fn name(&self) -> &'static str {
         match self {
             Event::Frame { .. } => "frame",
@@ -825,6 +944,12 @@ impl Event {
             Event::Reading { .. } => "reading",
             Event::Fit { .. } => "fit",
             Event::Select { .. } => "select",
+            Event::Issue { .. } => "issue",
+            Event::Timer { .. } => "timer",
+            Event::Sleep { .. } => "sleep",
+            Event::Resume { .. } => "resume",
+            Event::Interrupted { .. } => "interrupted",
+            Event::Honoured { .. } => "honoured",
         }
     }
 
@@ -1028,6 +1153,32 @@ impl Event {
                     }
                 }
             }
+            Event::Issue { key, builtin } => {
+                put("key", s(key));
+                put("b", s(builtin));
+            }
+            Event::Timer { branch, scope, us } => {
+                put("branch", s(branch));
+                put("scope", n(u64::from(*scope)));
+                put("us", n(*us));
+            }
+            Event::Sleep {
+                branch,
+                effects,
+                steps,
+                us,
+            } => {
+                put("branch", s(branch));
+                put("effects", n(*effects));
+                put("steps", n(*steps));
+                put("us", n(*us));
+            }
+            Event::Resume { us } => put("us", n(*us)),
+            Event::Interrupted { key, how } => {
+                put("key", s(key));
+                put("how", s(how));
+            }
+            Event::Honoured { key } => put("key", s(key)),
         }
         J::Obj(m)
     }
@@ -1198,9 +1349,45 @@ impl Event {
                 key: s("key")?,
                 rec: SelectRec::from_j(j)?,
             },
+            "issue" => Event::Issue {
+                key: s("key")?,
+                builtin: s("b").ok().filter(|b| builtin_named(b)).ok_or_else(bad)?,
+            },
+            "timer" => Event::Timer {
+                branch: s("branch")?,
+                scope: u32_("scope")?,
+                us: u("us")?,
+            },
+            "sleep" => Event::Sleep {
+                branch: s("branch")?,
+                effects: u("effects")?,
+                steps: u("steps")?,
+                us: u("us")?,
+            },
+            "resume" => Event::Resume { us: u("us")? },
+            "interrupted" => Event::Interrupted {
+                key: s("key")?,
+                how: s("how")
+                    .ok()
+                    .filter(|h| matches!(h.as_str(), "answered" | "failed" | "reissued"))
+                    .ok_or_else(bad)?,
+            },
+            "honoured" => Event::Honoured { key: s("key")? },
             _ => return Err(bad()),
         })
     }
+}
+
+/// The longest built-in name an `issue` event may carry.
+pub const MAX_BUILTIN_NAME: usize = 256;
+
+/// Whether `b` can be a built-in's name: 1 to [`MAX_BUILTIN_NAME`] bytes of ASCII letters,
+/// digits, `_` and `.`.
+fn builtin_named(b: &str) -> bool {
+    !b.is_empty()
+        && b.len() <= MAX_BUILTIN_NAME
+        && b.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
 }
 
 impl fmt::Display for Event {
@@ -1338,6 +1525,11 @@ pub trait Tape: Send + Sync {
     fn replaying(&self) -> bool;
     /// The turn starts, with its seed and the session's frame.
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx);
+    /// The prepared program the turn runs: a recording writes the enum values of host answers
+    /// by their names in it, and a replay restores them in it.
+    fn program(&self, program: &Arc<Prepared>) {
+        let _ = program;
+    }
     /// Appends a scheduling event to the turn sequence (record mode).
     fn record(&self, ev: Event);
     /// An output-only effect (in `full` mode, a digest-only entry; in replay, checked).
@@ -1593,6 +1785,8 @@ enum Res {
 /// A tape as loaded for replay.
 #[derive(Debug, Default)]
 struct Loaded {
+    /// The tape's format version (one of [`READS_TAPE_VERSIONS`]).
+    version: u32,
     seed: [u8; 32],
     headless: bool,
     mode: RecordMode,
@@ -1600,6 +1794,8 @@ struct Loaded {
     root_caps: Caps,
     root_width: u32,
     entries: HashMap<String, Entry>,
+    /// Where each entry is among the events: the number of events before its line.
+    entry_at: HashMap<String, usize>,
     blobs: HashMap<String, Option<String>>,
     events: Vec<Event>,
     admissions: HashMap<String, Decision>,
@@ -1677,6 +1873,8 @@ pub struct TapeHost {
     mode: Mode,
     rec: Mutex<Recording>,
     rep: Mutex<ReplayState>,
+    /// The program the turn runs ([`Tape::program`]): how enum values are written and read.
+    program: Mutex<Option<Arc<Prepared>>>,
 }
 
 impl fmt::Debug for TapeHost {
@@ -1706,6 +1904,7 @@ impl TapeHost {
                 ..Recording::default()
             }),
             rep: Mutex::new(ReplayState::default()),
+            program: Mutex::new(None),
         }
     }
 
@@ -1736,7 +1935,13 @@ impl TapeHost {
                 outputs_seen: Vec::new(),
                 stream_usage: std::collections::HashMap::new(),
             }),
+            program: Mutex::new(None),
         })
+    }
+
+    /// The program the turn runs, once the evaluation named it.
+    fn program_of(&self) -> Option<Arc<Prepared>> {
+        lock(&self.program).clone()
     }
 
     fn loaded(&self) -> Option<&Loaded> {
@@ -1931,8 +2136,10 @@ impl TapeHost {
             }
             return None;
         }
+        let program = self.program_of();
+        let decode = |j: &J| codec::decode_in(j, program.as_deref());
         let decoded = match &e.res {
-            Res::Value(j) => codec::decode(j).map(Ok),
+            Res::Value(j) => decode(j).map(Ok),
             Res::Error(j) => codec::decode_error(j).map(Err),
             Res::ErrorBlob { name, labels } => match l.blobs.get(name) {
                 Some(Some(data)) => json::parse(data)
@@ -1950,7 +2157,7 @@ impl TapeHost {
                 None => Err(format!("the blob `{name}` is missing")),
             },
             Res::Blob { name, labels } => match l.blobs.get(name) {
-                Some(Some(data)) => json::parse(data).and_then(|j| codec::decode(&j)).map(|v| {
+                Some(Some(data)) => json::parse(data).and_then(|j| decode(&j)).map(|v| {
                     let own = v.labels() | *labels;
                     Ok(v.with_labels(own))
                 }),
@@ -2478,6 +2685,33 @@ fn approval_args(req: &ApprovalRequest) -> Vec<(Arc<str>, Value)> {
     a
 }
 
+/// The built-in an approval's request digest names.
+fn approval_builtin(kind: crate::host::ApprovalKind) -> &'static str {
+    match kind {
+        crate::host::ApprovalKind::Declassify => "declassify",
+        crate::host::ApprovalKind::Request => "session.request_approval",
+    }
+}
+
+/// The `issue` event a call is recorded with before it is issued (version 10): every
+/// input-bearing call that has no admission (an operation, `session.ask` included; an approval
+/// or `declassify`; a program's count), named as its request digest names it. `None` for every
+/// other call (an admitted call's write-ahead line is its `admit`; an output-only effect has
+/// no entry).
+pub(crate) fn issue_event(key: &EffectKey, call: &crate::host::bridge::Call) -> Option<Event> {
+    use crate::host::bridge::Call;
+    let builtin = match call {
+        Call::Op(o) => o.builtin.to_string(),
+        Call::Count(..) => "model.count_tokens".to_owned(),
+        Call::Approve(a) => approval_builtin(a.kind).to_owned(),
+        _ => return None,
+    };
+    Some(Event::Issue {
+        key: key.to_string(),
+        builtin,
+    })
+}
+
 /// The arguments the scheduler's request names, as the host methods see them, for the
 /// request digest: a model request's prompt is `p`, an approval's summary and detail.
 fn digest_args(req: &EffectRequest, key: &[u8; 32]) -> (String, Vec<(Arc<str>, Value)>) {
@@ -2504,10 +2738,7 @@ fn digest_args(req: &EffectRequest, key: &[u8; 32]) -> (String, Vec<(Arc<str>, V
             ("model.stream~".to_owned(), Vec::new())
         }
         crate::host::bridge::Call::Approve(a) => {
-            let b = match a.kind {
-                crate::host::ApprovalKind::Declassify => "declassify",
-                crate::host::ApprovalKind::Request => "session.request_approval",
-            };
+            let b = approval_builtin(a.kind);
             let mut args = approval_args(&a);
             // What was declassified, by a keyed digest only: a tape never names a secret.
             if a.kind == crate::host::ApprovalKind::Declassify
@@ -2571,6 +2802,10 @@ impl TapeHost {
 impl Tape for TapeHost {
     fn replaying(&self) -> bool {
         matches!(self.mode, Mode::Replay(..))
+    }
+
+    fn program(&self, program: &Arc<Prepared>) {
+        *lock(&self.program) = Some(Arc::clone(program));
     }
 
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx) {
@@ -2681,13 +2916,18 @@ impl Tape for TapeHost {
         let labelled = args.iter().any(|(_, v)| crate::sink::check(v).is_err());
         let q = self.digest(&codec::request_text(&builtin, &args), labelled);
         let key = req.key().to_string();
-        let mut m = vec![("e".to_owned(), J::Str(key)), ("q".to_owned(), J::Str(q))];
+        let mut m = vec![
+            ("e".to_owned(), J::Str(key.clone())),
+            ("q".to_owned(), J::Str(q)),
+        ];
         let stored = match result {
             Ok(v) => {
-                let Ok(j) = codec::encode(v, true) else {
-                    // Not recordable: the entry is left out, and replay will diverge there.
-                    return Ok(());
-                };
+                // An answer that cannot be written fails the turn: an entry left out would
+                // only be found missing by a replay.
+                let program = self.program_of();
+                let j = codec::encode_in(v, true, program.as_deref()).map_err(|m| {
+                    format!("the answer to `{builtin}` at `{key}` cannot be recorded: {m}")
+                })?;
                 let labelled = crate::sink::check(v).is_err();
                 self.store_body(&o, &mut m, ("v", "b"), j, labelled, v.labels())
             }
@@ -2820,7 +3060,8 @@ impl Tape for TapeHost {
     }
 
     fn value_digest(&self, v: &Value) -> String {
-        let text = codec::encode(v, false)
+        let program = self.program_of();
+        let text = codec::encode_in(v, false, program.as_deref())
             .map(|j| j.text())
             .unwrap_or_default();
         self.digest(&text, crate::sink::check(v).is_err())
@@ -3013,14 +3254,16 @@ fn load(text: &str) -> Result<Loaded, String> {
         return Err(format!("a header of {} bytes", first.len()));
     }
     let header = json::parse(first)?;
-    match header.int("tape") {
-        Some(v) if READS_TAPE_VERSIONS.iter().any(|r| i64::from(*r) == v) => {}
+    let version = match header.int("tape") {
+        Some(v) if READS_TAPE_VERSIONS.iter().any(|r| i64::from(*r) == v) => {
+            u32::try_from(v).map_err(|_| "a bad tape version")?
+        }
         v => {
             return Err(format!(
                 "tape version {v:?}, but this library reads versions {READS_TAPE_VERSIONS:?}"
             ));
         }
-    }
+    };
     match header.int("ir") {
         Some(v) if v == i64::from(ratio_ir::IR_VERSION) => {}
         v => {
@@ -3031,6 +3274,7 @@ fn load(text: &str) -> Result<Loaded, String> {
         }
     }
     let mut l = Loaded {
+        version,
         seed: header
             .str("seed")
             .and_then(decode_hex32)
@@ -3118,6 +3362,7 @@ fn load(text: &str) -> Result<Loaded, String> {
             } else {
                 return Err("an entry without a response".to_owned());
             };
+            l.entry_at.insert(key.to_owned(), l.events.len());
             if l.entries
                 .insert(
                     key.to_owned(),
@@ -3136,6 +3381,13 @@ fn load(text: &str) -> Result<Loaded, String> {
             let ev = Event::from_j(&j)?;
             for f in event_fields(&ev) {
                 bounded("path", f).map_err(|e| format!("line {}: {e}", n + 2))?;
+            }
+            if version < 10 && ev.since_version_10() {
+                return Err(format!(
+                    "line {}: a `{}` event, which a version {version} tape cannot hold",
+                    n + 2,
+                    ev.name()
+                ));
             }
             if seq != l.events.len() as u64 + 1 {
                 // Numbered in order, from 1, without gaps: checked again by `verify`.
@@ -3409,7 +3661,14 @@ fn index(l: &mut Loaded) {
             Event::StateRead { package, digest } => {
                 l.states.insert(package.clone(), digest.clone());
             }
-            Event::Wait { .. } | Event::CacheLeave { .. } => {}
+            Event::Wait { .. }
+            | Event::CacheLeave { .. }
+            | Event::Issue { .. }
+            | Event::Timer { .. }
+            | Event::Sleep { .. }
+            | Event::Resume { .. }
+            | Event::Interrupted { .. }
+            | Event::Honoured { .. } => {}
         }
     }
 }
@@ -3508,9 +3767,19 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
     let mut folds: HashMap<&str, HashSet<u32>> = HashMap::new();
     let mut fit_keys: HashSet<&str> = HashSet::new();
     let mut select_keys: HashSet<&str> = HashSet::new();
+    // The version 10 rules, and the entries in their places among the events.
+    let mut v10 = resumable::Resumable::new(l);
+    let mut entries: Vec<(usize, &str)> =
+        l.entry_at.iter().map(|(k, at)| (*at, k.as_str())).collect();
+    entries.sort_unstable();
+    let mut entries = entries.into_iter().peekable();
     for (i, ev) in l.events.iter().enumerate() {
         let at = || format!("event {}", i + 1);
         let cached = |r: Result<(), String>| r.map_err(|e| format!("{}: {e}", at()));
+        while let Some((_, key)) = entries.next_if(|(e, _)| *e <= i) {
+            v10.entry(key)?;
+        }
+        v10.check(i, ev, &nodes, &held)?;
         match ev {
             Event::CacheMiss {
                 at: a,
@@ -3758,21 +4027,29 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                 let entry = l.entries.get(key);
                 match (outcome.as_str(), digest, entry) {
                     ("drained", Some(d), Some(e)) => {
-                        let v = match &e.res {
-                            Res::Value(j) => codec::decode(j).ok(),
+                        let body = match &e.res {
+                            Res::Value(j) => Some(j.clone()),
                             Res::Blob { name, .. } => l
                                 .blobs
                                 .get(name)
                                 .and_then(Option::as_ref)
-                                .and_then(|t| json::parse(t).ok())
-                                .and_then(|j| codec::decode(&j).ok()),
+                                .and_then(|t| json::parse(t).ok()),
                             Res::Error(_) | Res::ErrorBlob { .. } => None,
                         };
+                        // A body holding an enum value is read back only in its program: its
+                        // digest is that of its text without labels, as it was taken.
+                        let v = body.and_then(|j| match codec::decode(&j) {
+                            Ok(v) => Some(value_digest(&v).hex()),
+                            Err(_) if codec::holds_variant(&j) => {
+                                Some(blake3(codec::unlabelled(&j).text().as_bytes()).hex())
+                            }
+                            Err(_) => None,
+                        });
                         // A keyed digest (a labelled answer of a headless tape) can only be
                         // checked with the session's key; its body is redacted anyway.
                         let keyed = d.starts_with("k:")
                             && matches!(&e.res, Res::Blob { name, .. } if name.starts_with("r:"));
-                        if !keyed && v.is_none_or(|v| value_digest(&v).hex() != *d) {
+                        if !keyed && v.is_none_or(|v| v != *d) {
                             return Err(format!(
                                 "{}: the drained call `{key}` does not match its response",
                                 at()
@@ -3783,9 +4060,10 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
                     ("drained", None, Some(e))
                         if matches!(e.res, Res::Error(_) | Res::ErrorBlob { .. }) => {}
                     // Never ran, or (`failed`, `unacknowledged`) was ended by the scheduler at
-                    // its bound or grace.
+                    // its bound or grace, or (`interrupted`, checked above) a restart cut it off.
                     (
-                        "aborted" | "abandoned" | "withdrawn" | "failed" | "unacknowledged",
+                        "aborted" | "abandoned" | "withdrawn" | "failed" | "unacknowledged"
+                        | "interrupted",
                         None,
                         None,
                     ) => {}
@@ -3803,8 +4081,18 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
             | Event::RaceWon { .. }
             | Event::ParFailed { .. }
             | Event::TimeoutFired { .. }
-            | Event::Skipped { .. } => {}
+            | Event::Skipped { .. }
+            | Event::Issue { .. }
+            | Event::Timer { .. }
+            | Event::Sleep { .. }
+            | Event::Resume { .. }
+            | Event::Interrupted { .. }
+            | Event::Honoured { .. } => {}
         }
+        v10.apply(ev);
+    }
+    for (_, key) in entries {
+        v10.entry(key)?;
     }
     caches.end()?;
     // The branches' step totals stay within every steps cap: the turn's, and each frame's
@@ -3868,16 +4156,18 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
     }
     // Every admitted call was completed, and has its answer or (cancelled) its outcome; every
     // re-parented call has its outcome: deleting an `ended` or `complete` line is caught.
+    v10.end()?;
     if let Some(key) = held.keys().next() {
         return Err(format!("`{key}` was admitted but never completed"));
     }
     for ev in &l.events {
         // The further tool calls of one effect (`key~i`, `dispatch_all`) share its answer
-        // or outcome.
-        let base = |k: &str| k.split_once('~').map_or(k, |(b, _)| b).to_owned();
+        // or outcome. A call refused after its last admission (a part-way refusal: `admit k`,
+        // `refuse k~1`) was never issued and records neither.
         if let Event::Admit { key, .. } = ev
-            && !l.entries.contains_key(&base(key))
-            && !l.ended.contains_key(&base(key))
+            && !l.entries.contains_key(open::base(key))
+            && !l.ended.contains_key(open::base(key))
+            && !v10.calls().refused_after_admit(key)
         {
             return Err(format!("`{key}` has neither an answer nor an outcome"));
         }

@@ -155,6 +155,7 @@ impl Str {
         }))
     }
 
+    /// The text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0.text
@@ -166,6 +167,7 @@ impl Str {
         self.0.chars
     }
 
+    /// Whether the text is all ASCII.
     #[must_use]
     pub fn is_ascii(&self) -> bool {
         self.0.ascii
@@ -446,22 +448,27 @@ fn plain(repr: Repr) -> Value {
 impl Value {
     // ---- scalars and text (never charged) ----
 
+    /// The unit value.
     #[must_use]
     pub fn unit() -> Value {
         plain(Repr::Unit)
     }
+    /// The `none` value.
     #[must_use]
     pub fn none() -> Value {
         plain(Repr::None)
     }
+    /// A boolean.
     #[must_use]
     pub fn bool(b: bool) -> Value {
         plain(Repr::Bool(b))
     }
+    /// An integer.
     #[must_use]
     pub fn int(i: i64) -> Value {
         plain(Repr::Int(i))
     }
+    /// A float.
     #[must_use]
     pub fn float(f: f64) -> Value {
         plain(Repr::Float(f))
@@ -905,6 +912,10 @@ impl Value {
     }
 
     /// A copy with each direct part replaced by `f`'s result.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per value kind, rebuilding its parts"
+    )]
     fn map_children(
         &self,
         heap: &Heap,
@@ -1062,6 +1073,7 @@ impl Value {
 
     // ---- reading ----
 
+    /// The integer, if this is one.
     #[must_use]
     pub fn as_int(&self) -> Option<i64> {
         match self.repr {
@@ -1070,6 +1082,7 @@ impl Value {
         }
     }
 
+    /// The boolean, if this is one.
     #[must_use]
     pub fn as_bool(&self) -> Option<bool> {
         match self.repr {
@@ -1078,6 +1091,7 @@ impl Value {
         }
     }
 
+    /// The float, if this is one.
     #[must_use]
     pub fn as_float(&self) -> Option<f64> {
         match self.repr {
@@ -1086,6 +1100,7 @@ impl Value {
         }
     }
 
+    /// The text, if this is a string.
     #[must_use]
     pub fn as_text(&self) -> Option<&str> {
         match &self.repr {
@@ -1094,6 +1109,7 @@ impl Value {
         }
     }
 
+    /// Whether this is `none`.
     #[must_use]
     pub fn is_none(&self) -> bool {
         matches!(self.repr, Repr::None)

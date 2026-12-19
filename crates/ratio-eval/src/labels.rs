@@ -27,6 +27,7 @@ impl Labels {
         Labels(1 << (index % 32))
     }
 
+    /// The set as a bit mask, one bit per label.
     #[must_use]
     pub const fn bits(self) -> u32 {
         self.0
@@ -38,6 +39,7 @@ impl Labels {
         self.0 == 0
     }
 
+    /// The sources of both sets together.
     #[must_use]
     pub const fn union(self, other: Labels) -> Labels {
         Labels(self.0 | other.0)

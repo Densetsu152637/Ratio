@@ -237,6 +237,7 @@ impl std::fmt::Debug for Guard {
 }
 
 impl Guard {
+    /// A guard around `inner`, not yet in test mode.
     #[must_use]
     pub fn new(inner: Arc<dyn Host>) -> Guard {
         Guard {

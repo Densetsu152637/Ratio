@@ -3,7 +3,12 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## Unreleased
+## 0.8.0 (unreleased)
+
+Spec drafts 0.48 and 0.49. A minor version: new public API (`Prepared::enum_value`), `HOST_API_VERSION` 6
+(the hard thinking cap, a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
+to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
+`context.pending` (an empty list when nothing is pending).
 
 ### Added
 
@@ -13,6 +18,57 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
   advisory and a `log.warn` event names the model once per call site. The cap is not part of a request's tape
   digest (a cap on `opts` is digested with them as before), so every existing tape replays. Chosen over a `think.steps(visible: false)` default
   because the cap must hold for every call, not only for programs that use `think.steps`.
+- `model.loop` is evaluated (it raised `Unsupported`). Each step is a `model.chat` and, when the
+  reply has tool calls, a `tools.dispatch_all` of them, made at the loop's call site as the
+  written-out calls would be, so they are admitted, charged, permission-checked, guarded and
+  taped as those calls and replay from the tape. A host needs no new method: `chat` with tool
+  calls, the typed tool answers of host API 5 and an answer to `context.pending` are enough. It stops on a reply without tool
+  calls (`done`), after `max_steps` model calls (`max_steps`, with the last step's calls
+  answered), or when `until` holds after a step (`until`); `max_steps` below 1 is `Invalid`
+  (unlike `std:default`'s `run`, which stops at once). As in `run`, a reply without calls is
+  followed by `context.pending(conv)`, and a pending steering message keeps the loop going for
+  another step.
+- `Prepared::enum_value(enum, variant, payload)`: a host builds a value of any prelude enum
+  (`PermissionMode`, `Effort`, `StepStatus`, `PendingKind`, `Access`, ...), with a record payload
+  for a variant that has one, so the enum fields of `session.info`, `session.plan` and
+  `context.pending` match `is` and `match` instead of arriving as text. As in a record literal,
+  a payload may leave out only optional fields.
+
+### Changed
+
+- Tape version 10 (stage 27, resume by replay, slice S1). A recording writes an `issue` event
+  (the call's key and built-in) immediately before every input-bearing call that has no
+  admission (operations, `session.ask`, approvals, `declassify`, a program's count), a `timer`
+  event at every `with timeout` scope entry and a `sleep` event at every sleep or retry backoff.
+  The format also holds the lines a resumed turn will write: `resume`, `interrupted`,
+  `honoured` and the `ended` outcome `interrupted`, each with its load rules. On load, every
+  entry of a version 10 tape (but a session-cache hit's) must follow its `admit` or `issue`.
+  Versions 8 and 9 still read and replay (`READS_TAPE_VERSIONS` is `[8, 9, 10]`); the new
+  `RESUMES_TAPE_VERSIONS` is `[10]`. `tape::Event` is `#[non_exhaustive]`.
+- `TAPE_VERSION` 10, enum values: an enum value in a host answer is taped by its enum's and its variant's
+  names (`["e","PendingKind","steering"]`) and rebuilt in the program on replay; versions 8 and
+  9 still read, and a version 9 reader refuses a version 10 tape. An answer a recording cannot
+  write now fails the turn (it was left off the tape, so only a replay found it missing).
+  Version 10 is shared with R-27's resume by replay.
+- Every prelude enum is lowered into every program, so a host can build values of enums a
+  program does not name (no IR hash changes: the canonical form names only the enums a package
+  refers to). `LoopStop` joins `RUNTIME_ENUMS`.
+
+### Fixed
+
+- `context.safe_point` and `context.compact` reach the host. They were declared with the `model`
+  effect kind, so a call was routed to the model path, found no rendered request and failed
+  `Unsupported` ("reaches no host") instead of being asked of the host. They are now plain
+  engine operations like the other `context.*` built-ins. Their results stay stated (a steering
+  text is another agent's, so it still cannot feed `formal.eval`, `C0058`), `compact` is
+  admitted for, and charged, the one model call it always makes against the frame's
+  `model_calls` budget, and they no longer count as `model` effects in a harness's effect
+  summary.
+- Every closure hash changes (it names the digest of the built-in table, which the two
+  declarations changed), so every `scorer_hash` in a saved evaluation report or baseline must be
+  regenerated; the conformance reports are.
+- A complete tape holding a part-way refusal (`admit k`, `refuse k~1`, no entry: a refused call
+  records none) no longer fails its own end-of-tape check.
 
 ## 0.7.0
 

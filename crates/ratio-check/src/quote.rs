@@ -4,9 +4,8 @@
 //! place that keeps a value past the call that checked it, or reads it from outside, may hold
 //! one: a package's `state`, an entry's parameters and result (`@turn` and `@task`). The call
 //! sites that restore a value (`json.decode`, `cached`, `memo`, `once`) are checked at the call
-//! (`call.rs`); a `run_harness` argument is refused at run time (`ratio::offerable`).
+//! (`call/`); a `run_harness` argument is refused at run time (`ratio::offerable`).
 
-use ratio_names::ModuleId;
 use ratio_syntax::ast::ItemKind;
 
 use crate::check::Checker;
@@ -17,11 +16,8 @@ use crate::types::Ty;
 impl Checker<'_> {
     /// `C0054` on the `state` declarations and the entries of every checked module.
     pub(crate) fn quote_rules(&mut self) {
-        for m in 0..self.loaded.modules.len() {
-            if !self.checked[m] {
-                continue;
-            }
-            let module = ModuleId(m);
+        for module in self.checked_modules() {
+            let m = module.0;
             let loaded = self.loaded;
             for (index, item) in loaded.modules[m].ast.items.iter().enumerate() {
                 match &item.kind {
@@ -112,11 +108,8 @@ impl Checker<'_> {
     /// `C0057` on the `state` declarations and the entries of every checked module: nothing
     /// there can check that an evaluator made a `Computed`.
     pub(crate) fn computed_rules(&mut self) {
-        for m in 0..self.loaded.modules.len() {
-            if !self.checked[m] {
-                continue;
-            }
-            let module = ModuleId(m);
+        for module in self.checked_modules() {
+            let m = module.0;
             let loaded = self.loaded;
             for (index, item) in loaded.modules[m].ast.items.iter().enumerate() {
                 let r = ItemRef {

@@ -427,6 +427,10 @@ fn name_arg<'a>(
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "a straight-line hunk walk over two sequences; the loop state is shared by every step"
+)]
 pub(super) fn unified(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let (a, b) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
     let (ctx, from, to) = (opt(args, 2), opt(args, 3), opt(args, 4));
@@ -576,6 +580,10 @@ fn clip(s: &str) -> String {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "a straight-line hunk replay with shared cursor state"
+)]
 pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let (t, p) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
     let labels = t.labels | p.labels;

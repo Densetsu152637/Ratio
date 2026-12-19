@@ -13,6 +13,7 @@
 //! too ([`think`]), and those that fan out start the scheduler's constructs (`par`, `par_fold`)
 //! with function values the interpreter makes itself ([`native`]).
 
+mod agent;
 mod answer;
 mod ask;
 mod cascade;
@@ -296,6 +297,9 @@ pub(crate) fn effect_task(
     };
     if &**builtin == "model.stream" {
         return stream::start(c, heap).map(Some);
+    }
+    if &**builtin == "model.loop" {
+        return agent::start(c, heap).map(Some);
     }
     if &**builtin == "model.cascade" {
         return cascade::start(c, heap).map(Some);

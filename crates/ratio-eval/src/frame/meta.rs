@@ -72,6 +72,10 @@ fn list(heap: &Heap, items: Vec<Value>) -> Result<Value, Fault> {
 }
 
 /// The value `builtin` reads from the top frame.
+#[allow(
+    clippy::too_many_lines,
+    reason = "a table of the frame built-ins: one arm per built-in"
+)]
 pub(crate) fn answer(
     p: &Prepared,
     heap: &Heap,

@@ -208,6 +208,10 @@ impl Plan {
     /// A section that does not render, an `image` section (`Unsupported`; `Invalid` under an
     /// estimate), a `context` section that is a conversation handle, or more than
     /// [`MAX_UNITS`] units.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "validates and sizes every kind of section in one pass"
+    )]
     pub(crate) fn new(
         p: &Prepared,
         v: &Value,

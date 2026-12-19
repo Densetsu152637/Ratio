@@ -240,6 +240,9 @@ struct Scheduler {
     tape: Option<Arc<dyn Tape>>,
     finished: Option<Finished>,
     started: Instant,
+    /// The latest time recorded on the tape (`timer`, `sleep`), in microseconds since
+    /// `started`.
+    tape_us: u64,
     yields: u64,
     /// A divergence that ends the evaluation at once.
     abort: Option<RtError>,
@@ -317,6 +320,7 @@ impl Evaluation {
                 tape: None,
                 finished: None,
                 started,
+                tape_us: 0,
                 yields: 0,
                 abort: None,
                 peak_running: 0,
@@ -360,6 +364,7 @@ impl Evaluation {
     #[must_use]
     pub fn with_tape(mut self, tape: Arc<dyn Tape>) -> Evaluation {
         let root = self.machine().frame().clone();
+        tape.program(self.machine().prepared());
         tape.turn_start(self.s.host.seed(), &root);
         // A replay's frames open with the rooms the recording's did.
         if tape.replaying()
@@ -486,6 +491,22 @@ fn model_max_tokens(call: &mut Call) -> Option<&mut Option<u64>> {
     match call {
         Call::Model(m) | Call::Stream(m) => Some(&mut m.max_tokens),
         Call::Chat(_, c) => Some(&mut c.max_tokens),
+        _ => None,
+    }
+}
+
+/// Whether an operation is `context.compact`, whose compactor makes model calls the host runs.
+fn is_compaction(o: &crate::host::Operation) -> bool {
+    &*o.builtin == "context.compact"
+}
+
+/// The model (`None`: the default) and the number of model calls a call is admitted for before
+/// it runs: an embedding's batches, and the one model call a compaction always makes. Any other
+/// call is admitted by its own rule.
+fn model_floor(call: &Call) -> Option<(Option<crate::host::ModelRef>, u64)> {
+    match call {
+        Call::Embed(texts, model) => Some((model.clone(), embed_calls(texts.len()))),
+        Call::Op(o) if is_compaction(o) => Some((None, 1)),
         _ => None,
     }
 }
@@ -1018,6 +1039,7 @@ impl Scheduler {
         let t = &mut self.tasks[id];
         t.scopes
             .retain(|(s, _, _)| live.iter().any(|l| l.id == s.id));
+        let mut entered = Vec::new();
         for s in live {
             if t.scopes.iter().any(|(x, _, _)| x.id == s.id) {
                 continue;
@@ -1026,8 +1048,30 @@ impl Scheduler {
             let at = now + d;
             // Replay ignores deadlines: a timeout fires where the tape says.
             let timer = (!replaying).then(|| self.host.timer(at));
+            entered.push(s.id);
             t.scopes.push((s, at, timer));
         }
+        // Each scope entered, with when (version 10): a resumed turn measures it from there.
+        if !entered.is_empty() && !replaying {
+            let branch = self.tasks[id].label.to_string();
+            let us = self.tape_us(now);
+            for scope in entered {
+                self.record(Event::Timer {
+                    branch: branch.clone(),
+                    scope,
+                    us,
+                });
+            }
+        }
+    }
+
+    /// The time `now` as the tape records it: microseconds since the turn started, never
+    /// before a time recorded earlier (a host's clock is not trusted to be monotonic).
+    pub(super) fn tape_us(&mut self, now: Instant) -> u64 {
+        let us = u64::try_from(now.saturating_duration_since(self.started).as_micros())
+            .unwrap_or(u64::MAX);
+        self.tape_us = self.tape_us.max(us);
+        self.tape_us
     }
 
     fn deadline(&self, id: TaskId) -> Option<Instant> {
@@ -1357,6 +1401,11 @@ impl Scheduler {
                 return;
             }
         };
+        // The write-ahead line of a call with no admission (version 10), before the host is
+        // asked: a call that may have been issued always has its line on the tape.
+        if let Some(ev) = crate::tape::issue_event(&key, &call) {
+            self.record(ev);
+        }
         let token = CancelToken::new();
         let ecx = EffectCtx {
             key,
@@ -1463,7 +1512,15 @@ impl Scheduler {
             Call::Approve(a) => answer(host.approve(frame, ecx, a), |b| {
                 (Value::bool(b), Amounts::default())
             }),
-            Call::Op(o) => answer(host.operate(frame, ecx, o), |v| (v, Amounts::default())),
+            Call::Op(o) => {
+                // A compaction is charged the model call it was admitted for; the compactor's
+                // further calls (up to six) and its tokens are the host's, not reported to it.
+                let charge = Amounts {
+                    model_calls: u64::from(is_compaction(&o)),
+                    ..Amounts::default()
+                };
+                answer(host.operate(frame, ecx, o), move |v| (v, charge))
+            }
             Call::Event(_) | Call::Unknown(_) | Call::StreamNext | Call::StreamCancel => return,
         };
         // A drain call is bound by the scheduler too: failed at its declared bound.
@@ -1541,6 +1598,7 @@ impl Scheduler {
                 Call::Tool(_, n) => *n,
                 Call::Model(_) | Call::Stream(_) | Call::Chat(..) => 1,
                 Call::Embed(texts, _) => embed_calls(texts.len()),
+                Call::Op(o) if is_compaction(o) => 1,
                 _ => return Ok(Vec::new()),
             };
             // The replay holds what the recording held, and (`complete`) charges what it
@@ -1646,17 +1704,20 @@ impl Scheduler {
                 Ok(held)
             }
             // An embedding is ⌈n / 16⌉ model calls (chapter 06, `model.embed`), each admitted
-            // for its share of the input and one output token.
-            Call::Embed(texts, model) => {
-                let name = model
-                    .clone()
-                    .unwrap_or_else(|| crate::host::ModelRef(Arc::from("default")));
+            // for its share of the input and one output token. A compaction (`context.compact`,
+            // `model ×1..6`) is admitted for the one model call it always makes, on the
+            // default model.
+            Call::Embed(..) | Call::Op(_) => {
+                // Any other operation admits nothing.
+                let Some((model, calls)) = model_floor(call) else {
+                    return Ok(Vec::new());
+                };
+                let name = model.unwrap_or_else(|| crate::host::ModelRef(Arc::from("default")));
                 let card = self
                     .host
                     .resolve_model(frame, &name)
                     .map_err(|e| Refusal(self.rt(id, e, loc)))?
                     .card;
-                let calls = embed_calls(texts.len());
                 let mut held: Vec<Reservation> = Vec::new();
                 let release = |s: &Self, held: &[Reservation]| {
                     for (j, h) in held.iter().enumerate() {
@@ -1750,7 +1811,6 @@ impl Scheduler {
                 }
             }
             Call::Approve(_)
-            | Call::Op(_)
             | Call::Count(..)
             | Call::Event(_)
             | Call::Unknown(_)
@@ -2669,8 +2729,13 @@ impl Scheduler {
         // can check the outcome against it.
         if outcome == CancelOutcome::Drained
             && let Some(t) = &self.tape
+            && let Err(msg) = t.answered(&d.call.req, &a.result)
+            && !t.replaying()
+            && self.abort.is_none()
         {
-            let _ = t.answered(&d.call.req, &a.result);
+            // An answer the recording cannot write fails the turn (a replay reports its own
+            // divergence).
+            self.abort = Some(self.fault(0, &msg));
         }
         let digest = match &a.result {
             Ok(v) => self.tape.as_ref().map(|t| t.value_digest(v)),
