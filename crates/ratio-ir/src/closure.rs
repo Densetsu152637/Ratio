@@ -54,7 +54,24 @@ pub fn closure_text(program: &Program, loaded: &Loaded, package: usize) -> Optio
         .map(|(i, p)| (p.name.as_str(), i))
         .collect();
     let root = program.packages.get(package)?;
-    // Every module the package's modules reach through imports.
+    let seen = reachable_modules(root, loaded)?;
+    let members = seen
+        .iter()
+        .map(|m| Some(*index.get(program.modules.get(*m)?.package.as_str())?))
+        .collect::<Option<BTreeSet<usize>>>()?;
+    let mut out = closure_header(&root.name);
+    let mut lines: Vec<(String, String)> = members
+        .into_iter()
+        .map(|p| package_line(&program.packages[p], loaded))
+        .collect();
+    lines.sort();
+    out.extend(lines.into_iter().map(|(_, line)| line + "\n"));
+    Some(out)
+}
+
+/// Every module the package's modules reach through imports; `None` when an import names a
+/// module `loaded` does not hold.
+fn reachable_modules(root: &crate::ir::Package, loaded: &Loaded) -> Option<BTreeSet<usize>> {
     let mut seen: BTreeSet<usize> = BTreeSet::new();
     let mut work: Vec<usize> = root.modules.iter().map(|&m| m as usize).collect();
     while let Some(m) = work.pop() {
@@ -63,10 +80,12 @@ pub fn closure_text(program: &Program, loaded: &Loaded, package: usize) -> Optio
         }
         work.extend(loaded.modules.get(m)?.imports.values().map(|t| t.0));
     }
-    let mut members: BTreeSet<usize> = BTreeSet::new();
-    for m in &seen {
-        members.insert(*index.get(program.modules.get(*m)?.package.as_str())?);
-    }
+    Some(seen)
+}
+
+/// The closure text's first lines: its version, the versions and digests it depends on, and
+/// the root package.
+fn closure_header(root: &str) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "ratio-closure {CLOSURE_VERSION}");
     let _ = writeln!(out, "ratio-ir {IR_VERSION}");
@@ -77,43 +96,40 @@ pub fn closure_text(program: &Program, loaded: &Loaded, package: usize) -> Optio
     let _ = writeln!(out, "authored-rules {rules}");
     let framing = ratio_check::hex(&crate::prompts::framing_digest());
     let _ = writeln!(out, "framing {framing}");
-    let _ = writeln!(out, "root {}", quote(&root.name));
-    let mut lines: Vec<(String, String)> = Vec::with_capacity(members.len());
-    for p in members {
-        let package = &program.packages[p];
-        // The package's entry module is its first in load order: the one its `meta` is in.
-        let version = package
-            .modules
-            .first()
-            .and_then(|&m| loaded.modules.get(m as usize))
-            .and_then(|m| version_of(&m.ast))
-            .map(|v| v.to_string())
-            .unwrap_or_default();
-        lines.push((
-            package.name.clone(),
-            format!(
-                "package {} {} {}",
-                quote(&package.name),
-                quote(&version),
-                ratio_check::hex(&package.hash)
-            ),
-        ));
-    }
-    lines.sort();
-    for (_, line) in lines {
-        out.push_str(&line);
-        out.push('\n');
-    }
-    Some(out)
+    let _ = writeln!(out, "root {}", quote(root));
+    out
+}
+
+/// A member package's line, with its name to sort by.
+fn package_line(package: &crate::ir::Package, loaded: &Loaded) -> (String, String) {
+    // The package's entry module is its first in load order: the one its `meta` is in.
+    let version = package
+        .modules
+        .first()
+        .and_then(|&m| loaded.modules.get(m as usize))
+        .and_then(|m| version_of(&m.ast))
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    (
+        package.name.clone(),
+        format!(
+            "package {} {} {}",
+            quote(&package.name),
+            quote(&version),
+            ratio_check::hex(&package.hash)
+        ),
+    )
 }
 
 /// Sets every package's closure hash (after the IR hashes are computed); `None` when a
 /// closure cannot be written (never for the load the program was lowered from), so no
 /// package is ever left with a placeholder hash.
 pub(crate) fn finish(program: &mut Program, loaded: &Loaded) -> Option<()> {
-    for p in 0..program.packages.len() {
-        let text = closure_text(program, loaded, p)?;
-        program.packages[p].closure_hash = ratio_check::sha256(text.as_bytes());
+    let hashes = (0..program.packages.len())
+        .map(|p| closure_text(program, loaded, p).map(|text| ratio_check::sha256(text.as_bytes())))
+        .collect::<Option<Vec<_>>>()?;
+    for (package, hash) in program.packages.iter_mut().zip(hashes) {
+        package.closure_hash = hash;
     }
     Some(())
 }

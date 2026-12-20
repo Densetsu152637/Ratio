@@ -208,52 +208,69 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
     }
     let mut packages: Vec<Package> = Vec::new();
     for (i, m) in loaded.modules.iter().enumerate() {
-        l.module = ModuleId(i);
-        let package = m.package.to_string();
-        let mut items = Vec::with_capacity(m.ast.items.len());
-        let has_table = checked
-            .table(ModuleId(i))
-            .is_some_and(|t| !t.items.is_empty())
-            || m.ast.items.is_empty();
-        for (index, item) in m.ast.items.iter().enumerate() {
-            items.push(if has_table {
-                l.item(index, item)?
-            } else {
-                None
-            });
-            if has_table && let ast::ItemKind::Harness(decl) = &item.kind {
-                l.signature(i, index, item, decl)?;
-            }
-        }
-        l.prog.modules.push(Module {
-            package: package.clone(),
-            path: m.path.to_string(),
-            items,
-        });
-        let index = u32::try_from(i).unwrap_or(u32::MAX);
-        match packages.iter_mut().find(|p| p.name == package) {
-            Some(p) => p.modules.push(index),
-            None => packages.push(Package {
-                guarantees: checked
-                    .guarantees
-                    .iter()
-                    .filter(|g| g.package == package)
-                    .map(ratio_check::Guarantee::ir_line)
-                    .collect(),
-                name: package,
-                modules: vec![index],
-                hash: [0; 32],
-                closure_hash: [0; 32],
-                overlay_hash: [0; 32],
-                authored: matches!(m.package.source, ratio_names::Source::Authored(_)),
-            }),
-        }
+        l.lower_module(i, m)?;
+        add_to_package(&mut packages, checked, i, m);
     }
     l.prog.packages = packages;
     Ok(l.prog)
 }
 
+/// Records module `i` (`m`) in the package it belongs to, starting the package at its first.
+fn add_to_package(
+    packages: &mut Vec<Package>,
+    checked: &Checked,
+    i: usize,
+    m: &ratio_names::LoadedModule,
+) {
+    let package = m.package.to_string();
+    let index = u32::try_from(i).unwrap_or(u32::MAX);
+    match packages.iter_mut().find(|p| p.name == package) {
+        Some(p) => p.modules.push(index),
+        None => packages.push(Package {
+            guarantees: checked
+                .guarantees
+                .iter()
+                .filter(|g| g.package == package)
+                .map(ratio_check::Guarantee::ir_line)
+                .collect(),
+            name: package,
+            modules: vec![index],
+            hash: [0; 32],
+            closure_hash: [0; 32],
+            overlay_hash: [0; 32],
+            authored: matches!(m.package.source, ratio_names::Source::Authored(_)),
+        }),
+    }
+}
+
 impl Lowerer<'_> {
+    /// Lowers module `i` (`m`) and adds it to the program.
+    fn lower_module(&mut self, i: usize, m: &ratio_names::LoadedModule) -> Res_<()> {
+        self.module = ModuleId(i);
+        let has_table = self
+            .checked
+            .table(ModuleId(i))
+            .is_some_and(|t| !t.items.is_empty())
+            || m.ast.items.is_empty();
+        let mut items = Vec::with_capacity(m.ast.items.len());
+        for (index, item) in m.ast.items.iter().enumerate() {
+            items.push(if has_table {
+                self.item(index, item)?
+            } else {
+                None
+            });
+            if has_table && let ast::ItemKind::Harness(decl) = &item.kind {
+                self.signature(i, index, item, decl)?;
+            }
+        }
+        self.prog.modules.push(Module {
+            package: m.package.to_string(),
+            path: m.path.to_string(),
+            items,
+        });
+        Ok(())
+    }
+
     fn table(&self) -> &ModuleTable {
         // A module without a table lowers no items, so this is reached only with one.
         &self.checked.tables[self.module.0]

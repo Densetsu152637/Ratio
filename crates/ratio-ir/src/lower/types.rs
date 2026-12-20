@@ -106,24 +106,7 @@ impl Lowerer<'_> {
             Ty::List(t) => Type::List(self.type_index(t)?),
             Ty::Map(k, v) => Type::Map(self.type_index(k)?, self.type_index(v)?),
             Ty::Tuple(ts) => Type::Tuple(self.type_list(&ts)?),
-            Ty::Record(fields) => {
-                let metas = self.checked.types.field_meta(id).map(<[_]>::to_vec);
-                let mut out = Vec::with_capacity(fields.len());
-                for (i, f) in fields.iter().enumerate() {
-                    let meta = metas
-                        .as_ref()
-                        .and_then(|m| m.get(i))
-                        .map(meta_text)
-                        .unwrap_or_default();
-                    out.push(FieldType {
-                        name: f.name.to_string(),
-                        ty: self.type_index(f.ty)?,
-                        optional: f.optional,
-                        meta,
-                    });
-                }
-                Type::Record(out)
-            }
+            Ty::Record(fields) => self.record_type(id, &fields)?,
             Ty::Enum(e, args) => Type::Enum(self.enum_index(e)?, self.type_list(&args)?),
             Ty::Untrusted(t) => Type::Untrusted(self.type_index(t)?),
             Ty::Secret(t) => Type::Secret(self.type_index(t)?),
@@ -135,6 +118,29 @@ impl Lowerer<'_> {
         let i = self.intern_type(t);
         self.type_ids.insert(id, i);
         Ok(i)
+    }
+
+    /// The record type `id` with the given fields, each with its schema refinements.
+    fn record_type(&mut self, id: TypeId, fields: &[ratio_check::Field]) -> Res_<Type> {
+        let metas = self.checked.types.field_meta(id).map(<[_]>::to_vec);
+        fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let meta = metas
+                    .as_ref()
+                    .and_then(|m| m.get(i))
+                    .map(meta_text)
+                    .unwrap_or_default();
+                Ok(FieldType {
+                    name: f.name.to_string(),
+                    ty: self.type_index(f.ty)?,
+                    optional: f.optional,
+                    meta,
+                })
+            })
+            .collect::<Res_<Vec<_>>>()
+            .map(Type::Record)
     }
 
     pub(super) fn type_list(&mut self, ts: &[TypeId]) -> Res_<Vec<u32>> {

@@ -92,21 +92,22 @@ impl Registry for FsRegistry {
 pub fn read_under(root: &Path, path: &RelPath, max_bytes: usize) -> Result<Vec<u8>, RegistryError> {
     check_root(root)?;
     let components: Vec<&str> = path.as_str().split('/').collect();
-    let mut here = root.to_path_buf();
-    let mut seen: Option<Metadata> = None;
-    for (i, name) in components.iter().enumerate() {
-        let last = i + 1 == components.len();
-        let (next, meta) = exact_child(&here, name)?;
-        if last {
-            if !meta.is_file() {
-                return Err(RegistryError::NotFound);
+    let (here, seen) = components.iter().enumerate().try_fold(
+        (root.to_path_buf(), None::<Metadata>),
+        |(here, _), (i, name)| {
+            let (next, meta) = exact_child(&here, name)?;
+            let fits = if i + 1 == components.len() {
+                meta.is_file()
+            } else {
+                meta.is_dir()
+            };
+            if fits {
+                Ok((next, Some(meta)))
+            } else {
+                Err(RegistryError::NotFound)
             }
-        } else if !meta.is_dir() {
-            return Err(RegistryError::NotFound);
-        }
-        here = next;
-        seen = Some(meta);
-    }
+        },
+    )?;
     let seen = seen.ok_or(RegistryError::NotFound)?;
     let mut file = open_no_follow(&here)?;
     let opened = file.metadata().map_err(|_| RegistryError::Other)?;
@@ -152,19 +153,21 @@ pub fn check_root(root: &Path) -> Result<(), RegistryError> {
 /// The entry of folder `dir` spelt exactly `name`, and its metadata, not following it.
 fn exact_child(dir: &Path, name: &str) -> Result<(PathBuf, Metadata), RegistryError> {
     let listing = fs::read_dir(dir).map_err(|_| RegistryError::Other)?;
-    for entry in listing {
-        let entry = entry.map_err(|_| RegistryError::Other)?;
-        if entry.file_name().to_str() != Some(name) {
-            continue;
-        }
-        let path = entry.path();
-        let meta = fs::symlink_metadata(&path).map_err(|_| RegistryError::Other)?;
-        if is_link(&meta) || entry.file_type().is_ok_and(|t| t.is_symlink()) {
-            return Err(RegistryError::Link);
-        }
-        return Ok((path, meta));
+    let mut spelt = listing.filter(|entry| {
+        entry
+            .as_ref()
+            .map_or(true, |e| e.file_name().to_str() == Some(name))
+    });
+    let Some(entry) = spelt.next() else {
+        return Err(RegistryError::NotFound);
+    };
+    let entry = entry.map_err(|_| RegistryError::Other)?;
+    let path = entry.path();
+    let meta = fs::symlink_metadata(&path).map_err(|_| RegistryError::Other)?;
+    if is_link(&meta) || entry.file_type().is_ok_and(|t| t.is_symlink()) {
+        return Err(RegistryError::Link);
     }
-    Err(RegistryError::NotFound)
+    Ok((path, meta))
 }
 
 #[cfg(windows)]
