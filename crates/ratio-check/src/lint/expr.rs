@@ -30,20 +30,8 @@ impl Checker<'_> {
             ExprKind::Break(x) => self.ex_break(st, x.as_deref()),
             // Every part is walked (for its effects), so no short circuit.
             ExprKind::Tuple(xs) => self.siblings(st, xs.iter()),
-            ExprKind::Par(xs) | ExprKind::Race(xs) => {
-                let mut d = Flow::CLEAN;
-                for x in xs {
-                    d |= self.ex(st, x);
-                }
-                d
-            }
-            ExprKind::List(items) => {
-                let mut d = Flow::CLEAN;
-                for x in items {
-                    d |= self.ex(st, &x.expr);
-                }
-                d
-            }
+            ExprKind::Par(xs) | ExprKind::Race(xs) => self.ex_all(st, xs.iter()),
+            ExprKind::List(items) => self.ex_all(st, items.iter().map(|x| &x.expr)),
             ExprKind::Record(lit) | ExprKind::Variant { fields: lit, .. } => {
                 self.fields(st, &lit.fields)
             }
@@ -77,26 +65,13 @@ impl Checker<'_> {
                 body,
             } => self.ex_for(st, pattern, iter, body),
             ExprKind::While { cond, body } => self.ex_while(st, cond, body),
-            ExprKind::Repeat { count, body } => {
-                let c = self.ex(st, count);
-                st.breaks.push(Flow::CLEAN);
-                Self::sguarded(st, c.choice(), |st| self.lint_block(st, body));
-                st.breaks.pop();
-                Flow::CLEAN
-            }
+            ExprKind::Repeat { count, body } => self.ex_repeat(st, count, body),
             ExprKind::Try { body, catch } => self.ex_try(st, body, catch),
             ExprKind::WithTimeout {
                 duration,
                 body,
                 else_,
-            } => {
-                self.ex(st, duration);
-                let a = self.lint_block(st, body);
-                match else_ {
-                    Some(b) => self.lint_block(st, b) | a,
-                    None => a,
-                }
-            }
+            } => self.ex_timeout(st, duration, body, else_.as_ref()),
             ExprKind::With { config, body } => {
                 self.fields(st, &config.fields);
                 self.lint_block(st, body)
@@ -104,6 +79,40 @@ impl Checker<'_> {
             ExprKind::Closure { params, body } => self.ex_closure(st, e, params, body),
             ExprKind::FnExpr { params, body, .. } => self.ex_fn_expr(st, e, params, body),
             ExprKind::Prompt(body) => self.prompt(st, body),
+        }
+    }
+
+    /// The joined flow of expressions that are all walked (for their effects), in order.
+    fn ex_all<'e>(&self, st: &mut St<'_>, xs: impl Iterator<Item = &'e Expr>) -> Flow {
+        let mut d = Flow::CLEAN;
+        for x in xs {
+            d |= self.ex(st, x);
+        }
+        d
+    }
+
+    /// `repeat n { … }`: the count's flow guards the body.
+    fn ex_repeat(&self, st: &mut St<'_>, count: &Expr, body: &ast::Block) -> Flow {
+        let c = self.ex(st, count);
+        st.breaks.push(Flow::CLEAN);
+        Self::sguarded(st, c.choice(), |st| self.lint_block(st, body));
+        st.breaks.pop();
+        Flow::CLEAN
+    }
+
+    /// `with_timeout d { … } else { … }`.
+    fn ex_timeout(
+        &self,
+        st: &mut St<'_>,
+        duration: &Expr,
+        body: &ast::Block,
+        else_: Option<&ast::Block>,
+    ) -> Flow {
+        self.ex(st, duration);
+        let a = self.lint_block(st, body);
+        match else_ {
+            Some(b) => self.lint_block(st, b) | a,
+            None => a,
         }
     }
 

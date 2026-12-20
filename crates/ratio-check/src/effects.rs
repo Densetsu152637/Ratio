@@ -59,6 +59,16 @@ impl Checker<'_> {
     /// Reports effects in constant expressions and constant cycles.
     pub(crate) fn effects(&mut self) {
         let impure = self.impure_functions();
+        self.constant_effects(&impure);
+        self.where_effects(&impure);
+        self.constant_cycles();
+        self.branch_state_writes();
+        self.effectful_until(&impure);
+    }
+
+    /// Reports (`EffectInConstant`) the effects a constant, a state declaration or a harness's
+    /// configuration makes, in item order.
+    fn constant_effects(&mut self, impure: &HashSet<ItemRef>) {
         let constants: Vec<(ItemRef, bool)> = self
             .logs
             .keys()
@@ -113,6 +123,10 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    /// Reports the effectful calls of `where` bindings, which are evaluated before the body.
+    fn where_effects(&mut self, impure: &HashSet<ItemRef>) {
         let mut wheres: Vec<(ItemRef, Vec<(ItemRef, Span)>)> = self
             .where_calls
             .iter()
@@ -136,9 +150,6 @@ impl Checker<'_> {
                 }
             }
         }
-        self.constant_cycles();
-        self.branch_state_writes();
-        self.effectful_until(&impure);
     }
 
     /// Reports (`C0041`) every function or harness called or named inside `model.stream`'s
