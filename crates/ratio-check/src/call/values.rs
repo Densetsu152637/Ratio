@@ -49,25 +49,8 @@ impl Checker<'_> {
         args: &[Arg],
     ) -> TypeId {
         let origin = b.origin();
-        let t = self.types.resolve(t);
-        let (params, ret, harness) = match self.types.get(t).clone() {
-            Ty::Fn(ps, r) => (ps.to_vec(), r, false),
-            Ty::Harness(ps, r) => (ps.to_vec(), r, true),
-            Ty::Error => {
-                self.unchecked_args(b, args);
-                return TypeId::ERROR;
-            }
-            _ => {
-                let shown = self.types.display(t);
-                self.report(
-                    origin,
-                    Code::NotCallable,
-                    span,
-                    format!("a value of type `{shown}` cannot be called"),
-                );
-                self.unchecked_args(b, args);
-                return TypeId::ERROR;
-            }
+        let Some((params, ret, harness)) = self.value_shape(b, span, t, args) else {
+            return TypeId::ERROR;
         };
         if !type_args.is_empty() {
             self.report(
@@ -89,6 +72,61 @@ impl Checker<'_> {
                 ),
             );
         }
+        let slots = self.value_args(b, receiver, args, &params);
+        self.log_value_call(b, span, harness);
+        let ret = self.secret_carrying_return(b, receiver, args, ret);
+        self.table(b.module).calls.insert(
+            Key::from(span),
+            CallInfo {
+                callee: None,
+                type_args: Vec::new(),
+                args: slots,
+            },
+        );
+        ret
+    }
+
+    /// The parameters, return type and harness-ness of a callable value's type; `None` (after
+    /// the report and the unchecked arguments) where it cannot be called.
+    fn value_shape(
+        &mut self,
+        b: &mut Body,
+        span: Span,
+        t: TypeId,
+        args: &[Arg],
+    ) -> Option<(Vec<TypeId>, TypeId, bool)> {
+        let t = self.types.resolve(t);
+        match self.types.get(t).clone() {
+            Ty::Fn(ps, r) => Some((ps.to_vec(), r, false)),
+            Ty::Harness(ps, r) => Some((ps.to_vec(), r, true)),
+            Ty::Error => {
+                self.unchecked_args(b, args);
+                None
+            }
+            _ => {
+                let shown = self.types.display(t);
+                self.report(
+                    b.origin(),
+                    Code::NotCallable,
+                    span,
+                    format!("a value of type `{shown}` cannot be called"),
+                );
+                self.unchecked_args(b, args);
+                None
+            }
+        }
+    }
+
+    /// Checks the arguments of a call of a function value against its parameters, and gives each
+    /// argument's source.
+    fn value_args(
+        &mut self,
+        b: &mut Body,
+        receiver: Option<(TypeId, Span)>,
+        args: &[Arg],
+        params: &[TypeId],
+    ) -> Vec<ArgSource> {
+        let origin = b.origin();
         let mut slots = Vec::new();
         let mut want = params.iter().copied();
         if let Some((rt, at)) = receiver {
@@ -116,33 +154,35 @@ impl Checker<'_> {
                 }
             }
         }
-        self.log_value_call(b, span, harness);
+        slots
+    }
+
+    /// The return type of a call of a function value: wrapped in `Secret` when an argument holds
+    /// a secret and the result can carry data.
+    fn secret_carrying_return(
+        &mut self,
+        b: &Body,
+        receiver: Option<(TypeId, Span)>,
+        args: &[Arg],
+        ret: TypeId,
+    ) -> TypeId {
         let given: Vec<TypeId> = receiver
             .map(|(rt, _)| rt)
             .into_iter()
             .chain(
                 args.iter()
-                    .filter_map(|a| self.tables[b.module.0].type_at(a.value.span)),
+                    .filter_map(|a| self.table_of(b.module).type_at(a.value.span)),
             )
             .collect();
         let secret_arg = given.into_iter().any(|t| {
             let t = self.types.resolve(t);
             self.types.secret_inside(t)
         });
-        let ret = if secret_arg && carries_data(ret) && !self.types.secret_inside(ret) {
+        if secret_arg && carries_data(ret) && !self.types.secret_inside(ret) {
             self.types.secret(ret)
         } else {
             ret
-        };
-        self.table(b.module).calls.insert(
-            Key::from(span),
-            CallInfo {
-                callee: None,
-                type_args: Vec::new(),
-                args: slots,
-            },
-        );
-        ret
+        }
     }
 
     /// The type a `state.*` call works at: the declared `state` type of the calling module's

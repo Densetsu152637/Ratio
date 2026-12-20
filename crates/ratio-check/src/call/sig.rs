@@ -412,7 +412,7 @@ impl Checker<'_> {
             // function (checked through what it calls) may be a callback: any other
             // function value's effects cannot be checked, so it is refused.
             let named = matches!(
-                self.tables[b.module.0].res.get(&Key::from(value.span)),
+                self.table_of(b.module).res.get(&Key::from(value.span)),
                 Some(Res::Item(_))
             );
             if !is_closure(value) && !named {

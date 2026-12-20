@@ -218,7 +218,7 @@ pub(crate) fn read_results(v: &Value) -> Option<Result<Vec<ToolResult>, String>>
     let crate::value::Repr::Record(r) = &v.repr else {
         return None;
     };
-    if r.layout.names.len() != 1 || &*r.layout.names[0] != RESULTS_FIELD {
+    if !matches!(&*r.layout.names, [only] if &**only == RESULTS_FIELD) {
         return None;
     }
     let items = v.field(RESULTS_FIELD).and_then(|l| l.elements());

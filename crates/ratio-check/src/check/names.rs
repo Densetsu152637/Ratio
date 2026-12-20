@@ -20,7 +20,7 @@ impl Checker<'_> {
                     index,
                 })
             }),
-            Origin::Module(m) => match self.loaded.modules[m.0].scope.get(name)? {
+            Origin::Module(m) => match self.module(m).scope.get(name)? {
                 Binding::Item(index) => Some(Ok(ItemRef { origin, index })),
                 Binding::Imported {
                     module: Some(other),
@@ -39,7 +39,7 @@ impl Checker<'_> {
     /// The module `name` names in `origin`: an import's module, or a standard module.
     pub(crate) fn module_of(&self, origin: Origin, name: &str) -> Option<ModRef> {
         if let Origin::Module(m) = origin {
-            match self.loaded.modules[m.0].scope.get(name) {
+            match self.module(m).scope.get(name) {
                 Some(Binding::Module { module, .. }) => {
                     return Some(match module {
                         Some(other) if self.checked[other.0] => ModRef::User(other),
@@ -78,7 +78,7 @@ impl Checker<'_> {
 
     /// The first `state` declaration of the package `module` belongs to, in module order.
     pub(crate) fn package_state_item(&self, module: ModuleId) -> Option<ItemRef> {
-        let package = &self.loaded.modules[module.0].package;
+        let package = &self.module(module).package;
         self.loaded.modules.iter().enumerate().find_map(|(m, lm)| {
             if lm.package != *package || !self.checked[m] {
                 return None;
@@ -110,7 +110,7 @@ impl Checker<'_> {
         name: &str,
     ) -> Option<Result<ItemRef, ItemRef>> {
         match module {
-            ModRef::User(m) => match self.loaded.modules[m.0].scope.get(name)? {
+            ModRef::User(m) => match self.module(m).scope.get(name)? {
                 Binding::Item(index) => {
                     let r = ItemRef {
                         origin: Origin::Module(m),

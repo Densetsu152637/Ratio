@@ -119,13 +119,9 @@ impl NeedsLookup {
         })
     }
 
-    /// The probe's result over every answer.
-    #[allow(clippy::cast_precision_loss, reason = "counts of at most 64 answers")]
-    fn decide(&mut self, c: &Ctx) -> Result<Next, RtError> {
-        let labels = self.labels;
-        let fault = |f| util::fault(c, f, labels);
-        // Group the keys in answer order: (first answer, count). Each key is compared with each
-        // group's, as `think.uncertainty` compares them.
+    /// The answers' keys grouped in answer order as (first answer, count), and the work of the
+    /// grouping. Each key is compared with each group's, as `think.uncertainty` compares them.
+    fn group_answers(&self) -> (Vec<(usize, usize)>, u64) {
         let mut groups: Vec<(usize, usize)> = Vec::new();
         let mut work = 0u64;
         for (i, a) in self.answers.iter().enumerate() {
@@ -136,23 +132,33 @@ impl NeedsLookup {
                 None => groups.push((i, 1)),
             }
         }
-        self.work = self.work.saturating_add(work.div_ceil(64));
-        let total = self.answers.len();
-        let uncertainty = if groups.len() < 2 {
-            0.0
-        } else if groups.len() == total {
-            1.0
+        (groups, work)
+    }
+
+    /// Why a lookup is or is not needed: `unknown` when the model abstained, `disagree` past
+    /// the uncertainty limit, `unconfident` under the confidence floor, else `known`.
+    fn why(&self, abstained: bool, uncertainty: f64, confidence: Option<f64>) -> &'static str {
+        if abstained {
+            "unknown"
+        } else if uncertainty > self.max_uncertainty {
+            "disagree"
+        } else if self
+            .min_confidence
+            .is_some_and(|m| confidence.is_none_or(|x| x < m))
+        {
+            "unconfident"
         } else {
-            let n = total as f64;
-            let h: f64 = groups
-                .iter()
-                .map(|&(_, k)| {
-                    let p = k as f64 / n;
-                    -p * p.ln()
-                })
-                .sum();
-            (h / n.ln()).clamp(0.0, 1.0)
-        };
+            "known"
+        }
+    }
+
+    /// The probe's result over every answer.
+    fn decide(&mut self, c: &Ctx) -> Result<Next, RtError> {
+        let labels = self.labels;
+        let fault = |f| util::fault(c, f, labels);
+        let (groups, work) = self.group_answers();
+        self.work = self.work.saturating_add(work.div_ceil(64));
+        let uncertainty = uncertainty_of(&groups, self.answers.len());
         // The most common answer, the earliest on ties.
         let modal = groups.iter().copied().fold(None, |best, g| match best {
             Some((b, k)) if k >= g.1 => Some((b, k)),
@@ -164,18 +170,7 @@ impl NeedsLookup {
         let best = &self.answers[first];
         let abstained = best.key == ABSTAIN;
         let confidence = if abstained { None } else { best.confidence };
-        let why = if abstained {
-            "unknown"
-        } else if uncertainty > self.max_uncertainty {
-            "disagree"
-        } else if self
-            .min_confidence
-            .is_some_and(|m| confidence.is_none_or(|x| x < m))
-        {
-            "unconfident"
-        } else {
-            "known"
-        };
+        let why = self.why(abstained, uncertainty, confidence);
         let answer = if abstained {
             Value::none()
         } else {
@@ -213,6 +208,26 @@ impl NeedsLookup {
             return Ok(Next::Warn(msg, Box::new(done)));
         }
         Ok(done)
+    }
+}
+
+/// The normalised entropy of the answer groups: 0 when one group, 1 when every answer differs.
+#[allow(clippy::cast_precision_loss, reason = "counts of at most 64 answers")]
+fn uncertainty_of(groups: &[(usize, usize)], total: usize) -> f64 {
+    if groups.len() < 2 {
+        0.0
+    } else if groups.len() == total {
+        1.0
+    } else {
+        let n = total as f64;
+        let h: f64 = groups
+            .iter()
+            .map(|&(_, k)| {
+                let p = k as f64 / n;
+                -p * p.ln()
+            })
+            .sum();
+        (h / n.ln()).clamp(0.0, 1.0)
     }
 }
 

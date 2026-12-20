@@ -44,26 +44,25 @@ use ratio_ir::Loc;
 
 use crate::error::{Class as ErrClass, RtError};
 use crate::fork::{Fence, ForkInfo, ForkKind, Joined, TimeoutScope};
-use crate::frame::{
-    Admission, Amounts, BudgetKind, FrameCtx, Ledgers, MIN_REPLY_TOKENS, ModelCall, NodeId,
-    Reservation,
-};
+use crate::frame::{Amounts, BudgetKind, Ledgers, NodeId, Reservation};
 use crate::host::bridge::{self, Call};
 use crate::host::{
-    CancelClass, CancelOutcome, Countable, EffectCtx, EffectKey, Guard, Host, HostError,
-    HostFuture, MAX_DRAIN, ToolClass,
+    CancelClass, CancelOutcome, EffectKey, Guard, Host, HostError, HostFuture, ToolClass,
 };
 use crate::machine::{CancelToken, EffectRequest, Machine, Outcome, Suspend};
-use crate::model::CapNode;
-use crate::tape::{Decision, Event, Tape};
+use crate::tape::{Event, Tape};
 use crate::value::Value;
 
+mod admission;
+mod call;
 mod control;
 mod stream;
+mod tasks;
 
 pub(crate) use stream::read_stream_record;
 
 use control::{Caches, FoldRun, Resumption};
+use tasks::Tasks;
 
 /// How an evaluation ended, with what it spent.
 #[derive(Clone, Debug)]
@@ -167,6 +166,56 @@ struct ForkRun {
     fold: Option<FoldRun>,
 }
 
+impl ForkRun {
+    /// Records the result of branch `index`.
+    fn set_result(&mut self, index: u32, r: Result<Value, RtError>) {
+        if let Some(slot) = self.results.get_mut(index as usize) {
+            *slot = Some(r);
+        }
+    }
+
+    /// Records the task that runs branch `index`.
+    fn set_child(&mut self, index: u32, id: TaskId) {
+        if let Some(slot) = self.children.get_mut(index as usize) {
+            *slot = Some(id);
+        }
+    }
+
+    /// Takes the end of branch `index` (`r`) into the construct's bookkeeping: the first
+    /// failure, the race's winner. Returns whether the rest of the branches are to be
+    /// cancelled.
+    fn settle(
+        &mut self,
+        index: u32,
+        r: &Result<Value, RtError>,
+        was_cancelled: bool,
+        replaying: bool,
+    ) -> bool {
+        match (r, self.info.kind) {
+            (_, ForkKind::Fold { .. }) => false,
+            // A program defect or a divergence ends every construct around it.
+            (Err(e), _) if matches!(e.class, ErrClass::Fatal | ErrClass::Replay) => {
+                self.failed.get_or_insert_with(|| (index, e.clone()));
+                true
+            }
+            (Err(e), ForkKind::All) if !was_cancelled => {
+                let first = self.failed.is_none();
+                self.failed.get_or_insert_with(|| (index, e.clone()));
+                first && !replaying
+            }
+            (Ok(v), ForkKind::Race) if !was_cancelled && self.winner.is_none() => {
+                self.winner = Some((index, v.clone()));
+                !replaying
+            }
+            (Err(e), ForkKind::Race) if !was_cancelled && e.class != ErrClass::Catchable => {
+                self.failed.get_or_insert_with(|| (index, e.clone()));
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 struct Task {
     machine: Option<Machine>,
     parent: Option<TaskId>,
@@ -229,7 +278,7 @@ impl Task {
 /// The scheduler.
 struct Scheduler {
     host: Arc<Guard>,
-    tasks: Vec<Task>,
+    tasks: Tasks,
     /// Tasks waiting for a slot, by `(class, order)`: class 0 for a parked task resuming
     /// (ahead of every other waiter), 1 for a branch to start; then program order.
     queue: BTreeMap<(u8, Vec<u32>), TaskId>,
@@ -311,7 +360,7 @@ impl Evaluation {
         Evaluation {
             s: Scheduler {
                 host: guard,
-                tasks: vec![root],
+                tasks: Tasks::with_root(root),
                 queue,
                 fence,
                 drains: Vec::new(),
@@ -717,19 +766,29 @@ impl Scheduler {
 
     fn poll_waits(&mut self, cx: &mut Context<'_>) -> bool {
         let mut progressed = self.poll_abandoned(cx);
+        progressed |= self.poll_drains(cx);
+        for id in 0..self.tasks.len() {
+            progressed |= self.poll_task(id, cx);
+        }
+        progressed
+    }
+
+    /// Polls the cancelled `drain` calls still running: one that answered, or that is past
+    /// its declared bound (the fence releases, whatever the host does), ends.
+    fn poll_drains(&mut self, cx: &mut Context<'_>) -> bool {
+        let mut progressed = false;
         let mut i = 0;
-        while i < self.drains.len() {
-            if let Poll::Ready(a) = self.drains[i].call.fut.as_mut().poll(cx) {
+        while let Some(d) = self.drains.get_mut(i) {
+            if let Poll::Ready(a) = d.call.fut.as_mut().poll(cx) {
                 let d = self.drains.swap_remove(i);
                 self.drain_done(&d, &a);
                 progressed = true;
-            } else if self.drains[i]
+            } else if d
                 .call
                 .bound
                 .as_mut()
                 .is_some_and(|b| b.as_mut().poll(cx).is_ready())
             {
-                // Past its declared bound: the fence releases, whatever the host does.
                 let d = self.drains.swap_remove(i);
                 self.drain_failed(&d);
                 progressed = true;
@@ -737,95 +796,114 @@ impl Scheduler {
                 i += 1;
             }
         }
-        for id in 0..self.tasks.len() {
-            progressed |= self.poll_timers(id, cx);
-            let state = std::mem::replace(&mut self.tasks[id].state, State::Ready);
-            let state = match state {
-                State::Streaming => {
-                    self.tasks[id].state = State::Streaming;
-                    progressed |= self.poll_stream(id, cx);
-                    continue;
+        progressed
+    }
+
+    /// Polls what task `id` waits for. Returns whether it made progress.
+    fn poll_task(&mut self, id: TaskId, cx: &mut Context<'_>) -> bool {
+        let timers = self.poll_timers(id, cx);
+        let state = std::mem::replace(&mut self.tasks[id].state, State::Ready);
+        // `None`: the handler has left the task's state as it wants it.
+        let (progressed, state) = match state {
+            State::Streaming => {
+                self.tasks[id].state = State::Streaming;
+                (self.poll_stream(id, cx), None)
+            }
+            State::Effect(f) => self.poll_effect(id, f, cx),
+            State::Pool(w) => {
+                w.register(cx.waker());
+                if w.is_ready() || self.cancel.is_cancelled() {
+                    (true, Some(State::Ready))
+                } else {
+                    (false, Some(State::Pool(w)))
                 }
-                State::Effect(mut f) => match f.fut.as_mut().poll(cx) {
-                    Poll::Ready(a) => {
-                        self.effect_done(id, &f, a);
-                        progressed = true;
-                        continue;
-                    }
-                    Poll::Pending => {
-                        if f.bound
-                            .as_mut()
-                            .is_some_and(|b| b.as_mut().poll(cx).is_ready())
-                        {
-                            self.expired(id, &f);
-                            progressed = true;
-                            continue;
-                        }
-                        State::Effect(f)
-                    }
-                },
-                State::Pool(w) => {
-                    w.register(cx.waker());
-                    if w.is_ready() || self.cancel.is_cancelled() {
-                        progressed = true;
-                        State::Ready
-                    } else {
-                        State::Pool(w)
-                    }
-                }
-                State::Waiting(mut p) => {
-                    if let Some(count) = &mut p.count {
-                        match count.as_mut().poll(cx) {
-                            Poll::Ready(Ok(n)) => {
-                                progressed = true;
-                                let p = *p;
-                                self.start_call(id, p.req, p.call, p.class, cx, Some(n.tokens));
-                            }
-                            Poll::Ready(Err(e)) => {
-                                progressed = true;
-                                let e = self.rt(id, e, p.req.loc);
-                                self.resume(id, Err(e));
-                            }
-                            Poll::Pending => self.tasks[id].state = State::Waiting(p),
-                        }
-                        continue;
-                    }
-                    let ready = match &p.epoch {
-                        Some((l, epoch)) => !l.register_waker(*epoch, cx.waker()),
-                        None => self.fence.total() == 0,
-                    };
-                    if ready {
-                        progressed = true;
-                        let p = *p;
-                        self.start_call(id, p.req, p.call, p.class, cx, p.input);
-                        continue;
-                    }
-                    State::Waiting(p)
-                }
-                State::Fenced(node) => {
-                    if self.fence.holds(node) {
-                        State::Fenced(node)
-                    } else {
-                        progressed = true;
-                        State::Ready
-                    }
-                }
-                State::Sleep(mut t) => {
-                    if t.as_mut().poll(cx).is_ready() {
-                        progressed = true;
-                        self.tasks[id].state = State::Ready;
-                        if let Some(m) = &mut self.tasks[id].machine {
-                            m.sleep_done();
-                        }
-                        continue;
-                    }
-                    State::Sleep(t)
-                }
-                s => s,
-            };
+            }
+            State::Waiting(p) => self.poll_pending(id, p, cx),
+            State::Fenced(node) if self.fence.holds(node) => (false, Some(State::Fenced(node))),
+            State::Fenced(_) => (true, Some(State::Ready)),
+            State::Sleep(t) => self.poll_sleep(id, t, cx),
+            s => (false, Some(s)),
+        };
+        if let Some(state) = state {
             self.tasks[id].state = state;
         }
-        progressed
+        timers | progressed
+    }
+
+    /// A host call in flight: answered, past the scheduler's bound on it, or still running.
+    fn poll_effect(
+        &mut self,
+        id: TaskId,
+        mut f: Box<InFlight>,
+        cx: &mut Context<'_>,
+    ) -> (bool, Option<State>) {
+        match f.fut.as_mut().poll(cx) {
+            Poll::Ready(a) => {
+                self.effect_done(id, &f, a);
+                (true, None)
+            }
+            Poll::Pending
+                if f.bound
+                    .as_mut()
+                    .is_some_and(|b| b.as_mut().poll(cx).is_ready()) =>
+            {
+                self.expired(id, &f);
+                (true, None)
+            }
+            Poll::Pending => (false, Some(State::Effect(f))),
+        }
+    }
+
+    /// An effect not started yet: its input counted, its admission released, or the fence
+    /// open.
+    fn poll_pending(
+        &mut self,
+        id: TaskId,
+        mut p: Box<Pending>,
+        cx: &mut Context<'_>,
+    ) -> (bool, Option<State>) {
+        if let Some(count) = &mut p.count {
+            return match count.as_mut().poll(cx) {
+                Poll::Ready(Ok(n)) => {
+                    let p = *p;
+                    self.start_call(id, p.req, p.call, p.class, cx, Some(n.tokens));
+                    (true, None)
+                }
+                Poll::Ready(Err(e)) => {
+                    let e = self.rt(id, e, p.req.loc);
+                    self.resume(id, Err(e));
+                    (true, None)
+                }
+                Poll::Pending => (false, Some(State::Waiting(p))),
+            };
+        }
+        let ready = match &p.epoch {
+            Some((l, epoch)) => !l.register_waker(*epoch, cx.waker()),
+            None => self.fence.total() == 0,
+        };
+        if !ready {
+            return (false, Some(State::Waiting(p)));
+        }
+        let p = *p;
+        self.start_call(id, p.req, p.call, p.class, cx, p.input);
+        (true, None)
+    }
+
+    /// A task in `time.sleep` or a `retry`'s backoff.
+    fn poll_sleep(
+        &mut self,
+        id: TaskId,
+        mut t: HostFuture<()>,
+        cx: &mut Context<'_>,
+    ) -> (bool, Option<State>) {
+        if !t.as_mut().poll(cx).is_ready() {
+            return (false, Some(State::Sleep(t)));
+        }
+        self.tasks[id].state = State::Ready;
+        if let Some(m) = &mut self.tasks[id].machine {
+            m.sleep_done();
+        }
+        (true, None)
     }
 
     /// Polls a task's timeout timers; a fired one cancels its scope.
@@ -966,65 +1044,77 @@ impl Scheduler {
             self.tasks[id].machine = Some(m);
             self.sync_scopes(id);
             self.drain_notes(id);
-            // An open stream's branch may only run its callbacks (which stream and log) and ask
-            // for the next item or the cancellation; anything else abandons the stream.
-            // A branch with an open stream runs its callbacks: they may run pure work (a
-            // checkpoint, a built-in on the pool, a construct whose branches are held to the
-            // same rule, a cache lookup or reading) and stream and log, and nothing else. A
-            // disallowed effect, the end or a frame's fence abandons the stream.
-            let open = self.tasks[id].stream.is_some();
-            if open || self.tasks[id].in_callback {
-                let keep = match &s {
-                    Suspend::Yield
-                    | Suspend::Wait(_)
-                    | Suspend::Branches(_)
-                    | Suspend::Control(_) => true,
-                    Suspend::Effect(req) => stream::allowed_while_open(&bridge::classify(req)),
-                    Suspend::Done(_) => !open,
-                    Suspend::Fence(_) => false,
-                };
-                if !keep {
-                    if open {
-                        self.abandon_stream(id);
-                    }
-                    // `on_text` may only stream and log, and `until` may make no effect.
-                    if let Suspend::Effect(req) = &s {
-                        let e = self.fatal(&format!(
-                            "`{}` in a callback of `model.stream`, which may make no effect but `session.stream` and logging",
-                            req.builtin
-                        ));
-                        let mut e = e;
-                        e.class = ErrClass::Catchable;
-                        self.resume(id, Err(e));
-                        continue;
-                    }
-                }
+            if self.refuse_in_callback(id, &s) {
+                continue;
             }
-            match s {
-                Suspend::Yield => {
-                    if self.replay_due(id).is_some() {
-                        self.deliver_replay(id);
-                    }
-                    yielded = true;
-                }
-                Suspend::Effect(req) => self.effect(id, req, cx),
-                Suspend::Wait(w) => {
-                    if self.replay_due(id).is_some() {
-                        self.deliver_replay(id);
-                    } else {
-                        self.tasks[id].state = State::Pool(w);
-                    }
-                }
-                Suspend::Branches(info) => self.park(id, info),
-                Suspend::Fence(node) => self.tasks[id].state = State::Fenced(node),
-                Suspend::Control(req) => self.control(id, req.0, cx),
-                Suspend::Done(outcome) if self.tasks[id].fold_step => {
-                    self.fold_step_done(id, &outcome);
-                }
-                Suspend::Done(outcome) => self.task_done(id, outcome),
-            }
+            yielded |= self.dispatch(id, s, cx);
         }
         (ran, yielded)
+    }
+
+    /// An open stream's branch may only run its callbacks (which stream and log) and ask
+    /// for the next item or the cancellation; anything else abandons the stream.
+    /// A branch with an open stream runs its callbacks: they may run pure work (a
+    /// checkpoint, a built-in on the pool, a construct whose branches are held to the
+    /// same rule, a cache lookup or reading) and stream and log, and nothing else. A
+    /// disallowed effect, the end or a frame's fence abandons the stream. Returns whether
+    /// the suspension was an effect refused in a callback, which has been answered.
+    fn refuse_in_callback(&mut self, id: TaskId, s: &Suspend) -> bool {
+        let open = self.tasks[id].stream.is_some();
+        if !open && !self.tasks[id].in_callback {
+            return false;
+        }
+        let keep = match s {
+            Suspend::Yield | Suspend::Wait(_) | Suspend::Branches(_) | Suspend::Control(_) => true,
+            Suspend::Effect(req) => stream::allowed_while_open(&bridge::classify(req)),
+            Suspend::Done(_) => !open,
+            Suspend::Fence(_) => false,
+        };
+        if keep {
+            return false;
+        }
+        if open {
+            self.abandon_stream(id);
+        }
+        // `on_text` may only stream and log, and `until` may make no effect.
+        let Suspend::Effect(req) = s else {
+            return false;
+        };
+        let mut e = self.fatal(&format!(
+            "`{}` in a callback of `model.stream`, which may make no effect but `session.stream` and logging",
+            req.builtin
+        ));
+        e.class = ErrClass::Catchable;
+        self.resume(id, Err(e));
+        true
+    }
+
+    /// Acts on why a task's machine stopped. Returns whether the task yielded.
+    fn dispatch(&mut self, id: TaskId, s: Suspend, cx: &mut Context<'_>) -> bool {
+        match s {
+            Suspend::Yield => {
+                if self.replay_due(id).is_some() {
+                    self.deliver_replay(id);
+                }
+                return true;
+            }
+            Suspend::Effect(req) => self.effect(id, req, cx),
+            Suspend::Wait(w) => {
+                if self.replay_due(id).is_some() {
+                    self.deliver_replay(id);
+                } else {
+                    self.tasks[id].state = State::Pool(w);
+                }
+            }
+            Suspend::Branches(info) => self.park(id, info),
+            Suspend::Fence(node) => self.tasks[id].state = State::Fenced(node),
+            Suspend::Control(req) => self.control(id, req.0, cx),
+            Suspend::Done(outcome) if self.tasks[id].fold_step => {
+                self.fold_step_done(id, &outcome);
+            }
+            Suspend::Done(outcome) => self.task_done(id, outcome),
+        }
+        false
     }
 
     /// Keeps the task's timeout scopes in step with its machine's: a new one gets its
@@ -1136,807 +1226,7 @@ impl Scheduler {
         }
     }
 
-    // ---- effects ----
-
-    fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
-        self.tasks[id].state = State::Ready;
-        if self.replay_due(id).is_some() {
-            // In replay a call cancelled at this point never starts. If it had started when
-            // recorded, its outcome is on the tape, verified against the entries when the
-            // tape was loaded; if it had not (it waited behind the fence), there is none.
-            self.deliver_replay(id);
-            return;
-        }
-        // A once-per-site warning is made once per evaluation; a repeat answers `()`.
-        if req.model.as_ref().is_some_and(|m| m.once) && !self.warned.insert(req.site) {
-            self.resume(id, Ok(Value::unit()));
-            return;
-        }
-        if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
-            return;
-        }
-        let call = bridge::classify(&req);
-        if matches!(call, Call::StreamNext | Call::StreamCancel) {
-            self.stream_control(id, &call, req.loc);
-            return;
-        }
-        let class = bridge::class_of(&*self.host, &req.frame, &call);
-        // A later drain-class call waits behind the fence before it starts (except in
-        // `defer` blocks, and `tools.command_stop`).
-        let exempt = req.in_defer || &*req.builtin == "tools.command_stop";
-        if class.class == CancelClass::Drain
-            && !exempt
-            && matches!(call, Call::Tool(..) | Call::Op(_))
-            && self.fence.total() > 0
-        {
-            self.tasks[id].state = State::Waiting(Box::new(Pending {
-                req,
-                call,
-                class,
-                epoch: None,
-                input: None,
-                count: None,
-            }));
-            return;
-        }
-        self.start_call(id, req, call, class, cx, None);
-    }
-
-    /// Prepares a `meta.setting` request (chapter 06, `meta`): the key is checked, the call
-    /// site's package is added as the operation's `package` argument, and an authored package
-    /// is answered `none` here, so the host is never asked and no trusted text from a setting
-    /// reaches code a model wrote. Returns whether the request goes on to the host; when it
-    /// does not, the branch has been resumed with the answer or the error.
-    fn setting_request(&mut self, id: TaskId, req: &mut EffectRequest) -> bool {
-        let loc = req.loc;
-        let valid = req
-            .args
-            .first()
-            .and_then(Option::as_ref)
-            .and_then(Value::as_text)
-            .is_some_and(ratio_check::is_setting_key);
-        if !valid {
-            let e = HostError::Invalid {
-                message: format!(
-                    "`meta.setting`'s key must be an identifier of ASCII letters, digits and `_`, 1 to {} characters",
-                    ratio_check::SETTING_KEY_MAX
-                ),
-            };
-            let e = self.rt(id, e, loc);
-            self.resume(id, Err(e));
-            return false;
-        }
-        // A call site in no module of the program, or in an authored one, reads nothing.
-        let package = self.machine_of(0).prepared().call_site_package(loc);
-        if let Some((package, false)) = package {
-            req.args.truncate(1);
-            req.args.push(Some(Value::text(&package)));
-            true
-        } else {
-            self.resume(id, Ok(Value::none()));
-            false
-        }
-    }
-
-    /// A host's answer to `meta.setting`, bounded (chapter 06): `none` or text of at most
-    /// [`ratio_check::SETTING_VALUE_MAX`] bytes. Applied to a live answer and to one taken from
-    /// a tape, before either is recorded or used, so no host and no crafted tape can hand the
-    /// program anything else, or more.
-    fn bounded_setting(r: Result<Value, HostError>) -> Result<Value, HostError> {
-        let v = r?;
-        if v.is_none() {
-            return Ok(v);
-        }
-        match v.as_text() {
-            Some(t) if t.len() <= ratio_check::SETTING_VALUE_MAX => Ok(v),
-            Some(t) => Err(HostError::Invalid {
-                message: format!(
-                    "a setting of {} bytes is longer than the {} the engine accepts",
-                    t.len(),
-                    ratio_check::SETTING_VALUE_MAX
-                ),
-            }),
-            None => Err(HostError::Invalid {
-                message: "a host answered `meta.setting` with something other than text or none"
-                    .to_owned(),
-            }),
-        }
-    }
-
-    /// Admits and starts a host call. Every call goes through the guard's `Host`
-    /// implementation (the guard checks it here first too, so a refused secret never reaches
-    /// admission).
-    fn start_call(
-        &mut self,
-        id: TaskId,
-        req: EffectRequest,
-        call: Call,
-        class: ToolClass,
-        cx: &mut Context<'_>,
-        input: Option<u64>,
-    ) {
-        self.tasks[id].state = State::Ready;
-        let key = req.key();
-        let frame = req.frame.clone();
-        let loc = req.loc;
-        let input_bearing = call.input_bearing();
-        let call = match call {
-            // Output-only effects: checked by the guard, emitted (suppressed in replay), done.
-            Call::Event(mut ev) => {
-                let r = Guard::check_event(&mut ev).and_then(|()| {
-                    if let Some(t) = &self.tape {
-                        t.output(&ev);
-                    }
-                    self.host.emit(&frame, ev)
-                });
-                let r = r.map(|()| Value::unit()).map_err(|e| self.rt(id, e, loc));
-                self.resume(id, r);
-                return;
-            }
-            // A built-in the table does not know reaches no host.
-            Call::Unknown(b) => {
-                let e = HostError::unsupported(format!(
-                    "`{b}` reaches no host: the guard has no rule for it"
-                ));
-                let e = self.rt(id, e, loc);
-                self.resume(id, Err(e));
-                return;
-            }
-            c => c,
-        };
-        let mut call = match self.guard(&frame, call) {
-            Ok(c) => c,
-            Err(e) => {
-                let e = self.rt(id, e, loc);
-                self.resume(id, Err(e));
-                return;
-            }
-        };
-        // `decoding: constrained` on a card that cannot enforce a schema is refused before
-        // anything is counted, admitted or sent, live and in replay alike. A replay of a
-        // call the tape admitted checks the recorded card against the live one at admission
-        // (a difference is `Replay`), and the recorded card here: a tape that admits a
-        // constrained call on a card enforcing no schema is a divergence, never accepted.
-        let recorded = self
-            .tape
-            .as_ref()
-            .filter(|t| t.replaying())
-            .and_then(|t| t.admitted_card(&key.to_string()));
-        if input.is_none() {
-            let refusal = match recorded {
-                Some(card) => (requires_schema(&call).is_some()
-                    && card.structured == crate::frame::Structured::None)
-                    .then(|| {
-                        self.diverged(
-                            id,
-                            &format!(
-                                "the tape admits a constrained call on a card that enforces no \
-                                 schema at `{key}`"
-                            ),
-                            loc,
-                        )
-                    }),
-                None => self
-                    .decoding_check(&frame, &call)
-                    .err()
-                    .map(|e| self.rt(id, e, loc)),
-            };
-            if let Some(e) = refusal {
-                self.resume(id, Err(e));
-                return;
-            }
-        }
-        if input.is_none() && !self.tape.as_ref().is_some_and(|t| t.replaying()) {
-            self.warn_thinking_cap(&frame, &call, &key);
-        }
-        // A live model call's input is counted first (the host's tokenizer may be async); a
-        // replay takes the recorded admission instead. Admission's own count has no effect
-        // context: it is the call's, never recorded (slice D).
-        let input = match (&call, input) {
-            (Call::Model(_) | Call::Stream(_) | Call::Embed(..), None) if !self.replaying() => {
-                let what = match &call {
-                    Call::Model(m) | Call::Stream(m) => {
-                        Countable::Rendered(Arc::clone(&m.rendered))
-                    }
-                    // An embedding's input is its texts.
-                    Call::Embed(texts, _) => Countable::Text(embed_input(texts)),
-                    _ => Countable::Text(crate::host::Labelled::plain(String::new())),
-                };
-                let model = model_ref(&call);
-                let mut count =
-                    Arc::clone(&self.host).count_tokens(frame.clone(), None, model, what);
-                match count.as_mut().poll(cx) {
-                    Poll::Ready(Ok(n)) => Some(n.tokens),
-                    Poll::Ready(Err(e)) => {
-                        let e = self.rt(id, e, loc);
-                        self.resume(id, Err(e));
-                        return;
-                    }
-                    Poll::Pending => {
-                        self.tasks[id].state = State::Waiting(Box::new(Pending {
-                            req,
-                            call,
-                            class,
-                            epoch: None,
-                            input: None,
-                            count: Some(count),
-                        }));
-                        return;
-                    }
-                }
-            }
-            (_, input) => input,
-        };
-        let cap = req.model.as_ref().and_then(|m| m.cap.clone());
-        let reservations = match self.admission(
-            id,
-            &key,
-            &frame,
-            &mut call,
-            input.unwrap_or(0),
-            cap.as_deref(),
-        ) {
-            Ok(r) => r,
-            Err(Wait(epoch)) => {
-                self.record(Event::Wait {
-                    key: key.to_string(),
-                });
-                if frame.ledgers.register_waker(epoch, cx.waker()) {
-                    self.tasks[id].state = State::Waiting(Box::new(Pending {
-                        req,
-                        call,
-                        class,
-                        epoch: Some((frame.ledgers.clone(), epoch)),
-                        input,
-                        count: None,
-                    }));
-                } else {
-                    // Released meanwhile: try again at once.
-                    self.start_call(id, req, call, class, cx, input);
-                }
-                return;
-            }
-            Err(Refusal(e)) => {
-                self.resume(id, Err(e));
-                return;
-            }
-        };
-        // The write-ahead line of a call with no admission (version 10), before the host is
-        // asked: a call that may have been issued always has its line on the tape.
-        if let Some(ev) = crate::tape::issue_event(&key, &call) {
-            self.record(ev);
-        }
-        let token = CancelToken::new();
-        let ecx = EffectCtx {
-            key,
-            cancel: token.clone(),
-            deadline: self.deadline(id),
-        };
-        let host = Arc::clone(&self.host);
-        let fut: HostFuture<Answer> = match call {
-            Call::Tool(t, n) => answer(host.call_tool(frame, ecx, t), move |o| {
-                (
-                    o.value,
-                    Amounts {
-                        tool_calls: n,
-                        ..Amounts::default()
-                    },
-                )
-            }),
-            Call::Model(m) => {
-                // A rated call's answer carries its usage and resolved model.
-                let rated = req.model.as_ref().is_some_and(|s| s.rated).then(|| {
-                    match self.host.resolve_model(&frame, &m.model) {
-                        Ok(card) => card.name,
-                        Err(_) => Arc::clone(&m.model.0),
-                    }
-                });
-                // In replay, the resolved model must be the one the tape recorded.
-                let check = rated.as_ref().and_then(|_| {
-                    self.tape
-                        .clone()
-                        .filter(|t| t.replaying())
-                        .map(|t| (t, ecx.key.to_string()))
-                });
-                answer(host.generate(frame, ecx, m), move |r| {
-                    let mut v = bridge::response_value(&r);
-                    if let Some(model) = &rated {
-                        if let Some((t, k)) = &check {
-                            let _ = t.check_rated_model(k, model);
-                        }
-                        v = rated_value(v, &r, model);
-                    }
-                    let actual = Amounts {
-                        tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
-                        cost: r.usage.cost,
-                        model_calls: 1,
-                        ..Amounts::default()
-                    };
-                    (v, actual)
-                })
-            }
-            Call::Stream(m) => {
-                self.start_stream(id, req, m, reservations, ecx, input.unwrap_or(0));
-                return;
-            }
-            Call::Embed(texts, model) => {
-                // An embedding of a secret is secret.
-                let labels = texts
-                    .iter()
-                    .fold(crate::labels::Labels::NONE, |l, t| l | t.labels);
-                // Each of its calls is charged its share of the counted input.
-                let share = input.unwrap_or(0).div_ceil(embed_calls(texts.len()));
-                answer(host.embed(frame, ecx, texts, model), move |vs| {
-                    let v = embeddings_value(&vs).with_labels(labels);
-                    let actual = Amounts {
-                        tokens: share,
-                        model_calls: 1,
-                        ..Amounts::default()
-                    };
-                    (v, actual)
-                })
-            }
-            // A program's count (slice D): an input-bearing effect, admitted as nothing.
-            Call::Count(model, what) => {
-                answer(host.count_tokens(frame, Some(ecx), model, what), |c| {
-                    (bridge::count_value(c), Amounts::default())
-                })
-            }
-            Call::Chat(conv, c) => {
-                let plain_chat = &*c.builtin == "model.chat";
-                let model = c
-                    .model
-                    .as_ref()
-                    .map_or_else(String::new, |m| m.0.to_string());
-                answer(host.chat(frame, ecx, conv, c), move |r| {
-                    // `model.chat_as`'s reply carries the mechanism that enforced its schema;
-                    // `model.chat` records the host's reply facts (the program's `ModelReply`
-                    // is built from them in `effect_done`, live and in replay alike).
-                    let text = Value::text(&r.text.value).with_labels(r.text.labels);
-                    let v = if plain_chat {
-                        bridge::chat_tape_value(&r, &model)
-                    } else if r.constrained.is_some() {
-                        bridge::response_value(&r)
-                    } else {
-                        text
-                    };
-                    let actual = Amounts {
-                        tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
-                        cost: r.usage.cost,
-                        model_calls: 1,
-                        ..Amounts::default()
-                    };
-                    (v, actual)
-                })
-            }
-            Call::Approve(a) => answer(host.approve(frame, ecx, a), |b| {
-                (Value::bool(b), Amounts::default())
-            }),
-            Call::Op(o) => {
-                // A compaction is charged the model call it was admitted for; the compactor's
-                // further calls (up to six) and its tokens are the host's, not reported to it.
-                let charge = Amounts {
-                    model_calls: u64::from(is_compaction(&o)),
-                    ..Amounts::default()
-                };
-                answer(host.operate(frame, ecx, o), move |v| (v, charge))
-            }
-            Call::Event(_) | Call::Unknown(_) | Call::StreamNext | Call::StreamCancel => return,
-        };
-        // A drain call is bound by the scheduler too: failed at its declared bound.
-        let bound = (class.class == CancelClass::Drain).then(|| {
-            let max = class.max_running.unwrap_or(MAX_DRAIN).min(MAX_DRAIN);
-            self.bound_timer(max)
-        });
-        let ledgers = req.frame.ledgers.clone();
-        let mut f = Box::new(InFlight {
-            fut,
-            req,
-            class,
-            token,
-            ledgers,
-            reservations,
-            bound,
-            cancelling: None,
-            input_bearing,
-        });
-        // A first poll: an answer already there resumes the branch at once.
-        match f.fut.as_mut().poll(cx) {
-            Poll::Ready(a) => self.effect_done(id, &f, a),
-            Poll::Pending => self.tasks[id].state = State::Effect(f),
-        }
-    }
-
-    /// Admits a call by reservation (live), or takes the recorded decision (replay). A model
-    /// request gets its effective `max_tokens`; a tool call that makes `n` calls
-    /// (`dispatch_all`) reserves `n`, recorded under its key and `key~1`, `key~2`, ….
-    fn admission(
-        &self,
-        id: TaskId,
-        key: &EffectKey,
-        frame: &FrameCtx,
-        call: &mut Call,
-        input: u64,
-        cap: Option<&CapNode>,
-    ) -> Result<Vec<Reservation>, Blocked> {
-        let loc = Loc::default();
-        // Only a model call (`generate`) is a cascade's attempt.
-        let cap = cap.filter(|_| matches!(call, Call::Model(_)));
-        if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
-            // A cascade's node is opened by its first call: its recorded opening must be the
-            // one this program asks for.
-            if let Some(cap) = cap
-                && cap.name().is_none()
-            {
-                let name = key.to_string();
-                match t.cap(&name) {
-                    Some((f, caps)) if *f == *key.frame && caps == cap.caps() => {
-                        // Opened under the frame's node as recorded, so the replay's ledgers
-                        // hold and charge on it as the recording's did.
-                        let Some(node) = frame.ledgers.open(frame.node, caps, 1) else {
-                            return Err(Refusal(self.diverged(
-                                id,
-                                &format!("the cascade node `{name}` cannot be opened"),
-                                loc,
-                            )));
-                        };
-                        cap.opened(Arc::from(name), Some((frame.ledgers.clone(), node)));
-                    }
-                    _ => {
-                        return Err(Refusal(self.diverged(
-                            id,
-                            &format!(
-                                "the tape's `cap` event for `{name}` is missing or differs from \
-                                 the cascade's `budget`"
-                            ),
-                            loc,
-                        )));
-                    }
-                }
-            }
-            let n = match call {
-                Call::Tool(_, n) => *n,
-                Call::Model(_) | Call::Stream(_) | Call::Chat(..) => 1,
-                Call::Embed(texts, _) => embed_calls(texts.len()),
-                Call::Op(o) if is_compaction(o) => 1,
-                _ => return Ok(Vec::new()),
-            };
-            // The replay holds what the recording held, and (`complete`) charges what it
-            // charged, so its ledgers are the recording's at every point.
-            let mut held = Vec::new();
-            // A cascade's attempt holds on its node (and so its ancestors), as recorded.
-            let hold_on = cap.and_then(CapNode::node).unwrap_or(frame.node);
-            for i in 0..n {
-                let k = sub_key(key, i);
-                // The admission must name the ledgers it holds on (the load checks it too): a
-                // cascade's attempt its node, since a tape that admitted it in the frame alone
-                // would lift the node's caps; any other call its own frame.
-                let node = cap.and_then(CapNode::name);
-                let own = node.as_deref().unwrap_or(&*key.frame);
-                let named = t.admitted_in(&k);
-                let fail = match t.admission_named(&k) {
-                    Some(_) if named.as_deref() != Some(own) => self.diverged(
-                        id,
-                        &if node.is_some() {
-                            format!(
-                                "the tape does not admit `{k}` against its cascade node `{own}`"
-                            )
-                        } else {
-                            format!("the tape admits `{k}` outside its frame `{own}`")
-                        },
-                        loc,
-                    ),
-                    Some(Decision::Admit(_))
-                        if i == 0 && self.card_differs(t.as_ref(), &k, frame, call) =>
-                    {
-                        self.diverged(
-                            id,
-                            &format!(
-                                "the decoding capabilities of the model card admitted at `{k}` \
-                                 differ from the tape's"
-                            ),
-                            loc,
-                        )
-                    }
-                    Some(Decision::Admit(max)) => {
-                        if let Some(slot) = model_max_tokens(call) {
-                            *slot = max;
-                        }
-                        match t
-                            .held_named(&k)
-                            .and_then(|h| frame.ledgers.hold(hold_on, h, max))
-                        {
-                            Some(r) => {
-                                held.push(r);
-                                continue;
-                            }
-                            None => self.diverged(
-                                id,
-                                &format!("the tape's admission of `{k}` cannot be held"),
-                                loc,
-                            ),
-                        }
-                    }
-                    Some(Decision::Refuse(which)) => {
-                        let mut e = self.budget(id, which, frame.node, loc);
-                        if let Some(cap) = cap
-                            && t.cap_refused(&k)
-                        {
-                            cap.set_refused();
-                            e.class = ErrClass::Catchable;
-                        }
-                        e
-                    }
-                    None => self.diverged(id, &format!("the tape has no admission for `{k}`"), loc),
-                };
-                // The calls admitted before it are given back, as recorded.
-                for (j, r) in held.iter().enumerate() {
-                    let a = self.charged(&sub_key(key, j as u64), Amounts::default());
-                    let _ = frame.ledgers.complete(r, a);
-                }
-                return Err(Refusal(fail));
-            }
-            return Ok(held);
-        }
-        match call {
-            Call::Tool(_, n) => {
-                let mut held = Vec::new();
-                for i in 0..*n {
-                    let k = sub_key(key, i);
-                    match frame.ledgers.admit_tool(frame.node) {
-                        Ok(r) => {
-                            self.record(Event::admit_named(&k, &key.frame, &r, None));
-                            held.push(r);
-                        }
-                        Err(r) => {
-                            self.record(Event::refuse_named(&k, &key.frame, r.which, None));
-                            for (j, h) in held.iter().enumerate() {
-                                let _ = frame.ledgers.cancel(h);
-                                self.record(Event::Complete {
-                                    key: sub_key(key, j as u64),
-                                    actual: Amounts::default().into(),
-                                });
-                            }
-                            return Err(Refusal(self.budget(id, r.which, r.node, loc)));
-                        }
-                    }
-                }
-                Ok(held)
-            }
-            // An embedding is ⌈n / 16⌉ model calls (chapter 06, `model.embed`), each admitted
-            // for its share of the input and one output token. A compaction (`context.compact`,
-            // `model ×1..6`) is admitted for the one model call it always makes, on the
-            // default model.
-            Call::Embed(..) | Call::Op(_) => {
-                // Any other operation admits nothing.
-                let Some((model, calls)) = model_floor(call) else {
-                    return Ok(Vec::new());
-                };
-                let name = model.unwrap_or_else(|| crate::host::ModelRef(Arc::from("default")));
-                let card = self
-                    .host
-                    .resolve_model(frame, &name)
-                    .map_err(|e| Refusal(self.rt(id, e, loc)))?
-                    .card;
-                let mut held: Vec<Reservation> = Vec::new();
-                let release = |s: &Self, held: &[Reservation]| {
-                    for (j, h) in held.iter().enumerate() {
-                        let _ = frame.ledgers.cancel(h);
-                        s.record(Event::Complete {
-                            key: sub_key(key, j as u64),
-                            actual: Amounts::default().into(),
-                        });
-                    }
-                };
-                for i in 0..calls {
-                    let k = sub_key(key, i);
-                    let mc = ModelCall {
-                        input: input.div_ceil(calls),
-                        max_tokens: Some(1),
-                        card,
-                        min_reply: MIN_REPLY_TOKENS,
-                    };
-                    match frame.ledgers.admit_model(frame.node, &mc) {
-                        Admission::Admitted(r) => {
-                            self.record(Event::admit_named(&k, &key.frame, &r, Some(mc)));
-                            held.push(r);
-                        }
-                        Admission::Wait { epoch, .. } => {
-                            release(self, &held);
-                            return Err(Wait(epoch));
-                        }
-                        Admission::Refused(r) => {
-                            self.record(Event::refuse_named(&k, &key.frame, r.which, Some(mc)));
-                            release(self, &held);
-                            return Err(Refusal(self.budget(id, r.which, r.node, loc)));
-                        }
-                    }
-                }
-                Ok(held)
-            }
-            Call::Model(_) | Call::Stream(_) | Call::Chat(..) => {
-                let name = model_ref(call);
-                let card = self
-                    .host
-                    .resolve_model(frame, &name)
-                    .map_err(|e| Refusal(self.rt(id, e, loc)))?
-                    .card;
-                let max = model_max_tokens(call).and_then(|m| *m);
-                let mc = ModelCall {
-                    input,
-                    max_tokens: max,
-                    card,
-                    min_reply: MIN_REPLY_TOKENS,
-                };
-                // A cascade's attempt is admitted against its node, named on the tape.
-                let (node, named) = match cap {
-                    Some(cap) => {
-                        let (n, name) = self.open_cap(id, key, frame, cap).map_err(Refusal)?;
-                        (n, Some(name))
-                    }
-                    None => (frame.node, None),
-                };
-                let k = key.to_string();
-                let at = named.as_deref().unwrap_or(&key.frame);
-                // A cascade's attempt that both its node and the frame (or an ancestor) would
-                // refuse is the frame's refusal.
-                let admitted = if named.is_some() {
-                    frame.ledgers.admit_model_within(node, frame.node, &mc)
-                } else {
-                    frame.ledgers.admit_model(node, &mc)
-                };
-                match admitted {
-                    Admission::Admitted(r) => {
-                        if let Some(slot) = model_max_tokens(call) {
-                            *slot = r.max_tokens;
-                        }
-                        self.record(Event::admit_named(&k, at, &r, Some(mc)));
-                        Ok(vec![r])
-                    }
-                    Admission::Wait { epoch, .. } => Err(Wait(epoch)),
-                    Admission::Refused(r) => {
-                        let by_cap = named.is_some() && r.node == node;
-                        let mut ev = Event::refuse_named(&k, at, r.which, Some(mc));
-                        if let Event::Refuse { by_cap: b, .. } = &mut ev {
-                            *b = by_cap;
-                        }
-                        self.record(ev);
-                        let mut e = self.budget(id, r.which, r.node, loc);
-                        if let Some(cap) = cap.filter(|_| by_cap) {
-                            cap.set_refused();
-                            e.class = ErrClass::Catchable;
-                        }
-                        Err(Refusal(e))
-                    }
-                }
-            }
-            Call::Approve(_)
-            | Call::Count(..)
-            | Call::Event(_)
-            | Call::Unknown(_)
-            | Call::StreamNext
-            | Call::StreamCancel => Ok(Vec::new()),
-        }
-    }
-
-    /// A request with a hard thinking cap (`thinking.budget_tokens`, host API 6) to a model whose
-    /// card says its backend cannot enforce one: the cap is advisory there, and a `log.warn`
-    /// event names the model once per call site. The call is sent as it was.
-    fn warn_thinking_cap(&mut self, frame: &FrameCtx, call: &Call, key: &EffectKey) {
-        let cap = match call {
-            Call::Model(m) | Call::Stream(m) => m.thinking_cap,
-            Call::Chat(_, c) => c.thinking_cap,
-            _ => None,
-        };
-        let Some(cap) = cap else {
-            return;
-        };
-        let model = model_ref(call);
-        let Ok(card) = self.host.resolve_model(frame, &model) else {
-            return;
-        };
-        if card.card.thinking_cap || !self.cap_warned.insert(key.site) {
-            return;
-        }
-        let message = format!(
-            "`thinking.budget_tokens` ({cap}) is advisory: the backend of the model `{}` cannot enforce a thinking cap",
-            model.0
-        );
-        let ev = crate::host::RatioEvent {
-            builtin: Arc::from("log.warn"),
-            key: key.clone(),
-            args: vec![(Arc::from("message"), Value::text(&message))],
-            secret: false,
-        };
-        if let Some(t) = &self.tape {
-            t.output(&ev);
-        }
-        let _ = self.host.emit(frame, ev);
-    }
-
-    /// A request that requires its schema enforced (`decoding: constrained`) on a model
-    /// whose card says the backend can enforce none is `Unsupported`, before anything is
-    /// admitted or sent.
-    fn decoding_check(&self, frame: &FrameCtx, call: &Call) -> Result<(), HostError> {
-        let Some(model) = requires_schema(call) else {
-            return Ok(());
-        };
-        let card = self.host.resolve_model(frame, model)?;
-        if card.card.structured == crate::frame::Structured::None {
-            return Err(HostError::unsupported(format!(
-                "`decoding: constrained` needs a backend that enforces a schema, and the model \
-                 `{}` enforces none (its card's `structured` is `none`)",
-                model.0
-            )));
-        }
-        Ok(())
-    }
-
-    /// In replay: whether the card capabilities recorded with a model call's admission
-    /// (`structured`, `logprobs`; slice D) differ from what the replaying host resolves now, so a
-    /// decision taken from them would not be the recording's. An embedding is not checked.
-    fn card_differs(&self, t: &dyn Tape, key: &str, frame: &FrameCtx, call: &Call) -> bool {
-        if !matches!(call, Call::Model(_) | Call::Stream(_) | Call::Chat(..)) {
-            return false;
-        }
-        let Some(recorded) = t.admitted_card(key) else {
-            return false;
-        };
-        match self.host.resolve_model(frame, &model_ref(call)) {
-            Ok(live) => {
-                live.card.structured != recorded.structured
-                    || live.card.logprobs != recorded.logprobs
-            }
-            Err(_) => true,
-        }
-    }
-
-    /// A cascade's `budget` node (live): opened under the frame's at its first call, named by
-    /// that call's key, and recorded as the tape's `cap` event.
-    fn open_cap(
-        &self,
-        id: TaskId,
-        key: &EffectKey,
-        frame: &FrameCtx,
-        cap: &CapNode,
-    ) -> Result<(NodeId, Arc<str>), RtError> {
-        if let (Some(name), Some(node)) = (cap.name(), cap.node()) {
-            return Ok((node, name));
-        }
-        let Some(node) = frame.ledgers.open(frame.node, cap.caps(), 1) else {
-            return Err(self.budget(id, BudgetKind::ModelCalls, frame.node, Loc::default()));
-        };
-        let name: Arc<str> = Arc::from(key.to_string());
-        self.record(Event::Cap {
-            node: name.to_string(),
-            frame: key.frame.to_string(),
-            caps: cap.caps(),
-        });
-        cap.opened(Arc::clone(&name), Some((frame.ledgers.clone(), node)));
-        Ok((node, name))
-    }
-
-    fn guard(&self, frame: &FrameCtx, call: Call) -> Result<Call, HostError> {
-        Ok(match call {
-            Call::Tool(mut t, n) => {
-                self.host.check_tool(frame, &mut t)?;
-                Call::Tool(t, n)
-            }
-            Call::Model(mut m) => {
-                self.host.check_model(frame, &mut m)?;
-                Call::Model(m)
-            }
-            Call::Stream(mut m) => {
-                self.host.check_model(frame, &mut m)?;
-                Call::Stream(m)
-            }
-            Call::Op(mut o) => {
-                Guard::check_operation(&mut o)?;
-                Call::Op(o)
-            }
-            c => c,
-        })
-    }
+    // ---- effects: see `call` ----
 
     /// Completes a call's reservations: a started tool call counts one `tool_calls` each,
     /// whatever it answered; a model call its actual charge.
@@ -2225,7 +1515,6 @@ impl Scheduler {
                 .filter(|t| t.replaying())
                 .is_some_and(|t| t.skipped(&f.id, idx));
             let (site, occ, node) = (f.info.site, f.info.occurrence, f.info.frame.node);
-            let construct = Arc::clone(&f.id);
             if !skipped {
                 f.live += 1;
             }
@@ -2239,7 +1528,7 @@ impl Scheduler {
             t.in_callback = self.tasks[p].stream.is_some() || self.tasks[p].in_callback;
             self.tasks.push(t);
             if let Some(f) = &mut self.tasks[p].fork {
-                f.children[idx as usize] = Some(id);
+                f.set_child(idx, id);
             }
             if skipped {
                 // In record it never started: it does not start in replay either.
@@ -2247,11 +1536,10 @@ impl Scheduler {
                 let e = self.cancelled_error(p);
                 self.tasks[id].state = State::Done(Outcome::Raised(e.clone()));
                 if let Some(f) = &mut self.tasks[p].fork {
-                    f.results[idx as usize] = Some(Err(e));
+                    f.set_result(idx, Err(e));
                 }
                 continue;
             }
-            let _ = construct;
             self.queue.insert((1, order), id);
         }
     }
@@ -2266,27 +1554,12 @@ impl Scheduler {
         self.orphaned(id);
         self.release_slot(id);
         let steps = self.tasks[id].machine.as_ref().map_or(0, Machine::steps);
-        if self.replaying() && self.tasks[id].replay_cancel.is_some() && !self.tasks[id].cancelled {
-            // A branch recorded as cancelled must reach its cancellation point.
-            let msg = format!(
-                "the branch `{}` ended before its recorded cancellation point",
-                self.tasks[id].label
-            );
-            self.abort = Some(self.diverged(id, &msg, Loc::default()));
-        }
+        self.check_recorded_cancel(id);
         let Some(p) = self.tasks[id].parent else {
             self.tasks[id].state = State::Done(outcome);
             return;
         };
-        self.record(Event::Steps {
-            branch: self.tasks[id].label.to_string(),
-            steps,
-        });
-        if let Some(t) = self.tape.as_ref().filter(|t| t.replaying())
-            && let Err(msg) = t.check_steps(&self.tasks[id].label, steps)
-        {
-            self.abort = Some(self.diverged(id, &msg, Loc::default()));
-        }
+        self.record_steps(id, steps);
         // Its frames are closed and its values are in the outcome: free the machine.
         self.tasks[id].machine = None;
         self.tasks[id].scopes.clear();
@@ -2303,40 +1576,13 @@ impl Scheduler {
             Outcome::Returned(v) => Ok(v),
             Outcome::Raised(e) => Err(e),
         };
-        let mut cancel_rest = false;
         let fold = matches!(f.info.kind, ForkKind::Fold { .. });
-        match (&r, f.info.kind) {
-            (_, ForkKind::Fold { .. }) => {}
-            // A program defect or a divergence ends every construct around it.
-            (Err(e), _) if matches!(e.class, ErrClass::Fatal | ErrClass::Replay) => {
-                if f.failed.is_none() {
-                    f.failed = Some((index, e.clone()));
-                }
-                cancel_rest = true;
-            }
-            (Err(e), ForkKind::All) if !was_cancelled => {
-                if f.failed.is_none() {
-                    f.failed = Some((index, e.clone()));
-                    cancel_rest = !replaying;
-                }
-            }
-            (Ok(v), ForkKind::Race) if !was_cancelled && f.winner.is_none() => {
-                f.winner = Some((index, v.clone()));
-                cancel_rest = !replaying;
-            }
-            (Err(e), ForkKind::Race) if !was_cancelled && e.class != ErrClass::Catchable => {
-                if f.failed.is_none() {
-                    f.failed = Some((index, e.clone()));
-                }
-                cancel_rest = true;
-            }
-            _ => {}
-        }
+        let mut cancel_rest = f.settle(index, &r, was_cancelled, replaying);
         if fold {
             cancel_rest = self.fold_outcome(p, index, &r, was_cancelled);
         }
         if let Some(f) = &mut self.tasks[p].fork {
-            f.results[index as usize] = Some(r);
+            f.set_result(index, r);
         }
         if cancel_rest {
             if let Some(f) = &mut self.tasks[p].fork {
@@ -2350,6 +1596,30 @@ impl Scheduler {
             }
         }
         self.maybe_join(p);
+    }
+
+    /// In replay, a branch recorded as cancelled must reach its cancellation point.
+    fn check_recorded_cancel(&mut self, id: TaskId) {
+        if self.replaying() && self.tasks[id].replay_cancel.is_some() && !self.tasks[id].cancelled {
+            let msg = format!(
+                "the branch `{}` ended before its recorded cancellation point",
+                self.tasks[id].label
+            );
+            self.abort = Some(self.diverged(id, &msg, Loc::default()));
+        }
+    }
+
+    /// Records the steps a branch took (checked against the tape in replay).
+    fn record_steps(&mut self, id: TaskId, steps: u64) {
+        self.record(Event::Steps {
+            branch: self.tasks[id].label.to_string(),
+            steps,
+        });
+        if let Some(t) = self.tape.as_ref().filter(|t| t.replaying())
+            && let Err(msg) = t.check_steps(&self.tasks[id].label, steps)
+        {
+            self.abort = Some(self.diverged(id, &msg, Loc::default()));
+        }
     }
 
     fn cancel_children(&mut self, p: TaskId) {
@@ -2405,17 +1675,7 @@ impl Scheduler {
             return;
         }
         if self.is_fold(p) {
-            if !self.fold_settled(p) {
-                return;
-            }
-            let (r, step_steps) = self.fold_result(p);
-            let Some(f) = self.tasks[p].fork.take() else {
-                return;
-            };
-            self.tasks[p].pending_steps = f.steps.saturating_add(step_steps);
-            self.tasks[p].state = State::NeedSlot(Some(Resumption::Fold(r)));
-            let order = self.tasks[p].order.clone();
-            self.queue.insert((0, order), p);
+            self.join_fold(p);
             return;
         }
         let Some(mut f) = self.tasks[p].fork.take() else {
@@ -2423,72 +1683,98 @@ impl Scheduler {
         };
         let tape = self.tape.clone().filter(|t| t.replaying());
         let joined = match f.info.kind {
-            ForkKind::All => {
-                let fatal = f.failed.take();
-                let failed = match (&tape, fatal) {
-                    (_, Some((i, e))) if e.class != ErrClass::Catchable => Some((i, e)),
-                    // In replay the failing branch is the recorded one.
-                    (Some(t), _) => t.first_failure(&f.id).and_then(|i| {
-                        f.results
-                            .get(i as usize)
-                            .and_then(|r| r.as_ref().and_then(|r| r.as_ref().err().cloned()))
-                            .map(|e| (i, e))
-                    }),
-                    (None, failed) => failed,
-                };
-                match failed {
-                    Some((i, e)) => {
-                        self.record(Event::ParFailed {
-                            construct: f.id.to_string(),
-                            index: i,
-                        });
-                        Joined::Failed(e)
-                    }
-                    None => Joined::Values(
-                        f.results
-                            .into_iter()
-                            .map(|r| r.and_then(Result::ok).unwrap_or_default())
-                            .collect(),
-                    ),
-                }
-            }
+            ForkKind::All => self.join_all(&mut f, tape.as_deref()),
             ForkKind::Fold { .. } => Joined::Failed(self.fault(p, "a fold joined as a construct")),
             ForkKind::Settled => Joined::Settled(
-                f.results
+                std::mem::take(&mut f.results)
                     .into_iter()
                     .map(|r| r.unwrap_or_else(|| Ok(Value::unit())))
                     .collect(),
             ),
-            ForkKind::Race => {
-                let winner = match &tape {
-                    Some(t) => t.winner(&f.id).and_then(|i| {
-                        f.results
-                            .get(i as usize)
-                            .and_then(|r| r.as_ref().and_then(|r| r.as_ref().ok().cloned()))
-                            .map(|v| (i, v))
-                    }),
-                    None => f.winner.take(),
-                };
-                if let Some((_, e)) = f.failed.take() {
-                    Joined::Failed(e)
-                } else if let Some((i, v)) = winner {
-                    self.record(Event::RaceWon {
-                        construct: f.id.to_string(),
-                        index: i,
-                    });
-                    Joined::Won(v)
-                } else {
-                    // Every branch failed: the failure of the first in written order.
-                    let first = f.results.into_iter().flatten().find_map(Result::err);
-                    Joined::Failed(first.unwrap_or_else(|| self.cancelled_error(p)))
-                }
-            }
+            ForkKind::Race => self.join_race(p, &mut f, tape.as_deref()),
         };
         self.tasks[p].pending_steps = f.steps;
-        // Re-queued ahead of every branch waiting to start.
-        self.tasks[p].state = State::NeedSlot(Some(Resumption::Joined(joined)));
+        self.requeue_resume(p, Resumption::Joined(joined));
+    }
+
+    /// Re-queues a parked task ahead of every branch waiting to start, to resume with `r`.
+    fn requeue_resume(&mut self, p: TaskId, r: Resumption) {
+        self.tasks[p].state = State::NeedSlot(Some(r));
         let order = self.tasks[p].order.clone();
         self.queue.insert((0, order), p);
+    }
+
+    /// A `par_fold` whose branches have all ended: answers it once its steps have settled.
+    fn join_fold(&mut self, p: TaskId) {
+        if !self.fold_settled(p) {
+            return;
+        }
+        let (r, step_steps) = self.fold_result(p);
+        let Some(f) = self.tasks[p].fork.take() else {
+            return;
+        };
+        self.tasks[p].pending_steps = f.steps.saturating_add(step_steps);
+        self.requeue_resume(p, Resumption::Fold(r));
+    }
+
+    /// The join of an `All` construct: its values, or the failure that ended it.
+    fn join_all(&self, f: &mut ForkRun, tape: Option<&dyn Tape>) -> Joined {
+        let fatal = f.failed.take();
+        let failed = match (tape, fatal) {
+            (_, Some((i, e))) if e.class != ErrClass::Catchable => Some((i, e)),
+            // In replay the failing branch is the recorded one.
+            (Some(t), _) => t.first_failure(&f.id).and_then(|i| {
+                f.results
+                    .get(i as usize)
+                    .and_then(|r| r.as_ref().and_then(|r| r.as_ref().err().cloned()))
+                    .map(|e| (i, e))
+            }),
+            (None, failed) => failed,
+        };
+        match failed {
+            Some((i, e)) => {
+                self.record(Event::ParFailed {
+                    construct: f.id.to_string(),
+                    index: i,
+                });
+                Joined::Failed(e)
+            }
+            None => Joined::Values(
+                std::mem::take(&mut f.results)
+                    .into_iter()
+                    .map(|r| r.and_then(Result::ok).unwrap_or_default())
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The join of a `Race` construct: its winner, or the failure that ended it.
+    fn join_race(&self, p: TaskId, f: &mut ForkRun, tape: Option<&dyn Tape>) -> Joined {
+        let winner = match tape {
+            Some(t) => t.winner(&f.id).and_then(|i| {
+                f.results
+                    .get(i as usize)
+                    .and_then(|r| r.as_ref().and_then(|r| r.as_ref().ok().cloned()))
+                    .map(|v| (i, v))
+            }),
+            None => f.winner.take(),
+        };
+        if let Some((_, e)) = f.failed.take() {
+            return Joined::Failed(e);
+        }
+        let Some((i, v)) = winner else {
+            // Every branch failed: the failure of the first in written order.
+            let first = std::mem::take(&mut f.results)
+                .into_iter()
+                .flatten()
+                .find_map(Result::err);
+            return Joined::Failed(first.unwrap_or_else(|| self.cancelled_error(p)));
+        };
+        self.record(Event::RaceWon {
+            construct: f.id.to_string(),
+            index: i,
+        });
+        Joined::Won(v)
     }
 
     fn resume_parked(&mut self, id: TaskId, r: Resumption) {
@@ -2525,26 +1811,7 @@ impl Scheduler {
         // Outstanding drains owned inside it move up.
         self.reparent_from(id);
         if self.tasks[id].machine.is_none() {
-            // Queued, never started: it never runs.
-            let key = self
-                .queue
-                .iter()
-                .find(|(_, v)| **v == id)
-                .map(|(k, _)| k.clone());
-            if let Some(k) = key {
-                self.queue.remove(&k);
-            }
-            let p = self.tasks[id].parent.unwrap_or(0);
-            let e = self.cancelled_error(p);
-            if let Some(f) = &self.tasks[p].fork {
-                let c = f.id.to_string();
-                let index = self.tasks[id].index;
-                self.record(Event::Skipped {
-                    construct: c,
-                    index,
-                });
-            }
-            self.not_started(id, e);
+            self.cancel_unstarted(id);
             return;
         }
         let (effects, steps) = self.point(id);
@@ -2554,6 +1821,34 @@ impl Scheduler {
             steps,
         });
         let state = std::mem::replace(&mut self.tasks[id].state, State::Ready);
+        self.cancel_in_state(id, state);
+    }
+
+    /// Cancels a branch queued and never started: it never runs.
+    fn cancel_unstarted(&mut self, id: TaskId) {
+        let key = self
+            .queue
+            .iter()
+            .find(|(_, v)| **v == id)
+            .map(|(k, _)| k.clone());
+        if let Some(k) = key {
+            self.queue.remove(&k);
+        }
+        let p = self.tasks[id].parent.unwrap_or(0);
+        let e = self.cancelled_error(p);
+        if let Some(f) = &self.tasks[p].fork {
+            let c = f.id.to_string();
+            let index = self.tasks[id].index;
+            self.record(Event::Skipped {
+                construct: c,
+                index,
+            });
+        }
+        self.not_started(id, e);
+    }
+
+    /// Cancels a started task that was in `state` (taken from it; it is `Ready` meanwhile).
+    fn cancel_in_state(&mut self, id: TaskId, state: State) {
         match state {
             State::Effect(f) => self.cancel_effect(id, f, 0),
             State::Streaming => {
@@ -2573,11 +1868,8 @@ impl Scheduler {
             // A waiter's cancellation ends only its wait; it unwinds once it has a slot.
             State::CacheWait => {
                 self.leave_wait(id);
-                self.tasks[id].state = State::NeedSlot(Some(Resumption::Cache(
-                    crate::control::CacheAnswer::Fail(self.cancelled_error(id)),
-                )));
-                let order = self.tasks[id].order.clone();
-                self.queue.insert((0, order), id);
+                let e = self.cancelled_error(id);
+                self.requeue_resume(id, Resumption::Cache(crate::control::CacheAnswer::Fail(e)));
             }
             State::Idle => self.tasks[id].state = State::Idle,
             State::Ready
@@ -2601,7 +1893,7 @@ impl Scheduler {
         let index = self.tasks[id].index;
         if let Some(f) = &mut self.tasks[p].fork {
             f.live = f.live.saturating_sub(1);
-            f.results[index as usize] = Some(Err(e));
+            f.set_result(index, Err(e));
         }
         self.maybe_join(p);
     }
@@ -2686,20 +1978,23 @@ impl Scheduler {
             return;
         }
         let inside: Vec<NodeId> = self.frames_inside(id);
-        let moving: Vec<usize> = (0..self.drains.len())
-            .filter(|&i| inside.contains(&self.drains[i].owner))
-            .collect();
-        if moving.is_empty() {
+        if !self.drains.iter().any(|d| inside.contains(&d.owner)) {
             return;
         }
         let owner = self.owner(id, 0);
         let path = self.owner_path(owner);
-        for i in moving {
-            let old = self.drains[i].owner;
-            self.fence.release(old);
-            self.fence.hold(owner.1);
-            self.drains[i].owner = owner.1;
-            let key = self.drains[i].call.req.key().to_string();
+        let keys: Vec<String> = self
+            .drains
+            .iter_mut()
+            .filter(|d| inside.contains(&d.owner))
+            .map(|d| {
+                self.fence.release(d.owner);
+                self.fence.hold(owner.1);
+                d.owner = owner.1;
+                d.call.req.key().to_string()
+            })
+            .collect();
+        for key in keys {
             self.record(Event::Reparent {
                 key,
                 owner: path.to_string(),
@@ -2888,8 +2183,6 @@ enum Blocked {
     /// Refused (or diverged, in replay).
     Refusal(RtError),
 }
-
-use Blocked::{Refusal, Wait};
 
 struct ThreadWaker(Thread);
 

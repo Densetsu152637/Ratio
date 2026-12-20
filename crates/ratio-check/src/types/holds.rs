@@ -40,7 +40,7 @@ impl Types {
                 | Ty::Transcript
                 | Ty::ToolName
                 | Ty::ToolSet => return true,
-                Ty::Var(v) => match self.vars[v.0 as usize].binding {
+                Ty::Var(v) => match self.binding_of(v) {
                     Some(b) => work.push(b),
                     None => return true,
                 },

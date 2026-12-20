@@ -58,7 +58,7 @@ fn valid(source: &str, fix: &Fix) -> bool {
         .edits
         .iter()
         .enumerate()
-        .all(|(i, a)| fix.edits[i + 1..].iter().all(|b| !overlap(a, b)))
+        .all(|(i, a)| fix.edits.iter().skip(i + 1).all(|b| !overlap(a, b)))
 }
 
 fn overlap(a: &Edit, b: &Edit) -> bool {

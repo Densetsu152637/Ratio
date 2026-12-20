@@ -312,49 +312,8 @@ impl Parser {
                 self.bump();
                 ExprKind::Propagate(Box::new(expr))
             }
-            TokenKind::ColonColon => {
-                self.bump();
-                let type_args = if self.expect(&TokenKind::Lt, "`<` and type arguments") {
-                    let args = self.type_list(&TokenKind::Gt, "type arguments");
-                    if args.is_empty() {
-                        self.report(
-                            Code::UnexpectedToken,
-                            "type arguments need at least one type",
-                            self.prev,
-                        );
-                    }
-                    args
-                } else {
-                    Vec::new()
-                };
-                let (args, bare) = if self.at(&TokenKind::LParen) {
-                    self.call_args_holes()
-                } else {
-                    self.expected("`(` and the arguments (`f::<T>(x)`)");
-                    (Vec::new(), 0)
-                };
-                let call = Expr {
-                    kind: ExprKind::Call {
-                        callee: Box::new(expr),
-                        type_args,
-                        args,
-                    },
-                    span: self.finish(start),
-                };
-                return self.call_with_holes(before, bare, call);
-            }
-            TokenKind::LParen => {
-                let (args, bare) = self.call_args_holes();
-                let call = Expr {
-                    kind: ExprKind::Call {
-                        callee: Box::new(expr),
-                        type_args: Vec::new(),
-                        args,
-                    },
-                    span: self.finish(start),
-                };
-                return self.call_with_holes(before, bare, call);
-            }
+            TokenKind::ColonColon => return self.turbofish_call(expr, before),
+            TokenKind::LParen => return self.paren_call(expr, before),
             TokenKind::Dot | TokenKind::QuestionDot => {
                 let optional = self.at(&TokenKind::QuestionDot);
                 self.bump();
@@ -393,6 +352,55 @@ impl Parser {
             kind,
             span: self.finish(start),
         }
+    }
+
+    /// `f::<T>(args)`, the cursor at the `::`.
+    fn turbofish_call(&mut self, callee: Expr, before: usize) -> Expr {
+        let start = callee.span;
+        self.bump();
+        let type_args = if self.expect(&TokenKind::Lt, "`<` and type arguments") {
+            let args = self.type_list(&TokenKind::Gt, "type arguments");
+            if args.is_empty() {
+                self.report(
+                    Code::UnexpectedToken,
+                    "type arguments need at least one type",
+                    self.prev,
+                );
+            }
+            args
+        } else {
+            Vec::new()
+        };
+        let (args, bare) = if self.at(&TokenKind::LParen) {
+            self.call_args_holes()
+        } else {
+            self.expected("`(` and the arguments (`f::<T>(x)`)");
+            (Vec::new(), 0)
+        };
+        let call = Expr {
+            kind: ExprKind::Call {
+                callee: Box::new(callee),
+                type_args,
+                args,
+            },
+            span: self.finish(start),
+        };
+        self.call_with_holes(before, bare, call)
+    }
+
+    /// `f(args)`, the cursor at the `(`.
+    fn paren_call(&mut self, callee: Expr, before: usize) -> Expr {
+        let start = callee.span;
+        let (args, bare) = self.call_args_holes();
+        let call = Expr {
+            kind: ExprKind::Call {
+                callee: Box::new(callee),
+                type_args: Vec::new(),
+                args,
+            },
+            span: self.finish(start),
+        };
+        self.call_with_holes(before, bare, call)
     }
 
     /// An attribute's arguments: there is no call to make a closure of a bare `_`.

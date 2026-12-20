@@ -81,7 +81,8 @@ impl Checker<'_> {
             // caller's package, called by name), so a harness's computed verdict
             // composes; a `Quote`, or anything from another package, stays stated.
             let same_package = global.packages.get(m.0) == Some(&st.package);
-            let computed_only = self.tables[st.module.0]
+            let computed_only = self
+                .table_of(st.module)
                 .types
                 .get(&Key::from(span))
                 .is_some_and(|t| {
@@ -270,7 +271,8 @@ impl Checker<'_> {
     ) -> (Dep, Dep) {
         let sig = call.sig;
         let (mut s, mut q) = out.bits();
-        let result_ty = self.tables[st.module.0]
+        let result_ty = self
+            .table_of(st.module)
             .types
             .get(&Key::from(call.span))
             .copied();
@@ -435,7 +437,7 @@ impl Checker<'_> {
             return Some(sections);
         }
         // A call of a named prompt item: its sections at the call's arguments.
-        let info = self.tables[st.module.0].calls.get(&Key::from(inner.span))?;
+        let info = self.table_of(st.module).calls.get(&Key::from(inner.span))?;
         let ItemRef {
             origin: Origin::Module(m),
             index,
@@ -479,98 +481,116 @@ impl Checker<'_> {
     /// operands, and the constants and solver of its options): none may be stated (`C0058`).
     fn formal_inputs(&self, st: &mut St<'_>, call: &Call<'_>, formalise: bool) {
         let named = |n: &str| Self::param_named(call.sig, n);
-        let at = |i: usize| {
-            Self::param_expr(call.info, i, call.args, call.receiver).map_or(call.span, |e| e.span)
-        };
         if let Some(i) = named("operands") {
-            if let Some(Expr {
-                kind: ExprKind::Record(lit),
-                ..
-            }) = Self::param_expr(call.info, i, call.args, call.receiver).map(bare)
-            {
-                for f in &lit.fields {
-                    let (name, span) = match f {
-                        FieldInit::Field { name, value } => (name.name.as_str(), value.span),
-                        FieldInit::Shorthand(id) => (id.name.as_str(), id.span),
-                        FieldInit::Spread(value) => ("..", value.span),
-                    };
-                    let flow = st.seen.get(&Key::from(span)).copied().unwrap_or(Flow::ALL);
-                    let evidence = self.tables[st.module.0]
-                        .types
-                        .get(&Key::from(span))
-                        .is_some_and(|t| self.evidence_only(*t));
-                    if evidence {
-                        Self::input(
-                            st,
-                            flow.q,
-                            span,
-                            &format!(
-                                "the operand `{name}` holds a `Quote` whose haystack a model \
-                                 stated, or a value a model's statement chose"
-                            ),
-                        );
-                    } else {
-                        Self::input(
-                            st,
-                            flow.s | flow.q,
-                            span,
-                            &format!("the operand `{name}` is a value a model stated"),
-                        );
-                    }
-                }
-            } else {
-                let flow = call.param(i);
-                let evidence = self.tables[st.module.0]
-                    .types
-                    .get(&Key::from(at(i)))
-                    .is_some_and(|t| {
-                        if let Ty::Record(fields) = self.types.get(*t) {
-                            fields.iter().all(|f| self.evidence_only(f.ty))
-                        } else {
-                            false
-                        }
-                    });
-                let dep = if evidence { flow.q } else { flow.s | flow.q };
-                Self::input(st, dep, at(i), "the operands hold a value a model stated");
-            }
+            self.formal_operands(st, call, i);
         }
-        let plain = |st: &mut St<'_>, i: usize, what: &str| {
-            let f = call.param(i);
-            Self::input(st, f.s | f.q, at(i), what);
-        };
         if formalise {
             if let Some(i) = named("formal") {
-                match Self::param_expr(call.info, i, call.args, call.receiver) {
-                    Some(o) if matches!(bare(o).kind, ExprKind::Record(_)) => {
-                        for (field, what) in [
-                            ("consts", "an element of `consts` is a value a model stated"),
-                            ("via", "the solver (`via`) is a value a model stated"),
-                        ] {
-                            if let Some(v) = record_field(o, field) {
-                                let f = st
-                                    .seen
-                                    .get(&Key::from(v.span))
-                                    .copied()
-                                    .unwrap_or(Flow::ALL);
-                                Self::input(st, f.s | f.q, v.span, what);
-                            }
-                        }
-                    }
-                    Some(_) => plain(
-                        st,
-                        i,
-                        "the options' `consts` or `via` hold a value a model stated",
-                    ),
-                    None => {}
-                }
+                Self::formalise_options(st, call, i);
             }
         } else {
             if let Some(i) = named("object") {
-                plain(st, i, "the object is a value a model stated");
+                Self::plain_input(st, call, i, "the object is a value a model stated");
             }
             if let Some(i) = named("via") {
-                plain(st, i, "the solver (`via`) is a value a model stated");
+                Self::plain_input(st, call, i, "the solver (`via`) is a value a model stated");
             }
+        }
+    }
+
+    /// Where the argument at parameter `i` is written: its expression, else the call.
+    fn arg_span(call: &Call<'_>, i: usize) -> Span {
+        Self::param_expr(call.info, i, call.args, call.receiver).map_or(call.span, |e| e.span)
+    }
+
+    /// A parameter whose whole flow, stated or quoted, is forbidden.
+    fn plain_input(st: &mut St<'_>, call: &Call<'_>, i: usize, what: &str) {
+        let f = call.param(i);
+        Self::input(st, f.s | f.q, Self::arg_span(call, i), what);
+    }
+
+    /// The `operands` of a formal call: each field of a record literal, else the whole value.
+    fn formal_operands(&self, st: &mut St<'_>, call: &Call<'_>, i: usize) {
+        if let Some(Expr {
+            kind: ExprKind::Record(lit),
+            ..
+        }) = Self::param_expr(call.info, i, call.args, call.receiver).map(bare)
+        {
+            for f in &lit.fields {
+                let (name, span) = match f {
+                    FieldInit::Field { name, value } => (name.name.as_str(), value.span),
+                    FieldInit::Shorthand(id) => (id.name.as_str(), id.span),
+                    FieldInit::Spread(value) => ("..", value.span),
+                };
+                let flow = st.seen.get(&Key::from(span)).copied().unwrap_or(Flow::ALL);
+                let evidence = self
+                    .table_of(st.module)
+                    .types
+                    .get(&Key::from(span))
+                    .is_some_and(|t| self.evidence_only(*t));
+                if evidence {
+                    Self::input(
+                        st,
+                        flow.q,
+                        span,
+                        &format!(
+                            "the operand `{name}` holds a `Quote` whose haystack a model \
+                             stated, or a value a model's statement chose"
+                        ),
+                    );
+                } else {
+                    Self::input(
+                        st,
+                        flow.s | flow.q,
+                        span,
+                        &format!("the operand `{name}` is a value a model stated"),
+                    );
+                }
+            }
+        } else {
+            let flow = call.param(i);
+            let at = Self::arg_span(call, i);
+            let evidence = self
+                .table_of(st.module)
+                .types
+                .get(&Key::from(at))
+                .is_some_and(|t| {
+                    if let Ty::Record(fields) = self.types.get(*t) {
+                        fields.iter().all(|f| self.evidence_only(f.ty))
+                    } else {
+                        false
+                    }
+                });
+            let dep = if evidence { flow.q } else { flow.s | flow.q };
+            Self::input(st, dep, at, "the operands hold a value a model stated");
+        }
+    }
+
+    /// The options of `think.formalise`: the constants and the solver.
+    fn formalise_options(st: &mut St<'_>, call: &Call<'_>, i: usize) {
+        match Self::param_expr(call.info, i, call.args, call.receiver) {
+            Some(o) if matches!(bare(o).kind, ExprKind::Record(_)) => {
+                for (field, what) in [
+                    ("consts", "an element of `consts` is a value a model stated"),
+                    ("via", "the solver (`via`) is a value a model stated"),
+                ] {
+                    if let Some(v) = record_field(o, field) {
+                        let f = st
+                            .seen
+                            .get(&Key::from(v.span))
+                            .copied()
+                            .unwrap_or(Flow::ALL);
+                        Self::input(st, f.s | f.q, v.span, what);
+                    }
+                }
+            }
+            Some(_) => Self::plain_input(
+                st,
+                call,
+                i,
+                "the options' `consts` or `via` hold a value a model stated",
+            ),
+            None => {}
         }
     }
 
@@ -640,7 +660,7 @@ impl Checker<'_> {
         let (Origin::Module(_), ItemSig::Fn(sig)) = (r.origin, self.sig(r)) else {
             return;
         };
-        let table = &self.tables[st.module.0];
+        let table = &self.table_of(st.module);
         let mut found = false;
         for (param, source) in sig.params.iter().zip(&info.args) {
             if !self.types.has_params(param.ty) {

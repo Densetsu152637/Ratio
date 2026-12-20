@@ -231,92 +231,105 @@ impl Job for Rank {
     }
 
     fn reply(&mut self, _: &mut Cx<'_>, c: &Ctx, r: Reply) -> Result<Next, RtError> {
+        match self.method.as_str() {
+            "listwise" => self.listwise_reply(c, &r),
+            "pairwise" => self.pairwise_reply(c, &r),
+            _ => self.pointwise_reply(c, &r),
+        }
+    }
+}
+
+impl Rank {
+    /// A listwise reply: the item numbers, best first, each exactly once.
+    fn listwise_reply(&mut self, c: &Ctx, r: &Reply) -> Result<Next, RtError> {
         let n = self.items.len();
         let j = &r.value;
-        match self.method.as_str() {
-            "listwise" => {
-                let order: Vec<usize> = (0..n)
-                    .filter_map(|k| crate::json::get(j, &format!("/{k}")).ok())
-                    .filter_map(|x| json_int(&x))
-                    .filter_map(|i| usize::try_from(i).ok())
-                    .collect();
-                let mut seen = vec![false; n];
-                let ok = order.len() == n
-                    && order
-                        .iter()
-                        .all(|i| *i >= 1 && *i <= n && !std::mem::replace(&mut seen[*i - 1], true));
-                if !ok {
-                    return Err(util::mismatch(
-                        c,
-                        &["/: every item number from 1 exactly once".to_owned()],
-                        r.value.quick(),
-                    ));
-                }
-                #[allow(clippy::cast_precision_loss, reason = "positions of at most 20")]
-                let scored: Vec<(usize, f64)> = order
-                    .iter()
-                    .enumerate()
-                    .map(|(pos, i)| (*i - 1, (n - pos) as f64 / n as f64))
-                    .collect();
-                self.done(c, &scored)
-            }
-            "pairwise" => {
-                let winner = crate::json::get(j, "/winner")
-                    .ok()
-                    .and_then(|w| json_str(&w))
-                    .unwrap_or_default();
-                let mid = usize::midpoint(self.lo, self.hi);
-                // `a` is the item being inserted: better goes before.
-                if winner == "a" {
-                    self.hi = mid;
-                } else {
-                    self.lo = mid + 1;
-                }
-                if self.lo >= self.hi {
-                    self.sorted.insert(self.lo, self.inserting);
-                    self.inserting += 1;
-                    if self.inserting == n {
-                        #[allow(clippy::cast_precision_loss, reason = "positions")]
-                        let scored: Vec<(usize, f64)> = self
-                            .sorted
-                            .iter()
-                            .enumerate()
-                            .map(|(pos, i)| (*i, (n - pos) as f64 / n as f64))
-                            .collect();
-                        return self.done(c, &scored);
-                    }
-                    self.lo = 0;
-                    self.hi = self.sorted.len();
-                }
-                self.pair(c)
-            }
-            _ => {
-                let s = crate::json::get(j, "/score")
-                    .ok()
-                    .and_then(|x| json_num(&x))
-                    .filter(|x| (0.0..=1.0).contains(x));
-                let Some(s) = s else {
-                    return Err(util::mismatch(
-                        c,
-                        &["/score: must be from 0 to 1".to_owned()],
-                        r.value.quick(),
-                    ));
-                };
-                let i = self.scores.len();
-                self.scores.push((s, Value::unit()));
-                if i + 1 < n {
-                    return self.point(c, i + 1);
-                }
-                let mut order: Vec<(usize, f64)> = self
-                    .scores
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (s, _))| (i, *s))
-                    .collect();
-                // Best first; ties keep item order.
-                order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-                self.done(c, &order)
-            }
+        let order: Vec<usize> = (0..n)
+            .filter_map(|k| crate::json::get(j, &format!("/{k}")).ok())
+            .filter_map(|x| json_int(&x))
+            .filter_map(|i| usize::try_from(i).ok())
+            .collect();
+        let mut seen = vec![false; n];
+        let ok = order.len() == n
+            && order
+                .iter()
+                .all(|i| *i >= 1 && *i <= n && !std::mem::replace(&mut seen[*i - 1], true));
+        if !ok {
+            return Err(util::mismatch(
+                c,
+                &["/: every item number from 1 exactly once".to_owned()],
+                r.value.quick(),
+            ));
         }
+        #[allow(clippy::cast_precision_loss, reason = "positions of at most 20")]
+        let scored: Vec<(usize, f64)> = order
+            .iter()
+            .enumerate()
+            .map(|(pos, i)| (*i - 1, (n - pos) as f64 / n as f64))
+            .collect();
+        self.done(c, &scored)
+    }
+
+    /// A pairwise reply: which of the inserted item and the one at the middle wins.
+    fn pairwise_reply(&mut self, c: &Ctx, r: &Reply) -> Result<Next, RtError> {
+        let n = self.items.len();
+        let winner = crate::json::get(&r.value, "/winner")
+            .ok()
+            .and_then(|w| json_str(&w))
+            .unwrap_or_default();
+        let mid = usize::midpoint(self.lo, self.hi);
+        // `a` is the item being inserted: better goes before.
+        if winner == "a" {
+            self.hi = mid;
+        } else {
+            self.lo = mid + 1;
+        }
+        if self.lo >= self.hi {
+            self.sorted.insert(self.lo, self.inserting);
+            self.inserting += 1;
+            if self.inserting == n {
+                #[allow(clippy::cast_precision_loss, reason = "positions")]
+                let scored: Vec<(usize, f64)> = self
+                    .sorted
+                    .iter()
+                    .enumerate()
+                    .map(|(pos, i)| (*i, (n - pos) as f64 / n as f64))
+                    .collect();
+                return self.done(c, &scored);
+            }
+            self.lo = 0;
+            self.hi = self.sorted.len();
+        }
+        self.pair(c)
+    }
+
+    /// A pointwise reply: the next item's score from 0 to 1.
+    fn pointwise_reply(&mut self, c: &Ctx, r: &Reply) -> Result<Next, RtError> {
+        let n = self.items.len();
+        let s = crate::json::get(&r.value, "/score")
+            .ok()
+            .and_then(|x| json_num(&x))
+            .filter(|x| (0.0..=1.0).contains(x));
+        let Some(s) = s else {
+            return Err(util::mismatch(
+                c,
+                &["/score: must be from 0 to 1".to_owned()],
+                r.value.quick(),
+            ));
+        };
+        let i = self.scores.len();
+        self.scores.push((s, Value::unit()));
+        if i + 1 < n {
+            return self.point(c, i + 1);
+        }
+        let mut order: Vec<(usize, f64)> = self
+            .scores
+            .iter()
+            .enumerate()
+            .map(|(i, (s, _))| (i, *s))
+            .collect();
+        // Best first; ties keep item order.
+        order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        self.done(c, &order)
     }
 }

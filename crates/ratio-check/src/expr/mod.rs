@@ -251,6 +251,42 @@ impl Checker<'_> {
         TypeId::UNIT
     }
 
+    fn while_expr(&mut self, b: &mut Body, cond: &ast::Condition, body: &ast::Block) -> TypeId {
+        b.push_scope();
+        self.condition(b, cond);
+        self.loop_body(b, body, false, None);
+        b.pop_scope();
+        TypeId::UNIT
+    }
+
+    fn repeat_expr(&mut self, b: &mut Body, count: &Expr, body: &ast::Block) -> TypeId {
+        self.expect(b, count, TypeId::INT);
+        self.loop_body(b, body, false, None);
+        TypeId::UNIT
+    }
+
+    fn race_expr(
+        &mut self,
+        b: &mut Body,
+        items: &[Expr],
+        expected: Option<TypeId>,
+        span: Span,
+    ) -> TypeId {
+        b.branch += 1;
+        let found: Vec<(TypeId, Span)> = items
+            .iter()
+            .map(|x| (self.expr(b, x, expected), x.span))
+            .collect();
+        b.branch -= 1;
+        self.join_all(b, &found, expected, span)
+    }
+
+    fn raise_expr(&mut self, b: &mut Body, value: &Expr) -> TypeId {
+        let error = self.known_type("Error");
+        self.expect(b, value, error);
+        TypeId::NEVER
+    }
+
     /// The type of one expression, by kind: the larger forms are checked by their own methods.
     fn expr_inner(&mut self, b: &mut Body, e: &Expr, expected: Option<TypeId>) -> TypeId {
         match &e.kind {
@@ -293,32 +329,14 @@ impl Checker<'_> {
                 iter,
                 body,
             } => self.for_expr(b, pattern, iter, body),
-            ExprKind::While { cond, body } => {
-                b.push_scope();
-                self.condition(b, cond);
-                self.loop_body(b, body, false, None);
-                b.pop_scope();
-                TypeId::UNIT
-            }
+            ExprKind::While { cond, body } => self.while_expr(b, cond, body),
             ExprKind::Loop(body) => self
                 .loop_body(b, body, true, expected)
                 .unwrap_or(TypeId::NEVER),
-            ExprKind::Repeat { count, body } => {
-                self.expect(b, count, TypeId::INT);
-                self.loop_body(b, body, false, None);
-                TypeId::UNIT
-            }
+            ExprKind::Repeat { count, body } => self.repeat_expr(b, count, body),
             ExprKind::Try { body, catch } => self.try_expr(b, body, catch, expected, e.span),
             ExprKind::Par(items) => self.par_expr(b, items, expected, e.span),
-            ExprKind::Race(items) => {
-                b.branch += 1;
-                let found: Vec<(TypeId, Span)> = items
-                    .iter()
-                    .map(|x| (self.expr(b, x, expected), x.span))
-                    .collect();
-                b.branch -= 1;
-                self.join_all(b, &found, expected, e.span)
-            }
+            ExprKind::Race(items) => self.race_expr(b, items, expected, e.span),
             ExprKind::WithTimeout {
                 duration,
                 body,
@@ -337,11 +355,7 @@ impl Checker<'_> {
                 TypeId::NEVER
             }
             ExprKind::Continue => self.continue_expr(b, e.span),
-            ExprKind::Raise(value) => {
-                let error = self.known_type("Error");
-                self.expect(b, value, error);
-                TypeId::NEVER
-            }
+            ExprKind::Raise(value) => self.raise_expr(b, value),
             ExprKind::Comprehension { element, clauses } => {
                 self.comprehension(b, element, clauses, expected)
             }

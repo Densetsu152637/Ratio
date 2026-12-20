@@ -73,6 +73,12 @@ pub struct Package {
     /// Whether the registry holds the package in an authored area (its `Source`, never its
     /// text): its frames are authored frames (chapter 07). Not part of the canonical form.
     pub authored: bool,
+    /// The package's guarantees (R-HL/R6: obligations, invariants, opt-outs, the canary), each
+    /// as its line of the canonical form ([`ratio_check::Guarantee::ir_line`]), in the checker's
+    /// order. They are in the canonical form, so adding, dropping or changing one is a new IR
+    /// hash and closure hash; a package with none writes nothing (an additive kind, no
+    /// `IR_VERSION` bump).
+    pub guarantees: Vec<String>,
 }
 
 /// One module.

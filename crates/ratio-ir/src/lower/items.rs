@@ -49,20 +49,36 @@ pub(super) fn type_text(t: &ast::Type) -> String {
     out
 }
 
+/// `ts` written comma-separated.
+fn write_list(ts: &[ast::Type], out: &mut String, depth: usize) {
+    for (i, x) in ts.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        write_type(x, out, depth + 1);
+    }
+}
+
+fn write_record(fields: &[ast::FieldType], out: &mut String, depth: usize) {
+    out.push('{');
+    for (i, f) in fields.iter().enumerate() {
+        out.push_str(if i > 0 { ", " } else { " " });
+        out.push_str(&f.name.name);
+        if f.optional {
+            out.push('?');
+        }
+        out.push_str(": ");
+        write_type(&f.ty, out, depth + 1);
+    }
+    out.push_str(" }");
+}
+
 fn write_type(t: &ast::Type, out: &mut String, depth: usize) {
     use ast::TypeKind as T;
     if depth > 256 {
         out.push('…');
         return;
     }
-    let list = |ts: &[ast::Type], out: &mut String| {
-        for (i, x) in ts.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            write_type(x, out, depth + 1);
-        }
-    };
     match &t.kind {
         T::Error => out.push('?'),
         T::Named { path, args } => {
@@ -70,7 +86,7 @@ fn write_type(t: &ast::Type, out: &mut String, depth: usize) {
             out.push_str(&names.join("."));
             if !args.is_empty() {
                 out.push('<');
-                list(args, out);
+                write_list(args, out, depth);
                 out.push('>');
             }
         }
@@ -79,22 +95,10 @@ fn write_type(t: &ast::Type, out: &mut String, depth: usize) {
             write_type(x, out, depth + 1);
             out.push(']');
         }
-        T::Record(fields) => {
-            out.push('{');
-            for (i, f) in fields.iter().enumerate() {
-                out.push_str(if i > 0 { ", " } else { " " });
-                out.push_str(&f.name.name);
-                if f.optional {
-                    out.push('?');
-                }
-                out.push_str(": ");
-                write_type(&f.ty, out, depth + 1);
-            }
-            out.push_str(" }");
-        }
+        T::Record(fields) => write_record(fields, out, depth),
         T::Tuple(ts) => {
             out.push('(');
-            list(ts, out);
+            write_list(ts, out, depth);
             out.push(')');
         }
         T::Fn { params, ret } | T::Harness { params, ret } => {
@@ -103,7 +107,7 @@ fn write_type(t: &ast::Type, out: &mut String, depth: usize) {
             } else {
                 "harness("
             });
-            list(params, out);
+            write_list(params, out, depth);
             out.push_str(") -> ");
             write_type(ret, out, depth + 1);
         }
@@ -132,73 +136,15 @@ impl Lowerer<'_> {
                 d.name.name.clone(),
                 ItemKind::Fn(self.func(&d.params, &d.body, d.where_.as_ref())?),
             ),
-            ast::ItemKind::Harness(d) => {
-                // The declared configuration is evaluated with the parameters bound, in the
-                // harness's own frame (chapter 04), so it is lowered in that frame.
-                self.push_frame();
-                let params = self.params(&d.params)?;
-                let config = match &d.config {
-                    Some(c) => Some(self.record_lit(c, c.span)?),
-                    None => None,
-                };
-                let body = self.body(&d.body, d.where_.as_ref())?;
-                let frame = self.pop_frame()?;
-                let func = Func {
-                    params,
-                    slots: frame.next,
-                    captures: frame.captures,
-                    body,
-                };
-                let tool = d.tool.then(|| ToolDecl {
-                    name: self.loaded.modules[self.module.0]
-                        .package
-                        .name
-                        .tool_name(&d.name.name),
-                    description: tool_description(&item.docs),
-                });
-                (
-                    d.name.name.clone(),
-                    ItemKind::Harness { func, config, tool },
-                )
-            }
-            ast::ItemKind::Prompt(d) => {
-                self.push_frame();
-                let params = self.params(&d.params)?;
-                let body = self.prompt_expr(&d.body)?;
-                let frame = self.pop_frame()?;
-                (
-                    d.name.name.clone(),
-                    ItemKind::Prompt(Func {
-                        params,
-                        slots: frame.next,
-                        captures: Vec::new(),
-                        body,
-                    }),
-                )
-            }
+            ast::ItemKind::Harness(d) => (d.name.name.clone(), self.harness_item(d, &item.docs)?),
+            ast::ItemKind::Prompt(d) => (d.name.name.clone(), self.prompt_item(d)?),
             ast::ItemKind::Const(d) => {
-                self.push_frame();
-                let value = self.expr(&d.value)?;
-                let frame = self.pop_frame()?;
-                (
-                    d.name.name.clone(),
-                    ItemKind::Const {
-                        value,
-                        slots: frame.next,
-                    },
-                )
+                let (value, slots) = self.value_item(&d.value)?;
+                (d.name.name.clone(), ItemKind::Const { value, slots })
             }
             ast::ItemKind::State(d) => {
-                self.push_frame();
-                let value = self.expr(&d.value)?;
-                let frame = self.pop_frame()?;
-                (
-                    "state".to_owned(),
-                    ItemKind::State {
-                        value,
-                        slots: frame.next,
-                    },
-                )
+                let (value, slots) = self.value_item(&d.value)?;
+                ("state".to_owned(), ItemKind::State { value, slots })
             }
             // A test, with tests on: a nullary function of its module (the overlay), so it sees
             // the module's private items as it was checked to.
@@ -212,7 +158,9 @@ impl Lowerer<'_> {
             ast::ItemKind::Import(_)
             | ast::ItemKind::Type(_)
             | ast::ItemKind::Enum(_)
-            | ast::ItemKind::Test(_) => return Ok(None),
+            | ast::ItemKind::Test(_)
+            // An obligation is in the package's form as its guarantee line (`canon`).
+            | ast::ItemKind::Obligation(_) => return Ok(None),
         };
         Ok(Some(Item {
             name,
@@ -221,6 +169,55 @@ impl Lowerer<'_> {
             kind,
             test,
         }))
+    }
+
+    /// A harness: the declared configuration is evaluated with the parameters bound, in the
+    /// harness's own frame (chapter 04), so it is lowered in that frame.
+    fn harness_item(&mut self, d: &ast::HarnessDecl, docs: &[ast::Doc]) -> Res_<ItemKind> {
+        self.push_frame();
+        let params = self.params(&d.params)?;
+        let config = match &d.config {
+            Some(c) => Some(self.record_lit(c, c.span)?),
+            None => None,
+        };
+        let body = self.body(&d.body, d.where_.as_ref())?;
+        let frame = self.pop_frame()?;
+        let func = Func {
+            params,
+            slots: frame.next,
+            captures: frame.captures,
+            body,
+        };
+        let tool = d.tool.then(|| ToolDecl {
+            name: self.loaded.modules[self.module.0]
+                .package
+                .name
+                .tool_name(&d.name.name),
+            description: tool_description(docs),
+        });
+        Ok(ItemKind::Harness { func, config, tool })
+    }
+
+    fn prompt_item(&mut self, d: &ast::PromptDecl) -> Res_<ItemKind> {
+        self.push_frame();
+        let params = self.params(&d.params)?;
+        let body = self.prompt_expr(&d.body)?;
+        let frame = self.pop_frame()?;
+        Ok(ItemKind::Prompt(Func {
+            params,
+            slots: frame.next,
+            captures: Vec::new(),
+            body,
+        }))
+    }
+
+    /// A constant's or state's initial value, lowered in a frame of its own, and the slots it
+    /// uses.
+    fn value_item(&mut self, value: &ast::Expr) -> Res_<(Expr, u32)> {
+        self.push_frame();
+        let value = self.expr(value)?;
+        let frame = self.pop_frame()?;
+        Ok((value, frame.next))
     }
 
     /// Records the signature of harness `index` of module `module`.
@@ -241,14 +238,18 @@ impl Lowerer<'_> {
         let Ty::Harness(ps, ret) = self.checked.types.get(ty).clone() else {
             return internal("a harness whose type is not a harness type");
         };
-        let mut params = Vec::with_capacity(ps.len());
-        for (p, t) in decl.params.iter().zip(ps.iter()) {
-            params.push((
-                p.name.name.clone(),
-                self.type_index(*t)?,
-                p.default.is_some(),
-            ));
-        }
+        let params = decl
+            .params
+            .iter()
+            .zip(&ps)
+            .map(|(p, t)| {
+                Ok((
+                    p.name.name.clone(),
+                    self.type_index(*t)?,
+                    p.default.is_some(),
+                ))
+            })
+            .collect::<Res_<Vec<_>>>()?;
         let returns = self.type_index(ret)?;
         self.prog.signatures.push(Signature {
             item: ItemId {
@@ -269,14 +270,16 @@ impl Lowerer<'_> {
     }
 
     fn params(&mut self, params: &[ast::Param]) -> Res_<Vec<Param>> {
-        let mut out = Vec::with_capacity(params.len());
-        for p in params {
-            let slot = self.bound_at(p.name.span)?;
-            out.push(Param {
-                pattern: Pattern::Bind { slot, sub: None },
-                default: None,
-            });
-        }
+        let mut out = params
+            .iter()
+            .map(|p| {
+                let slot = self.bound_at(p.name.span)?;
+                Ok(Param {
+                    pattern: Pattern::Bind { slot, sub: None },
+                    default: None,
+                })
+            })
+            .collect::<Res_<Vec<_>>>()?;
         // Defaults may read earlier parameters, so they are lowered once all are bound.
         for (p, param) in params.iter().zip(out.iter_mut()) {
             if let Some(d) = &p.default {
@@ -310,18 +313,21 @@ impl Lowerer<'_> {
         let Some(w) = where_ else {
             return self.block(b);
         };
-        let mut stmts = Vec::with_capacity(w.stmts.len() + b.stmts.len());
-        for s in w.stmts.iter().chain(&b.stmts) {
-            stmts.push(self.stmt(s)?);
-        }
+        let stmts = w
+            .stmts
+            .iter()
+            .chain(&b.stmts)
+            .map(|s| self.stmt(s))
+            .collect::<Res_<Vec<_>>>()?;
         Ok(self.expr_of(ExprKind::Block(stmts), b.span))
     }
 
     pub(super) fn block(&mut self, b: &ast::Block) -> Res_<Expr> {
-        let mut stmts = Vec::with_capacity(b.stmts.len());
-        for s in &b.stmts {
-            stmts.push(self.stmt(s)?);
-        }
+        let stmts = b
+            .stmts
+            .iter()
+            .map(|s| self.stmt(s))
+            .collect::<Res_<Vec<_>>>()?;
         Ok(self.expr_of(ExprKind::Block(stmts), b.span))
     }
 

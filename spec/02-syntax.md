@@ -46,6 +46,7 @@ prompt pub raise repeat return test true try type var while with`.
 | `system instruct task data example examples format steps context note include image` | at the start of a prompt section | ordinary names (`context.main()` inside a prompt section is the `context` section followed by an expression) |
 | `priority` | after a complete prompt section, on its line | an ordinary name (`let priority = 3`) |
 | `where` | directly after the `}` that closes the body of a `fn` or `harness` item | an ordinary name (`let where = 1`) |
+| `obligation` | at the start of an item, when `before (` or `dominates (` follows | an ordinary name; `before`, `dominates`, `effects` and `requires` are read by their text and stay names |
 | `tool` | at the start of an item (after its attributes and `pub`), followed by a name and `(` | an ordinary name (`let tool = 1`, `fn tool()`) |
 
 **Members.** After `.`, `?.` and `::`, any keyword is an identifier, so `model.loop`,
@@ -236,7 +237,8 @@ meta_decl       = "meta" , record_lit , ";" ;
 item            = { attribute } , [ "pub" ] , declaration , ";"
                 | test_decl , ";" ;
 declaration     = import_decl | type_decl | enum_decl | const_decl
-                | fn_decl | harness_decl | tool_decl | prompt_decl | state_decl ;
+                | fn_decl | harness_decl | tool_decl | prompt_decl | state_decl
+                | obligation_decl ;
 attribute       = "@" , IDENT , [ "(" , [ arguments ] , ")" ] ;
 
 import_decl     = "import" , import_path , [ "as" , IDENT ]
@@ -265,6 +267,15 @@ tool_decl       = "tool" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
 where_block     = "where" , "{" , [ let_stmt , { ";" , let_stmt } , [ ";" ] ] , "}" ;
                   (* "where" is a keyword only here, rule 15 *)
 prompt_decl     = "prompt" , IDENT , "(" , [ params ] , ")" , prompt_body ;
+obligation_decl = "obligation" , ( "before" , "(" , effect_kind , { "|" , effect_kind } , ")"
+                                 | "dominates" , "(" , "effects" , ":" , "["
+                                   , effect_kind , { "," , effect_kind } , [ "," ] , "]" , ")" )
+                , "requires" , IDENT , "(" , [ arguments ] , ")" ;
+effect_kind     = name_path , [ "(" , [ arguments ] , ")" ] ;
+                  (* the arguments name roles: `write_file(path: file, content: change)` *)
+                  (* R-HL/R6, chapter 07 "Obligations and invariants": "obligation" is contextual;
+                     the checker refuses `pub` and attributes on it and checks the kinds, the
+                     check and the pinned arguments (C0061) *)
 state_decl      = "state" , ":" , type , "=" , expr ;
 test_decl       = "test" , STRING , block ;
 params          = param , { "," , param } , [ "," ] ;

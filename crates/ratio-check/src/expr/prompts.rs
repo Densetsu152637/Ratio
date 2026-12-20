@@ -110,18 +110,7 @@ impl Checker<'_> {
     fn section_kind(&mut self, b: &mut Body, section: &ast::Section) -> bool {
         use ast::SectionKind as S;
         match &section.kind {
-            S::System(e) => {
-                let t = self.expr(b, e, None);
-                let t = self.types.resolve(t);
-                let prompt = self.types.subtype(&mut self.memo, t, TypeId::PROMPT)
-                    && !self.types.subtype(&mut self.memo, t, TypeId::UNTRUSTED_STR);
-                let want = if prompt {
-                    TypeId::TRUSTED_PROMPT
-                } else {
-                    TypeId::STR
-                };
-                self.mismatch_at(b, e.span, t, want, Some("the `system` section"))
-            }
+            S::System(e) => self.section_system(b, e),
             S::Instruct(e) => self.text_section(b, e, TypeId::STR, "the `instruct` section"),
             S::Note(e) => self.text_section(b, e, TypeId::STR, "the `note` section"),
             S::Task(e) => self.text_section(b, e, TypeId::BRIEF, "the `task` section"),
@@ -148,24 +137,8 @@ impl Checker<'_> {
                 }
                 false
             }
-            S::Format(t) => {
-                let tparams = b.tparams.clone();
-                let ty = self.lower_type(b.origin(), &tparams, t);
-                self.require_schema(b, ty, t.span, "a `format` section's type");
-                // Lowering resolves it for the schema a `format` section renders (stage 12).
-                self.record_type(b.module, t.span, ty);
-                true
-            }
-            S::Context(e) => {
-                let t = self.expr(b, e, None);
-                let conv = self.types.handle(crate::types::Handle::Conversation);
-                if !self.types.subtype(&mut self.memo, t, TypeId::TRANSCRIPT)
-                    && !self.types.subtype(&mut self.memo, t, conv)
-                {
-                    self.mismatch(b, e.span, t, TypeId::TRANSCRIPT);
-                }
-                false
-            }
+            S::Format(t) => self.section_format(b, t),
+            S::Context(e) => self.section_context(b, e),
             S::Include(e) => {
                 let t = self.expect(b, e, TypeId::PROMPT);
                 self.types.resolve(t) == TypeId::TRUSTED_PROMPT
@@ -183,15 +156,60 @@ impl Checker<'_> {
                 pattern,
                 iter,
                 body,
-            } => {
-                b.push_scope();
-                let elem = self.iterated(b, iter);
-                self.irrefutable_binding(b, pattern, elem);
-                let trusted = self.prompt_body(b, body) == TypeId::TRUSTED_PROMPT;
-                b.pop_scope();
-                trusted
-            }
+            } => self.section_for(b, pattern, iter, body),
         }
+    }
+
+    /// The `system` section: a prompt stays trusted, anything else must be text.
+    fn section_system(&mut self, b: &mut Body, e: &ast::Expr) -> bool {
+        let t = self.expr(b, e, None);
+        let t = self.types.resolve(t);
+        let prompt = self.types.subtype(&mut self.memo, t, TypeId::PROMPT)
+            && !self.types.subtype(&mut self.memo, t, TypeId::UNTRUSTED_STR);
+        let want = if prompt {
+            TypeId::TRUSTED_PROMPT
+        } else {
+            TypeId::STR
+        };
+        self.mismatch_at(b, e.span, t, want, Some("the `system` section"))
+    }
+
+    /// The `format` section: its type must have a schema.
+    fn section_format(&mut self, b: &mut Body, t: &ast::Type) -> bool {
+        let tparams = b.tparams.clone();
+        let ty = self.lower_type(b.origin(), &tparams, t);
+        self.require_schema(b, ty, t.span, "a `format` section's type");
+        // Lowering resolves it for the schema a `format` section renders (stage 12).
+        self.record_type(b.module, t.span, ty);
+        true
+    }
+
+    /// The `context` section: a transcript or a conversation.
+    fn section_context(&mut self, b: &mut Body, e: &ast::Expr) -> bool {
+        let t = self.expr(b, e, None);
+        let conv = self.types.handle(crate::types::Handle::Conversation);
+        if !self.types.subtype(&mut self.memo, t, TypeId::TRANSCRIPT)
+            && !self.types.subtype(&mut self.memo, t, conv)
+        {
+            self.mismatch(b, e.span, t, TypeId::TRANSCRIPT);
+        }
+        false
+    }
+
+    /// A `for` section: its body's prompt, with the loop's pattern in scope.
+    fn section_for(
+        &mut self,
+        b: &mut Body,
+        pattern: &ast::Pattern,
+        iter: &ast::Expr,
+        body: &ast::PromptBody,
+    ) -> bool {
+        b.push_scope();
+        let elem = self.iterated(b, iter);
+        self.irrefutable_binding(b, pattern, elem);
+        let trusted = self.prompt_body(b, body) == TypeId::TRUSTED_PROMPT;
+        b.pop_scope();
+        trusted
     }
 
     /// A section of text that must fit `want` (`Str`, or `Brief` for `task`); whether the

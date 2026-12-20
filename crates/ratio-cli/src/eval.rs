@@ -170,6 +170,62 @@ pub fn command(args: &[String]) -> u8 {
     }
 }
 
+/// The package under test: the `--harness` given, else the folder holding the suite's `evals/`.
+fn harness_path(a: &Args, dir: &Path, in_evals: bool) -> Result<String, u8> {
+    match &a.harness {
+        Some(h) => Ok(h.clone()),
+        None if in_evals => Ok(dir.join("..").display().to_string()),
+        None => Err(usage(
+            "no `--harness`, and the suite is not in a package's `evals/`",
+        )),
+    }
+}
+
+/// Loads the suite's scorer package, or `None` when the runs score themselves.
+fn scorer_of(
+    spec: &ScorerSpec,
+    dir: &Path,
+    harness_root: &Path,
+) -> Result<Option<ratio::suite::Scorer>, u8> {
+    let ScorerSpec::Package { path, function } = spec else {
+        return Ok(None);
+    };
+    let full = dir.join(path).display().to_string();
+    let (loaded, scorer_root) = load(&full)?;
+    // The package under test must not grade itself: its own folder is not a scorer.
+    if scorer_root == harness_root {
+        eprintln!(
+            "ratio eval: the scorer `{}` has the same source folder as the package under test; a scorer is a separate package (or use `\"self\"`)",
+            render::clean(path)
+        );
+        return Err(crate::USAGE);
+    }
+    ratio::suite::scorer(&loaded, path, function)
+        .map(Some)
+        .map_err(|e| {
+            eprintln!("ratio eval: the scorer: {}", render::clean(&e.to_string()));
+            crate::ERRORS
+        })
+}
+
+/// What answers the model calls: the tapes of `--replay`, else the scripted replies.
+fn host_of(a: &Args) -> RunHost {
+    match &a.replay {
+        Some(r) => {
+            let root = PathBuf::from(r);
+            RunHost::Replay(Arc::new(move |id: &str, run: u32| {
+                if !ratio::test::valid_name(id) {
+                    return None;
+                }
+                std::fs::read_to_string(root.join(format!("{id}.{run}.jsonl"))).ok()
+            }))
+        }
+        None => RunHost::Scripted {
+            keep: a.keep.is_some(),
+        },
+    }
+}
+
 fn run(args: &[String]) -> Result<(), u8> {
     let a = parse(args)?;
     let suite_path = PathBuf::from(a.suite.as_deref().unwrap_or_default());
@@ -186,15 +242,7 @@ fn run(args: &[String]) -> Result<(), u8> {
         .and_then(|d| d.file_name().map(|n| n == "evals"))
         .unwrap_or(false);
     let tasks_text = read_tasks(&dir.join(&suite.tasks))?;
-    let harness = match &a.harness {
-        Some(h) => h.clone(),
-        None if in_evals => dir.join("..").display().to_string(),
-        None => {
-            return Err(usage(
-                "no `--harness`, and the suite is not in a package's `evals/`",
-            ));
-        }
-    };
+    let harness = harness_path(&a, &dir, in_evals)?;
     let (loaded, harness_root) = load(&harness)?;
     let (program, package, hash) = ratio::suite::prepare_loaded(&loaded).map_err(|e| {
         eprintln!(
@@ -204,39 +252,8 @@ fn run(args: &[String]) -> Result<(), u8> {
         );
         crate::ERRORS
     })?;
-    let scorer = match &suite.scorer {
-        ScorerSpec::OwnScores => None,
-        ScorerSpec::Package { path, function } => {
-            let full = dir.join(path).display().to_string();
-            let (loaded, scorer_root) = load(&full)?;
-            // The package under test must not grade itself: its own folder is not a scorer.
-            if scorer_root == harness_root {
-                eprintln!(
-                    "ratio eval: the scorer `{}` has the same source folder as the package under test; a scorer is a separate package (or use `\"self\"`)",
-                    render::clean(path)
-                );
-                return Err(crate::USAGE);
-            }
-            Some(ratio::suite::scorer(&loaded, path, function).map_err(|e| {
-                eprintln!("ratio eval: the scorer: {}", render::clean(&e.to_string()));
-                crate::ERRORS
-            })?)
-        }
-    };
-    let host = match &a.replay {
-        Some(r) => {
-            let root = PathBuf::from(r);
-            RunHost::Replay(Arc::new(move |id: &str, run: u32| {
-                if !ratio::test::valid_name(id) {
-                    return None;
-                }
-                std::fs::read_to_string(root.join(format!("{id}.{run}.jsonl"))).ok()
-            }))
-        }
-        None => RunHost::Scripted {
-            keep: a.keep.is_some(),
-        },
-    };
+    let scorer = scorer_of(&suite.scorer, &dir, &harness_root)?;
+    let host = host_of(&a);
     let report = ratio::suite::run(
         &program,
         &package,
@@ -292,20 +309,20 @@ fn compare_with(baseline: &str, text: &str, json: bool) -> Result<(), u8> {
 
 fn keep(dir: &Path, report: &ratio::suite::SuiteReport) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    for t in &report.tasks {
+    report.tasks.iter().try_for_each(|t| {
         if !ratio::test::valid_name(&t.id) {
             return Err(std::io::Error::other(format!(
                 "the task id `{}` cannot name a file",
                 render::clean_text(&t.id)
             )));
         }
-        for r in &t.runs {
-            if let Some(tape) = &r.tape {
-                std::fs::write(dir.join(format!("{}.{}.jsonl", t.id, r.index)), tape)?;
-            }
-        }
-    }
-    Ok(())
+        t.runs
+            .iter()
+            .filter_map(|r| Some((r.index, r.tape.as_ref()?)))
+            .try_for_each(|(index, tape)| {
+                std::fs::write(dir.join(format!("{}.{index}.jsonl", t.id)), tape)
+            })
+    })
 }
 
 fn print_human(report: &ratio::suite::SuiteReport, walls: bool) {

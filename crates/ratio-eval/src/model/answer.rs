@@ -288,19 +288,11 @@ impl AnswerFrom {
         }
     }
 
-    /// The passages the model sees are known: checks the question, plans the check of excerpts
-    /// and asks.
-    fn chosen(&mut self, cx: &mut Cx<'_>, prompt: &Value) -> Result<TaskStep, RtError> {
-        let Repr::Prompt(pd) = &prompt.repr else {
-            return Err(self.invalid("a fitted prompt is not a prompt"));
-        };
-        let mut question = None;
-        let mut shown: Vec<(usize, Value)> = Vec::new();
-        let mut hays: Vec<Hay> = Vec::new();
-        for s in &pd.sections {
-            if s.kind != SectionKind::Data {
-                continue;
-            }
+    /// Reads the fitted prompt's data sections: the question if it was kept whole, and the
+    /// passages as the model sees them (each with its index among the asked passages).
+    fn scan(&self, sections: &[Section]) -> Result<Scanned, RtError> {
+        let mut out = Scanned::default();
+        for s in sections.iter().filter(|s| s.kind == SectionKind::Data) {
             let (Some(x), Some(label)) =
                 (s.values.first(), s.values.get(1).and_then(Value::as_text))
             else {
@@ -309,7 +301,7 @@ impl AnswerFrom {
             if label == "question" {
                 // A question that was cut is no longer the question asked.
                 if s.kept.is_none() {
-                    question = Some(x.clone());
+                    out.question = Some(x.clone());
                 }
                 continue;
             }
@@ -328,12 +320,26 @@ impl AnswerFrom {
             let value = Value::new_text(&self.heap, kept.to_owned())
                 .map_err(|f| self.fault(f))?
                 .with_labels(x.quick());
-            hays.push(Hay {
+            out.hays.push(Hay {
                 label: label.to_owned(),
                 text: value,
             });
-            shown.push((k - 1, x.clone()));
+            out.shown.push((k - 1, x.clone()));
         }
+        Ok(out)
+    }
+
+    /// The passages the model sees are known: checks the question, plans the check of excerpts
+    /// and asks.
+    fn chosen(&mut self, cx: &mut Cx<'_>, prompt: &Value) -> Result<TaskStep, RtError> {
+        let Repr::Prompt(pd) = &prompt.repr else {
+            return Err(self.invalid("a fitted prompt is not a prompt"));
+        };
+        let Scanned {
+            question,
+            shown,
+            hays,
+        } = self.scan(&pd.sections)?;
         let Some(question) = question else {
             return Err(self.invalid(
                 "`tokens` is too small to hold the question: an answer without its question is \
@@ -344,18 +350,8 @@ impl AnswerFrom {
         let plan = quote::plan_of(&self.c, hays)?;
         // The request: the instruction, the question and the passages as they were kept, the
         // format.
-        let render =
-            |c: &Ctx| -> Result<(crate::prompt::Rendered, u64), crate::prompt::RenderError> {
-                let mut pr = Prompt::new(&c.p, "think.answer_from")?;
-                pr.part("instruct", &[], Labels::NONE)?;
-                pr.data("question", &question)?;
-                for (i, v) in &shown {
-                    pr.data(&format!("passage {}", i + 1), v)?;
-                }
-                pr.schema(ANSWER_SCHEMA)?;
-                pr.finish()
-            };
-        let rendered = render(&self.c).map_err(|e| util::render_error(&self.c, e, self.labels))?;
+        let rendered = render_request(&self.c, &question, &shown)
+            .map_err(|e| util::render_error(&self.c, e, self.labels))?;
         let req = Req::json(rendered, ANSWER_SCHEMA.to_owned(), Decode::Custom);
         self.plan = Some(plan);
         self.req = Some(req.clone());
@@ -697,21 +693,8 @@ impl Job for AnswerJob {
     }
 
     fn decode(&self, cx: &mut Cx<'_>, _: &Ctx, j: &Value) -> Result<Value, Vec<String>> {
-        let mut violations: Vec<String> = Vec::new();
         let labels = j.quick();
-        let fields = match &j.repr {
-            Repr::Json(d) => match &d.node {
-                crate::value::Json::Object(pairs) => pairs.clone(),
-                _ => return Err(vec!["/: must be an object".to_owned()]),
-            },
-            _ => return Err(vec!["/: must be an object".to_owned()]),
-        };
-        for (k, _) in &fields {
-            let key = k.as_text().unwrap_or_default();
-            if !["status", "answer", "quotes", "missing"].contains(&key) {
-                violations.push(format!("/{key}: not a field of the answer"));
-            }
-        }
+        let mut violations = unknown_fields(j)?;
         let get = |name: &str| {
             crate::json::get(j, &format!("/{name}"))
                 .ok()
@@ -734,33 +717,20 @@ impl Job for AnswerJob {
         };
         let answer = text("answer", &mut violations);
         let missing = text("missing", &mut violations);
-        let mut quotes: Vec<String> = Vec::new();
-        match get("quotes").and_then(|q| q.elements()) {
-            None => violations.push("/quotes: must be a list of strings".to_owned()),
-            Some(items) => {
-                if items.len() > usize::try_from(MAX_ASKED).unwrap_or(8) {
-                    violations.push(format!("/quotes: at most {MAX_ASKED} excerpts"));
-                }
-                for (i, q) in items.iter().enumerate() {
-                    match super::jobs::json_str(q) {
-                        Some(s) => quotes.push(s),
-                        None => violations.push(format!("/quotes/{i}: must be a string")),
-                    }
-                }
-            }
-        }
+        let quotes = get("quotes").and_then(|q| q.elements());
+        let quotes = read_quotes(quotes.as_deref(), &mut violations);
         if !violations.is_empty() {
             return Err(violations);
         }
         let built = |f: crate::value::Fault| vec![format!("the reply could not be held: {f:?}")];
-        let mut list = Vec::with_capacity(quotes.len());
-        for q in &quotes {
-            list.push(
-                Value::new_text(cx.heap, q.clone())
+        let list = quotes
+            .iter()
+            .map(|q| {
+                Ok(Value::new_text(cx.heap, q.clone())
                     .map_err(built)?
-                    .with_labels(labels),
-            );
-        }
+                    .with_labels(labels))
+            })
+            .collect::<Result<Vec<_>, Vec<String>>>()?;
         let optional = |s: Option<String>| -> Result<Value, Vec<String>> {
             match s {
                 Some(s) => Ok(Value::new_text(cx.heap, s)
@@ -880,6 +850,67 @@ impl Job for AnswerVerify {
     fn reply(&mut self, _: &mut Cx<'_>, _: &Ctx, r: Reply) -> Result<Next, RtError> {
         Ok(Next::Done(r.value))
     }
+}
+
+/// The violations of an answer's field names, or the one violation of a reply that is no
+/// object.
+fn unknown_fields(j: &Value) -> Result<Vec<String>, Vec<String>> {
+    let Repr::Json(d) = &j.repr else {
+        return Err(vec!["/: must be an object".to_owned()]);
+    };
+    let crate::value::Json::Object(pairs) = &d.node else {
+        return Err(vec!["/: must be an object".to_owned()]);
+    };
+    Ok(pairs
+        .iter()
+        .map(|(k, _)| k.as_text().unwrap_or_default())
+        .filter(|key| !["status", "answer", "quotes", "missing"].contains(key))
+        .map(|key| format!("/{key}: not a field of the answer"))
+        .collect())
+}
+
+/// The excerpts of an answer's `quotes` field, noting in `violations` what is wrong with them.
+fn read_quotes(items: Option<&[Value]>, violations: &mut Vec<String>) -> Vec<String> {
+    let Some(items) = items else {
+        violations.push("/quotes: must be a list of strings".to_owned());
+        return Vec::new();
+    };
+    if items.len() > usize::try_from(MAX_ASKED).unwrap_or(8) {
+        violations.push(format!("/quotes: at most {MAX_ASKED} excerpts"));
+    }
+    let mut quotes = Vec::new();
+    for (i, q) in items.iter().enumerate() {
+        match super::jobs::json_str(q) {
+            Some(s) => quotes.push(s),
+            None => violations.push(format!("/quotes/{i}: must be a string")),
+        }
+    }
+    quotes
+}
+
+/// What a fitted prompt shows: the question if kept whole, the passages with their indices,
+/// and the excerpts to check against.
+#[derive(Default)]
+struct Scanned {
+    question: Option<Value>,
+    shown: Vec<(usize, Value)>,
+    hays: Vec<Hay>,
+}
+
+/// The answer request: the instruction, the question, the passages as kept, the format.
+fn render_request(
+    c: &Ctx,
+    question: &Value,
+    shown: &[(usize, Value)],
+) -> Result<(crate::prompt::Rendered, u64), crate::prompt::RenderError> {
+    let mut pr = Prompt::new(&c.p, "think.answer_from")?;
+    pr.part("instruct", &[], Labels::NONE)?;
+    pr.data("question", question)?;
+    for (i, v) in shown {
+        pr.data(&format!("passage {}", i + 1), v)?;
+    }
+    pr.schema(ANSWER_SCHEMA)?;
+    pr.finish()
 }
 
 #[cfg(test)]

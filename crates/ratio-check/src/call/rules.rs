@@ -250,7 +250,8 @@ impl Checker<'_> {
             return;
         };
         let at = args[*slot].value.span;
-        let Some(&crate::tables::Res::Variant(kinds, variant)) = self.tables[b.module.0]
+        let Some(&crate::tables::Res::Variant(kinds, variant)) = self
+            .table_of(b.module)
             .res
             .get(&crate::tables::Key::from(at))
         else {

@@ -20,6 +20,24 @@ the engine reads to cut every Lite frame's tools to the read tools.
 - Chapter 10: `C0065`, and the `conformance/dialect/` corpus.
 - **Compatibility.** Additive: no existing program changes unless it has a `dialect` header field.
 
+**Changes in draft 0.51.** Obligations and invariants (R-HL/R6): an obligation check, not a
+verification. New checker codes `C0061` to `C0064` (`C0063` a warning, lint `obligation_guard`);
+the contextual keyword `obligation`; the attributes `@invariant` and `@exempt(check)`; the `meta`
+field `canary`; the IR gains the additive `guarantee` line (no `IR_VERSION` bump, no existing hash
+changes); no host, tape or built-in change.
+
+- Chapter 02: `obligation_decl` (`obligation before(k | …) requires check(args)` and
+  `obligation dominates(effects: [k, …]) requires check(args)`), `obligation` contextual at an
+  item's head.
+- Chapter 07, *Obligations and invariants*: effect kinds, sites, dominance on the structured tree
+  (a condition gate or an early exit), pinned arguments, no handler, the regions and hashes of
+  obligations and invariants, set inclusion with opt-outs a patch cannot add, the obligation-guard
+  lint, the canary, and the three-valued verdict (discharged, assumed, uncovered).
+- Chapter 10: `C0061` to `C0064`; `obligation_guard` among the checker lints `ratio lint`
+  configures.
+- **Compatibility.** Additive: `obligation` stays a name everywhere but an item's head, and no
+  existing program, IR hash or tape changes.
+
 **Changes in draft 0.50.** Ratio tools (R-HL/S1): harnesses a model calls as tools, written in
 Ratio. `HOST_API_VERSION` 7; new checker code `C0060`; the contextual keyword `tool`; the IR gains
 the additive kind `tool` (no `IR_VERSION` bump, no existing hash changes); `TAPE_VERSION` stays 10.

@@ -21,10 +21,7 @@ impl Parser {
             | TokenKind::StringStart { .. }
             | TokenKind::RawString { .. }
             | TokenKind::Keyword(Keyword::True | Keyword::False | Keyword::None) => {
-                match self.literal() {
-                    Some(lit) => ExprKind::Lit(lit),
-                    None => ExprKind::Error,
-                }
+                self.literal().map_or(ExprKind::Error, ExprKind::Lit)
             }
             TokenKind::Contextual(Contextual::Par | Contextual::Race)
                 if matches!(self.nth(1), TokenKind::LBrace(_)) =>
@@ -45,21 +42,14 @@ impl Parser {
             TokenKind::Keyword(Keyword::Match) => self.match_expr(),
             TokenKind::Keyword(Keyword::For) => self.for_loop(),
             TokenKind::Keyword(Keyword::While) => self.while_loop(),
-            TokenKind::Keyword(Keyword::Loop) => {
-                self.bump();
-                ExprKind::Loop(self.block())
-            }
+            TokenKind::Keyword(Keyword::Loop) => self.bump_then(|p| ExprKind::Loop(p.block())),
             TokenKind::Keyword(Keyword::Repeat) => self.repeat_loop(),
             TokenKind::Keyword(Keyword::Try) => self.try_expr(),
             TokenKind::Keyword(Keyword::With) => self.with_expr(),
-            TokenKind::Keyword(Keyword::Do) => {
-                self.bump();
-                ExprKind::Do(self.block_with(true))
-            }
+            TokenKind::Keyword(Keyword::Do) => self.bump_then(|p| ExprKind::Do(p.block_with(true))),
             TokenKind::Keyword(Keyword::Fn) => self.fn_expr(),
             TokenKind::Keyword(Keyword::Prompt) => {
-                self.bump();
-                ExprKind::Prompt(self.prompt_body())
+                self.bump_then(|p| ExprKind::Prompt(p.prompt_body()))
             }
             TokenKind::Pipe | TokenKind::PipePipe => self.closure(),
             TokenKind::Keyword(
@@ -74,6 +64,12 @@ impl Parser {
             kind,
             span: self.finish(start),
         }
+    }
+
+    /// Consumes the keyword at the cursor, then reads what follows it with `then`.
+    fn bump_then(&mut self, then: impl FnOnce(&mut Self) -> ExprKind) -> ExprKind {
+        self.bump();
+        then(self)
     }
 
     /// `par { … }` or `race { … }`, at the keyword.

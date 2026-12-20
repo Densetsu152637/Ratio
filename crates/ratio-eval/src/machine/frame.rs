@@ -97,8 +97,7 @@ impl Machine {
         name: &Arc<str>,
         site: u32,
         loc: Loc,
-        origin: crate::frame::FrameOrigin,
-        lite: bool,
+        (origin, lite): (crate::frame::FrameOrigin, bool),
     ) -> bool {
         // The meets are charged for the work they do (bounded by the configuration's list
         // limits, chapter 07).
@@ -279,8 +278,7 @@ impl Machine {
             &f.name,
             o.site,
             o.loc,
-            origin,
-            p.is_lite_func(o.func),
+            (origin, p.is_lite_func(o.func)),
         ) {
             return;
         }
@@ -318,8 +316,7 @@ impl Machine {
             &Arc::from("with"),
             n.site,
             n.loc,
-            origin,
-            p.is_lite_module(n.loc.module),
+            (origin, p.is_lite_module(n.loc.module)),
         ) {
             if self.frame_refuses(&[Some(cfg)], true, false) {
                 self.close_top(FrameOutcome::Raised);

@@ -104,7 +104,11 @@ impl Checker<'_> {
                 let mut b = Body::new(module, Ret::Forbidden);
                 self.block(&mut b, &decl.body, None);
             }
-            ItemKind::Import(_) | ItemKind::Type(_) | ItemKind::Enum(_) => {}
+            // An obligation's rules run after the analysis (`obligation`).
+            ItemKind::Import(_)
+            | ItemKind::Type(_)
+            | ItemKind::Enum(_)
+            | ItemKind::Obligation(_) => {}
         }
     }
 
@@ -352,7 +356,7 @@ impl Checker<'_> {
 
     /// Whether the expression at `span` resolved to the variant `ContextMode.main`.
     fn is_context_main(&mut self, b: &Body, span: Span) -> bool {
-        let Some(&Res::Variant(e, i)) = self.tables[b.module.0].res.get(&Key::from(span)) else {
+        let Some(&Res::Variant(e, i)) = self.table_of(b.module).res.get(&Key::from(span)) else {
             return false;
         };
         let want = self.known_type("ContextMode");

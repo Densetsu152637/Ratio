@@ -113,7 +113,9 @@ pub(crate) fn item_name(kind: &ItemKind) -> Option<&Ident> {
         ItemKind::Fn(d) => Some(&d.name),
         ItemKind::Harness(d) => Some(&d.name),
         ItemKind::Prompt(d) => Some(&d.name),
-        ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) => None,
+        ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {
+            None
+        }
     }
 }
 
@@ -233,6 +235,13 @@ pub(crate) struct Checker<'a> {
     /// The stated analysis's walk budget over the call graph, when a test sets one (the lint's
     /// own bound otherwise).
     pub(crate) stated_budget: Option<usize>,
+    /// The expressions the guarded-effect analysis found derived, by module index (for the
+    /// obligation-guard lint, R-HL/R6).
+    pub(crate) derived_exprs: std::collections::HashSet<(usize, crate::tables::Key)>,
+    /// Each package's guarantees (R-HL/R6).
+    pub(crate) guarantees: Vec<crate::obligation::Guarantee>,
+    /// Each package's obligation verdict (R-HL/R6).
+    pub(crate) verdicts: Vec<crate::obligation::Verdict>,
 }
 
 /// How deep on-demand checks of constants and prompts (and alias lowering) may nest.
@@ -282,6 +291,9 @@ impl<'a> Checker<'a> {
             records: crate::analysis::Records::default(),
             enum_items: Vec::new(),
             stated_budget: None,
+            derived_exprs: std::collections::HashSet::new(),
+            guarantees: Vec::new(),
+            verdicts: Vec::new(),
         }
     }
 
@@ -302,9 +314,14 @@ impl<'a> Checker<'a> {
             .collect()
     }
 
+    /// The loaded module `m`: ids come from this load, so they are in range.
+    pub(crate) fn module(&self, m: ModuleId) -> &'a ratio_names::LoadedModule {
+        &self.loaded.modules[m.0]
+    }
+
     pub(crate) fn items(&self, origin: Origin) -> &'a [ast::Item] {
         match origin {
-            Origin::Module(m) => &self.loaded.modules[m.0].ast.items,
+            Origin::Module(m) => &self.module(m).ast.items,
             Origin::Std(s) => &self.std[s].module.items,
         }
     }
@@ -390,6 +407,11 @@ impl<'a> Checker<'a> {
                     .to_owned(),
             );
         }
+    }
+
+    /// The tables of module `m`: ids come from this load, so they are in range.
+    pub(crate) fn table_of(&self, m: ModuleId) -> &ModuleTable {
+        &self.tables[m.0]
     }
 
     pub(crate) fn table(&mut self, module: ModuleId) -> &mut ModuleTable {

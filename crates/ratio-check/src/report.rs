@@ -130,21 +130,9 @@ impl Checked {
             clean: loaded.is_clean() && self.is_clean(),
             ..HarnessCheck::default()
         };
-        let mut tools: BTreeSet<String> = BTreeSet::new();
-        for ((module, index), summary) in &self.summaries {
-            // `test` blocks run only against a scripted host, never in a session.
-            let test = loaded.modules.get(module.0).is_some_and(|m| {
-                matches!(
-                    m.ast.items.get(*index).map(|i| &i.kind),
-                    Some(ItemKind::Test(_))
-                )
-            });
-            if !test {
-                out.effects = out.effects.union(summary.effects);
-                tools.extend(summary.tools.iter().cloned());
-            }
-        }
-        out.tools = tools.into_iter().collect();
+        let (effects, tools) = self.session_effects(loaded);
+        out.effects = effects;
+        out.tools = tools;
         out.trust_sites = self
             .trust_sites
             .iter()
@@ -153,80 +141,115 @@ impl Checked {
         out.loads = self.loads.iter().map(|l| l.name.clone()).collect();
         for (m, module) in loaded.modules.iter().enumerate() {
             for (index, item) in module.ast.items.iter().enumerate() {
-                let ItemKind::Harness(decl) = &item.kind else {
-                    continue;
-                };
-                let Some(Some(ty)) = self.tables.get(m).map(|t| t.items[index]) else {
-                    continue;
-                };
-                let Ty::Harness(ps, ret) = self.types.get(ty).clone() else {
-                    continue;
-                };
-                let entry = item.attrs.iter().find_map(|a| match a.name.name.as_str() {
-                    "turn" => Some(Entry::Turn),
-                    "task" => Some(Entry::Task),
-                    _ => None,
-                });
-                let mut params = Vec::with_capacity(ps.len());
-                let mut runnable: Result<(), String> = if !item.public {
-                    Err("it is not `pub`".to_owned())
-                } else if entry.is_some() {
-                    Err("it is an entry".to_owned())
-                } else {
-                    Ok(())
-                };
-                for (p, t) in decl.params.iter().zip(ps.iter()) {
-                    let schema = self.schema(*t);
-                    if runnable.is_ok() {
-                        if schema.is_err() {
-                            runnable = Err(format!(
-                                "the parameter `{}` is not schema-able",
-                                p.name.name
-                            ));
-                        } else if self.types.secret_inside(*t) {
-                            runnable = Err(format!(
-                                "the parameter `{}` is a `Secret`, which a model's JSON never is",
-                                p.name.name
-                            ));
-                        } else if self.types.holds_quote(*t) {
-                            runnable = Err(format!(
-                                "the parameter `{}` holds a `Quote`, which a model's JSON cannot \
-                                 give: only checking a reply against its evidence makes one",
-                                p.name.name
-                            ));
-                        } else if self.types.holds_trusted_text(*t) {
-                            runnable = Err(format!(
-                                "the parameter `{}` holds trusted text (`{}`): take it \
-                                 untrusted and convert it inside with an audited `trust` or \
-                                 `as_task`",
-                                p.name.name,
-                                self.types.display(*t)
-                            ));
-                        }
-                    }
-                    params.push((p.name.name.clone(), *t, schema));
+                if let ItemKind::Harness(decl) = &item.kind
+                    && let Some(info) = self.harness_info(module, m, index, decl)
+                {
+                    out.harnesses.push(info);
                 }
-                let returns = (ret, self.schema(ret));
-                out.harnesses.push(HarnessInfo {
-                    module: ModuleId(m),
-                    name: decl.name.name.clone(),
-                    span: decl.name.span,
-                    public: item.public,
-                    entry,
-                    params,
-                    returns,
-                    runnable_by_models: runnable,
-                    tool: decl
-                        .tool
-                        .then(|| module.package.name.tool_name(&decl.name.name)),
-                    summary: self
-                        .summary(ModuleId(m), index)
-                        .cloned()
-                        .unwrap_or_default(),
-                });
             }
         }
         out
+    }
+
+    /// What the package's declarations may do in a session, and the tools they name. `test`
+    /// blocks run only against a scripted host, never in a session, so they count for nothing.
+    fn session_effects(&self, loaded: &Loaded) -> (Effects, Vec<String>) {
+        let mut effects = Effects::NONE;
+        let mut tools: BTreeSet<String> = BTreeSet::new();
+        for ((module, index), summary) in &self.summaries {
+            let test = loaded.modules.get(module.0).is_some_and(|m| {
+                matches!(
+                    m.ast.items.get(*index).map(|i| &i.kind),
+                    Some(ItemKind::Test(_))
+                )
+            });
+            if !test {
+                effects = effects.union(summary.effects);
+                tools.extend(summary.tools.iter().cloned());
+            }
+        }
+        (effects, tools.into_iter().collect())
+    }
+
+    /// One harness's signature schemas and whether a model may run it; `None` where the module's
+    /// tables do not type it as a harness.
+    fn harness_info(
+        &mut self,
+        module: &ratio_names::LoadedModule,
+        m: usize,
+        index: usize,
+        decl: &ratio_syntax::ast::HarnessDecl,
+    ) -> Option<HarnessInfo> {
+        let item = &module.ast.items[index];
+        let ty = self.tables.get(m).map(|t| t.items[index])??;
+        let Ty::Harness(ps, ret) = self.types.get(ty).clone() else {
+            return None;
+        };
+        let entry = item.attrs.iter().find_map(|a| match a.name.name.as_str() {
+            "turn" => Some(Entry::Turn),
+            "task" => Some(Entry::Task),
+            _ => None,
+        });
+        let mut params = Vec::with_capacity(ps.len());
+        let mut runnable: Result<(), String> = if !item.public {
+            Err("it is not `pub`".to_owned())
+        } else if entry.is_some() {
+            Err("it is an entry".to_owned())
+        } else {
+            Ok(())
+        };
+        for (p, t) in decl.params.iter().zip(ps.iter()) {
+            let schema = self.schema(*t);
+            if runnable.is_ok()
+                && let Some(why) = self.param_refusal(&p.name.name, *t, schema.is_ok())
+            {
+                runnable = Err(why);
+            }
+            params.push((p.name.name.clone(), *t, schema));
+        }
+        let returns = (ret, self.schema(ret));
+        Some(HarnessInfo {
+            module: ModuleId(m),
+            name: decl.name.name.clone(),
+            span: decl.name.span,
+            public: item.public,
+            entry,
+            params,
+            returns,
+            runnable_by_models: runnable,
+            tool: decl
+                .tool
+                .then(|| module.package.name.tool_name(&decl.name.name)),
+            summary: self
+                .summary(ModuleId(m), index)
+                .cloned()
+                .unwrap_or_default(),
+        })
+    }
+
+    /// Why a model cannot give a harness parameter of type `t`, if it cannot.
+    fn param_refusal(&mut self, name: &str, t: TypeId, schemaable: bool) -> Option<String> {
+        if !schemaable {
+            Some(format!("the parameter `{name}` is not schema-able"))
+        } else if self.types.secret_inside(t) {
+            Some(format!(
+                "the parameter `{name}` is a `Secret`, which a model's JSON never is"
+            ))
+        } else if self.types.holds_quote(t) {
+            Some(format!(
+                "the parameter `{name}` holds a `Quote`, which a model's JSON cannot \
+                    give: only checking a reply against its evidence makes one"
+            ))
+        } else if self.types.holds_trusted_text(t) {
+            Some(format!(
+                "the parameter `{name}` holds trusted text (`{}`): take it \
+                    untrusted and convert it inside with an audited `trust` or \
+                        `as_task`",
+                self.types.display(t)
+            ))
+        } else {
+            None
+        }
     }
 }
 

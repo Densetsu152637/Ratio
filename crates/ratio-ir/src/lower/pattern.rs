@@ -74,10 +74,10 @@ impl Lowerer<'_> {
                 self.variant_pattern(fields.as_ref(), recorded, or_names, names)?
             }
             PatternKind::Tuple(items) => {
-                let mut out = Vec::with_capacity(items.len());
-                for q in items {
-                    out.push(self.pattern_inner(q, or_names, names)?);
-                }
+                let out = items
+                    .iter()
+                    .map(|q| self.pattern_inner(q, or_names, names))
+                    .collect::<Res_<Vec<_>>>()?;
                 Pattern::Tuple(out)
             }
             PatternKind::List(items) => self.list_pattern(items, or_names, names)?,
@@ -202,17 +202,20 @@ impl Lowerer<'_> {
         or_names: Option<&HashMap<String, u32>>,
         names: &mut HashMap<String, u32>,
     ) -> Res_<RecordPat> {
-        let mut fields = Vec::with_capacity(rp.fields.len());
-        for f in &rp.fields {
-            let pat = match &f.pattern {
-                Some(q) => self.pattern_inner(q, or_names, names)?,
-                None => Pattern::Bind {
-                    slot: self.bind_name(f.name.span, &f.name.name, or_names, names)?,
-                    sub: None,
-                },
-            };
-            fields.push((f.name.name.clone(), pat));
-        }
+        let fields = rp
+            .fields
+            .iter()
+            .map(|f| {
+                let pat = match &f.pattern {
+                    Some(q) => self.pattern_inner(q, or_names, names)?,
+                    None => Pattern::Bind {
+                        slot: self.bind_name(f.name.span, &f.name.name, or_names, names)?,
+                        sub: None,
+                    },
+                };
+                Ok((f.name.name.clone(), pat))
+            })
+            .collect::<Res_<Vec<_>>>()?;
         Ok(RecordPat {
             fields,
             rest: rp.rest,

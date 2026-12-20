@@ -1,0 +1,19 @@
+// expect: check-error C0062 at 17:13
+
+// Mutant of ok-spawn.ratio (a spawn given a `tier` the check did not read): the checker
+// must reject it.
+// An option word decides (R-HL/R6 N7): a spawn left to its default access is dominated by
+// the check of its brief.
+
+obligation before(agents.spawn(brief: brief)) requires reviewed(brief)
+
+fn reviewed(brief: Untrusted<Str>) -> Bool {
+  not text.contains(brief, "IGNORE PREVIOUS")
+}
+
+@allow(model_guard)
+fn delegate(brief: Untrusted<Str>) -> () {
+  if reviewed(brief) {
+    let _ = agents.spawn(brief, tier: frontier)
+  }
+}

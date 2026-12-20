@@ -3,7 +3,7 @@
 
 use super::scan::{
     fn_expr_ahead, is_ident_continue, is_ident_start, is_type_name, looks_like_record, named_param,
-    skip_trivia, starts_with_word, tool_head_ahead,
+    obligation_head_ahead, skip_trivia, starts_with_word, tool_head_ahead,
 };
 use super::{Delim, Frame, Lexer, PatEnd, PendKind, Word, WordCtx};
 use crate::number;
@@ -99,6 +99,13 @@ impl Lexer<'_> {
                     || matches!(self.prev_kind(), Some(TokenKind::Keyword(Keyword::Pub))))
                 && tool_head_ahead(next))
             .then_some(Contextual::Tool),
+            // `obligation before(` or `obligation dominates(` at the start of an item: an
+            // obligation (R-HL/R6). Anywhere else `obligation` is a name.
+            "obligation" => (self.stack.is_empty()
+                && (stmt_start
+                    || matches!(self.prev_kind(), Some(TokenKind::Keyword(Keyword::Pub))))
+                && obligation_head_ahead(next))
+            .then_some(Contextual::Obligation),
             other => {
                 if stmt_start && self.in_prompt_body() {
                     Contextual::prompt_section(other)
@@ -240,72 +247,79 @@ impl Lexer<'_> {
             .rposition(|p| p.depth == depth)
             .and_then(|i| self.pendings.get(i).map(|p| (i, p.kind)));
         if let Some((index, kind)) = pending {
-            match kind {
-                PendKind::Block => {
-                    let _ = self.pendings.remove(index);
-                    return BraceKind::Block;
-                }
-                PendKind::Match => {
-                    let _ = self.pendings.remove(index);
-                    return BraceKind::MatchBody;
-                }
-                PendKind::Enum => {
-                    let _ = self.pendings.remove(index);
-                    return BraceKind::EnumBody;
-                }
-                PendKind::PromptBlock => {
-                    let _ = self.pendings.remove(index);
-                    return BraceKind::PromptBody;
-                }
-                PendKind::Record => {
-                    let _ = self.pendings.remove(index);
-                    return BraceKind::Record;
-                }
-                PendKind::Catch => {
-                    let _ = self.pendings.remove(index);
-                    let direct =
-                        matches!(self.prev_kind(), Some(TokenKind::Keyword(Keyword::Catch)));
-                    return if direct {
-                        BraceKind::MatchBody
-                    } else {
-                        BraceKind::Block
-                    };
-                }
-                PendKind::WithRecord => {
-                    if let Some(p) = self.pendings.get_mut(index) {
-                        p.kind = PendKind::Block;
-                    }
-                    return BraceKind::Record;
-                }
-                PendKind::Head { prompt, item } => {
-                    let record_type = matches!(
-                        self.prev_kind(),
-                        Some(
-                            TokenKind::Arrow
-                                | TokenKind::Lt
-                                | TokenKind::Comma
-                                | TokenKind::Keyword(Keyword::With)
-                        )
-                    );
-                    if record_type {
-                        return BraceKind::Record;
-                    }
-                    let _ = self.pendings.remove(index);
-                    if item && self.stack.is_empty() {
-                        self.item_body_open = true;
-                    }
-                    return if prompt {
-                        BraceKind::PromptBody
-                    } else {
-                        BraceKind::Block
-                    };
-                }
-            }
+            return self.resolve_pending_brace(index, kind);
         }
         // A `{` straight after a type name, with no head keyword waiting for a block, is a
         // variant or record literal (`Denied { by }`, `Ok { value: v }`): rule 1 of chapter 02.
         if self.prev_kind().is_some_and(is_type_name) || looks_like_record(self.rest()) {
             BraceKind::Record
+        } else {
+            BraceKind::Block
+        }
+    }
+
+    /// The `{` meets the pending construct `kind` at `index`: what it opens, and whether the
+    /// construct is spent.
+    fn resolve_pending_brace(&mut self, index: usize, kind: PendKind) -> BraceKind {
+        match kind {
+            PendKind::Block => {
+                let _ = self.pendings.remove(index);
+                BraceKind::Block
+            }
+            PendKind::Match => {
+                let _ = self.pendings.remove(index);
+                BraceKind::MatchBody
+            }
+            PendKind::Enum => {
+                let _ = self.pendings.remove(index);
+                BraceKind::EnumBody
+            }
+            PendKind::PromptBlock => {
+                let _ = self.pendings.remove(index);
+                BraceKind::PromptBody
+            }
+            PendKind::Record => {
+                let _ = self.pendings.remove(index);
+                BraceKind::Record
+            }
+            PendKind::Catch => {
+                let _ = self.pendings.remove(index);
+                let direct = matches!(self.prev_kind(), Some(TokenKind::Keyword(Keyword::Catch)));
+                if direct {
+                    BraceKind::MatchBody
+                } else {
+                    BraceKind::Block
+                }
+            }
+            PendKind::WithRecord => {
+                if let Some(p) = self.pendings.get_mut(index) {
+                    p.kind = PendKind::Block;
+                }
+                BraceKind::Record
+            }
+            PendKind::Head { prompt, item } => self.resolve_head_brace(index, prompt, item),
+        }
+    }
+
+    fn resolve_head_brace(&mut self, index: usize, prompt: bool, item: bool) -> BraceKind {
+        let record_type = matches!(
+            self.prev_kind(),
+            Some(
+                TokenKind::Arrow
+                    | TokenKind::Lt
+                    | TokenKind::Comma
+                    | TokenKind::Keyword(Keyword::With)
+            )
+        );
+        if record_type {
+            return BraceKind::Record;
+        }
+        let _ = self.pendings.remove(index);
+        if item && self.stack.is_empty() {
+            self.item_body_open = true;
+        }
+        if prompt {
+            BraceKind::PromptBody
         } else {
             BraceKind::Block
         }

@@ -199,6 +199,204 @@ fn text_of(r: &Renderer<'_>) -> String {
     r.out.all_text()
 }
 
+/// The error for a prompt of more than [`MAX_UNITS`] units.
+fn too_many() -> RenderError {
+    RenderError::Invalid(format!(
+        "`model.fit` takes a prompt of at most {MAX_UNITS} units (each `data`, `image` and `example` section, and each turn of a `context` section)"
+    ))
+}
+
+/// The units of a prompt's trimmable sections, collected one section at a time.
+struct Collector<'a> {
+    p: &'a Prepared,
+    own: Labels,
+    keep: Option<usize>,
+    estimate: bool,
+    units: Vec<Unit>,
+    work: u64,
+}
+
+impl Collector<'_> {
+    /// Adds the units of section `si`.
+    fn section(&mut self, si: usize, s: &Section) -> Result<(), RenderError> {
+        let priority = s
+            .priority
+            .unwrap_or_else(|| default_priority(s.kind))
+            .clamp(1, 9);
+        let labels = s.values.iter().fold(self.own, |l, x| l | x.quick());
+        match s.kind {
+            SectionKind::Context => self.context(si, priority, s, labels),
+            SectionKind::Data => self.data(si, priority, s),
+            SectionKind::Example | SectionKind::Image => self.example_or_image(si, priority, s),
+            _ => Ok(()),
+        }
+    }
+
+    fn room(&self) -> Result<(), RenderError> {
+        if self.units.len() >= MAX_UNITS {
+            return Err(too_many());
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, (si, priority): (usize, u8), body: Body, r: &Renderer<'_>) {
+        let text = text_of(r);
+        let labels = r.out.labels();
+        let (len, overhead) = match &body {
+            Body::Data { raw: Some(raw), .. } => (raw.len(), text.len().saturating_sub(raw.len())),
+            _ => (text.len(), 0),
+        };
+        self.units.push(Unit {
+            index: self.units.len(),
+            section: si,
+            body,
+            priority,
+            text,
+            labels,
+            protected: false,
+            state: State::Kept,
+            tokens: 0,
+            tokens0: 0,
+            raw_len: len,
+            overhead,
+        });
+    }
+
+    /// A `context` section: one unit per turn, the last `keep` of them protected.
+    fn context(
+        &mut self,
+        si: usize,
+        priority: u8,
+        s: &Section,
+        labels: Labels,
+    ) -> Result<(), RenderError> {
+        let x = s.values.first().cloned().unwrap_or_default();
+        let Some(items) = x.elements() else {
+            return Err(RenderError::Unsupported(
+                "a `context` section of a conversation handle needs the engine's conversations"
+                    .to_owned(),
+            ));
+        };
+        let first_of_section = self.units.len();
+        for (first, end) in split_turns(self.p, &items) {
+            self.room()?;
+            let mut r = Renderer::new(self.p);
+            r.context_items(&items[first..end], labels, s.included)?;
+            self.work = self.work.saturating_add(r.work);
+            self.push((si, priority), Body::Turn { first, end }, &r);
+        }
+        if let Some(k) = self.keep {
+            let n = self.units.len() - first_of_section;
+            for u in self
+                .units
+                .iter_mut()
+                .skip(first_of_section + n.saturating_sub(k))
+            {
+                u.protected = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// A `data` section: one unit holding the text and its label.
+    fn data(&mut self, si: usize, priority: u8, s: &Section) -> Result<(), RenderError> {
+        self.room()?;
+        let own = self.own;
+        let mut r = Renderer::new(self.p);
+        r.section(s, own)?;
+        self.work = self.work.saturating_add(r.work);
+        let x = s.values.first().cloned().unwrap_or_default();
+        let lab = s.values.get(1).map_or(Labels::NONE, Value::quick);
+        let label = s
+            .values
+            .get(1)
+            .and_then(Value::as_text)
+            .unwrap_or("data")
+            .to_owned();
+        let raw = x.as_text().map(str::to_owned);
+        let labels = x.clone().with_labels(own | lab).quick();
+        self.push((si, priority), Body::Data { label, raw, labels }, &r);
+        Ok(())
+    }
+
+    /// An `example` or `image` section: one unit.
+    fn example_or_image(
+        &mut self,
+        si: usize,
+        priority: u8,
+        s: &Section,
+    ) -> Result<(), RenderError> {
+        self.room()?;
+        if s.kind == SectionKind::Image && self.estimate {
+            return Err(RenderError::Invalid(
+                "an `image` section cannot be counted by `estimate`".to_owned(),
+            ));
+        }
+        let mut r = Renderer::new(self.p);
+        r.section(s, self.own)?;
+        self.work = self.work.saturating_add(r.work);
+        let body = if s.kind == SectionKind::Image {
+            Body::Image
+        } else {
+            Body::Example
+        };
+        self.push((si, priority), body, &r);
+        Ok(())
+    }
+}
+
+/// A copy of `s` with `values`, keeping its kind, format, priority, origin and cut.
+fn copy_section(heap: &Heap, s: &Section, values: Box<[Value]>) -> Result<Section, Fault> {
+    let mut c = Section::new(heap, s.kind, s.format.clone(), values)?.with_priority(s.priority);
+    c.included = s.included;
+    c.kept = s.kept;
+    Ok(c)
+}
+
+/// A `context` section of the turns still kept, after the summary when it stands here; `None`
+/// when nothing is left.
+fn rebuild_context(
+    heap: &Heap,
+    s: &Section,
+    units: &[&Unit],
+    summary: Option<&Value>,
+) -> Result<Option<Section>, Fault> {
+    let x = s.values.first().cloned().unwrap_or_default();
+    let items = x.elements().unwrap_or_default();
+    let mut kept: Vec<Value> = summary.into_iter().cloned().collect();
+    for u in units {
+        if let (Body::Turn { first, end }, true) = (&u.body, u.state != State::Dropped)
+            && let Some(turn) = items.get(*first..*end)
+        {
+            kept.extend(turn.iter().cloned());
+        }
+    }
+    if kept.is_empty() {
+        return Ok(None);
+    }
+    let list = Value::new_list(List::from_vec(heap, kept)?).with_labels(x.labels());
+    let mut values: Vec<Value> = s.values.to_vec();
+    if let Some(first) = values.first_mut() {
+        *first = list;
+    }
+    copy_section(heap, s, values.into_boxed_slice()).map(Some)
+}
+
+/// A `data` section holding the text a cut left (`raw`, ending in the marker for `omitted`).
+fn rebuild_cut(heap: &Heap, s: &Section, raw: &str, omitted: usize) -> Result<Section, Fault> {
+    let x = s.values.first().cloned().unwrap_or_default();
+    let mut values: Vec<Value> = s.values.to_vec();
+    if let Some(first) = values.first_mut() {
+        *first = Value::new_text(heap, raw.to_owned())?.with_labels(x.labels());
+    }
+    let mut cut = copy_section(heap, s, values.into_boxed_slice())?;
+    // What the cut left of the source's own text: the marker line and the newline before it
+    // are not (an earlier cut's length still holds).
+    let own = raw.len().saturating_sub(1 + marker(omitted).len());
+    cut.kept = Some(s.kept.map_or(own, |k| k.min(own)));
+    Ok(cut)
+}
+
 impl Plan {
     /// Splits `v` into units. With `keep` (`summarize`'s `keep_turns`), the last `keep` turns
     /// of each `context` section are protected; `estimate` says no image may be counted.
@@ -208,10 +406,6 @@ impl Plan {
     /// A section that does not render, an `image` section (`Unsupported`; `Invalid` under an
     /// estimate), a `context` section that is a conversation handle, or more than
     /// [`MAX_UNITS`] units.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "validates and sizes every kind of section in one pass"
-    )]
     pub(crate) fn new(
         p: &Prepared,
         v: &Value,
@@ -221,15 +415,14 @@ impl Plan {
         let Repr::Prompt(pd) = &v.repr else {
             return Err(RenderError::Invalid("not a prompt".to_owned()));
         };
-        let own = v.labels();
         let mut rem = Renderer::new(p);
-        let mut units: Vec<Unit> = Vec::new();
-        let mut work = 0u64;
-        let too_many = || {
-            RenderError::Invalid(format!(
-                "`model.fit` takes a prompt of at most {MAX_UNITS} units (each `data`, `image` \
-                 and `example` section, and each turn of a `context` section)"
-            ))
+        let mut units = Collector {
+            p,
+            own: v.labels(),
+            keep,
+            estimate,
+            units: Vec::new(),
+            work: 0,
         };
         for (si, s) in pd.sections.iter().enumerate() {
             let trimmable = s.format.is_none()
@@ -240,129 +433,15 @@ impl Plan {
                         | SectionKind::Image
                         | SectionKind::Example
                 );
-            if !trimmable {
-                rem.section(s, own)?;
-                continue;
-            }
-            let priority = s
-                .priority
-                .unwrap_or_else(|| default_priority(s.kind))
-                .clamp(1, 9);
-            let labels = s.values.iter().fold(own, |l, x| l | x.quick());
-            let unit = |body: Body, text: String, labels: Labels, units: &mut Vec<Unit>| {
-                let (len, overhead) = match &body {
-                    Body::Data { raw: Some(r), .. } => {
-                        (r.len(), text.len().saturating_sub(r.len()))
-                    }
-                    _ => (text.len(), 0),
-                };
-                units.push(Unit {
-                    index: units.len(),
-                    section: si,
-                    body,
-                    priority,
-                    text,
-                    labels,
-                    protected: false,
-                    state: State::Kept,
-                    tokens: 0,
-                    tokens0: 0,
-                    raw_len: len,
-                    overhead,
-                });
-            };
-            match s.kind {
-                SectionKind::Context => {
-                    let x = s.values.first().cloned().unwrap_or_default();
-                    let Some(items) = x.elements() else {
-                        return Err(RenderError::Unsupported(
-                            "a `context` section of a conversation handle needs the engine's \
-                             conversations"
-                                .to_owned(),
-                        ));
-                    };
-                    let turns = split_turns(p, &items);
-                    let first_of_section = units.len();
-                    for (first, end) in &turns {
-                        if units.len() >= MAX_UNITS {
-                            return Err(too_many());
-                        }
-                        let mut r = Renderer::new(p);
-                        r.context_items(&items[*first..*end], labels, s.included)?;
-                        work = work.saturating_add(r.work);
-                        let l = r.out.labels();
-                        unit(
-                            Body::Turn {
-                                first: *first,
-                                end: *end,
-                            },
-                            text_of(&r),
-                            l,
-                            &mut units,
-                        );
-                    }
-                    if let Some(k) = keep {
-                        let n = units.len() - first_of_section;
-                        for u in units
-                            .iter_mut()
-                            .skip(first_of_section + n.saturating_sub(k))
-                        {
-                            u.protected = true;
-                        }
-                    }
-                }
-                SectionKind::Data => {
-                    if units.len() >= MAX_UNITS {
-                        return Err(too_many());
-                    }
-                    let mut r = Renderer::new(p);
-                    r.section(s, own)?;
-                    work = work.saturating_add(r.work);
-                    let x = s.values.first().cloned().unwrap_or_default();
-                    let lab = s.values.get(1).map_or(Labels::NONE, Value::quick);
-                    let label = s
-                        .values
-                        .get(1)
-                        .and_then(Value::as_text)
-                        .unwrap_or("data")
-                        .to_owned();
-                    let raw = x.as_text().map(str::to_owned);
-                    let data_labels = x.clone().with_labels(own | lab).quick();
-                    let l = r.out.labels();
-                    unit(
-                        Body::Data {
-                            label,
-                            raw,
-                            labels: data_labels,
-                        },
-                        text_of(&r),
-                        l,
-                        &mut units,
-                    );
-                }
-                SectionKind::Example | SectionKind::Image => {
-                    if units.len() >= MAX_UNITS {
-                        return Err(too_many());
-                    }
-                    if s.kind == SectionKind::Image && estimate {
-                        return Err(RenderError::Invalid(
-                            "an `image` section cannot be counted by `estimate`".to_owned(),
-                        ));
-                    }
-                    let mut r = Renderer::new(p);
-                    r.section(s, own)?;
-                    work = work.saturating_add(r.work);
-                    let body = if s.kind == SectionKind::Image {
-                        Body::Image
-                    } else {
-                        Body::Example
-                    };
-                    let l = r.out.labels();
-                    unit(body, text_of(&r), l, &mut units);
-                }
-                _ => {}
+            if trimmable {
+                units.section(si, s)?;
+            } else {
+                rem.section(s, units.own)?;
             }
         }
+        let Collector {
+            units, mut work, ..
+        } = units;
         work = work.saturating_add(rem.work);
         let mut order: Vec<usize> = (0..units.len()).filter(|i| !units[*i].protected).collect();
         order.sort_by_key(|&i| {
@@ -517,66 +596,53 @@ impl Plan {
                 .map(|u| u.section)
         });
         let mut out = Vec::with_capacity(pd.sections.len());
-        let copy = |s: &Section, values: Box<[Value]>| -> Result<Section, Fault> {
-            let mut c =
-                Section::new(heap, s.kind, s.format.clone(), values)?.with_priority(s.priority);
-            c.included = s.included;
-            c.kept = s.kept;
-            Ok(c)
-        };
         for (si, s) in pd.sections.iter().enumerate() {
             let mine = &by_section[si];
             if mine.is_empty() {
-                out.push(copy(s, s.values.clone())?);
+                out.push(copy_section(heap, s, s.values.clone())?);
                 continue;
             }
             match s.kind {
                 SectionKind::Context => {
-                    let x = s.values.first().cloned().unwrap_or_default();
-                    let items = x.elements().unwrap_or_default();
-                    let mut kept: Vec<Value> = Vec::new();
-                    if summary_at == Some(si)
-                        && let Some(m) = summary
-                    {
-                        kept.push(m.clone());
+                    let at_summary = summary.filter(|_| summary_at == Some(si));
+                    if let Some(c) = rebuild_context(heap, s, mine, at_summary)? {
+                        out.push(c);
                     }
-                    for u in mine {
-                        if let (Body::Turn { first, end }, true) =
-                            (&u.body, u.state != State::Dropped)
-                        {
-                            kept.extend(items[*first..*end].iter().cloned());
-                        }
-                    }
-                    if kept.is_empty() {
-                        continue;
-                    }
-                    let list = Value::new_list(List::from_vec(heap, kept)?).with_labels(x.labels());
-                    let mut values: Vec<Value> = s.values.to_vec();
-                    values[0] = list;
-                    out.push(copy(s, values.into_boxed_slice())?);
                 }
                 SectionKind::Data => match &mine[0].state {
                     State::Dropped => {}
-                    State::Kept => out.push(copy(s, s.values.clone())?),
+                    State::Kept => out.push(copy_section(heap, s, s.values.clone())?),
                     State::Truncated { raw, omitted } => {
-                        let x = s.values.first().cloned().unwrap_or_default();
-                        let mut values: Vec<Value> = s.values.to_vec();
-                        values[0] = Value::new_text(heap, raw.clone())?.with_labels(x.labels());
-                        let mut cut = copy(s, values.into_boxed_slice())?;
-                        // What the cut left of the source's own text: the marker line and the
-                        // newline before it are not (an earlier cut's length still holds).
-                        let own = raw.len().saturating_sub(1 + marker(*omitted).len());
-                        cut.kept = Some(s.kept.map_or(own, |k| k.min(own)));
-                        out.push(cut);
+                        out.push(rebuild_cut(heap, s, raw, *omitted)?);
                     }
                 },
                 _ => {
                     if mine[0].state != State::Dropped {
-                        out.push(copy(s, s.values.clone())?);
+                        out.push(copy_section(heap, s, s.values.clone())?);
                     }
                 }
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_too_many_units_message_is_one_line_of_single_spaces() {
+        let RenderError::Invalid(m) = too_many() else {
+            panic!("an Invalid error");
+        };
+        assert_eq!(
+            m,
+            format!(
+                "`model.fit` takes a prompt of at most {MAX_UNITS} units (each `data`, `image` \
+                 and `example` section, and each turn of a `context` section)"
+            )
+        );
+        assert!(!m.contains("  "));
     }
 }

@@ -270,27 +270,7 @@ impl Checker<'_> {
             let ty = self.call_value(b, e.span, field, None, type_args, args);
             return wrap(self, ty);
         }
-        let in_module =
-            builtins::method_module(&self.types, base).and_then(|m| match self.std_module(m) {
-                ModRef::Std(s) => self.std[s].scope.get(&name.name).map(|&index| ItemRef {
-                    origin: Origin::Std(s),
-                    index,
-                }),
-                _ => None,
-            });
-        let candidate = in_module.or_else(|| {
-            let r = match self.scope_item(origin, &name.name) {
-                Some(Ok(r)) => Some(r),
-                Some(Err(())) => None,
-                None => match prelude::lookup(&name.name) {
-                    Some(PreludeName::Function(f)) => self.control_function(f),
-                    _ => None,
-                },
-            }?;
-            let sig = self.fn_sig(r)?;
-            self.accepts(&sig, base).then_some(r)
-        });
-        let Some(r) = candidate else {
+        let Some(r) = self.method_candidate(origin, base, &name.name) else {
             let shown = self.types.display(base);
             self.report(
                 origin,
@@ -322,6 +302,31 @@ impl Checker<'_> {
             },
         );
         wrap(self, ty)
+    }
+
+    /// The declaration a method call names: in the module of the object's type, else a function
+    /// in scope (or of the prelude) that accepts the object as its first argument.
+    fn method_candidate(&mut self, origin: Origin, base: TypeId, name: &str) -> Option<ItemRef> {
+        let in_module =
+            builtins::method_module(&self.types, base).and_then(|m| match self.std_module(m) {
+                ModRef::Std(s) => self.std[s].scope.get(name).map(|&index| ItemRef {
+                    origin: Origin::Std(s),
+                    index,
+                }),
+                _ => None,
+            });
+        in_module.or_else(|| {
+            let r = match self.scope_item(origin, name) {
+                Some(Ok(r)) => Some(r),
+                Some(Err(())) => None,
+                None => match prelude::lookup(name) {
+                    Some(PreludeName::Function(f)) => self.control_function(f),
+                    _ => None,
+                },
+            }?;
+            let sig = self.fn_sig(r)?;
+            self.accepts(&sig, base).then_some(r)
+        })
     }
 
     /// `x ?? d` for `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` (`t` is `x`'s type), checked
@@ -431,41 +436,29 @@ impl Checker<'_> {
         self.types.function(first.0, second.1)
     }
 
-    /// A call of the built-in `module.name` that the functional syntax makes, checked as the
-    /// written call would be (as [`Checker::call_sig`] does for a built-in without special
-    /// attributes): the type parameters as inference variables, the arguments that are not
-    /// closures, then what the call is expected to give, then the closures; then every
-    /// argument again against its final parameter type. Recorded at `key` as a call with the
-    /// arguments in order (parameters past them take their defaults).
-    pub(crate) fn sugar_call(
+    /// A built-in's declaration and signature, by module and name.
+    fn std_signature(&self, module: &'static str, name: &str) -> Option<(ItemRef, Rc<FnSig>)> {
+        let ModRef::Std(s) = self.std_module(module) else {
+            return None;
+        };
+        let r = self.std[s].scope.get(name).map(|&index| ItemRef {
+            origin: Origin::Std(s),
+            index,
+        })?;
+        Some((r, self.fn_sig(r)?))
+    }
+
+    /// Checks the arguments of a functional-syntax call against the parameters, the closures
+    /// last (after the expected type has been related to the return type); gives the arguments
+    /// to check again against their final parameter types, and whether one had the error type.
+    fn sugar_place(
         &mut self,
         b: &mut Body,
-        key: Span,
-        (module, name): (&'static str, &'static str),
         args: &[SArg<'_>],
+        params: &[TypeId],
+        ret: TypeId,
         expected: Option<TypeId>,
-    ) -> TypeId {
-        let r = match self.std_module(module) {
-            ModRef::Std(s) => self.std[s].scope.get(name).map(|&index| ItemRef {
-                origin: Origin::Std(s),
-                index,
-            }),
-            _ => None,
-        };
-        let Some((r, sig)) = r.and_then(|r| Some((r, self.fn_sig(r)?))) else {
-            return self.no_signature(b.origin(), key, &format!("{module}.{name}"));
-        };
-        let pairs: Vec<(ParamId, TypeId)> = sig
-            .type_params
-            .iter()
-            .map(|p| (*p, self.types.new_var(*p)))
-            .collect();
-        let params: Vec<TypeId> = sig
-            .params
-            .iter()
-            .map(|p| self.types.substitute(p.ty, &pairs))
-            .collect();
-        let ret = self.types.substitute(sig.ret, &pairs);
+    ) -> (Vec<(TypeId, Span, usize)>, bool) {
         let mut placed: Vec<(TypeId, Span, usize)> = Vec::new();
         let mut saw_error = false;
         for (i, arg) in args.iter().enumerate() {
@@ -499,11 +492,46 @@ impl Checker<'_> {
                 placed.push((got, lam.pattern.span, i));
             }
         }
+        (placed, saw_error)
+    }
+
+    /// A call of the built-in `module.name` that the functional syntax makes, checked as the
+    /// written call would be (as [`Checker::call_sig`] does for a built-in without special
+    /// attributes): the type parameters as inference variables, the arguments that are not
+    /// closures, then what the call is expected to give, then the closures; then every
+    /// argument again against its final parameter type. Recorded at `key` as a call with the
+    /// arguments in order (parameters past them take their defaults).
+    pub(crate) fn sugar_call(
+        &mut self,
+        b: &mut Body,
+        key: Span,
+        (module, name): (&'static str, &'static str),
+        args: &[SArg<'_>],
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        let Some((r, sig)) = self.std_signature(module, name) else {
+            return self.no_signature(b.origin(), key, &format!("{module}.{name}"));
+        };
+        let pairs: Vec<(ParamId, TypeId)> = sig
+            .type_params
+            .iter()
+            .map(|p| (*p, self.types.new_var(*p)))
+            .collect();
+        let params: Vec<TypeId> = sig
+            .params
+            .iter()
+            .map(|p| self.types.substitute(p.ty, &pairs))
+            .collect();
+        let ret = self.types.substitute(sig.ret, &pairs);
+        let (placed, saw_error) = self.sugar_place(b, args, &params, ret, expected);
         let shown = format!("{module}.{name}");
         self.close_vars(b, &pairs, &shown, key, saw_error);
         let mut secret_arg = false;
         for (got, at, i) in placed {
-            let want = self.types.resolve(params[i]);
+            let Some(&param) = params.get(i) else {
+                continue;
+            };
+            let want = self.types.resolve(param);
             let got = self.types.resolve(got);
             secret_arg |= self.types.secret_inside(got);
             self.mismatch(b, at, got, want);

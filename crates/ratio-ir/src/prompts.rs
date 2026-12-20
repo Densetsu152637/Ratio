@@ -461,13 +461,10 @@ pub fn uses_framing(builtin: &str) -> bool {
 /// The digest of a group of texts: `sha256` over each part's name and text, NUL-separated.
 #[must_use]
 pub fn digest(texts: &[(&str, &str)]) -> [u8; 32] {
-    let mut bytes = Vec::new();
-    for (name, text) in texts {
-        bytes.extend_from_slice(name.as_bytes());
-        bytes.push(0);
-        bytes.extend_from_slice(text.as_bytes());
-        bytes.push(0);
-    }
+    let bytes: Vec<u8> = texts
+        .iter()
+        .flat_map(|(name, text)| name.bytes().chain([0]).chain(text.bytes()).chain([0]))
+        .collect();
     ratio_check::sha256(&bytes)
 }
 

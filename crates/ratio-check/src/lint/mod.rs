@@ -388,6 +388,7 @@ impl Checker<'_> {
             exposed.push((module.0, seen));
         }
         self.expose_stated(exposed);
+        self.derived_exprs = std::mem::take(&mut found.derived);
         self.report_findings(results, found);
     }
 
@@ -400,7 +401,7 @@ impl Checker<'_> {
         found: &mut Findings,
     ) -> Vec<(Key, Flow)> {
         let mut seen: Vec<(Key, Flow)> = Vec::new();
-        for (index, item) in self.loaded.modules[module.0].ast.items.iter().enumerate() {
+        for (index, item) in self.module(module).ast.items.iter().enumerate() {
             let allowed = allows_model_guard(item);
             let st = self.walk(cx, module, index, true);
             self.collect_item(cx.global, module, st, allowed, found, &mut seen);
@@ -456,6 +457,12 @@ impl Checker<'_> {
                 ));
             }
         }
+        found.derived.extend(
+            st.seen
+                .iter()
+                .filter(|(_, f)| f.d)
+                .map(|(k, _)| (module.0, *k)),
+        );
         seen.extend(
             st.seen
                 .into_iter()
@@ -489,6 +496,7 @@ impl Checker<'_> {
             mut errors,
             quotes,
             mut stated_errors,
+            derived: _,
         } = found;
         for (module, span, message) in warnings {
             self.report(Origin::Module(module), Code::ModelGuard, span, message);
@@ -558,7 +566,7 @@ impl Checker<'_> {
 
     /// Walks one item until its locals settle; with `collect`, once more to report.
     fn walk<'r>(&self, cx: &WalkCx<'r>, module: ModuleId, index: usize, collect: bool) -> St<'r> {
-        let item = &self.loaded.modules[module.0].ast.items[index];
+        let item = &self.module(module).ast.items[index];
         let mut st = St::new(
             module,
             cx.results,
@@ -646,6 +654,8 @@ struct Findings {
     errors: Vec<(ModuleId, Span, String)>,
     quotes: Vec<(ModuleId, Span, Vec<TypeId>, u8)>,
     stated_errors: Vec<(ModuleId, Span, String)>,
+    /// The expressions found derived, by module index (for the obligation-guard lint).
+    derived: HashSet<(usize, Key)>,
 }
 
 /// Whether `item` carries `@allow(model_guard)`.

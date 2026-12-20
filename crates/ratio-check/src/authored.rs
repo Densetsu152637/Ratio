@@ -75,7 +75,7 @@ impl Checker<'_> {
         // Each import of an authored module, with every module it reaches.
         let mut imports: Vec<(ModuleId, Span, BTreeSet<usize>)> = Vec::new();
         for &m in authored {
-            let module = &self.loaded.modules[m.0];
+            let module = &self.module(m);
             for (&index, &target) in &module.imports {
                 let span = module
                     .ast
@@ -111,7 +111,7 @@ impl Checker<'_> {
                 continue;
             }
             let (m, span) = (*m, *span);
-            let target = self.loaded.modules[site.module.0].describe();
+            let target = self.module(site.module).describe();
             self.report(
                 Origin::Module(m),
                 Code::AuthoredTrustSite,

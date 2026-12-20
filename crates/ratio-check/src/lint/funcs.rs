@@ -1,5 +1,6 @@
 //! Function values: held functions, callbacks and the arguments of a call.
 
+use ratio_names::ModuleId;
 use ratio_syntax::Span;
 use ratio_syntax::ast::{self, Expr, ExprKind, FieldInit};
 
@@ -103,7 +104,7 @@ impl Checker<'_> {
     /// What calling the function values held by the value at `span` may do, from its type and
     /// what it resolved to.
     pub(super) fn value_fn_effects(&self, st: &St<'_>, span: Span) -> Option<Effects> {
-        let table = &self.tables[st.module.0];
+        let table = &self.table_of(st.module);
         let ty = *table.types.get(&Key::from(span))?;
         if !self.holds_fn(ty, 0) {
             return None;
@@ -215,7 +216,7 @@ impl Checker<'_> {
 
     /// [`Checker::held_fn_derived`] for the value at `span`, from its type and resolution.
     pub(super) fn value_fn_derived(&self, st: &St<'_>, span: Span) -> bool {
-        let table = &self.tables[st.module.0];
+        let table = &self.table_of(st.module);
         let Some(ty) = table.types.get(&Key::from(span)).copied() else {
             return false;
         };
@@ -260,77 +261,99 @@ impl Checker<'_> {
             }),
             ExprKind::Record(lit) | ExprKind::Variant { fields: lit, .. } => {
                 lit.fields.iter().fold(Flow::CLEAN, |acc, f| {
-                    let value_span = match f {
-                        FieldInit::Field { value, .. } | FieldInit::Spread(value) => value.span,
-                        FieldInit::Shorthand(name) => name.span,
-                    };
-                    let holds = self.tables[st.module.0]
-                        .types
-                        .get(&Key::from(value_span))
-                        .is_none_or(|t| self.holds_fn(*t, 0));
-                    if !holds {
-                        return acc;
-                    }
-                    acc | match f {
-                        FieldInit::Field { value, .. } | FieldInit::Spread(value) => {
-                            self.cb_result(st, value, params)
-                        }
-                        FieldInit::Shorthand(_) => Flow::stated(false),
-                    }
+                    acc | self.cb_field_result(st, f, params)
                 })
             }
-            _ => {
-                let table = &self.tables[st.module.0];
-                match table.res.get(&Key::from(e.span)) {
-                    Some(Res::Local(l)) => st
-                        .fn_flow
-                        .get(l)
-                        .map_or(Flow::stated(false), |f| Flow { d: false, ..*f }),
-                    Some(Res::Item(r)) => match (r.origin, self.sig(*r)) {
-                        (Origin::Module(m), ItemSig::Fn(sig)) => {
-                            let stated_effects = st
-                                .results
-                                .summaries
-                                .get(&(m, r.index))
-                                .is_none_or(|s| s.effects.intersects(STATED_EFFECTS));
-                            if sig.kind == FnKind::Harness || stated_effects {
-                                return Flow::stated(false);
-                            }
-                            let Some(sum) = st.global.summaries.get(&(m, r.index)) else {
-                                return Flow::stated(false);
-                            };
-                            let all: Vec<(Dep, Dep)>;
-                            let args = if let Some(p) = params {
-                                p
-                            } else {
-                                all = vec![(Dep::STATED, Dep::STATED); sig.params.len()];
-                                &all
-                            };
-                            Flow {
-                                d: false,
-                                s: sum.result.0.subst(args),
-                                q: sum.result.1.subst(args),
-                            }
-                        }
-                        (Origin::Std(_), ItemSig::Fn(sig)) => {
-                            if sig.traits.effects.intersects(STATED_EFFECTS) {
-                                return Flow::stated(false);
-                            }
-                            let joined = params.map_or((Dep::STATED, Dep::STATED), |p| {
-                                p.iter()
-                                    .fold((Dep::NONE, Dep::NONE), |a, b| (a.0 | b.0, a.1 | b.1))
-                            });
-                            Flow {
-                                d: false,
-                                s: joined.0,
-                                q: joined.1,
-                            }
-                        }
-                        _ => Flow::stated(false),
-                    },
-                    _ => Flow::stated(false),
-                }
+            _ => self.cb_named_result(st, e, params),
+        }
+    }
+
+    /// What a field written out in a record holds, for [`Checker::cb_result`]: nothing when its
+    /// type holds no function value.
+    fn cb_field_result(&self, st: &St<'_>, f: &FieldInit, params: Option<&[(Dep, Dep)]>) -> Flow {
+        let value_span = match f {
+            FieldInit::Field { value, .. } | FieldInit::Spread(value) => value.span,
+            FieldInit::Shorthand(name) => name.span,
+        };
+        let holds = self
+            .table_of(st.module)
+            .types
+            .get(&Key::from(value_span))
+            .is_none_or(|t| self.holds_fn(*t, 0));
+        if !holds {
+            return Flow::CLEAN;
+        }
+        match f {
+            FieldInit::Field { value, .. } | FieldInit::Spread(value) => {
+                self.cb_result(st, value, params)
             }
+            FieldInit::Shorthand(_) => Flow::stated(false),
+        }
+    }
+
+    /// What calling a named function value returns, for [`Checker::cb_result`]: a local's flow,
+    /// or a declaration's or built-in's.
+    fn cb_named_result(&self, st: &St<'_>, e: &Expr, params: Option<&[(Dep, Dep)]>) -> Flow {
+        let table = self.table_of(st.module);
+        match table.res.get(&Key::from(e.span)) {
+            Some(Res::Local(l)) => st
+                .fn_flow
+                .get(l)
+                .map_or(Flow::stated(false), |f| Flow { d: false, ..*f }),
+            Some(Res::Item(r)) => match (r.origin, self.sig(*r)) {
+                (Origin::Module(m), ItemSig::Fn(sig)) => {
+                    Self::cb_declared_result(st, (m, r.index), sig, params)
+                }
+                (Origin::Std(_), ItemSig::Fn(sig)) => {
+                    if sig.traits.effects.intersects(STATED_EFFECTS) {
+                        return Flow::stated(false);
+                    }
+                    let joined = params.map_or((Dep::STATED, Dep::STATED), |p| {
+                        p.iter()
+                            .fold((Dep::NONE, Dep::NONE), |a, b| (a.0 | b.0, a.1 | b.1))
+                    });
+                    Flow {
+                        d: false,
+                        s: joined.0,
+                        q: joined.1,
+                    }
+                }
+                _ => Flow::stated(false),
+            },
+            _ => Flow::stated(false),
+        }
+    }
+
+    /// What calling the declaration `key` returns: its summary's result with its parameters
+    /// given `params`, stated when it is a harness or makes stated effects.
+    fn cb_declared_result(
+        st: &St<'_>,
+        key: (ModuleId, usize),
+        sig: &FnSig,
+        params: Option<&[(Dep, Dep)]>,
+    ) -> Flow {
+        let stated_effects = st
+            .results
+            .summaries
+            .get(&key)
+            .is_none_or(|s| s.effects.intersects(STATED_EFFECTS));
+        if sig.kind == FnKind::Harness || stated_effects {
+            return Flow::stated(false);
+        }
+        let Some(sum) = st.global.summaries.get(&key) else {
+            return Flow::stated(false);
+        };
+        let all: Vec<(Dep, Dep)>;
+        let args = if let Some(p) = params {
+            p
+        } else {
+            all = vec![(Dep::STATED, Dep::STATED); sig.params.len()];
+            &all
+        };
+        Flow {
+            d: false,
+            s: sum.result.0.subst(args),
+            q: sum.result.1.subst(args),
         }
     }
 

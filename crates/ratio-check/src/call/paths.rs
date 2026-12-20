@@ -185,7 +185,8 @@ impl Checker<'_> {
         if !self.variant_index.contains_key(&origin) {
             let mut index: HashMap<String, Vec<EnumId>> = HashMap::new();
             let refs: Vec<ItemRef> = match origin {
-                Origin::Module(m) => self.loaded.modules[m.0]
+                Origin::Module(m) => self
+                    .module(m)
                     .scope
                     .iter()
                     .filter_map(|(n, _, _)| self.scope_item(origin, n).and_then(Result::ok))

@@ -58,14 +58,17 @@ fn caret(span: ratio::Span, source: &str) -> String {
     let col = usize::try_from(span.col.max(1)).unwrap_or(1);
     // The pad and the carets follow the cleaned line: an escaped character is as wide as its
     // escape.
-    let mut pad = String::new();
-    for c in text.chars().take(col - 1) {
-        if c == '\t' {
-            pad.push('\t');
-        } else {
-            pad.push_str(&" ".repeat(shown_width(c)));
-        }
-    }
+    let pad: String = text
+        .chars()
+        .take(col - 1)
+        .map(|c| {
+            if c == '\t' {
+                "\t".to_owned()
+            } else {
+                " ".repeat(shown_width(c))
+            }
+        })
+        .collect();
     let count = if span.end_line == span.line {
         usize::try_from(span.end_col.saturating_sub(span.col)).unwrap_or(1)
     } else {
@@ -128,17 +131,17 @@ fn shown_width(c: char) -> usize {
 /// Text from a package (a message, a source line) for a terminal: as [`clean`], and each `\`
 /// doubled, so a `\u{1b}` written in the source cannot pass for an escaped character.
 pub fn clean_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if hostile(c) {
-            out.push_str(&escape(c));
-        } else if c == '\\' {
-            out.push_str("\\\\");
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    s.chars()
+        .map(|c| {
+            if hostile(c) {
+                escape(c)
+            } else if c == '\\' {
+                "\\\\".to_owned()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 fn escape(c: char) -> String {
@@ -148,15 +151,9 @@ fn escape(c: char) -> String {
 /// `s` for a terminal: each [`hostile`] character written as `\u{..}`. File names, paths and
 /// arguments keep their `\` (a Windows path); a package's text goes through [`clean_text`].
 pub fn clean(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if hostile(c) {
-            out.push_str(&escape(c));
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    s.chars()
+        .map(|c| if hostile(c) { escape(c) } else { c.to_string() })
+        .collect()
 }
 
 /// The diagnostic as one line of JSON: `file`, `line`, `column`, `end_line`, `end_column`

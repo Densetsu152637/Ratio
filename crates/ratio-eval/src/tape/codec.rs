@@ -20,7 +20,7 @@ use crate::host::{CancelOutcome, DeniedBy, HostError, Labelled};
 use crate::labels::Labels;
 use crate::plist::List;
 use crate::prepare::Prepared;
-use crate::value::{Json, Repr, Str, Value};
+use crate::value::{Json, RecordData, Repr, Str, Value};
 
 fn tag(t: &str, rest: impl IntoIterator<Item = J>) -> J {
     let mut v = vec![J::Str(t.to_owned())];
@@ -78,30 +78,10 @@ pub(crate) fn encode_in(v: &Value, labels: bool, program: Option<&Prepared>) -> 
         // A `Computed` is written under a tag of its own, so that a request holding one (a
         // log's data, an effect's argument) digests its fields: but it is never restored, no
         // tape, store or cache can check one on its way back (`decode` refuses the tag).
-        Repr::Computed(r) => tag(
-            "c",
-            [J::Obj(
-                r.layout
-                    .names
-                    .iter()
-                    .zip(r.items.iter())
-                    .map(|(n, x)| Ok((n.to_string(), encode(x, labels)?)))
-                    .collect::<Result<_, String>>()?,
-            )],
-        ),
+        Repr::Computed(r) => tag("c", [fields_j(r, labels, program)?]),
         // A `Quote` is written as the record it always was, so a digest holding one is
         // unchanged; it decodes to a plain record, never to a `Quote`.
-        Repr::Record(r) | Repr::Quote(r) => tag(
-            "r",
-            [J::Obj(
-                r.layout
-                    .names
-                    .iter()
-                    .zip(r.items.iter())
-                    .map(|(n, x)| Ok((n.to_string(), encode(x, labels)?)))
-                    .collect::<Result<_, String>>()?,
-            )],
-        ),
+        Repr::Record(r) | Repr::Quote(r) => tag("r", [fields_j(r, labels, program)?]),
         Repr::Json(j) => encode_json(&j.node, labels, program)?,
         Repr::Variant(..) | Repr::VariantP(_) => encode_variant(v, labels, program)?,
         _ => return Err(format!("a {} cannot be recorded", v.kind_name())),
@@ -111,6 +91,17 @@ pub(crate) fn encode_in(v: &Value, labels: bool, program: Option<&Prepared>) -> 
     } else {
         inner
     })
+}
+
+/// A record's fields as an object, in layout order.
+fn fields_j(r: &RecordData, labels: bool, program: Option<&Prepared>) -> Result<J, String> {
+    r.layout
+        .names
+        .iter()
+        .zip(r.items.iter())
+        .map(|(n, x)| Ok((n.to_string(), encode_in(x, labels, program)?)))
+        .collect::<Result<_, String>>()
+        .map(J::Obj)
 }
 
 /// A variant by its enum's and its own name, then its payload record.
@@ -212,133 +203,178 @@ pub(crate) fn decode(j: &J) -> Result<Value, String> {
 
 /// Decodes a value as [`decode`] does, and a variant by its names in `program` (refused
 /// without one, or when the program has no such enum or variant, or the payload does not fit).
-#[allow(
-    clippy::too_many_lines,
-    reason = "a match with one arm per kind of value"
-)]
 pub(crate) fn decode_in(j: &J, program: Option<&Prepared>) -> Result<Value, String> {
-    let decode = |x: &J| decode_in(x, program);
     let bad = || "a malformed value on the tape".to_owned();
     let J::Arr(xs) = j else { return Err(bad()) };
     let Some(J::Str(t)) = xs.first() else {
         return Err(bad());
     };
-    let arg = |i: usize| xs.get(i).ok_or_else(bad);
-    let heap = Heap::unmetered();
-    let fault = |f: crate::value::Fault| format!("{f:?}");
-    Ok(match t.as_str() {
-        "L" => {
-            let J::Int(b) = arg(1)? else {
-                return Err(bad());
-            };
-            let b = u32::try_from(*b).map_err(|_| bad())?;
-            let v = decode(arg(2)?)?;
-            let own = v.labels | Labels::from_bits(b);
-            v.with_labels(own)
+    let node = Node { xs, program };
+    for parse in [Node::plain, Node::composite, Node::json] {
+        if let Some(v) = parse(&node, t)? {
+            return Ok(v);
         }
-        "u" => Value::unit(),
-        "n" => Value::none(),
-        "b" => match arg(1)? {
-            J::Bool(b) => Value::bool(*b),
-            _ => return Err(bad()),
-        },
-        "i" => match arg(1)? {
-            J::Int(i) => Value::int(*i),
-            _ => return Err(bad()),
-        },
-        "f" => Value::float(bits(arg(1)?)?),
-        "d" => match arg(1)? {
-            J::Int(i) => Value::duration(*i),
-            _ => return Err(bad()),
-        },
-        "m" => match arg(1)? {
-            J::Int(i) => Value::money(*i),
-            _ => return Err(bad()),
-        },
-        "s" => match arg(1)? {
-            J::Str(s) => Value::text(s),
-            _ => return Err(bad()),
-        },
-        "l" | "t" => {
-            let J::Arr(items) = arg(1)? else {
-                return Err(bad());
-            };
-            let items = items.iter().map(decode).collect::<Result<Vec<_>, _>>()?;
-            if t == "l" {
-                Value::list(items).map_err(fault)?
-            } else {
-                Value::tuple(items).map_err(fault)?
-            }
-        }
-        "c" => {
-            return Err("a `Computed` cannot be restored: only an evaluator makes one".to_owned());
-        }
-        "e" => {
-            let (Some(J::Str(en)), Some(J::Str(variant))) = (xs.get(1), xs.get(2)) else {
-                return Err(bad());
-            };
-            if xs.len() > 4 {
-                return Err(bad());
-            }
-            let Some(p) = program else {
-                return Err(format!(
-                    "the variant `{en}.{variant}` cannot be restored without its program"
-                ));
-            };
-            let e = enum_named(p, en)
-                .ok_or_else(|| format!("the program has no single enum `{en}`"))?;
-            let payload = xs.get(3).map(decode).transpose()?;
-            p.variant_value(e, variant, payload)
-                .map_err(|f| format!("the variant `{en}.{variant}`: {f:?}"))?
-        }
-        "r" => {
-            let J::Obj(m) = arg(1)? else {
-                return Err(bad());
-            };
-            let fields = m
-                .iter()
-                .map(|(k, v)| Ok((k.as_str(), decode(v)?)))
-                .collect::<Result<Vec<_>, String>>()?;
-            Value::record(fields).map_err(fault)?
-        }
-        "jn" => Value::new_json(&heap, Json::Null).map_err(fault)?,
-        "jb" => match arg(1)? {
-            J::Bool(b) => Value::new_json(&heap, Json::Bool(*b)).map_err(fault)?,
-            _ => return Err(bad()),
-        },
-        "ji" => match arg(1)? {
-            J::Int(i) => Value::new_json(&heap, Json::Int(*i)).map_err(fault)?,
-            _ => return Err(bad()),
-        },
-        "jf" => Value::new_json(&heap, Json::Float(bits(arg(1)?)?)).map_err(fault)?,
-        "js" => match arg(1)? {
-            J::Str(s) => Value::new_json(&heap, Json::Str(Str::plain(s))).map_err(fault)?,
-            _ => return Err(bad()),
-        },
-        "ja" => {
-            let J::Arr(items) = arg(1)? else {
-                return Err(bad());
-            };
-            let items = items.iter().map(decode).collect::<Result<Vec<_>, _>>()?;
-            let l = List::from_vec(&heap, items).map_err(fault)?;
-            Value::new_json(&heap, Json::Array(l)).map_err(fault)?
-        }
-        "jo" => {
-            let J::Arr(items) = arg(1)? else {
-                return Err(bad());
-            };
-            let mut entries = Vec::with_capacity(items.len());
-            for it in items {
-                let J::Arr(kv) = it else { return Err(bad()) };
-                let [k, v] = kv.as_slice() else {
+    }
+    Err(bad())
+}
+
+/// One encoded value's items (its tag first), and the program its variants are read in.
+struct Node<'a> {
+    xs: &'a [J],
+    program: Option<&'a Prepared>,
+}
+
+fn bad() -> String {
+    "a malformed value on the tape".to_owned()
+}
+
+fn fault(f: &crate::value::Fault) -> String {
+    format!("{f:?}")
+}
+
+impl Node<'_> {
+    fn arg(&self, i: usize) -> Result<&J, String> {
+        self.xs.get(i).ok_or_else(bad)
+    }
+
+    fn decode(&self, x: &J) -> Result<Value, String> {
+        decode_in(x, self.program)
+    }
+
+    /// The items of the list at argument 1, decoded.
+    fn items(&self) -> Result<Vec<Value>, String> {
+        let J::Arr(items) = self.arg(1)? else {
+            return Err(bad());
+        };
+        items.iter().map(|x| self.decode(x)).collect()
+    }
+
+    /// A label wrapper, or a scalar value, if `t` is one's tag.
+    fn plain(&self, t: &str) -> Result<Option<Value>, String> {
+        Ok(Some(match t {
+            "L" => {
+                let J::Int(b) = self.arg(1)? else {
                     return Err(bad());
                 };
-                entries.push((decode(k)?, decode(v)?));
+                let b = u32::try_from(*b).map_err(|_| bad())?;
+                let v = self.decode(self.arg(2)?)?;
+                let own = v.labels | Labels::from_bits(b);
+                v.with_labels(own)
             }
-            Value::new_json(&heap, Json::Object(entries.into())).map_err(fault)?
+            "u" => Value::unit(),
+            "n" => Value::none(),
+            "b" => match self.arg(1)? {
+                J::Bool(b) => Value::bool(*b),
+                _ => return Err(bad()),
+            },
+            "i" => match self.arg(1)? {
+                J::Int(i) => Value::int(*i),
+                _ => return Err(bad()),
+            },
+            "f" => Value::float(bits(self.arg(1)?)?),
+            "d" => match self.arg(1)? {
+                J::Int(i) => Value::duration(*i),
+                _ => return Err(bad()),
+            },
+            "m" => match self.arg(1)? {
+                J::Int(i) => Value::money(*i),
+                _ => return Err(bad()),
+            },
+            "s" => match self.arg(1)? {
+                J::Str(s) => Value::text(s),
+                _ => return Err(bad()),
+            },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// A list, tuple, record, variant or `Computed`, if `t` is one's tag.
+    fn composite(&self, t: &str) -> Result<Option<Value>, String> {
+        Ok(Some(match t {
+            "l" => Value::list(self.items()?).map_err(|f| fault(&f))?,
+            "t" => Value::tuple(self.items()?).map_err(|f| fault(&f))?,
+            "c" => {
+                return Err(
+                    "a `Computed` cannot be restored: only an evaluator makes one".to_owned(),
+                );
+            }
+            "e" => self.variant()?,
+            "r" => {
+                let J::Obj(m) = self.arg(1)? else {
+                    return Err(bad());
+                };
+                let fields = m
+                    .iter()
+                    .map(|(k, v)| Ok((k.as_str(), self.decode(v)?)))
+                    .collect::<Result<Vec<_>, String>>()?;
+                Value::record(fields).map_err(|f| fault(&f))?
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    /// A variant, by its names in the program.
+    fn variant(&self) -> Result<Value, String> {
+        let (Some(J::Str(en)), Some(J::Str(variant))) = (self.xs.get(1), self.xs.get(2)) else {
+            return Err(bad());
+        };
+        if self.xs.len() > 4 {
+            return Err(bad());
         }
-        _ => return Err(bad()),
-    })
+        let Some(p) = self.program else {
+            return Err(format!(
+                "the variant `{en}.{variant}` cannot be restored without its program"
+            ));
+        };
+        let e =
+            enum_named(p, en).ok_or_else(|| format!("the program has no single enum `{en}`"))?;
+        let payload = self.xs.get(3).map(|x| self.decode(x)).transpose()?;
+        p.variant_value(e, variant, payload)
+            .map_err(|f| format!("the variant `{en}.{variant}`: {f:?}"))
+    }
+
+    /// A JSON value, if `t` is one's tag.
+    fn json(&self, t: &str) -> Result<Option<Value>, String> {
+        let heap = Heap::unmetered();
+        let json = |j: Json| Value::new_json(&heap, j).map_err(|f| fault(&f));
+        Ok(Some(match t {
+            "jn" => json(Json::Null)?,
+            "jb" => match self.arg(1)? {
+                J::Bool(b) => json(Json::Bool(*b))?,
+                _ => return Err(bad()),
+            },
+            "ji" => match self.arg(1)? {
+                J::Int(i) => json(Json::Int(*i))?,
+                _ => return Err(bad()),
+            },
+            "jf" => json(Json::Float(bits(self.arg(1)?)?))?,
+            "js" => match self.arg(1)? {
+                J::Str(s) => json(Json::Str(Str::plain(s)))?,
+                _ => return Err(bad()),
+            },
+            "ja" => {
+                let l = List::from_vec(&heap, self.items()?).map_err(|f| fault(&f))?;
+                json(Json::Array(l))?
+            }
+            "jo" => {
+                let J::Arr(items) = self.arg(1)? else {
+                    return Err(bad());
+                };
+                let entries = items
+                    .iter()
+                    .map(|it| match it {
+                        J::Arr(kv) => match kv.as_slice() {
+                            [k, v] => Ok((self.decode(k)?, self.decode(v)?)),
+                            _ => Err(bad()),
+                        },
+                        _ => Err(bad()),
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                json(Json::Object(entries.into()))?
+            }
+            _ => return Ok(None),
+        }))
+    }
 }
 
 /// Whether an encoded value holds a variant (`["e",…]`) anywhere.

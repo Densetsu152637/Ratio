@@ -272,7 +272,7 @@ impl Types {
             return t;
         }
         let mut leaf = |types: &mut Types, ty: &Ty| match ty {
-            Ty::Var(v) => types.vars[v.0 as usize].binding.map(|b| types.resolve(b)),
+            Ty::Var(v) => types.binding_of(*v).map(|b| types.resolve(b)),
             _ => None,
         };
         self.rebuild(t, &mut leaf, &mut HashMap::new())

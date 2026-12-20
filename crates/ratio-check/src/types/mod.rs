@@ -427,6 +427,11 @@ impl Types {
         self.nodes[id.0 as usize].depth
     }
 
+    /// What variable `v` is bound to, if anything (a variable this table never made has none).
+    pub(crate) fn binding_of(&self, v: VarId) -> Option<TypeId> {
+        self.vars.get(v.0 as usize).and_then(|s| s.binding)
+    }
+
     pub(crate) fn has_vars(&self, id: TypeId) -> bool {
         self.nodes[id.0 as usize].flags & HAS_VAR != 0
     }
@@ -547,8 +552,8 @@ impl Types {
                 .map(|p| (*p, Variance::Contravariant))
                 .chain(std::iter::once((*r, co)))
                 .collect(),
-            Ty::Var(v) => self.vars[v.0 as usize]
-                .binding
+            Ty::Var(v) => self
+                .binding_of(*v)
                 .map(|b| vec![(b, co)])
                 .unwrap_or_default(),
             _ => Vec::new(),

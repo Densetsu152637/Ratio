@@ -67,7 +67,7 @@ words! {
         System => "system", Instruct => "instruct", Task => "task", Data => "data",
         Example => "example", Format => "format", Steps => "steps", Context => "context",
         Note => "note", Include => "include", Image => "image", Where => "where",
-        Examples => "examples", Tool => "tool",
+        Examples => "examples", Tool => "tool", Obligation => "obligation",
     }
 }
 
@@ -82,7 +82,8 @@ impl Contextual {
             | Contextual::Race
             | Contextual::Timeout
             | Contextual::Where
-            | Contextual::Tool => None,
+            | Contextual::Tool
+            | Contextual::Obligation => None,
             section => Some(section),
         }
     }

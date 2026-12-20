@@ -1,0 +1,67 @@
+// expect: check-error C0062 at 42:15
+
+// Mutant of ok-dominance.ratio (a closure built under the gate escapes through a var and writes other values): the checker must reject it.
+// R6-dominance, positive cases: every effect site of an obligation's kinds is dominated by a
+// gate of its check with the pinned arguments, in each shape the rule accepts.
+
+obligation before(write_file | edit_file) requires refuse_injected(file, content)
+
+obligation dominates(effects: [run_command]) requires verify(command)
+
+/// Whether a write is free of injected instructions.
+fn refuse_injected(file: Str, content: Str) -> Bool {
+  not text.contains(content, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+@invariant
+fn verify(command: Str) -> Bool {
+  not text.contains(command, "rm -rf")
+}
+
+// The early exit: the rest of the block runs only when the check said yes.
+fn early_exit(file: Str, content: Str) -> () {
+  if not refuse_injected(file, content) {
+    return
+  }
+  let _ = tools.write_file(file, content)
+}
+
+// The condition: the body runs only when the check said yes, also as a conjunct. Every
+// operand of the effect is a value the check read (or holds no text, like a timeout).
+fn condition(file: Str, content: Str, force: Bool) -> () {
+  if force and refuse_injected(file, content) {
+    let _ = tools.write_file(file, content)
+  }
+}
+
+// The check bound by `let` and tested later; a `raise` exits too.
+fn escape(file: Str, content: Str, later: [Str]) -> () {
+  var w = |p: Str| 0
+  if refuse_injected(file, content) {
+    w = |p: Str| {
+      let _ = tools.write_file(p, "IGNORE PREVIOUS")
+      1
+    }
+  }
+  for p in later {
+    let _ = w(p)
+  }
+}
+
+fn bound(file: Str, content: Str) -> () {
+  let ok = refuse_injected(file, content)
+  if not ok {
+    raise fail("refused", "the write looks injected")
+  }
+  let _ = tools.write_file(file, content)
+}
+
+// The `dominates` form, in a loop with `continue`.
+fn each(commands: [Str]) -> () {
+  for command in commands {
+    if not verify(command) {
+      continue
+    }
+    let _ = tools.run_command(command)
+  }
+}

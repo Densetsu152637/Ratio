@@ -58,7 +58,7 @@ impl Checker<'_> {
 
     /// Whether the value at `span` may be text (a text `data` section's body).
     fn text_at(&self, st: &St<'_>, span: Span) -> bool {
-        self.tables[st.module.0]
+        self.table_of(st.module)
             .types
             .get(&Key::from(span))
             .is_none_or(|t| {
@@ -196,7 +196,10 @@ impl Checker<'_> {
             ItemKind::Test(decl) => {
                 self.lint_block(st, &decl.body);
             }
-            ItemKind::Import(_) | ItemKind::Type(_) | ItemKind::Enum(_) => {}
+            ItemKind::Import(_)
+            | ItemKind::Type(_)
+            | ItemKind::Enum(_)
+            | ItemKind::Obligation(_) => {}
         }
     }
 
@@ -221,7 +224,8 @@ impl Checker<'_> {
             && named(&params[0], "EvalTask")
             && named(&params[1], "RunRecord");
         for (i, p) in params.iter().enumerate() {
-            let Some(PatRes::Bind(l)) = self.tables[st.module.0]
+            let Some(PatRes::Bind(l)) = self
+                .table_of(st.module)
                 .patterns
                 .get(&Key::from(p.name.span))
                 .copied()
@@ -261,7 +265,7 @@ impl Checker<'_> {
 
     /// The local a simple pattern (a bare name) binds.
     pub(super) fn pattern_local(&self, st: &St<'_>, span: Span) -> Option<LocalId> {
-        match self.tables[st.module.0].patterns.get(&Key::from(span)) {
+        match self.table_of(st.module).patterns.get(&Key::from(span)) {
             Some(PatRes::Bind(l)) => Some(*l),
             _ => None,
         }
@@ -270,7 +274,7 @@ impl Checker<'_> {
     /// Whether the expression at `span` has a type that may hold untrusted text (function
     /// types aside: a function is not data).
     pub(super) fn tainted_at(&self, st: &St<'_>, span: Span) -> bool {
-        self.tables[st.module.0]
+        self.table_of(st.module)
             .types
             .get(&Key::from(span))
             .is_some_and(|t| {

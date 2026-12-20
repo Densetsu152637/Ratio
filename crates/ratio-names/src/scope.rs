@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use ratio_syntax::Keyword;
 use ratio_syntax::Span;
-use ratio_syntax::ast::{Ident, ImportPath, ItemKind};
+use ratio_syntax::ast::{Ident, Import, ImportPath, ItemKind};
 
 use crate::diag::{Code, Diagnostic};
 use crate::loader::{LoadedModule, ModuleId};
@@ -91,7 +91,7 @@ pub(crate) fn build(
             scope: Scope::default(),
             diagnostics: &mut *diagnostics,
         };
-        if reached[index] && module.syntax.is_empty() {
+        if reached.get(index) == Some(&true) && module.syntax.is_empty() {
             builder.module(module, modules, &exports);
         }
         scopes.push(builder.scope);
@@ -112,7 +112,7 @@ fn exports(module: &LoadedModule) -> HashMap<&str, (usize, bool)> {
     found
 }
 
-/// The name a declaration defines (imports, `state` and tests define none).
+/// The name a declaration defines (imports, `state`, tests and obligations define none).
 fn item_name(kind: &ItemKind) -> Option<&Ident> {
     match kind {
         ItemKind::Type(decl) => Some(&decl.name),
@@ -121,7 +121,9 @@ fn item_name(kind: &ItemKind) -> Option<&Ident> {
         ItemKind::Fn(decl) => Some(&decl.name),
         ItemKind::Harness(decl) => Some(&decl.name),
         ItemKind::Prompt(decl) => Some(&decl.name),
-        ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) => None,
+        ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {
+            None
+        }
     }
 }
 
@@ -160,68 +162,92 @@ impl Builder<'_> {
                 );
             }
             let target = module.imports.get(&index).copied();
-            let clean = target.filter(|t| modules[t.0].syntax.is_empty());
             let binding = Binding::Module {
                 import: index,
                 module: target,
             };
-            if let Some(alias) = &import.alias {
-                self.bind(&alias.name, alias.span, binding);
-            } else if import.names.is_none() {
-                let (word, span) = match &import.path {
-                    ImportPath::File(lit) => {
-                        let Some(text) = crate::plain_text(lit) else {
-                            continue; // reported by the loader
-                        };
-                        let file = text.rsplit('/').next().unwrap_or(&text).to_owned();
-                        (
-                            file.strip_suffix(".ratio").unwrap_or(&file).to_owned(),
-                            lit.span,
-                        )
-                    }
-                    ImportPath::Source(name) => {
-                        let last = name.parts.last().and_then(|part| part.last());
-                        (last.map_or_else(String::new, |i| i.name.clone()), name.span)
-                    }
-                };
-                if is_identifier(&word) {
-                    self.bind(&word, span, binding);
-                } else {
-                    self.report(
-                        Code::NoBindingName,
-                        format!("`{word}` is not a name this import can bind; add `as <name>`"),
-                        span,
-                    );
-                }
-            }
+            self.bind_module(import, binding);
+            let clean = target.filter(|t| modules.get(t.0).is_some_and(|m| m.syntax.is_empty()));
             for name in import.names.iter().flatten() {
-                let item = clean.and_then(|t| match exports[t.0].get(name.name.as_str()) {
-                    Some(&(found, true)) => Some(found),
-                    Some(&(_, false)) => {
-                        let what = modules[t.0].describe();
-                        self.report(
-                            Code::PrivateImportedName,
-                            format!("`{}` is not `pub` in {what}", name.name),
-                            name.span,
-                        );
-                        None
-                    }
-                    None => {
-                        let what = modules[t.0].describe();
-                        self.report(
-                            Code::UnknownImportedName,
-                            format!("{what} defines no `{}`", name.name),
-                            name.span,
-                        );
-                        None
-                    }
-                });
+                let found = clean.and_then(|t| self.imported_item(name, t, modules, exports));
                 let binding = Binding::Imported {
                     import: index,
                     module: target,
-                    item,
+                    item: found,
                 };
                 self.bind(&name.name, name.span, binding);
+            }
+        }
+    }
+
+    /// Binds the module an import brought in: under its alias, or without a name list under
+    /// the last word of its name or its file name.
+    fn bind_module(&mut self, import: &Import, binding: Binding) {
+        if let Some(alias) = &import.alias {
+            self.bind(&alias.name, alias.span, binding);
+            return;
+        }
+        if import.names.is_some() {
+            return;
+        }
+        let (word, span) = match &import.path {
+            ImportPath::File(lit) => {
+                let Some(text) = crate::plain_text(lit) else {
+                    return; // reported by the loader
+                };
+                let file = text.rsplit('/').next().unwrap_or(&text).to_owned();
+                (
+                    file.strip_suffix(".ratio").unwrap_or(&file).to_owned(),
+                    lit.span,
+                )
+            }
+            ImportPath::Source(name) => {
+                let last = name.parts.last().and_then(|part| part.last());
+                (last.map_or_else(String::new, |i| i.name.clone()), name.span)
+            }
+        };
+        if is_identifier(&word) {
+            self.bind(&word, span, binding);
+        } else {
+            self.report(
+                Code::NoBindingName,
+                format!("`{word}` is not a name this import can bind; add `as <name>`"),
+                span,
+            );
+        }
+    }
+
+    /// The index of the public item `name` of module `target`, reporting a private or missing
+    /// one.
+    fn imported_item(
+        &mut self,
+        name: &Ident,
+        target: ModuleId,
+        modules: &[LoadedModule],
+        exports: &[HashMap<&str, (usize, bool)>],
+    ) -> Option<usize> {
+        let what = || {
+            modules
+                .get(target.0)
+                .map_or_else(String::new, LoadedModule::describe)
+        };
+        match exports.get(target.0)?.get(name.name.as_str()) {
+            Some(&(found, true)) => Some(found),
+            Some(&(_, false)) => {
+                self.report(
+                    Code::PrivateImportedName,
+                    format!("`{}` is not `pub` in {}", name.name, what()),
+                    name.span,
+                );
+                None
+            }
+            None => {
+                self.report(
+                    Code::UnknownImportedName,
+                    format!("{} defines no `{}`", what(), name.name),
+                    name.span,
+                );
+                None
             }
         }
     }

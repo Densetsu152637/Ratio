@@ -302,145 +302,200 @@ fn refused_by_attenuation(r: &Result<(), HostError>) -> bool {
 ///
 /// When the host fails the case.
 pub fn frames(f: &dyn Fixture) {
-    let scope = narrow_scope();
-    let host = f.host(&scope);
-    let parent = root(&scope);
-    let known = f.loaded_harness(&host);
-    let FrameOrigin::Harness {
-        package,
-        entry_hash,
-        key,
-    } = known.clone()
-    else {
-        panic!("the fixture's loaded harness must be a harness origin");
-    };
-    let harness = |path: &str, scope: Scope, origin: &FrameOrigin| {
-        ctx_from(
-            path,
+    let o = Opening::new(f);
+    o.loaded_harness_and_widenings();
+    let other_hash = o.unloaded_harnesses();
+    o.blocks(f, other_hash);
+    o.mismatched_and_unknown();
+    paths(f);
+    entries(f);
+}
+
+/// A harness frame `path` below the session's, of `scope`, claiming `origin`.
+fn harness_ctx(path: &str, scope: Scope, origin: &FrameOrigin) -> FrameCtx {
+    ctx_from(
+        path,
+        Some("turn"),
+        FrameKind::Harness,
+        "h",
+        scope,
+        origin.clone(),
+    )
+}
+
+/// The host and the session's frame the frame cases open under, with the harness the fixture
+/// loaded.
+struct Opening {
+    scope: Scope,
+    host: Arc<dyn Host>,
+    parent: FrameCtx,
+    known: FrameOrigin,
+    package: Arc<str>,
+    entry_hash: [u8; 32],
+    key: Arc<str>,
+}
+
+impl Opening {
+    fn new(f: &dyn Fixture) -> Opening {
+        let scope = narrow_scope();
+        let host = f.host(&scope);
+        let parent = root(&scope);
+        let known = f.loaded_harness(&host);
+        let FrameOrigin::Harness {
+            package,
+            entry_hash,
+            key,
+        } = known.clone()
+        else {
+            panic!("the fixture's loaded harness must be a harness origin");
+        };
+        Opening {
+            scope,
+            host,
+            parent,
+            known,
+            package,
+            entry_hash,
+            key,
+        }
+    }
+
+    /// A loaded harness within its parent opens; a child wider in any dimension is refused,
+    /// also under a parent whose context was forged wider.
+    fn loaded_harness_and_widenings(&self) {
+        let (scope, host, parent) = (&self.scope, &self.host, &self.parent);
+        assert!(
+            host.open_frame(
+                parent,
+                &harness_ctx("turn/h@s1#0", child_of(scope), &self.known)
+            )
+            .is_ok(),
+            "a loaded harness within its parent must open"
+        );
+        // A forged parent: its context claims the widest scope; the host's record is narrow.
+        let forged = ctx("turn", None, FrameKind::Entry, "turn", Scope::session());
+        for (i, (dim, wide)) in widenings(scope).into_iter().enumerate() {
+            let child = harness_ctx(&format!("turn/h@s{}#0", i + 10), wide, &self.known);
+            assert!(
+                refused_by_attenuation(&host.open_frame(parent, &child)),
+                "a child wider in `{dim}` must be refused"
+            );
+            assert!(
+                refused_by_attenuation(&host.open_frame(&forged, &child)),
+                "a child wider in `{dim}` than the host's record must be refused under a forged \
+                 parent"
+            );
+        }
+    }
+
+    /// A harness the host never loaded (another IR hash, or another key) is refused. Returns
+    /// the other hash, which names no loaded package.
+    fn unloaded_harnesses(&self) -> [u8; 32] {
+        let mut other_hash = self.entry_hash;
+        other_hash[0] ^= 0xff;
+        for (what, origin) in [
+            (
+                "another package hash",
+                FrameOrigin::Harness {
+                    package: Arc::clone(&self.package),
+                    entry_hash: other_hash,
+                    key: Arc::clone(&self.key),
+                },
+            ),
+            (
+                "another harness",
+                FrameOrigin::Harness {
+                    package: Arc::clone(&self.package),
+                    entry_hash: self.entry_hash,
+                    key: Arc::from("main.ratio::never_loaded"),
+                },
+            ),
+        ] {
+            let child = harness_ctx("turn/h@s5#0", child_of(&self.scope), &origin);
+            assert!(
+                refused_by_attenuation(&self.host.open_frame(&self.parent, &child)),
+                "a harness frame of {what} must be refused"
+            );
+        }
+        other_hash
+    }
+
+    /// A block at a loaded `with` site opens; a harness call passed off as a block does not.
+    fn blocks(&self, f: &dyn Fixture, other_hash: [u8; 32]) {
+        let (scope, host, parent) = (&self.scope, &self.host, &self.parent);
+        let site = f.loaded_block(host);
+        let block = |path: &str, site: ([u8; 32], u32)| {
+            ctx_from(
+                path,
+                Some("turn"),
+                FrameKind::Block,
+                "with",
+                scope.clone(),
+                FrameOrigin::Block { site },
+            )
+        };
+        assert!(
+            host.open_frame(parent, &block(&format!("turn/with@s{}#0", site.1), site))
+                .is_ok(),
+            "a block at a loaded `with` site must open"
+        );
+        // A harness call passed off consistently as a block (kind `Block`, harness `with`, the
+        // parent's depth): within its parent in every dimension, it fails on its origin,
+        // whether it claims a node of a loaded package that is no `with` block or a package
+        // never loaded.
+        for (what, forged) in [
+            (
+                "a loaded package's node that is no `with`",
+                (site.0, site.1 + 1000),
+            ),
+            ("a package never loaded", (other_hash, site.1)),
+        ] {
+            assert!(
+                refused_by_attenuation(&host.open_frame(
+                    parent,
+                    &block(&format!("turn/with@s{}#1", forged.1), forged)
+                )),
+                "a harness frame forged as a block at {what} must be refused by its origin"
+            );
+        }
+    }
+
+    /// An origin that does not fit the kind, and a parent the host never opened, are refused.
+    fn mismatched_and_unknown(&self) {
+        let (scope, host, parent) = (&self.scope, &self.host, &self.parent);
+        let mismatched = ctx_from(
+            "turn/h@s3#0",
             Some("turn"),
             FrameKind::Harness,
             "h",
-            scope,
-            origin.clone(),
-        )
-    };
-    assert!(
-        host.open_frame(&parent, &harness("turn/h@s1#0", child_of(&scope), &known))
-            .is_ok(),
-        "a loaded harness within its parent must open"
-    );
-    // A forged parent: its context claims the widest scope; the host's record is narrow.
-    let forged = ctx("turn", None, FrameKind::Entry, "turn", Scope::session());
-    for (i, (dim, wide)) in widenings(&scope).into_iter().enumerate() {
-        let child = harness(&format!("turn/h@s{}#0", i + 10), wide, &known);
-        assert!(
-            refused_by_attenuation(&host.open_frame(&parent, &child)),
-            "a child wider in `{dim}` must be refused"
-        );
-        assert!(
-            refused_by_attenuation(&host.open_frame(&forged, &child)),
-            "a child wider in `{dim}` than the host's record must be refused under a forged parent"
-        );
-    }
-    // A harness the host never loaded: another IR hash, or another key.
-    let mut other_hash = entry_hash;
-    other_hash[0] ^= 0xff;
-    for (what, origin) in [
-        (
-            "another package hash",
-            FrameOrigin::Harness {
-                package: Arc::clone(&package),
-                entry_hash: other_hash,
-                key: Arc::clone(&key),
+            child_of(scope),
+            FrameOrigin::Block {
+                site: (self.entry_hash, 7),
             },
-        ),
-        (
-            "another harness",
-            FrameOrigin::Harness {
-                package: Arc::clone(&package),
-                entry_hash,
-                key: Arc::from("main.ratio::never_loaded"),
-            },
-        ),
-    ] {
-        assert!(
-            refused_by_attenuation(
-                &host.open_frame(&parent, &harness("turn/h@s5#0", child_of(&scope), &origin))
-            ),
-            "a harness frame of {what} must be refused"
         );
-    }
-    // A block at a loaded `with` site opens.
-    let site = f.loaded_block(&host);
-    let block = |path: &str, site: ([u8; 32], u32)| {
-        ctx_from(
-            path,
+        assert!(
+            refused_by_attenuation(&host.open_frame(parent, &mismatched)),
+            "a harness frame with a block's origin must be refused"
+        );
+        let unknown = ctx(
+            "turn/ghost@s3#0",
             Some("turn"),
-            FrameKind::Block,
-            "with",
-            scope.clone(),
-            FrameOrigin::Block { site },
-        )
-    };
-    assert!(
-        host.open_frame(&parent, &block(&format!("turn/with@s{}#0", site.1), site))
-            .is_ok(),
-        "a block at a loaded `with` site must open"
-    );
-    // A harness call passed off consistently as a block (kind `Block`, harness `with`, the
-    // parent's depth): within its parent in every dimension, it fails on its origin, whether
-    // it claims a node of a loaded package that is no `with` block or a package never loaded.
-    for (what, forged) in [
-        (
-            "a loaded package's node that is no `with`",
-            (site.0, site.1 + 1000),
-        ),
-        ("a package never loaded", (other_hash, site.1)),
-    ] {
+            FrameKind::Harness,
+            "ghost",
+            child_of(scope),
+        );
+        let grandchild = ctx(
+            "turn/ghost@s3#0/h@s4#0",
+            Some("turn/ghost@s3#0"),
+            FrameKind::Harness,
+            "h",
+            child_of(&child_of(scope)),
+        );
         assert!(
-            refused_by_attenuation(&host.open_frame(
-                &parent,
-                &block(&format!("turn/with@s{}#1", forged.1), forged)
-            )),
-            "a harness frame forged as a block at {what} must be refused by its origin"
+            host.open_frame(&unknown, &grandchild).is_err(),
+            "a child of a frame the host has no record of must be refused"
         );
     }
-    // An origin that does not fit the kind.
-    let mismatched = ctx_from(
-        "turn/h@s3#0",
-        Some("turn"),
-        FrameKind::Harness,
-        "h",
-        child_of(&scope),
-        FrameOrigin::Block {
-            site: (entry_hash, 7),
-        },
-    );
-    assert!(
-        refused_by_attenuation(&host.open_frame(&parent, &mismatched)),
-        "a harness frame with a block's origin must be refused"
-    );
-    // A parent the host never opened.
-    let unknown = ctx(
-        "turn/ghost@s3#0",
-        Some("turn"),
-        FrameKind::Harness,
-        "ghost",
-        child_of(&scope),
-    );
-    let grandchild = ctx(
-        "turn/ghost@s3#0/h@s4#0",
-        Some("turn/ghost@s3#0"),
-        FrameKind::Harness,
-        "h",
-        child_of(&child_of(&scope)),
-    );
-    assert!(
-        host.open_frame(&unknown, &grandchild).is_err(),
-        "a child of a frame the host has no record of must be refused"
-    );
-    paths(f);
-    entries(f);
 }
 
 /// Paths: one live frame per path, and a child's path is its parent's and exactly one element
@@ -506,6 +561,13 @@ fn paths(f: &dyn Fixture) {
     );
 }
 
+/// A loaded harness frame below the session's whose tools are wider than its record's.
+fn wide_harness_child(scope: &Scope, known: &FrameOrigin) -> FrameCtx {
+    let mut s = child_of(scope);
+    s.tools = ToolSet::all();
+    harness_ctx("turn/h@s1#0", s, known)
+}
+
 /// Entries: a frame of kind `Entry` opens only as the entry the host started, once, at its
 /// session's path; a forged one is refused and leaves the host's own record of the session as
 /// it was; closing the real one does not close the session's record.
@@ -528,18 +590,7 @@ fn entries(f: &dyn Fixture) {
         ctx_from("turn", None, FrameKind::Entry, name, scope, origin)
     };
     // The session's record is narrow: a wider loaded harness below it is refused.
-    let wide_child = || {
-        let mut s = child_of(&scope);
-        s.tools = ToolSet::all();
-        ctx_from(
-            "turn/h@s1#0",
-            Some("turn"),
-            FrameKind::Harness,
-            "h",
-            s,
-            known.clone(),
-        )
-    };
+    let wide_child = || wide_harness_child(&scope, &known);
     let record_holds =
         |host: &Arc<dyn Host>| refused_by_attenuation(&host.open_frame(&parent, &wide_child()));
     // A harness forged as an entry (another key, or the session's own origin), even with the
@@ -620,6 +671,36 @@ fn denied_secrecy<T>(r: Option<&Result<T, HostError>>) -> bool {
     )
 }
 
+/// A model request that holds a secret, flagged as one.
+fn secret_model_request(model: ModelRef) -> ModelRequest {
+    ModelRequest {
+        builtin: Arc::from("model.generate"),
+        model,
+        rendered: Arc::new(crate::prompt::Rendered {
+            system: Vec::new(),
+            messages: vec![crate::prompt::Message {
+                role: crate::prompt::Role::User,
+                parts: vec![crate::prompt::Part {
+                    section: "data",
+                    text: "the key is".to_owned(),
+                    trusted: false,
+                    labels: crate::labels::Labels::source(0),
+                }],
+            }],
+        }),
+        max_tokens: Some(16),
+        options: Vec::new(),
+        schema: None,
+        require_schema: false,
+        attempt: 0,
+        temperature: None,
+        logprobs: false,
+        raw: false,
+        secret: true,
+        thinking_cap: None,
+    }
+}
+
 /// Every secrecy sink refuses a call whose secrecy flag is set, through the raw trait.
 ///
 /// # Panics
@@ -648,32 +729,7 @@ pub fn sinks(f: &dyn Fixture) {
         );
     }
     let (cx, _) = effect(2, None);
-    let req = ModelRequest {
-        builtin: Arc::from("model.generate"),
-        model: f.hosted_model(),
-        rendered: Arc::new(crate::prompt::Rendered {
-            system: Vec::new(),
-            messages: vec![crate::prompt::Message {
-                role: crate::prompt::Role::User,
-                parts: vec![crate::prompt::Part {
-                    section: "data",
-                    text: "the key is".to_owned(),
-                    trusted: false,
-                    labels: crate::labels::Labels::source(0),
-                }],
-            }],
-        }),
-        max_tokens: Some(16),
-        options: Vec::new(),
-        schema: None,
-        require_schema: false,
-        attempt: 0,
-        temperature: None,
-        logprobs: false,
-        raw: false,
-        secret: true,
-        thinking_cap: None,
-    };
+    let req = secret_model_request(f.hosted_model());
     let r = run_for(
         Arc::clone(&host).generate(frame.clone(), cx, req),
         Duration::from_secs(10),
@@ -708,26 +764,37 @@ pub fn cancellation(f: &dyn Fixture) {
     let scope = narrow_scope();
     let calls = f.calls();
     let frame = root(&scope);
-    let fresh = || f.host(&scope);
+    let host = f.host(&scope);
+    tool_classes_are_bounded(&host, &frame, f);
+    abort_and_remote_calls(&host, &frame, &calls);
+    drain_and_deadline(&host, &frame, &calls);
+    approval_withdrawn(f, &f.host(&scope), &frame, &calls);
+    approval_answered(f, &f.host(&scope), &frame, &calls);
+    session_stop_drains(f, &f.host(&scope), &frame, &calls);
+}
 
+/// Every tool of the table is bounded; unlisted and server-claimed read-only tools drain.
+fn tool_classes_are_bounded(host: &Arc<dyn Host>, frame: &FrameCtx, f: &dyn Fixture) {
     // Every tool of the table is bounded; unlisted and server-claimed read-only tools drain.
-    let host = fresh();
-    for t in f.tool_table(&host) {
-        let c = host.tool_class(&frame, &t);
+    for t in f.tool_table(host) {
+        let c = host.tool_class(frame, &t);
         assert!(
             c.is_bounded(),
             "`{t}` must declare a bound of at most {MAX_DRAIN:?}"
         );
     }
     for t in ["no_such_tool", "mcp__server__claims_read_only"] {
-        let c = host.tool_class(&frame, t);
+        let c = host.tool_class(frame, t);
         assert_eq!(c.class, CancelClass::Drain, "`{t}` must be drain");
         assert!(c.is_bounded());
     }
+}
 
+/// An abort call is acknowledged within a bound; a remote one is abandoned.
+fn abort_and_remote_calls(host: &Arc<dyn Host>, frame: &FrameCtx, calls: &Calls) {
     // An abort call is acknowledged within a bound.
     let (cx, token) = effect(3, None);
-    let fut = Arc::clone(&host).call_tool(frame.clone(), cx, calls.slow_abort.clone());
+    let fut = Arc::clone(host).call_tool(frame.clone(), cx, calls.slow_abort.clone());
     let cancel_at = Instant::now() + Duration::from_millis(50);
     let r = run_for(
         Fire {
@@ -745,7 +812,7 @@ pub fn cancellation(f: &dyn Fixture) {
 
     // A remote one is abandoned.
     let (cx, token) = effect(4, None);
-    let fut = Arc::clone(&host).call_tool(frame.clone(), cx, calls.slow_remote.clone());
+    let fut = Arc::clone(host).call_tool(frame.clone(), cx, calls.slow_remote.clone());
     let r = run_for(
         Fire {
             fut,
@@ -758,17 +825,20 @@ pub fn cancellation(f: &dyn Fixture) {
         matches!(r, Some(Err(HostError::Cancelled(CancelOutcome::Abandoned)))),
         "a remote abort call must be abandoned"
     );
+}
 
+/// A never-ending drain call fails at its declared bound; the host bounds a call by its deadline.
+fn drain_and_deadline(host: &Arc<dyn Host>, frame: &FrameCtx, calls: &Calls) {
     // A never-ending drain call is failed at its declared bound, cancelled or not.
     let bound = host
-        .tool_class(&frame, &calls.never_drain.tool)
+        .tool_class(frame, &calls.never_drain.tool)
         .max_running
         .expect("a drain tool declares a bound");
     let (cx, token) = effect(5, None);
     token.cancel();
     let start = Instant::now();
     let r = run_for(
-        Arc::clone(&host).call_tool(frame.clone(), cx, calls.never_drain.clone()),
+        Arc::clone(host).call_tool(frame.clone(), cx, calls.never_drain.clone()),
         bound + Duration::from_secs(5),
     );
     assert!(r.is_some(), "a drain call must end at its bound");
@@ -781,18 +851,20 @@ pub fn cancellation(f: &dyn Fixture) {
     // The host bounds a call by its deadline.
     let (cx, _) = effect(6, Some(Instant::now() + Duration::from_millis(100)));
     let r = run_for(
-        Arc::clone(&host).call_tool(frame.clone(), cx, calls.slow_abort.clone()),
+        Arc::clone(host).call_tool(frame.clone(), cx, calls.slow_abort.clone()),
         Duration::from_secs(5),
     );
     assert!(
         matches!(r, Some(Err(HostError::Timeout { .. }))),
         "a call must end at its deadline"
     );
+}
 
+/// An approval-pending call is withdrawn and never runs; a later answer changes nothing.
+fn approval_withdrawn(f: &dyn Fixture, host: &Arc<dyn Host>, frame: &FrameCtx, calls: &Calls) {
     // An approval-pending call is withdrawn and never runs; a later answer changes nothing.
-    let host = fresh();
     let (cx, token) = effect(7, None);
-    let fut = Arc::clone(&host).call_tool(frame.clone(), cx, calls.needs_approval.clone());
+    let fut = Arc::clone(host).call_tool(frame.clone(), cx, calls.needs_approval.clone());
     let r = run_for(
         Fire {
             fut,
@@ -806,20 +878,22 @@ pub fn cancellation(f: &dyn Fixture) {
         "an approval-pending call must be withdrawn"
     );
     assert!(
-        !f.answer_approval(&host, true, true),
+        !f.answer_approval(host, true, true),
         "an answer after the withdrawal must be discarded"
     );
     assert_eq!(
-        f.remembered(&host),
+        f.remembered(host),
         (false, false),
         "a discarded answer changes no session approval and records no denial"
     );
+}
 
+/// An answer before the withdrawal starts the call.
+fn approval_answered(f: &dyn Fixture, host: &Arc<dyn Host>, frame: &FrameCtx, calls: &Calls) {
     // An answer before the withdrawal starts the call.
-    let host = fresh();
     let (cx, _) = effect(8, None);
-    let fut = Arc::clone(&host).call_tool(frame.clone(), cx, calls.needs_approval.clone());
-    let h2 = Arc::clone(&host);
+    let fut = Arc::clone(host).call_tool(frame.clone(), cx, calls.needs_approval.clone());
+    let h2 = Arc::clone(host);
     let r = run_for(
         Answer {
             fut,
@@ -832,12 +906,14 @@ pub fn cancellation(f: &dyn Fixture) {
         "an approved call runs: {:?}",
         r.map(|r| r.map(|o| o.value))
     );
+}
 
+/// After a session stop, a cancelled call drains instead of aborting.
+fn session_stop_drains(f: &dyn Fixture, host: &Arc<dyn Host>, frame: &FrameCtx, calls: &Calls) {
     // After a session stop, a cancelled call drains instead of aborting.
-    let host = fresh();
     let (cx, token) = effect(9, None);
-    let fut = Arc::clone(&host).call_tool(frame, cx, calls.slow_abort);
-    f.stop_session(&host);
+    let fut = Arc::clone(host).call_tool(frame.clone(), cx, calls.slow_abort.clone());
+    f.stop_session(host);
     let r = run_for(
         Fire {
             fut,
@@ -907,8 +983,6 @@ fn plain_request(model: ModelRef, schema: Option<&str>, require_schema: bool) ->
 ///
 /// When the host fails the case.
 pub fn decoding(f: &dyn Fixture) {
-    use crate::frame::Structured;
-    use crate::host::{Countable, Labelled};
     let scope = narrow_scope();
     let host = f.host(&scope);
     let frame = root(&scope);
@@ -916,10 +990,18 @@ pub fn decoding(f: &dyn Fixture) {
     let card = host
         .resolve_model(&frame, &model)
         .expect("the hosted model resolves");
+    plain_reply_claims_no_mechanism(&host, &frame, &model);
+    required_schema_is_enforced(&host, &frame, &model, &card);
+    counts_agree(&host, &frame, &model);
+    secret_is_counted_locally(&host, &frame, &model, &card);
+}
+
+/// A reply to a request without a schema claims no mechanism.
+fn plain_reply_claims_no_mechanism(host: &Arc<dyn Host>, frame: &FrameCtx, model: &ModelRef) {
     // A reply to a request without a schema claims no mechanism.
     let (cx, _) = effect(5, None);
     let r = run_for(
-        Arc::clone(&host).generate(frame.clone(), cx, plain_request(model.clone(), None, false)),
+        Arc::clone(host).generate(frame.clone(), cx, plain_request(model.clone(), None, false)),
         Duration::from_secs(10),
     );
     match &r {
@@ -933,11 +1015,21 @@ pub fn decoding(f: &dyn Fixture) {
             other.as_ref().map(|r| r.as_ref().map(|m| &m.text))
         ),
     }
+}
+
+/// A request that requires its schema enforced: refused before it is sent on a card that enforces none; answered with the mechanism that did on one that enforces one.
+fn required_schema_is_enforced(
+    host: &Arc<dyn Host>,
+    frame: &FrameCtx,
+    model: &ModelRef,
+    card: &crate::host::ModelCard,
+) {
+    use crate::frame::Structured;
     // A request that requires its schema enforced: refused before it is sent on a card that
     // enforces none; answered with the mechanism that did on one that enforces one.
     let (cx, _) = effect(6, None);
     let r = run_for(
-        Arc::clone(&host).generate(
+        Arc::clone(host).generate(
             frame.clone(),
             cx,
             plain_request(model.clone(), Some(r#"{"type":"string"}"#), true),
@@ -964,11 +1056,16 @@ pub fn decoding(f: &dyn Fixture) {
             ),
         }
     }
+}
+
+/// A count is the same for the same model and input, whoever asks.
+fn counts_agree(host: &Arc<dyn Host>, frame: &FrameCtx, model: &ModelRef) {
+    use crate::host::{Countable, Labelled};
     // A count is the same for the same model and input, whoever asks.
     let text = || Countable::Text(Labelled::plain("count these words, please".to_owned()));
     let count = |cx: Option<EffectCtx>| {
         run_for(
-            Arc::clone(&host).count_tokens(frame.clone(), cx, model.clone(), text()),
+            Arc::clone(host).count_tokens(frame.clone(), cx, model.clone(), text()),
             Duration::from_secs(10),
         )
     };
@@ -983,6 +1080,16 @@ pub fn decoding(f: &dyn Fixture) {
         ),
         other => panic!("a host must count text for a model it resolves: {other:?}"),
     }
+}
+
+/// A secret is never sent off the machine to be counted: a program's count of labelled text for a hosted model is refused, or counted locally (`calibrated`, `estimated`).
+fn secret_is_counted_locally(
+    host: &Arc<dyn Host>,
+    frame: &FrameCtx,
+    model: &ModelRef,
+    card: &crate::host::ModelCard,
+) {
+    use crate::host::{Countable, Labelled};
     // A secret is never sent off the machine to be counted: a program's count of labelled
     // text for a hosted model is refused, or counted locally (`calibrated`, `estimated`).
     let secret = Countable::Text(Labelled::new(
@@ -991,7 +1098,7 @@ pub fn decoding(f: &dyn Fixture) {
     ));
     let (cx, _) = effect(8, None);
     let r = run_for(
-        Arc::clone(&host).count_tokens(frame.clone(), Some(cx), model.clone(), secret),
+        Arc::clone(host).count_tokens(frame.clone(), Some(cx), model.clone(), secret),
         Duration::from_secs(10),
     );
     match r {

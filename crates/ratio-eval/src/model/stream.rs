@@ -119,6 +119,67 @@ impl StreamTask {
         }
         self.control(CallKind::StreamNext, St::Item)
     }
+
+    /// The request is paid for: asks the host for the stream.
+    fn start_model(&mut self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
+        let rendered = self.rendered.take().unwrap_or_default();
+        let charge = cx
+            .heap
+            .alloc(rendered.len() as u64)
+            .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
+        let spec = ModelSpec {
+            rendered: Arc::new(rendered),
+            schema: None,
+            require_schema: false,
+            attempt: 0,
+            temperature: None,
+            logprobs: false,
+            raw: false,
+            kind: CallKind::Stream,
+            cap: None,
+            rated: false,
+            once: false,
+            charge: Some(charge),
+        };
+        self.st = St::Item;
+        Ok(TaskStep::Model(Box::new(Effect {
+            builtin: Arc::clone(&self.c.builtin),
+            args: self.c.args.clone(),
+            site: self.c.site,
+            spec: Arc::new(spec),
+        })))
+    }
+
+    /// The next item of the stream: a text delta for `on_text`, or the end.
+    fn item(&mut self, cx: &mut Cx<'_>, item: &Value) -> Result<TaskStep, RtError> {
+        self.labels |= item.quick();
+        let Some(d) = item.as_text() else {
+            let finish = item
+                .field("end")
+                .and_then(|e| e.as_text().map(str::to_owned))
+                .unwrap_or_default();
+            let stopped = if finish == "max_tokens" {
+                "max_tokens"
+            } else {
+                "done"
+            };
+            return self.done(cx, stopped);
+        };
+        self.text.push_str(d);
+        if self.text.len() > crate::value::MAX_STR_BYTES {
+            return Err(raise(
+                &self.c.p,
+                Kind::ModelFailed,
+                "the streamed text is longer than 16 MiB",
+                self.labels,
+                self.c.loc,
+            ));
+        }
+        let delta = Value::text(d).with_labels(self.labels);
+        self.delta = delta.clone();
+        self.st = St::OnText;
+        Ok(TaskStep::Call(self.on_text.clone(), vec![delta]))
+    }
 }
 
 impl Task for StreamTask {
@@ -129,63 +190,8 @@ impl Task for StreamTask {
                 self.st = St::Charged;
                 Ok(TaskStep::Charge(steps_for(self.work)))
             }
-            (St::Charged, Resume::Charged) => {
-                let rendered = self.rendered.take().unwrap_or_default();
-                let charge = cx
-                    .heap
-                    .alloc(rendered.len() as u64)
-                    .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
-                let spec = ModelSpec {
-                    rendered: Arc::new(rendered),
-                    schema: None,
-                    require_schema: false,
-                    attempt: 0,
-                    temperature: None,
-                    logprobs: false,
-                    raw: false,
-                    kind: CallKind::Stream,
-                    cap: None,
-                    rated: false,
-                    once: false,
-                    charge: Some(charge),
-                };
-                self.st = St::Item;
-                Ok(TaskStep::Model(Box::new(Effect {
-                    builtin: Arc::clone(&self.c.builtin),
-                    args: self.c.args.clone(),
-                    site: self.c.site,
-                    spec: Arc::new(spec),
-                })))
-            }
-            (St::Item, Resume::Value(item)) => {
-                self.labels |= item.quick();
-                let Some(d) = item.as_text() else {
-                    let finish = item
-                        .field("end")
-                        .and_then(|e| e.as_text().map(str::to_owned))
-                        .unwrap_or_default();
-                    let stopped = if finish == "max_tokens" {
-                        "max_tokens"
-                    } else {
-                        "done"
-                    };
-                    return self.done(cx, stopped);
-                };
-                self.text.push_str(d);
-                if self.text.len() > crate::value::MAX_STR_BYTES {
-                    return Err(raise(
-                        &self.c.p,
-                        Kind::ModelFailed,
-                        "the streamed text is longer than 16 MiB",
-                        self.labels,
-                        self.c.loc,
-                    ));
-                }
-                let delta = Value::text(d).with_labels(self.labels);
-                self.delta = delta.clone();
-                self.st = St::OnText;
-                Ok(TaskStep::Call(self.on_text.clone(), vec![delta]))
-            }
+            (St::Charged, Resume::Charged) => self.start_model(cx),
+            (St::Item, Resume::Value(item)) => self.item(cx, &item),
             (St::OnText, Resume::Value(_)) => Ok(self.after_on_text()),
             (St::SoFar, Resume::Charged) => {
                 let so_far = Str::new(cx.heap, self.text.clone())

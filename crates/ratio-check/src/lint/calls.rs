@@ -23,7 +23,7 @@ impl Checker<'_> {
         (receiver, lhs): (Flow, Option<&Expr>),
     ) -> Flow {
         let mut d = receiver;
-        let info = self.tables[st.module.0].calls.get(&Key::from(span));
+        let info = self.table_of(st.module).calls.get(&Key::from(span));
         let has_receiver = info.is_some_and(|i| i.args.contains(&ArgSource::Receiver));
         let branching = info
             .and_then(|i| i.callee)
@@ -87,7 +87,7 @@ impl Checker<'_> {
         match &c.kind {
             ExprKind::Member { object, .. } => {
                 let module = matches!(
-                    self.tables[st.module.0].res.get(&Key::from(object.span)),
+                    self.table_of(st.module).res.get(&Key::from(object.span)),
                     Some(Res::Module(_))
                 );
                 if module {
