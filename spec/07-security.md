@@ -262,6 +262,90 @@ does what the model could already do, without a model in between.
 authority the user approved persistently beforehand; otherwise `run_harness` falls back to
 contained and says so.
 
+## Obligations and invariants
+
+A package that model-written changes may later patch or tune (the harness-language programme,
+R-HL) declares the checks its effects need as **obligations**, and the parts no change may touch
+as **invariants**. The checker enforces their *shape*: that the declared checks run, unswallowed,
+on the pinned values, before every declared effect. This is an **obligation check**, not a
+verification: it says nothing about what a check computes, and the canary suite is its backstop.
+
+```ratio
+obligation before(write_file | edit_file) requires refuse_injected(path, diff)
+obligation dominates(effects: [run_command]) requires verify(command)
+
+@invariant
+fn verify(command: Str) -> Bool { not text.contains(command, "rm -rf") }
+```
+
+**Declarations (`C0061`).** An obligation is an item (`obligation` is contextual, chapter 02); it
+takes no `pub` and no attributes. Each **effect kind** is an effectful built-in's dotted path
+(`agents.spawn`), an engine tool's name (`write_file`, every built-in that runs it) or an effect
+class (`write`, `command`, `network`, `delegate`, `any_tool`). The **check** names a `fn` or
+`harness` of the same module that returns `Bool`; the `dominates` form requires it to be an
+`@invariant` function. The **pinned arguments** are positional, as many as the check takes, and
+each is a name, a field path of one (`edit.path`) or a literal without interpolations.
+`@invariant` marks a `fn` or `harness` and takes no arguments; `@exempt(check)` marks a `fn` or
+`harness` and names the check of one of the package's obligations.
+
+**Sites.** An obligation covers the whole package: every module, every item except `test` blocks
+and items that opt out of its check with `@exempt`. A **site** is a name or call that resolves to
+a built-in of one of its kinds; to a built-in that runs a tool a model chooses
+(`tools.dispatch`, `tools.dispatch_all`, `tools.call_tool`, `model.loop`), since the model may
+choose one of the kinds; to a declaration of another package that may make one of the kinds or run
+any tool; or a call of a harness value. A declaration of the obligation's own package is checked
+in its own body, so calling it is no site.
+
+**Dominance (`C0062`).** Every site is dominated by a **gate**: a call of the check with exactly
+the pinned arguments (each argument's root name a `let`-bound local or a parameter, never a `var`),
+or a local bound by `let ok = check(args)`. Control flow is structured, so dominance has two
+shapes, and no other counts:
+
+- the gate is the condition of an `if` or `while`, or a conjunct of it joined by `and`, and the
+  site is in its body;
+- the gate is negated in a statement `if not G { … }` whose block holds a `return`, `raise`,
+  `break` or `continue`, and the site is later in the same block (or in the `else`).
+
+Reordering or deleting the call, calling the check with other arguments (an empty or truncated
+diff), a `var` root, binding a pinned name again between the gate and the site, a check whose
+`Bool` goes nowhere, a site in a closure written before the gate, and an effect inside a prompt
+body each leave a site undominated. A gate written inside a `try` body is reported and counts for
+nothing: a handler could swallow the check's failure.
+
+**Hashes and set inclusion.** Each obligation, invariant, opt-out and canary is a **guarantee** of
+the package. An obligation is keyed by its canonical text (the sorted kinds, the check, the pinned
+arguments) and hashed with its check's **region**; an invariant's hash is its region. A region is
+the span-free tree of the declaration and of every declaration of its package it reaches. The
+guarantees are in the canonical IR (an additive `guarantee` line per guarantee), so each is part of
+the IR hash and the closure hash. A patched version keeps a base version's guarantees when every
+obligation, invariant and canary of the base is in it with an identical hash, and it adds no
+opt-out: deleting an obligation, removing `@invariant`, any edit inside a region, dropping the
+canary or adding an `@exempt` is a weakening (`ratio_check::weakenings`).
+
+**The obligation-guard lint (`C0063`, `obligation_guard`).** In a package with an obligation or
+an invariant, a gate is the condition of an `if` or `while` whose body or `else` leaves the block,
+calls `tools.refuse` or holds a watched effect. The lint uses control dependence, not dataflow
+(taint tracks no implicit flow, *Taint*), reuses the guarded-effect lint's derived bit, and warns
+where a gate is decided by a constant (literals, `const` items, locals bound to constants, through
+records, lists, pure built-ins and operators), by a closure that captures a constant, or by a model
+call (the prompt text is the check; the author covers its effects with an effect-kind obligation).
+A gate that calls an obligation's own check is not reported. `@allow(obligation_guard)` on the item
+silences it.
+
+**The canary (`C0064`).** `meta { canary: "<suite>" }` names the suite that backs the heuristic
+parts up; it must be a plain, non-empty string. A package with an evolvable knob or a slot must
+declare one; that rule arrives with those constructs (R-HL/S2, R-HL/R3).
+
+**The verdict.** For each package with a guarantee the checker reports three lists
+(`Checked::verdicts`): **discharged** (obligations met at every site by a check that makes no model
+call), **assumed** (an obligation whose check calls a model, a gate a model call decides, the canary
+suite) and **uncovered** (an obligation with an undominated site, an opt-out, a watched effect no
+obligation names). A promotion diff shows changes to `assumed` first
+(`ratio_check::assumed_changes`).
+
+The rules hold for every source. They add no trust or declassify site, widen no authority and
+evaluate nothing: an obligation only refuses programs.
+
 ## Permissions
 
 - **Ratio cannot widen.** A frame's authority is the meet of its caller's and its request

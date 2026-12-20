@@ -132,6 +132,14 @@ carries `answered` (`ToolInvocation::answered`), which the host appends unchange
 New checker code `C0060`; the IR's additive `tool` kind changes no existing hash. `TAPE_VERSION`
 stays 10. Spec draft 0.50.
 
+Obligations and invariants (R-HL/R6, spec draft 0.51) let a package declare the checks its
+effects need (`obligation before(write_file) requires refuse_injected(path, diff)`) and the
+regions no change may touch (`@invariant`). This is an obligation check, not a verification: the
+checker enforces dominance, pinned arguments and no handler (`C0061`, `C0062`), lints weakenable
+gates (`C0063`) and the `canary` field (`C0064`), and exposes each package's hashed guarantees
+(`Checked::guarantees`, compared with `ratio_check::weakenings`) and its verdict
+(`Checked::verdicts`). No host or tape change.
+
 Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
 parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`
 section kind a `priority` clause lowers to. Only a package that uses the clause gets a new hash;

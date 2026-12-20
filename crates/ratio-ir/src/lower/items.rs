@@ -212,7 +212,9 @@ impl Lowerer<'_> {
             ast::ItemKind::Import(_)
             | ast::ItemKind::Type(_)
             | ast::ItemKind::Enum(_)
-            | ast::ItemKind::Test(_) => return Ok(None),
+            | ast::ItemKind::Test(_)
+            // An obligation is in the package's form as its guarantee line (`canon`).
+            | ast::ItemKind::Obligation(_) => return Ok(None),
         };
         Ok(Some(Item {
             name,

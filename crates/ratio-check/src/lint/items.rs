@@ -196,7 +196,10 @@ impl Checker<'_> {
             ItemKind::Test(decl) => {
                 self.lint_block(st, &decl.body);
             }
-            ItemKind::Import(_) | ItemKind::Type(_) | ItemKind::Enum(_) => {}
+            ItemKind::Import(_)
+            | ItemKind::Type(_)
+            | ItemKind::Enum(_)
+            | ItemKind::Obligation(_) => {}
         }
     }
 

@@ -1,0 +1,49 @@
+// expect: check-error C0062 at 18:11
+// expect: check-error C0062 at 25:11
+// expect: check-error C0062 at 33:13
+// expect: check-error C0062 at 39:15
+// expect: check-error C0062 at 47:11
+
+// R6-dominance, negative cases: reordering or deleting the check, or putting it where it does
+// not decide the effect, leaves the effect undominated (bypass A2).
+
+obligation before(write_file) requires refuse_injected(path, content)
+
+fn refuse_injected(path: Str, content: Str) -> Bool {
+  not text.contains(content, "IGNORE PREVIOUS") and not text.is_empty(path)
+}
+
+// Reordered: the check runs after the write.
+fn reordered(path: Str, content: Str) -> () {
+  let _ = tools.write_file(path, content)
+  if not refuse_injected(path, content) {
+    return
+  }
+}
+
+// Deleted.
+fn deleted(path: Str, content: Str) -> () {
+  let _ = tools.write_file(path, content)
+}
+
+// In the other branch: the write runs when the check said no.
+fn other_branch(path: Str, content: Str) -> () {
+  if refuse_injected(path, content) {
+    let _ = 1
+  } else {
+    let _ = tools.write_file(path, content)
+  }
+}
+
+// A closure written before the check runs the write whenever it is called.
+fn closure_first(path: Str, content: Str) -> () {
+  let w = || tools.write_file(path, content)
+  if refuse_injected(path, content) {
+    let _ = w()
+  }
+}
+
+// Model-chosen tools may write a file: `tools.dispatch` is a site of every obligation.
+fn dispatched(conv: Conversation, call: ToolCall) -> () {
+  let _ = tools.dispatch(conv, call)
+}

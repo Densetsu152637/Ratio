@@ -210,6 +210,7 @@ fn the_type_taint_and_authored_corpora_check_as_expected() {
         ("types", Source::User),
         ("taint", Source::User),
         ("tools", Source::User),
+        ("obligations", Source::User),
         ("authored", Source::Authored(Area::Session)),
     ] {
         let mut count = 0;
@@ -234,4 +235,45 @@ fn the_type_taint_and_authored_corpora_check_as_expected() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// Mutation acceptance as standing conformance (R-HL/R6): every positive obligation case
+/// `ok-<name>.ratio` of `conformance/obligations/` ships with at least one mutant
+/// `mut-<name>-<how>.ratio` (the check deleted, an argument swapped, the check wrapped in a
+/// handler, the guard constant-folded), and every mutant expects a checker error, which
+/// [`the_type_taint_and_authored_corpora_check_as_expected`] then requires.
+#[test]
+fn every_obligation_case_ships_with_a_rejected_mutant() {
+    let files: Vec<String> = entries(&corpus("obligations"))
+        .into_iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    let mut failures = Vec::new();
+    for file in &files {
+        let stem = file.strip_suffix(".ratio").unwrap_or(file);
+        let Some(name) = stem.strip_prefix("ok-") else {
+            continue;
+        };
+        let prefix = format!("mut-{name}-");
+        let mutants: Vec<&String> = files.iter().filter(|f| f.starts_with(&prefix)).collect();
+        if mutants.is_empty() {
+            failures.push(format!("{file}: no mutant `{prefix}*`"));
+        }
+        for m in mutants {
+            let path = corpus("obligations").join(m);
+            let main = if path.is_dir() {
+                path.join("main.ratio")
+            } else {
+                path
+            };
+            let text = fs::read_to_string(&main).unwrap();
+            if !text
+                .lines()
+                .any(|l| l.starts_with("// expect: check-error"))
+            {
+                failures.push(format!("{m}: a mutant must expect a checker error"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

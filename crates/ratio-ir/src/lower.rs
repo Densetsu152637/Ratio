@@ -240,6 +240,12 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
                 closure_hash: [0; 32],
                 overlay_hash: [0; 32],
                 authored: matches!(m.package.source, ratio_names::Source::Authored(_)),
+                guarantees: checked
+                    .guarantees
+                    .iter()
+                    .filter(|g| g.package == package)
+                    .map(ratio_check::Guarantee::ir_line)
+                    .collect(),
             }),
         }
     }

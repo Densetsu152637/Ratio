@@ -387,7 +387,10 @@ impl Checker<'_> {
                 );
                 TypeId::ERROR
             }
-            ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) => TypeId::ERROR,
+            ItemKind::Import(_)
+            | ItemKind::State(_)
+            | ItemKind::Test(_)
+            | ItemKind::Obligation(_) => TypeId::ERROR,
         }
     }
 

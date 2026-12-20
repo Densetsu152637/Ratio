@@ -113,6 +113,9 @@ pub fn walk_item<V: Visit + ?Sized>(v: &mut V, item: &Item) {
             walk_expr(v, &s.value, 0);
         }
         ItemKind::Test(t) => walk_block(v, &t.body, 0),
+        // An obligation's arguments are pinned shapes, read at each check site, not
+        // expressions of the module's scope (R-HL/R6).
+        ItemKind::Obligation(_) => {}
     }
     v.leave_item(item);
 }

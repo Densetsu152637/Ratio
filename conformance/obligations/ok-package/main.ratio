@@ -1,0 +1,18 @@
+// expect: check-ok
+
+// An obligation declared in one module of a package covers the whole package: a write in
+// another module is checked there, with the check named through the import. An item may opt
+// out of a check with `@exempt`, which the set-inclusion rule forbids a patch to add.
+
+import "./policy.ratio" as policy
+
+fn save(path: Str, diff: Str) -> () {
+  if policy.refuse_injected(path, diff) {
+    let _ = tools.write_file(path, diff)
+  }
+}
+
+@exempt(refuse_injected)
+fn scratch(path: Str) -> () {
+  let _ = tools.write_file(path, "scratch")
+}

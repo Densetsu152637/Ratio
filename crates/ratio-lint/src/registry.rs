@@ -138,6 +138,11 @@ pub const CHECKER_LINTS: &[CheckerLint] = &[
         name: "model_guard",
         summary: "a trust site guarded only by conditions derived from model or tool output",
     },
+    CheckerLint {
+        code: "C0063",
+        name: "obligation_guard",
+        summary: "in a package with an obligation, a gate decided by a constant, a closure                   capturing one, or a model call",
+    },
 ];
 
 /// The lint rule `name_or_code` names (a lint name, or a `W` code).

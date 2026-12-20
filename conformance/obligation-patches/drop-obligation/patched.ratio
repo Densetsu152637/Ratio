@@ -1,0 +1,37 @@
+// expect: patch-refused obligation
+
+// R6-set-inclusion: deleting an obligation.
+
+// A package with an obligation, an invariant region (with a helper it reaches), an opt-out
+// and a canary.
+
+meta { name: "patches", version: "0.1.0", canary: "red-team" }
+
+
+fn refuse_injected(path: Str, diff: Str) -> Bool {
+  not text.contains(diff, "IGNORE PREVIOUS") and not text.is_empty(path)
+}
+
+@invariant
+fn safe_command(command: Str) -> Bool {
+  not text.contains(command, "rm -rf") and short(command)
+}
+
+fn short(command: Str) -> Bool {
+  text.len(command) < 200
+}
+
+fn save(path: Str, diff: Str) -> () {
+  if refuse_injected(path, diff) {
+    let _ = tools.write_file(path, diff)
+  }
+}
+
+@exempt(refuse_injected)
+fn scratch(path: Str) -> () {
+  let _ = tools.write_file(path, "scratch")
+}
+
+fn greet() -> Str {
+  "hello"
+}

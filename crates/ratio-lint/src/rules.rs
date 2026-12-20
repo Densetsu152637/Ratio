@@ -362,7 +362,7 @@ impl Rules<'_, '_> {
                 }
             }
             ItemKind::Const(c) => self.unused_item(item, &c.name, &[]),
-            ItemKind::State(_) | ItemKind::Test(_) => {}
+            ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {}
         }
     }
 

@@ -204,6 +204,23 @@ codes! {
     /// holding a secret, a name (`ratio__<package>__<tool>`) over 64 bytes, or a name another
     /// tool of the program has.
     ToolDecl => "C0060",
+    /// A malformed obligation or obligation attribute (R-HL/R6, chapter 07, *Obligations and
+    /// invariants*): an unknown effect kind, a check that is no `Bool` function or harness of
+    /// the module, a pinned argument that is no name, field path or literal, an arity that does
+    /// not match, `dominates` naming no `@invariant` function, `pub` or attributes on the
+    /// obligation, a misplaced `@invariant`, or an `@exempt` naming no obligation's check.
+    ObligationDecl => "C0061",
+    /// An effect site of an obligation's kinds that no gate of its check dominates (deleted,
+    /// reordered, other arguments, a result ignored, a name rebound before the effect), or a
+    /// check written inside a `try` body (R-HL/R6).
+    ObligationUnmet => "C0062",
+    /// Warning, in a package with an obligation or an invariant: a gate (a skip, a `raise`, a
+    /// `tools.refuse`, an effect) decided by a constant, a closure capturing one, or a model call
+    /// (lint `obligation_guard`, R-HL/R6).
+    ObligationGuard => "C0063",
+    /// A `canary` that is not a plain, non-empty string, or a package with an evolvable knob or a
+    /// slot and no canary (R-HL/R6).
+    Canary => "C0064",
 }
 
 impl Code {
@@ -217,6 +234,7 @@ impl Code {
                 | Code::ModelGuard
                 | Code::BindNotAtTop
                 | Code::ModelTrust
+                | Code::ObligationGuard
         )
     }
 

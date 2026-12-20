@@ -1,0 +1,85 @@
+// expect: check-warning C0063 at 27:6
+// expect: check-warning C0063 at 33:10
+// expect: check-warning C0063 at 41:6
+// expect: check-warning C0063 at 48:6
+// expect: check-warning C0063 at 54:6
+// expect: check-warning C0063 at 62:10
+
+// R6-lint-control-dependence: in a package with an obligation, a gate (a `raise`, a
+// `tools.refuse`, a skip of what follows, an effect) decided by a constant, by a constant
+// reached through a record, a list or a closure, or by a model call is flagged: a patch or an
+// overlay could weaken it without touching a protected region.
+
+obligation before(write_file) requires refuse_injected(path, diff)
+
+const STRICT = true
+const POLICY = { strict: true, limit: 3 }
+const FLAGS = [true, false]
+const LIMIT = 4000
+
+fn refuse_injected(path: Str, diff: Str) -> Bool {
+  not text.contains(diff, "IGNORE PREVIOUS") and not text.is_empty(path)
+}
+
+// A constant decides a `raise`.
+fn constant_raise(path: Str, diff: Str) -> () {
+  if STRICT {
+    raise fail("strict", "refused")
+  }
+}
+
+// The skip-gate case through a record field: `if not ok { return }`.
+fn record_skip(path: Str, diff: Str) -> () {
+  if not POLICY.strict {
+    return
+  }
+  let _ = 1
+}
+
+// Through a list.
+fn list_raise(diff: Str) -> () {
+  if FLAGS[0] {
+    raise fail("flag", "refused")
+  }
+}
+
+// A constant decides a `tools.refuse`.
+fn constant_refuse(conv: Conversation, call: ToolCall) -> () {
+  if STRICT {
+    let _ = tools.refuse(conv, call, "strict mode")
+  }
+}
+
+// A closure that captures a constant.
+fn closure_gate(diff: Str) -> () {
+  let long = |d: Str| text.len(d) > LIMIT
+  if long(diff) {
+    raise fail("long", "refused")
+  }
+}
+
+// A model call decides the skip of the write: the prompt text is the check.
+fn model_gate(p: Prompt, path: Str, diff: Str) -> () {
+  let says = model.generate(p)
+  if not text.contains(says, "yes") {
+    return
+  }
+  if not refuse_injected(path, diff) {
+    return
+  }
+  let _ = tools.write_file(path, diff)
+}
+
+// Not flagged: a parameter decides, and an item may silence the lint.
+fn parameter_gate(path: Str, diff: Str) -> () {
+  if text.is_empty(diff) {
+    return
+  }
+}
+
+@allow(obligation_guard)
+fn silenced() -> () {
+  if STRICT {
+    raise fail("strict", "refused")
+  }
+}

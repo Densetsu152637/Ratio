@@ -29,6 +29,7 @@
 //!          | (const NAME TYPE EXPR) | (fn NAME [P …] [PARAM …] RET BODY)
 //!          | (harness NAME [PARAM …] RET CONFIG BODY) | (prompt NAME [PARAM …] PROMPT-BODY)
 //!          | (state TYPE EXPR) | (test STR BLOCK)
+//!          | (obligation FORM [[NAME …] …] NAME [(arg NAME EXPR) …])   FORM = before | dominates
 //! body     = BLOCK | (where BLOCK BLOCK)     (an item body with its `where` block)
 //! path     = (file STR) | (source SOURCE [[NAME …] …] VERSION)
 //! variant  = (variant NAME FIELDS)       FIELDS = - | [FIELD-TYPE …]
@@ -256,6 +257,16 @@ impl Dump {
             ItemKind::Prompt(decl) => self.prompt_decl(decl),
             ItemKind::State(decl) => self.state_decl(decl),
             ItemKind::Test(decl) => self.test_decl(decl),
+            ItemKind::Obligation(decl) => self.node("obligation", |d| {
+                d.atom(if decl.dominates {
+                    "dominates"
+                } else {
+                    "before"
+                });
+                d.seq(&decl.kinds, |d, path| d.names(path));
+                d.name(&decl.check);
+                d.seq(&decl.args, Self::arg);
+            }),
         }
     }
 

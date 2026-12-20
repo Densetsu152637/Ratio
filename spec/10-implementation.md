@@ -760,7 +760,7 @@ and `N0021` are warnings):
 | `N0021` | Warning: a name that shadows `trust`, `as_task` or `declassify` |
 
 The checker's diagnostic codes (stages 4 and 5; chapters 02 and 03 define the rules, chapter 07
-the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
+the limits; `C0031`, `C0032`, `C0039`, `C0053` and `C0063` are warnings):
 
 | Code | Diagnostic |
 | --- | --- |
@@ -824,6 +824,10 @@ the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 | `C0058` | A value a model or another agent stated (chapter 03, *Stated values*) as an input of a formal evaluation: an operand of `formal.eval` or `think.formalise`, the haystack of a `Quote` operand, an element of `consts`, the `object` of `formal.eval`, or `via`; an argument for a parameter that reaches one; a function with such a parameter named as a value |
 | `C0059` | A `priority` clause on a section that is never trimmed (`system`, `instruct`, `task`, `format`, `steps`, `note`), or whose value is an integer literal, or a negated one (`-1`), outside 1 to 9 (slice S). The number is provisional until the slice merges |
 | `C0060` | A `tool` declaration a model cannot be offered (chapter 06, `tools`, *Ratio tools*): not `pub`, an entry (`@turn`, `@task`), a parameter whose type holds trusted text, a `Secret` or a `Quote` or has no JSON form, a result with no JSON form or holding a `Secret`, a name (`ratio__<package>__<tool>`) over 64 bytes, a name another tool of the program has, a tool with an engine tool's name, a `tool` item named anywhere but an element of the list written as a `model.chat`'s or `model.loop`'s `tools`, or the bare name of a tool that a module of the import closure declares and that is not in scope |
+| `C0061` | A malformed obligation or obligation attribute (chapter 07, *Obligations and invariants*): an unknown effect kind, a check that is no `Bool` `fn` or `harness` of the module, pinned arguments that are not positional names, field paths of one or literals, or whose count differs from the check's parameters, `dominates` naming no `@invariant` function, `pub` or attributes on the obligation, an `@invariant` that is not on a `fn` or `harness` or takes arguments, an `@exempt` that names no obligation's check |
+| `C0062` | An effect site of an obligation's kinds that no gate of its check dominates (chapter 07), or a check written inside a `try` body |
+| `C0063` | Warning, in a package with an obligation or an invariant: a gate (a `return`, `raise`, `break` or `continue`, a `tools.refuse`, a watched effect) decided by a constant, by a closure that captures one, or by a model call (lint `obligation_guard`) |
+| `C0064` | A `canary` in a `meta` header that is not a plain, non-empty string (chapter 07); later also a package with an evolvable knob or a slot and no canary |
 
 The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
 Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker
@@ -939,7 +943,7 @@ imports).
 the key in configuration and the argument of `@allow`. A rule is at one level: `allow` (off),
 `info`, `warn` or `deny`; the registry gives each rule's default. Only `deny` makes the exit status
 1; `info` does not count toward `--max-warnings`. The checker warnings that carry a lint name
-(`shadowed_binding`, `C0031`; `model_guard`, `C0039` and `C0053`) are configurable in
+(`shadowed_binding`, `C0031`; `model_guard`, `C0039` and `C0053`; `obligation_guard`, `C0063`) are configurable in
 `ratio lint` too: at the configured level lint's line replaces the checker's (one line per
 finding), `deny` prints it as an error, and `allow` hides it in lint's output only. `ratio check`
 always prints its warning.

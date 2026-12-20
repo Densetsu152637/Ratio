@@ -217,6 +217,12 @@ fn write_package(
             w.out.push('\n');
         }
     }
+    // An additive kind (R-HL/R6): only a package with a guarantee writes these lines.
+    for g in &program.packages[package].guarantees {
+        w.out.push_str("guarantee ");
+        w.out.push_str(g);
+        w.out.push('\n');
+    }
     w.defs();
     w.prompt_texts();
     let (out, too_deep, next) = (w.out, w.too_deep, w.next);

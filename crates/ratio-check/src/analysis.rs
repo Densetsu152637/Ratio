@@ -290,6 +290,10 @@ impl Checker<'_> {
         let mut records = std::mem::take(&mut self.records);
         // The authored rules read these after the analysis.
         self.records.main_calls = std::mem::take(&mut records.main_calls);
+        // The obligation check reads the harness calls after the analysis (R-HL/R6).
+        self.records
+            .harness_calls
+            .clone_from(&records.harness_calls);
         out.value_uses = std::mem::take(&mut records.value_uses)
             .into_iter()
             .map(|(m, span, r, targs)| {

@@ -1,0 +1,10 @@
+// expect: check-error C0062 at 9:11
+
+// Mutant of ok-package (the check deleted in the other module): the checker must reject it.
+
+import "./policy.ratio" as policy
+
+fn save(path: Str, diff: Str) -> () {
+  let _ = 1
+  let _ = tools.write_file(path, diff)
+}

@@ -388,6 +388,7 @@ impl Checker<'_> {
             exposed.push((module.0, seen));
         }
         self.expose_stated(exposed);
+        self.derived_exprs = std::mem::take(&mut found.derived);
         self.report_findings(results, found);
     }
 
@@ -456,6 +457,12 @@ impl Checker<'_> {
                 ));
             }
         }
+        found.derived.extend(
+            st.seen
+                .iter()
+                .filter(|(_, f)| f.d)
+                .map(|(k, _)| (module.0, *k)),
+        );
         seen.extend(
             st.seen
                 .into_iter()
@@ -489,6 +496,7 @@ impl Checker<'_> {
             mut errors,
             quotes,
             mut stated_errors,
+            derived: _,
         } = found;
         for (module, span, message) in warnings {
             self.report(Origin::Module(module), Code::ModelGuard, span, message);
@@ -646,6 +654,8 @@ struct Findings {
     errors: Vec<(ModuleId, Span, String)>,
     quotes: Vec<(ModuleId, Span, Vec<TypeId>, u8)>,
     stated_errors: Vec<(ModuleId, Span, String)>,
+    /// The expressions found derived, by module index (for the obligation-guard lint).
+    derived: HashSet<(usize, Key)>,
 }
 
 /// Whether `item` carries `@allow(model_guard)`.

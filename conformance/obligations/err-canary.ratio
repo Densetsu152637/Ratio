@@ -1,0 +1,11 @@
+// expect: check-error C0064 at 7:52
+
+// RR6-O7: `meta { canary: "<suite>" }` names the suite that backs an evolvable package's
+// heuristic parts up; an empty or computed name is refused.
+// (The rule that a package with an evolvable knob or a slot must declare one lands with them.)
+
+meta { name: "canary", version: "0.1.0", canary: "" }
+
+obligation before(write_file) requires ok(path)
+
+fn ok(path: Str) -> Bool { not text.is_empty(path) }

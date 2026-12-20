@@ -457,6 +457,32 @@ impl Printer {
                 self.w(" ");
                 self.block(&decl.body);
             }
+            ItemKind::Obligation(decl) => {
+                if decl.dominates {
+                    self.w("obligation dominates(effects: [");
+                } else {
+                    self.w("obligation before(");
+                }
+                let sep = if decl.dominates { ", " } else { " | " };
+                for (i, path) in decl.kinds.iter().enumerate() {
+                    if i > 0 {
+                        self.w(sep);
+                    }
+                    for (j, part) in path.iter().enumerate() {
+                        if j > 0 {
+                            self.w(".");
+                        }
+                        self.ident(part);
+                    }
+                }
+                self.w(if decl.dominates {
+                    "]) requires "
+                } else {
+                    ") requires "
+                });
+                self.ident(&decl.check);
+                self.args(&decl.args);
+            }
         }
         if self.open_head || !ends_statement(&self.out) {
             self.w(";");
