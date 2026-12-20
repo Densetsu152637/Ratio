@@ -1,0 +1,8 @@
+// expect: check-ok
+
+// `dialect: full` is the default spelled out: every built-in is admitted.
+meta { name: "full-explicit", version: "1.0.0", description: "Full dialect", dialect: full }
+
+fn spread(fs: [fn() -> Int]) -> [Int] { par(fs) }
+
+fn clock() -> Int { rand.int(1, 6) }

@@ -1,0 +1,14 @@
+// expect: check-error C0065 at 10:28
+// expect: check-error C0065 at 11:37
+// expect: check-error C0065 at 12:24
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// A refused built-in is refused wherever the program writes its name: as a function value,
+// as a method, and inside a closure.
+fn names(words: [Str]) -> [Str] {
+  let up = list.map(words, text.upper)
+  let again = list.map(words, |w| w.upper())
+  let piped = words |> list.reverse()
+  up
+}

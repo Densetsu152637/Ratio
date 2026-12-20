@@ -1,0 +1,5 @@
+// expect: check-error C0065 at 3:95
+
+meta { name: "lite-bad", version: "1.0.0", description: "A dialect that is not one", dialect: heavy }
+
+fn nothing() -> Int { 0 }

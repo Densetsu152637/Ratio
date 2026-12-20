@@ -8,7 +8,7 @@ language form of the context-chunking conclusions store (rules C1 to C9 of
 `docs/context-chunking/design.md` in Imperium-Research); the family is called `commitments`
 because "ledger" already names a frame's budget ledgers in Ratio (chapter 04).
 
-```
+```ratio
 enum KeyTarget { Key { name: Str }, Path { path: Str }, Symbol { name: Str } }
 enum CommitmentView { all, Keys { keys: [KeyTarget] } }
 enum CommitmentKind { finding, decision, question }

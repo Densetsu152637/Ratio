@@ -5,14 +5,25 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 
 ## 0.8.0 (unreleased)
 
-Spec drafts 0.48 to 0.52. A minor version: new public API (`Prepared::enum_value`, Ratio tools, `commitments`), `HOST_API_VERSION` 8
+Spec drafts 0.48 to 0.53. A minor version: new public API (`Prepared::enum_value`, Ratio tools, `commitments`), `HOST_API_VERSION` 8
 (the hard thinking cap in 6, Ratio tools in 7 and the `commitments` operations in 8, each a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
 to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
 `context.pending` (an empty list when nothing is pending).
 
 ### Added
 
-- The `commitments` primitive (R-HL/S8, spec draft 0.52, host API 8): `commitments.read`,
+- The Lite dialect (R-HL/S10A, spec draft 0.52): `meta { dialect: lite }` admits 40 built-ins (the agent
+  loop and structured generation over the frame's own conversation, the read tools, a few `text`
+  and `list` helpers, `think.steps`, `think.self_consistency`, the evaluation records and the
+  checks) and refuses every other built-in the file names with the new checker code `C0065`
+  (`ratio_check::dialect::LITE_BUILTINS`). A strict subset: the same file without the field
+  checks and lowers with the same IR and closure hashes and runs the same, except that every
+  frame of a Lite file has its tools cut to `read_file`, `list_dir`, `glob` and `grep`; Lite only
+  removes capability (`Module.lite` records the flag outside the canonical form). `ratio doc --dialect lite`
+  prints a reference of at most 2,000 tokens generated from the checker's tables.
+  A Lite file also names only the four read tools in tool positions (no pattern, no `tool` item),
+  writes `context` as `fresh` or `none` and `sees` empty, and has one `dialect` field (`C0065`).
+- The `commitments` primitive (R-HL/S8, spec draft 0.53, host API 8): `commitments.read`,
   `propose`, `cas` and `supersede`, shared findings, decisions and questions on keys the
   interpreter derives from a declared `KeyTarget` (normalised, so synonyms meet); the checker
   refuses a target a model stated (`C0058`, through `trust` too). Reads are gated by

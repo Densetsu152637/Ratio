@@ -1,0 +1,37 @@
+// expect: check-error C0065 at 16:51
+// expect: check-error C0065 at 18:40
+// expect: check-error C0065 at 20:41
+// expect: check-error C0065 at 22:44
+// expect: check-error C0065 at 24:37
+// expect: check-error C0065 at 26:66
+// expect: check-error C0065 at 26:77
+// expect: check-error C0065 at 32:25
+// expect: check-error C0065 at 36:17
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// A tool name or pattern in a `ToolName`/`ToolSet` position that is not one of the four read
+// tools is refused, however it is written: a bare name, a string, a pattern, the `need`/`want`
+// form, a list given to `model.loop`, and the set given to `tools.narrow`. The read tools are fine.
+harness writer() -> Int with { tools: [read_file, write_file] } { 1 }
+
+harness runner() -> Int with { tools: [run_command] } { 2 }
+
+harness fetcher() -> Int with { tools: [web_fetch, grep] } { 3 }
+
+harness everything() -> Int with { tools: ["*"] } { 4 }
+
+harness mcp() -> Int with { tools: ["mcp__github__*"] } { 5 }
+
+harness split() -> Int with { tools: { need: [read_file], want: [edit_file, "browser_*"] } } { 6 }
+
+harness reader() -> Int with { tools: { need: [read_file, list_dir], want: ["glob", grep] } } { 7 }
+
+fn looped() -> LoopResult {
+  let c = context.current()
+  model.loop(c, tools: [run_command, grep])
+}
+
+fn narrowed() -> ToolSet {
+  tools.narrow([run_command, grep], ["grep"])
+}
