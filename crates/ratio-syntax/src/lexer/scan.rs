@@ -79,9 +79,9 @@ pub(super) fn fn_expr_ahead(after_paren: &str) -> bool {
     let mut depth = 0usize;
     // The last byte that was not a space; `~` stands for an arrow.
     let mut prev = b'~';
+    let window = bytes.get(..512).unwrap_or(bytes);
     let mut i = 0;
-    while i < bytes.len() && i < 512 {
-        let c = bytes[i];
+    while let Some(&c) = window.get(i) {
         match c {
             b'-' if bytes.get(i + 1) == Some(&b'>') => {
                 i += 1;

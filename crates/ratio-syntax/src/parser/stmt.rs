@@ -120,84 +120,90 @@ impl Parser {
         }
         let start = self.span();
         let before = self.holes.len();
-        let kind = match self.kind() {
-            _ if binds && self.bind_ahead() => {
-                let pattern = self.pattern();
-                if self.at(&TokenKind::Lt) && matches!(self.nth(1), TokenKind::Minus) {
-                    self.bump();
-                    self.bump();
-                } else {
-                    self.expected("`<-` after the pattern of a bind");
-                }
-                let value = self.expr();
-                let value = self.capture(before, value);
-                StmtKind::Bind { pattern, value }
-            }
-            TokenKind::Keyword(Keyword::Let) => {
-                self.bump();
-                let pattern = self.pattern();
-                let ty = if self.eat(&TokenKind::Colon) {
-                    Some(self.ty())
-                } else {
-                    None
-                };
-                self.expect(&TokenKind::Eq, "`=`");
-                let value = self.expr();
-                let value = self.capture(before, value);
-                StmtKind::Let { pattern, ty, value }
-            }
-            TokenKind::Keyword(Keyword::Var) => {
-                self.bump();
-                let name = self.ident("a variable name");
-                let ty = if self.eat(&TokenKind::Colon) {
-                    Some(self.ty())
-                } else {
-                    None
-                };
-                self.expect(&TokenKind::Eq, "`=`");
-                let value = self.expr();
-                let value = self.capture(before, value);
-                StmtKind::Var { name, ty, value }
-            }
-            TokenKind::Keyword(Keyword::Defer) => {
-                self.bump();
-                // A `defer` block is a level of nesting, like an expression.
-                if self.enter() {
-                    let block = self.block();
-                    self.leave();
-                    StmtKind::Defer(block)
-                } else {
-                    self.leave();
-                    StmtKind::Defer(Block {
-                        stmts: Vec::new(),
-                        span: point(self.span()),
-                    })
-                }
-            }
-            _ => {
-                let target = self.expr();
-                if let Some(op) = assign_op(self.kind()) {
-                    if !is_place(&target) && !matches!(target.kind, ExprKind::Error) {
-                        self.report(
-                            Code::NotAPlace,
-                            "only a name, a field (`x.a`) or an element (`x[i]`) can be assigned",
-                            target.span,
-                        );
-                    }
-                    self.bump();
-                    let value_start = self.holes.len();
-                    let value = self.expr();
-                    let value = self.capture(value_start, value);
-                    StmtKind::Assign { target, op, value }
-                } else {
-                    StmtKind::Expr(self.capture(before, target))
-                }
-            }
-        };
+        let kind = self.statement_kind(binds, before);
         Some(Stmt {
             kind,
             span: self.finish(start),
         })
+    }
+
+    /// The statement form at the cursor; `before` is the placeholder mark of its start.
+    fn statement_kind(&mut self, binds: bool, before: usize) -> StmtKind {
+        match self.kind() {
+            _ if binds && self.bind_ahead() => self.bind_statement(before),
+            TokenKind::Keyword(Keyword::Let) => self.let_statement(before),
+            TokenKind::Keyword(Keyword::Var) => self.var_statement(before),
+            TokenKind::Keyword(Keyword::Defer) => self.defer_statement(),
+            _ => self.expr_statement(before),
+        }
+    }
+
+    fn bind_statement(&mut self, before: usize) -> StmtKind {
+        let pattern = self.pattern();
+        if self.at(&TokenKind::Lt) && matches!(self.nth(1), TokenKind::Minus) {
+            self.bump();
+            self.bump();
+        } else {
+            self.expected("`<-` after the pattern of a bind");
+        }
+        let value = self.expr();
+        let value = self.capture(before, value);
+        StmtKind::Bind { pattern, value }
+    }
+
+    fn let_statement(&mut self, before: usize) -> StmtKind {
+        self.bump();
+        let pattern = self.pattern();
+        let ty = self.eat(&TokenKind::Colon).then(|| self.ty());
+        self.expect(&TokenKind::Eq, "`=`");
+        let value = self.expr();
+        let value = self.capture(before, value);
+        StmtKind::Let { pattern, ty, value }
+    }
+
+    fn var_statement(&mut self, before: usize) -> StmtKind {
+        self.bump();
+        let name = self.ident("a variable name");
+        let ty = self.eat(&TokenKind::Colon).then(|| self.ty());
+        self.expect(&TokenKind::Eq, "`=`");
+        let value = self.expr();
+        let value = self.capture(before, value);
+        StmtKind::Var { name, ty, value }
+    }
+
+    fn defer_statement(&mut self) -> StmtKind {
+        self.bump();
+        // A `defer` block is a level of nesting, like an expression.
+        if self.enter() {
+            let block = self.block();
+            self.leave();
+            StmtKind::Defer(block)
+        } else {
+            self.leave();
+            StmtKind::Defer(Block {
+                stmts: Vec::new(),
+                span: point(self.span()),
+            })
+        }
+    }
+
+    fn expr_statement(&mut self, before: usize) -> StmtKind {
+        let target = self.expr();
+        let Some(op) = assign_op(self.kind()) else {
+            return StmtKind::Expr(self.capture(before, target));
+        };
+        if !is_place(&target) && !matches!(target.kind, ExprKind::Error) {
+            self.report(
+                Code::NotAPlace,
+                "only a name, a field (`x.a`) or an element (`x[i]`) can be assigned",
+                target.span,
+            );
+        }
+        self.bump();
+        let value_start = self.holes.len();
+        let value = self.expr();
+        let value = self.capture(value_start, value);
+        StmtKind::Assign { target, op, value }
     }
 
     pub(super) fn error_expr(&self) -> Expr {
@@ -228,7 +234,10 @@ impl Parser {
 
     /// Wraps `e` in the implicit closure of the one `_` read since `before`.
     pub(super) fn wrap_holes(&mut self, before: usize, e: Expr) -> Expr {
-        let hole = self.holes[before];
+        // `capture` only calls this with a hole recorded at or after `before`.
+        let Some(hole) = self.holes.get(before).copied() else {
+            return e;
+        };
         if let Some(second) = self.holes.get(before + 1).copied() {
             self.report(
                 Code::TwoPlaceholders,

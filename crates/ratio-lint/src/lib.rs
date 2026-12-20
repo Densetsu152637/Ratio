@@ -26,7 +26,7 @@ pub mod visit;
 use std::collections::{BTreeMap, HashSet};
 
 use ratio_check::Checked;
-use ratio_names::{Loaded, ModuleId};
+use ratio_names::{Loaded, LoadedModule, ModuleId};
 use ratio_syntax::Span;
 use ratio_syntax::ast::Item;
 
@@ -117,7 +117,7 @@ pub fn lint_package(
         let mut files = Vec::new();
         for (index, module) in loaded.modules.iter().enumerate() {
             if module.package == package {
-                files.push(lint_module(loaded, checked, ModuleId(index), options));
+                files.push(lint_module(checked, ModuleId(index), module, options));
             }
         }
         Report { files }
@@ -125,8 +125,12 @@ pub fn lint_package(
     done.ok_or(Blocked::Errors)
 }
 
-fn lint_module(loaded: &Loaded, checked: &Checked, id: ModuleId, options: &Options) -> FileReport {
-    let module = &loaded.modules[id.0];
+fn lint_module(
+    checked: &Checked,
+    id: ModuleId,
+    module: &LoadedModule,
+    options: &Options,
+) -> FileReport {
     let path = module.path.as_str().to_owned();
     let max_depth = options
         .config
@@ -154,7 +158,8 @@ fn lint_module(loaded: &Loaded, checked: &Checked, id: ModuleId, options: &Optio
         };
         let allowed = raw
             .item
-            .is_some_and(|i| allows[i].iter().any(|(name, _, _, _)| name == rule.name));
+            .and_then(|i| allows.get(i))
+            .is_some_and(|item_allows| item_allows.iter().any(|(name, _, _, _)| name == rule.name));
         if allowed && let Some(i) = raw.item {
             used.insert((i, rule.name));
         }
@@ -200,8 +205,8 @@ fn unused_suppressions(
 ) -> (Vec<Finding>, usize) {
     let mut findings = Vec::new();
     let mut silenced = 0;
-    for (i, item) in items.iter().enumerate() {
-        for (name, attr, arg, span) in &allows[i] {
+    for (i, (item, item_allows)) in items.iter().zip(allows).enumerate() {
+        for (name, attr, arg, span) in item_allows {
             let Some(rule) = registry::rule(name).filter(|r| r.name == name.as_str()) else {
                 continue;
             };

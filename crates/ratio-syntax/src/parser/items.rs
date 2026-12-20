@@ -167,34 +167,9 @@ impl Parser {
         let mut roles: Vec<Option<Vec<crate::ast::Arg>>> = Vec::new();
         if self.expect(&TokenKind::LParen, "`(`") {
             if dominates {
-                let label = self.ident("`effects`");
-                if label.name != "effects" {
-                    self.report(
-                        Code::UnexpectedToken,
-                        "expected `effects: [...]` in `dominates(...)`",
-                        label.span,
-                    );
-                }
-                self.expect(&TokenKind::Colon, "`:`");
-                if self.expect(&TokenKind::LBracket, "`[`") {
-                    let read = self.comma_list(&TokenKind::RBracket, true, "effect lists", |p| {
-                        let path = p.name_path(None, "an effect kind");
-                        let role = p.at(&TokenKind::LParen).then(|| p.call_args());
-                        Some((path, role))
-                    });
-                    for (path, role) in read {
-                        kinds.push(path);
-                        roles.push(role);
-                    }
-                    self.close(&TokenKind::RBracket, "`,` or `]`");
-                }
+                self.dominated_kinds(&mut kinds, &mut roles);
             } else {
-                kinds.push(self.name_path(None, "an effect kind"));
-                roles.push(self.at(&TokenKind::LParen).then(|| self.call_args()));
-                while self.eat(&TokenKind::Pipe) {
-                    kinds.push(self.name_path(None, "an effect kind"));
-                    roles.push(self.at(&TokenKind::LParen).then(|| self.call_args()));
-                }
+                self.before_kinds(&mut kinds, &mut roles);
             }
             self.close(&TokenKind::RParen, "`|` or `)`");
         }
@@ -226,6 +201,49 @@ impl Parser {
             roles,
             check,
             args,
+        }
+    }
+
+    /// `effects: [kind, …]` inside `dominates(…)`.
+    fn dominated_kinds(
+        &mut self,
+        kinds: &mut Vec<Vec<Ident>>,
+        roles: &mut Vec<Option<Vec<crate::ast::Arg>>>,
+    ) {
+        let label = self.ident("`effects`");
+        if label.name != "effects" {
+            self.report(
+                Code::UnexpectedToken,
+                "expected `effects: [...]` in `dominates(...)`",
+                label.span,
+            );
+        }
+        self.expect(&TokenKind::Colon, "`:`");
+        if self.expect(&TokenKind::LBracket, "`[`") {
+            let read = self.comma_list(&TokenKind::RBracket, true, "effect lists", |p| {
+                let path = p.name_path(None, "an effect kind");
+                let role = p.at(&TokenKind::LParen).then(|| p.call_args());
+                Some((path, role))
+            });
+            for (path, role) in read {
+                kinds.push(path);
+                roles.push(role);
+            }
+            self.close(&TokenKind::RBracket, "`,` or `]`");
+        }
+    }
+
+    /// `kind | kind | …` inside `before(…)`.
+    fn before_kinds(
+        &mut self,
+        kinds: &mut Vec<Vec<Ident>>,
+        roles: &mut Vec<Option<Vec<crate::ast::Arg>>>,
+    ) {
+        kinds.push(self.name_path(None, "an effect kind"));
+        roles.push(self.at(&TokenKind::LParen).then(|| self.call_args()));
+        while self.eat(&TokenKind::Pipe) {
+            kinds.push(self.name_path(None, "an effect kind"));
+            roles.push(self.at(&TokenKind::LParen).then(|| self.call_args()));
         }
     }
 

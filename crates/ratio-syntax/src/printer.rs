@@ -68,11 +68,12 @@ use std::fmt::Write as _;
 use crate::stack::{self, FALLBACK_DEPTH};
 
 use crate::ast::{
-    Arg, Arm, Attribute, BinaryOp, Block, Catch, ClosureParam, CompClauseKind, Condition, Doc,
-    Else, EnumDecl, Expr, ExprKind, FieldInit, FieldPattern, FieldType, Ident, Import, ImportPath,
-    Item, ItemKind, ListItem, ListPattern, Lit, Module, ObligationDecl, Param, Pattern,
-    PatternKind, PromptBody, RecordLit, RecordPattern, Section, SectionKind, SourceName, Stmt,
-    StmtKind, StrPart, StringLit, Type, TypeKind, UnaryOp, Variant,
+    Arg, Arm, Attribute, BinaryOp, Block, Catch, ClosureParam, CompClause, CompClauseKind,
+    Condition, ConstDecl, Doc, Else, EnumDecl, Expr, ExprKind, FieldInit, FieldPattern, FieldType,
+    FnDecl, HarnessDecl, Ident, Import, ImportPath, Item, ItemKind, ListItem, ListPattern, Lit,
+    Module, ObligationDecl, Param, Pattern, PatternKind, PromptBody, RecordLit, RecordPattern,
+    Section, SectionKind, SourceName, Stmt, StmtKind, StrPart, StringLit, Type, TypeKind, UnaryOp,
+    Variant,
 };
 
 /// The canonical source text of `module` (the notation is described in the module documentation).
@@ -405,39 +406,9 @@ impl Printer {
                 self.ty(&decl.ty);
             }
             ItemKind::Enum(decl) => self.enum_decl(decl),
-            ItemKind::Const(decl) => {
-                self.w("const ");
-                self.ident(&decl.name);
-                if let Some(ty) = &decl.ty {
-                    self.w(": ");
-                    self.ty(ty);
-                }
-                self.w(" = ");
-                self.expr(&decl.value);
-            }
-            ItemKind::Fn(decl) => {
-                self.w("fn ");
-                self.ident(&decl.name);
-                self.type_params(&decl.type_params);
-                self.params(&decl.params);
-                self.ret_type(decl.ret.as_ref());
-                self.w(" ");
-                self.block(&decl.body);
-                self.where_block(decl.where_.as_ref());
-            }
-            ItemKind::Harness(decl) => {
-                self.w(if decl.tool { "tool " } else { "harness " });
-                self.ident(&decl.name);
-                self.params(&decl.params);
-                self.ret_type(decl.ret.as_ref());
-                if let Some(config) = &decl.config {
-                    self.w(" with ");
-                    self.record(config);
-                }
-                self.w(" ");
-                self.block(&decl.body);
-                self.where_block(decl.where_.as_ref());
-            }
+            ItemKind::Const(decl) => self.const_decl(decl),
+            ItemKind::Fn(decl) => self.fn_decl(decl),
+            ItemKind::Harness(decl) => self.harness_decl(decl),
             ItemKind::Prompt(decl) => {
                 self.w("prompt ");
                 self.ident(&decl.name);
@@ -464,6 +435,42 @@ impl Printer {
         }
         self.open_head = false;
         self.nl();
+    }
+
+    fn const_decl(&mut self, decl: &ConstDecl) {
+        self.w("const ");
+        self.ident(&decl.name);
+        if let Some(ty) = &decl.ty {
+            self.w(": ");
+            self.ty(ty);
+        }
+        self.w(" = ");
+        self.expr(&decl.value);
+    }
+
+    fn fn_decl(&mut self, decl: &FnDecl) {
+        self.w("fn ");
+        self.ident(&decl.name);
+        self.type_params(&decl.type_params);
+        self.params(&decl.params);
+        self.ret_type(decl.ret.as_ref());
+        self.w(" ");
+        self.block(&decl.body);
+        self.where_block(decl.where_.as_ref());
+    }
+
+    fn harness_decl(&mut self, decl: &HarnessDecl) {
+        self.w(if decl.tool { "tool " } else { "harness " });
+        self.ident(&decl.name);
+        self.params(&decl.params);
+        self.ret_type(decl.ret.as_ref());
+        if let Some(config) = &decl.config {
+            self.w(" with ");
+            self.record(config);
+        }
+        self.w(" ");
+        self.block(&decl.body);
+        self.where_block(decl.where_.as_ref());
     }
 
     /// `obligation before(a | b) requires check(args)` or `obligation dominates(effects: [a, b])
@@ -835,28 +842,13 @@ impl Printer {
         }
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one arm per expression form, in the order of the AST"
-    )]
     fn expr_inner(&mut self, expr: &Expr) {
         match &expr.kind {
             ExprKind::Error => self.w("<error>"),
             ExprKind::Lit(lit) => self.lit(lit),
             ExprKind::Name(name) => self.ident(name),
-            ExprKind::Paren(inner) => {
-                self.w("(");
-                self.expr(inner);
-                self.w(")");
-            }
-            ExprKind::Tuple(items) => {
-                self.w("(");
-                self.comma_sep(items, Self::expr);
-                if items.len() == 1 {
-                    self.w(",");
-                }
-                self.w(")");
-            }
+            ExprKind::Paren(inner) => self.surround("(", inner, ")"),
+            ExprKind::Tuple(items) => self.tuple_expr(items),
             ExprKind::List(items) => {
                 self.w("[");
                 self.comma_sep(items, Self::list_item);
@@ -869,6 +861,21 @@ impl Printer {
                 self.record(fields);
             }
             ExprKind::Block(block) => self.block(block),
+            ExprKind::Placeholder => self.w("_"),
+            ExprKind::Implicit { body, .. } => self.expr(body),
+            ExprKind::Receiver => {}
+            ExprKind::Propagate(value) => {
+                self.postfix_object(value, true);
+                self.w("?");
+            }
+            ExprKind::Comprehension { element, clauses } => self.comprehension(element, clauses),
+            kind => self.expr_operator(kind),
+        }
+    }
+
+    /// Operators, calls and postfix forms.
+    fn expr_operator(&mut self, kind: &ExprKind) {
+        match kind {
             ExprKind::Unary { op, operand } => {
                 self.w(match op {
                     UnaryOp::Neg => "-",
@@ -876,30 +883,12 @@ impl Printer {
                 });
                 self.expr(operand);
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                self.expr(lhs);
-                if matches!(op, BinaryOp::Range | BinaryOp::RangeInclusive) {
-                    self.w(op.as_str());
-                } else {
-                    self.w(" ");
-                    self.w(op.as_str());
-                    self.w(" ");
-                }
-                self.expr(rhs);
-            }
+            ExprKind::Binary { op, lhs, rhs } => self.binary_expr(*op, lhs, rhs),
             ExprKind::Call {
                 callee,
                 type_args,
                 args,
-            } => {
-                self.expr(callee);
-                if !type_args.is_empty() {
-                    self.w("::<");
-                    self.comma_sep(type_args, Self::ty);
-                    self.w(">");
-                }
-                self.args(args);
-            }
+            } => self.call_expr(callee, type_args, args),
             ExprKind::Member {
                 object,
                 name,
@@ -911,32 +900,21 @@ impl Printer {
             }
             ExprKind::Index { object, index } => {
                 self.expr(object);
-                self.w("[");
-                self.expr(index);
-                self.w("]");
+                self.surround("[", index, "]");
             }
             ExprKind::WithOverride { call, config } => {
                 self.expr(call);
                 self.w(" with ");
                 self.record(config);
             }
-            ExprKind::If { cond, then, else_ } => {
-                self.w("if ");
-                self.condition(cond);
-                self.w(" ");
-                self.block(then);
-                match else_.as_deref() {
-                    Some(Else::If(next)) => {
-                        self.w(" else ");
-                        self.expr(next);
-                    }
-                    Some(Else::Block(block)) => {
-                        self.w(" else ");
-                        self.block(block);
-                    }
-                    None => {}
-                }
-            }
+            kind => self.expr_control(kind),
+        }
+    }
+
+    /// Control flow and concurrency forms.
+    fn expr_control(&mut self, kind: &ExprKind) {
+        match kind {
+            ExprKind::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref()),
             ExprKind::Match { scrutinee, arms } => {
                 self.w("match ");
                 self.expr(scrutinee);
@@ -951,9 +929,7 @@ impl Printer {
                 self.w("for ");
                 self.pattern(pattern);
                 self.w(" in ");
-                self.expr(iter);
-                self.w(" ");
-                self.block(body);
+                self.expr_then_block(iter, body);
             }
             ExprKind::While { cond, body } => {
                 self.w("while ");
@@ -967,23 +943,9 @@ impl Printer {
             }
             ExprKind::Repeat { count, body } => {
                 self.w("repeat ");
-                self.expr(count);
-                self.w(" ");
-                self.block(body);
+                self.expr_then_block(count, body);
             }
-            ExprKind::Try { body, catch } => {
-                self.w("try ");
-                self.block(body);
-                self.w(" catch ");
-                match catch {
-                    Catch::Arms(arms) => self.arms(arms),
-                    Catch::Bind { name, body } => {
-                        self.ident(name);
-                        self.w(" ");
-                        self.block(body);
-                    }
-                }
-            }
+            ExprKind::Try { body, catch } => self.try_expr(body, catch),
             ExprKind::Par(branches) => {
                 self.w("par ");
                 self.stmt_seq(branches, Self::expr);
@@ -996,16 +958,7 @@ impl Printer {
                 duration,
                 body,
                 else_,
-            } => {
-                self.w("with timeout ");
-                self.expr(duration);
-                self.w(" ");
-                self.block(body);
-                if let Some(else_) = else_ {
-                    self.w(" else ");
-                    self.block(else_);
-                }
-            }
+            } => self.with_timeout_expr(duration, body, else_.as_ref()),
             ExprKind::With { config, body } => {
                 self.w("with ");
                 self.record(config);
@@ -1016,6 +969,13 @@ impl Printer {
                 self.w("do ");
                 self.block(body);
             }
+            kind => self.expr_scoped(kind),
+        }
+    }
+
+    /// Scoped configuration, function-like forms and jumps.
+    fn expr_scoped(&mut self, kind: &ExprKind) {
+        match kind {
             ExprKind::Closure { params, body } => {
                 self.closure_params(params);
                 self.w(" ");
@@ -1039,33 +999,147 @@ impl Printer {
                 self.w("raise ");
                 self.expr(value);
             }
-            ExprKind::Comprehension { element, clauses } => {
-                self.w("[");
-                self.expr(element);
-                for clause in clauses {
-                    match &clause.kind {
-                        CompClauseKind::For { pattern, iter } => {
-                            self.w(" for ");
-                            self.pattern(pattern);
-                            self.w(" in ");
-                            self.expr(iter);
-                        }
-                        CompClauseKind::If(cond) => {
-                            self.w(" if ");
-                            self.expr(cond);
-                        }
-                    }
-                }
-                self.w("]");
+            // Printed by the other tiers; listed so a new form fails to compile.
+            ExprKind::Error
+            | ExprKind::Lit(_)
+            | ExprKind::Name(_)
+            | ExprKind::Paren(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::List(_)
+            | ExprKind::Record(_)
+            | ExprKind::Variant { .. }
+            | ExprKind::Block(_)
+            | ExprKind::Placeholder
+            | ExprKind::Implicit { .. }
+            | ExprKind::Receiver
+            | ExprKind::Propagate(_)
+            | ExprKind::Comprehension { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Member { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::WithOverride { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::For { .. }
+            | ExprKind::While { .. }
+            | ExprKind::Loop(_)
+            | ExprKind::Repeat { .. }
+            | ExprKind::Try { .. }
+            | ExprKind::Par(_)
+            | ExprKind::Race(_)
+            | ExprKind::WithTimeout { .. }
+            | ExprKind::With { .. }
+            | ExprKind::Do(_) => {}
+        }
+    }
+
+    fn with_timeout_expr(&mut self, duration: &Expr, body: &Block, else_: Option<&Block>) {
+        self.w("with timeout ");
+        self.expr(duration);
+        self.w(" ");
+        self.block(body);
+        if let Some(else_) = else_ {
+            self.w(" else ");
+            self.block(else_);
+        }
+    }
+
+    /// `expr { … }`: the head expression, a space and the block.
+    fn expr_then_block(&mut self, head: &Expr, body: &Block) {
+        self.expr(head);
+        self.w(" ");
+        self.block(body);
+    }
+
+    fn surround(&mut self, open: &str, inner: &Expr, close: &str) {
+        self.w(open);
+        self.expr(inner);
+        self.w(close);
+    }
+
+    fn tuple_expr(&mut self, items: &[Expr]) {
+        self.w("(");
+        self.comma_sep(items, Self::expr);
+        if items.len() == 1 {
+            self.w(",");
+        }
+        self.w(")");
+    }
+
+    fn binary_expr(&mut self, op: BinaryOp, lhs: &Expr, rhs: &Expr) {
+        self.expr(lhs);
+        if matches!(op, BinaryOp::Range | BinaryOp::RangeInclusive) {
+            self.w(op.as_str());
+        } else {
+            self.w(" ");
+            self.w(op.as_str());
+            self.w(" ");
+        }
+        self.expr(rhs);
+    }
+
+    fn call_expr(&mut self, callee: &Expr, type_args: &[Type], args: &[Arg]) {
+        self.expr(callee);
+        if !type_args.is_empty() {
+            self.w("::<");
+            self.comma_sep(type_args, Self::ty);
+            self.w(">");
+        }
+        self.args(args);
+    }
+
+    fn if_expr(&mut self, cond: &Condition, then: &Block, else_: Option<&Else>) {
+        self.w("if ");
+        self.condition(cond);
+        self.w(" ");
+        self.block(then);
+        match else_ {
+            Some(Else::If(next)) => {
+                self.w(" else ");
+                self.expr(next);
             }
-            ExprKind::Placeholder => self.w("_"),
-            ExprKind::Implicit { body, .. } => self.expr(body),
-            ExprKind::Receiver => {}
-            ExprKind::Propagate(value) => {
-                self.postfix_object(value, true);
-                self.w("?");
+            Some(Else::Block(block)) => {
+                self.w(" else ");
+                self.block(block);
+            }
+            None => {}
+        }
+    }
+
+    fn try_expr(&mut self, body: &Block, catch: &Catch) {
+        self.w("try ");
+        self.block(body);
+        self.w(" catch ");
+        match catch {
+            Catch::Arms(arms) => self.arms(arms),
+            Catch::Bind { name, body } => {
+                self.ident(name);
+                self.w(" ");
+                self.block(body);
             }
         }
+    }
+
+    fn comprehension(&mut self, element: &Expr, clauses: &[CompClause]) {
+        self.w("[");
+        self.expr(element);
+        for clause in clauses {
+            match &clause.kind {
+                CompClauseKind::For { pattern, iter } => {
+                    self.w(" for ");
+                    self.pattern(pattern);
+                    self.w(" in ");
+                    self.expr(iter);
+                }
+                CompClauseKind::If(cond) => {
+                    self.w(" if ");
+                    self.expr(cond);
+                }
+            }
+        }
+        self.w("]");
     }
 
     fn jump(&mut self, word: &str, value: Option<&Expr>) {

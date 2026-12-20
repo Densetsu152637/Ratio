@@ -232,7 +232,6 @@ fn walk_arms<V: Visit + ?Sized>(v: &mut V, arms: &[Arm], d: usize) {
 }
 
 /// Walks an expression.
-#[allow(clippy::too_many_lines, reason = "one arm per kind of expression")]
 pub fn walk_expr<V: Visit + ?Sized>(v: &mut V, e: &Expr, d: usize) {
     if d > MAX_WALK_DEPTH {
         v.too_deep();
@@ -241,8 +240,12 @@ pub fn walk_expr<V: Visit + ?Sized>(v: &mut V, e: &Expr, d: usize) {
     if !v.expr(e) {
         return;
     }
-    let d = d + 1;
-    match &e.kind {
+    walk_expr_children(v, &e.kind, d + 1);
+}
+
+/// The children of an operator or a collection; other kinds go on to `walk_control`.
+fn walk_expr_children<V: Visit + ?Sized>(v: &mut V, kind: &ExprKind, d: usize) {
+    match kind {
         ExprKind::Paren(x)
         | ExprKind::Raise(x)
         | ExprKind::Propagate(x)
@@ -286,6 +289,13 @@ pub fn walk_expr<V: Visit + ?Sized>(v: &mut V, e: &Expr, d: usize) {
             walk_expr(v, call, d);
             walk_record(v, config, d);
         }
+        _ => walk_control(v, kind, d),
+    }
+}
+
+/// The children of a branch, a loop or a `try`; other kinds go on to `walk_scoped`.
+fn walk_control<V: Visit + ?Sized>(v: &mut V, kind: &ExprKind, d: usize) {
+    match kind {
         ExprKind::If { cond, then, else_ } => {
             walk_condition(v, cond, d);
             walk_block(v, then, d);
@@ -323,6 +333,13 @@ pub fn walk_expr<V: Visit + ?Sized>(v: &mut V, e: &Expr, d: usize) {
                 Catch::Bind { body, .. } => walk_block(v, body, d),
             }
         }
+        _ => walk_scoped(v, kind, d),
+    }
+}
+
+/// The children of a scoped configuration, a closure, a prompt, a comprehension or a string.
+fn walk_scoped<V: Visit + ?Sized>(v: &mut V, kind: &ExprKind, d: usize) {
+    match kind {
         ExprKind::WithTimeout {
             duration,
             body,
