@@ -9,7 +9,6 @@ mod support;
 use std::collections::BTreeSet;
 
 use ratio_eval::to_json_text;
-use support::normal;
 
 const READ: [&str; 4] = ["glob", "grep", "list_dir", "read_file"];
 
@@ -53,14 +52,12 @@ fn held(entry: &str, lite: bool) -> BTreeSet<String> {
     ]);
     let p = ratio_eval::prepare(&program).unwrap();
     let v = support::value(&p, entry, Vec::new());
-    let text = normal(&to_json_text(&p, &v));
-    let names = text
-        .trim_matches(|c| c == '[' || c == ']')
+    let text = to_json_text(&p, &v);
+    text.trim_matches(|c| c == '[' || c == ']')
         .split(',')
         .map(|s| s.trim().trim_matches('"').to_owned())
         .filter(|s| !s.is_empty())
-        .collect();
-    names
+        .collect()
 }
 
 fn read_tools() -> BTreeSet<String> {

@@ -11,8 +11,8 @@ use ratio_ir::Loc;
 use super::config::Settings;
 use super::ledger::{Ledgers, NodeId};
 use super::scope::{
-    BudgetKind, Caps, FrameKind, Refusal, Request, Scope, SeesItem, attenuate, check_within,
-    min_cap,
+    BudgetKind, Caps, FrameKind, Refusal, Request, Scope, SeesItem, ToolPat, ToolSet, attenuate,
+    check_within, min_cap,
 };
 
 /// What the host grants an evaluation: the session's scope, and the name its frame paths
