@@ -312,7 +312,7 @@ fn the_non_deciding_allow_list_is_exactly_the_reviewed_one() {
 /// dominated whatever report format it asks for.
 #[test]
 fn a_test_run_may_choose_its_report_format() {
-    let source = r#"obligation before(run_command) requires safe(command)
+    let source = r"obligation before(run_command) requires safe(command)
 
 fn safe(command: Str) -> Bool {
   not text.is_empty(command)
@@ -323,7 +323,7 @@ fn run(command: Str) -> () {
     let _ = eval.run_tests(command, format: cargo)
   }
 }
-"#;
+";
     let checked = check(source);
     assert!(errors(&checked).is_empty(), "{:?}", errors(&checked));
 }
