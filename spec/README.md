@@ -1,10 +1,18 @@
 # The Ratio specification
 
-Version: draft 0.51 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.52 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
+
+**Changes in draft 0.52.** A loop guard for visible text (R-RT/LOOPV): `think.loop_guard(n, k)`, a
+pure built-in whose result is a function for `model.stream`'s `until`. No grammar, host, tape or IR change.
+
+- Chapter 06, *think*, *The loop detector*: the one definition of a text loop (words, windows, the
+  trailing n-gram holding `k` times), examined over the last `4·n·k` words so a stream's total
+  charge is linear in its length; LOOP-GUARD (Imperium-AI #523) is a separate tool-call rule.
+- **Compatibility.** Additive: `think.loop_guard` is a new name; no existing program changes.
 
 **Changes in draft 0.51.** Obligations and invariants (R-HL/R6): an obligation check, not a
 verification. New checker codes `C0061` to `C0064` (`C0063` a warning, lint `obligation_guard`);

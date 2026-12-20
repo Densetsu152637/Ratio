@@ -5,8 +5,10 @@
 //! maximal runs of non-whitespace characters; the trailing n-gram is its last `n` words; the
 //! guard holds when that n-gram occurs `k` times among the text's windows of `n` consecutive
 //! words (the trailing window counts, and windows may overlap). Fewer than `n` words never
-//! holds. One pass numbers the words, one pass matches the pattern (Knuth-Morris-Pratt), so the
-//! scan is linear in the text whatever `n` is, and the call is charged for the text's length.
+//! holds. Only the last `WINDOW_FACTOR * n * k` words are examined, so a call costs the same
+//! however long the text has grown and a stream's total charge is linear in its length. One pass
+//! numbers those words, one pass matches the pattern (Knuth-Morris-Pratt), so the scan is linear
+//! in the window whatever `n` is, and the call is charged for the window's bytes.
 
 use std::collections::HashMap;
 
@@ -18,6 +20,9 @@ use crate::machine::Cx;
 use crate::model::NativeKind;
 use crate::ops::steps_for;
 use crate::value::Value;
+
+/// The examined tail is this many times `n * k` words (spec/06-stdlib/think.md).
+const WINDOW_FACTOR: usize = 4;
 
 /// The largest `n` and `k`: a window of a million words is no guard.
 const MAX_PARAM: i64 = 1_000_000;
@@ -80,18 +85,29 @@ impl Task for GuardTask {
                 let Some(text) = self.so_far.as_text() else {
                     return Err(bad(cx, "the loop guard needs the text so far", labels));
                 };
-                Ok(TaskStep::Charge(steps_for(text.len() as u64)))
+                let tail = tail_window(text, self.n, self.k);
+                Ok(TaskStep::Charge(steps_for(tail.len() as u64)))
             }
             Resume::Charged => {
                 let held = self
                     .so_far
                     .as_text()
-                    .is_some_and(|t| repeats(t, self.n, self.k));
+                    .is_some_and(|t| repeats(tail_window(t, self.n, self.k), self.n, self.k));
                 Ok(TaskStep::Done(Value::bool(held).with_labels(labels)))
             }
             Resume::Raised(e) => Err(e),
             Resume::Value(_) => Err(bad(cx, "the loop guard resumed out of order", labels)),
         }
+    }
+}
+
+/// The suffix of `text` holding its last `WINDOW_FACTOR * n * k` words (all of it when it has
+/// fewer), found by walking back from the end, so the cost is the suffix's, not the text's.
+pub(crate) fn tail_window(text: &str, n: usize, k: usize) -> &str {
+    let words = n.saturating_mul(k).saturating_mul(WINDOW_FACTOR);
+    match text.split_whitespace().rev().take(words).last() {
+        Some(first) => &text[first.as_ptr() as usize - text.as_ptr() as usize..],
+        None => "",
     }
 }
 
@@ -142,7 +158,21 @@ pub(crate) fn repeats(text: &str, n: usize, k: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::repeats;
+    use super::{repeats, tail_window};
+
+    #[test]
+    fn the_examined_tail_is_bounded_whatever_the_text() {
+        // 4 * n * k = 8 words: the charged suffix stays the same size as the text grows, so a
+        // stream's total charge is linear in its length.
+        let sizes: Vec<usize> = [100_usize, 1_000, 10_000]
+            .iter()
+            .map(|w| tail_window(&"abc ".repeat(*w), 1, 2).len())
+            .collect();
+        assert_eq!(sizes[0], sizes[1]);
+        assert_eq!(sizes[1], sizes[2]);
+        assert_eq!(tail_window("a b", 1, 2), "a b", "a short text is whole");
+        assert_eq!(tail_window("", 1, 2), "");
+    }
 
     #[test]
     fn counts_overlapping_windows_and_the_trailing_one() {
