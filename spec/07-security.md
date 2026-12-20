@@ -293,8 +293,10 @@ and items that opt out of its check with `@exempt`. A **site** is a name or call
 a built-in of one of its kinds; to a built-in that runs a tool a model chooses
 (`tools.dispatch`, `tools.dispatch_all`, `tools.call_tool`, `model.loop`), since the model may
 choose one of the kinds; to a declaration of another package that may make one of the kinds or run
-any tool; or a call of a harness value. A declaration of the obligation's own package is checked
-in its own body, so calling it is no site.
+any tool; or a call of a harness value. A harness value that flows where a function type is
+expected (`harness <: fn`, chapter 04) is then called as a function value, so the flow itself (the
+operand bound, passed or returned at the function type) is a site. A declaration of the
+obligation's own package is checked in its own body, so calling it is no site.
 
 **Dominance (`C0062`).** Every site is dominated by a **gate**: a call of the check with exactly
 the pinned arguments (each argument's root name a `let`-bound local or a parameter, never a `var`),

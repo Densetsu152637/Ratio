@@ -3366,6 +3366,13 @@ obligations/err-dominance.ratio@2/3 tokens=969068681c47b928 tree=142b522154757e0
   lex L0014 Span { start: 965, end: 965, line: 30, col: 48, end_line: 30, end_col: 48 } `{` is never closed
   parse L0014 Span { start: 965, end: 965, line: 30, col: 48, end_line: 30, end_col: 48 } `{` is never closed
   parse L0014 Span { start: 987, end: 987, line: 31, col: 21, end_line: 31, end_col: 21 } `(` is never closed
+obligations/err-harness-as-fn.ratio tokens=84169a60a4523216 tree=281e49fd8cae85ad dump=843ac8ed4fac5339 print=430ebe4346eacd88
+obligations/err-harness-as-fn.ratio@1/3 tokens=58a13201a12d29ed tree=c2371da37dac7ac5 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/err-harness-as-fn.ratio@2/3 tokens=216e9a3e08e0ced8 tree=59b0741bebc6bd97 dump=bd3329d1a186611f print=14202eb0bf2f23f0
+  lex L0014 Span { start: 577, end: 577, line: 15, col: 15, end_line: 15, end_col: 15 } `(` is never closed
+  lex L0014 Span { start: 571, end: 571, line: 15, col: 9, end_line: 15, end_col: 9 } `(` is never closed
+  parse L0014 Span { start: 571, end: 571, line: 15, col: 9, end_line: 15, end_col: 9 } `(` is never closed
+  parse L0014 Span { start: 577, end: 577, line: 15, col: 15, end_line: 15, end_col: 15 } `(` is never closed
 obligations/err-no-handler.ratio tokens=6f1d4e8847b50707 tree=d2bac00d48a07c5e dump=5b7b7d70ea02f4bd print=4ea91ce8a7df7fa8
 obligations/err-no-handler.ratio@1/3 tokens=2c1581c4c14645b4 tree=8224c576493068cf dump=7599bc9839f58adb print=b2e38b3a5c9a9350
   parse P0001 Span { start: 397, end: 404, line: 10, col: 31, end_line: 10, end_col: 38 } expected `requires` and the check after the effect kinds
@@ -5456,6 +5463,12 @@ types/err-type-arity.ratio@1/3 tokens=ed13b48363e9841d tree=a70c7118b4169e5e dum
 types/err-type-arity.ratio@2/3 tokens=6011fea24c7a9968 tree=7763cc2e5ba13bf9 dump=bd58dcefe405d798 print=9e7072ce6a192ab2
   lex L0014 Span { start: 148, end: 148, line: 9, col: 5, end_line: 9, end_col: 5 } `(` is never closed
   parse L0014 Span { start: 148, end: 148, line: 9, col: 5, end_line: 9, end_col: 5 } `(` is never closed
+types/err-type-too-deep-signature.ratio tokens=4c7917f49f912704 tree=efb332463408da00 dump=0807c6f10797d2d9 print=b2a1daf5c5bf9f09
+types/err-type-too-deep-signature.ratio@1/3 tokens=941971ff809772e9 tree=ff9811641a02f031 dump=3df7c2ad45224d9f print=cd007a8576d94c9c
+  parse P0001 Span { start: 755, end: 755, line: 45, col: 9, end_line: 45, end_col: 9 } expected `=`, found the end of the line
+types/err-type-too-deep-signature.ratio@2/3 tokens=f8aee45c27a27eef tree=d8a5fb40d36488ac dump=a58c9ebdb6bffa2e print=3656e854802df541
+  lex L0014 Span { start: 1506, end: 1506, line: 89, col: 12, end_line: 89, end_col: 12 } `[` is never closed
+  parse L0014 Span { start: 1506, end: 1506, line: 89, col: 12, end_line: 89, end_col: 12 } `[` is never closed
 types/err-type-too-deep.ratio tokens=b6e6f54d6a8027e8 tree=26c149f4d33b55dd dump=b5362cea29362fa1 print=4e9d555a684673db
 types/err-type-too-deep.ratio@1/3 tokens=495cd2d5a5db5427 tree=3969f477b499d18e dump=ca6d8191db796d2d print=ea0f6b928775509a
   lex L0014 Span { start: 777, end: 777, line: 47, col: 12, end_line: 47, end_col: 12 } `[` is never closed

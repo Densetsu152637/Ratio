@@ -345,6 +345,9 @@ pub struct Types {
     /// Units of work left for relations and substitutions; at zero, every relation holds and
     /// the checker reports `C0022` once.
     pub(crate) fuel: u64,
+    /// Set when a relation that held related a harness type to a function type: the value
+    /// stops being a harness to the checker, so the caller records the flow as a harness site.
+    pub(crate) erased_harness: bool,
 }
 
 macro_rules! fixed {
@@ -407,6 +410,7 @@ impl Types {
             erase_memo: HashMap::new(),
             field_meta: HashMap::new(),
             too_deep: false,
+            erased_harness: false,
             fuel: FUEL,
         };
         for ty in FIXED {

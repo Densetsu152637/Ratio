@@ -36,6 +36,13 @@ impl Checker<'_> {
         }
     }
 
+    /// Notes a harness value flowing where a function value is expected (`harness <: fn`):
+    /// its later calls are calls of a function value, so the flow itself is recorded as a
+    /// harness call, a site of every obligation and an effect of the item (fails closed).
+    pub(crate) fn harness_erased(&mut self, b: &Body, span: Span) {
+        self.records.harness_calls.push((b.module, span));
+    }
+
     /// A call of a function value. It adds nothing to the body's effects: every function value
     /// was noted where it was made (a closure's body is checked in place) or named (a
     /// declaration, a built-in), so its effects are already counted there.

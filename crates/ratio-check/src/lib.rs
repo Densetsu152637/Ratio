@@ -265,19 +265,29 @@ fn check_budgeted(
     checker.computed_rules();
     checker.lint(&results);
     checker.obligation_rules(&results);
-    // A budget spent after the last report still refuses the package.
-    if checker.types.fuel == 0
-        && !checker.fuel_reported
-        && let Some(entry) = loaded.entry
-    {
-        let span = loaded.modules[entry.0].ast.span;
-        checker.report(
-            tables::Origin::Module(entry),
-            Code::TooComplex,
-            span,
-            "the program's types are too large to check within the checker's work budget"
-                .to_owned(),
-        );
+    // A budget spent, or a type refused for its depth, after the last report still refuses
+    // the package: the refused type stood as the error type, which relates to every type.
+    let late = [
+        (checker.types.fuel == 0 && !checker.fuel_reported).then_some(
+            "the program's types are too large to check within the checker's work budget",
+        ),
+        std::mem::take(&mut checker.types.too_deep).then_some(
+            "a type of this package is nested deeper than the checker's depth limit",
+        ),
+    ];
+    let at = loaded
+        .entry
+        .or_else(|| (!loaded.modules.is_empty()).then_some(ModuleId(0)));
+    for message in late.into_iter().flatten() {
+        if let Some(m) = at {
+            let span = loaded.modules[m.0].ast.span;
+            checker.report(
+                tables::Origin::Module(m),
+                Code::TooComplex,
+                span,
+                message.to_owned(),
+            );
+        }
     }
     let mut diagnostics = checker.diags;
     diagnostics.sort_by_key(|d| (d.module, d.span.start, d.span.end));

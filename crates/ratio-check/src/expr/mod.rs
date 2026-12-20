@@ -57,7 +57,13 @@ impl Checker<'_> {
         want: TypeId,
         position: Option<&str>,
     ) -> bool {
-        if self.types.subtype(&mut self.memo, got, want) {
+        let erased_before = std::mem::take(&mut self.types.erased_harness);
+        let fits = self.types.subtype(&mut self.memo, got, want);
+        let erased = std::mem::replace(&mut self.types.erased_harness, erased_before);
+        if fits {
+            if erased {
+                self.harness_erased(b, span);
+            }
             return true;
         }
         let want = self.types.resolve(want);
