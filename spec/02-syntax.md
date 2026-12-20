@@ -554,9 +554,11 @@ A file's `meta` header may carry the field `dialect`, whose value is the bare na
 `full`. `full` is the default, the whole language of these chapters. `lite` is a **strict
 subset** written for harnesses a small local model writes: the checker admits the 40 built-ins
 of the table below and refuses every other built-in the file names with `C0065`. Nothing else
-changes. A Lite file parses, resolves, type-checks, lowers and runs exactly as the same file
-without the field: the dialect is not part of the IR, so its hash is the same, and a Lite file
-can only be refused where the full language would accept it, never accepted where it would not.
+changes at check time. A Lite file parses, resolves, type-checks and lowers as the same file
+without the field, with the same IR and closure hashes (the dialect is a flag on the lowered
+module, outside the canonical form), and runs the same except that every frame of a Lite file
+has its tools cut to the read tools (below). Lite only removes capability: a Lite file can be
+refused where the full language would accept it, never accepted where it would not.
 A value that is neither `lite` nor `full` (a string, a path, a name other than these two), and a
 second `dialect` field, are `C0065` at the value.
 

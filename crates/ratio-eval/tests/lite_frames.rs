@@ -20,6 +20,7 @@ fn inherited() -> [Str] { lite.probe() }
 fn passed() -> [Str] { lite.open(["*"]) }
 fn from_const() -> [Str] { lite.open(lib.ALL) }
 fn from_call() -> [Str] { lite.open(lib.tools()) }
+fn in_block() -> [Str] { lite.within(["*"]) }
 "#;
 
 const LITE: &str = r#"meta { name: "lite", version: "1.0.0", description: "Lite frames", dialect: lite }
@@ -28,6 +29,8 @@ import "seen.ratio" as seen
 pub harness probe() -> [Str] { seen.held() }
 
 pub fn open(ts: ToolSet) -> [Str] { probe() with { tools: ts } }
+
+pub fn within(ts: ToolSet) -> [Str] { with { tools: ts } { seen.held() } }
 "#;
 
 const SEEN: &str = "pub fn held() -> [Str] { meta.permissions().tools }\n";
@@ -37,8 +40,8 @@ const LIB: &str = r#"pub const ALL: ToolSet = [read_file, run_command, "mcp__*"]
 pub fn tools() -> ToolSet { [grep, write_file] }
 "#;
 
-/// The tool names the frame of `entry` holds, with the Lite field kept or removed.
-fn held(entry: &str, lite: bool) -> BTreeSet<String> {
+/// The program with the Lite field kept or removed.
+fn program(lite: bool) -> std::sync::Arc<ratio_eval::Prepared> {
     let lite_source = if lite {
         LITE.to_owned()
     } else {
@@ -50,14 +53,22 @@ fn held(entry: &str, lite: bool) -> BTreeSet<String> {
         ("seen.ratio", SEEN),
         ("lib.ratio", LIB),
     ]);
-    let p = ratio_eval::prepare(&program).unwrap();
-    let v = support::value(&p, entry, Vec::new());
-    let text = to_json_text(&p, &v);
+    ratio_eval::prepare(&program).unwrap()
+}
+
+fn names(text: &str) -> BTreeSet<String> {
     text.trim_matches(|c| c == '[' || c == ']')
         .split(',')
         .map(|s| s.trim().trim_matches('"').to_owned())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// The tool names the frame of `entry` (a function of `main.ratio`) holds.
+fn held(entry: &str, lite: bool) -> BTreeSet<String> {
+    let p = program(lite);
+    let v = support::value(&p, entry, Vec::new());
+    names(&to_json_text(&p, &v))
 }
 
 fn read_tools() -> BTreeSet<String> {
@@ -94,4 +105,37 @@ fn a_tool_set_from_a_full_module_is_cut_to_the_read_tools() {
     // Without the field the same sets reach the frame.
     assert!(held("from_const", false).contains("run_command"));
     assert!(held("from_call", false).contains("write_file"));
+}
+
+#[test]
+fn a_lite_block_frame_is_cut_to_the_read_tools() {
+    assert_eq!(held("in_block", true), read_tools());
+    assert!(!held("in_block", false).is_subset(&read_tools()));
+}
+
+#[test]
+fn a_lite_entry_frame_is_cut_to_the_read_tools() {
+    // The harness is the evaluation's entry (an `Entry` frame opened from the session's scope,
+    // which holds every tool), not a call from another harness.
+    for (lite, narrow) in [(true, true), (false, false)] {
+        let p = program(lite);
+        let entry = p.find("lite.ratio", "probe").unwrap();
+        let eval = ratio_eval::evaluate(
+            std::sync::Arc::clone(&p),
+            entry,
+            Vec::new(),
+            ratio_eval::Limits::default(),
+            ratio_eval::CancelToken::new(),
+        )
+        .unwrap();
+        let finished = ratio_eval::block_on(eval);
+        let ratio_eval::Outcome::Returned(v) = &finished.outcome else {
+            panic!("the entry did not return");
+        };
+        let held = names(&to_json_text(&p, v));
+        assert_eq!(held.is_subset(&read_tools()), narrow, "{held:?}");
+        if narrow {
+            assert_eq!(held, read_tools());
+        }
+    }
 }

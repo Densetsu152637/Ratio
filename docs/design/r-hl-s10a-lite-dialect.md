@@ -9,13 +9,14 @@ outcome line of the node records it when it is run.
 ## Decision
 
 `meta { dialect: lite }` makes the checker refuse every built-in outside a 40-entry table
-(`ratio_check::dialect::LITE_BUILTINS`) with `C0065`. Nothing else differs, so Lite is a strict
-subset and not a fork.
+(`ratio_check::dialect::LITE_BUILTINS`) with `C0065`. Nothing else differs at check time, so Lite is a strict
+subset and not a fork; at run time the engine also cuts every Lite frame's tools to the four read
+tools.
 
 | Question | Choice | Why |
 | --- | --- | --- |
 | Where the dialect lives | A field of the file's `meta` header, read by the checker | The header was a free record nothing read: no grammar change, and a file carries its own dialect |
-| What it can change | Only what the checker refuses; it is not in the IR | The same file without the field has the same IR and closure hashes, so it runs identically (a test runs both and compares hash, steps and value) |
+| What it can change | What the checker refuses, and the tools of a Lite frame at run time; the flag is on the lowered module, outside the canonical form | The same file without the field has the same IR and closure hashes and runs the same, except that a Lite frame's tools are cut to the read tools (a test runs both and compares hash, steps and value) |
 | Authority | Unchanged: it can only remove names, and the frame's attenuation is what bounds a harness | A dialect that added anything would widen; this one cannot |
 | Where it is enforced | At the three places a program writes a built-in's name: a path call, a method call, a name used as a value (and a std constant) | One rule for `text.upper(s)`, `s.upper()` and `list.map(xs, text.upper)`; a built-in the checker writes itself (a comprehension, an interpolation, `?`) is not refused |
 | Scope | The file's own header and the names that file writes; an import is checked under its own header | A Lite file may call a full file's function: the callee's authority is the frame's, not the dialect's |

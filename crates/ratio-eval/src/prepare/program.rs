@@ -164,24 +164,20 @@ impl Prepared {
         Some((Arc::clone(package), self.authored.contains(package)))
     }
 
-    /// Whether a frame opened with `origin` at `loc` belongs to a file written in the Lite
-    /// dialect: a block by the module of its site, a harness or entry by the module its key
-    /// names. Such a frame's tools are limited to the read tools (`frame::LITE_TOOLS`).
-    pub(crate) fn is_lite_frame(&self, origin: &crate::frame::FrameOrigin, loc: ir::Loc) -> bool {
-        use crate::frame::FrameOrigin;
-        match origin {
-            FrameOrigin::Session => false,
-            FrameOrigin::Block { .. } => {
-                self.lite.get(loc.module as usize).copied().unwrap_or(false)
-            }
-            FrameOrigin::Entry { package, key, .. } | FrameOrigin::Harness { package, key, .. } => {
-                let path = key.rsplit_once("::").map_or(&**key, |(p, _)| p);
-                self.modules
-                    .iter()
-                    .zip(&self.lite)
-                    .any(|((pk, pa), lite)| *lite && pk == package && &**pa == path)
-            }
+    /// Whether a frame of the harness running function `func` belongs to a file written in the
+    /// Lite dialect: the module is the one the function's own body is in, read from the program,
+    /// never from a name. Fails closed: a function or module the program does not hold is Lite.
+    pub(crate) fn is_lite_func(&self, func: u32) -> bool {
+        match self.funcs.get(func as usize) {
+            Some(f) => self.is_lite_module(self.node(f.body).loc.module),
+            None => true,
         }
+    }
+
+    /// Whether module `module` is written in the Lite dialect. Fails closed: a module the
+    /// program does not hold is Lite, so its frame's tools are cut to the read tools.
+    pub(crate) fn is_lite_module(&self, module: u32) -> bool {
+        lite_flag(&self.lite, module as usize)
     }
 
     /// Whether `origin` enters a harness declared `@task` (an authored `@task` entry may use
@@ -401,3 +397,24 @@ impl Prepared {
 /// An item to start an evaluation at (see [`Prepared::find`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry(pub(crate) u32);
+
+/// The Lite flag of module `module` in `flags`; a module outside the table is Lite (fail closed).
+fn lite_flag(flags: &[bool], module: usize) -> bool {
+    flags.get(module).copied().unwrap_or(true)
+}
+
+#[cfg(test)]
+mod lite_tests {
+    use super::lite_flag;
+
+    #[test]
+    fn an_unresolvable_module_is_clamped_like_a_lite_one() {
+        let flags = [false, true];
+        assert!(!lite_flag(&flags, 0));
+        assert!(lite_flag(&flags, 1));
+        // Out of the table, and an empty table: the clamp applies.
+        assert!(lite_flag(&flags, 2));
+        assert!(lite_flag(&flags, usize::MAX));
+        assert!(lite_flag(&[], 0));
+    }
+}

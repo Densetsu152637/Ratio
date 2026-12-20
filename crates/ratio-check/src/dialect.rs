@@ -2,9 +2,10 @@
 //!
 //! A file's `meta` header may carry `dialect: lite` (or `dialect: full`, the default). The Lite
 //! dialect is a **strict subset** of the language: it admits the built-ins of [`LITE_BUILTINS`]
-//! and refuses every other built-in with `C0065`, and it changes nothing else. A Lite file
-//! checks, lowers and runs exactly as the same file without the field, so the dialect can only
-//! take capability away. It is for harnesses a small local model writes: a short, closed
+//! and refuses every other built-in with `C0065`, and it changes nothing else at check time. A
+//! Lite file checks and lowers as the same file without the field (the same IR and closure
+//! hashes) and runs the same, except that the engine cuts every Lite frame's tools to the read
+//! tools, so the dialect can only take capability away. It is for harnesses a small local model writes: a short, closed
 //! reference ([`lite_reference`]) is generated from the checker's own tables, so it cannot
 //! drift from them.
 //!

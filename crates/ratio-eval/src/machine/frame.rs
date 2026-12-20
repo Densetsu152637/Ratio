@@ -98,6 +98,7 @@ impl Machine {
         site: u32,
         loc: Loc,
         origin: crate::frame::FrameOrigin,
+        lite: bool,
     ) -> bool {
         // The meets are charged for the work they do (bounded by the configuration's list
         // limits, chapter 07).
@@ -109,7 +110,7 @@ impl Machine {
         let gate = crate::frame::stack::AuthoredGate {
             authored: self.p.is_authored(&origin),
             task_entry: self.p.is_task_entry(&origin),
-            lite: self.p.is_lite_frame(&origin, loc),
+            lite,
         };
         match self.frames.open(
             self.steps, kind, &request, settings, name, site, loc, origin, gate,
@@ -272,7 +273,15 @@ impl Machine {
             },
             (_, origin) => origin,
         };
-        if !self.open_frame(o.kind, merged, &f.name, o.site, o.loc, origin) {
+        if !self.open_frame(
+            o.kind,
+            merged,
+            &f.name,
+            o.site,
+            o.loc,
+            origin,
+            p.is_lite_func(o.func),
+        ) {
             return;
         }
         // Every parameter (given or defaulted), every configuration value and the settings
@@ -310,6 +319,7 @@ impl Machine {
             n.site,
             n.loc,
             origin,
+            p.is_lite_module(n.loc.module),
         ) {
             if self.frame_refuses(&[Some(cfg)], true, false) {
                 self.close_top(FrameOutcome::Raised);
