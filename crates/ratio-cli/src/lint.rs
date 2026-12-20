@@ -296,13 +296,15 @@ fn options_for(a: &Args, root: &Path) -> Result<Options, String> {
             }
         }
     };
-    let mut overrides = BTreeMap::new();
-    for (level, text) in &a.levels {
-        let Some(name) = lint_name_of(text) else {
-            return Err(format!("no lint `{}`", render::clean(text)));
-        };
-        overrides.insert(name.to_owned(), *level);
-    }
+    let overrides = a
+        .levels
+        .iter()
+        .map(|(level, text)| {
+            lint_name_of(text)
+                .map(|name| (name.to_owned(), *level))
+                .ok_or_else(|| format!("no lint `{}`", render::clean(text)))
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     Ok(Options { config, overrides })
 }
 
@@ -322,6 +324,7 @@ struct Counts {
     deny: usize,
     silenced: usize,
     fixed: usize,
+    check_errors: usize,
     hash_changed: Vec<String>,
 }
 
@@ -345,173 +348,214 @@ fn edits_json(fix: &rl::Fix) -> String {
     )
 }
 
-fn emit(out: &mut impl std::io::Write, text: &str) -> bool {
-    out.write_all(text.as_bytes()).is_ok()
+/// Standard output, which stops taking text after the first failed write (a closed pipe).
+struct Sink {
+    out: std::io::StdoutLock<'static>,
+    open: bool,
 }
 
-/// The target a printed file name belongs to: the longest root that prefixes it.
-fn target_of(targets: &[Target], file: &str) -> Option<usize> {
-    let mut best: Option<(usize, usize)> = None;
-    for (i, t) in targets.iter().enumerate() {
-        let hit = t.root_shown.is_empty() || file.starts_with(&format!("{}/", t.root_shown));
-        if hit && best.is_none_or(|(_, len)| t.root_shown.len() > len) {
-            best = Some((i, t.root_shown.len()));
+impl Sink {
+    fn new() -> Self {
+        Sink {
+            out: std::io::stdout().lock(),
+            open: true,
         }
     }
-    best.map(|(i, _)| i)
+
+    /// Writes the text `make` builds, unless an earlier write failed.
+    fn emit(&mut self, make: impl FnOnce() -> String) {
+        if self.open {
+            self.open = self.out.write_all(make().as_bytes()).is_ok();
+        }
+    }
 }
 
-#[allow(clippy::too_many_lines, reason = "the command, start to finish")]
-fn run(a: &Args) -> u8 {
-    let mut status = CLEAN;
-    let mut targets = Vec::new();
-    for p in &a.paths {
-        match check::target(p) {
-            Ok(t) => targets.push(t),
+/// The target a printed file name belongs to: the longest root that prefixes it (the first of
+/// equally long ones).
+fn target_of(targets: &[Target], file: &str) -> Option<usize> {
+    targets
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.root_shown.is_empty() || file.starts_with(&format!("{}/", t.root_shown)))
+        .min_by_key(|(_, t)| std::cmp::Reverse(t.root_shown.len()))
+        .map(|(i, _)| i)
+}
+
+/// The packages the paths name; a path that names none is reported and sets `status`.
+fn targets_named(a: &Args, status: &mut u8) -> Vec<Target> {
+    a.paths
+        .iter()
+        .filter_map(|p| match check::target(p) {
+            Ok(t) => Some(t),
             Err(problem) => {
                 eprintln!(
                     "ratio lint: {}: {}",
                     render::clean(&problem.path),
                     render::clean(&problem.reason)
                 );
-                status = USAGE;
+                *status = USAGE;
+                None
             }
-        }
-    }
-    let mut options = Vec::new();
-    for t in &targets {
-        match options_for(a, &t.root) {
-            Ok(o) => options.push(o),
-            Err(problem) => {
-                eprintln!("ratio lint: {problem}");
-                return USAGE;
-            }
-        }
-    }
-    let mut counts = Counts::default();
-    let mut out = std::io::stdout().lock();
-    let mut open = true;
-    // The check front end, unchanged except for the checker warnings that carry a lint name.
-    let (findings, internal) = check::check_all(&targets, a.std);
-    let mut check_errors = 0usize;
-    for f in &findings {
-        let mut word_ = f.severity.word();
-        let mut lint = None;
-        if f.severity == Severity::Warning
-            && let Some(c) = registry::checker_lint(&f.code)
-        {
-            let t = target_of(&targets, &f.file);
-            let rel = t.map_or(f.file.as_str(), |i| {
-                f.file
-                    .strip_prefix(&format!("{}/", targets[i].root_shown))
-                    .unwrap_or(&f.file)
-            });
-            let (level, _) = t.map_or((Level::Warn, false), |i| {
-                options[i].level(c.name, Level::Warn, rel)
-            });
-            if level == Level::Allow {
+        })
+        .collect()
+}
+
+/// How one checker finding is shown, counting it: the severity word and the lint name its
+/// warning carries. `None` when the person's levels silence it.
+fn restyle(
+    f: &Finding,
+    targets: &[Target],
+    options: &[Options],
+    counts: &mut Counts,
+) -> Option<(&'static str, Option<&'static str>)> {
+    if f.severity == Severity::Warning
+        && let Some(c) = registry::checker_lint(&f.code)
+    {
+        let t = target_of(targets, &f.file);
+        let rel = t.map_or(f.file.as_str(), |i| {
+            f.file
+                .strip_prefix(&format!("{}/", targets[i].root_shown))
+                .unwrap_or(&f.file)
+        });
+        let (level, _) = t.map_or((Level::Warn, false), |i| {
+            options[i].level(c.name, Level::Warn, rel)
+        });
+        match level {
+            Level::Allow => {
                 counts.silenced += 1;
-                continue;
+                return None;
             }
-            word_ = word(level);
-            lint = Some(c.name);
-            match level {
-                Level::Info => counts.info += 1,
-                Level::Deny => counts.deny += 1,
-                _ => counts.warn += 1,
-            }
-        } else if f.severity == Severity::Error {
-            check_errors += 1;
-        } else {
-            counts.warn += 1;
+            Level::Info => counts.info += 1,
+            Level::Deny => counts.deny += 1,
+            Level::Warn => counts.warn += 1,
         }
-        if open {
-            let text = if a.json {
+        return Some((word(level), Some(c.name)));
+    }
+    if f.severity == Severity::Error {
+        counts.check_errors += 1;
+    } else {
+        counts.warn += 1;
+    }
+    Some((f.severity.word(), None))
+}
+
+/// The check front end's findings, unchanged except for the checker warnings that carry a lint
+/// name.
+fn print_check_findings(
+    a: &Args,
+    targets: &[Target],
+    options: &[Options],
+    findings: &[Finding],
+    counts: &mut Counts,
+    sink: &mut Sink,
+) {
+    for f in findings {
+        let Some((word_, lint)) = restyle(f, targets, options, counts) else {
+            continue;
+        };
+        sink.emit(|| {
+            if a.json {
                 format!("{}\n", check_json(f, word_, lint))
             } else {
                 render::human_as(f, word_, lint)
-            };
-            open = emit(&mut out, &text);
-        }
+            }
+        });
     }
-    for problem in &internal {
-        eprintln!(
-            "ratio lint: internal error in the checker's built-in table: {}",
-            render::clean(problem)
+}
+
+/// One lint finding as printed: a JSON line, or the human text with the fix hint.
+fn lint_text(a: &Args, wrapped: &Finding, f: &rl::Finding) -> String {
+    if a.json {
+        return format!("{}\n", lint_json(wrapped, f));
+    }
+    let mut rendered = render::human_as(wrapped, word(f.level), Some(f.rule.name));
+    if let Some(fix) = &f.fix {
+        let _ = writeln!(
+            rendered,
+            "  help: a {} fix is available (`--fix{}`)",
+            fix.applicability.as_str(),
+            if fix.applicability == Applicability::Suggested {
+                " --fix-suggested"
+            } else {
+                ""
+            }
         );
     }
-    // The rules, for each package that checks clean.
-    let mut abandoned = false;
-    if internal.is_empty() {
-        for (i, t) in targets.iter().enumerate() {
-            let Some(loaded) = check::load(t, a.std) else {
-                continue;
-            };
-            let checked = ratio::check(&loaded);
-            let Ok(report) = rl::lint_package(&loaded, &checked, &options[i]) else {
-                continue;
-            };
-            for file in &report.files {
-                counts.files += 1;
-                counts.silenced += file.silenced;
-                let shown = check::display_file(&t.root_shown, &file.path);
-                let source = loaded.module(file.module).map(|m| m.source.clone());
-                for f in &file.findings {
-                    match f.level {
-                        Level::Info => counts.info += 1,
-                        Level::Warn => counts.warn += 1,
-                        Level::Deny => counts.deny += 1,
-                        Level::Allow => {}
-                    }
-                    if !open {
-                        continue;
-                    }
-                    let wrapped = Finding {
-                        file: shown.clone(),
-                        span: Some(f.span),
-                        severity: if f.level == Level::Deny {
-                            Severity::Error
-                        } else {
-                            Severity::Warning
-                        },
-                        code: f.rule.code.to_owned(),
-                        message: f.message.clone(),
-                        source: source.clone(),
-                    };
-                    let text = if a.json {
-                        format!("{}\n", lint_json(&wrapped, f))
+    rendered
+}
+
+/// Counts and prints the findings of a package's lint report.
+fn print_report(
+    a: &Args,
+    t: &Target,
+    loaded: &ratio::Loaded,
+    report: &rl::Report,
+    counts: &mut Counts,
+    sink: &mut Sink,
+) {
+    for file in &report.files {
+        counts.files += 1;
+        counts.silenced += file.silenced;
+        let shown = check::display_file(&t.root_shown, &file.path);
+        let source = loaded.module(file.module).map(|m| m.source.clone());
+        for f in &file.findings {
+            match f.level {
+                Level::Info => counts.info += 1,
+                Level::Warn => counts.warn += 1,
+                Level::Deny => counts.deny += 1,
+                Level::Allow => {}
+            }
+            sink.emit(|| {
+                let wrapped = Finding {
+                    file: shown.clone(),
+                    span: Some(f.span),
+                    severity: if f.level == Level::Deny {
+                        Severity::Error
                     } else {
-                        let mut rendered =
-                            render::human_as(&wrapped, word(f.level), Some(f.rule.name));
-                        if let Some(fix) = &f.fix {
-                            let _ = writeln!(
-                                rendered,
-                                "  help: a {} fix is available (`--fix{}`)",
-                                fix.applicability.as_str(),
-                                if fix.applicability == Applicability::Suggested {
-                                    " --fix-suggested"
-                                } else {
-                                    ""
-                                }
-                            );
-                        }
-                        rendered
-                    };
-                    open = emit(&mut out, &text);
-                }
-            }
-            if a.fix
-                && let Err(problem) =
-                    fix_package(a, t, &options[i], &loaded, &checked, &report, &mut counts)
-            {
-                eprintln!("ratio lint: {problem}");
-                abandoned = true;
-            }
+                        Severity::Warning
+                    },
+                    code: f.rule.code.to_owned(),
+                    message: f.message.clone(),
+                    source: source.clone(),
+                };
+                lint_text(a, &wrapped, f)
+            });
         }
     }
-    let _ = out.flush();
-    drop(out);
-    let over = a.max_warnings.is_some_and(|n| counts.warn > n);
+}
+
+/// Lints one package that checks clean, printing its findings and, with `--fix`, fixing it.
+/// Returns whether a fix was abandoned.
+fn lint_target(
+    a: &Args,
+    t: &Target,
+    options: &Options,
+    counts: &mut Counts,
+    sink: &mut Sink,
+) -> bool {
+    let Some(loaded) = check::load(t, a.std) else {
+        return false;
+    };
+    let checked = ratio::check(&loaded);
+    let Ok(report) = rl::lint_package(&loaded, &checked, options) else {
+        return false;
+    };
+    print_report(a, t, &loaded, &report, counts, sink);
+    if !a.fix {
+        return false;
+    }
+    match fix_package(a, t, options, &loaded, &checked, &report, counts) {
+        Ok(()) => false,
+        Err(problem) => {
+            eprintln!("ratio lint: {problem}");
+            true
+        }
+    }
+}
+
+/// The closing summary: a JSON line, or the count line on standard error.
+fn print_summary(a: &Args, targets: &[Target], counts: &Counts) {
+    let check_errors = counts.check_errors;
     if a.json {
         let changed: Vec<String> = counts
             .hash_changed
@@ -543,12 +587,51 @@ fn run(a: &Args) -> u8 {
             counts.silenced
         );
     }
-    if !internal.is_empty() {
-        status = USAGE;
-    } else if status == CLEAN && (check_errors > 0 || counts.deny > 0 || over || abandoned) {
-        status = ERRORS;
+}
+
+fn run(a: &Args) -> u8 {
+    let mut status = CLEAN;
+    let targets = targets_named(a, &mut status);
+    let options = match targets
+        .iter()
+        .map(|t| options_for(a, &t.root))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(options) => options,
+        Err(problem) => {
+            eprintln!("ratio lint: {problem}");
+            return USAGE;
+        }
+    };
+    let mut counts = Counts::default();
+    let mut sink = Sink::new();
+    let (findings, internal) = check::check_all(&targets, a.std);
+    print_check_findings(a, &targets, &options, &findings, &mut counts, &mut sink);
+    for problem in &internal {
+        eprintln!(
+            "ratio lint: internal error in the checker's built-in table: {}",
+            render::clean(problem)
+        );
     }
-    status
+    // The rules, for each package that checks clean.
+    let abandoned = internal.is_empty()
+        && targets
+            .iter()
+            .zip(&options)
+            .fold(false, |abandoned, (t, o)| {
+                lint_target(a, t, o, &mut counts, &mut sink) | abandoned
+            });
+    let _ = sink.out.flush();
+    drop(sink);
+    let over = a.max_warnings.is_some_and(|n| counts.warn > n);
+    print_summary(a, &targets, &counts);
+    if !internal.is_empty() {
+        USAGE
+    } else if status == CLEAN && (counts.check_errors > 0 || counts.deny > 0 || over || abandoned) {
+        ERRORS
+    } else {
+        status
+    }
 }
 
 fn check_json(f: &Finding, word_: &str, lint: Option<&str>) -> String {
@@ -637,6 +720,37 @@ struct Fixing {
     applied: usize,
 }
 
+/// The files of `report` that `loaded` holds, each as read.
+fn fixings_of(loaded: &ratio::Loaded, report: &rl::Report) -> BTreeMap<String, Fixing> {
+    report
+        .files
+        .iter()
+        .filter_map(|file| {
+            let module = loaded.module(file.module)?;
+            Some((
+                file.path.clone(),
+                Fixing {
+                    old: module.source.clone(),
+                    now: module.source.clone(),
+                    applied: 0,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// The changed texts of `files`, by path, for an [`Overlay`].
+fn replaced_texts(files: &BTreeMap<String, Fixing>) -> Result<Vec<(RelPath, Vec<u8>)>, String> {
+    files
+        .iter()
+        .filter(|(_, fixing)| fixing.now != fixing.old)
+        .map(|(path, fixing)| {
+            let rel = RelPath::parse(path).map_err(|e| format!("{}: {e}", render::clean(path)))?;
+            Ok((rel, fixing.now.clone().into_bytes()))
+        })
+        .collect()
+}
+
 /// Applies the fixes of one package in memory, in rounds: apply, re-check and re-lint the whole
 /// package, and again until no fix applies (at most [`MAX_FIX_ROUNDS`]). Then it writes every
 /// changed file or none. Any failure leaves the whole package as it was.
@@ -649,26 +763,14 @@ fn fix_package(
     report: &rl::Report,
     counts: &mut Counts,
 ) -> Result<(), String> {
-    let mut files: BTreeMap<String, Fixing> = BTreeMap::new();
-    for file in &report.files {
-        if let Some(module) = loaded.module(file.module) {
-            files.insert(
-                file.path.clone(),
-                Fixing {
-                    old: module.source.clone(),
-                    now: module.source.clone(),
-                    applied: 0,
-                },
-            );
-        }
-    }
+    let mut files = fixings_of(loaded, report);
     let mut ignored = Vec::new();
-    let (registry, names, skipped) = check::register(std::slice::from_ref(t), false, &mut ignored);
-    if skipped[0] {
+    let (registry, names) = check::register(std::slice::from_ref(t), false, &mut ignored);
+    let Some(Some(name)) = names.into_iter().next() else {
         return Err("the package cannot be registered".to_owned());
-    }
+    };
     let embedded = StdRegistry::embedded();
-    let qualified = QualifiedName::parse(&format!("user:{}", names[0].as_str()))?;
+    let qualified = QualifiedName::parse(&format!("user:{}", name.as_str()))?;
     let mut report = report.clone();
     let mut last = None;
     let mut rounds = 0;
@@ -678,17 +780,10 @@ fn fix_package(
         }
         rounds = round;
         // The whole package, re-checked and re-linted with the new texts.
-        let mut replaced = Vec::new();
-        for (path, fixing) in &files {
-            if fixing.now != fixing.old {
-                let rel =
-                    RelPath::parse(path).map_err(|e| format!("{}: {e}", render::clean(path)))?;
-                replaced.push((rel, fixing.now.clone().into_bytes()));
-            }
-        }
+        let replaced = replaced_texts(&files)?;
         let overlay = Overlay {
             inner: &registry,
-            package: names[0].clone(),
+            package: name.clone(),
             replaced,
         };
         let after = Loader::new(&overlay, &embedded).load(&qualified);
@@ -955,17 +1050,13 @@ fn commit(staged: &[(PathBuf, &Path, &str)]) -> Result<(), String> {
 fn diff(file: &str, old: &str, new: &str) -> String {
     let a: Vec<&str> = old.lines().collect();
     let b: Vec<&str> = new.lines().collect();
-    let mut prefix = 0;
-    while prefix < a.len() && prefix < b.len() && a[prefix] == b[prefix] {
-        prefix += 1;
-    }
-    let mut suffix = 0;
-    while suffix < a.len() - prefix
-        && suffix < b.len() - prefix
-        && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix]
-    {
-        suffix += 1;
-    }
+    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let suffix = a[prefix..]
+        .iter()
+        .rev()
+        .zip(b[prefix..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
     let removed = &a[prefix..a.len() - suffix];
     let added = &b[prefix..b.len() - suffix];
     let file = render::clean(file);
@@ -976,12 +1067,20 @@ fn diff(file: &str, old: &str, new: &str) -> String {
         prefix + 1,
         added.len()
     );
-    for line in removed {
-        let _ = writeln!(out, "-{}", render::clean_text(line));
-    }
-    for line in added {
-        let _ = writeln!(out, "+{}", render::clean_text(line));
-    }
+    out.extend(removed.iter().map(|l| {
+        format!(
+            "-{}
+",
+            render::clean_text(l)
+        )
+    }));
+    out.extend(added.iter().map(|l| {
+        format!(
+            "+{}
+",
+            render::clean_text(l)
+        )
+    }));
     out
 }
 

@@ -158,39 +158,91 @@ fn not_yet(cmd: &str, when: &str) -> u8 {
     USAGE
 }
 
-fn check_command(args: &[String]) -> u8 {
-    let mut json = false;
-    let mut std = false;
-    let mut paths: Vec<&str> = Vec::new();
+/// What `ratio check` was asked.
+struct CheckArgs<'a> {
+    json: bool,
+    std: bool,
+    paths: Vec<&'a str>,
+}
+
+/// Reads the arguments of `ratio check`; the status to end with when they ask for help or are
+/// wrong.
+fn parse_check(args: &[String]) -> Result<CheckArgs<'_>, u8> {
+    let mut a = CheckArgs {
+        json: false,
+        std: false,
+        paths: Vec::new(),
+    };
     let mut only_paths = false;
-    for a in args {
-        match a.as_str() {
-            _ if only_paths => paths.push(a),
+    for arg in args {
+        match arg.as_str() {
+            _ if only_paths => a.paths.push(arg),
             "--" => only_paths = true,
-            "--json" => json = true,
-            "--std" => std = true,
+            "--json" => a.json = true,
+            "--std" => a.std = true,
             "-h" | "--help" => {
                 say(CHECK_TEXT);
-                return CLEAN;
+                return Err(CLEAN);
             }
             flag if flag.starts_with('-') && flag.len() > 1 => {
-                eprintln!("ratio check: unknown option `{}`\n", render::clean(flag));
+                eprintln!(
+                    "ratio check: unknown option `{}`
+",
+                    render::clean(flag)
+                );
                 eprint!("{CHECK_TEXT}");
-                return USAGE;
+                return Err(USAGE);
             }
-            path => paths.push(path),
+            path => a.paths.push(path),
         }
     }
-    if paths.is_empty() {
-        eprintln!("ratio check: no path given\n");
+    if a.paths.is_empty() {
+        eprintln!(
+            "ratio check: no path given
+"
+        );
         eprint!("{CHECK_TEXT}");
-        return USAGE;
+        return Err(USAGE);
     }
+    Ok(a)
+}
+
+/// Prints the findings, stopping when the reader goes away (a closed pipe: the status still
+/// says what was found). Returns the counts of errors and warnings.
+fn print_findings(findings: &[check::Finding], json: bool) -> (usize, usize) {
+    let mut out = std::io::stdout().lock();
+    let (mut errors, mut warnings) = (0, 0);
+    let _ = findings.iter().try_for_each(|f| {
+        match f.severity {
+            check::Severity::Error => errors += 1,
+            check::Severity::Warning => warnings += 1,
+        }
+        let text = if json {
+            format!(
+                "{}
+",
+                render::json(f)
+            )
+        } else {
+            render::human(f)
+        };
+        out.write_all(text.as_bytes())
+    });
+    let _ = out.flush();
+    (errors, warnings)
+}
+
+fn check_command(args: &[String]) -> u8 {
+    let a = match parse_check(args) {
+        Ok(a) => a,
+        Err(status) => return status,
+    };
     let mut status = CLEAN;
-    let mut targets = Vec::new();
-    for p in paths {
-        match check::target(p) {
-            Ok(t) => targets.push(t),
+    let targets: Vec<_> = a
+        .paths
+        .iter()
+        .filter_map(|p| match check::target(p) {
+            Ok(t) => Some(t),
             Err(problem) => {
                 eprintln!(
                     "ratio check: {}: {}",
@@ -198,36 +250,19 @@ fn check_command(args: &[String]) -> u8 {
                     render::clean(&problem.reason)
                 );
                 status = USAGE;
+                None
             }
-        }
-    }
-    let (findings, internal) = check::check_all(&targets, std);
-    let mut out = std::io::stdout().lock();
-    let mut errors = 0usize;
-    let mut warnings = 0usize;
-    for f in &findings {
-        match f.severity {
-            check::Severity::Error => errors += 1,
-            check::Severity::Warning => warnings += 1,
-        }
-        let text = if json {
-            format!("{}\n", render::json(f))
-        } else {
-            render::human(f)
-        };
-        if out.write_all(text.as_bytes()).is_err() {
-            // The reader went away (a closed pipe): the status still says what was found.
-            break;
-        }
-    }
-    let _ = out.flush();
+        })
+        .collect();
+    let (findings, internal) = check::check_all(&targets, a.std);
+    let (errors, warnings) = print_findings(&findings, a.json);
     for problem in &internal {
         eprintln!(
             "ratio check: internal error in the checker's built-in table: {}",
             render::clean(problem)
         );
     }
-    if !json && !targets.is_empty() {
+    if !a.json && !targets.is_empty() {
         eprintln!(
             "ratio check: {} package{}: {errors} error{}, {warnings} warning{}",
             targets.len(),
@@ -237,11 +272,12 @@ fn check_command(args: &[String]) -> u8 {
         );
     }
     if !internal.is_empty() {
-        status = USAGE;
+        USAGE
     } else if errors > 0 && status == CLEAN {
-        status = ERRORS;
+        ERRORS
+    } else {
+        status
     }
-    status
 }
 
 fn plural(n: usize) -> &'static str {
