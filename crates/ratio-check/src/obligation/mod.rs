@@ -51,6 +51,12 @@ const DECIDING: &[(&str, &[&str])] = &[
     ("model.loop", &["conv", "tools"]),
     // The text replaced only selects where the new text goes; the path and the new text decide.
     ("tools.edit_file", &["path", "new"]),
+    // What the agent is told, which harness or agent it is, its model, where it runs and what
+    // it may touch (N7: `access: write` widens a read-only spawn).
+    (
+        "agents.spawn",
+        &["brief", "package", "agent", "model", "location", "access"],
+    ),
     ("tools.dispatch", &["call"]),
     ("tools.dispatch_all", &["calls"]),
 ];
@@ -470,6 +476,7 @@ impl Checker<'_> {
             };
             let std = matches!(r.origin, Origin::Std(_));
             let deciding = self.deciding_mask(r);
+            let counted = self.counted_mask(r);
             let explicit = ob.roles.iter().find(|(kind, _)| match kind {
                 Kind::Builtin(b) => *b == r,
                 Kind::Tool(t) => std && sig.traits.tools.contains(t),
@@ -485,12 +492,13 @@ impl Checker<'_> {
                             .map(|(_, pin)| *pin)
                     })
                     .collect()
-            } else if deciding.iter().filter(|d| **d).count() == ob.args.len() {
-                // The default order: only when the deciding parameters and the pinned
+            } else if counted.iter().filter(|d| **d).count() == ob.args.len() {
+                // The default order: only when the counted deciding parameters and the pinned
                 // arguments match one to one (N5); otherwise no role is known and the site
-                // fails closed.
+                // fails closed. A deciding option word (an enum of unit variants) takes no role:
+                // it must be left to its default or be a value the gate read (N7).
                 let mut next = 0usize;
-                deciding
+                counted
                     .iter()
                     .map(|d| {
                         if *d {
@@ -527,6 +535,20 @@ impl Checker<'_> {
                 Some(params) => params.contains(&p.name.as_str()),
                 None => !walk::data_free_type(&self.types, p.ty),
             })
+            .collect()
+    }
+
+    /// The deciding parameters of callee `r` that count for the default order of roles: every
+    /// deciding parameter except an option word (an enum of unit variants), which takes no role
+    /// by default (N7).
+    pub(super) fn counted_mask(&self, r: ItemRef) -> Vec<bool> {
+        let ItemSig::Fn(sig) = self.sig(r) else {
+            return Vec::new();
+        };
+        sig.params
+            .iter()
+            .zip(self.deciding_mask(r))
+            .map(|(p, d)| d && !walk::unit_enum_type(&self.types, p.ty))
             .collect()
     }
 

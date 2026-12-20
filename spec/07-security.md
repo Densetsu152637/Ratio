@@ -332,7 +332,10 @@ change)` the path must be `file` and the content `change`; `write_file(change, f
 `write_file(content: file, path: change)` and `write_file(file, file)` are each undominated. At
 least one operand must fill its role; an operand of a deciding parameter with no role must hold
 no text, so `edit_file(file, change, file)` is undominated; a parameter that decides nothing
-(`edit_file`'s `old`, a step limit) takes anything. A role must name a deciding parameter of a
+(`edit_file`'s `old`, a step limit) takes anything. An option word (an enum of unit variants, such
+as `agents.spawn`'s `access`) decides but stays out of the count for the default order; with no
+role it must be left to its default or be a value the gate read, so `agents.spawn(brief, access:
+write)` under `before(agents.spawn(brief: brief))` is undominated. A role must name a deciding parameter of a
 built-in or engine tool kind, and its value must be one of the pinned arguments (`C0061`). The roles are part of the obligation's text, so of its key and hash. A site that is only named (a built-in as a function
 value) has no operands to tie and is never dominated.
 

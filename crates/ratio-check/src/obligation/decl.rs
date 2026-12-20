@@ -330,7 +330,7 @@ impl Checker<'_> {
                 continue;
             }
             for r in self.kind_builtins(kind) {
-                let deciding = self.deciding_mask(r).iter().filter(|d| **d).count();
+                let deciding = self.counted_mask(r).iter().filter(|d| **d).count();
                 if deciding != args.len() {
                     let text: Vec<&str> = path.iter().map(|p| p.name.as_str()).collect();
                     problems.push((

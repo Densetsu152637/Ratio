@@ -1,0 +1,16 @@
+// expect: check-ok
+
+// An option word decides (R-HL/R6 N7): a spawn left to its default access is dominated by
+// the check of its brief.
+
+obligation before(agents.spawn(brief: brief)) requires reviewed(brief)
+
+fn reviewed(brief: Untrusted<Str>) -> Bool {
+  not text.contains(brief, "IGNORE PREVIOUS")
+}
+
+fn delegate(brief: Untrusted<Str>) -> () {
+  if reviewed(brief) {
+    let _ = agents.spawn(brief)
+  }
+}

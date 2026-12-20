@@ -678,8 +678,8 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// Whether type `t` holds no text at all (a number, a flag, a duration, a handle, an enum of
-/// unit variants).
+/// Whether type `t` holds no text and cannot widen an effect (a number, a flag, a duration, a
+/// handle).
 pub(super) fn data_free_type(types: &Types, mut t: crate::types::TypeId) -> bool {
     for _ in 0..16 {
         match types.get(t) {
@@ -696,7 +696,23 @@ pub(super) fn data_free_type(types: &Types, mut t: crate::types::TypeId) -> bool
             | Ty::Money
             | Ty::Range
             | Ty::Handle(_) => return true,
-            // An enum of unit variants (an option word such as a test format) holds no text.
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether type `t` is an enum of unit variants (an option word such as `access: write` or a
+/// test format). It holds no text, but it can widen what an effect does, so it is never free
+/// for a tie: it only stays out of the count that decides whether the default order of roles
+/// applies (N7).
+pub(super) fn unit_enum_type(types: &Types, mut t: crate::types::TypeId) -> bool {
+    for _ in 0..16 {
+        match types.get(t) {
+            Ty::Var(v) => match types.vars.get(v.0 as usize).and_then(|s| s.binding) {
+                Some(b) => t = b,
+                None => return false,
+            },
             Ty::Enum(id, _) => return types.enum_def(*id).unit_only(),
             _ => return false,
         }
