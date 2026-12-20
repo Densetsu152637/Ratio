@@ -11,7 +11,7 @@
 //! - `\d`, `\w` are ASCII (the `re` engine's are Unicode), and `\s` is ECMAScript's white space
 //!   (including U+FEFF, excluding U+0085);
 //! - `\D`, `\W`, `\S` are rewritten outside classes and refused inside them;
-//! - `\\b` and `\\B` are refused (the `re` engine's word characters are Unicode);
+//! - `\b` and `\B` are refused (the `re` engine's word characters are Unicode);
 //! - a class that starts with `]` or `^]` is refused (`[]x]` and `[^]` mean different things);
 //! - a character outside the basic plane counts as one character, as ECMAScript's `u` flag
 //!   reads it (without the flag it would be two).

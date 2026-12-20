@@ -238,6 +238,72 @@ struct Token {
     end: usize,
 }
 
+/// The number that starts at `start`, with its decimal point and fraction.
+fn lex_number(chars: &[char], start: usize) -> Result<Token, FormalError> {
+    let mut i = start;
+    while i < chars.len() && chars[i].is_ascii_digit() {
+        i += 1;
+    }
+    let int: String = chars[start..i].iter().collect();
+    let mut frac = String::new();
+    if i < chars.len() && chars[i] == '.' {
+        let from = i + 1;
+        let mut j = from;
+        while j < chars.len() && chars[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j == from {
+            return Err(err(
+                Code::Syntax,
+                "a number needs digits after its decimal point",
+                start,
+                i + 1,
+            ));
+        }
+        frac = chars[from..j].iter().collect();
+        i = j;
+    }
+    Ok(Token {
+        tok: Tok::Num(int, frac),
+        start,
+        end: i,
+    })
+}
+
+/// The symbol that starts at `start`, whose first character is `c`.
+fn lex_symbol(chars: &[char], start: usize, c: char) -> Result<Token, FormalError> {
+    let next = chars.get(start + 1).copied();
+    let (sym, len): (&'static str, usize) = match (c, next) {
+        ('=', Some('=')) => ("==", 2),
+        ('!', Some('=')) => ("!=", 2),
+        ('<', Some('=')) => ("<=", 2),
+        ('>', Some('=')) => (">=", 2),
+        ('<', _) => ("<", 1),
+        ('>', _) => (">", 1),
+        ('+', _) => ("+", 1),
+        ('-', _) => ("-", 1),
+        ('*', _) => ("*", 1),
+        ('/', _) => ("/", 1),
+        ('^', _) => ("^", 1),
+        ('(', _) => ("(", 1),
+        (')', _) => (")", 1),
+        (',', _) => (",", 1),
+        _ => {
+            return Err(err(
+                Code::Syntax,
+                format!("unexpected character `{c}`"),
+                start,
+                start + 1,
+            ));
+        }
+    };
+    Ok(Token {
+        tok: Tok::Sym(sym),
+        start,
+        end: start + len,
+    })
+}
+
 fn lex(chars: &[char]) -> Result<Vec<Token>, FormalError> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -247,79 +313,23 @@ fn lex(chars: &[char]) -> Result<Vec<Token>, FormalError> {
             i += 1;
             continue;
         }
-        let start = i;
-        if c.is_ascii_digit() {
-            while i < chars.len() && chars[i].is_ascii_digit() {
-                i += 1;
+        let token = if c.is_ascii_digit() {
+            lex_number(chars, i)?
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let len = chars[i..]
+                .iter()
+                .take_while(|x| x.is_ascii_alphanumeric() || **x == '_')
+                .count();
+            Token {
+                tok: Tok::Name(chars[i..i + len].iter().collect()),
+                start: i,
+                end: i + len,
             }
-            let int: String = chars[start..i].iter().collect();
-            let mut frac = String::new();
-            if i < chars.len() && chars[i] == '.' {
-                let from = i + 1;
-                let mut j = from;
-                while j < chars.len() && chars[j].is_ascii_digit() {
-                    j += 1;
-                }
-                if j == from {
-                    return Err(err(
-                        Code::Syntax,
-                        "a number needs digits after its decimal point",
-                        start,
-                        i + 1,
-                    ));
-                }
-                frac = chars[from..j].iter().collect();
-                i = j;
-            }
-            out.push(Token {
-                tok: Tok::Num(int, frac),
-                start,
-                end: i,
-            });
-            continue;
-        }
-        if c.is_ascii_alphabetic() || c == '_' {
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
-                i += 1;
-            }
-            out.push(Token {
-                tok: Tok::Name(chars[start..i].iter().collect()),
-                start,
-                end: i,
-            });
-            continue;
-        }
-        let next = chars.get(i + 1).copied();
-        let (sym, len): (&'static str, usize) = match (c, next) {
-            ('=', Some('=')) => ("==", 2),
-            ('!', Some('=')) => ("!=", 2),
-            ('<', Some('=')) => ("<=", 2),
-            ('>', Some('=')) => (">=", 2),
-            ('<', _) => ("<", 1),
-            ('>', _) => (">", 1),
-            ('+', _) => ("+", 1),
-            ('-', _) => ("-", 1),
-            ('*', _) => ("*", 1),
-            ('/', _) => ("/", 1),
-            ('^', _) => ("^", 1),
-            ('(', _) => ("(", 1),
-            (')', _) => (")", 1),
-            (',', _) => (",", 1),
-            _ => {
-                return Err(err(
-                    Code::Syntax,
-                    format!("unexpected character `{c}`"),
-                    start,
-                    start + 1,
-                ));
-            }
+        } else {
+            lex_symbol(chars, i, c)?
         };
-        i += len;
-        out.push(Token {
-            tok: Tok::Sym(sym),
-            start,
-            end: i,
-        });
+        i = token.end;
+        out.push(token);
     }
     out.push(Token {
         tok: Tok::End,
@@ -645,25 +655,7 @@ impl Checker<'_> {
                 }
                 Some(Ty::Bool)
             }
-            Kind::Name(name) => {
-                let Some(op) = self.operands.get(name) else {
-                    self.report(named(
-                        Code::UnknownName,
-                        format!("`{name}` is not an operand"),
-                        n,
-                        name,
-                    ));
-                    return None;
-                };
-                if !self.used.iter().any(|u| u == name) {
-                    self.used.push(name.clone());
-                }
-                Some(match op {
-                    Operand::Num(_) => Ty::Num,
-                    Operand::Bool(_) => Ty::Bool,
-                    Operand::List(_) => Ty::List,
-                })
-            }
+            Kind::Name(name) => self.name_ty(n, name),
             Kind::Neg(x) => {
                 let t = self.ty(x)?;
                 self.want(t, Ty::Num, x, "`-`").map(|()| Ty::Num)
@@ -673,33 +665,57 @@ impl Checker<'_> {
                 self.want(t, Ty::Bool, x, "`not`").map(|()| Ty::Bool)
             }
             Kind::Bin(op, a, b) => self.binary(*op, a, b),
-            Kind::If(c, a, b) => {
-                let (tc, ta, tb) = (self.ty(c), self.ty(a), self.ty(b));
-                if let Some(tc) = tc {
-                    let _ = self.want(tc, Ty::Bool, c, "`if`");
-                }
-                let (ta, tb) = (ta?, tb?);
-                if ta == Ty::List {
-                    self.list_misuse(a);
-                    return None;
-                }
-                if ta != tb {
-                    self.report(err(
-                        Code::OperandType,
-                        format!(
-                            "the branches of `if` differ: {} and {}",
-                            ta.name(),
-                            tb.name()
-                        ),
-                        n.start,
-                        n.end,
-                    ));
-                    return None;
-                }
-                Some(ta)
-            }
+            Kind::If(c, a, b) => self.if_ty(n, (c, a, b)),
             Kind::Call(name, args) => self.call(n, name, args),
         }
+    }
+
+    /// The type of the operand `name`, which is recorded as used; `None` when there is none.
+    fn name_ty(&mut self, n: &Node, name: &str) -> Option<Ty> {
+        let Some(op) = self.operands.get(name) else {
+            self.report(named(
+                Code::UnknownName,
+                format!("`{name}` is not an operand"),
+                n,
+                name,
+            ));
+            return None;
+        };
+        if !self.used.iter().any(|u| u == name) {
+            self.used.push(name.to_owned());
+        }
+        Some(match op {
+            Operand::Num(_) => Ty::Num,
+            Operand::Bool(_) => Ty::Bool,
+            Operand::List(_) => Ty::List,
+        })
+    }
+
+    /// The type of `if c then a else b`: both branches the same scalar type.
+    fn if_ty(&mut self, n: &Node, (c, a, b): (&Node, &Node, &Node)) -> Option<Ty> {
+        let (tc, ta, tb) = (self.ty(c), self.ty(a), self.ty(b));
+        if let Some(tc) = tc {
+            let _ = self.want(tc, Ty::Bool, c, "`if`");
+        }
+        let (ta, tb) = (ta?, tb?);
+        if ta == Ty::List {
+            self.list_misuse(a);
+            return None;
+        }
+        if ta != tb {
+            self.report(err(
+                Code::OperandType,
+                format!(
+                    "the branches of `if` differ: {} and {}",
+                    ta.name(),
+                    tb.name()
+                ),
+                n.start,
+                n.end,
+            ));
+            return None;
+        }
+        Some(ta)
     }
 
     fn check_number(&mut self, v: Rat, n: &Node) {
@@ -1134,96 +1150,110 @@ impl Machine<'_> {
             "ceil" => Ok(self.num(&args[0])?.ceil()),
             "round" => {
                 let x = self.num(&args[0])?;
-                let digits = self.num(&args[1])?;
-                let Some(digits) = digits
-                    .to_i64()
-                    .and_then(|d| i32::try_from(d).ok())
-                    .filter(|d| d.abs() <= 38)
-                else {
-                    return Err(err(
-                        Code::Evaluation,
-                        "the digits of `round` must be an integer from -38 to 38",
-                        args[1].start,
-                        args[1].end,
-                    ));
-                };
+                let digits = self.round_digits(&args[1])?;
                 fold(x.round_to(digits))
             }
-            "clamp" => {
-                let (x, lo, hi) = (
-                    self.num(&args[0])?,
-                    self.num(&args[1])?,
-                    self.num(&args[2])?,
-                );
-                if lo.cmp(hi) == Ordering::Greater {
-                    return Err(err(
-                        Code::Evaluation,
-                        "the lower bound of `clamp` is above its upper bound",
-                        n.start,
-                        n.end,
-                    ));
-                }
-                Ok(if x.cmp(lo) == Ordering::Less {
-                    lo
-                } else if x.cmp(hi) == Ordering::Greater {
-                    hi
-                } else {
-                    x
-                })
-            }
-            "min" | "max" => {
-                let xs = if args.len() == 1 {
-                    self.list(&args[0])
-                } else {
-                    args.iter().map(|a| self.num(a)).collect::<Result<_, _>>()?
-                };
-                let want = if name == "min" {
-                    Ordering::Less
-                } else {
-                    Ordering::Greater
-                };
-                let mut it = xs.into_iter();
-                let Some(mut best) = it.next() else {
-                    return Err(err(
-                        Code::Evaluation,
-                        format!("`{name}` of an empty list"),
-                        n.start,
-                        n.end,
-                    ));
-                };
-                for x in it {
-                    if x.cmp(best) == want {
-                        best = x;
-                    }
-                }
-                Ok(best)
-            }
+            "clamp" => self.clamp(args, n),
+            "min" | "max" => self.extremum(name, args, n),
             "count" => {
                 let len = self.list(&args[0]).len();
                 Ok(Rat::from_i64(i64::try_from(len).unwrap_or(i64::MAX)))
             }
             // sum, mean
-            _ => {
-                let xs = self.list(&args[0]);
-                let mut total = Rat::ZERO;
-                for x in &xs {
-                    total = fold(total.add(*x))?;
-                }
-                if name == "sum" {
-                    return Ok(total);
-                }
-                if xs.is_empty() {
-                    return Err(err(
-                        Code::Evaluation,
-                        "`mean` of an empty list",
-                        n.start,
-                        n.end,
-                    ));
-                }
-                let len = Rat::from_i64(i64::try_from(xs.len()).unwrap_or(i64::MAX));
-                fold(total.div(len))
+            _ => self.sum_or_mean(name, args, n),
+        }
+    }
+
+    /// The digits argument of `round`: an integer from -38 to 38.
+    fn round_digits(&self, arg: &Node) -> Result<i32, FormalError> {
+        let digits = self.num(arg)?;
+        digits
+            .to_i64()
+            .and_then(|d| i32::try_from(d).ok())
+            .filter(|d| d.abs() <= 38)
+            .ok_or_else(|| {
+                err(
+                    Code::Evaluation,
+                    "the digits of `round` must be an integer from -38 to 38",
+                    arg.start,
+                    arg.end,
+                )
+            })
+    }
+
+    fn clamp(&self, args: &[Node], n: &Node) -> Result<Rat, FormalError> {
+        let (x, lo, hi) = (
+            self.num(&args[0])?,
+            self.num(&args[1])?,
+            self.num(&args[2])?,
+        );
+        if lo.cmp(hi) == Ordering::Greater {
+            return Err(err(
+                Code::Evaluation,
+                "the lower bound of `clamp` is above its upper bound",
+                n.start,
+                n.end,
+            ));
+        }
+        Ok(if x.cmp(lo) == Ordering::Less {
+            lo
+        } else if x.cmp(hi) == Ordering::Greater {
+            hi
+        } else {
+            x
+        })
+    }
+
+    /// `min` or `max` of a list or of the arguments.
+    fn extremum(&self, name: &str, args: &[Node], n: &Node) -> Result<Rat, FormalError> {
+        let xs = if args.len() == 1 {
+            self.list(&args[0])
+        } else {
+            args.iter().map(|a| self.num(a)).collect::<Result<_, _>>()?
+        };
+        let want = if name == "min" {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+        let mut it = xs.into_iter();
+        let Some(mut best) = it.next() else {
+            return Err(err(
+                Code::Evaluation,
+                format!("`{name}` of an empty list"),
+                n.start,
+                n.end,
+            ));
+        };
+        for x in it {
+            if x.cmp(best) == want {
+                best = x;
             }
         }
+        Ok(best)
+    }
+
+    /// `sum` or `mean` of a list.
+    fn sum_or_mean(&self, name: &str, args: &[Node], n: &Node) -> Result<Rat, FormalError> {
+        let fold = |r: Result<Rat, Refused>| r.map_err(|e| refused(e, name, n));
+        let xs = self.list(&args[0]);
+        let mut total = Rat::ZERO;
+        for x in &xs {
+            total = fold(total.add(*x))?;
+        }
+        if name == "sum" {
+            return Ok(total);
+        }
+        if xs.is_empty() {
+            return Err(err(
+                Code::Evaluation,
+                "`mean` of an empty list",
+                n.start,
+                n.end,
+            ));
+        }
+        let len = Rat::from_i64(i64::try_from(xs.len()).unwrap_or(i64::MAX));
+        fold(total.div(len))
     }
 }
 

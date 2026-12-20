@@ -870,6 +870,12 @@ pub(crate) fn encode(
     crate::work::add(1);
     let labels = v.labels;
     let t = resolve(p, ty, env).cloned().unwrap_or(Type::Error);
+    let ctx = EncodeCtx {
+        p,
+        heap,
+        env,
+        depth,
+    };
     let node = match (&t, &v.repr) {
         (Type::Option(_), Repr::None) => Json::Null,
         (Type::Option(inner) | Type::Untrusted(inner) | Type::Secret(inner), _) => {
@@ -888,64 +894,16 @@ pub(crate) fn encode(
         (_, Repr::Unit | Repr::None) => Json::Null,
         (_, Repr::Duration(d)) => Json::Str(Str::new(heap, crate::ops::duration_text(*d))?),
         (_, Repr::Money(m)) => Json::Str(Str::new(heap, crate::ops::money_text(*m))?),
-        (Type::List(elem), Repr::List(l)) => {
-            let ctx = EncodeCtx {
-                p,
-                heap,
-                env,
-                depth,
-            };
-            ctx.array(l.to_vec().iter().map(|x| (x, *elem)))?
-        }
-        (Type::Tuple(ts), Repr::Tuple(a)) => {
-            let ctx = EncodeCtx {
-                p,
-                heap,
-                env,
-                depth,
-            };
-            ctx.array(a.items.iter().zip(ts.iter().copied()))?
-        }
-        (Type::Record(fields), Repr::Record(r)) => EncodeCtx {
-            p,
-            heap,
-            env,
-            depth,
-        }
-        .record(fields, r)?,
+        (Type::List(elem), Repr::List(l)) => ctx.array(l.to_vec().iter().map(|x| (x, *elem)))?,
+        (Type::Tuple(ts), Repr::Tuple(a)) => ctx.array(a.items.iter().zip(ts.iter().copied()))?,
+        (Type::Record(fields), Repr::Record(r)) => ctx.record(fields, r)?,
         // A `Quote` encodes as its record (for logs and events); it never decodes back.
         (Type::Quote, Repr::Quote(r)) => encode_quote(heap, r)?,
         // A `Computed` encodes as its record (for logs and events); it never decodes back.
-        (Type::Computed(inner), Repr::Computed(r)) => encode_computed(
-            &EncodeCtx {
-                p,
-                heap,
-                env,
-                depth,
-            },
-            r,
-            *inner,
-            labels,
-        )?,
-        (Type::Map(_, vt), Repr::Map(m)) => EncodeCtx {
-            p,
-            heap,
-            env,
-            depth,
-        }
-        .map(m, *vt)?,
+        (Type::Computed(inner), Repr::Computed(r)) => encode_computed(&ctx, r, *inner, labels)?,
+        (Type::Map(_, vt), Repr::Map(m)) => ctx.map(m, *vt)?,
         (Type::Enum(e, _), Repr::Variant(_, i, _)) => encode_unit_variant(p, heap, *e, *i)?,
-        (Type::Enum(e, args), Repr::VariantP(vd)) => encode_payload_variant(
-            &EncodeCtx {
-                p,
-                heap,
-                env,
-                depth,
-            },
-            *e,
-            args,
-            vd,
-        )?,
+        (Type::Enum(e, args), Repr::VariantP(vd)) => encode_payload_variant(&ctx, *e, args, vd)?,
         (_, Repr::Json(_)) => return Ok(v.clone()),
         _ => {
             return Err(Fault::Invalid(format!(
