@@ -1,0 +1,7 @@
+// expect: check-error C0043 at 7:80
+
+// The `context` of an authored harness that is not a `@task` entry is checked by what it
+// resolves to, not by how it is spelled: a local named `fresh` (rule 10: a local blocks the
+// contextual variant) may hold `main` (chapter 07).
+
+harness shadowed(x: Untrusted<Str>, fresh: ContextMode) -> Int with { context: fresh } { 1 }

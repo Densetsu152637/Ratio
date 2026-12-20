@@ -16,6 +16,9 @@ authored/err-context-main.ratio tokens=eb6b797ecc729584 tree=8aacb22910631d7a du
 authored/err-context-main.ratio@1/3 tokens=41ca6a3249a90a4d tree=21d5b6cd72a14f68 dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-context-main.ratio@2/3 tokens=faf6da1a4405d342 tree=ff0a0bba96ca598d dump=ac12acbcd9351524 print=83a29a590531a640
   parse P0001 Span { start: 802, end: 802, line: 21, col: 47, end_line: 21, end_col: 47 } expected `{` starting a record, found the end of the file
+authored/err-context-shadowed.ratio tokens=777bda85b7eca0de tree=800c4d84952775de dump=bf78f0532759b449 print=ba8408cfe2150d36
+authored/err-context-shadowed.ratio@1/3 tokens=f86573df8c8a1129 tree=d343ae868752ee6e dump=a6fa309a4bc144db print=cbf29ce484222325
+authored/err-context-shadowed.ratio@2/3 tokens=28411eeac4f8a5f9 tree=223dc02c7da644e8 dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-meta-harness-result.ratio tokens=f3d62a57d1469174 tree=7fc929385e5673d5 dump=42735c44d79e47f9 print=b1e0be0d39e5ee72
 authored/err-meta-harness-result.ratio@1/3 tokens=4c8a1b085ccb8db1 tree=91d87fa52637a84a dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-meta-harness-result.ratio@2/3 tokens=eaff5f237d3d4256 tree=ac9d1f756577f179 dump=2bf180a00ea99509 print=a666007eb27380c5
