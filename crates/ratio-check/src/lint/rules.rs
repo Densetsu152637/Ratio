@@ -455,6 +455,10 @@ impl Checker<'_> {
         if sig.kind != FnKind::Prompt {
             return None;
         }
+        // Past the budget the summaries hold no sections: unknown, so stated.
+        if st.global.gave_up {
+            return None;
+        }
         let summary = st.global.summaries.get(&(m, index))?;
         let inner_args: &[ast::Arg] = if let ExprKind::Call { args, .. } = &inner.kind {
             args

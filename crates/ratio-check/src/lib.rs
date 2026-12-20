@@ -271,9 +271,8 @@ fn check_budgeted(
         (checker.types.fuel == 0 && !checker.fuel_reported).then_some(
             "the program's types are too large to check within the checker's work budget",
         ),
-        std::mem::take(&mut checker.types.too_deep).then_some(
-            "a type of this package is nested deeper than the checker's depth limit",
-        ),
+        std::mem::take(&mut checker.types.too_deep)
+            .then_some("a type of this package is nested deeper than the checker's depth limit"),
     ];
     let at = loaded
         .entry
