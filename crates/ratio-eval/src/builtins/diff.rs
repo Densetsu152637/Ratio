@@ -616,8 +616,8 @@ struct Replay<'a, 'p> {
 }
 
 impl Replay<'_, '_> {
-    fn fail(&self, cx: &Cx<'_>, why: String) -> RtError {
-        raise_invalid(cx, &why, self.labels)
+    fn fail(&self, cx: &Cx<'_>, why: &str) -> RtError {
+        raise_invalid(cx, why, self.labels)
     }
 
     /// Replays the hunk whose `header` was just read as hunk number `hunk_no`: the text lines
@@ -635,7 +635,7 @@ impl Replay<'_, '_> {
         let Some((start, old_len, new_len)) = hunk_header(header) else {
             return Err(self.fail(
                 cx,
-                format!(
+                &format!(
                     "diff.apply: hunk {hunk_no} has a malformed header `{}`",
                     clip(header)
                 ),
@@ -649,7 +649,7 @@ impl Replay<'_, '_> {
         if at < cursor || at.checked_add(old_len).is_none_or(|e| e > lines.len()) {
             return Err(self.fail(
                 cx,
-                format!(
+                &format!(
                     "diff.apply: hunk {hunk_no} (`{}`) does not apply: it is outside the text or overlaps the one before",
                     clip(header)
                 ),
@@ -665,7 +665,7 @@ impl Replay<'_, '_> {
             let Some(line) = self.patch.next() else {
                 return Err(self.fail(
                     cx,
-                    format!(
+                    &format!(
                         "diff.apply: hunk {hunk_no} ends before its counts (`{}`)",
                         clip(header)
                     ),
@@ -678,7 +678,7 @@ impl Replay<'_, '_> {
                 Some(_) => {
                     return Err(self.fail(
                         cx,
-                        format!(
+                        &format!(
                             "diff.apply: hunk {hunk_no} holds a line that is not part of it: `{}`",
                             clip(line)
                         ),
@@ -690,7 +690,7 @@ impl Replay<'_, '_> {
                 if idx >= lines.len() || lines[idx] != rest {
                     return Err(self.fail(
                         cx,
-                        format!(
+                        &format!(
                             "diff.apply: hunk {hunk_no} (`{}`) does not apply at line {}: expected `{}`, found `{}`",
                             clip(header),
                             idx + 1,
@@ -739,7 +739,7 @@ pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
             }
             return Err(replay.fail(
                 cx,
-                format!("diff.apply: a line outside any hunk: `{}`", clip(header)),
+                &format!("diff.apply: a line outside any hunk: `{}`", clip(header)),
             ));
         }
         hunk_no += 1;

@@ -478,20 +478,13 @@ fn split_host_port(hostport: &str) -> Option<(&str, Option<&str>)> {
     })
 }
 
-/// The port as a number, or `None` for none given or the scheme's default; the outer `None`
-/// for a port that is not one.
-fn parse_port(port_text: Option<&str>, scheme: &str) -> Option<Option<u16>> {
-    match port_text {
-        None | Some("") => Some(None),
-        Some(p) => {
-            if !p.bytes().all(|b| b.is_ascii_digit()) || p.len() > 10 {
-                return None;
-            }
-            let n: u64 = p.parse().ok()?;
-            let n = u16::try_from(n).ok()?;
-            Some((default_port(scheme) != Some(n)).then_some(n))
-        }
+/// A port written as digits, as a number.
+fn port_number(p: &str) -> Option<u16> {
+    if !p.bytes().all(|b| b.is_ascii_digit()) || p.len() > 10 {
+        return None;
     }
+    let n: u64 = p.parse().ok()?;
+    u16::try_from(n).ok()
 }
 
 /// The scheme (lower-cased) of a URL and the text after its colon.
@@ -550,7 +543,13 @@ fn parse_authority(
             h
         }
     };
-    let port = parse_port(port_text, &scheme)?;
+    let port = match port_text {
+        None | Some("") => None,
+        Some(p) => {
+            let n = port_number(p)?;
+            (default_port(&scheme) != Some(n)).then_some(n)
+        }
+    };
     if scheme == "file" && port_text.is_some_and(|p| !p.is_empty()) {
         return None;
     }
