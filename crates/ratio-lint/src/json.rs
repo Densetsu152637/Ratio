@@ -59,7 +59,11 @@ impl Reader<'_> {
     }
 
     fn word(&mut self, word: &str) -> bool {
-        if self.bytes[self.at..].starts_with(word.as_bytes()) {
+        if self
+            .bytes
+            .get(self.at..)
+            .is_some_and(|rest| rest.starts_with(word.as_bytes()))
+        {
             self.at += word.len();
             true
         } else {
@@ -98,7 +102,11 @@ impl Reader<'_> {
         if self.bytes.get(digits) == Some(&b'0') && self.at - digits > 1 {
             return Err(self.fail("a number with a leading zero"));
         }
-        let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("0");
+        let text = self
+            .bytes
+            .get(start..self.at)
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .unwrap_or("0");
         Ok(Json::Num(text.to_owned()))
     }
 
@@ -148,7 +156,11 @@ impl Reader<'_> {
                 0..=0x1f => return Err(self.fail("a control character in a string")),
                 _ => {
                     // Copy one UTF-8 character (the text is a `&str`, so it is well formed).
-                    let rest = std::str::from_utf8(&self.bytes[self.at..]).unwrap_or("");
+                    let rest = self
+                        .bytes
+                        .get(self.at..)
+                        .and_then(|tail| std::str::from_utf8(tail).ok())
+                        .unwrap_or("");
                     let Some(c) = rest.chars().next() else {
                         return Err(self.fail("a string is not closed"));
                     };

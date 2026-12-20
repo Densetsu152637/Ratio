@@ -2,6 +2,7 @@
 
 use super::ops::is_closer;
 use super::{Parser, point};
+use crate::Span;
 use crate::ast::{FieldPattern, Ident, ListPattern, Pattern, PatternKind, RecordPattern};
 use crate::diag::Code;
 use crate::token::{Keyword, TokenKind};
@@ -57,45 +58,9 @@ impl Parser {
             | TokenKind::Keyword(Keyword::True | Keyword::False | Keyword::None) => {
                 self.literal().map_or(PatternKind::Error, PatternKind::Lit)
             }
-            TokenKind::Ident(_) | TokenKind::Contextual(_) => {
-                let mut path = self.name_path(None, "a name");
-                if path.len() == 1 && self.eat(&TokenKind::At) {
-                    let name = path.pop().unwrap_or_else(|| Ident {
-                        name: String::new(),
-                        span: point(start),
-                    });
-                    let pattern = Box::new(self.alt_pattern());
-                    PatternKind::Bind { name, pattern }
-                } else if matches!(self.kind(), TokenKind::LBrace(_)) {
-                    let fields = Some(self.record_pattern());
-                    PatternKind::Variant { path, fields }
-                } else if path.len() == 1 {
-                    match path.pop() {
-                        Some(name) => PatternKind::Name(name),
-                        None => PatternKind::Error,
-                    }
-                } else {
-                    PatternKind::Variant { path, fields: None }
-                }
-            }
+            TokenKind::Ident(_) | TokenKind::Contextual(_) => self.name_pattern(start),
             TokenKind::LParen => self.tuple_pattern(),
-            TokenKind::LBracket => {
-                self.bump();
-                let items = self.comma_list(&TokenKind::RBracket, false, "list patterns", |p| {
-                    if p.eat(&TokenKind::DotDot) {
-                        let rest = if matches!(p.kind(), TokenKind::Ident(_)) {
-                            p.ident_opt()
-                        } else {
-                            None
-                        };
-                        Some(ListPattern::Rest(rest))
-                    } else {
-                        Some(ListPattern::Pattern(p.pattern()))
-                    }
-                });
-                self.close(&TokenKind::RBracket, "`,` or `]`");
-                PatternKind::List(items)
-            }
+            TokenKind::LBracket => self.list_pattern(),
             TokenKind::LBrace(_) => PatternKind::Record(self.record_pattern()),
             _ => {
                 self.expected("a pattern");
@@ -108,6 +73,44 @@ impl Parser {
             kind,
             span: self.finish(start),
         }
+    }
+
+    /// A name, a binding `name @ pattern`, or a variant pattern with or without fields.
+    fn name_pattern(&mut self, start: Span) -> PatternKind {
+        let mut path = self.name_path(None, "a name");
+        if path.len() == 1 && self.eat(&TokenKind::At) {
+            let name = path.pop().unwrap_or_else(|| Ident {
+                name: String::new(),
+                span: point(start),
+            });
+            let pattern = Box::new(self.alt_pattern());
+            PatternKind::Bind { name, pattern }
+        } else if matches!(self.kind(), TokenKind::LBrace(_)) {
+            let fields = Some(self.record_pattern());
+            PatternKind::Variant { path, fields }
+        } else if path.len() == 1 {
+            path.pop().map_or(PatternKind::Error, PatternKind::Name)
+        } else {
+            PatternKind::Variant { path, fields: None }
+        }
+    }
+
+    fn list_pattern(&mut self) -> PatternKind {
+        self.bump();
+        let items = self.comma_list(&TokenKind::RBracket, false, "list patterns", |p| {
+            if p.eat(&TokenKind::DotDot) {
+                let rest = if matches!(p.kind(), TokenKind::Ident(_)) {
+                    p.ident_opt()
+                } else {
+                    None
+                };
+                Some(ListPattern::Rest(rest))
+            } else {
+                Some(ListPattern::Pattern(p.pattern()))
+            }
+        });
+        self.close(&TokenKind::RBracket, "`,` or `]`");
+        PatternKind::List(items)
     }
 
     fn tuple_pattern(&mut self) -> PatternKind {

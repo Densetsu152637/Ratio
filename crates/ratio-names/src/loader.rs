@@ -173,7 +173,9 @@ impl<'a> Loader<'a> {
             .into_iter()
             .chain(run.modules.iter().flat_map(|m| m.imports.values().copied()))
         {
-            reached[id.0] = true;
+            if let Some(flag) = reached.get_mut(id.0) {
+                *flag = true;
+            }
         }
         let scopes = scope::build(&run.modules, &reached, &mut run.diagnostics);
         for (module, scope) in run.modules.iter_mut().zip(scopes) {
@@ -203,6 +205,25 @@ enum Visit {
     Done,
 }
 
+/// How far the import walk has got with each module, by id; a module not yet seen is new.
+#[derive(Default)]
+struct Visits(Vec<Visit>);
+
+impl Visits {
+    fn get(&self, id: ModuleId) -> Visit {
+        self.0.get(id.0).copied().unwrap_or(Visit::New)
+    }
+
+    fn set(&mut self, id: ModuleId, state: Visit) {
+        if self.0.len() <= id.0 {
+            self.0.resize(id.0 + 1, Visit::New);
+        }
+        if let Some(slot) = self.0.get_mut(id.0) {
+            *slot = state;
+        }
+    }
+}
+
 struct Run<'l, 'a> {
     loader: &'l Loader<'a>,
     modules: Vec<LoadedModule>,
@@ -223,6 +244,12 @@ impl Run<'_, '_> {
         } else {
             self.loader.registry
         }
+    }
+
+    /// The module `id` names. Every id comes from `open`, which pushes the module it returns, and
+    /// modules are never removed, so the index is in range.
+    fn at(&self, id: ModuleId) -> &LoadedModule {
+        &self.modules[id.0]
     }
 
     /// Counts one registry call, refusing it past the limit.
@@ -289,7 +316,7 @@ impl Run<'_, '_> {
         name: &QualifiedName,
     ) -> Result<ModuleId, Failure> {
         let id = self.open(package, entry)?;
-        let module = &self.modules[id.0];
+        let module = self.at(id);
         if let (Some(range), true) = (&name.range, module.syntax.is_empty()) {
             match version_of(&module.ast) {
                 None => {
@@ -322,70 +349,9 @@ impl Run<'_, '_> {
             return Err(failure.clone());
         }
         let (package, path) = key;
-        let limits = self.loader.limits;
-        if self.modules.len() >= limits.max_modules {
-            return Err((
-                Code::LimitExceeded,
-                format!("more than {} files in one load", limits.max_modules),
-            ));
-        }
-        if !self.packages.contains_key(&package) && self.packages.len() >= limits.max_packages {
-            return Err((
-                Code::LimitExceeded,
-                format!("more than {} packages in one load", limits.max_packages),
-            ));
-        }
-        let folded = path.as_str().to_lowercase();
-        let state = self.packages.get(&package);
-        if let Some(other) = state.and_then(|s| s.folded.get(&folded)) {
-            return Err((
-                Code::CaseConflict,
-                format!("`{path}` and `{other}` of {package} differ only in letter case"),
-            ));
-        }
-        let package_limit = if matches!(package.source, Source::Authored(_)) {
-            limits.max_authored_package_bytes
-        } else {
-            limits.max_package_bytes
-        };
-        let remaining = package_limit.saturating_sub(state.map_or(0, |s| s.bytes));
-        let max = limits.max_file_bytes.min(remaining);
-        let too_large = || {
-            let message = if max < limits.max_file_bytes {
-                format!(
-                    "{package} is over its limit of {} KiB",
-                    package_limit / 1024
-                )
-            } else {
-                format!(
-                    "`{path}` of {package} is over the limit of {} KiB",
-                    max / 1024
-                )
-            };
-            (Code::TooLarge, message)
-        };
+        let folded = self.admit(&package, &path)?;
         self.call()?;
-        let read = match self.registry(&package.source).read(&package, &path, max) {
-            // The registry's answer is checked again: one that ignores `max_bytes` fails closed.
-            Ok(bytes) if bytes.len() > max => Err(too_large()),
-            Ok(bytes) => String::from_utf8(bytes).map_err(|_| {
-                let message = format!("`{path}` of {package} is not UTF-8");
-                (Code::Unreadable, message)
-            }),
-            Err(RegistryError::TooLarge) => Err(too_large()),
-            Err(RegistryError::NotFound) => {
-                Err((Code::FileNotFound, format!("no file `{path}` in {package}")))
-            }
-            Err(RegistryError::Link) => Err((
-                Code::Link,
-                format!("`{path}` of {package} is a link, and links are not followed"),
-            )),
-            Err(RegistryError::Other) => Err((
-                Code::Unreadable,
-                format!("`{path}` of {package} could not be read"),
-            )),
-        };
-        let source = match read {
+        let source = match self.read(&package, &path) {
             Ok(source) => source,
             Err(failure) => {
                 self.failed.insert((package, path), failure.clone());
@@ -410,35 +376,115 @@ impl Run<'_, '_> {
         Ok(id)
     }
 
+    /// Checks the load's limits and the path's letter case before a file is read; returns the
+    /// case-folded path to record once it is.
+    fn admit(&self, package: &PackageId, path: &RelPath) -> Result<String, Failure> {
+        let limits = self.loader.limits;
+        if self.modules.len() >= limits.max_modules {
+            return Err((
+                Code::LimitExceeded,
+                format!("more than {} files in one load", limits.max_modules),
+            ));
+        }
+        if !self.packages.contains_key(package) && self.packages.len() >= limits.max_packages {
+            return Err((
+                Code::LimitExceeded,
+                format!("more than {} packages in one load", limits.max_packages),
+            ));
+        }
+        let folded = path.as_str().to_lowercase();
+        let state = self.packages.get(package);
+        match state.and_then(|s| s.folded.get(&folded)) {
+            Some(other) => Err((
+                Code::CaseConflict,
+                format!("`{path}` and `{other}` of {package} differ only in letter case"),
+            )),
+            None => Ok(folded),
+        }
+    }
+
+    /// Reads one file from the package's registry, within the byte limits left to the package.
+    fn read(&self, package: &PackageId, path: &RelPath) -> Result<String, Failure> {
+        let limits = self.loader.limits;
+        let package_limit = if matches!(package.source, Source::Authored(_)) {
+            limits.max_authored_package_bytes
+        } else {
+            limits.max_package_bytes
+        };
+        let used = self.packages.get(package).map_or(0, |s| s.bytes);
+        let max = limits
+            .max_file_bytes
+            .min(package_limit.saturating_sub(used));
+        let too_large = || {
+            let message = if max < limits.max_file_bytes {
+                format!(
+                    "{package} is over its limit of {} KiB",
+                    package_limit / 1024
+                )
+            } else {
+                format!(
+                    "`{path}` of {package} is over the limit of {} KiB",
+                    max / 1024
+                )
+            };
+            (Code::TooLarge, message)
+        };
+        match self.registry(&package.source).read(package, path, max) {
+            // The registry's answer is checked again: one that ignores `max_bytes` fails closed.
+            Ok(bytes) if bytes.len() > max => Err(too_large()),
+            Ok(bytes) => String::from_utf8(bytes).map_err(|_| {
+                let message = format!("`{path}` of {package} is not UTF-8");
+                (Code::Unreadable, message)
+            }),
+            Err(RegistryError::TooLarge) => Err(too_large()),
+            Err(RegistryError::NotFound) => {
+                Err((Code::FileNotFound, format!("no file `{path}` in {package}")))
+            }
+            Err(RegistryError::Link) => Err((
+                Code::Link,
+                format!("`{path}` of {package} is a link, and links are not followed"),
+            )),
+            Err(RegistryError::Other) => Err((
+                Code::Unreadable,
+                format!("`{path}` of {package} could not be read"),
+            )),
+        }
+    }
+
     /// Follows imports depth first from `entry`, with an explicit stack, refusing cycles.
     fn walk(&mut self, entry: ModuleId) {
-        let mut visits = vec![Visit::New; self.modules.len()];
+        let mut visits = Visits::default();
         let mut stack: Vec<(ModuleId, Vec<usize>, usize)> = Vec::new();
-        visits[entry.0] = Visit::Active;
-        stack.push((entry, import_items(&self.modules[entry.0]), 0));
+        visits.set(entry, Visit::Active);
+        stack.push((entry, import_items(self.at(entry)), 0));
         while let Some(top) = stack.last_mut() {
             let module = top.0;
             let Some(&item) = top.1.get(top.2) else {
-                visits[module.0] = Visit::Done;
+                visits.set(module, Visit::Done);
                 stack.pop();
                 continue;
             };
             top.2 += 1;
-            let span = import_span(&self.modules[module.0].ast, item);
+            let Some(span) = import_span(&self.at(module).ast, item) else {
+                continue;
+            };
             let Some(target) = self.import(module, item, span) else {
                 continue;
             };
-            self.modules[module.0].imports.insert(item, target);
-            visits.resize(self.modules.len(), Visit::New);
-            match visits[target.0] {
+            if let Some(m) = self.modules.get_mut(module.0) {
+                m.imports.insert(item, target);
+            }
+            match visits.get(target) {
                 Visit::Done => {}
                 Visit::Active => {
                     let start = stack.iter().position(|f| f.0 == target).unwrap_or(0);
-                    let chain: Vec<String> = stack[start..]
+                    let chain: Vec<String> = stack
+                        .get(start..)
+                        .unwrap_or_default()
                         .iter()
                         .map(|f| f.0)
                         .chain([target])
-                        .map(|id| self.modules[id.0].describe())
+                        .map(|id| self.at(id).describe())
                         .collect();
                     self.report(
                         Code::ImportCycle,
@@ -457,8 +503,8 @@ impl Run<'_, '_> {
                     );
                 }
                 Visit::New => {
-                    visits[target.0] = Visit::Active;
-                    let items = import_items(&self.modules[target.0]);
+                    visits.set(target, Visit::Active);
+                    let items = import_items(self.at(target));
                     stack.push((target, items, 0));
                 }
             }
@@ -467,8 +513,8 @@ impl Run<'_, '_> {
 
     /// Resolves one import item of `module`, reporting what goes wrong at `span`.
     fn import(&mut self, module: ModuleId, item: usize, span: Span) -> Option<ModuleId> {
-        let importer = &self.modules[module.0];
-        let ItemKind::Import(import) = &importer.ast.items[item].kind else {
+        let importer = self.at(module);
+        let ItemKind::Import(import) = &importer.ast.items.get(item)?.kind else {
             return None;
         };
         let result = match &import.path {
@@ -498,8 +544,8 @@ impl Run<'_, '_> {
         };
         match result {
             Ok(target) => {
-                if !self.modules[target.0].syntax.is_empty() {
-                    let what = self.modules[target.0].describe();
+                if !self.at(target).syntax.is_empty() {
+                    let what = self.at(target).describe();
                     self.report(
                         Code::SyntaxErrors,
                         format!("{what} has syntax errors and cannot be loaded"),
@@ -586,15 +632,15 @@ fn import_items(module: &LoadedModule) -> Vec<usize> {
 }
 
 /// Where an import's path or name was written.
-fn import_span(module: &Module, item: usize) -> Span {
-    let item = &module.items[item];
-    match &item.kind {
+fn import_span(module: &Module, item: usize) -> Option<Span> {
+    let item = module.items.get(item)?;
+    Some(match &item.kind {
         ItemKind::Import(import) => match &import.path {
             ImportPath::File(lit) => lit.span,
             ImportPath::Source(name) => name.span,
         },
         _ => item.span,
-    }
+    })
 }
 
 /// The `version` of a module's `meta`, when it is a plain string holding a version (what an

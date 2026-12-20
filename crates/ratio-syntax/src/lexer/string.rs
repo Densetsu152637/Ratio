@@ -183,19 +183,10 @@ impl Lexer<'_> {
                     buf.push(('}', false));
                 }
                 '\n' | '\r' if self.line_break_here() => {
-                    if sf.long {
-                        let two = self.rest().starts_with("\r\n");
-                        self.bump();
-                        if two {
-                            self.bump();
-                        }
-                        buf.push(('\n', false));
-                    } else {
-                        self.flush_text(&mut sf, &mut buf, tm);
-                        self.finish_string(sf, None);
-                        self.unterminated_string_error(string_start);
+                    let Some(open) = self.string_line_break(sf, &mut buf, tm, string_start) else {
                         return;
-                    }
+                    };
+                    sf = open;
                 }
                 '\r' => self.bare_carriage_return(),
                 other => {
@@ -204,6 +195,30 @@ impl Lexer<'_> {
                 }
             }
         }
+    }
+
+    /// A line break in string text: part of a long string, an error ending a short one. Returns
+    /// the string while it is still open.
+    fn string_line_break(
+        &mut self,
+        mut sf: StrFrame,
+        buf: &mut Vec<(char, bool)>,
+        text_mark: Mark,
+        string_start: Mark,
+    ) -> Option<StrFrame> {
+        if sf.long {
+            let two = self.rest().starts_with("\r\n");
+            self.bump();
+            if two {
+                self.bump();
+            }
+            buf.push(('\n', false));
+            return Some(sf);
+        }
+        self.flush_text(&mut sf, buf, text_mark);
+        self.finish_string(sf, None);
+        self.unterminated_string_error(string_start);
+        None
     }
 
     /// A `{` in string text: pushes the string back with an interpolation frame above it.
