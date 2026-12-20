@@ -39,6 +39,53 @@ impl Checker<'_> {
         d
     }
 
+    /// `include model.examples(…)` written out: a model effect where it runs, a raise that may
+    /// depend on its arguments, and a stated result.
+    fn prompt_examples(&self, st: &mut St<'_>, pool: &ast::Expr, args: &[ast::Arg]) -> Flow {
+        let mut given = self.ex(st, pool);
+        for arg in args {
+            given |= self.ex(st, &arg.value);
+        }
+        if let Some(top) = st.acc.last_mut() {
+            *top = top.union(Effects::MODEL);
+        }
+        let raises = given.choice() | st.sguard();
+        if let Some(top) = st.raised.last_mut() {
+            *top |= raises;
+        }
+        // `builtin_stated` for a model effect with a `Prompt` result: stated, and no quotes
+        // (`holds_evidence` is false for a prompt).
+        Flow {
+            d: true,
+            s: Dep::STATED,
+            q: Dep::NONE,
+        }
+    }
+
+    /// An `if` section of a prompt: both branches run under the condition's guard.
+    fn prompt_if(
+        &self,
+        st: &mut St<'_>,
+        cond: &ast::Expr,
+        then: &ast::PromptBody,
+        else_: Option<&ast::PromptBody>,
+    ) -> Flow {
+        let (gd, gm, gf) = self.cond(st, cond);
+        let inner = Self::guarded(st, (gd, gm), |st| {
+            Self::sguarded(st, gf.choice(), |st| {
+                let a = self.prompt(st, then);
+                match else_ {
+                    Some(x) => self.prompt(st, x) | a,
+                    None => a,
+                }
+            })
+        });
+        Flow {
+            d: inner.d || gd,
+            ..inner.chosen(gf.choice())
+        }
+    }
+
     fn prompt_inner(&self, st: &mut St<'_>, body: &ast::PromptBody) -> Flow {
         use ast::SectionKind as S;
         let mut d = Flow::CLEAN;
@@ -56,28 +103,7 @@ impl Checker<'_> {
                 | S::Steps(e)
                 | S::Context(e)
                 | S::Include(e) => self.ex(st, e),
-                S::Examples { pool, args } => {
-                    // `include model.examples(…)` written out: a model effect where it runs, a
-                    // raise that may depend on its arguments, and a stated result.
-                    let mut given = self.ex(st, pool);
-                    for arg in args {
-                        given |= self.ex(st, &arg.value);
-                    }
-                    if let Some(top) = st.acc.last_mut() {
-                        *top = top.union(Effects::MODEL);
-                    }
-                    let raises = given.choice() | st.sguard();
-                    if let Some(top) = st.raised.last_mut() {
-                        *top |= raises;
-                    }
-                    // `builtin_stated` for a model effect with a `Prompt` result: stated, and no
-                    // quotes (`holds_evidence` is false for a prompt).
-                    Flow {
-                        d: true,
-                        s: Dep::STATED,
-                        q: Dep::NONE,
-                    }
-                }
+                S::Examples { pool, args } => self.prompt_examples(st, pool, args),
                 S::Data { value, label } | S::Image { value, label } => {
                     let v = self.ex(st, value);
                     match label {
@@ -90,22 +116,7 @@ impl Checker<'_> {
                     self.ex(st, output) | a
                 }
                 S::Format(_) => Flow::CLEAN,
-                S::If { cond, then, else_ } => {
-                    let (gd, gm, gf) = self.cond(st, cond);
-                    let inner = Self::guarded(st, (gd, gm), |st| {
-                        Self::sguarded(st, gf.choice(), |st| {
-                            let a = self.prompt(st, then);
-                            match else_ {
-                                Some(x) => self.prompt(st, x) | a,
-                                None => a,
-                            }
-                        })
-                    });
-                    Flow {
-                        d: inner.d || gd,
-                        ..inner.chosen(gf.choice())
-                    }
-                }
+                S::If { cond, then, else_ } => self.prompt_if(st, cond, then, else_.as_ref()),
                 S::For {
                     pattern,
                     iter,
