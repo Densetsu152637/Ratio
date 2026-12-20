@@ -297,6 +297,35 @@ fn enum_key(p: &Prepared, t: u32, env: &Env) -> Option<EnumKey> {
     }
 }
 
+/// The schema of a type with no parts, or `None` for a type with parts.
+fn scalar(ty: &Type) -> Option<J> {
+    Some(match ty {
+        Type::Unit => J::ty("null"),
+        Type::Bool => J::ty("boolean"),
+        Type::Int => J::ty("integer"),
+        Type::Float => J::ty("number"),
+        Type::Str | Type::UserText | Type::Brief | Type::UntrustedStr => J::ty("string"),
+        Type::Duration => J::Obj(vec![
+            ("type", J::Str("string".to_owned())),
+            ("pattern", J::Str("^[0-9]+(ms|s|m|h)$".to_owned())),
+        ]),
+        Type::Money => J::Obj(vec![
+            ("type", J::Str("string".to_owned())),
+            ("pattern", J::Str("^\\$[0-9]+(\\.[0-9]{1,6})?$".to_owned())),
+        ]),
+        Type::Quote => J::Obj(vec![
+            ("type", J::Str("string".to_owned())),
+            (
+                "description",
+                J::Str(ratio_check::QUOTE_DESCRIPTION.to_owned()),
+            ),
+            ("minLength", J::Raw("1".to_owned())),
+        ]),
+        Type::Json => J::Obj(Vec::new()),
+        _ => return None,
+    })
+}
+
 impl Writer<'_> {
     fn grow(&mut self, by: usize) -> Result<(), Fault> {
         self.size += by;
@@ -384,33 +413,13 @@ impl Writer<'_> {
         self.body(t, env, depth)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of type")]
     fn body(&mut self, t: u32, env: &Env, depth: usize) -> Result<J, Fault> {
         let d = depth + 1;
         let (ty, env) = resolve(self.p, t, env)?;
+        if let Some(j) = scalar(ty) {
+            return Ok(j);
+        }
         Ok(match ty {
-            Type::Unit => J::ty("null"),
-            Type::Bool => J::ty("boolean"),
-            Type::Int => J::ty("integer"),
-            Type::Float => J::ty("number"),
-            Type::Str | Type::UserText | Type::Brief | Type::UntrustedStr => J::ty("string"),
-            Type::Duration => J::Obj(vec![
-                ("type", J::Str("string".to_owned())),
-                ("pattern", J::Str("^[0-9]+(ms|s|m|h)$".to_owned())),
-            ]),
-            Type::Money => J::Obj(vec![
-                ("type", J::Str("string".to_owned())),
-                ("pattern", J::Str("^\\$[0-9]+(\\.[0-9]{1,6})?$".to_owned())),
-            ]),
-            Type::Quote => J::Obj(vec![
-                ("type", J::Str("string".to_owned())),
-                (
-                    "description",
-                    J::Str(ratio_check::QUOTE_DESCRIPTION.to_owned()),
-                ),
-                ("minLength", J::Raw("1".to_owned())),
-            ]),
-            Type::Json => J::Obj(Vec::new()),
             // No model can write one: the checker refuses it in a reply's type (`C0057`).
             Type::Computed(_) => {
                 return Err(Fault::Invalid(
@@ -449,41 +458,7 @@ impl Writer<'_> {
                     ("additionalProperties", J::Raw("false".to_owned())),
                 ])
             }
-            Type::Map(k, v) => {
-                let mut pairs = vec![
-                    ("type", J::Str("object".to_owned())),
-                    ("additionalProperties", self.schema(*v, &env, d)?),
-                ];
-                match resolve(self.p, *k, &env)?.0 {
-                    Type::Int => pairs.push((
-                        "propertyNames",
-                        J::Obj(vec![("pattern", J::Str("^-?[0-9]+$".to_owned()))]),
-                    )),
-                    Type::Bool => pairs.push((
-                        "propertyNames",
-                        J::Obj(vec![(
-                            "enum",
-                            J::Arr(vec![J::Str("false".to_owned()), J::Str("true".to_owned())]),
-                        )]),
-                    )),
-                    Type::Enum(id, _) => {
-                        let names = self
-                            .p
-                            .enums
-                            .get(*id as usize)
-                            .map(|en| {
-                                en.variants
-                                    .iter()
-                                    .map(|v| J::Str(v.json.to_string()))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        pairs.push(("propertyNames", J::Obj(vec![("enum", J::Arr(names))])));
-                    }
-                    _ => {}
-                }
-                J::Obj(pairs)
-            }
+            Type::Map(k, v) => self.map_body(*k, *v, &env, d)?,
             Type::Enum(e, args) => self.enum_body(*e, args, &env, d)?,
             _ => {
                 return Err(not_schemaable(
@@ -491,6 +466,43 @@ impl Writer<'_> {
                 ));
             }
         })
+    }
+
+    /// An object keyed by `k`'s names, its values of `v`.
+    fn map_body(&mut self, k: u32, v: u32, env: &Env, d: usize) -> Result<J, Fault> {
+        let mut pairs = vec![
+            ("type", J::Str("object".to_owned())),
+            ("additionalProperties", self.schema(v, env, d)?),
+        ];
+        match resolve(self.p, k, env)?.0 {
+            Type::Int => pairs.push((
+                "propertyNames",
+                J::Obj(vec![("pattern", J::Str("^-?[0-9]+$".to_owned()))]),
+            )),
+            Type::Bool => pairs.push((
+                "propertyNames",
+                J::Obj(vec![(
+                    "enum",
+                    J::Arr(vec![J::Str("false".to_owned()), J::Str("true".to_owned())]),
+                )]),
+            )),
+            Type::Enum(id, _) => {
+                let names = self
+                    .p
+                    .enums
+                    .get(*id as usize)
+                    .map(|en| {
+                        en.variants
+                            .iter()
+                            .map(|v| J::Str(v.json.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                pairs.push(("propertyNames", J::Obj(vec![("enum", J::Arr(names))])));
+            }
+            _ => {}
+        }
+        Ok(J::Obj(pairs))
     }
 
     fn enum_body(&mut self, e: u32, args: &[u32], outer: &Env, depth: usize) -> Result<J, Fault> {

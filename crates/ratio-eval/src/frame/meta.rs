@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use super::scope::{BudgetKind, Paths, SeesItem};
-use super::stack::FrameStack;
+use super::scope::{BudgetKind, Paths, Scope, SeesItem};
+use super::stack::{FrameCtx, FrameStack};
 use crate::error::{Kind, RtError, raise};
 use crate::heap::Heap;
 use crate::labels::Labels;
@@ -72,10 +72,6 @@ fn list(heap: &Heap, items: Vec<Value>) -> Result<Value, Fault> {
 }
 
 /// The value `builtin` reads from the top frame.
-#[allow(
-    clippy::too_many_lines,
-    reason = "a table of the frame built-ins: one arm per built-in"
-)]
 pub(crate) fn answer(
     p: &Prepared,
     heap: &Heap,
@@ -84,39 +80,10 @@ pub(crate) fn answer(
     builtin: &str,
 ) -> Result<Value, Fault> {
     let top = frames.top();
-    let ctx = &top.ctx;
-    let s = &ctx.scope;
+    let s = &top.ctx.scope;
     match builtin {
         "meta.depth" => Ok(int(u64::from(s.depth))),
-        "meta.frame" => {
-            let model = match &ctx.settings.model {
-                Some(m) => m.clone(),
-                None => unit_variant(p, "ModelRef", "session")?,
-            };
-            let title = match &ctx.settings.title {
-                Some(t) => t.clone(),
-                None => text(heap, &ctx.harness)?,
-            };
-            record(
-                heap,
-                vec![
-                    ("attended", Value::bool(s.attended)),
-                    ("context", unit_variant(p, "ContextMode", s.context.name())?),
-                    ("depth", int(u64::from(s.depth))),
-                    (
-                        "effort",
-                        ctx.settings.effort.clone().unwrap_or_else(Value::none),
-                    ),
-                    ("name", text(heap, &ctx.harness)?),
-                    ("location", unit_variant(p, "Location", s.location.name())?),
-                    ("mode", unit_variant(p, "PermissionMode", s.mode.name())?),
-                    ("model", model),
-                    ("path", text(heap, &ctx.path)?),
-                    ("title", title),
-                    ("tools", int(s.tools.len() as u64)),
-                ],
-            )
-        }
+        "meta.frame" => frame_record(p, heap, &top.ctx),
         "meta.caller" => match &top.caller {
             None => Ok(Value::none()),
             Some(c) => record(
@@ -127,77 +94,120 @@ pub(crate) fn answer(
                 ],
             ),
         },
-        "meta.limits" => {
-            let mut budget = Vec::new();
-            for k in BudgetKind::ALL {
-                let v = match (k, s.budget.get(k)) {
-                    (_, None) => Value::none(),
-                    (BudgetKind::Cost, Some(c)) => {
-                        Value::money(i64::try_from(c).unwrap_or(i64::MAX))
-                    }
-                    (BudgetKind::Wall, Some(w)) => {
-                        Value::duration(i64::try_from(w).unwrap_or(i64::MAX))
-                    }
-                    (_, Some(n)) => int(n),
-                };
-                budget.push((k.name(), v));
-            }
-            record(
-                heap,
-                vec![
-                    ("budget", record(heap, budget)?),
-                    ("depth", int(u64::from(s.max_depth))),
-                    ("heap", int(s.heap.unwrap_or(heap_limit).min(heap_limit))),
-                    ("width", int(u64::from(s.width))),
-                ],
-            )
-        }
-        "meta.permissions" => {
-            let session = &frames.session_scope().rules;
-            let mut rules = Vec::new();
-            for (action, set, base) in [
-                ("deny", &s.rules.deny, &session.deny),
-                ("ask", &s.rules.ask, &session.ask),
-            ] {
-                for r in set.difference(base) {
-                    rules.push(record(
-                        heap,
-                        vec![
-                            ("action", unit_variant(p, "RuleAction", action)?),
-                            ("rule", text(heap, r)?),
-                        ],
-                    )?);
-                }
-            }
-            let paths = match &s.paths {
-                Paths::Any => Value::none(),
-                Paths::Within(fs) => list(
-                    heap,
-                    fs.iter()
-                        .map(|f| text(heap, &f.to_string()))
-                        .collect::<Result<_, _>>()?,
-                )?,
-            };
-            let tools = s
-                .tools
-                .iter()
-                .map(|t| text(heap, &t.to_string()))
-                .collect::<Result<_, _>>()?;
-            record(
-                heap,
-                vec![
-                    ("extra_rules", list(heap, rules)?),
-                    ("location", unit_variant(p, "Location", s.location.name())?),
-                    ("mode", unit_variant(p, "PermissionMode", s.mode.name())?),
-                    ("paths", paths),
-                    ("tools", list(heap, tools)?),
-                ],
-            )
-        }
+        "meta.limits" => limits_record(heap, s, heap_limit),
+        "meta.permissions" => permissions_record(p, heap, frames, s),
         _ => Err(Fault::Invalid(format!(
             "`{builtin}` is not a frame reading"
         ))),
     }
+}
+
+/// The `meta.frame` record of the top frame's context.
+fn frame_record(p: &Prepared, heap: &Heap, ctx: &FrameCtx) -> Result<Value, Fault> {
+    let s = &ctx.scope;
+    let model = match &ctx.settings.model {
+        Some(m) => m.clone(),
+        None => unit_variant(p, "ModelRef", "session")?,
+    };
+    let title = match &ctx.settings.title {
+        Some(t) => t.clone(),
+        None => text(heap, &ctx.harness)?,
+    };
+    record(
+        heap,
+        vec![
+            ("attended", Value::bool(s.attended)),
+            ("context", unit_variant(p, "ContextMode", s.context.name())?),
+            ("depth", int(u64::from(s.depth))),
+            (
+                "effort",
+                ctx.settings.effort.clone().unwrap_or_else(Value::none),
+            ),
+            ("name", text(heap, &ctx.harness)?),
+            ("location", unit_variant(p, "Location", s.location.name())?),
+            ("mode", unit_variant(p, "PermissionMode", s.mode.name())?),
+            ("model", model),
+            ("path", text(heap, &ctx.path)?),
+            ("title", title),
+            ("tools", int(s.tools.len() as u64)),
+        ],
+    )
+}
+
+/// The `meta.limits` record of a scope.
+fn limits_record(heap: &Heap, s: &Scope, heap_limit: u64) -> Result<Value, Fault> {
+    let budget = BudgetKind::ALL
+        .into_iter()
+        .map(|k| {
+            let v = match (k, s.budget.get(k)) {
+                (_, None) => Value::none(),
+                (BudgetKind::Cost, Some(c)) => Value::money(i64::try_from(c).unwrap_or(i64::MAX)),
+                (BudgetKind::Wall, Some(w)) => {
+                    Value::duration(i64::try_from(w).unwrap_or(i64::MAX))
+                }
+                (_, Some(n)) => int(n),
+            };
+            (k.name(), v)
+        })
+        .collect();
+    record(
+        heap,
+        vec![
+            ("budget", record(heap, budget)?),
+            ("depth", int(u64::from(s.max_depth))),
+            ("heap", int(s.heap.unwrap_or(heap_limit).min(heap_limit))),
+            ("width", int(u64::from(s.width))),
+        ],
+    )
+}
+
+/// The `meta.permissions` record of a scope: the rules added since the session's.
+fn permissions_record(
+    p: &Prepared,
+    heap: &Heap,
+    frames: &FrameStack,
+    s: &Scope,
+) -> Result<Value, Fault> {
+    let session = &frames.session_scope().rules;
+    let mut rules = Vec::new();
+    for (action, set, base) in [
+        ("deny", &s.rules.deny, &session.deny),
+        ("ask", &s.rules.ask, &session.ask),
+    ] {
+        for r in set.difference(base) {
+            rules.push(record(
+                heap,
+                vec![
+                    ("action", unit_variant(p, "RuleAction", action)?),
+                    ("rule", text(heap, r)?),
+                ],
+            )?);
+        }
+    }
+    let paths = match &s.paths {
+        Paths::Any => Value::none(),
+        Paths::Within(fs) => list(
+            heap,
+            fs.iter()
+                .map(|f| text(heap, &f.to_string()))
+                .collect::<Result<_, _>>()?,
+        )?,
+    };
+    let tools = s
+        .tools
+        .iter()
+        .map(|t| text(heap, &t.to_string()))
+        .collect::<Result<_, _>>()?;
+    record(
+        heap,
+        vec![
+            ("extra_rules", list(heap, rules)?),
+            ("location", unit_variant(p, "Location", s.location.name())?),
+            ("mode", unit_variant(p, "PermissionMode", s.mode.name())?),
+            ("paths", paths),
+            ("tools", list(heap, tools)?),
+        ],
+    )
 }
 
 /// `question(text, options)`: a `Question` error to raise (chapter 06, `control`). Both

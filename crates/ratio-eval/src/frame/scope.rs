@@ -946,6 +946,101 @@ fn denied(dimension: Dimension, message: String) -> Refusal {
     }
 }
 
+/// The tools a frame keeps: the parent's, met with the request's needs and wants.
+fn attenuate_tools(parent: &Scope, request: &Request) -> Result<ToolSet, Refusal> {
+    let Some(req) = &request.tools else {
+        return Ok(parent.tools.clone());
+    };
+    if let Some(need) = req.need.iter().find(|need| {
+        parent
+            .tools
+            .meet(&ToolSet::of([(*need).clone()]))
+            .is_empty()
+    }) {
+        return Err(denied(
+            Dimension::Tools,
+            format!("the caller does not have the tool `{need}`"),
+        ));
+    }
+    let asked = ToolSet::of(req.need.iter().chain(req.want.iter()).cloned());
+    Ok(parent.tools.meet(&asked))
+}
+
+/// The location a frame keeps; a local caller cannot ask for the cloud.
+fn attenuate_location(parent: &Scope, request: &Request) -> Result<Location, Refusal> {
+    match request.location {
+        Some(Location::Cloud) if parent.location == Location::Local => Err(denied(
+            Dimension::Location,
+            "the caller is confined to local models".to_owned(),
+        )),
+        Some(l) => Ok(l.meet(parent.location)),
+        None => Ok(parent.location),
+    }
+}
+
+/// The `sees` items a frame keeps: what its kind and context inherit, patched by the request,
+/// met with the parent's.
+fn attenuate_sees(
+    parent: &Scope,
+    request: &Request,
+    kind: FrameKind,
+    context: Context,
+) -> Result<Sees, Refusal> {
+    let base = match (kind, context) {
+        (FrameKind::Entry | FrameKind::Block, _) | (FrameKind::Harness, Context::Fork) => {
+            parent.sees
+        }
+        (FrameKind::Harness, _) => Sees::NONE,
+    };
+    if let Some(item) = SeesItem::ALL
+        .into_iter()
+        .find(|&i| request.sees.set.has(i) && !parent.sees.has(i))
+    {
+        return Err(denied(
+            Dimension::Sees,
+            format!("the caller does not see `{}`", item.name()),
+        ));
+    }
+    Ok(Sees(base.union(request.sees.set).0 & !request.sees.clear.0).meet(parent.sees))
+}
+
+/// The depth limit, width and heap limit a frame keeps: the request's, at most the parent's.
+fn attenuate_limits(parent: &Scope, request: &Request) -> (u32, u32, Option<u64>) {
+    let max_depth = request
+        .depth
+        .map_or(parent.max_depth, |d| d.min(parent.max_depth))
+        .min(MAX_DEPTH);
+    let width = request
+        .width
+        .map_or(parent.width, |w| w.min(parent.width))
+        .min(MAX_WIDTH);
+    let heap = match (request.heap, parent.heap) {
+        (Some(r), Some(p)) => Some(r.min(p)),
+        (r, p) => r.or(p),
+    };
+    (max_depth, width, heap)
+}
+
+/// The context a frame has: the request's, else its kind's default; the main conversation
+/// only where the parent allows it.
+fn attenuate_context(
+    parent: &Scope,
+    request: &Request,
+    kind: FrameKind,
+) -> Result<Context, Refusal> {
+    let context = request.context.unwrap_or(match kind {
+        FrameKind::Harness | FrameKind::Entry => Context::Fresh,
+        FrameKind::Block => parent.context,
+    });
+    if context == Context::Main && !main_allowed(parent, kind) {
+        return Err(denied(
+            Dimension::Context,
+            "only an entry's own frame may use the main conversation".to_owned(),
+        ));
+    }
+    Ok(context)
+}
+
 /// The scope of a frame of `kind` opened under `parent` with `request` (chapter 04, R10):
 /// each dimension is the meet of the parent's and the request, and each budget cap is also
 /// at most `room`, what the parent's ledgers have left.
@@ -955,10 +1050,6 @@ fn denied(dimension: Dimension, message: String) -> Refusal {
 /// `Budget { which: depth }` when a harness call would pass the parent's depth limit;
 /// `Denied { by: attenuation }` when a required tool, a `cloud` location, a `sees` item, an
 /// attended frame or the main conversation cannot be had.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the attenuation checks, one block per rule (chapter 03), in the order the spec lists them"
-)]
 pub fn attenuate(
     parent: &Scope,
     room: &Caps,
@@ -979,21 +1070,7 @@ pub fn attenuate(
             ),
         });
     }
-    let tools = match &request.tools {
-        None => parent.tools.clone(),
-        Some(req) => {
-            for need in req.need.iter() {
-                if parent.tools.meet(&ToolSet::of([need.clone()])).is_empty() {
-                    return Err(denied(
-                        Dimension::Tools,
-                        format!("the caller does not have the tool `{need}`"),
-                    ));
-                }
-            }
-            let asked = ToolSet::of(req.need.iter().chain(req.want.iter()).cloned());
-            parent.tools.meet(&asked)
-        }
-    };
+    let tools = attenuate_tools(parent, request)?;
     let mode = request.mode.map_or(parent.mode, |m| m.meet(parent.mode));
     let mut rules = parent.rules.clone();
     count(
@@ -1009,43 +1086,10 @@ pub fn attenuate(
         None => parent.paths.clone(),
         Some(folders) => Paths::of(folders.iter().cloned()).meet(&parent.paths),
     };
-    let location = match request.location {
-        Some(Location::Cloud) if parent.location == Location::Local => {
-            return Err(denied(
-                Dimension::Location,
-                "the caller is confined to local models".to_owned(),
-            ));
-        }
-        Some(l) => l.meet(parent.location),
-        None => parent.location,
-    };
+    let location = attenuate_location(parent, request)?;
     let budget = request.budget.meet(&parent.budget).meet(room);
-    let context = request.context.unwrap_or(match kind {
-        FrameKind::Harness | FrameKind::Entry => Context::Fresh,
-        FrameKind::Block => parent.context,
-    });
-    if context == Context::Main && !main_allowed(parent, kind) {
-        return Err(denied(
-            Dimension::Context,
-            "only an entry's own frame may use the main conversation".to_owned(),
-        ));
-    }
-    let base = match (kind, context) {
-        (FrameKind::Entry | FrameKind::Block, _) | (FrameKind::Harness, Context::Fork) => {
-            parent.sees
-        }
-        (FrameKind::Harness, _) => Sees::NONE,
-    };
-    if let Some(item) = SeesItem::ALL
-        .into_iter()
-        .find(|&i| request.sees.set.has(i) && !parent.sees.has(i))
-    {
-        return Err(denied(
-            Dimension::Sees,
-            format!("the caller does not see `{}`", item.name()),
-        ));
-    }
-    let sees = Sees(base.union(request.sees.set).0 & !request.sees.clear.0).meet(parent.sees);
+    let context = attenuate_context(parent, request, kind)?;
+    let sees = attenuate_sees(parent, request, kind, context)?;
     if request.attended == Some(true) && !parent.attended {
         return Err(denied(
             Dimension::Attended,
@@ -1053,18 +1097,7 @@ pub fn attenuate(
         ));
     }
     let attended = parent.attended && request.attended.unwrap_or(true);
-    let max_depth = request
-        .depth
-        .map_or(parent.max_depth, |d| d.min(parent.max_depth))
-        .min(MAX_DEPTH);
-    let width = request
-        .width
-        .map_or(parent.width, |w| w.min(parent.width))
-        .min(MAX_WIDTH);
-    let heap = match (request.heap, parent.heap) {
-        (Some(r), Some(p)) => Some(r.min(p)),
-        (r, p) => r.or(p),
-    };
+    let (max_depth, width, heap) = attenuate_limits(parent, request);
     Ok(Scope {
         tools,
         mode,

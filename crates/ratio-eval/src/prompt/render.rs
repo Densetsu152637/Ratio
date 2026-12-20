@@ -430,43 +430,10 @@ impl<'a> Renderer<'a> {
             let labels = s.values.iter().fold(own, |l, x| l | x.quick());
             let text = |i: usize| s.values.get(i).and_then(Value::as_text);
             if let Some((_, ty)) = &s.format {
-                let Some(ty) = ty else {
-                    return Err(RenderError::Invalid(
-                        "a `format` section whose type was not resolved".to_owned(),
-                    ));
-                };
-                let (schema, used) = crate::schema::schema_text(self.p, *ty);
-                self.work = self.work.saturating_add(used);
-                let schema = schema.map_err(|f| RenderError::Invalid(format!("{f:?}")))?;
-                return self.format(&schema);
+                return self.format_section(*ty);
             }
             match s.kind {
-                SectionKind::System => match s.values.first() {
-                    Some(x) if matches!(x.repr, Repr::Prompt(_)) => {
-                        // A trusted prompt as the system prompt: its whole text.
-                        let mut inner = Renderer::new(self.p);
-                        inner.prompt_parts(x)?;
-                        self.work = self.work.saturating_add(inner.work);
-                        let mut all = inner.out.system;
-                        for m in inner.out.messages {
-                            all.extend(m.parts);
-                        }
-                        // Only a trusted prompt may be a system prompt (the checker's rule,
-                        // held here too): nothing framed or prior reaches the system message.
-                        if all.iter().any(|p| !p.trusted) {
-                            return Err(RenderError::Invalid(
-                                "an untrusted prompt as a system prompt".to_owned(),
-                            ));
-                        }
-                        let t = join(&all);
-                        self.system(&t, labels)?;
-                    }
-                    Some(x) => {
-                        let t = x.as_text().unwrap_or_default();
-                        self.system(t, labels)?;
-                    }
-                    None => {}
-                },
+                SectionKind::System => self.system_section(s.values.first(), labels)?,
                 SectionKind::Instruct | SectionKind::Task => {
                     let name = if s.kind == SectionKind::Task {
                         "task"
@@ -523,6 +490,45 @@ impl<'a> Renderer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// A `format` section: the schema of its type, which must be resolved.
+    fn format_section(&mut self, ty: Option<u32>) -> Result<(), RenderError> {
+        let Some(ty) = ty else {
+            return Err(RenderError::Invalid(
+                "a `format` section whose type was not resolved".to_owned(),
+            ));
+        };
+        let (schema, used) = crate::schema::schema_text(self.p, ty);
+        self.work = self.work.saturating_add(used);
+        let schema = schema.map_err(|f| RenderError::Invalid(format!("{f:?}")))?;
+        self.format(&schema)
+    }
+
+    /// A `system` section: a text, or a trusted prompt as the system prompt (its whole text).
+    fn system_section(&mut self, value: Option<&Value>, labels: Labels) -> Result<(), RenderError> {
+        match value {
+            Some(x) if matches!(x.repr, Repr::Prompt(_)) => {
+                let mut inner = Renderer::new(self.p);
+                inner.prompt_parts(x)?;
+                self.work = self.work.saturating_add(inner.work);
+                let mut all = inner.out.system;
+                for m in inner.out.messages {
+                    all.extend(m.parts);
+                }
+                // Only a trusted prompt may be a system prompt (the checker's rule, held here
+                // too): nothing framed or prior reaches the system message.
+                if all.iter().any(|p| !p.trusted) {
+                    return Err(RenderError::Invalid(
+                        "an untrusted prompt as a system prompt".to_owned(),
+                    ));
+                }
+                let t = join(&all);
+                self.system(&t, labels)
+            }
+            Some(x) => self.system(x.as_text().unwrap_or_default(), labels),
+            None => Ok(()),
+        }
     }
 
     /// The sections of a prompt (a nested one, without the no-content check).

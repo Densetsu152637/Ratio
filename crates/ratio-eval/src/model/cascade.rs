@@ -223,6 +223,21 @@ fn with_model(
     Ok(rec(heap, fields)?.with_labels(labels))
 }
 
+/// The `min_confidence` argument: none, or a float from 0 to 1.
+fn min_confidence(c: &Ctx) -> Result<Option<f64>, RtError> {
+    match arg(c, "min_confidence").filter(|m| !m.is_none()) {
+        None => Ok(None),
+        Some(m) => match m.as_float() {
+            Some(x) if (0.0..=1.0).contains(&x) => Ok(Some(x)),
+            _ => Err(invalid(
+                c,
+                "`min_confidence` must be from 0 to 1",
+                m.quick(),
+            )),
+        },
+    }
+}
+
 /// Starts `model.cascade`: its arguments checked before any model call.
 ///
 /// # Errors
@@ -241,19 +256,7 @@ pub(crate) fn start(c: Ctx, heap: &Heap) -> Result<Box<dyn Task>, RtError> {
             Labels::NONE,
         ));
     }
-    let min = match arg(&c, "min_confidence").filter(|m| !m.is_none()) {
-        None => None,
-        Some(m) => match m.as_float() {
-            Some(x) if (0.0..=1.0).contains(&x) => Some(x),
-            _ => {
-                return Err(invalid(
-                    &c,
-                    "`min_confidence` must be from 0 to 1",
-                    m.quick(),
-                ));
-            }
-        },
-    };
+    let min = min_confidence(&c)?;
     let accept = arg(&c, "accept").filter(|a| !a.is_none());
     if accept.is_none() && min.is_none() {
         return Err(invalid(

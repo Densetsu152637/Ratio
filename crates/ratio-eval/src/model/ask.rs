@@ -608,32 +608,30 @@ impl ModelTask {
         })))
     }
 
-    fn answered(&mut self, cx: &mut Cx<'_>, req: Req, answer: &Value) -> Result<TaskStep, RtError> {
-        self.labels |= answer.quick();
-        // The mechanism the host claims is checked against what was sent: a claim for a
-        // request without a schema, or none for one that required it, breaks the host contract.
+    /// The mechanism the host claims, checked against what was sent: a claim for a request
+    /// without a schema, or none for one that required it, breaks the host contract.
+    fn claimed_mechanism(&self, answer: &Value) -> Result<Option<crate::host::Mechanism>, RtError> {
         let mechanism = crate::host::bridge::answer_mechanism(answer)
             .map_err(|m| util::invalid(&self.c, &m, self.labels))?;
         let unsupported =
             |m: &str| raise(&self.c.p, Kind::Unsupported, m, Labels::NONE, self.c.loc);
         match (mechanism, self.sent) {
-            (Some(m), (false, _)) => {
-                return Err(unsupported(&format!(
-                    "the host says `{}` enforced a schema `{}` did not send",
-                    m.name(),
-                    self.c.builtin
-                )));
-            }
-            (None, (_, true)) => {
-                return Err(unsupported(&format!(
-                    "the host answered `{}`'s `decoding: constrained` request without enforcing \
-                     its schema",
-                    self.c.builtin
-                )));
-            }
-            _ => {}
+            (Some(m), (false, _)) => Err(unsupported(&format!(
+                "the host says `{}` enforced a schema `{}` did not send",
+                m.name(),
+                self.c.builtin
+            ))),
+            (None, (_, true)) => Err(unsupported(&format!(
+                "the host answered `{}`'s `decoding: constrained` request without enforcing                  its schema",
+                self.c.builtin
+            ))),
+            _ => Ok(mechanism),
         }
-        self.mechanism = mechanism;
+    }
+
+    fn answered(&mut self, cx: &mut Cx<'_>, req: Req, answer: &Value) -> Result<TaskStep, RtError> {
+        self.labels |= answer.quick();
+        self.mechanism = self.claimed_mechanism(answer)?;
         if req.rated {
             self.add_usage(answer);
         }
@@ -738,6 +736,58 @@ impl ModelTask {
         }
     }
 
+    /// Decodes the reply's first JSON span as the request asked: the value or its violations,
+    /// the quoted strings met (for a type holding quotes: the reply's JSON, its type and the
+    /// strings), and the span.
+    fn decode_reply(
+        &mut self,
+        cx: &mut Cx<'_>,
+        raw: &str,
+        decode: Decode,
+        bare: bool,
+    ) -> Result<Decoded, RtError> {
+        let mut span = None;
+        let mut quoted: Option<Quoted> = None;
+        let decoded = match first_json_span(cx, raw, bare, self.labels) {
+            Ok((j, s)) => {
+                span = s;
+                match decode {
+                    // The shape first: the quotes are checked only once the reply is valid
+                    // without them, so a reply is never repaired for a quote a schema failure
+                    // hides.
+                    Decode::At(ty) if self.quotes.is_some() => {
+                        match crate::json::decode_quoted(
+                            cx.p,
+                            cx.heap,
+                            &j,
+                            ty,
+                            QuoteMode::Shape(Vec::new()),
+                        ) {
+                            Ok((Ok(v), mode)) => {
+                                let strings = match mode {
+                                    QuoteMode::Shape(list) => list,
+                                    _ => Vec::new(),
+                                };
+                                quoted = Some((j, ty, strings));
+                                Ok(v)
+                            }
+                            Ok((Err(v), _)) => Err(v),
+                            Err(f) => return Err(util::fault(&self.c, f, self.labels)),
+                        }
+                    }
+                    Decode::At(ty) => match crate::json::decode(cx.p, cx.heap, &j, ty) {
+                        Ok(Ok(v)) => Ok(v),
+                        Ok(Err(v)) => Err(v),
+                        Err(f) => return Err(util::fault(&self.c, f, self.labels)),
+                    },
+                    Decode::Custom => self.job.decode(cx, &self.c, &j),
+                }
+            }
+            Err(e) => Err(vec![e]),
+        };
+        Ok((decoded, quoted, span))
+    }
+
     fn parsed(
         &mut self,
         cx: &mut Cx<'_>,
@@ -752,47 +802,8 @@ impl ModelTask {
                 self.labels,
             ));
         };
-        let mut span = None;
         let raw = text.as_text().unwrap_or_default();
-        // For a type holding quotes: the reply's JSON and type, and the quote strings met.
-        let mut quoted: Option<(Value, u32, Vec<Value>)> = None;
-        let decoded = match first_json_span(cx, raw, *bare, self.labels) {
-            Ok((j, s)) => {
-                span = s;
-                match decode {
-                    // The shape first: the quotes are checked only once the reply is valid
-                    // without them, so a reply is never repaired for a quote a schema failure
-                    // hides.
-                    Decode::At(ty) if self.quotes.is_some() => {
-                        match crate::json::decode_quoted(
-                            cx.p,
-                            cx.heap,
-                            &j,
-                            *ty,
-                            QuoteMode::Shape(Vec::new()),
-                        ) {
-                            Ok((Ok(v), mode)) => {
-                                let strings = match mode {
-                                    QuoteMode::Shape(list) => list,
-                                    _ => Vec::new(),
-                                };
-                                quoted = Some((j, *ty, strings));
-                                Ok(v)
-                            }
-                            Ok((Err(v), _)) => Err(v),
-                            Err(f) => return Err(util::fault(&self.c, f, self.labels)),
-                        }
-                    }
-                    Decode::At(ty) => match crate::json::decode(cx.p, cx.heap, &j, *ty) {
-                        Ok(Ok(v)) => Ok(v),
-                        Ok(Err(v)) => Err(v),
-                        Err(f) => return Err(util::fault(&self.c, f, self.labels)),
-                    },
-                    Decode::Custom => self.job.decode(cx, &self.c, &j),
-                }
-            }
-            Err(e) => Err(vec![e]),
-        };
+        let (decoded, quoted, span) = self.decode_reply(cx, raw, *decode, *bare)?;
         self.last_text = Some(text.clone());
         let decoded = decoded.and_then(|v| {
             let problems = self.job.check(&self.c, &v);
@@ -1004,6 +1015,16 @@ impl Task for ModelTask {
 
 /// The most candidate positions the reply is searched at for its first JSON value.
 const CANDIDATES: usize = 32;
+
+/// A reply's JSON, its type and the quote strings met in it.
+type Quoted = (Value, u32, Vec<Value>);
+
+/// A decoded reply: the value or its violations, the quotes met and the JSON span.
+type Decoded = (
+    Result<Value, Vec<String>>,
+    Option<Quoted>,
+    Option<(usize, usize)>,
+);
 
 /// The first JSON value in a reply: the whole reply (inside a code fence, if it is fenced),
 /// else the first bracketed span that parses; with `bare`, a reply that holds none is taken as

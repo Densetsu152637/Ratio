@@ -120,6 +120,16 @@ pub(super) fn typed(
 /// The text-reply built-ins with a built-in prompt.
 pub(super) fn text_job(c: &Ctx) -> Result<Box<dyn Job>, RtError> {
     let mut pr = builtin_prompt(c)?;
+    text_parts(c, &mut pr)?;
+    Ok(Box::new(Simple::new(
+        Req::text(rerr(c, pr.finish())?),
+        Plain,
+        0,
+    )))
+}
+
+/// The parts and data of the text-reply built-in's prompt.
+fn text_parts(c: &Ctx, pr: &mut Prompt) -> Result<(), RtError> {
     match &*c.builtin {
         "model.rewrite" => {
             let ins = arg(c, "instruction").unwrap_or_default();
@@ -178,11 +188,7 @@ pub(super) fn text_job(c: &Ctx) -> Result<Box<dyn Job>, RtError> {
             )?;
         }
     }
-    Ok(Box::new(Simple::new(
-        Req::text(rerr(c, pr.finish())?),
-        Plain,
-        0,
-    )))
+    Ok(())
 }
 
 /// A criterion list as trusted lines: `- name (weight w): description`.
