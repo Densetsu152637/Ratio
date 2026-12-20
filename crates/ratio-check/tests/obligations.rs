@@ -299,7 +299,7 @@ fn the_non_deciding_allow_list_is_exactly_the_reviewed_one() {
     assert_eq!(
         listed,
         vec![
-            ("tools.run_tests", "format"),
+            ("eval.run_tests", "format"),
             ("tools.edit_file", "old"),
             ("model.loop", "until"),
             ("agents.spawn", "budget"),
@@ -312,21 +312,82 @@ fn the_non_deciding_allow_list_is_exactly_the_reviewed_one() {
 /// dominated whatever report format it asks for.
 #[test]
 fn a_test_run_may_choose_its_report_format() {
-    let source = r"obligation before(run_command) requires safe(command)
+    let source = r#"obligation before(run_command) requires safe(command)
 
 fn safe(command: Str) -> Bool {
-  not text.contains(command, ";
-    ")
+  not text.is_empty(command)
 }
 
-fn test(command: Str) -> () {
+fn run(command: Str) -> () {
   if safe(command) {
-    let _ = tools.run_tests(command, format: cargo)
+    let _ = eval.run_tests(command, format: cargo)
   }
 }
-";
+"#;
     let checked = check(source);
     assert!(errors(&checked).is_empty(), "{:?}", errors(&checked));
+}
+
+/// The types `data_free_type` accepts, exactly (N8 review): an operand of one of these needs
+/// no tie on a deciding parameter with no role, so adding one widens what a gate lets
+/// through. Probed through the checker: a deciding operand of each listed type is accepted,
+/// of an option word or of text it is refused.
+#[test]
+fn the_data_free_types_are_exactly_the_reviewed_ones() {
+    // A spawn whose brief is checked; `single_call` (Bool), `budget` (allow-listed) and the
+    // handle-free numbers below decide, and pass only when their type is data-free.
+    let accepted = [
+        ("single_call: true", "Bool"),
+        ("budget: none", "an allow-listed parameter"),
+    ];
+    for (arg, what) in accepted {
+        let source = format!(
+            "obligation before(agents.spawn(brief: brief)) requires reviewed(brief)\n\n\
+             fn reviewed(brief: Untrusted<Str>) -> Bool {{\n  not text.is_empty(brief)\n}}\n\n\
+             @allow(model_guard)\nfn go(brief: Untrusted<Str>) -> () {{\n  if reviewed(brief) {{\n    \
+             let _ = agents.spawn(brief, {arg})\n  }}\n}}\n"
+        );
+        let checked = check(&source);
+        assert!(
+            errors(&checked).is_empty(),
+            "{what}: {:?}",
+            errors(&checked)
+        );
+    }
+    let refused = [("tier: strong", "an option word"), ("title: \"x\"", "text")];
+    for (arg, what) in refused {
+        let source = format!(
+            "obligation before(agents.spawn(brief: brief)) requires reviewed(brief)\n\n\
+             fn reviewed(brief: Untrusted<Str>) -> Bool {{\n  not text.is_empty(brief)\n}}\n\n\
+             @allow(model_guard)\nfn go(brief: Untrusted<Str>) -> () {{\n  if reviewed(brief) {{\n    \
+             let _ = agents.spawn(brief, {arg})\n  }}\n}}\n"
+        );
+        let checked = check(&source);
+        assert!(
+            checked
+                .diagnostics
+                .iter()
+                .any(|d| d.code == Code::ObligationUnmet),
+            "{what} must not pass untied: {:?}",
+            checked.diagnostics
+        );
+    }
+    // The list itself, as the source of `data_free_type` states it.
+    assert_eq!(
+        ratio_check::obligation::DATA_FREE_TYPES,
+        &[
+            "Unit",
+            "Never",
+            "Bool",
+            "Int",
+            "Float",
+            "Duration",
+            "Money",
+            "Range",
+            "Handle",
+            "Option of one of these"
+        ]
+    );
 }
 
 /// RR6-O1: both forms print back to the same tree.

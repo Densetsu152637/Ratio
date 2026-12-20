@@ -314,7 +314,7 @@ local as a pinned argument that equals the pinned path, is a part of it (the rec
 checked field) or is a field of it, but not a sibling field; or a literal equal to a pinned literal.
 The operand that ties the effect must also fill a parameter that **decides** what the effect
 does. Every parameter of every callee decides, except a short allow-list
-(`ratio_check::NON_DECIDING`, each entry justified and pinned by a test): `tools.run_tests`'s
+(`ratio_check::NON_DECIDING`, each entry justified and pinned by a test): `eval.run_tests`'s
 `format`, `tools.edit_file`'s `old`, `model.loop`'s `until` and `agents.spawn`'s `budget`, none of
 which can widen the effect or carry model text into it. A deciding operand with no role must hold
 no text (a number, a flag, a duration, a handle), so a checked step limit ties nothing and
@@ -339,7 +339,12 @@ as `agents.spawn`'s `access`) decides but stays out of the count for the default
 role it must be left to its default or be a value the gate read, so `agents.spawn(brief, access:
 write)` under `before(agents.spawn(brief: brief))` is undominated, as is a spawn that adds any
 `knowledge`, `title`, `tags`, `tier` or `effort` the check did not read. `format` is on the
-allow-list, so `tools.run_tests(command, format: cargo)` under a check of `command` is dominated. A role must name a deciding parameter of a
+allow-list, so `eval.run_tests(command, format: cargo)` under a check of `command` is dominated.
+**Residual.** A value with no text needs no tie, and that includes a handle (a `Conversation`, a
+running process): a patch may pass another handle of the same type for a deciding parameter with no
+role. A handle carries no model text into the effect, but it does choose which conversation or
+process the effect touches; an obligation that cares names a role for it (`model.loop(conv:
+conv)`). A role must name a deciding parameter of a
 built-in or engine tool kind, and its value must be one of the pinned arguments (`C0061`). The roles are part of the obligation's text, so of its key and hash. A site that is only named (a built-in as a function
 value) has no operands to tie and is never dominated.
 

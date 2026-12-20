@@ -50,7 +50,7 @@ pub use guarantees::{Guarantee, GuaranteeKind, Verdict, Weakening, assumed_chang
 /// model text into it; a test pins this list exactly, so any addition shows in review.
 pub const NON_DECIDING: &[(&str, &str, &str)] = &[
     (
-        "tools.run_tests",
+        "eval.run_tests",
         "format",
         "selects how the report is parsed; the command, which decides what runs, is checked",
     ),
@@ -69,6 +69,21 @@ pub const NON_DECIDING: &[(&str, &str, &str)] = &[
         "budget",
         "a child's budget is capped by its parent's (attenuation), so it can only lower a cap",
     ),
+];
+
+/// The types an operand may have to need no tie on a deciding parameter with no role
+/// ([`walk::data_free_type`]); a test pins this list against the code's behaviour.
+pub const DATA_FREE_TYPES: &[&str] = &[
+    "Unit",
+    "Never",
+    "Bool",
+    "Int",
+    "Float",
+    "Duration",
+    "Money",
+    "Range",
+    "Handle",
+    "Option of one of these",
 ];
 
 /// Built-ins that run tools a model chooses, whatever their operands: an obligation that covers

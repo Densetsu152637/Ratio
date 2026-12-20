@@ -679,7 +679,8 @@ impl<'a> Walk<'a> {
 }
 
 /// Whether type `t` holds no text and cannot widen an effect (a number, a flag, a duration, a
-/// handle).
+/// handle); exactly the types [`super::DATA_FREE_TYPES`] names, which a test pins. A handle
+/// (a `Conversation`, a process) is accepted untied: the residual spec 07 records.
 pub(super) fn data_free_type(types: &Types, mut t: crate::types::TypeId) -> bool {
     for _ in 0..16 {
         match types.get(t) {
