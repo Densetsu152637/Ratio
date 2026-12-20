@@ -268,7 +268,8 @@ impl Checker<'_> {
                 Code::HarnessReturn,
                 decl.name.span,
                 format!(
-                    "the harness `{}` needs a return type: a harness                      signature is a contract",
+                    "the harness `{}` needs a return type: a harness \
+                        signature is a contract",
                     decl.name.name
                 ),
             );

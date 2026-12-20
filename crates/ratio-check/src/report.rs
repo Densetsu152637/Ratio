@@ -237,11 +237,14 @@ impl Checked {
             ))
         } else if self.types.holds_quote(t) {
             Some(format!(
-                "the parameter `{name}` holds a `Quote`, which a model's JSON cannot                  give: only checking a reply against its evidence makes one"
+                "the parameter `{name}` holds a `Quote`, which a model's JSON cannot \
+                    give: only checking a reply against its evidence makes one"
             ))
         } else if self.types.holds_trusted_text(t) {
             Some(format!(
-                "the parameter `{name}` holds trusted text (`{}`): take it                  untrusted and convert it inside with an audited `trust` or                  `as_task`",
+                "the parameter `{name}` holds trusted text (`{}`): take it \
+                    untrusted and convert it inside with an audited `trust` or \
+                        `as_task`",
                 self.types.display(t)
             ))
         } else {

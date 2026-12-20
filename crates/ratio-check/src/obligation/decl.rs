@@ -89,7 +89,8 @@ fn pinned_args(decl: &ast::ObligationDecl, problems: &mut Vec<(Span, String)>) -
             (None, Some(c)) => args.push(c),
             _ => problems.push((
                 a.value.span,
-                "a pinned argument is positional and is a name, a field of one (`edit.path`)                  or a literal without interpolations"
+                "a pinned argument is positional and is a name, a field of one (`edit.path`) \
+                    or a literal without interpolations"
                     .to_owned(),
             )),
         }
@@ -237,7 +238,9 @@ impl Checker<'_> {
                 None => problems.push((
                     at,
                     format!(
-                        "`{text}` is no effect kind: write an effectful built-in's path                          (`agents.spawn`), an engine tool's name (`write_file`) or an effect                          class (`write`, `command`, `network`, `delegate`, `any_tool`)"
+                        "`{text}` is no effect kind: write an effectful built-in's path \
+                            (`agents.spawn`), an engine tool's name (`write_file`) or an effect \
+                                class (`write`, `command`, `network`, `delegate`, `any_tool`)"
                     ),
                 )),
             }
@@ -261,7 +264,8 @@ impl Checker<'_> {
             problems.push((
                 decl.check.span,
                 format!(
-                    "the check `{check_name}` must return `Bool`, the result that gates each                      effect"
+                    "the check `{check_name}` must return `Bool`, the result that gates each \
+                        effect"
                 ),
             ));
         }
