@@ -83,10 +83,15 @@ enum Callable {
 impl Checker<'_> {
     /// The name a model calls the `tool` item `name` in scope at `origin` by
     /// (`ratio__<package>__<tool>`), when `name` is one; `None` for anything else.
-    fn tool_item_name(&self, origin: Origin, name: &str) -> Option<String> {
+    pub(crate) fn tool_item_name(&self, origin: Origin, name: &str) -> Option<String> {
         let Some(Ok(r)) = self.scope_item(origin, name) else {
             return None;
         };
+        self.tool_ref_name(r)
+    }
+
+    /// The name a model calls the item `r` by, when it is a `tool` declaration.
+    pub(crate) fn tool_ref_name(&self, r: ItemRef) -> Option<String> {
         let ItemKind::Harness(decl) = &self.item(r).kind else {
             return None;
         };
@@ -96,6 +101,53 @@ impl Checker<'_> {
         let module = self.loaded.modules.get(m.0)?;
         decl.tool
             .then(|| module.package.name.tool_name(&decl.name.name))
+    }
+
+    /// A module `origin` imports that declares a `tool` named `name` (which `name` alone does
+    /// not reach): its path, for the message that refuses the bare name.
+    fn imported_tool(&self, origin: Origin, name: &str) -> Option<String> {
+        let Origin::Module(m) = origin else {
+            return None;
+        };
+        let module = self.loaded.modules.get(m.0)?;
+        module.imports.values().find_map(|t| {
+            let target = self.loaded.modules.get(t.0)?;
+            target
+                .ast
+                .items
+                .iter()
+                .any(|i| matches!(&i.kind, ItemKind::Harness(d) if d.tool && d.name.name == name))
+                .then(|| target.describe())
+        })
+    }
+
+    /// A bare name where a `ToolName` is expected (chapter 02, rule 10): a `tool` item in scope
+    /// names that Ratio tool, by the name a model calls it (R-HL/S1); a tool of an imported
+    /// module is reached by its path (`lib.find`), so its bare name is refused rather than read
+    /// as an engine tool's; any other bare name is an engine tool's.
+    fn tool_name_expr(&mut self, b: &mut Body, id: &Ident, span: Span) -> TypeId {
+        let origin = b.origin();
+        let name = if let Some(n) = self.tool_item_name(origin, &id.name) {
+            n
+        } else {
+            if let Some(module) = self.imported_tool(origin, &id.name) {
+                self.report(
+                    origin,
+                    Code::ToolDecl,
+                    span,
+                    format!(
+                        "`{0}` is not in scope, but `{module}` declares a tool `{0}`: write its \
+                         path (`<module>.{0}`) or import the name; a bare name here would mean \
+                         an engine tool",
+                        id.name
+                    ),
+                );
+                return TypeId::ERROR;
+            }
+            id.name.clone()
+        };
+        self.res(b, span, Res::Tool(name));
+        TypeId::TOOL_NAME
     }
 
     pub(crate) fn name_expr(
@@ -122,13 +174,7 @@ impl Checker<'_> {
                 };
             }
             if target == TypeId::TOOL_NAME {
-                // A `tool` item in scope names that Ratio tool, by the name a model calls it
-                // (R-HL/S1); any other bare name is an engine tool's.
-                let name = self
-                    .tool_item_name(origin, &id.name)
-                    .unwrap_or_else(|| id.name.clone());
-                self.res(b, span, Res::Tool(name));
-                return TypeId::TOOL_NAME;
+                return self.tool_name_expr(b, id, span);
             }
         }
         match self.scope_item(origin, &id.name) {

@@ -158,7 +158,12 @@ taint, effects, the authored rules), with these rules added, checked for every s
   `Secret` and no `Quote`, and has a JSON form a model could write;
 - its result type has a JSON form and holds no `Secret`;
 - its name, `ratio__<package>__<tool>` (the package's name with each `.` written `_`), is at
-  most 64 bytes and no other tool of the program has it.
+  most 64 bytes and no other tool of the program has it, and the tool's own name is no engine
+  tool's (a bare name in a `ToolSet` would otherwise mean the tool where the engine's was meant).
+
+A tool is never named in a configuration's `tools` (a harness's declared configuration, a call
+override, a `with` block): a frame's `tools` grants engine tools, and a Ratio tool is offered,
+never granted (`C0060`).
 
 The name, the description (the item's `///` documentation, each line's one leading space
 dropped, lines joined by line ends) and the parameter and result types are all in the package's
@@ -169,8 +174,10 @@ parameters without a default required, no other property.
 
 **Offering.** A `model.chat` (written out, or a step of `model.loop`) offers a Ratio tool when
 its `tools` argument names it: a bare `tool` item in scope written where a `ToolSet` or
-`ToolName` is expected names that tool (chapter 02, rule 10), as does its qualified name in a
-string. The engine's name wins a collision: a name the frame's tool set holds exactly, or that
+`ToolName` is expected names that tool (chapter 02, rule 10), as does an imported module's tool
+by its path (`lib.find`) and its qualified name in a string. The bare name of a tool that an
+imported module declares but that is not in scope is refused (`C0060`), never read as an engine
+tool's name. The engine's name wins a collision: a name the frame's tool set holds exactly, or that
 another entry of `tools` (a pattern) covers within the frame's tool set, stays an engine tool.
 Every other Ratio name is taken out of the engine set and sent as a spec beside the engine's
 (`HOST_API_VERSION` 7, chapter 10). A `tools` of `none` (the frame's offered set) offers no
@@ -180,12 +187,14 @@ calls, under the frame it runs in.
 **Routing.** `tools.dispatch` and `tools.dispatch_all` (written out, or a step of `model.loop`)
 send a call to a Ratio tool only when its name is one the last `model.chat` on that
 conversation offered; every other call, a Ratio name the chat did not offer included, goes to
-the engine as before (which refuses a tool it does not have). For each routed call, in the
-calls' order:
+the engine as before (which refuses a tool it does not have). A reply to a `model.chat` that
+offers no engine tool may call only the Ratio tools it offered (else `ModelFailed`, as for a
+request that offers no tools). For each routed call, in the calls' order:
 
 1. its arguments are decoded deep-`Untrusted` through the tool's parameter schemas, as
    `run_harness` decodes them (an unknown, repeated or missing argument, or one that does not
-   fit, gives a `failed` result and nothing runs);
+   fit, gives a `failed` result and nothing runs; a repeated key is found in the arguments as
+   the model wrote them, before the reader keeps one of its values);
 2. the tool runs as a child frame of the dispatching frame, attenuated like any harness call
    (chapter 04, R10), so it can do no more than that frame, and the engine checks every effect
    it makes;

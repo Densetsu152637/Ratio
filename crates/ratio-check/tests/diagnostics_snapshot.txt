@@ -758,12 +758,17 @@ taint/warn-needs-lookup-guard.ratio main.ratio C0039 21:13 this effect (write) i
 taint/warn-stated-guard.ratio main.ratio C0039 10:15 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 tests/script-in-const.ratio main.ratio C0016 6:22 calling `eval.script_model` makes effects, which a constant expression may not do
 tools/err-tool-collision lib.ratio C0060 4:10 the tool `find` is offered as `ratio__app__find`, which a tool in `user:app main.ratio` is offered as too
+tools/err-tool-config.ratio main.ratio C0060 15:10 the tool `read_file` has the name of an engine tool: in a `ToolSet` the bare name would mean this tool, not the engine's; rename it
+tools/err-tool-config.ratio main.ratio C0060 17:48 `ratio__app__lookup` is a Ratio tool: a frame's `tools` grants engine tools only; offer it in a `model.chat`'s or `model.loop`'s `tools`
+tools/err-tool-config.ratio main.ratio C0060 19:62 `ratio__app__lookup` is a Ratio tool: a frame's `tools` grants engine tools only; offer it in a `model.chat`'s or `model.loop`'s `tools`
+tools/err-tool-config.ratio main.ratio C0060 21:52 `ratio__app__lookup` is a Ratio tool: a frame's `tools` grants engine tools only; offer it in a `model.chat`'s or `model.loop`'s `tools`
 tools/err-tool-decl.ratio main.ratio C0060 12:6 the tool `private` must be `pub`: it is offered to models
 tools/err-tool-decl.ratio main.ratio C0060 14:1 the tool `entry` may not be an entry (`@task`): a model calls it as a function
 tools/err-tool-decl.ratio main.ratio C0024 17:10 the harness `no_result` needs a return type: a harness signature is a contract
 tools/err-tool-decl.ratio main.ratio C0060 19:34 the tool `gives_prompt` cannot be offered to models: its result has no JSON form to show the model (it is a prompt)
 tools/err-tool-decl.ratio main.ratio C0060 21:34 the tool `gives_secret` cannot be offered to models: its result holds a `Secret`, which never goes back to a model
 tools/err-tool-decl.ratio main.ratio C0060 23:10 the tool `a_name_far_too_long_to_offer_to_any_model_api_at_all_whatever` is offered as `ratio__app__a_name_far_too_long_to_offer_to_any_model_api_at_all_whatever`, which is longer than 64 bytes
+tools/err-tool-imported main.ratio C0060 9:79 `find` is not in scope, but `user:app lib.ratio` declares a tool `find`: write its path (`<module>.find`) or import the name; a bare name here would mean an engine tool
 tools/err-tool-params.ratio main.ratio C0060 21:15 the tool `text` cannot be offered to models: its parameter `x` holds trusted text (`Str`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
 tools/err-tool-params.ratio main.ratio C0060 23:15 the tool `user` cannot be offered to models: its parameter `x` holds trusted text (`UserText`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
 tools/err-tool-params.ratio main.ratio C0060 25:16 the tool `brief` cannot be offered to models: its parameter `x` holds trusted text (`Brief`), but every argument a model writes is untrusted: take it as `Untrusted<…>`

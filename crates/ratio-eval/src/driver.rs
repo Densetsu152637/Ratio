@@ -2065,6 +2065,11 @@ impl Scheduler {
                     .field("model")
                     .and_then(|m| m.as_text().map(str::to_owned))
                     .unwrap_or_default();
+                crate::ratio_tools::note_repeats(
+                    self.machine_of(id).shared(),
+                    &f.req,
+                    &reply.tool_calls,
+                );
                 crate::model::chat_reply_value(self.machine_of(id).prepared(), &reply, &model)
             }
             // A typed tool answer (`HOST_API_VERSION` 5) was taped as the host gave it: the

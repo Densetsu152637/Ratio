@@ -451,15 +451,33 @@ fn no_tool_calls(
     fut: HostFuture<Result<ModelResponse, HostError>>,
     builtin: &str,
 ) -> HostFuture<Result<ModelResponse, HostError>> {
+    only_tool_calls(fut, builtin, Vec::new())
+}
+
+/// A reply to a request that offered no engine tool, refused when it carries a call to any tool
+/// but the Ratio tools it offered (`allowed`, R-HL/S1; none for a request that offered no
+/// tools at all).
+fn only_tool_calls(
+    fut: HostFuture<Result<ModelResponse, HostError>>,
+    builtin: &str,
+    allowed: Vec<Arc<str>>,
+) -> HostFuture<Result<ModelResponse, HostError>> {
     let builtin = builtin.to_owned();
     Box::pin(async move {
         match fut.await {
-            Ok(r) if !r.tool_calls.is_empty() => Err(HostError::ModelFailed {
-                message: Labelled::new(
-                    format!("a reply to `{builtin}`, which offers no tools, carries tool calls"),
-                    r.text.labels,
-                ),
-            }),
+            Ok(r) if r.tool_calls.iter().any(|c| !allowed.contains(&c.name)) => {
+                let what = if allowed.is_empty() {
+                    "offers no tools"
+                } else {
+                    "offers only Ratio tools"
+                };
+                Err(HostError::ModelFailed {
+                    message: Labelled::new(
+                        format!("a reply to `{builtin}`, which {what}, carries other tool calls"),
+                        r.text.labels,
+                    ),
+                })
+            }
             other => other,
         }
     })
@@ -600,17 +618,21 @@ impl Host for Guard {
         if req.secret && !self.is_local(&frame, req.model.as_ref()) {
             return refused(refusal("a hosted model"));
         }
-        // A request that offers no tools (`model.chat_as`'s, or a `model.chat` offering the
-        // empty set and no Ratio tool) takes no tool calls.
-        let offers_none = req.ratio_tools.is_empty()
-            && req
-                .tools
-                .as_ref()
-                .is_some_and(crate::frame::ToolSet::is_empty);
+        // A request that offers no engine tool (`model.chat_as`'s, or a `model.chat` offering
+        // the empty set) takes no tool calls but to the Ratio tools it offers (R-HL/S1).
+        let offers_none = req
+            .tools
+            .as_ref()
+            .is_some_and(crate::frame::ToolSet::is_empty);
+        let ratio: Vec<Arc<str>> = req
+            .ratio_tools
+            .iter()
+            .map(|t| Arc::clone(&t.name))
+            .collect();
         let name = req.builtin.to_string();
         let fut = Arc::clone(&self.inner).chat(frame, cx, conv, req);
         if offers_none {
-            no_tool_calls(fut, &name)
+            only_tool_calls(fut, &name, ratio)
         } else {
             fut
         }

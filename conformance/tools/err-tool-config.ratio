@@ -1,0 +1,21 @@
+// expect: check-error C0060 at 15:10
+// expect: check-error C0060 at 17:48
+// expect: check-error C0060 at 19:62
+// expect: check-error C0060 at 21:52
+
+// A frame's `tools` grants engine tools; a Ratio tool is offered by a `model.chat`'s or
+// `model.loop`'s `tools`, never granted (its name in a frame would be an engine grant that
+// wins over it). A tool may not take an engine tool's name either: in a `ToolSet` the bare
+// name would mean the tool.
+
+/// Looks a word up.
+pub tool lookup(word: Untrusted<Str>) -> Untrusted<Str> { word }
+
+/// Shadows the engine's `read_file`.
+pub tool read_file(file: Untrusted<Str>) -> Int { 1 }
+
+harness declared() -> Int with { tools: [grep, lookup] } { 1 }
+
+harness wanted() -> Int with { tools: { need: [grep], want: [lookup] } } { 1 }
+
+fn overridden() -> Int { declared() with { tools: [lookup] } }

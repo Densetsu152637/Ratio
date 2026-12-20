@@ -110,10 +110,16 @@ impl Machine {
         if routed.is_empty() {
             return None;
         }
+        let repeated = routed
+            .iter()
+            .filter_map(|(c, _)| c.field("id")?.as_text().map(Arc::from))
+            .filter(|id: &Arc<str>| crate::ratio_tools::repeats(&self.shared, conv, id))
+            .collect();
         Some(Box::new(crate::ratio_tools::RouteTask::new(
             Arc::clone(builtin),
             args.to_vec(),
             routed,
+            repeated,
             site,
         )))
     }

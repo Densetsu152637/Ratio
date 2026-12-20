@@ -185,6 +185,46 @@ pub(crate) fn engine_names(tools: &Value, offered: &[RatioTool]) -> Value {
     Value::list(kept).unwrap_or_else(|_| tools.clone())
 }
 
+/// Notes the calls of a `model.chat` reply to an offered Ratio tool whose arguments text repeats
+/// a top-level key (`run_harness`'s rule): the reader that made the call's `arguments` kept one
+/// of the values, so the routing refuses the call rather than run it.
+pub(crate) fn note_repeats(
+    shared: &crate::control::Shared,
+    req: &crate::machine::EffectRequest,
+    calls: &[ToolCall],
+) {
+    if req.ratio_tools.is_empty() {
+        return;
+    }
+    let Some(conv) = conv_of(&req.args) else {
+        return;
+    };
+    let mut repeats = shared
+        .ratio_repeats
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for c in calls {
+        let offered = req.ratio_tools.iter().any(|t| t.name == c.name);
+        if offered && crate::args::repeated_key(&c.arguments.value).is_some() {
+            // Bounded: past the limit the call is still refused, since every call is noted
+            // before any is dispatched; a full set refuses every routed call (fails closed).
+            repeats.insert((conv, Arc::clone(&c.id)));
+        }
+    }
+}
+
+/// Whether the call `id` on `conv` repeats an argument key, or the record is full.
+pub(crate) fn repeats(shared: &crate::control::Shared, conv: i64, id: &str) -> bool {
+    let repeats = shared
+        .ratio_repeats
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    repeats.len() >= MAX_REPEATS || repeats.contains(&(conv, Arc::from(id)))
+}
+
+/// The most repeated-key calls remembered at once.
+const MAX_REPEATS: usize = 4096;
+
 /// The index of the hidden `answered` argument of a dispatch built-in's host call.
 pub(crate) fn answered_index(builtin: &str) -> Option<usize> {
     match builtin {
@@ -260,6 +300,8 @@ pub(crate) struct RouteTask {
     builtin: Arc<str>,
     args: Vec<Option<Value>>,
     routed: Vec<(Value, u32)>,
+    /// The routed calls whose arguments repeat a key: refused, never run.
+    repeated: Vec<Arc<str>>,
     next: usize,
     answered: Vec<ToolResult>,
     site: u32,
@@ -273,12 +315,14 @@ impl RouteTask {
         builtin: Arc<str>,
         args: Vec<Option<Value>>,
         routed: Vec<(Value, u32)>,
+        repeated: Vec<Arc<str>>,
         site: u32,
     ) -> RouteTask {
         RouteTask {
             builtin,
             args,
             routed,
+            repeated,
             next: 0,
             answered: Vec::new(),
             site,
@@ -292,7 +336,17 @@ impl RouteTask {
         while let Some((call, item)) = self.routed.get(self.next).cloned() {
             let labels = call.quick();
             let arguments = call.field("arguments").unwrap_or_default();
-            match crate::args::decode_object(cx.p, cx.heap, Entry(item), &arguments) {
+            let id = call_ref(&call).id;
+            let decoded = if self.repeated.contains(&id) {
+                Err(
+                    "the arguments repeat a key: which value counts would be the reader's choice"
+                        .to_owned(),
+                )
+            } else {
+                crate::args::decode_object(cx.p, cx.heap, Entry(item), &arguments)
+                    .map_err(|e| e.to_string())
+            };
+            match decoded {
                 Ok(values) => {
                     let n = cx.p.signatures.get(&item).map_or(0, |s| s.params.len());
                     let mut given: Vec<Option<Value>> = values

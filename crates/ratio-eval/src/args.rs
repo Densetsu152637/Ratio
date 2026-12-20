@@ -195,7 +195,7 @@ fn resolve_in(p: &Prepared, ty: u32, env: &[(String, u32)]) -> u32 {
 
 /// The first key the top-level object of `text` (valid JSON, already read) gives twice, with
 /// its index among the object's keys.
-fn repeated_key(text: &str) -> Option<(usize, String)> {
+pub(crate) fn repeated_key(text: &str) -> Option<(usize, String)> {
     let b = text.as_bytes();
     let mut depth = 0usize;
     let mut i = 0;

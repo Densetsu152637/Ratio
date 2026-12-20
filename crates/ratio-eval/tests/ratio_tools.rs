@@ -54,6 +54,17 @@ harness claims() -> [ToolResult] with { tools: [read_file, "dispatch", "ratio__a
 }
 fn collision() -> [ToolResult] { claims() }
 
+/// Reads a file the model names.
+pub tool reader(file: Untrusted<Str>) -> Untrusted<Str> { tools.read_file(file).text }
+
+fn reads() -> [ToolResult] {
+  let c = context.current()
+  let reply = model.chat(c, tools: [reader])
+  tools.dispatch_all(c, reply.tool_calls)
+}
+
+fn only_ratio() -> LoopResult { let c = context.current(); model.loop(c, tools: [lookup]) }
+
 fn written_out() -> [ToolResult] {
   let c = context.current()
   let reply = model.chat(c, tools: [lookup, read_file])
@@ -264,6 +275,8 @@ fn arguments_that_do_not_fit_are_a_failed_result_and_nothing_runs() {
         r#"{}"#,
         r#"{"word":"a","extra":1}"#,
         r#"[1]"#,
+        // A repeated key: the reader keeps one value, so the call is refused (F1).
+        r#"{"word":"a","word":"b"}"#,
     ] {
         let h = host(
             vec![with_calls(vec![call("b1", "ratio__app__lookup", args)])],
@@ -472,4 +485,94 @@ fn a_host_that_does_not_offer_ratio_tools_is_refused_at_load() {
         )
         .is_ok()
     );
+}
+
+#[test]
+fn a_reply_offered_only_ratio_tools_may_call_no_engine_tool() {
+    let p = support::prepared(SRC);
+    let h = host(
+        vec![with_calls(vec![call("e1", "read_file", r#"{"path":"a"}"#)])],
+        Vec::new(),
+    );
+    let got = shown(&p, &run(&p, "only_ratio", &h));
+    assert!(
+        got.starts_with("raise ModelFailed") && got.contains("offers only Ratio tools"),
+        "{got}"
+    );
+    assert!(h.seen().iter().all(|s| s.tool != "dispatch"), "nothing ran");
+}
+
+#[test]
+fn a_tool_never_hands_a_secret_to_the_model() {
+    let p = support::prepared(SRC);
+    let h = host(
+        vec![with_calls(vec![call(
+            "s1",
+            "ratio__app__reader",
+            r#"{"file":"keys.env"}"#,
+        )])],
+        Vec::new(),
+    );
+    h.secret_path("*.env").tool(
+        "read_file",
+        ToolClass::abort(false),
+        Behaviour::Reply(
+            Value::record(vec![
+                ("path", Value::text("keys.env")),
+                ("text", Value::text("TOP-SECRET")),
+                ("first_line", Value::int(1)),
+                ("last_line", Value::int(1)),
+                ("total_lines", Value::int(1)),
+                ("more", Value::bool(false)),
+            ])
+            .expect("a record"),
+        ),
+    );
+    let got = shown(&p, &run(&p, "reads", &h));
+    // Refused inside the tool (its frame sees no secrets) or at the dispatch (a secret sink):
+    // either way the secret text never reaches the host's dispatch or the program as a result.
+    assert!(!got.contains("TOP-SECRET"), "{got}");
+    let d = dispatches(&h);
+    let refused = got.starts_with("raise Denied")
+        || (!d.is_empty()
+            && d.iter()
+                .all(|(_, a)| !a.is_empty() && a.iter().all(|(_, o, _)| o == "denied")));
+    assert!(refused, "{got} {:?}", dispatches(&h));
+    for (_, answered) in dispatches(&h) {
+        for (_, outcome, text) in answered {
+            assert!(!text.contains("TOP-SECRET"), "{outcome}: {text}");
+        }
+    }
+}
+
+#[test]
+fn an_imported_tool_is_offered_by_its_path() {
+    let program = support::program_of(&[
+        (
+            "main.ratio",
+            r#"import "./lib.ratio"
+fn written_out() -> [ToolResult] {
+  let c = context.current()
+  let reply = model.chat(c, tools: [lib.find])
+  tools.dispatch_all(c, reply.tool_calls)
+}
+"#,
+        ),
+        (
+            "lib.ratio",
+            "/// Finds x.\npub tool find(x: Int) -> Int { x + 1 }\n",
+        ),
+    ]);
+    let p = ratio_eval::prepare(&program).expect("prepares");
+    let h = host(
+        vec![with_calls(vec![call(
+            "f1",
+            "ratio__app__find",
+            r#"{"x":41}"#,
+        )])],
+        Vec::new(),
+    );
+    let got = shown(&p, &run(&p, "written_out", &h));
+    assert!(got.contains(r#""text":"42""#), "{got}");
+    assert_eq!(&*h.chats()[0].ratio_tools[0].name, "ratio__app__find");
 }

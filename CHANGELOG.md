@@ -5,13 +5,27 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 
 ## 0.8.0 (unreleased)
 
-Spec drafts 0.48 and 0.49. A minor version: new public API (`Prepared::enum_value`), `HOST_API_VERSION` 6
-(the hard thinking cap, a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
+Spec drafts 0.48 to 0.50. A minor version: new public API (`Prepared::enum_value`, Ratio tools), `HOST_API_VERSION` 7
+(the hard thinking cap in 6 and Ratio tools in 7, each a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
 to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
 `context.pending` (an empty list when nothing is pending).
 
 ### Added
 
+- Ratio tools (R-HL/S1, spec draft 0.50): a harness declared with `tool` (`pub tool name(…) -> R`)
+  is a tool a model calls, named `ratio__<package>__<tool>`. Checked statically for every source
+  (`C0060`: `pub`, not an entry, `run_harness`'s parameter rules, a result with a JSON form and
+  no secret, a name of at most 64 bytes unique in the program and not an engine tool's, never
+  named in a frame's `tools`); its name, description and types are in the IR hash. A `model.chat`
+  (or `model.loop`) offers it when its `tools` names it (an imported one by its path, `lib.find`);
+  a dispatch routes a call only to a tool the conversation's last chat offered, decodes its
+  arguments deep-`Untrusted` (a repeated key is refused), and runs it as a child frame attenuated
+  like any harness call; the result goes back as a data-framed tool result. Host API 7:
+  `ChatRequest::ratio_tools`, `Host::offers_ratio_tools` (`StartError::RatioTools` on a host
+  without it), and a dispatch's `answered` results (`ToolInvocation::answered`), which the host
+  appends unchanged; a reply to a request that offers only Ratio tools may call no other tool.
+  Chosen over a host-side tool list because the tool's code, schema and authority stay in one
+  pinned package. No existing hash or tape changes.
 - Host API 6: the hard thinking cap. `ModelRequest::thinking_cap` and `ChatRequest::thinking_cap`
   carry `thinking.budget_tokens` (the call's `opts.thinking`, else the frame's `thinking`) to the
   host, which enforces it where its backend can (`Card::thinking_cap`); elsewhere the cap is

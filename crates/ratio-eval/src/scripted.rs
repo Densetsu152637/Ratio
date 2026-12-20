@@ -1117,7 +1117,9 @@ impl ScriptedHost {
         if answered.is_empty() {
             return r;
         }
-        // The other calls' scripted results, with the routed ones beside them.
+        // The other calls' scripted results, with the routed ones, in the calls' order (the
+        // order a host appends them to the conversation in).
+        let order = call.tool_calls().unwrap_or_default();
         r.and_then(|out| {
             let mut all = answered;
             match crate::host::tools_read_results(&out.value) {
@@ -1125,6 +1127,7 @@ impl ScriptedHost {
                 Some(Err(message)) => return Err(HostError::Invalid { message }),
                 None => return Ok(out),
             }
+            all.sort_by_key(|r| order.iter().position(|c| c.id == r.call_id));
             Ok(ToolOutcome::results(&all))
         })
     }

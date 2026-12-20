@@ -4555,13 +4555,40 @@ tools/err-tool-collision/main.ratio tokens=309f42838a780300 tree=f587f165ef71b8a
 tools/err-tool-collision/main.ratio@1/3 tokens=80758f3b60cfb4c3 tree=fdff643ffe941cdb dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-collision/main.ratio@2/3 tokens=dadab9fb3f7c7895 tree=7cc8d0a31af3a827 dump=1d8e98dfd11cd3fe print=6fecb5fcadd14d1d
   parse P0001 Span { start: 142, end: 142, line: 5, col: 8, end_line: 5, end_col: 8 } expected an import path, found the end of the file
+tools/err-tool-config.ratio tokens=e1b3234372bf4f3e tree=747599c1d22009e0 dump=82263445e2655405 print=8d8db84050266424
+tools/err-tool-config.ratio@1/3 tokens=230a781e47f9adb9 tree=ce3a7fc746c4cd8b dump=a6fa309a4bc144db print=cbf29ce484222325
+tools/err-tool-config.ratio@2/3 tokens=8888b7f3ca997c6b tree=e3f0b126018fa7a2 dump=5d9c07a146bef841 print=cfdae7281ac64dd1
 tools/err-tool-decl.ratio tokens=0934cb8ce1e238d5 tree=3f7e672355a81988 dump=6f3a597ec3fb3ebb print=87b7a0e61baba33c
 tools/err-tool-decl.ratio@1/3 tokens=ae7dc490850507a9 tree=fc27592c2d584cca dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-decl.ratio@2/3 tokens=0403ff0cbfc2feeb tree=fa9df821915c60cf dump=b2d896b2bcb4750c print=8d7585c2b5c996b4
   parse P0001 Span { start: 546, end: 547, line: 17, col: 1, end_line: 17, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `p`
+tools/err-tool-imported/lib.ratio tokens=7a07ecf038660622 tree=2e0e887424e34a1a dump=94dee5cfaf51f40a print=4b69a1cf7fc6ef92
+tools/err-tool-imported/lib.ratio@1/3 tokens=8601b2997b102155 tree=f0b09faa37d7c778 dump=a6fa309a4bc144db print=cbf29ce484222325
+tools/err-tool-imported/lib.ratio@2/3 tokens=7514edfe82559bea tree=d176c092b4c1f823 dump=a6fa309a4bc144db print=cbf29ce484222325
+  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `tool`
+tools/err-tool-imported/main.ratio tokens=e268b4c6c3ba1c0c tree=0bdb8edf8f275de1 dump=7f7000381c1421e6 print=4f90c5e5e8a67988
+tools/err-tool-imported/main.ratio@1/3 tokens=42b8c20ee1b3fa2d tree=995d9fea53953809 dump=a6fa309a4bc144db print=cbf29ce484222325
+tools/err-tool-imported/main.ratio@2/3 tokens=7087ff01cbb50bf9 tree=6ee8a0d9da741415 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-params.ratio tokens=5b1eb2e281e3b6cc tree=91487151e2e41a97 dump=6263b2d4b4484589 print=7f20659a13dfde66
 tools/err-tool-params.ratio@1/3 tokens=6d06fc1a7ac5981f tree=bbc441802faeca85 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-params.ratio@2/3 tokens=5002cce07a0b0927 tree=394b3c8f683aae24 dump=d11d31a2633d1d55 print=6f75209e97e79078
+tools/ok-tool-imported/lib.ratio tokens=7a07ecf038660622 tree=2e0e887424e34a1a dump=94dee5cfaf51f40a print=4b69a1cf7fc6ef92
+tools/ok-tool-imported/lib.ratio@1/3 tokens=8601b2997b102155 tree=f0b09faa37d7c778 dump=a6fa309a4bc144db print=cbf29ce484222325
+tools/ok-tool-imported/lib.ratio@2/3 tokens=7514edfe82559bea tree=d176c092b4c1f823 dump=a6fa309a4bc144db print=cbf29ce484222325
+  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `tool`
+tools/ok-tool-imported/main.ratio tokens=f121c92989fb7c13 tree=96f20accb2df53a8 dump=908dfd5e299b5524 print=07a124d7be90bba0
+tools/ok-tool-imported/main.ratio@1/3 tokens=c69b1344f1a4de1e tree=e266383f3e65cadd dump=885eb4d7384522c1 print=2b603c95996cf35e
+  lex L0002 Span { start: 104, end: 104, line: 5, col: 8, end_line: 5, end_col: 8 } the string is not closed before the end of the line or of the source
+  parse L0002 Span { start: 104, end: 104, line: 5, col: 8, end_line: 5, end_col: 8 } the string is not closed before the end of the line or of the source
+tools/ok-tool-imported/main.ratio@2/3 tokens=1b20b288a429887e tree=93dc613b3781ff1f dump=631c829c00680e6d print=205cea1e387f0483
+  lex L0014 Span { start: 217, end: 217, line: 8, col: 67, end_line: 8, end_col: 67 } `(` is never closed
+  lex L0014 Span { start: 178, end: 178, line: 8, col: 28, end_line: 8, end_col: 28 } `{` is never closed
+  parse L0014 Span { start: 178, end: 178, line: 8, col: 28, end_line: 8, end_col: 28 } `{` is never closed
+  parse L0014 Span { start: 217, end: 217, line: 8, col: 67, end_line: 8, end_col: 67 } `(` is never closed
+tools/ok-tool-imported/other.ratio tokens=82a846a46764cc34 tree=d23af05f6a29efa6 dump=f0248d3e0dd4748a print=14cced69437b9a12
+tools/ok-tool-imported/other.ratio@1/3 tokens=8601b2997b102155 tree=f0b09faa37d7c778 dump=a6fa309a4bc144db print=cbf29ce484222325
+tools/ok-tool-imported/other.ratio@2/3 tokens=3d7ba92959e1e3cd tree=d176c092b4c1f823 dump=a6fa309a4bc144db print=cbf29ce484222325
+  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `tool`
 tools/ok-tools.ratio tokens=fa5d31149c241605 tree=5ec02a821886bd2e dump=d3e4f63cf1e5ce7f print=a5b47591e48b09ea
 tools/ok-tools.ratio@1/3 tokens=79e59b7dc0165215 tree=48ca75659ffc683f dump=274c4dcda703e296 print=7c02dfe79af22a6c
 tools/ok-tools.ratio@2/3 tokens=e4208b93fd00962e tree=a99c17ec578d6077 dump=5e01cb4185e7bff8 print=5ae23cad213a703e

@@ -304,12 +304,72 @@ impl Checker<'_> {
         ty
     }
 
+    /// `C0060`: a Ratio tool named in a configuration's `tools` (R-HL/S1). A frame's `tools`
+    /// grants engine tools; a Ratio tool is offered by a `model.chat`'s `tools`, never granted,
+    /// and naming it in a frame would make its name an engine grant that wins over the tool.
+    fn config_tools(&mut self, b: &Body, config: &ast::RecordLit) {
+        let Some(value) = config.fields.iter().find_map(|f| match f {
+            ast::FieldInit::Field { name, value } if name.name == "tools" => Some(value),
+            _ => None,
+        }) else {
+            return;
+        };
+        let mut lists: Vec<&ast::Expr> = vec![value];
+        if let ast::ExprKind::Record(r) = &value.kind {
+            lists = r
+                .fields
+                .iter()
+                .filter_map(|f| match f {
+                    ast::FieldInit::Field { name, value }
+                        if matches!(name.name.as_str(), "need" | "want") =>
+                    {
+                        Some(value)
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        for list in lists {
+            let ast::ExprKind::List(items) = &list.kind else {
+                continue;
+            };
+            for item in items {
+                if item.spread {
+                    continue;
+                }
+                let e = &item.expr;
+                let named = match &e.kind {
+                    ast::ExprKind::Name(id) if b.local(&id.name).is_none() => {
+                        self.tool_item_name(b.origin(), &id.name)
+                    }
+                    ast::ExprKind::Member { object, name, .. } => self
+                        .module_path(b, object.as_ref())
+                        .and_then(|m| self.member_item(m, &name.name)?.ok())
+                        .and_then(|r| self.tool_ref_name(r)),
+                    _ => None,
+                };
+                if let Some(tool) = named {
+                    self.report(
+                        b.origin(),
+                        Code::ToolDecl,
+                        e.span,
+                        format!(
+                            "`{tool}` is a Ratio tool: a frame's `tools` grants engine tools \
+                             only; offer it in a `model.chat`'s or `model.loop`'s `tools`"
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     /// The rules of a configuration literal beyond its type (checked after the literal itself):
     /// no spread (`C0047`: the frame's configuration is what is written, and a spread's fields
     /// would be dropped); `system_append` only in a harness's own declared configuration
     /// (`declared`) that writes `context: main`, the configuration of an entry's own frame, and
     /// never beside `system` there (`C0046`).
     pub(crate) fn config_rules(&mut self, b: &Body, config: &ast::RecordLit, declared: bool) {
+        self.config_tools(b, config);
         for f in &config.fields {
             if let ast::FieldInit::Spread(x) = f {
                 self.report(

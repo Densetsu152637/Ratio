@@ -63,6 +63,15 @@ impl Checker<'_> {
                 self.no_signature(origin, span, &full)
             }
             ModRef::User(_) | ModRef::Std(_) => match self.member_item(m, &name.name) {
+                // A module's `tool` where a `ToolName` is expected: that Ratio tool (R-HL/S1).
+                Some(Ok(r))
+                    if expected.map(|t| self.strip_option(t)) == Some(TypeId::TOOL_NAME)
+                        && self.tool_ref_name(r).is_some() =>
+                {
+                    let tool = self.tool_ref_name(r).unwrap_or_default();
+                    self.res(b, span, crate::tables::Res::Tool(tool));
+                    TypeId::TOOL_NAME
+                }
                 Some(Ok(r)) => self.item_value(b, r, expected, span),
                 Some(Err(r)) => {
                     self.private(origin, name, r);

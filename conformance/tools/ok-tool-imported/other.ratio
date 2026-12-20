@@ -1,0 +1,4 @@
+// expect: parse-ok
+
+/// Seeks x.
+pub tool seek(x: Int) -> Int { x }

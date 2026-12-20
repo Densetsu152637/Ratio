@@ -1,0 +1,4 @@
+// expect: parse-ok
+
+/// Finds x.
+pub tool find(x: Int) -> Int { x }

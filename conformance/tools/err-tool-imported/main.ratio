@@ -1,0 +1,9 @@
+// expect: check-error C0060 at 9:79
+
+// A tool of an imported module is reached by its path (`lib.find`). Its bare name is not in
+// scope, and is refused rather than read as an engine tool's name, so a sanitising wrapper is
+// never silently replaced by the raw engine tool.
+
+import "./lib.ratio"
+
+fn offered() -> LoopResult { let c = context.current(); model.loop(c, tools: [find]) }

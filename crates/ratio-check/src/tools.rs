@@ -59,6 +59,15 @@ impl Checker<'_> {
                     }
                 }
                 // A missing result type is every harness's `C0024` already.
+                if self.engine_tool_named(name) {
+                    problems.push((
+                        at,
+                        format!(
+                            "the tool `{name}` has the name of an engine tool: in a `ToolSet` the \
+                             bare name would mean this tool, not the engine's; rename it"
+                        ),
+                    ));
+                }
                 let qualified = module.package.name.tool_name(name);
                 if qualified.len() > MAX_TOOL_NAME {
                     problems.push((
@@ -82,42 +91,66 @@ impl Checker<'_> {
                         names.insert(qualified, (m, at));
                     }
                 }
-                let ty = self
-                    .tables
-                    .get(m.0)
-                    .and_then(|t| t.items.get(index).copied().flatten());
-                if let Some(ty) = ty
-                    && let Ty::Harness(params, ret) = self.types.get(ty).clone()
-                {
-                    for (p, t) in decl.params.iter().zip(params.iter()) {
-                        if let Some(why) = self.tool_param_problem(*t) {
-                            problems.push((
-                                p.span,
-                                format!(
-                                    "the tool `{name}` cannot be offered to models: its \
-                                     parameter `{}` {why}",
-                                    p.name.name
-                                ),
-                            ));
-                        }
-                    }
-                    if decl.ret.is_some()
-                        && let Some(why) = self.tool_result_problem(ret)
-                    {
-                        let span = decl.ret.as_ref().map_or(at, |r| r.span);
-                        problems.push((
-                            span,
-                            format!(
-                                "the tool `{name}` cannot be offered to models: its result {why}"
-                            ),
-                        ));
-                    }
-                }
+                self.tool_type_problems(m, index, decl, &mut problems);
                 for (span, message) in problems {
                     self.report(Origin::Module(m), Code::ToolDecl, span, message);
                 }
             }
         }
+    }
+
+    /// The problems of a tool's parameter and result types (item `index` of module `m`).
+    fn tool_type_problems(
+        &mut self,
+        m: ModuleId,
+        index: usize,
+        decl: &ratio_syntax::ast::HarnessDecl,
+        problems: &mut Vec<(Span, String)>,
+    ) {
+        let name = &decl.name.name;
+        let at = decl.name.span;
+        let ty = self
+            .tables
+            .get(m.0)
+            .and_then(|t| t.items.get(index).copied().flatten());
+        if let Some(ty) = ty
+            && let Ty::Harness(params, ret) = self.types.get(ty).clone()
+        {
+            for (p, t) in decl.params.iter().zip(params.iter()) {
+                if let Some(why) = self.tool_param_problem(*t) {
+                    problems.push((
+                        p.span,
+                        format!(
+                            "the tool `{name}` cannot be offered to models: its \
+                             parameter `{}` {why}",
+                            p.name.name
+                        ),
+                    ));
+                }
+            }
+            if decl.ret.is_some()
+                && let Some(why) = self.tool_result_problem(ret)
+            {
+                let span = decl.ret.as_ref().map_or(at, |r| r.span);
+                problems.push((
+                    span,
+                    format!("the tool `{name}` cannot be offered to models: its result {why}"),
+                ));
+            }
+        }
+    }
+
+    /// Whether `name` is an engine tool's: a built-in of the `tools` module, or a tool a
+    /// built-in's `@tool(…)` names.
+    fn engine_tool_named(&self, name: &str) -> bool {
+        self.std.iter().any(|m| {
+            (m.name == "tools" && m.scope.contains_key(name))
+                || m.module.items.iter().any(|i| {
+                    crate::builtins::attr_words(&i.attrs, "tool")
+                        .iter()
+                        .any(|w| w == name)
+                })
+        })
     }
 
     /// Why a tool parameter of type `t` cannot take a model's argument, if it cannot: the
@@ -134,6 +167,13 @@ impl Checker<'_> {
                 "holds a `Quote`, which a model's JSON cannot give: only checking a reply \
                  against its evidence makes one"
                     .to_owned(),
+            );
+        }
+        if self.types.holds_computed(t) {
+            return Some(
+                "holds a `Computed`, which a model's JSON cannot give: only an evaluator makes \
+                 one"
+                .to_owned(),
             );
         }
         if self.types.holds_trusted_text(t) {

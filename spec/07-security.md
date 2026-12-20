@@ -101,8 +101,12 @@ a function, defined in chapter 06, `meta`). The rules for `run_harness` hold for
   the same decoder, the tool runs as a child frame attenuated like any harness call (so it never
   widens authority beyond the dispatching frame's, and the engine still checks every effect),
   its result returns as a data-framed tool result with `Untrusted<Str>` text, and its name
-  carries the `ratio__` prefix, so it never takes an engine tool's name (an engine tool of the
-  same name wins). A tool is reachable only from a reply to a `model.chat` that offered it. It
+  carries the `ratio__` prefix, so it never takes an engine tool's name. Where an engine tool may
+  have the same name (the frame's tool set names it exactly, or a pattern of the chat's `tools`
+  covers it within the frame), the engine tool is offered and the Ratio tool is not; under a
+  frame that grants every tool by a pattern alone, the Ratio tool is offered. A tool is reachable
+  only from a reply to a `model.chat` that offered it, and a call whose arguments repeat a key is
+  refused. It
   adds no trust or declassification site and no `eval`; its declaration (name, description,
   types) is in the package's IR hash, so a changed tool is a new, separately pinned version.
 
