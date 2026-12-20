@@ -1164,57 +1164,60 @@ impl<'a> Writer<'a> {
                 enum_,
                 index,
                 fields,
-            } => {
-                self.out.push_str("(variant ");
-                self.en(*enum_);
-                let _ = write!(self.out, " {index}");
-                if let Some(rp) = fields {
-                    self.out.push(' ');
-                    self.record_pat(rp);
-                }
-                self.out.push(')');
-            }
-            Pattern::Tuple(ps) => {
-                self.out.push_str("(tuple");
-                for q in ps {
-                    self.out.push(' ');
-                    self.pattern(q);
-                }
-                self.out.push(')');
-            }
+            } => self.variant_pattern(*enum_, *index, fields.as_ref()),
+            Pattern::Tuple(ps) => self.patterns("tuple", ps),
             Pattern::List {
                 before,
                 rest,
                 after,
             } => {
-                self.out.push_str("(list");
-                for q in before {
-                    self.out.push(' ');
-                    self.pattern(q);
-                }
-                match rest {
-                    Some(Some(s)) => {
-                        let _ = write!(self.out, " (rest {s})");
-                    }
-                    Some(None) => self.out.push_str(" (rest)"),
-                    None => {}
-                }
-                for q in after {
-                    self.out.push(' ');
-                    self.pattern(q);
-                }
-                self.out.push(')');
+                let rest = rest.map(|slot| match slot {
+                    Some(s) => format!(" (rest {s})"),
+                    None => " (rest)".to_owned(),
+                });
+                self.list_pattern(before, rest.as_deref(), after);
             }
             Pattern::Record(rp) => self.record_pat(rp),
-            Pattern::Or(ps) => {
-                self.out.push_str("(or");
-                for q in ps {
-                    self.out.push(' ');
-                    self.pattern(q);
-                }
-                self.out.push(')');
-            }
+            Pattern::Or(ps) => self.patterns("or", ps),
         }
+    }
+
+    /// `(tag p q ..)`.
+    fn patterns(&mut self, tag: &str, ps: &[Pattern]) {
+        self.out.push('(');
+        self.out.push_str(tag);
+        for q in ps {
+            self.out.push(' ');
+            self.pattern(q);
+        }
+        self.out.push(')');
+    }
+
+    fn variant_pattern(&mut self, enum_: u32, index: u32, fields: Option<&RecordPat>) {
+        self.out.push_str("(variant ");
+        self.en(enum_);
+        let _ = write!(self.out, " {index}");
+        if let Some(rp) = fields {
+            self.out.push(' ');
+            self.record_pat(rp);
+        }
+        self.out.push(')');
+    }
+
+    /// A list pattern: the patterns before the rest, the rest's text (when it has one), the
+    /// patterns after it.
+    fn list_pattern(&mut self, before: &[Pattern], rest: Option<&str>, after: &[Pattern]) {
+        self.out.push_str("(list");
+        for q in before {
+            self.out.push(' ');
+            self.pattern(q);
+        }
+        self.out.extend(rest);
+        for q in after {
+            self.out.push(' ');
+            self.pattern(q);
+        }
+        self.out.push(')');
     }
 
     fn record_pat(&mut self, rp: &RecordPat) {

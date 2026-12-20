@@ -62,21 +62,9 @@ impl Lowerer<'_> {
             K::List(items) => return self.list_expr(items, e.span),
             K::Record(lit) => return self.record_lit(lit, e.span),
             K::Variant { fields, .. } => self.variant_literal(e.span, fields)?,
-            K::Do(b)
-                if b.stmts
-                    .iter()
-                    .any(|s| matches!(s.kind, ast::StmtKind::Bind { .. })) =>
-            {
-                return self.chain(b);
-            }
-            K::Block(b) | K::Do(b) => return self.block(b),
-            K::Unary { op, operand } => {
-                let op = match op {
-                    UnaryOp::Neg => UnOp::Neg,
-                    UnaryOp::Not => UnOp::Not,
-                };
-                ExprKind::Unary(op, self.boxed(operand)?)
-            }
+            K::Do(b) => return self.do_block(b),
+            K::Block(b) => return self.block(b),
+            K::Unary { op, operand } => self.unary(*op, operand)?,
             K::Binary { op, lhs, rhs } => self.binary(e, *op, lhs, rhs)?,
             K::Call { callee, args, .. } => return self.call(e, callee, args),
             K::Member {
@@ -84,21 +72,12 @@ impl Lowerer<'_> {
                 name,
                 optional,
             } => return self.member(e, object, &name.name, *optional),
-            K::Index { object, index } => ExprKind::Index {
-                object: self.boxed(object)?,
-                index: self.boxed(index)?,
-            },
-            K::WithOverride { call, config } => ExprKind::Override {
-                call: self.boxed(call)?,
-                config: Box::new(self.record_lit(config, config.span)?),
-            },
+            K::Index { object, index } => self.index_expr(object, index)?,
+            K::WithOverride { call, config } => self.override_expr(call, config)?,
             K::If { cond, then, else_ } => {
                 return self.if_expr(e, cond, then, else_.as_deref());
             }
-            K::Match { scrutinee, arms } => ExprKind::Match {
-                scrutinee: self.boxed(scrutinee)?,
-                arms: self.arms(arms)?,
-            },
+            K::Match { scrutinee, arms } => self.match_expr(scrutinee, arms)?,
             K::For {
                 pattern,
                 iter,
@@ -106,10 +85,7 @@ impl Lowerer<'_> {
             } => self.for_loop(pattern, iter, body)?,
             K::While { cond, body } => self.while_loop(cond, body)?,
             K::Loop(b) => ExprKind::Loop(Box::new(self.block(b)?)),
-            K::Repeat { count, body } => ExprKind::Repeat {
-                count: self.boxed(count)?,
-                body: Box::new(self.block(body)?),
-            },
+            K::Repeat { count, body } => self.repeat_expr(count, body)?,
             K::Try { body, catch } => self.try_expr(body, catch)?,
             K::Par(xs) => ExprKind::Par(self.exprs(xs)?),
             K::Race(xs) => ExprKind::Race(self.exprs(xs)?),
@@ -118,14 +94,9 @@ impl Lowerer<'_> {
                 body,
                 else_,
             } => self.timeout_expr(duration, body, else_.as_ref())?,
-            K::With { config, body } => ExprKind::With {
-                config: Box::new(self.record_lit(config, config.span)?),
-                body: Box::new(self.block(body)?),
-            },
+            K::With { config, body } => self.with_expr(config, body)?,
             K::Closure { params, body } => self.closure_expr(params, body)?,
-            K::FnExpr { params, body, .. } => {
-                ExprKind::Closure(Box::new(self.func(params, body, None)?))
-            }
+            K::FnExpr { params, body, .. } => self.fn_expr(params, body)?,
             K::Prompt(body) => return self.prompt_expr(body),
             K::Return(x) => ExprKind::Return(self.opt(x.as_deref())?),
             K::Break(x) => ExprKind::Break(self.opt(x.as_deref())?),
@@ -134,31 +105,97 @@ impl Lowerer<'_> {
             K::Comprehension { element, clauses } => return self.comp_group(element, clauses),
             K::Placeholder => self.name(e.span, e.span)?,
             K::Implicit { hole, body } => self.implicit_closure(*hole, body)?,
-            K::Receiver => {
-                return match self.stages.last_mut().and_then(Option::take) {
-                    Some(x) => Ok(x),
-                    None => internal("a method stage's object outside its pipe"),
-                };
-            }
-            K::Propagate(x) => {
-                let inner = self.expr(x)?;
-                return self.sugar_builtin(e.span, e.span, vec![inner]);
-            }
+            K::Receiver => return self.receiver(),
+            K::Propagate(x) => return self.propagate(e.span, x),
         };
         Ok(self.expr_of(kind, e.span))
     }
 
+    /// A `do` block: a chain when it has a bind, else a plain block.
+    fn do_block(&mut self, b: &ast::Block) -> Res_<Expr> {
+        if b.stmts
+            .iter()
+            .any(|s| matches!(s.kind, ast::StmtKind::Bind { .. }))
+        {
+            self.chain(b)
+        } else {
+            self.block(b)
+        }
+    }
+
+    fn index_expr(&mut self, object: &ast::Expr, index: &ast::Expr) -> Res_<ExprKind> {
+        Ok(ExprKind::Index {
+            object: self.boxed(object)?,
+            index: self.boxed(index)?,
+        })
+    }
+
+    fn fn_expr(&mut self, params: &[ast::Param], body: &ast::Block) -> Res_<ExprKind> {
+        Ok(ExprKind::Closure(Box::new(self.func(params, body, None)?)))
+    }
+
+    fn unary(&mut self, op: UnaryOp, operand: &ast::Expr) -> Res_<ExprKind> {
+        let op = match op {
+            UnaryOp::Neg => UnOp::Neg,
+            UnaryOp::Not => UnOp::Not,
+        };
+        Ok(ExprKind::Unary(op, self.boxed(operand)?))
+    }
+
+    fn override_expr(&mut self, call: &ast::Expr, config: &ast::RecordLit) -> Res_<ExprKind> {
+        Ok(ExprKind::Override {
+            call: self.boxed(call)?,
+            config: Box::new(self.record_lit(config, config.span)?),
+        })
+    }
+
+    fn match_expr(&mut self, scrutinee: &ast::Expr, arms: &[ast::Arm]) -> Res_<ExprKind> {
+        Ok(ExprKind::Match {
+            scrutinee: self.boxed(scrutinee)?,
+            arms: self.arms(arms)?,
+        })
+    }
+
+    fn repeat_expr(&mut self, count: &ast::Expr, body: &ast::Block) -> Res_<ExprKind> {
+        Ok(ExprKind::Repeat {
+            count: self.boxed(count)?,
+            body: Box::new(self.block(body)?),
+        })
+    }
+
+    fn with_expr(&mut self, config: &ast::RecordLit, body: &ast::Block) -> Res_<ExprKind> {
+        Ok(ExprKind::With {
+            config: Box::new(self.record_lit(config, config.span)?),
+            body: Box::new(self.block(body)?),
+        })
+    }
+
+    /// The object of the method stage being lowered.
+    fn receiver(&mut self) -> Res_<Expr> {
+        match self.stages.last_mut().and_then(Option::take) {
+            Some(x) => Ok(x),
+            None => internal("a method stage's object outside its pipe"),
+        }
+    }
+
+    fn propagate(&mut self, span: Span, x: &ast::Expr) -> Res_<Expr> {
+        let inner = self.expr(x)?;
+        self.sugar_builtin(span, span, vec![inner])
+    }
+
     /// A list literal; a list the checker coerced to a tool set is one.
     fn list_expr(&mut self, items: &[ast::ListItem], span: Span) -> Res_<Expr> {
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            let x = self.expr(&item.expr)?;
-            out.push(if item.spread {
-                ListItem::Spread(x)
-            } else {
-                ListItem::One(x)
-            });
-        }
+        let out = items
+            .iter()
+            .map(|item| {
+                let x = self.expr(&item.expr)?;
+                Ok(if item.spread {
+                    ListItem::Spread(x)
+                } else {
+                    ListItem::One(x)
+                })
+            })
+            .collect::<Res_<Vec<_>>>()?;
         let list = self.expr_of(ExprKind::List(out), span);
         if self.table().coercions.get(&Key::from(span)) == Some(&Coercion::ToolSet) {
             Ok(self.expr_of(ExprKind::ToolSet(Box::new(list)), span))
@@ -285,13 +322,15 @@ impl Lowerer<'_> {
     /// `|a, b| body`: a closure in its own frame.
     fn closure_expr(&mut self, params: &[ast::ClosureParam], body: &ast::Expr) -> Res_<ExprKind> {
         self.push_frame();
-        let mut ps = Vec::with_capacity(params.len());
-        for p in params {
-            ps.push(Param {
-                pattern: self.pattern(&p.pattern, None)?,
-                default: None,
-            });
-        }
+        let ps = params
+            .iter()
+            .map(|p| {
+                Ok(Param {
+                    pattern: self.pattern(&p.pattern, None)?,
+                    default: None,
+                })
+            })
+            .collect::<Res_<Vec<_>>>()?;
         let body = self.expr(body)?;
         let frame = self.pop_frame()?;
         Ok(ExprKind::Closure(Box::new(Func {
@@ -331,20 +370,20 @@ impl Lowerer<'_> {
     }
 
     fn arms(&mut self, arms: &[ast::Arm]) -> Res_<Vec<Arm>> {
-        let mut out = Vec::with_capacity(arms.len());
-        for a in arms {
-            let pattern = self.pattern(&a.pattern, None)?;
-            let guard = match &a.guard {
-                Some(g) => Some(self.expr(g)?),
-                None => None,
-            };
-            out.push(Arm {
-                pattern,
-                guard,
-                body: self.expr(&a.body)?,
-            });
-        }
-        Ok(out)
+        arms.iter()
+            .map(|a| {
+                let pattern = self.pattern(&a.pattern, None)?;
+                let guard = match &a.guard {
+                    Some(g) => Some(self.expr(g)?),
+                    None => None,
+                };
+                Ok(Arm {
+                    pattern,
+                    guard,
+                    body: self.expr(&a.body)?,
+                })
+            })
+            .collect()
     }
 
     /// Whether `if let pattern = value` matches the present value of an option.
@@ -433,26 +472,25 @@ impl Lowerer<'_> {
                 _ => self.expr_of(ExprKind::Lit(Lit::Str(text)), span),
             });
         }
-        let mut parts = Vec::with_capacity(s.parts.len());
-        for p in &s.parts {
-            match p {
+        let parts = s
+            .parts
+            .iter()
+            .filter_map(|p| match p {
+                StrPart::Text(t) if t.is_empty() => None,
                 StrPart::Text(t) => {
-                    if !t.is_empty() {
-                        parts.push(self.expr_of(ExprKind::Lit(Lit::Str(t.clone())), span));
-                    }
+                    Some(Ok(self.expr_of(ExprKind::Lit(Lit::Str(t.clone())), span)))
                 }
-                StrPart::Interp { expr, spec, span } => {
-                    let value = self.boxed(expr)?;
-                    parts.push(self.expr_of(
+                StrPart::Interp { expr, spec, span } => Some(self.boxed(expr).map(|value| {
+                    self.expr_of(
                         ExprKind::Show {
                             value,
                             spec: spec.clone(),
                         },
                         *span,
-                    ));
-                }
-            }
-        }
+                    )
+                })),
+            })
+            .collect::<Res_<Vec<_>>>()?;
         Ok(self.expr_of(ExprKind::Concat(parts), span))
     }
 

@@ -173,10 +173,12 @@ impl Lowerer<'_> {
         if first == 0 {
             return self.chain_from(&block.stmts);
         }
-        let mut stmts = Vec::with_capacity(first + 1);
-        for s in &block.stmts[..first] {
-            stmts.push(self.stmt(s)?);
-        }
+        let mut stmts = block
+            .stmts
+            .iter()
+            .take(first)
+            .map(|s| self.stmt(s))
+            .collect::<Res_<Vec<_>>>()?;
         let call = self.chain_from(&block.stmts[first..])?;
         stmts.push(Stmt::Expr(call));
         Ok(self.expr_of(ExprKind::Block(stmts), block.span))
@@ -217,10 +219,11 @@ impl Lowerer<'_> {
             .position(|s| matches!(s.kind, ast::StmtKind::Bind { .. }));
         let upto = next.unwrap_or(rest.len().saturating_sub(1));
         // In written order: the statements, then the bind or the value (which may use them).
-        let mut stmts = Vec::with_capacity(upto + 1);
-        for s in &rest[..upto] {
-            stmts.push(self.stmt(s)?);
-        }
+        let mut stmts = rest
+            .iter()
+            .take(upto)
+            .map(|s| self.stmt(s))
+            .collect::<Res_<Vec<_>>>()?;
         let tail = match next {
             Some(i) => self.chain_from(&rest[i..])?,
             None => match rest.last().map(|s| &s.kind) {
@@ -289,6 +292,45 @@ impl Lowerer<'_> {
             .map(|(i, _)| EnumId(u32::try_from(i).unwrap_or(u32::MAX)))
     }
 
+    /// The closure `|a…| g(f(a…))` of `n` parameters: `g` is local `n` and `f` local `n + 1`,
+    /// captured from the outer slots `(g, f)`.
+    fn compose_closure(&mut self, span: Span, n: u32, outer: (u32, u32)) -> Expr {
+        let (second, first) = (n, n + 1);
+        let args: Vec<Expr> = (0..n)
+            .map(|i| self.expr_of(ExprKind::Local(i), span))
+            .collect();
+        let inner = self.call_local(first, args, (0..n).map(ArgFrom::Written).collect(), span);
+        let outer_call = self.call_local(second, vec![inner], vec![ArgFrom::Written(0)], span);
+        self.expr_of(
+            ExprKind::Closure(Box::new(Func {
+                params: (0..n)
+                    .map(|slot| Param {
+                        pattern: Pattern::Bind { slot, sub: None },
+                        default: None,
+                    })
+                    .collect(),
+                slots: n + 2,
+                captures: vec![(outer.0, second), (outer.1, first)],
+                body: outer_call,
+            })),
+            span,
+        )
+    }
+
+    /// A call of the function value in local `slot`.
+    fn call_local(&mut self, slot: u32, args: Vec<Expr>, order: Vec<ArgFrom>, span: Span) -> Expr {
+        let callee = self.expr_of(ExprKind::Local(slot), span);
+        self.expr_of(
+            ExprKind::Call {
+                callee: Callee::Value(Box::new(callee)),
+                args,
+                order,
+                type_args: Vec::new(),
+            },
+            span,
+        )
+    }
+
     /// `f.then(g)` and `g.compose(f)`: the receiver and the argument into fresh locals, in
     /// written order, then the closure `|a…| g(f(a…))` capturing them.
     pub(super) fn compose(
@@ -314,42 +356,7 @@ impl Lowerer<'_> {
         };
         // Numbered as a closure written `|a| g(f(a))` numbers them: by first reference, the
         // outer callee first.
-        let (second, first) = (n, n + 1);
-        let args: Vec<Expr> = (0..n)
-            .map(|i| self.expr_of(ExprKind::Local(i), e.span))
-            .collect();
-        let inner = self.expr_of(
-            ExprKind::Call {
-                callee: Callee::Value(Box::new(self.expr_of(ExprKind::Local(first), e.span))),
-                args,
-                order: (0..n).map(ArgFrom::Written).collect(),
-                type_args: Vec::new(),
-            },
-            e.span,
-        );
-        let outer = self.expr_of(
-            ExprKind::Call {
-                callee: Callee::Value(Box::new(self.expr_of(ExprKind::Local(second), e.span))),
-                args: vec![inner],
-                order: vec![ArgFrom::Written(0)],
-                type_args: Vec::new(),
-            },
-            e.span,
-        );
-        let closure = self.expr_of(
-            ExprKind::Closure(Box::new(Func {
-                params: (0..n)
-                    .map(|slot| Param {
-                        pattern: Pattern::Bind { slot, sub: None },
-                        default: None,
-                    })
-                    .collect(),
-                slots: n + 2,
-                captures: vec![(second_outer, second), (first_outer, first)],
-                body: outer,
-            })),
-            e.span,
-        );
+        let closure = self.compose_closure(e.span, n, (second_outer, first_outer));
         let stmts = vec![
             Stmt::Let {
                 pattern: Pattern::Bind {
