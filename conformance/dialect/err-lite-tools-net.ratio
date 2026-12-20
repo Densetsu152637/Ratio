@@ -1,0 +1,17 @@
+// expect: check-error C0065 at 11:14
+// expect: check-error C0065 at 12:14
+// expect: check-error C0065 at 13:13
+// expect: check-error C0065 at 14:17
+// expect: check-error C0065 at 15:15
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// The network, the browser, MCP servers and extensions are not admitted.
+fn net(u: Untrusted<Str>) -> Int {
+  let page = tools.web_fetch(u)
+  let hits = tools.web_search("ratio")
+  let tab = tools.browser_open(u)
+  let servers = tools.mcp_servers()
+  let skill = tools.load_skill("x")
+  0
+}

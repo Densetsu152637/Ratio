@@ -1,0 +1,10 @@
+// expect: check-ok
+
+// The dialect belongs to a file: a Lite file may import a file written in the full language and
+// call its functions (that file is checked under its own header), and the Lite file's own
+// references stay limited. Authority is the frame's, whatever the dialect.
+meta { name: "lite-import", version: "1.0.0", description: "Lite over a full helper", dialect: lite }
+
+import "lib.ratio" as helpers
+
+fn run(fs: [fn() -> Int]) -> [Int] { helpers.spread(fs) }

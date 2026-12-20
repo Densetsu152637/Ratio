@@ -1,0 +1,19 @@
+// expect: check-ok
+
+// value: [3, 12, [2, 4], 2, true, false, [1, 2, 3, 9]]
+
+// The admitted list helpers, run in the Lite dialect and in the full one alike.
+meta { name: "run-lite-list", version: "1.0.0", description: "Lite list helpers", dialect: lite }
+
+fn main() -> (Int, Int, [Int], Int?, Bool, Bool, [Int]) {
+  let xs = [3, 1, 2]
+  (
+    list.len(xs),
+    list.fold(list.map(xs, |x| x * 2), 0, |a, x| a + x),
+    list.filter(list.map(xs, |x| x * 2), |x| x < 5),
+    list.find(xs, |x| x == 2),
+    list.any(xs, |x| x > 2),
+    list.all(xs, |x| x > 2),
+    list.sort(list.push(list.concat(xs, []), 9))
+  )
+}

@@ -1,0 +1,19 @@
+// expect: check-error C0065 at 13:14
+// expect: check-error C0065 at 14:15
+// expect: check-error C0065 at 15:15
+// expect: check-error C0065 at 16:14
+// expect: check-error C0065 at 17:17
+// expect: check-error C0065 at 18:3
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// Concurrency, retries, caching and timeouts are not admitted (`assert`, `assert_eq`,
+// `ensure` and `fail` are).
+fn schedule(f: fn() -> Int) -> Int {
+  let both = par([f, f])
+  let first = race([f, f])
+  let again = retry(f)
+  let kept = cached("k", f)
+  let limited = timeout(5s, f)
+  once("k", f)
+}

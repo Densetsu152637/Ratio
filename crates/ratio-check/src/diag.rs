@@ -204,6 +204,10 @@ codes! {
     /// holding a secret, a name (`ratio__<package>__<tool>`) over 64 bytes, or a name another
     /// tool of the program has.
     ToolDecl => "C0060",
+    /// A built-in a file written in the Lite dialect (`meta { dialect: lite }`) may not use, or
+    /// a `dialect` value that is neither `lite` nor `full` (R-HL/S10A, chapter 02,
+    /// "Dialects").
+    Dialect => "C0065",
 }
 
 impl Code {

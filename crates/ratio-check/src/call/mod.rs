@@ -296,6 +296,7 @@ impl Checker<'_> {
         let name = item_name(&item.kind).map_or_else(String::new, |i| i.name.clone());
         match &item.kind {
             ItemKind::Const(_) => {
+                self.dialect_use(origin, r, span);
                 self.res(b, span, Res::Item(r));
                 if matches!(r.origin, Origin::Module(_)) {
                     b.log.consts.push((r, span));
@@ -309,6 +310,7 @@ impl Checker<'_> {
                 if self.internal_builtin(b, r, span) {
                     return TypeId::ERROR;
                 }
+                self.dialect_use(origin, r, span);
                 if let Some(why) = sig.traits.value_refusal(!sig.type_params.is_empty()) {
                     // Every rule a built-in's attributes impose must hold for a value too;
                     // these are enforced only where it is called, so it may only be called.

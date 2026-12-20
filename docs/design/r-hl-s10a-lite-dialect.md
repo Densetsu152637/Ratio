@@ -1,0 +1,38 @@
+# R-HL/S10A: the Lite dialect (design record)
+
+Status: implemented in spec draft 0.52. Date: 2026-12-20. S10a of the harness-language programme
+(Imperium-Research `docs/ratio/design/harness-language.md`); the normative text is chapter 02,
+*Dialects*. The experiment (RS10A-L4: Qwen3.5-9B writes 20 small harnesses with the full spec
+excerpt, the Lite reference, and the Lite reference plus a grammar) is not part of this change; the
+outcome line of the node records it when it is run.
+
+## Decision
+
+`meta { dialect: lite }` makes the checker refuse every built-in outside a 40-entry table
+(`ratio_check::dialect::LITE_BUILTINS`) with `C0065`. Nothing else differs, so Lite is a strict
+subset and not a fork.
+
+| Question | Choice | Why |
+| --- | --- | --- |
+| Where the dialect lives | A field of the file's `meta` header, read by the checker | The header was a free record nothing read: no grammar change, and a file carries its own dialect |
+| What it can change | Only what the checker refuses; it is not in the IR | The same file without the field has the same IR and closure hashes, so it runs identically (a test runs both and compares hash, steps and value) |
+| Authority | Unchanged: it can only remove names, and the frame's attenuation is what bounds a harness | A dialect that added anything would widen; this one cannot |
+| Where it is enforced | At the three places a program writes a built-in's name: a path call, a method call, a name used as a value (and a std constant) | One rule for `text.upper(s)`, `s.upper()` and `list.map(xs, text.upper)`; a built-in the checker writes itself (a comprehension, an interpolation, `?`) is not refused |
+| Scope | The file's own header and the names that file writes; an import is checked under its own header | A Lite file may call a full file's function: the callee's authority is the frame's, not the dialect's |
+| The table | Models' own loop and structured generation, the frame's own conversation (`context.current`, `context.append_user`), the five read tools, nine `text`, twelve `list`, two `think`, two `eval`, four checks | Enough for a small harness that reads files and answers; no write, command, network, delegation, state, trust site, concurrency or session reach |
+| Reference | `ratio doc --dialect lite`, generated from `LITE_BUILTINS` and the checker's own signature tables (about 650 tokens) | It cannot drift: a signature or an entry changes the text, and a test holds it under 2,000 tokens (one per four bytes) |
+| Diagnostic | One new code `C0065`, also for a `dialect` value that is neither `lite` nor `full` | A refusal names the built-in and says what Lite admits |
+
+## Rejected
+
+- **A separate grammar or a different file extension.** It would split the ecosystem; a header field
+  keeps one language and one parser.
+- **Refusing syntax (closures, `par`-like constructs) as well.** The sugar lowers to built-ins the
+  author did not write; refusing it would punish idiom without removing any authority.
+- **A per-call allowlist in the model's tool.** The table is checked statically, before any run.
+
+## Coordination
+
+R-HL/R6 (the obligations checker) takes `C0061` to `C0064` and spec draft 0.51; this change takes
+`C0065` and draft 0.52, so the two merge by taking both entries in the code table, the README
+version line and the draft notes.

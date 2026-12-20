@@ -1,0 +1,15 @@
+// expect: check-error C0065 at 10:11
+// expect: check-error C0065 at 11:11
+// expect: check-error C0065 at 12:11
+// expect: check-error C0065 at 13:11
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// Only the read tools are admitted: a write, an edit, a command or a background command is not.
+fn write(p: Untrusted<Str>) -> Int {
+  let w = tools.write_file(p, "text")
+  let e = tools.edit_file(p, "a", "b")
+  let r = tools.run_command("ls")
+  let b = tools.run_background("sleep 1")
+  0
+}

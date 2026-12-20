@@ -1,0 +1,13 @@
+// expect: check-error C0065 at 9:11
+// expect: check-error C0065 at 10:11
+// expect: check-error C0065 at 11:3
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// Package state, randomness, the clock and the log are not admitted.
+fn effects() -> Int {
+  let r = rand.int(1, 6)
+  let t = time.now()
+  log.info("hello")
+  r
+}

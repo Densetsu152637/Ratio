@@ -1,10 +1,21 @@
 # The Ratio specification
 
-Version: draft 0.50 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.52 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
+
+**Changes in draft 0.52.** The Lite dialect (R-HL/S10A): `meta { dialect: lite }` admits 40
+built-ins and refuses every other with the new checker code `C0065`; `ratio doc --dialect lite`
+prints a reference of at most 2,000 tokens generated from the checker's tables. No grammar change
+(the header was a free record), no new built-in or type, no IR, tape or host change.
+
+- Chapter 02, *Dialects*: the field, the table, what is left out by family, the scope (the file's
+  own header, the names the author writes), and the strict-subset rule (the same file without
+  the field checks, lowers and runs identically).
+- Chapter 10: `C0065`, and the `conformance/dialect/` corpus.
+- **Compatibility.** Additive: no existing program changes unless it has a `dialect` header field.
 
 **Changes in draft 0.50.** Ratio tools (R-HL/S1): harnesses a model calls as tools, written in
 Ratio. `HOST_API_VERSION` 7; new checker code `C0060`; the contextual keyword `tool`; the IR gains

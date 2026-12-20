@@ -548,6 +548,76 @@ can be started, they run on the caller's stack and refuse trees deeper than 12 l
 writes `<too deep>` and the dump `(too-deep)` there), and the parser clamps `max_nesting` (the token reader's too) to 12,
 so a deeper source gets `P0002`.
 
+## Dialects
+
+A file's `meta` header may carry the field `dialect`, whose value is the bare name `lite` or
+`full`. `full` is the default, the whole language of these chapters. `lite` is a **strict
+subset** written for harnesses a small local model writes: the checker admits the 40 built-ins
+of the table below and refuses every other built-in the file names with `C0065`. Nothing else
+changes. A Lite file parses, resolves, type-checks, lowers and runs exactly as the same file
+without the field: the dialect is not part of the IR, so its hash is the same, and a Lite file
+can only be refused where the full language would accept it, never accepted where it would not.
+A value that is neither `lite` nor `full` (a string, a path, a name other than these two) is
+`C0065` at the value.
+
+```text
+meta { name: "scan", version: "1.0.0", description: "Reads a file", dialect: lite }
+```
+
+**Scope.** The dialect is read from the file's own header and applies to the built-ins that file
+names: by path (`text.upper`), as a method (`s.upper()`), in a pipe stage, or as a function
+value (`list.map(xs, text.upper)`); each is one `C0065` at the name. A built-in the checker
+writes itself (a comprehension's lowering, an interpolation, `?`) is not named by the author and
+is not refused. An imported file is checked under its own header, so a Lite file may call a
+function of a full file: what it can do is bounded by the frame's authority (chapter 04), which
+no dialect widens, and not by the dialect.
+
+**What Lite admits.** The agent loop and structured generation over the frame's own conversation
+(`model.loop`, `model.generate`, `model.generate_as`, `model.choose`, `context.current`,
+`context.append_user`), the read tools and their narrowing (`tools.read_file`, `tools.list_dir`,
+`tools.glob`, `tools.grep`, `tools.narrow`), nine `text` and twelve `list` helpers (below),
+`think.steps` and `think.self_consistency`, the evaluation records (`eval.expect`,
+`eval.metric`) and the checks `assert`, `assert_eq`, `ensure` and `fail`. The table is the
+checker's own (`ratio_check::dialect::LITE_BUILTINS`), and every entry is a built-in of chapter
+06 (a test fails when one is not).
+
+| Family | Admitted |
+| ------ | -------- |
+| `model` | `loop`, `generate`, `generate_as`, `choose` |
+| `context` | `current`, `append_user` |
+| `tools` | `read_file`, `list_dir`, `glob`, `grep`, `narrow` |
+| `text` | `len`, `is_empty`, `trim`, `lower`, `contains`, `split`, `lines`, `join`, `replace` |
+| `list` | `len`, `get`, `first`, `push`, `concat`, `map`, `filter`, `fold`, `find`, `any`, `all`, `sort` |
+| `think` | `steps`, `self_consistency` |
+| `eval` | `expect`, `metric` |
+| prelude functions | `assert`, `assert_eq`, `ensure`, `fail` |
+
+**What Lite leaves out, by family.** Each is refused with `C0065`, and a conformance file
+(`conformance/dialect/`) pins each:
+
+- other agents, conversations and the session: `agents`, `context` beyond the two above (the main
+  conversation, forks, extra conversations), `session`, `memory`;
+- loading, listing and writing harnesses, and introspection of frames: `meta`;
+- every write, command, network, browser, MCP and plugin tool: `tools` beyond the five read
+  tools and `narrow`;
+- the trust sites: `trust`, `as_task`, `declassify`;
+- concurrency, retries, timeouts and caching: `par`, `race`, `par_map`, `retry`, `timeout`,
+  `cached`, `memo`, `once`, `rate_limit`;
+- package state, randomness, the clock and logging: `state`, `rand`, `time`, `log`, `trace`;
+- every other `model` and `think` built-in, and the data modules (`json`, `re`, `math`, `hash`,
+  `map`, `maybe`, `either`, `diff`, `path`, `url`, `codec`, `vec`, `template`) and the rest of `text`
+  and `list`.
+
+**The reference.** `ratio doc --dialect lite` prints the Lite reference: each admitted built-in
+with its signature, read from the checker's own signature tables and `LITE_BUILTINS`, so it
+changes when either does and carries no hand-written text beyond one title line. It is at most
+2,000 tokens (a token is four bytes, as the engine's fallback counts), and a test holds it to
+that. It is what a small model is shown in place of the chapters.
+
+**Compatibility.** A new checker code and a header field the checker now reads. A header without
+`dialect`, and every existing program, check as before; `dialect` was not read by anything, so a
+file that already had a field of that name with another value now gets `C0065`.
+
 ## A complete small program
 
 ```ratio

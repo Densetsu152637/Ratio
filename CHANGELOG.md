@@ -12,6 +12,13 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
 
 ### Added
 
+- The Lite dialect (R-HL/S10A, spec draft 0.52): `meta { dialect: lite }` admits 40 built-ins (the agent
+  loop and structured generation over the frame's own conversation, the read tools, a few `text`
+  and `list` helpers, `think.steps`, `think.self_consistency`, the evaluation records and the
+  checks) and refuses every other built-in the file names with the new checker code `C0065`
+  (`ratio_check::dialect::LITE_BUILTINS`). A strict subset: the same file without the field
+  checks, lowers (same IR and closure hashes) and runs identically. `ratio doc --dialect lite`
+  prints a reference of at most 2,000 tokens generated from the checker's tables.
 - Ratio tools (R-HL/S1, spec draft 0.50): a harness declared with `tool` (`pub tool name(…) -> R`)
   is a tool a model calls, named `ratio__<package>__<tool>`. Checked statically for every source
   (`C0060`: `pub`, not an entry, `run_harness`'s parameter rules, a result with a JSON form and

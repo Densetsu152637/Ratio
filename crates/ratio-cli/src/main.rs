@@ -36,6 +36,7 @@ Usage:
                                   Run a package's `test` blocks against the testing host
   ratio eval [options] <suite.json>
                                   Run a scored suite against scripted replies or tapes
+  ratio doc --dialect lite        Print the Lite dialect's reference (at most 2,000 tokens)
   ratio help [<command>]          Show this help, or a command's
   ratio --version                 Show the ratio-lang version, spec draft and stage
 
@@ -70,6 +71,15 @@ Options:
 
 Exit status: 0 when clean (warnings allowed), 1 when there are errors, 2 for a usage error
 or a path that cannot be read.
+";
+
+const DOC_TEXT: &str = "Usage: ratio doc --dialect lite
+
+Prints the reference of the Lite dialect (`meta { dialect: lite }`, chapter 02, \"Dialects\"): every
+built-in the dialect admits with its signature, generated from the checker's own tables, so it
+cannot drift from them. A model writing a Lite harness is shown this instead of the chapters.
+
+Exit status: 0, or 2 for a usage error.
 ";
 
 fn main() -> ExitCode {
@@ -110,6 +120,7 @@ fn run(args: &[String]) -> u8 {
             CLEAN
         }
         "lint" => lint::command(&args[1..]),
+        "doc" => doc_command(&args[1..]),
         "run" => not_yet("run", "a later stage"),
         other => {
             eprintln!("ratio: unknown command `{}`\n", render::clean(other));
@@ -135,6 +146,10 @@ fn help(topic: Option<&str>) -> u8 {
         }
         Some("eval") => {
             say(eval::EVAL_TEXT);
+            CLEAN
+        }
+        Some("doc") => {
+            say(DOC_TEXT);
             CLEAN
         }
         Some("lint") => {
@@ -242,6 +257,28 @@ fn check_command(args: &[String]) -> u8 {
         status = ERRORS;
     }
     status
+}
+
+/// `ratio doc --dialect lite`: the Lite reference, generated from the checker's tables.
+fn doc_command(args: &[String]) -> u8 {
+    match args {
+        [flag, value] if flag == "--dialect" && value == "lite" => {
+            say(&ratio::checker::dialect::lite_reference());
+            CLEAN
+        }
+        [flag] if flag == "-h" || flag == "--help" => {
+            say(DOC_TEXT);
+            CLEAN
+        }
+        _ => {
+            eprintln!(
+                "ratio doc: expected `--dialect lite`
+"
+            );
+            eprint!("{DOC_TEXT}");
+            USAGE
+        }
+    }
 }
 
 fn plural(n: usize) -> &'static str {
