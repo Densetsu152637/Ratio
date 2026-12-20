@@ -182,7 +182,10 @@ impl Scan {
             );
         }
         let v = u64::from(id) + 1;
-        ((mul(p.0, BASES[0]) + v) % MOD, (mul(p.1, BASES[1]) + v) % MOD)
+        (
+            (mul(p.0, BASES[0]) + v) % MOD,
+            (mul(p.1, BASES[1]) + v) % MOD,
+        )
     }
 
     fn push(&mut self, word: &str) {
@@ -230,7 +233,10 @@ impl Scan {
                     .get(w)
                     .copied()
                     .unwrap_or_else(|| u32::try_from(self.words.len()).unwrap_or(u32::MAX));
-                let bucket = self.windows.get(&self.rolled(id)).map_or(&[][..], Vec::as_slice);
+                let bucket = self
+                    .windows
+                    .get(&self.rolled(id))
+                    .map_or(&[][..], Vec::as_slice);
                 // The trailing window itself is one of the `k`; it is not among the scanned ones.
                 bucket.len() + 1 >= k && {
                     let mut pat = self.ids[self.ids.len() + 1 - self.n..].to_vec();
