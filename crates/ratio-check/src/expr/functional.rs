@@ -111,33 +111,63 @@ impl Checker<'_> {
                 TypeId::ERROR
             }
         };
-        let mut bound = Vec::new();
-        if lam.reuse {
-            for (name, id) in prev {
-                b.reuse(name, *id);
-                bound.push((name.clone(), *id));
-            }
+        let bound = if lam.reuse {
+            prev.iter()
+                .map(|(name, id)| {
+                    b.reuse(name, *id);
+                    (name.clone(), *id)
+                })
+                .collect()
         } else {
-            let mut binders: Vec<Binder> = Vec::new();
-            let shape = self.pattern(b, lam.pattern, ty, PatCx::Irrefutable, &mut binders);
-            self.irrefutable(b, shape, ty, lam.pattern.span);
-            let mut seen: HashSet<String> = HashSet::new();
-            for binder in &binders {
-                if !seen.insert(binder.name.clone()) {
-                    self.report(
-                        b.origin(),
-                        Code::Duplicate,
-                        binder.span,
-                        format!("`{}` is bound twice in this pattern", binder.name),
-                    );
-                    continue;
-                }
-                let id = self.declare(b, binder, false, Warn::Plain);
-                bound.push((binder.name.clone(), id));
-            }
-        }
+            self.lambda_binders(b, lam, ty)
+        };
         let want = shape.map(|(_, r)| self.types.resolve(r));
-        let got = match &lam.body {
+        let Some(got) = self.lambda_body(b, lam, want) else {
+            b.fns.pop();
+            b.pop_scope();
+            return (TypeId::ERROR, bound);
+        };
+        b.fns.pop();
+        b.pop_scope();
+        (self.types.function(vec![ty], got), bound)
+    }
+
+    /// The locals a closure's own pattern binds, each name once.
+    fn lambda_binders(
+        &mut self,
+        b: &mut Body,
+        lam: &Lambda<'_>,
+        ty: TypeId,
+    ) -> Vec<(String, crate::tables::LocalId)> {
+        let mut bound = Vec::new();
+        let mut binders: Vec<Binder> = Vec::new();
+        let shape = self.pattern(b, lam.pattern, ty, PatCx::Irrefutable, &mut binders);
+        self.irrefutable(b, shape, ty, lam.pattern.span);
+        let mut seen: HashSet<String> = HashSet::new();
+        for binder in &binders {
+            if !seen.insert(binder.name.clone()) {
+                self.report(
+                    b.origin(),
+                    Code::Duplicate,
+                    binder.span,
+                    format!("`{}` is bound twice in this pattern", binder.name),
+                );
+                continue;
+            }
+            let id = self.declare(b, binder, false, Warn::Plain);
+            bound.push((binder.name.clone(), id));
+        }
+        bound
+    }
+
+    /// The type of a closure's body; `None` where the depth limit stopped the conditions.
+    fn lambda_body(
+        &mut self,
+        b: &mut Body,
+        lam: &Lambda<'_>,
+        want: Option<TypeId>,
+    ) -> Option<TypeId> {
+        Some(match &lam.body {
             LambdaBody::Expr(e) => {
                 b.chains.push(Chain::Off);
                 let t = self.expr(b, e, want);
@@ -158,9 +188,7 @@ impl Checker<'_> {
                     self.leave();
                 }
                 if entered < conds.len() {
-                    b.fns.pop();
-                    b.pop_scope();
-                    return (TypeId::ERROR, bound);
+                    return None;
                 }
                 b.chains.push(Chain::Off);
                 let t = if let [one] = conds.as_slice() {
@@ -186,10 +214,7 @@ impl Checker<'_> {
                 b.chains.pop();
                 t
             }
-        };
-        b.fns.pop();
-        b.pop_scope();
-        (self.types.function(vec![ty], got), bound)
+        })
     }
 
     /// A comprehension: checked as the calls it lowers to, with no jump leaving

@@ -303,80 +303,7 @@ impl Checker<'_> {
                 self.const_type(r, span)
             }
             ItemKind::Fn(_) | ItemKind::Harness(_) | ItemKind::Prompt(_) => {
-                let Some(sig) = self.fn_sig(r) else {
-                    return TypeId::ERROR;
-                };
-                if self.internal_builtin(b, r, span) {
-                    return TypeId::ERROR;
-                }
-                if let Some(why) = sig.traits.value_refusal(!sig.type_params.is_empty()) {
-                    // Every rule a built-in's attributes impose must hold for a value too;
-                    // these are enforced only where it is called, so it may only be called.
-                    self.report(
-                        origin,
-                        Code::NotMonomorphic,
-                        span,
-                        format!(
-                            "`{}` must be called directly, not used as a value: {why}",
-                            builtins::builtin_name(&name)
-                        ),
-                    );
-                    return TypeId::ERROR;
-                }
-                self.res(b, span, Res::Item(r));
-                self.log_use(b, r, &sig, span, "referring to");
-                let ty = self.sig_type(r, &sig, span);
-                if sig.type_params.is_empty() {
-                    return ty;
-                }
-                let pairs: Vec<(ParamId, TypeId)> = sig
-                    .type_params
-                    .iter()
-                    .map(|p| (*p, self.types.new_var(*p)))
-                    .collect();
-                let ty = self.types.substitute(ty, &pairs);
-                // Instantiated by the expected type. When it does not fit, the mismatch is
-                // reported here, at the instantiation with its open parameters: closing them
-                // to the error type first would make the value's type an error, which the
-                // caller would let through silently (`let d: fn(Json) -> Str = json.decode`
-                // would launder `Json` into `Str`).
-                let fits = expected.is_none_or(|want| self.types.subtype(&mut self.memo, ty, want));
-                if let (false, Some(want)) = (fits, expected) {
-                    let shown = self.types.resolve(ty);
-                    self.mismatch(b, span, shown, want);
-                    self.close_vars(b, &pairs, &name, span, true);
-                    return TypeId::ERROR;
-                }
-                self.close_vars(b, &pairs, &name, span, false);
-                // The value-form rules: `@schema(T)` holds at the type it is named with, and a
-                // generic declaration named at a type holding a secret is checked against what
-                // it may do once its summary is known.
-                for (p, t) in &pairs {
-                    let pname = self.types.param_def(*p).name.clone();
-                    if sig.traits.schema.contains(&pname) {
-                        self.require_schema(
-                            b,
-                            *t,
-                            span,
-                            &format!("`{name}`'s type argument `{pname}`"),
-                        );
-                    }
-                }
-                if let Origin::Std(s) = r.origin {
-                    let named: Vec<(String, TypeId)> = pairs
-                        .iter()
-                        .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
-                        .collect();
-                    let module = self.std[s].name;
-                    self.quote_call_rules(b, module, &name, &named, span);
-                    self.verified_call_rules(b, module, &name, &named, span);
-                    self.computed_call_rules(b, module, &name, &named, span);
-                }
-                if matches!(r.origin, Origin::Module(_)) {
-                    let targs = pairs.iter().map(|(_, t)| *t).collect();
-                    self.records.value_uses.push((b.module, span, r, targs));
-                }
-                self.types.resolve(ty)
+                self.fn_value(b, r, expected, span, &name)
             }
             ItemKind::Type(_) | ItemKind::Enum(_) => {
                 self.report(
@@ -470,6 +397,101 @@ impl Checker<'_> {
         }
     }
 
+    /// The value a function, harness or prompt denotes when named, instantiated by the expected
+    /// type.
+    fn fn_value(
+        &mut self,
+        b: &mut Body,
+        r: ItemRef,
+        expected: Option<TypeId>,
+        span: Span,
+        name: &str,
+    ) -> TypeId {
+        let origin = b.origin();
+        let Some(sig) = self.fn_sig(r) else {
+            return TypeId::ERROR;
+        };
+        if self.internal_builtin(b, r, span) {
+            return TypeId::ERROR;
+        }
+        if let Some(why) = sig.traits.value_refusal(!sig.type_params.is_empty()) {
+            // Every rule a built-in's attributes impose must hold for a value too;
+            // these are enforced only where it is called, so it may only be called.
+            self.report(
+                origin,
+                Code::NotMonomorphic,
+                span,
+                format!(
+                    "`{}` must be called directly, not used as a value: {why}",
+                    builtins::builtin_name(name)
+                ),
+            );
+            return TypeId::ERROR;
+        }
+        self.res(b, span, Res::Item(r));
+        self.log_use(b, r, &sig, span, "referring to");
+        let ty = self.sig_type(r, &sig, span);
+        if sig.type_params.is_empty() {
+            return ty;
+        }
+        let pairs: Vec<(ParamId, TypeId)> = sig
+            .type_params
+            .iter()
+            .map(|p| (*p, self.types.new_var(*p)))
+            .collect();
+        let ty = self.types.substitute(ty, &pairs);
+        // Instantiated by the expected type. When it does not fit, the mismatch is
+        // reported here, at the instantiation with its open parameters: closing them
+        // to the error type first would make the value's type an error, which the
+        // caller would let through silently (`let d: fn(Json) -> Str = json.decode`
+        // would launder `Json` into `Str`).
+        let fits = expected.is_none_or(|want| self.types.subtype(&mut self.memo, ty, want));
+        if let (false, Some(want)) = (fits, expected) {
+            let shown = self.types.resolve(ty);
+            self.mismatch(b, span, shown, want);
+            self.close_vars(b, &pairs, name, span, true);
+            return TypeId::ERROR;
+        }
+        self.close_vars(b, &pairs, name, span, false);
+        self.value_form_rules(b, r, &sig, &pairs, name, span);
+        self.types.resolve(ty)
+    }
+
+    /// The value-form rules of a generic declaration named at the types `pairs` fixed.
+    fn value_form_rules(
+        &mut self,
+        b: &mut Body,
+        r: ItemRef,
+        sig: &FnSig,
+        pairs: &[(ParamId, TypeId)],
+        name: &str,
+        span: Span,
+    ) {
+        // The value-form rules: `@schema(T)` holds at the type it is named with, and a
+        // generic declaration named at a type holding a secret is checked against what
+        // it may do once its summary is known.
+        for (p, t) in pairs {
+            let pname = self.types.param_def(*p).name.clone();
+            if sig.traits.schema.contains(&pname) {
+                self.require_schema(b, *t, span, &format!("`{name}`'s type argument `{pname}`"));
+            }
+        }
+        if let Origin::Std(s) = r.origin {
+            let named: Vec<(String, TypeId)> = pairs
+                .iter()
+                .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
+                .collect();
+            let module = self.std[s].name;
+            self.quote_call_rules(b, module, name, &named, span);
+            self.verified_call_rules(b, module, name, &named, span);
+            self.computed_call_rules(b, module, name, &named, span);
+        }
+        if matches!(r.origin, Origin::Module(_)) {
+            let targs = pairs.iter().map(|(_, t)| *t).collect();
+            self.records.value_uses.push((b.module, span, r, targs));
+        }
+    }
+
     /// Reports the type parameters inference left open (binding them to the error type), and
     /// applies the bounds `S` and `Num`.
     /// `quiet` leaves open parameters unreported, where an error already explains them (an
@@ -488,64 +510,35 @@ impl Checker<'_> {
             };
             let resolved = self.types.resolve(*t);
             let pname = self.types.param_def(*param).name.clone();
-            if matches!(self.types.get(resolved), Ty::Var(_)) && quiet {
-                self.types.bind_var(v, TypeId::ERROR);
-                continue;
-            }
             if matches!(self.types.get(resolved), Ty::Var(_)) {
-                self.report(
-                    b.origin(),
-                    Code::CannotInfer,
-                    span,
-                    format!(
-                        "the type parameter `{pname}` of `{callee}` cannot be inferred; give it \
-                         with a turbofish (`{callee}::<…>`)"
-                    ),
-                );
+                if !quiet {
+                    self.report(
+                        b.origin(),
+                        Code::CannotInfer,
+                        span,
+                        format!(
+                            "the type parameter `{pname}` of `{callee}` cannot be inferred; give \
+                             it with a turbofish (`{callee}::<…>`)"
+                        ),
+                    );
+                }
                 self.types.bind_var(v, TypeId::ERROR);
                 continue;
             }
+            let at = BoundSite {
+                b,
+                callee,
+                pname: &pname,
+                span,
+            };
             match self.types.param_def(*param).bound {
                 Bound::None => {}
                 Bound::Text => {
-                    let text = if self.types.subtype(&mut self.memo, resolved, TypeId::STR) {
-                        TypeId::STR
-                    } else if self
-                        .types
-                        .subtype(&mut self.memo, resolved, TypeId::UNTRUSTED_STR)
-                    {
-                        TypeId::UNTRUSTED_STR
-                    } else {
-                        let shown = self.types.display(resolved);
-                        self.report(
-                            b.origin(),
-                            Code::Mismatch,
-                            span,
-                            format!("`{callee}` takes text for `{pname}`, not `{shown}`"),
-                        );
-                        TypeId::ERROR
-                    };
+                    let text = self.text_binding(&at, resolved);
                     self.types.bind_var(v, text);
                 }
                 Bound::Prompt => {
-                    let prompt =
-                        if self
-                            .types
-                            .subtype(&mut self.memo, resolved, TypeId::TRUSTED_PROMPT)
-                        {
-                            TypeId::TRUSTED_PROMPT
-                        } else if self.types.subtype(&mut self.memo, resolved, TypeId::PROMPT) {
-                            TypeId::PROMPT
-                        } else {
-                            let shown = self.types.display(resolved);
-                            self.report(
-                                b.origin(),
-                                Code::Mismatch,
-                                span,
-                                format!("`{callee}` takes a prompt for `{pname}`, not `{shown}`"),
-                            );
-                            TypeId::ERROR
-                        };
+                    let prompt = self.prompt_binding(&at, resolved);
                     self.types.bind_var(v, prompt);
                 }
                 Bound::Countable => {
@@ -582,6 +575,64 @@ impl Checker<'_> {
             }
         }
     }
+
+    /// The type a `Text`-bounded parameter closes to: `Str` or `Untrusted<Str>`, else an error.
+    fn text_binding(&mut self, at: &BoundSite<'_>, resolved: TypeId) -> TypeId {
+        if self.types.subtype(&mut self.memo, resolved, TypeId::STR) {
+            TypeId::STR
+        } else if self
+            .types
+            .subtype(&mut self.memo, resolved, TypeId::UNTRUSTED_STR)
+        {
+            TypeId::UNTRUSTED_STR
+        } else {
+            let shown = self.types.display(resolved);
+            self.report(
+                at.b.origin(),
+                Code::Mismatch,
+                at.span,
+                format!(
+                    "`{}` takes text for `{}`, not `{shown}`",
+                    at.callee, at.pname
+                ),
+            );
+            TypeId::ERROR
+        }
+    }
+
+    /// The type a `Prompt`-bounded parameter closes to: a trusted prompt or a prompt, else an
+    /// error.
+    fn prompt_binding(&mut self, at: &BoundSite<'_>, resolved: TypeId) -> TypeId {
+        if self
+            .types
+            .subtype(&mut self.memo, resolved, TypeId::TRUSTED_PROMPT)
+        {
+            TypeId::TRUSTED_PROMPT
+        } else if self.types.subtype(&mut self.memo, resolved, TypeId::PROMPT) {
+            TypeId::PROMPT
+        } else {
+            let shown = self.types.display(resolved);
+            self.report(
+                at.b.origin(),
+                Code::Mismatch,
+                at.span,
+                format!(
+                    "`{}` takes a prompt for `{}`, not `{shown}`",
+                    at.callee, at.pname
+                ),
+            );
+            TypeId::ERROR
+        }
+    }
+}
+
+/// Where a type parameter's bound is checked: the body, the callee, the parameter's name and
+/// the position.
+struct BoundSite<'a> {
+    b: &'a Body,
+    callee: &'a str,
+    pname: &'a str,
+    span: Span,
 }
 
 /// Whether `e` is a method stage of a pipe (`.m(a)`, `.f.g()`): its innermost object is the
