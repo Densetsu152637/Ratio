@@ -144,6 +144,7 @@ operand record that does not fit `Operands`, as `C0015`.
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `think.confidence` | `(question: Untrusted<Str>, answer: Untrusted<Str>, method: ConfidenceMethod = self_report, n: Int = 5, opts: GenOpts = {}) -> Confidence` | An estimate in 0..1 with its method: `self_report` (asks the model to rate, calibrated by nothing: a weak signal), `samples` (agreement of `n` fresh answers with `answer`), `logprob` (the arithmetic mean of the token probabilities of `answer` given the question; not `model.generate_rated`'s `exp(mean logprob)`) | `Unsupported` (`logprob` without logprobs), `ModelFailed` | `model ×1` or `×n` |
+| `think.loop_guard` | `(n: Int, k: Int) -> fn(Untrusted<Str>, Untrusted<Str>) -> Bool` | The loop guard for visible text: returns the function `(delta, so_far) -> Bool` that holds when the trailing `n`-gram of `so_far` has reached `k` occurrences, as the loop detector below defines it. It is `model.stream`'s `until` (`until: think.loop_guard(8, 3)`); a call of it there is accepted as a function whose effects are known (`C0041` refuses other function values), and it makes none. One linear scan per call, charged by the length of `so_far`; the stream it stops is cancelled, taped and replayed as any `until` stop | `Invalid` (`n` or `k` outside 1 to 1000000) | `pure` |
 | `think.uncertainty` | `(keys: [Untrusted<Str>]) -> Float` | Normalised entropy of the distribution of keys, 0 (all equal) to 1 (all different) | `Invalid` (empty) | `pure` |
 | `think.needs_lookup` | `(question: Untrusted<Str>, n: Int = 5, max_uncertainty: Float = 0.5, min_confidence: Float? = none, opts: GenOpts = {}) -> LookupNeed` | A knowledge-gap probe: asks the model `n` times (temperature 0.8 unless the frame or `opts` sets one) for a short answer to `question` from its own knowledge, with nothing else in the request, and reads how far the answers agree. Returns `{ needed, why, answer?, uncertainty, confidence? }`: `needed` is `false` only when `why` is `known`, and then the closed-book `answer` may stand; otherwise the caller looks the answer up (a tool, `think.answer_from`) or escalates (`model.cascade`). The rules are below | `Invalid` (`n` outside 2 to 64, a threshold outside 0 to 1), `ModelFailed`, `Denied` | `model ×n` |
 | `think.clarify` | `(missing_parameter: Str, options: [Untrusted<Str>], question: Str? = none, confidence: Float? = none) -> UserText?` | Asks the user about one missing piece, through Imperium's `request_clarification` (`docs/05-tools-and-isolation.md#request_clarification`); untrusted options are shown wrapped as quoted choices. Returns what the user typed or chose (the user's own act, so `UserText`), or `none` when the user left it blank or the prompt timed out; a timeout never selects an option. In an unattended frame, or in a subagent, it raises `Question` instead, so the dispatcher can answer | `Question` (unattended) | `user` |
@@ -210,3 +211,14 @@ its own, with its attempt number. Grouping the keys is charged `⌈w / 64⌉` st
 over the answers, of each key's bytes plus one times the number of groups before it plus one, and
 reading an answer's tokens `⌈t / 64⌉` steps for `t` tokens, both before the result is given. The
 decisions are a pure function of the recorded replies, so replay needs no new tape entry.
+
+### The loop detector
+
+One definition serves every loop guard of the thought-language programme: `think.loop_guard` here, R-HL/S7's guard (the harness-language loop guard) and LOOP-GUARD (Imperium-AI #523, the engine's loop guard) name this text and no other.
+
+- A **word** is a maximal run of characters that are not Unicode whitespace; the text's words are in order, and `n` counts words.
+- A **window** is `n` consecutive words. The **trailing n-gram** is the last window, the last `n` words of the text.
+- The detector **holds** when the trailing n-gram equals `k` or more windows of the text, the trailing window itself and overlapping windows included, so `a a a` has two windows `a a`. Equality is exact (no case folding, no punctuation stripping).
+- A text of fewer than `n` words never holds. `k = 1` holds for any text of `n` or more words.
+- It is one pass to number the words and one to match the trailing n-gram (linear in the text whatever `n` is), and a call is charged `1 + ⌈len / 64⌉` steps for `len` bytes of text.
+- Other units (code points, tokens) are separate definitions and must say so; a guard that does not say it uses this one.

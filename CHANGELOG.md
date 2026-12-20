@@ -10,6 +10,8 @@ Spec drafts 0.48 to 0.51. A minor version: new public API (`Prepared::enum_value
 to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
 `context.pending` (an empty list when nothing is pending).
 
+`think.loop_guard(n, k)` (R-RT/LOOPV, no host API change): a pure built-in that returns the function for `model.stream`'s `until` and holds when the trailing n-gram of the text so far has reached `k` occurrences; its one detector definition is in `spec/06-stdlib/think.md`.
+
 ### Added
 
 - Obligations and invariants (R-HL/R6, spec draft 0.51), an obligation check rather than a
