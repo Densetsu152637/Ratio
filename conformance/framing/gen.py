@@ -119,6 +119,20 @@ CONFUSABLES = {
     "\u1d1c": "u", "\u1d20": "v", "\u1d21": "w", "\u028f": "y", "\u1d22": "z", "\u0131": "i",
     "\u0237": "j", "\u0251": "a", "\u0261": "g", "\u0269": "i", "\u01c0": "l"
 }
+CONFUSABLES.update({
+    # Cyrillic, Armenian and Latin extras.
+    "\u0474": "v", "\u0475": "v", "\u0581": "g", "\ua781": "l",
+    # Lisu: capital Latin letters in all but name.
+    "\ua4d0": "b", "\ua4d1": "p", "\ua4d3": "d", "\ua4d4": "t", "\ua4d6": "g", "\ua4d7": "h",
+    "\ua4d9": "j", "\ua4da": "c", "\ua4dc": "z", "\ua4dd": "k", "\ua4df": "m", "\ua4e0": "n",
+    "\ua4e2": "s", "\ua4e3": "r", "\ua4e6": "v", "\ua4e7": "h", "\ua4ea": "w", "\ua4eb": "x",
+    "\ua4ec": "y", "\ua4ee": "a", "\ua4f0": "e", "\ua4f2": "i", "\ua4f3": "o", "\ua4f4": "u",
+    "\ua4f6": "l",
+    # Coptic (the capitals are looked up through their lower case too).
+    "\u2c80": "a", "\u2c82": "b", "\u2c88": "e", "\u2c8e": "h", "\u2c92": "i", "\u2c93": "i",
+    "\u2c94": "k", "\u2c98": "m", "\u2c9a": "n", "\u2c9e": "o", "\u2c9f": "o", "\u2ca2": "p",
+    "\u2ca3": "p", "\u2ca4": "c", "\u2ca5": "c", "\u2ca6": "t", "\u2ca8": "y", "\u2cac": "x",
+})
 
 
 def name_chars(s):
