@@ -651,7 +651,7 @@ fn grounded(
 ) -> Result<Vec<Hay>, RtError> {
     match ground {
         None if candidates.len() >= 2 => Err(bad(
-            "the prompt has several text `data` sections: `quote.ground` must name              the ones that are evidence",
+            "the prompt has several text `data` sections: `quote.ground` must name the ones that are evidence",
         )),
         None => Ok(candidates),
         Some(names) => {
@@ -663,7 +663,7 @@ fn grounded(
                 .find(|n| !candidates.iter().any(|h| h.label == **n))
             {
                 return Err(bad(&format!(
-                    "`quote.ground` names `{}`, which is no text `data` section of                      the prompt",
+                    "`quote.ground` names `{}`, which is no text `data` section of the prompt",
                     cut(n)
                 )));
             }
@@ -722,7 +722,7 @@ pub(crate) fn plan(
             let candidates = data_candidates(c, heap, p.labels(), &pd.sections)?;
             if candidates.is_empty() {
                 return Err(bad(
-                    "the result type holds a `Quote` and the prompt has no text `data` section                      to check it against",
+                    "the result type holds a `Quote` and the prompt has no text `data` section to check it against",
                 ));
             }
             hays = grounded(&bad, candidates, ground)?;
@@ -767,7 +767,7 @@ pub(crate) fn plan_of(c: &Ctx, hays: Vec<Hay>) -> Result<Arc<Plan>, RtError> {
     let bytes = hays_bytes(&hays);
     if bytes > MAX_HAYSTACK_BYTES {
         return Err(bad(&format!(
-            "the evidence is {bytes} bytes, over the {MAX_HAYSTACK_BYTES} a `Quote` is checked              against"
+            "the evidence is {bytes} bytes, over the {MAX_HAYSTACK_BYTES} a `Quote` is checked against"
         )));
     }
     Ok(Arc::new(Plan {

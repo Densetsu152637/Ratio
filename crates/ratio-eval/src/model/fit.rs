@@ -453,7 +453,7 @@ impl Fit {
         self.plan.remainder_tokens = c.tokens;
         if c.tokens > self.budget {
             return Err(self.invalid(&format!(
-                "the required sections alone count {} tokens, over `tokens` ({}):                  `system`, `instruct`, `task`, `format`, `steps` and `note` sections                  are never trimmed",
+                "the required sections alone count {} tokens, over `tokens` ({}): `system`, `instruct`, `task`, `format`, `steps` and `note` sections are never trimmed",
                 c.tokens, self.budget
             )));
         }
@@ -516,7 +516,7 @@ impl Fit {
         }
         if self.extra >= FINAL_REMOVALS {
             return Err(self.invalid(&format!(
-                "the fitted prompt still counts {} tokens, over `tokens` ({}), after                  {FINAL_REMOVALS} more removals",
+                "the fitted prompt still counts {} tokens, over `tokens` ({}), after {FINAL_REMOVALS} more removals",
                 c.tokens, self.budget
             )));
         }

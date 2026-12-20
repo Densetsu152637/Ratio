@@ -622,7 +622,7 @@ impl ModelTask {
                 self.c.builtin
             ))),
             (None, (_, true)) => Err(unsupported(&format!(
-                "the host answered `{}`'s `decoding: constrained` request without enforcing                  its schema",
+                "the host answered `{}`'s `decoding: constrained` request without enforcing its schema",
                 self.c.builtin
             ))),
             _ => Ok(mechanism),

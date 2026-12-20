@@ -178,7 +178,7 @@ impl AuthoredGate {
             return Err(Refusal {
                 depth: false,
                 dimension: super::scope::Dimension::Context,
-                message: "an authored harness that is not a `@task` entry may not use the                           main conversation"
+                message: "an authored harness that is not a `@task` entry may not use the main conversation"
                     .to_owned(),
             });
         }

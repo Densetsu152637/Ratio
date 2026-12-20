@@ -202,7 +202,7 @@ fn text_of(r: &Renderer<'_>) -> String {
 /// The error for a prompt of more than [`MAX_UNITS`] units.
 fn too_many() -> RenderError {
     RenderError::Invalid(format!(
-        "`model.fit` takes a prompt of at most {MAX_UNITS} units (each `data`, `image`          and `example` section, and each turn of a `context` section)"
+        "`model.fit` takes a prompt of at most {MAX_UNITS} units (each `data`, `image` and `example` section, and each turn of a `context` section)"
     ))
 }
 
@@ -273,7 +273,7 @@ impl Collector<'_> {
         let x = s.values.first().cloned().unwrap_or_default();
         let Some(items) = x.elements() else {
             return Err(RenderError::Unsupported(
-                "a `context` section of a conversation handle needs the engine's                  conversations"
+                "a `context` section of a conversation handle needs the engine's conversations"
                     .to_owned(),
             ));
         };
@@ -624,5 +624,25 @@ impl Plan {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_too_many_units_message_is_one_line_of_single_spaces() {
+        let RenderError::Invalid(m) = too_many() else {
+            panic!("an Invalid error");
+        };
+        assert_eq!(
+            m,
+            format!(
+                "`model.fit` takes a prompt of at most {MAX_UNITS} units (each `data`, `image` \
+                 and `example` section, and each turn of a `context` section)"
+            )
+        );
+        assert!(!m.contains("  "));
     }
 }
