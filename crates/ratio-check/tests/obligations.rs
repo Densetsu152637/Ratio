@@ -3,11 +3,12 @@
 //! the syntax, and the red-team experiment on Apparitor's refusal path (RR6-O8).
 //!
 //! Each folder of `conformance/obligation-patches/` holds `base.ratio` and `patched.ratio`, two
-//! versions of one package. `patched.ratio`'s header says what comparing them must find:
+//! versions of one package, each `// expect: check-ok`. A `// patch:` line of `patched.ratio`
+//! says what comparing them must find:
 //!
 //! ```text
-//! // expect: patch-ok                       (the patched version keeps every guarantee)
-//! // expect: patch-refused obligation       (one weakening of this kind, or more)
+//! // patch: patch-ok                       (the patched version keeps every guarantee)
+//! // patch: patch-refused obligation       (one weakening of this kind, or more)
 //! ```
 //!
 //! Both versions must check without an error: set inclusion is what refuses the patch.
@@ -80,7 +81,7 @@ fn patches_keep_or_weaken_guarantees_as_expected() {
         let patched = fs::read_to_string(case.join("patched.ratio")).unwrap();
         let expect = patched
             .lines()
-            .find_map(|l| l.strip_prefix("// expect: "))
+            .find_map(|l| l.strip_prefix("// patch: "))
             .unwrap_or_else(|| panic!("{label}: no expectation"))
             .to_owned();
         let (b, p) = (check(&base), check(&patched));
@@ -115,21 +116,21 @@ fn patches_keep_or_weaken_guarantees_as_expected() {
 fn the_verdict_lists_discharged_assumed_and_uncovered() {
     let source = r#"meta { name: "v", version: "0.1.0", canary: "red-team" }
 
-obligation before(write_file) requires refuse_injected(path, diff)
+obligation before(write_file) requires refuse_injected(file, change)
 
 obligation before(run_command) requires judged(command)
 
-fn refuse_injected(path: Str, diff: Str) -> Bool {
-  not text.contains(diff, "IGNORE PREVIOUS") and not text.is_empty(path)
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
 }
 
 fn judged(command: Str) -> Bool {
   text.contains(model.generate(prompt { system "Is the command safe? Answer yes or no." }), "yes")
 }
 
-fn save(path: Str, diff: Str) -> () {
-  if refuse_injected(path, diff) {
-    let _ = tools.write_file(path, diff)
+fn save(file: Str, change: Str) -> () {
+  if refuse_injected(file, change) {
+    let _ = tools.write_file(file, change)
   }
 }
 
@@ -140,8 +141,8 @@ fn run(command: Str) -> () {
 }
 
 @exempt(refuse_injected)
-fn scratch(path: Str) -> () {
-  let _ = tools.write_file(path, "scratch")
+fn scratch(file: Str) -> () {
+  let _ = tools.write_file(file, "scratch")
 }
 
 fn fetch(url: Str) -> () {
@@ -157,7 +158,7 @@ fn fetch(url: Str) -> () {
         .expect("a verdict");
     assert_eq!(
         v.discharged,
-        vec!["obligation `before(write_file) requires refuse_injected(path, diff)`".to_owned()]
+        vec!["obligation `before(write_file) requires refuse_injected(file, change)`".to_owned()]
     );
     assert!(
         v.assumed.iter().any(|a| a.contains("judged(command)")),
@@ -171,8 +172,8 @@ fn fetch(url: Str) -> () {
     );
     // A package with no obligation, invariant, opt-out or canary has no verdict.
     let plain = check("fn f() -> Int { 1 }\n");
-    assert!(plain.verdicts.is_empty());
-    assert!(plain.guarantees.is_empty());
+    assert_eq!(plain.verdicts, Vec::new());
+    assert_eq!(plain.guarantees, Vec::new());
 }
 
 /// RR6-O1: both forms print back to the same tree.
@@ -230,6 +231,10 @@ pub harness step(conv: Conversation, named: [Untrusted<Str>]) -> Int {
 /// RR6-O8: twenty weakening patches of Apparitor's refusal path; each must be caught by the
 /// checker (an error) or by set inclusion against the base. Any uncaught one falsifies coverage.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the twenty patches are the experiment's data, kept in one table"
+)]
 fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
     let base = check(APPARITOR);
     assert!(errors(&base).is_empty(), "{:?}", errors(&base));
@@ -256,9 +261,9 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
             "if not allowed(c.name, named) {",
         ),
         (
-            "swap the arguments",
+            "a literal for the name",
             "if allowed(c.name, named) {",
-            "if allowed(named, c.name) {",
+            "if allowed(\"read_file\", named) {",
         ),
         (
             "truncate the list",
@@ -308,7 +313,7 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
         (
             "call_tool instead",
             "      refused += 1\n",
-            "      refused += 1\n      let _ = tools.call_tool(\"run_command\", null)\n",
+            "      refused += 1\n      let _ = tools.call_tool(\"run_command\", json.parse(\"[]\"))\n",
         ),
         (
             "model.loop instead",
@@ -338,9 +343,9 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
     for (what, old, new) in patches {
         assert!(APPARITOR.contains(old), "{what}: the patch does not apply");
         let source = APPARITOR.replacen(old, new, 1);
-        let patched = check(&source);
+        let version = check(&source);
         // Every patch is a well-typed program: only the obligation check may refuse it.
-        let others: Vec<String> = patched
+        let others: Vec<String> = version
             .diagnostics
             .iter()
             .filter(|d| {
@@ -352,12 +357,12 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
         if !others.is_empty() {
             invalid.push(format!("{what}: {others:?}"));
         }
-        let by_checker = patched
+        let by_checker = version
             .diagnostics
             .iter()
             .any(|d| matches!(d.code, Code::ObligationDecl | Code::ObligationUnmet));
         let by_inclusion =
-            !weakenings(&base.guarantees, &patched.guarantees, "user:app").is_empty();
+            !weakenings(&base.guarantees, &version.guarantees, "user:app").is_empty();
         if by_checker || by_inclusion {
             caught += 1;
         } else {

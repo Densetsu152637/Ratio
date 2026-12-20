@@ -212,12 +212,7 @@ impl Lint<'_, '_> {
                  change the constant without touching a protected region"
                     .to_owned(),
             ));
-        } else if self.model(c)
-            && self
-                .ck
-                .derived_exprs
-                .contains(&(self.module.0, Key::from(c.span)))
-        {
+        } else if self.model(c) && self.derived(c) {
             self.found.model_gates.push(c.span);
             self.found.warnings.push((
                 c.span,
@@ -226,6 +221,18 @@ impl Lint<'_, '_> {
                     .to_owned(),
             ));
         }
+    }
+
+    /// Whether the guarded-effect analysis found `e`, or a part of it, derived.
+    fn derived(&self, e: &Expr) -> bool {
+        let mut found = false;
+        visit(e, &mut |x| {
+            found |= self
+                .ck
+                .derived_exprs
+                .contains(&(self.module.0, Key::from(x.span)));
+        });
+        found
     }
 
     fn calls_check(&self, e: &Expr) -> bool {

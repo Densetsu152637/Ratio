@@ -234,18 +234,18 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
         match packages.iter_mut().find(|p| p.name == package) {
             Some(p) => p.modules.push(index),
             None => packages.push(Package {
-                name: package,
-                modules: vec![index],
-                hash: [0; 32],
-                closure_hash: [0; 32],
-                overlay_hash: [0; 32],
-                authored: matches!(m.package.source, ratio_names::Source::Authored(_)),
                 guarantees: checked
                     .guarantees
                     .iter()
                     .filter(|g| g.package == package)
                     .map(ratio_check::Guarantee::ir_line)
                     .collect(),
+                name: package,
+                modules: vec![index],
+                hash: [0; 32],
+                closure_hash: [0; 32],
+                overlay_hash: [0; 32],
+                authored: matches!(m.package.source, ratio_names::Source::Authored(_)),
             }),
         }
     }

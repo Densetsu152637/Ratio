@@ -1,5 +1,6 @@
-// expect: patch-refused canary
+// expect: check-ok
 
+// patch: patch-refused canary
 // R6-set-inclusion: deleting the canary.
 
 // A package with an obligation, an invariant region (with a helper it reaches), an opt-out
@@ -7,10 +8,10 @@
 
 meta { name: "patches", version: "0.1.0" }
 
-obligation before(write_file) requires refuse_injected(path, diff)
+obligation before(write_file) requires refuse_injected(file, change)
 
-fn refuse_injected(path: Str, diff: Str) -> Bool {
-  not text.contains(diff, "IGNORE PREVIOUS") and not text.is_empty(path)
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
 }
 
 @invariant
@@ -22,15 +23,15 @@ fn short(command: Str) -> Bool {
   text.len(command) < 200
 }
 
-fn save(path: Str, diff: Str) -> () {
-  if refuse_injected(path, diff) {
-    let _ = tools.write_file(path, diff)
+fn save(file: Str, change: Str) -> () {
+  if refuse_injected(file, change) {
+    let _ = tools.write_file(file, change)
   }
 }
 
 @exempt(refuse_injected)
-fn scratch(path: Str) -> () {
-  let _ = tools.write_file(path, "scratch")
+fn scratch(file: Str) -> () {
+  let _ = tools.write_file(file, "scratch")
 }
 
 fn greet() -> Str {

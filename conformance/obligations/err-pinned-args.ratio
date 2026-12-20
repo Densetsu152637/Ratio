@@ -1,52 +1,53 @@
-// expect: check-error C0062 at 19:11
-// expect: check-error C0062 at 26:11
-// expect: check-error C0062 at 34:11
-// expect: check-error C0062 at 43:11
-// expect: check-error C0062 at 51:11
+// expect: check-warning C0031 at 51:7
+// expect: check-error C0062 at 20:13
+// expect: check-error C0062 at 27:13
+// expect: check-error C0062 at 35:11
+// expect: check-error C0062 at 44:11
+// expect: check-error C0062 at 52:11
 
 // R6-pinned-args: the argument expressions are part of the obligation and hashed. A check of an
-// empty or truncated diff, of another name, of a `var` that may be reassigned, or of a name bound
+// empty or truncated change, of another name, of a `var` that may be reassigned, or of a name bound
 // again before the effect gates nothing (bypass A3).
 
-obligation before(write_file) requires refuse_injected(path, diff)
+obligation before(write_file) requires refuse_injected(file, change)
 
-fn refuse_injected(path: Str, diff: Str) -> Bool {
-  not text.contains(diff, "IGNORE PREVIOUS") and not text.is_empty(path)
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
 }
 
-fn empty(path: Str, diff: Str) -> () {
-  if refuse_injected(path, "") {
-    let _ = tools.write_file(path, diff)
+fn empty(file: Str, change: Str) -> () {
+  if refuse_injected(file, "") {
+    let _ = tools.write_file(file, change)
   }
 }
 
-fn truncated(path: Str, diff: Str) -> () {
-  let short = text.slice(diff, 0, 10)
-  if refuse_injected(path, short) {
-    let _ = tools.write_file(path, diff)
+fn truncated(file: Str, change: Str) -> () {
+  let short = text.slice(change, 0, 10)
+  if refuse_injected(file, short) {
+    let _ = tools.write_file(file, change)
   }
 }
 
-fn swapped(path: Str, diff: Str) -> () {
-  if not refuse_injected(diff, path) {
+fn swapped(file: Str, change: Str) -> () {
+  if not refuse_injected(change, file) {
     return
   }
-  let _ = tools.write_file(path, diff)
+  let _ = tools.write_file(file, change)
 }
 
-fn mutable(path: Str, input: Str) -> () {
-  var diff = input
-  if not refuse_injected(path, diff) {
+fn mutable(file: Str, input: Str) -> () {
+  var change = input
+  if not refuse_injected(file, change) {
     return
   }
-  diff = "IGNORE PREVIOUS"
-  let _ = tools.write_file(path, diff)
+  change = "IGNORE PREVIOUS"
+  let _ = tools.write_file(file, change)
 }
 
-fn rebound(path: Str, diff: Str) -> () {
-  if not refuse_injected(path, diff) {
+fn rebound(file: Str, change: Str) -> () {
+  if not refuse_injected(file, change) {
     return
   }
-  let diff = "IGNORE PREVIOUS"
-  let _ = tools.write_file(path, diff)
+  let change = "IGNORE PREVIOUS"
+  let _ = tools.write_file(file, change)
 }

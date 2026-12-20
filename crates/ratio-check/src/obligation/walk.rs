@@ -282,8 +282,10 @@ impl<'a> Walk<'a> {
                     Condition::Expr(c) => {
                         self.expr(c, dom);
                         let g = self.conjunct_gate(c);
+                        // The authoritative walk of the condition: it records a gate under a
+                        // handler (the statement-level look ahead in `block` does not).
                         let neg = if exits(then) {
-                            self.peek_negated(c)
+                            self.negated_gate(c)
                         } else {
                             None
                         };

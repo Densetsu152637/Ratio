@@ -70,9 +70,9 @@ use crate::stack::{self, FALLBACK_DEPTH};
 use crate::ast::{
     Arg, Arm, Attribute, BinaryOp, Block, Catch, ClosureParam, CompClauseKind, Condition, Doc,
     Else, EnumDecl, Expr, ExprKind, FieldInit, FieldPattern, FieldType, Ident, Import, ImportPath,
-    Item, ItemKind, ListItem, ListPattern, Lit, Module, Param, Pattern, PatternKind, PromptBody,
-    RecordLit, RecordPattern, Section, SectionKind, SourceName, Stmt, StmtKind, StrPart, StringLit,
-    Type, TypeKind, UnaryOp, Variant,
+    Item, ItemKind, ListItem, ListPattern, Lit, Module, ObligationDecl, Param, Pattern,
+    PatternKind, PromptBody, RecordLit, RecordPattern, Section, SectionKind, SourceName, Stmt,
+    StmtKind, StrPart, StringLit, Type, TypeKind, UnaryOp, Variant,
 };
 
 /// The canonical source text of `module` (the notation is described in the module documentation).
@@ -457,38 +457,42 @@ impl Printer {
                 self.w(" ");
                 self.block(&decl.body);
             }
-            ItemKind::Obligation(decl) => {
-                if decl.dominates {
-                    self.w("obligation dominates(effects: [");
-                } else {
-                    self.w("obligation before(");
-                }
-                let sep = if decl.dominates { ", " } else { " | " };
-                for (i, path) in decl.kinds.iter().enumerate() {
-                    if i > 0 {
-                        self.w(sep);
-                    }
-                    for (j, part) in path.iter().enumerate() {
-                        if j > 0 {
-                            self.w(".");
-                        }
-                        self.ident(part);
-                    }
-                }
-                self.w(if decl.dominates {
-                    "]) requires "
-                } else {
-                    ") requires "
-                });
-                self.ident(&decl.check);
-                self.args(&decl.args);
-            }
+            ItemKind::Obligation(decl) => self.obligation(decl),
         }
         if self.open_head || !ends_statement(&self.out) {
             self.w(";");
         }
         self.open_head = false;
         self.nl();
+    }
+
+    /// `obligation before(a | b) requires check(args)` or `obligation dominates(effects: [a, b])
+    /// requires check(args)` (R-HL/R6).
+    fn obligation(&mut self, decl: &ObligationDecl) {
+        if decl.dominates {
+            self.w("obligation dominates(effects: [");
+        } else {
+            self.w("obligation before(");
+        }
+        let sep = if decl.dominates { ", " } else { " | " };
+        for (i, path) in decl.kinds.iter().enumerate() {
+            if i > 0 {
+                self.w(sep);
+            }
+            for (j, part) in path.iter().enumerate() {
+                if j > 0 {
+                    self.w(".");
+                }
+                self.ident(part);
+            }
+        }
+        self.w(if decl.dominates {
+            "]) requires "
+        } else {
+            ") requires "
+        });
+        self.ident(&decl.check);
+        self.args(&decl.args);
     }
 
     /// ` where { let … }` after an item's body.

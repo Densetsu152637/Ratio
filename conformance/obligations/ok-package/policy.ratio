@@ -1,5 +1,5 @@
-obligation before(write_file) requires refuse_injected(path, diff)
+obligation before(write_file) requires refuse_injected(file, change)
 
-pub fn refuse_injected(path: Str, diff: Str) -> Bool {
-  not text.contains(diff, "IGNORE PREVIOUS") and not text.is_empty(path)
+pub fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
 }

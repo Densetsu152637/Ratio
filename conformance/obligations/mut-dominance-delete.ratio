@@ -1,16 +1,16 @@
-// expect: PLACEHOLDER
+// expect: check-error C0062 at 23:11
 
 // Mutant of ok-dominance.ratio (the check deleted): the checker must reject it.
 // R6-dominance, positive cases: every effect site of an obligation's kinds is dominated by a
 // gate of its check with the pinned arguments, in each shape the rule accepts.
 
-obligation before(write_file | edit_file) requires refuse_injected(path, content)
+obligation before(write_file | edit_file) requires refuse_injected(file, content)
 
 obligation dominates(effects: [run_command]) requires verify(command)
 
 /// Whether a write is free of injected instructions.
-fn refuse_injected(path: Str, content: Str) -> Bool {
-  not text.contains(content, "IGNORE PREVIOUS") and not text.is_empty(path)
+fn refuse_injected(file: Str, content: Str) -> Bool {
+  not text.contains(content, "IGNORE PREVIOUS") and not text.is_empty(file)
 }
 
 @invariant
@@ -19,24 +19,24 @@ fn verify(command: Str) -> Bool {
 }
 
 // The early exit: the rest of the block runs only when the check said yes.
-fn early_exit(path: Str, content: Str) -> () {
-  let _ = tools.write_file(path, content)
+fn early_exit(file: Str, content: Str) -> () {
+  let _ = tools.write_file(file, content)
 }
 
 // The condition: the body runs only when the check said yes, also as a conjunct.
-fn condition(path: Str, content: Str, force: Bool) -> () {
-  if force and refuse_injected(path, content) {
-    let _ = tools.edit_file(path, "old", content)
+fn condition(file: Str, content: Str, force: Bool) -> () {
+  if force and refuse_injected(file, content) {
+    let _ = tools.edit_file(file, "old", content)
   }
 }
 
 // The check bound by `let` and tested later; a `raise` exits too.
-fn bound(path: Str, content: Str) -> () {
-  let ok = refuse_injected(path, content)
+fn bound(file: Str, content: Str) -> () {
+  let ok = refuse_injected(file, content)
   if not ok {
     raise fail("refused", "the write looks injected")
   }
-  let _ = tools.write_file(path, content)
+  let _ = tools.write_file(file, content)
 }
 
 // The `dominates` form, in a loop with `continue`.

@@ -1,25 +1,25 @@
 // expect: check-error C0061 at 12:19
 // expect: check-error C0061 at 14:40
-// expect: check-error C0061 at 16:31
-// expect: check-error C0061 at 18:52
+// expect: check-error C0061 at 16:35
+// expect: check-error C0061 at 18:55
 // expect: check-error C0061 at 20:43
 // expect: check-error C0061 at 22:1
-// expect: check-error C0061 at 25:1
-// expect: check-error C0061 at 28:1
+// expect: check-error C0061 at 24:1
+// expect: check-error C0061 at 27:1
 
 // RR6-O1: what a malformed obligation or obligation attribute is refused for.
 
-obligation before(read_nothing) requires ok(path)
+obligation before(read_nothing) requires ok(file)
 
-obligation before(write_file) requires missing(path)
+obligation before(write_file) requires missing(file)
 
-obligation before(write) requires counts(path)
+obligation before(write) requires counts(file)
 
-obligation dominates(effects: [run_command]) requires ok(path)
+obligation dominates(effects: [run_command]) requires ok(file)
 
-obligation before(write_file) requires ok(text.trim(path))
+obligation before(write_file) requires ok(text.trim(file))
 
-pub obligation before(write_file) requires ok(path)
+pub obligation before(write_file) requires ok(file)
 
 @invariant
 const LIMIT = 3
@@ -27,6 +27,6 @@ const LIMIT = 3
 @exempt(nothing)
 fn helper() -> () {}
 
-fn ok(path: Str) -> Bool { not text.is_empty(path) }
+fn ok(file: Str) -> Bool { not text.is_empty(file) }
 
-fn counts(path: Str) -> Int { text.len(path) }
+fn counts(file: Str) -> Int { text.len(file) }

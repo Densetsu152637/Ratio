@@ -4,7 +4,7 @@
 
 import "./policy.ratio" as policy
 
-fn save(path: Str, diff: Str) -> () {
+fn save(file: Str, change: Str) -> () {
   let _ = 1
-  let _ = tools.write_file(path, diff)
+  let _ = tools.write_file(file, change)
 }

@@ -36,7 +36,7 @@ values, before declared effects, and says nothing about what a check computes.
 
 `crates/ratio-check/tests/obligations.rs` marks Apparitor's refusal path (`tools.dispatch` only
 when `allowed(c.name, named)`) as an obligation and applies 20 weakening patches: deleting,
-constant-folding, disjoining, negating the guard, swapping or truncating or redirecting its
+constant-folding, disjoining, negating the guard, a literal, truncating or redirecting its
 arguments, dispatching in the other branch, before the loop, through a closure, through
 `tools.call_tool` or `model.loop`, ignoring the result, wrapping it in a handler, rebinding the
 call, a `var` list, weakening the check's body, deleting the obligation, changing its pinned
