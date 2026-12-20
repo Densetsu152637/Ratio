@@ -9,7 +9,7 @@ use ratio_syntax::Span;
 use ratio_syntax::ast::{self, ExprKind, ItemKind, Lit, StrPart};
 
 use crate::analysis::Effects;
-use crate::check::{Checker, ItemSig};
+use crate::check::{Checker, FnSig, ItemSig};
 use crate::diag::Code;
 use crate::tables::{ItemRef, Origin, Res};
 use crate::types::Ty;
@@ -384,27 +384,31 @@ impl Checker<'_> {
         }
     }
 
+    /// Every function of the standard built-ins, with its signature.
+    fn std_fns(&self) -> impl Iterator<Item = (ItemRef, &FnSig)> {
+        self.std.iter().enumerate().flat_map(move |(s, m)| {
+            (0..m.module.items.len()).filter_map(move |index| {
+                let r = ItemRef {
+                    origin: Origin::Std(s),
+                    index,
+                };
+                match self.sig(r) {
+                    ItemSig::Fn(sig) => Some((r, &**sig)),
+                    _ => None,
+                }
+            })
+        })
+    }
+
     /// The built-ins a kind names: the built-in, or every built-in that runs the tool.
     fn kind_builtins(&self, kind: &Kind) -> Vec<ItemRef> {
         match kind {
             Kind::Builtin(r) => vec![*r],
-            Kind::Tool(t) => {
-                let mut out = Vec::new();
-                for s in 0..self.std.len() {
-                    for index in 0..self.std[s].module.items.len() {
-                        let r = ItemRef {
-                            origin: Origin::Std(s),
-                            index,
-                        };
-                        if let ItemSig::Fn(sig) = self.sig(r)
-                            && sig.traits.tools.contains(t)
-                        {
-                            out.push(r);
-                        }
-                    }
-                }
-                out
-            }
+            Kind::Tool(t) => self
+                .std_fns()
+                .filter(|(_, sig)| sig.traits.tools.contains(t))
+                .map(|(r, _)| r)
+                .collect(),
             Kind::Class(_) => Vec::new(),
         }
     }
@@ -441,27 +445,16 @@ impl Checker<'_> {
         };
         match kind {
             Kind::Builtin(r) => Some(names(*r)),
-            Kind::Tool(t) => {
-                let mut common: Option<Vec<String>> = None;
-                for s in 0..self.std.len() {
-                    for index in 0..self.std[s].module.items.len() {
-                        let r = ItemRef {
-                            origin: Origin::Std(s),
-                            index,
-                        };
-                        if let ItemSig::Fn(sig) = self.sig(r)
-                            && sig.traits.tools.contains(t)
-                        {
-                            let these = names(r);
-                            common = Some(match common {
-                                None => these,
-                                Some(c) => c.into_iter().filter(|n| these.contains(n)).collect(),
-                            });
-                        }
-                    }
-                }
-                common
-            }
+            Kind::Tool(t) => self
+                .std_fns()
+                .filter(|(_, sig)| sig.traits.tools.contains(t))
+                .fold(None, |common: Option<Vec<String>>, (r, _)| {
+                    let these = names(r);
+                    Some(match common {
+                        None => these,
+                        Some(c) => c.into_iter().filter(|n| these.contains(n)).collect(),
+                    })
+                }),
             Kind::Class(_) => None,
         }
     }
@@ -473,22 +466,12 @@ impl Checker<'_> {
                 if let Some((_, class)) = CLASSES.iter().find(|(n, _)| *n == word.name) {
                     return Some((Kind::Class(*class), *class, Vec::new()));
                 }
-                let mut class = Effects::NONE;
-                let mut found = false;
-                for s in 0..self.std.len() {
-                    for index in 0..self.std[s].module.items.len() {
-                        let r = ItemRef {
-                            origin: Origin::Std(s),
-                            index,
-                        };
-                        if let ItemSig::Fn(sig) = self.sig(r)
-                            && sig.traits.tools.contains(&word.name)
-                        {
-                            found = true;
-                            class = class.union(sig.traits.effects);
-                        }
-                    }
-                }
+                let (found, class) = self
+                    .std_fns()
+                    .filter(|(_, sig)| sig.traits.tools.contains(&word.name))
+                    .fold((false, Effects::NONE), |(_, class), (_, sig)| {
+                        (true, class.union(sig.traits.effects))
+                    });
                 found.then(|| {
                     (
                         Kind::Tool(word.name.clone()),

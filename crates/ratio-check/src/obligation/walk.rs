@@ -330,9 +330,7 @@ impl<'a> Walk<'a> {
         if receiver.is_some() {
             out.push(fills(ArgSource::Receiver));
         }
-        for j in 0..args.len() {
-            out.push(fills(ArgSource::Arg(j)));
-        }
+        out.extend((0..args.len()).map(|j| fills(ArgSource::Arg(j))));
         Some((out, plan))
     }
 
