@@ -2503,9 +2503,14 @@ fn loop_guard_total_charge_over_a_stream_is_linear() {
         assert!(shown(&p, &f).contains("\"done\""), "no word repeats");
         f.steps
     };
-    let guard = |deltas: usize| steps(GUARDED, deltas) - steps(UNGUARDED, deltas);
+    // Signed: a native guard may cost less per call than the closure it is measured against.
+    let guard =
+        |deltas: usize| i128::from(steps(GUARDED, deltas)) - i128::from(steps(UNGUARDED, deltas));
     let (a, b, c) = (guard(100), guard(200), guard(400));
-    assert!(a > 0, "the guard costs something");
+    assert!(
+        a != 0,
+        "the guard's cost differs from the trivial `until`: {a}"
+    );
     assert_eq!(c - b, 2 * (b - a), "{a} {b} {c}");
 }
 

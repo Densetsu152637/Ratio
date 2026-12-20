@@ -344,8 +344,18 @@ mod tests {
     fn a_call_walks_only_what_is_new() {
         let mut scan = Scan::new(2);
         let text = "abc ".repeat(1000);
-        let (_, first) = scan.decide(&text, 3);
-        assert_eq!(first, text.len(), "a fresh scan walks the whole text");
+        let (held, first) = scan.decide(&text, 3);
+        assert!(
+            held,
+            "the repeated pair holds, so its windows are confirmed"
+        );
+        // The whole text is walked, plus the words compared to confirm the hit: `k` windows
+        // of `n` words, charged like bytes (see `Scan::confirm`).
+        assert_eq!(
+            first,
+            text.len() + 3 * 2,
+            "a fresh scan walks the whole text"
+        );
         let longer = format!("{text}def ");
         let (_, next) = scan.decide(&longer, 3);
         assert_eq!(next, "def ".len());
