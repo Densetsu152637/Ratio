@@ -311,10 +311,131 @@ fn field_value(cx: &Cx<'_>, f: Field<'_>, labels: Labels) -> Result<Value, RtErr
     }
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "a single-pass CSV state machine (field, quoted, after-quote); its states share locals"
-)]
+/// One record of a CSV text: its fields, up to the end of the line.
+fn read_record(
+    cx: &mut Cx<'_>,
+    r: &mut Reader<'_>,
+    delim: char,
+    labels: Labels,
+) -> Result<Vec<Value>, RtError> {
+    let mut fields: Vec<Value> = Vec::new();
+    let mut fields_charge = Charge::none();
+    loop {
+        let (f, end) = r.field(cx, delim, labels)?;
+        fields_charge
+            .grow(cx.heap, cost::SLOT)
+            .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
+        fields.push(field_value(cx, f, labels)?);
+        if end != End::Delimiter {
+            return Ok(fields);
+        }
+    }
+}
+
+/// The table being built from the records of a CSV text, with what it holds charged.
+struct CsvTable {
+    labels: Labels,
+    /// Whether the first record names the columns.
+    header: bool,
+    keys: Option<Vec<Value>>,
+    rows: Vec<Value>,
+    rows_charge: Charge,
+    keys_charge: Charge,
+    /// The column order by name: every row is built from it with no comparing.
+    order: Vec<usize>,
+    held: Vec<Charge>,
+}
+
+impl CsvTable {
+    /// Takes the record that began at `start_line`: the header, or a row.
+    fn record(
+        &mut self,
+        cx: &mut Cx<'_>,
+        fields: Vec<Value>,
+        start_line: u64,
+    ) -> Result<(), RtError> {
+        let labels = self.labels;
+        match &self.keys {
+            None if self.header => {
+                let _seen_charge = charged(cx, 16 * fields.len() as u64)?;
+                let mut seen: Vec<&str> = fields.iter().filter_map(Value::as_text).collect();
+                seen.sort_unstable();
+                if seen.windows(2).any(|w| w[0] == w[1]) {
+                    return Err(raise_invalid(
+                        cx,
+                        &format!("CSV line {start_line}: a header name is repeated"),
+                        labels,
+                    ));
+                }
+                self.keys_charge
+                    .grow(cx.heap, cost::SLOT * fields.len() as u64)
+                    .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
+                self.keys = Some(fields);
+                return Ok(());
+            }
+            None => {
+                let named: Result<Vec<Value>, RtError> = (1..=fields.len())
+                    .map(|i| new_text(cx, format!("c{i}"), labels))
+                    .collect();
+                self.keys_charge
+                    .grow(cx.heap, cost::SLOT * fields.len() as u64)
+                    .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
+                self.keys = Some(named?);
+            }
+            Some(_) => {}
+        }
+        self.row(cx, &fields, start_line)
+    }
+
+    /// A row of `fields`, as a map from the column names.
+    fn row(&mut self, cx: &mut Cx<'_>, fields: &[Value], start_line: u64) -> Result<(), RtError> {
+        let labels = self.labels;
+        let Some(ks) = &self.keys else {
+            return Ok(());
+        };
+        if ks.len() != fields.len() {
+            return Err(raise_invalid(
+                cx,
+                &format!(
+                    "CSV line {start_line}: {} fields where {} were expected",
+                    fields.len(),
+                    ks.len()
+                ),
+                labels,
+            ));
+        }
+        if cx.cancel.is_cancelled() {
+            return Err(cancelled(cx));
+        }
+        if self.order.len() != ks.len() {
+            // The header sorted once.
+            self.held.push(charged(
+                cx,
+                16 * ks.len() as u64 + 2 * cost::SLOT * ks.len() as u64,
+            )?);
+            self.order = (0..ks.len()).collect();
+            let name = |i: usize| ks[i].as_text().unwrap_or("");
+            self.order.sort_by(|a, b| {
+                work::add(name(*a).len().min(name(*b).len()) as u64 + 1);
+                name(*a).cmp(name(*b))
+            });
+        }
+        work::add(ks.len() as u64);
+        let entries: Vec<(Value, Value)> = self
+            .order
+            .iter()
+            .map(|i| (ks[*i].clone(), fields[*i].clone()))
+            .collect();
+        let m = Map::from_sorted(cx.heap, entries.len(), &mut entries.into_iter())
+            .map_err(|f| cx.fault(f, labels))?;
+        self.rows_charge
+            .grow(cx.heap, cost::SLOT)
+            .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
+        self.rows.push(Value::new_map(m).with_labels(labels));
+        Ok(())
+    }
+}
+
 pub(super) fn csv_parse(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let s = arg(cx, args, 0)?;
     let header_arg = opt(args, 1);
@@ -332,96 +453,22 @@ pub(super) fn csv_parse(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> 
         pos: 0,
         line: 1,
     };
-    let mut keys: Option<Vec<Value>> = None;
-    let mut rows: Vec<Value> = Vec::new();
-    let mut rows_charge = Charge::none();
-    let mut keys_charge = Charge::none();
-    let mut order: Vec<usize> = Vec::new();
-    let mut held: Vec<Charge> = Vec::new();
+    let mut table = CsvTable {
+        labels,
+        header,
+        keys: None,
+        rows: Vec::new(),
+        rows_charge: Charge::none(),
+        keys_charge: Charge::none(),
+        order: Vec::new(),
+        held: Vec::new(),
+    };
     while !r.at_end() {
         let start_line = r.line;
-        let mut fields: Vec<Value> = Vec::new();
-        let mut fields_charge = Charge::none();
-        loop {
-            let (f, end) = r.field(cx, delim, labels)?;
-            fields_charge
-                .grow(cx.heap, cost::SLOT)
-                .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
-            fields.push(field_value(cx, f, labels)?);
-            if end != End::Delimiter {
-                break;
-            }
-        }
-        match &keys {
-            None if header => {
-                let _seen_charge = charged(cx, 16 * fields.len() as u64)?;
-                let mut seen: Vec<&str> = fields.iter().filter_map(Value::as_text).collect();
-                seen.sort_unstable();
-                if seen.windows(2).any(|w| w[0] == w[1]) {
-                    return Err(raise_invalid(
-                        cx,
-                        &format!("CSV line {start_line}: a header name is repeated"),
-                        labels,
-                    ));
-                }
-                keys_charge
-                    .grow(cx.heap, cost::SLOT * fields.len() as u64)
-                    .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
-                keys = Some(fields);
-                continue;
-            }
-            None => {
-                let named: Result<Vec<Value>, RtError> = (1..=fields.len())
-                    .map(|i| new_text(cx, format!("c{i}"), labels))
-                    .collect();
-                keys_charge
-                    .grow(cx.heap, cost::SLOT * fields.len() as u64)
-                    .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
-                keys = Some(named?);
-            }
-            Some(_) => {}
-        }
-        let Some(ks) = &keys else { continue };
-        if ks.len() != fields.len() {
-            return Err(raise_invalid(
-                cx,
-                &format!(
-                    "CSV line {start_line}: {} fields where {} were expected",
-                    fields.len(),
-                    ks.len()
-                ),
-                labels,
-            ));
-        }
-        if cx.cancel.is_cancelled() {
-            return Err(cancelled(cx));
-        }
-        if order.len() != ks.len() {
-            // The header sorted once: every row is built from this order with no comparing.
-            held.push(charged(
-                cx,
-                16 * ks.len() as u64 + 2 * cost::SLOT * ks.len() as u64,
-            )?);
-            order = (0..ks.len()).collect();
-            let name = |i: usize| ks[i].as_text().unwrap_or("");
-            order.sort_by(|a, b| {
-                work::add(name(*a).len().min(name(*b).len()) as u64 + 1);
-                name(*a).cmp(name(*b))
-            });
-        }
-        work::add(ks.len() as u64);
-        let entries: Vec<(Value, Value)> = order
-            .iter()
-            .map(|i| (ks[*i].clone(), fields[*i].clone()))
-            .collect();
-        let m = Map::from_sorted(cx.heap, entries.len(), &mut entries.into_iter())
-            .map_err(|f| cx.fault(f, labels))?;
-        rows_charge
-            .grow(cx.heap, cost::SLOT)
-            .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
-        rows.push(Value::new_map(m).with_labels(labels));
+        let fields = read_record(cx, &mut r, delim, labels)?;
+        table.record(cx, fields, start_line)?;
     }
-    new_list(cx, rows, labels)
+    new_list(cx, table.rows, labels)
 }
 
 /// Writes one CSV field, quoted when it needs to be.

@@ -184,11 +184,141 @@ fn entries(mut list: Vec<(String, Value)>, charge: Charge) -> Frame {
     }
 }
 
+/// A variant without a payload: its name, or `{"kind": …}` unless every variant is bare.
+fn open_variant(
+    cx: &mut Cx<'_>,
+    out: &mut TextBuf,
+    e: u32,
+    i: u32,
+    labels: Labels,
+) -> Result<(), RtError> {
+    let name =
+        cx.p.enums
+            .get(e as usize)
+            .and_then(|en| en.variants.get(i as usize))
+            .map(|x| x.json.to_string());
+    match name {
+        Some(n) if cx.p.enums[e as usize].unit_only => quote(cx, out, &n),
+        Some(n) => {
+            out.push_str(cx, "{\"kind\":")?;
+            quote(cx, out, &n)?;
+            out.push(cx, '}')
+        }
+        None => Err(raise_invalid(cx, "a variant of an unknown enum", labels)),
+    }
+}
+
+/// A record's present fields, as an object.
+fn open_record(
+    cx: &mut Cx<'_>,
+    out: &mut TextBuf,
+    stack: &mut Vec<Frame>,
+    r: &crate::value::RecordData,
+) -> Result<(), RtError> {
+    let list: Vec<(String, Value)> = r
+        .layout
+        .names
+        .iter()
+        .zip(r.items.iter())
+        .filter(|(_, x)| !matches!(x.repr, Repr::None))
+        .map(|(n, x)| (n.to_string(), x.clone()))
+        .collect();
+    let charge = entries_charge(cx, list.len() as u64, 0)?;
+    stack.push(entries(list, charge));
+    out.push(cx, '{')
+}
+
+/// A map as an object keyed by the text of its keys; `weight` bounds the keys' characters.
+fn open_map(
+    cx: &mut Cx<'_>,
+    out: &mut TextBuf,
+    stack: &mut Vec<Frame>,
+    m: &crate::pmap::Map,
+    weight: u64,
+    labels: Labels,
+) -> Result<(), RtError> {
+    // The map's weight bounds its keys' characters.
+    let charge = entries_charge(cx, m.len(), weight)?;
+    let mut list = Vec::new();
+    let mut cur = m.cursor();
+    while let Some((k, x)) = cur.next() {
+        let Some(key) = key_text(cx.p, &k) else {
+            return Err(raise_invalid(cx, "a map key with no JSON form", labels));
+        };
+        list.push((key, x));
+    }
+    stack.push(entries(list, charge));
+    out.push(cx, '{')
+}
+
+/// A variant with a payload: `{"kind": …}` and the fields of a record payload.
+fn open_variant_payload(
+    cx: &mut Cx<'_>,
+    out: &mut TextBuf,
+    stack: &mut Vec<Frame>,
+    vd: &crate::value::VariantData,
+    labels: Labels,
+) -> Result<(), RtError> {
+    let name =
+        cx.p.enums
+            .get(vd.enum_ as usize)
+            .and_then(|en| en.variants.get(vd.index as usize))
+            .map(|x| x.json.to_string())
+            .ok_or_else(|| raise_invalid(cx, "a variant of an unknown enum", labels))?;
+    let mut list = vec![("kind".to_owned(), Value::text(&name))];
+    if let Repr::Record(r) = &vd.payload.repr {
+        for (n, x) in r.layout.names.iter().zip(r.items.iter()) {
+            if !matches!(x.repr, Repr::None) {
+                list.push((n.to_string(), x.clone()));
+            }
+        }
+    }
+    let charge = entries_charge(cx, list.len() as u64, 0)?;
+    stack.push(entries(list, charge));
+    out.push(cx, '{')
+}
+
+/// A `Json` node: a scalar whole, or the opening of an array or object (`weight` bounds an
+/// object's keys).
+fn open_json(
+    cx: &mut Cx<'_>,
+    out: &mut TextBuf,
+    stack: &mut Vec<Frame>,
+    node: &Json,
+    weight: u64,
+    labels: Labels,
+) -> Result<(), RtError> {
+    match node {
+        Json::Null => out.push_str(cx, "null"),
+        Json::Bool(b) => out.push_str(cx, if *b { "true" } else { "false" }),
+        Json::Int(i) => out.push_str(cx, &i.to_string()),
+        Json::Float(f) if f.is_finite() => out.push_str(cx, &float_text(*f)),
+        Json::Float(_) => Err(raise_invalid(
+            cx,
+            "a Float that is not finite has no canonical JSON",
+            labels,
+        )),
+        Json::Str(s) => quote(cx, out, s.as_str()),
+        Json::Array(l) => {
+            stack.push(Frame::List {
+                cur: l.cursor(),
+                first: true,
+            });
+            out.push(cx, '[')
+        }
+        Json::Object(es) => {
+            let charge = entries_charge(cx, es.len() as u64, weight)?;
+            let list = es
+                .iter()
+                .map(|(k, x)| (k.as_text().unwrap_or("").to_owned(), x.clone()))
+                .collect();
+            stack.push(entries(list, charge));
+            out.push(cx, '{')
+        }
+    }
+}
+
 /// Writes `v`: a scalar whole, or the opening of a container (pushing its frame).
-#[allow(
-    clippy::too_many_lines,
-    reason = "a match with one arm per value kind, each opening or writing a node"
-)]
 fn open(
     cx: &mut Cx<'_>,
     out: &mut TextBuf,
@@ -218,22 +348,7 @@ fn open(
         Repr::Str(s) | Repr::Tool(s) => quote(cx, out, s.as_str()),
         // The digest is keyed per process: a `Verified` hashes as a fixed token.
         Repr::Verified(_) => quote(cx, out, crate::value::VERIFIED_TOKEN),
-        Repr::Variant(e, i, _) => {
-            let name =
-                cx.p.enums
-                    .get(*e as usize)
-                    .and_then(|en| en.variants.get(*i as usize))
-                    .map(|x| x.json.to_string());
-            match name {
-                Some(n) if cx.p.enums[*e as usize].unit_only => quote(cx, out, &n),
-                Some(n) => {
-                    out.push_str(cx, "{\"kind\":")?;
-                    quote(cx, out, &n)?;
-                    out.push(cx, '}')
-                }
-                None => Err(refuse(cx, "a variant of an unknown enum")),
-            }
-        }
+        Repr::Variant(e, i, _) => open_variant(cx, out, *e, *i, labels),
         Repr::Tuple(a) => {
             let items = a.items.to_vec();
             stack.push(Frame::Items {
@@ -249,79 +364,10 @@ fn open(
             });
             out.push(cx, '[')
         }
-        Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => {
-            let list: Vec<(String, Value)> = r
-                .layout
-                .names
-                .iter()
-                .zip(r.items.iter())
-                .filter(|(_, x)| !matches!(x.repr, Repr::None))
-                .map(|(n, x)| (n.to_string(), x.clone()))
-                .collect();
-            let charge = entries_charge(cx, list.len() as u64, 0)?;
-            stack.push(entries(list, charge));
-            out.push(cx, '{')
-        }
-        Repr::Map(m) => {
-            // The map's weight bounds its keys' characters.
-            let charge = entries_charge(cx, m.len(), v.weight())?;
-            let mut list = Vec::new();
-            let mut cur = m.cursor();
-            while let Some((k, x)) = cur.next() {
-                let Some(key) = key_text(cx.p, &k) else {
-                    return Err(refuse(cx, "a map key with no JSON form"));
-                };
-                list.push((key, x));
-            }
-            stack.push(entries(list, charge));
-            out.push(cx, '{')
-        }
-        Repr::VariantP(vd) => {
-            let name =
-                cx.p.enums
-                    .get(vd.enum_ as usize)
-                    .and_then(|en| en.variants.get(vd.index as usize))
-                    .map(|x| x.json.to_string())
-                    .ok_or_else(|| refuse(cx, "a variant of an unknown enum"))?;
-            let mut list = vec![("kind".to_owned(), Value::text(&name))];
-            if let Repr::Record(r) = &vd.payload.repr {
-                for (n, x) in r.layout.names.iter().zip(r.items.iter()) {
-                    if !matches!(x.repr, Repr::None) {
-                        list.push((n.to_string(), x.clone()));
-                    }
-                }
-            }
-            let charge = entries_charge(cx, list.len() as u64, 0)?;
-            stack.push(entries(list, charge));
-            out.push(cx, '{')
-        }
-        Repr::Json(j) => match &j.node {
-            Json::Null => out.push_str(cx, "null"),
-            Json::Bool(b) => out.push_str(cx, if *b { "true" } else { "false" }),
-            Json::Int(i) => out.push_str(cx, &i.to_string()),
-            Json::Float(f) if f.is_finite() => out.push_str(cx, &float_text(*f)),
-            Json::Float(_) => Err(refuse(
-                cx,
-                "a Float that is not finite has no canonical JSON",
-            )),
-            Json::Str(s) => quote(cx, out, s.as_str()),
-            Json::Array(l) => {
-                stack.push(Frame::List {
-                    cur: l.cursor(),
-                    first: true,
-                });
-                out.push(cx, '[')
-            }
-            Json::Object(es) => {
-                let charge = entries_charge(cx, es.len() as u64, v.weight())?;
-                let list = es
-                    .iter()
-                    .map(|(k, x)| (k.as_text().unwrap_or("").to_owned(), x.clone()))
-                    .collect();
-                stack.push(entries(list, charge));
-                out.push(cx, '{')
-            }
-        },
+        Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => open_record(cx, out, stack, r),
+        Repr::Map(m) => open_map(cx, out, stack, m, v.weight(), labels),
+        Repr::VariantP(vd) => open_variant_payload(cx, out, stack, vd, labels),
+        Repr::Json(j) => open_json(cx, out, stack, &j.node, v.weight(), labels),
         Repr::Range(_)
         | Repr::Item(_)
         | Repr::Builtin(_)
