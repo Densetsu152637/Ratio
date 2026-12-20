@@ -302,7 +302,7 @@ impl Checker<'_> {
                 .map_or(Flow::stated(false), |f| Flow { d: false, ..*f }),
             Some(Res::Item(r)) => match (r.origin, self.sig(*r)) {
                 (Origin::Module(m), ItemSig::Fn(sig)) => {
-                    self.cb_declared_result(st, (m, r.index), sig, params)
+                    Self::cb_declared_result(st, (m, r.index), sig, params)
                 }
                 (Origin::Std(_), ItemSig::Fn(sig)) => {
                     if sig.traits.effects.intersects(STATED_EFFECTS) {
@@ -327,7 +327,6 @@ impl Checker<'_> {
     /// What calling the declaration `key` returns: its summary's result with its parameters
     /// given `params`, stated when it is a harness or makes stated effects.
     fn cb_declared_result(
-        &self,
         st: &St<'_>,
         key: (ModuleId, usize),
         sig: &FnSig,
