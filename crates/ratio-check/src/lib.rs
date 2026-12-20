@@ -28,6 +28,7 @@ mod builtins;
 mod call;
 mod check;
 mod diag;
+pub mod dialect;
 mod effect_class;
 mod effects;
 mod exhaust;
@@ -277,6 +278,7 @@ fn check_budgeted(
     checker.finish_tables();
     let results = checker.analyse();
     checker.authored_rules(&results);
+    checker.dialect_rules();
     checker.tool_rules();
     checker.quote_rules();
     checker.computed_rules();

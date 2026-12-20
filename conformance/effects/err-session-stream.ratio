@@ -1,4 +1,4 @@
-// expect: check-error C0065 at 7:3
+// expect: check-error C0066 at 7:3
 
 // The effect class `model` refuses `session.stream` (chapter 03, "Effect classes"): a
 // model-only frame's `tools: []` does not stop it.

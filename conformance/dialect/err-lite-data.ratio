@@ -1,0 +1,20 @@
+// expect: check-error C0065 at 13:11
+// expect: check-error C0065 at 14:11
+// expect: check-error C0065 at 15:11
+// expect: check-error C0065 at 16:11
+// expect: check-error C0065 at 17:11
+// expect: check-error C0065 at 18:11
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// The data built-ins beyond the few text and list helpers are not admitted: parsing, patterns,
+// maps, options and results as modules, hashing and the rest of `text` and `list`.
+fn parse_all(s: Str, xs: [Int]) -> Int {
+  let j = json.parse(s)
+  let m = re.is_match(s, "a+")
+  let u = text.upper(s)
+  let z = list.zip(xs, xs)
+  let h = hash.sha256(s)
+  let q = math.sqrt(4.0)
+  0
+}

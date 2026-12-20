@@ -1,0 +1,19 @@
+// expect: check-error C0065 at 13:11
+// expect: check-error C0065 at 13:31
+// expect: check-error C0065 at 14:11
+// expect: check-error C0065 at 15:11
+// expect: check-error C0065 at 16:11
+// expect: check-error C0065 at 17:11
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// Only a few model and thinking built-ins are admitted: streaming, raw chat, logprobs, rated and
+// sampled generation, voting, debate, verification and the search strategies are not.
+fn more(p: Prompt, conv: Conversation) -> Int {
+  let s = model.stream(p, |d| session.stream(d))
+  let c = model.chat(conv)
+  let n = model.generate_n(p, 3)
+  let e = model.embed(["a"])
+  let v = think.vote(["a", "a"], |x| x)
+  0
+}

@@ -1,0 +1,7 @@
+// expect: check-ok
+
+// A header without `dialect` is the full language: the built-ins Lite refuses are admitted.
+meta { name: "no-dialect", version: "1.0.0", description: "No dialect field" }
+
+fn spread(fs: [fn() -> Int]) -> [Int] { par(fs) }
+fn lookup(q: Untrusted<Str>) -> Untrusted<Str> { agents.ask("critic", q) }

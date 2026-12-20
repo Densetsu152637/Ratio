@@ -1,0 +1,33 @@
+// expect: check-ok
+
+// Every admitted text, list and control built-in, called by path and as a method, and the
+// syntax the checker itself lowers to built-ins (a comprehension, an interpolation, `?`), which
+// a Lite file may use: only a built-in the author names is refused.
+meta { name: "lite-helpers", version: "1.0.0", description: "Lite helpers", dialect: lite }
+
+fn words(s: Str) -> [Str] { text.split(text.replace(text.trim(s), "\n", " "), " ") }
+
+fn first_line(s: Str) -> Str? { list.first(text.lines(s)) }
+
+fn shout(s: Str) -> Str { s.trim().lower() }
+
+fn stats(xs: [Int]) -> Int {
+  let big = list.filter(xs, |x| x > 2)
+  let all_big = list.all(big, |x| x > 2) and not list.any(big, |x| x < 0)
+  let total = list.fold(list.sort(list.concat(big, [1])), 0, |a, x| a + x)
+  assert_eq(list.len(xs) > 0, true)
+  if all_big and text.contains("abc", "b") and text.len("ab") == 2 { total } else { 0 }
+}
+
+fn picks(xs: [Str]) -> Str {
+  let found = list.find(xs, |x| text.contains(x, "a"))
+  let one = ensure(list.get(xs, 0), "a first word")
+  let pushed = list.push(xs, one)
+  let shown = [text.lower(w) for w in pushed if not text.is_empty(w)]
+  "{one}: {text.join(shown, ",")} {found}"
+}
+
+fn failing(code: Int) -> Int {
+  if code < 0 { raise fail("bad", "negative") }
+  code
+}

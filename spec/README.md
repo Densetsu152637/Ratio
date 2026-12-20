@@ -6,8 +6,22 @@ taint, the IR and core interpreter, the `text` and `re` built-ins with the offlo
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.52.** The static effect class `model` (R-RT/EFFECT, thought-language T1):
-an `effects: model` clause on a `fn` or a harness, checked statically. New checker code `C0065`;
+**Changes in draft 0.52.** The Lite dialect (R-HL/S10A): `meta { dialect: lite }` admits 40
+built-ins and refuses every other with the new checker code `C0065`; `ratio doc --dialect lite`
+prints a reference of at most 2,000 tokens generated from the checker's tables. No grammar change
+(the header was a free record), no new built-in or type, no tape or host change. The lowered
+`Module` gains `lite: bool` (outside the canonical form: no IR or closure hash changes), which
+the engine reads to cut every Lite frame's tools to the read tools.
+
+- Chapter 02, *Dialects*: the field, the table, what is left out by family, the scope (the file's
+  own header, the names the author writes), and the strict-subset rule (the same file without
+  the field has the same IR and closure hashes and runs the same, except that a Lite frame's
+  tools are cut to the read tools; Lite only removes capability).
+- Chapter 10: `C0065`, and the `conformance/dialect/` corpus.
+- **Compatibility.** Additive: no existing program changes unless it has a `dialect` header field.
+
+**Also in draft 0.52.** The static effect class `model` (R-RT/EFFECT, thought-language T1):
+an `effects: model` clause on a `fn` or a harness, checked statically. New checker code `C0066`;
 `effects` is contextual in a declaration head; no IR, tape, host or built-in change.
 
 - Chapter 02: `effects_clause` (`effects: IDENT`) after the return type of `fn_decl`,
@@ -18,7 +32,7 @@ an `effects: model` clause on a `fn` or a harness, checked statically. New check
   no callable parameters and no harness values, the exposed class, and R-T5: a thought's output is
   model-derived for `C0039` and `C0053` and every obligation applies to it unchanged. The sentence
   "there is no effect annotation" is replaced.
-- Chapter 10: `C0065`.
+- Chapter 10: `C0066`.
 - **Compatibility.** Additive: `effects` stays a name everywhere but before a `:` in a declaration
   head, and no existing program, IR hash or tape changes.
 

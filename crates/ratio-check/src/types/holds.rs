@@ -120,6 +120,38 @@ impl Types {
         false
     }
 
+    /// Whether `t` is or holds a `ToolName` or `ToolSet` anywhere (a function's result and an
+    /// enum's payloads included). Fails closed on an unbound inference variable and when out of
+    /// budget; a type parameter holds none (its instance is checked where it is known).
+    pub fn holds_tool_names(&mut self, t: TypeId) -> bool {
+        let mut seen: HashSet<TypeId> = HashSet::new();
+        let mut work = vec![t];
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            if !self.burn() {
+                return true;
+            }
+            match self.get(x).clone() {
+                Ty::ToolName | Ty::ToolSet => return true,
+                Ty::Var(v) => match self.vars[v.0 as usize].binding {
+                    Some(b) => work.push(b),
+                    None => return true,
+                },
+                Ty::Enum(id, _) => {
+                    self.push_payloads(x, id, &mut work);
+                }
+                Ty::Untrusted(inner) if matches!(self.get(inner), Ty::Enum(..)) => {
+                    let id = self.as_enum(x).unwrap_or(EnumId(0));
+                    self.push_payloads(x, id, &mut work);
+                }
+                _ => work.extend(self.parts(x).into_iter().map(|(p, _)| p)),
+            }
+        }
+        false
+    }
+
     /// Whether `t` is or holds a `Computed` anywhere (an enum's payloads included). Fails
     /// closed: out of budget, `true`.
     pub fn holds_computed(&mut self, t: TypeId) -> bool {

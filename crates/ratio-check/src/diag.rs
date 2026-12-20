@@ -221,12 +221,16 @@ codes! {
     /// A `canary` that is not a plain, non-empty string, or a package with an evolvable knob or a
     /// slot and no canary (R-HL/R6).
     Canary => "C0064",
+    /// A built-in a file written in the Lite dialect (`meta { dialect: lite }`) may not use, or
+    /// a `dialect` value that is neither `lite` nor `full` (R-HL/S10A, chapter 02,
+    /// "Dialects").
+    Dialect => "C0065",
     /// An effect class other than `model` (`effects: x`), or a `fn` or harness declared
     /// `effects: model` whose body makes an effect outside the class: directly, through a
     /// function, prompt or harness it uses, by calling a harness value, or by taking a
     /// parameter that holds a function or a harness (chapter 03, "Effect classes";
     /// R-RT/EFFECT).
-    EffectClass => "C0065",
+    EffectClass => "C0066",
 }
 
 impl Code {

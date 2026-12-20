@@ -706,7 +706,7 @@ checker allows, among effectful built-ins, exactly these: the model calls of `mo
 whose only declared effect kind is a model call, except `think.clarify` (it asks the person),
 `think.formalise` (its `via` may run an MCP tool) and `model.loop` (it runs tools); and the
 engine reads `retry`, `cancelled`, `budget_left` and `spent` of `control`. Pure computation is
-always allowed. Every other effectful built-in is refused (`C0065`), among them the effects a
+always allowed. Every other effectful built-in is refused (`C0066`), among them the effects a
 model-only frame's `tools: []` does not stop: `session.stream`, `memory.remember`, the writes of
 package state (`state.set`, `state.update`, `state.reset`), `think.clarify` and `agents.spawn`.
 The rule is an allow-list, so it fails closed: a built-in outside it, or one added later, is
@@ -717,7 +717,7 @@ named. A closure written in the body counts for the body (a `model.stream` callb
 and so does a function, prompt or harness the body calls or names, however deep, whether or not
 it declares a class. A value made elsewhere could reach the body only through a parameter, so a
 body of the class may not take a parameter whose type holds a function or a harness, and may not
-call a harness value (`C0065` for each). A class other than `model` is refused (`C0065`).
+call a harness value (`C0066` for each). A class other than `model` is refused (`C0066`).
 
 The class is **additive**. A program without the annotation is checked, lowered and run exactly
 as before, and the annotation changes nothing at run time: it adds no IR, tape or host field.

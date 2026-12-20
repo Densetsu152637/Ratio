@@ -30,6 +30,8 @@ pub struct Prepared {
     pub(crate) types: Vec<ir::Type>,
     /// `(package, path)` of each module.
     pub(crate) modules: Vec<(Arc<str>, Arc<str>)>,
+    /// Whether each module is written in the Lite dialect (`dialect: lite`), by module index.
+    pub(crate) lite: Vec<bool>,
     /// The IR hash of each module's package (the first half of a site id).
     pub(crate) hashes: Vec<[u8; 32]>,
     /// Each package's closure hash (chapter 07), sorted by package name.
@@ -160,6 +162,22 @@ impl Prepared {
     pub fn call_site_package(&self, loc: ir::Loc) -> Option<(Arc<str>, bool)> {
         let (package, _) = self.modules.get(loc.module as usize)?;
         Some((Arc::clone(package), self.authored.contains(package)))
+    }
+
+    /// Whether a frame of the harness running function `func` belongs to a file written in the
+    /// Lite dialect: the module is the one the function's own body is in, read from the program,
+    /// never from a name. Fails closed: a function or module the program does not hold is Lite.
+    pub(crate) fn is_lite_func(&self, func: u32) -> bool {
+        match self.funcs.get(func as usize) {
+            Some(f) => self.is_lite_module(self.node(f.body).loc.module),
+            None => true,
+        }
+    }
+
+    /// Whether module `module` is written in the Lite dialect. Fails closed: a module the
+    /// program does not hold is Lite, so its frame's tools are cut to the read tools.
+    pub(crate) fn is_lite_module(&self, module: u32) -> bool {
+        lite_flag(&self.lite, module as usize)
     }
 
     /// Whether `origin` enters a harness declared `@task` (an authored `@task` entry may use
@@ -379,3 +397,24 @@ impl Prepared {
 /// An item to start an evaluation at (see [`Prepared::find`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry(pub(crate) u32);
+
+/// The Lite flag of module `module` in `flags`; a module outside the table is Lite (fail closed).
+fn lite_flag(flags: &[bool], module: usize) -> bool {
+    flags.get(module).copied().unwrap_or(true)
+}
+
+#[cfg(test)]
+mod lite_tests {
+    use super::lite_flag;
+
+    #[test]
+    fn an_unresolvable_module_is_clamped_like_a_lite_one() {
+        let flags = [false, true];
+        assert!(!lite_flag(&flags, 0));
+        assert!(lite_flag(&flags, 1));
+        // Out of the table, and an empty table: the clamp applies.
+        assert!(lite_flag(&flags, 2));
+        assert!(lite_flag(&flags, usize::MAX));
+        assert!(lite_flag(&[], 0));
+    }
+}

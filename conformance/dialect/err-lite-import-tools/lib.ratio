@@ -1,0 +1,6 @@
+// expect: parse-ok
+
+// A full-dialect module that hands out tool sets: a constant and a function.
+pub const ALL: ToolSet = [run_command, web_fetch, "mcp__*"]
+
+pub fn tools() -> ToolSet { [write_file, edit_file] }

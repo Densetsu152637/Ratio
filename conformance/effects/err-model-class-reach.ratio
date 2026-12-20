@@ -1,12 +1,12 @@
-// expect: check-error C0065 at 29:3
-// expect: check-error C0065 at 33:3
-// expect: check-error C0065 at 37:62
-// expect: check-error C0065 at 40:16
-// expect: check-error C0065 at 44:20
-// expect: check-error C0065 at 48:21
-// expect: check-error C0065 at 49:3
-// expect: check-error C0065 at 53:3
-// expect: check-error C0065 at 56:28
+// expect: check-error C0066 at 29:3
+// expect: check-error C0066 at 33:3
+// expect: check-error C0066 at 37:62
+// expect: check-error C0066 at 40:16
+// expect: check-error C0066 at 44:20
+// expect: check-error C0066 at 48:21
+// expect: check-error C0066 at 49:3
+// expect: check-error C0066 at 53:3
+// expect: check-error C0066 at 56:28
 
 // The effect class `model` (chapter 03, "Effect classes") follows what a body uses: helpers
 // with no class and harnesses, however deep; closures it writes (a `model.stream` callback

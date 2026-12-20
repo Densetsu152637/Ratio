@@ -573,53 +573,14 @@ impl Each {
     }
 
     /// Handles a callback's result; `Some` ends the scan with that value.
-    #[allow(clippy::too_many_lines, reason = "one arm per mode")]
     fn result(&mut self, cx: &Cx<'_>, v: Value) -> Result<Option<Value>, RtError> {
         crate::work::add(1);
         match self.mode {
             Mode::MapIndexed => self.out.push(cx, v)?,
-            Mode::FlatMap => {
-                self.decided |= v.labels;
-                let Repr::List(l) = &v.repr else {
-                    return Err(invalid(cx, "`list.flat_map`: expected lists", v.labels));
-                };
-                let mut c = l.cursor();
-                while let Some(e) = c.next() {
-                    crate::work::add(1);
-                    self.out.push(cx, e)?;
-                }
-            }
+            Mode::FlatMap => self.flat_map_result(cx, &v)?,
             Mode::Reduce => self.acc = Some(v),
             Mode::Find | Mode::FindIndex | Mode::Any | Mode::All | Mode::TakeWhile => {
-                self.decided |= v.quick();
-                let hit = v.as_bool() == Some(true);
-                let cur = self.current.take();
-                match (self.mode, hit) {
-                    (Mode::Find, true) => {
-                        let x = cur.map_or_else(Value::none, |(x, _)| x);
-                        return Ok(Some(x.with_labels(self.decided())));
-                    }
-                    (Mode::FindIndex, true) => {
-                        let at = cur.map_or(0, |(_, at)| at);
-                        return Ok(Some(Value::int(at).with_labels(self.decided())));
-                    }
-                    (Mode::Any, true) => {
-                        return Ok(Some(Value::bool(true).with_labels(self.decided())));
-                    }
-                    (Mode::All, false) => {
-                        return Ok(Some(Value::bool(false).with_labels(self.decided())));
-                    }
-                    (Mode::TakeWhile, true) => {
-                        if let Some((x, _)) = cur {
-                            self.out.push(cx, x)?;
-                        }
-                    }
-                    (Mode::TakeWhile, false) => {
-                        let out = std::mem::replace(&mut self.out, Gather::new());
-                        return Ok(Some(out.finish(cx, self.decided())?));
-                    }
-                    _ => {}
-                }
+                return self.predicate_result(cx, &v);
             }
             Mode::Count => {
                 self.decided |= v.quick();
@@ -637,27 +598,80 @@ impl Each {
                     }
                 }
             }
-            Mode::MinBy | Mode::MaxBy => {
-                self.decided |= v.quick();
-                if let Some((x, _)) = self.current.take() {
-                    let better = match &self.best {
-                        None => true,
-                        Some((bk, _)) => {
-                            let o = cmp_natural(&v, bk);
-                            if self.mode == Mode::MaxBy {
-                                o == Ordering::Greater
-                            } else {
-                                o == Ordering::Less
-                            }
-                        }
-                    };
-                    if better {
-                        self.best = Some((v, x));
-                    }
-                }
-            }
+            Mode::MinBy | Mode::MaxBy => self.extremum_result(v),
         }
         Ok(None)
+    }
+
+    /// The list a `flat_map` callback gave, appended to the output.
+    fn flat_map_result(&mut self, cx: &Cx<'_>, v: &Value) -> Result<(), RtError> {
+        self.decided |= v.labels;
+        let Repr::List(l) = &v.repr else {
+            return Err(invalid(cx, "`list.flat_map`: expected lists", v.labels));
+        };
+        let mut c = l.cursor();
+        while let Some(e) = c.next() {
+            crate::work::add(1);
+            self.out.push(cx, e)?;
+        }
+        Ok(())
+    }
+
+    /// A predicate's verdict for `find`, `find_index`, `any`, `all` and `take_while`; `Some`
+    /// ends the scan with that value.
+    fn predicate_result(&mut self, cx: &Cx<'_>, v: &Value) -> Result<Option<Value>, RtError> {
+        self.decided |= v.quick();
+        let hit = v.as_bool() == Some(true);
+        let cur = self.current.take();
+        match (self.mode, hit) {
+            (Mode::Find, true) => {
+                let x = cur.map_or_else(Value::none, |(x, _)| x);
+                return Ok(Some(x.with_labels(self.decided())));
+            }
+            (Mode::FindIndex, true) => {
+                let at = cur.map_or(0, |(_, at)| at);
+                return Ok(Some(Value::int(at).with_labels(self.decided())));
+            }
+            (Mode::Any, true) => {
+                return Ok(Some(Value::bool(true).with_labels(self.decided())));
+            }
+            (Mode::All, false) => {
+                return Ok(Some(Value::bool(false).with_labels(self.decided())));
+            }
+            (Mode::TakeWhile, true) => {
+                if let Some((x, _)) = cur {
+                    self.out.push(cx, x)?;
+                }
+            }
+            (Mode::TakeWhile, false) => {
+                let out = std::mem::replace(&mut self.out, Gather::new());
+                return Ok(Some(out.finish(cx, self.decided())?));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    /// A key for `min_by` or `max_by`: kept when it beats the best so far.
+    fn extremum_result(&mut self, v: Value) {
+        self.decided |= v.quick();
+        let Some((x, _)) = self.current.take() else {
+            return;
+        };
+        let better = match &self.best {
+            None => true,
+            Some((bk, _)) => {
+                let o = cmp_natural(&v, bk);
+                if self.mode == Mode::MaxBy {
+                    o == Ordering::Greater
+                } else {
+                    o == Ordering::Less
+                }
+            }
+        };
+        if better {
+            self.best = Some((v, x));
+        }
     }
 
     fn finish(&mut self, cx: &Cx<'_>) -> Result<Value, RtError> {

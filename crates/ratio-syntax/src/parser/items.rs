@@ -379,7 +379,7 @@ impl Parser {
     /// `effects: class` after a `fn`'s or a harness's return type (R-RT/EFFECT, chapter 03
     /// "Effect classes"). `effects` is a name the parser reads by its text when a `:` follows
     /// it there, so it is not reserved; any class name parses and the checker refuses every
-    /// name but `model` (`C0065`).
+    /// name but `model` (`C0066`).
     fn effects_clause(&mut self) -> Option<Ident> {
         let at_clause = matches!(self.kind(), TokenKind::Ident(word) if word == "effects")
             && matches!(self.nth(1), TokenKind::Colon);

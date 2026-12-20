@@ -61,7 +61,7 @@ struct Violation {
 }
 
 impl Checker<'_> {
-    /// Checks every `effects:` annotation (`C0065`) and records each `fn`'s and harness's
+    /// Checks every `effects:` annotation (`C0066`) and records each `fn`'s and harness's
     /// class.
     pub(crate) fn effect_classes(&mut self) {
         let nodes: Vec<ItemRef> = {

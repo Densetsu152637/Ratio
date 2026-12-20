@@ -142,7 +142,7 @@ gates (`C0063`) and the `canary` field (`C0064`), and exposes each package's has
 
 The static effect class `model` (R-RT/EFFECT, spec draft 0.52) lets a `fn` or harness declare
 `effects: model`: the checker then allows its body, and everything it uses, only model calls,
-a few engine reads and pure computation (`C0065` for anything else, `session.stream`,
+a few engine reads and pure computation (`C0066` for anything else, `session.stream`,
 `memory.remember`, `state` writes, `think.clarify` and `agents.spawn` among it), and exposes the
 class (`Checked::effect_class`) for gates that need a model-only thought. Additive: no IR, tape or
 host change.

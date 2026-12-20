@@ -18,10 +18,21 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
   `think.formalise` or `model.loop`), the engine reads `retry`, `cancelled`, `budget_left` and
   `spent`, and pure computation; it refuses every other effect (`session.stream`,
   `memory.remember`, `state` writes, `think.clarify` and `agents.spawn` among them), a parameter
-  that holds a function or a harness, a harness value call and any class but `model` (`C0065`).
+  that holds a function or a harness, a harness value call and any class but `model` (`C0066`).
   `Checked::effect_class` exposes each `fn`'s and harness's class (`EffectClass`). Additive: no
   existing program, IR hash, tape or host field changes; a thought's output stays model-derived
   for `C0039` and `C0053`, and obligations apply to it unchanged.
+- The Lite dialect (R-HL/S10A, spec draft 0.52): `meta { dialect: lite }` admits 40 built-ins (the agent
+  loop and structured generation over the frame's own conversation, the read tools, a few `text`
+  and `list` helpers, `think.steps`, `think.self_consistency`, the evaluation records and the
+  checks) and refuses every other built-in the file names with the new checker code `C0065`
+  (`ratio_check::dialect::LITE_BUILTINS`). A strict subset: the same file without the field
+  checks and lowers with the same IR and closure hashes and runs the same, except that every
+  frame of a Lite file has its tools cut to `read_file`, `list_dir`, `glob` and `grep`; Lite only
+  removes capability (`Module.lite` records the flag outside the canonical form). `ratio doc --dialect lite`
+  prints a reference of at most 2,000 tokens generated from the checker's tables.
+  A Lite file also names only the four read tools in tool positions (no pattern, no `tool` item),
+  writes `context` as `fresh` or `none` and `sees` empty, and has one `dialect` field (`C0065`).
 - Obligations and invariants (R-HL/R6, spec draft 0.51), an obligation check rather than a
   verification: `obligation before(write_file | …) requires check(args)` and
   `obligation dominates(effects: […]) requires verify(args)` with `@invariant fn verify`. The

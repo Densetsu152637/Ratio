@@ -265,7 +265,7 @@ tool_decl       = "tool" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
 effects_clause  = "effects" , ":" , IDENT ;
                   (* R-RT/EFFECT, chapter 03 "Effect classes": "effects" is contextual, read by
                      its text when ":" follows it in a declaration head; the only class is
-                     `model`, and the checker refuses any other name (C0065) *)
+                     `model`, and the checker refuses any other name (C0066) *)
                   (* "tool" is contextual; a Ratio tool, chapter 06 `tools`: the checker
                      requires `pub` (C0060) and `-> type` (C0024, as for every harness) *)
 where_block     = "where" , "{" , [ let_stmt , { ";" , let_stmt } , [ ";" ] ] , "}" ;
@@ -562,6 +562,104 @@ shorten it. Its choices are:
 can be started, they run on the caller's stack and refuse trees deeper than 12 levels (the printer
 writes `<too deep>` and the dump `(too-deep)` there), and the parser clamps `max_nesting` (the token reader's too) to 12,
 so a deeper source gets `P0002`.
+
+## Dialects
+
+A file's `meta` header may carry the field `dialect`, whose value is the bare name `lite` or
+`full`. `full` is the default, the whole language of these chapters. `lite` is a **strict
+subset** written for harnesses a small local model writes: the checker admits the 40 built-ins
+of the table below and refuses every other built-in the file names with `C0065`. Nothing else
+changes at check time. A Lite file parses, resolves, type-checks and lowers as the same file
+without the field, with the same IR and closure hashes (the dialect is a flag on the lowered
+module, outside the canonical form), and runs the same except that every frame of a Lite file
+has its tools cut to the read tools (below). Lite only removes capability: a Lite file can be
+refused where the full language would accept it, never accepted where it would not.
+A value that is neither `lite` nor `full` (a string, a path, a name other than these two), and a
+second `dialect` field, are `C0065` at the value.
+
+```text
+meta { name: "scan", version: "1.0.0", description: "Reads a file", dialect: lite }
+```
+
+**Scope.** The dialect is read from the file's own header and applies to the built-ins that file
+names: by path (`text.upper`), as a method (`s.upper()`), in a pipe stage, or as a function
+value (`list.map(xs, text.upper)`); each is one `C0065` at the name. A built-in the checker
+writes itself (a comprehension's lowering, an interpolation, `?`) is not named by the author and
+is not refused. An imported file is checked under its own header, so a Lite file may call a
+function of a full file: what it can do is bounded by the frame's authority (chapter 04), which
+no dialect widens, and not by the dialect.
+
+**What Lite admits.** The agent loop and structured generation over the frame's own conversation
+(`model.loop`, `model.generate`, `model.generate_as`, `model.choose`, `context.current`,
+`context.append_user`), the read tools and their narrowing (`tools.read_file`, `tools.list_dir`,
+`tools.glob`, `tools.grep`, `tools.narrow`), nine `text` and twelve `list` helpers (below),
+`think.steps` and `think.self_consistency`, the evaluation records (`eval.expect`,
+`eval.metric`) and the checks `assert`, `assert_eq`, `ensure` and `fail`. The table is the
+checker's own (`ratio_check::dialect::LITE_BUILTINS`), and every entry is a built-in of chapter
+06 (a test fails when one is not).
+
+| Family | Admitted |
+| ------ | -------- |
+| `model` | `loop`, `generate`, `generate_as`, `choose` |
+| `context` | `current`, `append_user` |
+| `tools` | `read_file`, `list_dir`, `glob`, `grep`, `narrow` |
+| `text` | `len`, `is_empty`, `trim`, `lower`, `contains`, `split`, `lines`, `join`, `replace` |
+| `list` | `len`, `get`, `first`, `push`, `concat`, `map`, `filter`, `fold`, `find`, `any`, `all`, `sort` |
+| `think` | `steps`, `self_consistency` |
+| `eval` | `expect`, `metric` |
+| prelude functions | `assert`, `assert_eq`, `ensure`, `fail` |
+
+**Tool names and frame configuration.** Lite also restricts what the file may *name*, not only
+the built-ins it calls. In a `ToolName` or `ToolSet` position (a frame's `tools`, a `need` or
+`want` entry, the `tools` of `model.chat` and `model.loop`, the set given to `tools.narrow`) a
+Lite file may write only `read_file`, `list_dir`, `glob` and `grep`, as a bare name or a string;
+any other tool, any pattern (`"*"`, `"mcp__x__*"`), and any `tool` item of the file or of an
+import is `C0065` at the name. A Lite file declares no `tool` of its own: the declaration is
+`C0065` at the tool's name. In a configuration record (a harness's `with { … }` and a call's
+`with` override) `context` is `fresh` or `none` (`main`, `fork` and any value the checker cannot
+resolve are `C0065`) and `sees` is empty or `none` (any other `sees` is `C0065`), so a Lite
+entry never takes the session's conversation or its ambient reads by what it writes. An entry's
+default context and `sees`, where the file writes none, are the frame's, chapter 04.
+
+**Tool sets and the run-time clamp.** The engine, not only the checker, keeps a Lite file to the
+read tools. The file's `dialect` is recorded in the lowered program beside, not in, the canonical
+form (the IR and closure hashes are those of the same file without the field), and every frame
+the engine opens for a harness, an entry or a `with` block of a Lite file has its tool set
+intersected with `read_file`, `list_dir`, `glob` and `grep` after attenuation. A set the frame
+inherits (a harness whose `with` writes no `tools`), is passed as a parameter, takes from an
+import (`lib.ALL`, `lib.tools()`) or names by a pattern is therefore cut to those four at the one
+place the engine builds a frame's set, and the frames below it are attenuated from it. A Lite
+`fn` is not a frame: it runs under its caller's frame and authority, so a Lite function called
+from a full-dialect frame holds that frame's tools. The checker gives the same limits as early
+diagnostics: `model.loop` called without `tools` (it would offer the caller's set), and any item
+of a full-dialect module whose type holds a `ToolName` or `ToolSet`, named or called, are
+`C0065`; a Lite module may take a set from another Lite module.
+
+**What Lite leaves out, by family.** Each is refused with `C0065`, and a conformance file
+(`conformance/dialect/`) pins each:
+
+- other agents, conversations and the session: `agents`, `context` beyond the two above (the main
+  conversation, forks, extra conversations), `session`, `memory`;
+- loading, listing and writing harnesses, and introspection of frames: `meta`;
+- every write, command, network, browser, MCP and plugin tool, whether called (`tools`
+  beyond the five read tools and `narrow`) or named in a tool set (above);
+- the trust sites: `trust`, `as_task`, `declassify`;
+- concurrency, retries, timeouts and caching: `par`, `race`, `par_map`, `retry`, `timeout`,
+  `cached`, `memo`, `once`, `rate_limit`;
+- package state, randomness, the clock and logging: `state`, `rand`, `time`, `log`, `trace`;
+- every other `model` and `think` built-in, and the data modules (`json`, `re`, `math`, `hash`,
+  `map`, `maybe`, `either`, `diff`, `path`, `url`, `codec`, `vec`, `template`) and the rest of `text`
+  and `list`.
+
+**The reference.** `ratio doc --dialect lite` prints the Lite reference: each admitted built-in
+with its signature, read from the checker's own signature tables and `LITE_BUILTINS`, so it
+changes when either does and carries no hand-written text beyond one title line. It is at most
+2,000 tokens (a token is four bytes, as the engine's fallback counts), and a test holds it to
+that. It is what a small model is shown in place of the chapters.
+
+**Compatibility.** A new checker code and a header field the checker now reads. A header without
+`dialect`, and every existing program, check as before; `dialect` was not read by anything, so a
+file that already had a field of that name with another value now gets `C0065`.
 
 ## A complete small program
 

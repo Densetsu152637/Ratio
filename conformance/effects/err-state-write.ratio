@@ -1,5 +1,5 @@
-// expect: check-error C0065 at 10:3
-// expect: check-error C0065 at 15:3
+// expect: check-error C0066 at 10:3
+// expect: check-error C0066 at 15:3
 
 // The effect class `model` refuses writes of package state (chapter 03, "Effect classes"):
 // a model-only frame's `tools: []` does not stop them.

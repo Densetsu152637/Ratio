@@ -216,6 +216,7 @@ fn the_type_taint_and_authored_corpora_check_as_expected() {
         ("tools", Source::User),
         ("obligations", Source::User),
         ("effects", Source::User),
+        ("dialect", Source::User),
         ("authored", Source::Authored(Area::Session)),
     ] {
         let mut count = 0;

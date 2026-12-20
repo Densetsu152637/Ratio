@@ -137,6 +137,47 @@ fn invalid_errors(cx: &Cx<'_>, errors: &[FormalError], labels: Labels) -> RtErro
     )
 }
 
+/// Refuses everything but a plain `expr` object: a solver (`via`), a `constraint`, a `regex`.
+fn expr_kind(
+    cx: &Cx<'_>,
+    kind: &Value,
+    via: Option<&Value>,
+    labels: Labels,
+) -> Result<(), RtError> {
+    let unsupported = |message: &str| raise(cx.p, Kind::Unsupported, message, labels, cx.loc);
+    if via.is_some_and(|v| !v.is_none()) {
+        return Err(unsupported(
+            "`formal.eval` cannot call a solver yet: `via` arrives with the MCP seam",
+        ));
+    }
+    match variant_name(cx, kind).as_deref() {
+        Some("expr") => Ok(()),
+        Some("constraint") => Err(unsupported("a `constraint` object needs a solver (`via`)")),
+        Some("regex") => Err(unsupported(
+            "the `regex` evaluator arrives with a later change",
+        )),
+        _ => Err(invalid(cx, "an unknown kind of formal object", labels)),
+    }
+}
+
+/// `T`, the first type argument: the kind can produce an Int, a Float or a Bool.
+fn result_type(cx: &Cx<'_>, labels: Labels) -> Result<Want, RtError> {
+    match cx
+        .type_args
+        .first()
+        .and_then(|t| cx.p.types.get(*t as usize))
+    {
+        Some(ratio_ir::Type::Int) => Ok(Want::Int),
+        Some(ratio_ir::Type::Float) => Ok(Want::Float),
+        Some(ratio_ir::Type::Bool) => Ok(Want::Bool),
+        _ => Err(invalid(
+            cx,
+            "an `expr` object can produce an Int, a Float or a Bool",
+            labels,
+        )),
+    }
+}
+
 /// `formal.eval(kind, object, operands, via)`: the program's own object over the operands.
 pub(crate) fn eval(
     cx: &mut Cx<'_>,
@@ -147,55 +188,8 @@ pub(crate) fn eval(
 ) -> Result<Value, RtError> {
     // Every operand's labels reach the result, used or not (the evaluator saw them all).
     let labels = kind.quick() | object.quick() | operands.quick();
-    let kind_name = variant_name(cx, kind);
-    if via.is_some_and(|v| !v.is_none()) {
-        return Err(raise(
-            cx.p,
-            Kind::Unsupported,
-            "`formal.eval` cannot call a solver yet: `via` arrives with the MCP seam",
-            labels,
-            cx.loc,
-        ));
-    }
-    match kind_name.as_deref() {
-        Some("expr") => {}
-        Some("constraint") => {
-            return Err(raise(
-                cx.p,
-                Kind::Unsupported,
-                "a `constraint` object needs a solver (`via`)",
-                labels,
-                cx.loc,
-            ));
-        }
-        Some("regex") => {
-            return Err(raise(
-                cx.p,
-                Kind::Unsupported,
-                "the `regex` evaluator arrives with a later change",
-                labels,
-                cx.loc,
-            ));
-        }
-        _ => return Err(invalid(cx, "an unknown kind of formal object", labels)),
-    }
-    // `T` is the first type argument; the kind can produce an Int, a Float or a Bool.
-    let want = match cx
-        .type_args
-        .first()
-        .and_then(|t| cx.p.types.get(*t as usize))
-    {
-        Some(ratio_ir::Type::Int) => Want::Int,
-        Some(ratio_ir::Type::Float) => Want::Float,
-        Some(ratio_ir::Type::Bool) => Want::Bool,
-        _ => {
-            return Err(invalid(
-                cx,
-                "an `expr` object can produce an Int, a Float or a Bool",
-                labels,
-            ));
-        }
-    };
+    expr_kind(cx, kind, via, labels)?;
+    let want = result_type(cx, labels)?;
     let Some(text) = object.as_text() else {
         return Err(invalid(cx, "the object is not text", labels));
     };
