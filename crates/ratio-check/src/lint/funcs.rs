@@ -103,7 +103,7 @@ impl Checker<'_> {
     /// What calling the function values held by the value at `span` may do, from its type and
     /// what it resolved to.
     pub(super) fn value_fn_effects(&self, st: &St<'_>, span: Span) -> Option<Effects> {
-        let table = &self.tables[st.module.0];
+        let table = &self.table_of(st.module);
         let ty = *table.types.get(&Key::from(span))?;
         if !self.holds_fn(ty, 0) {
             return None;
@@ -215,7 +215,7 @@ impl Checker<'_> {
 
     /// [`Checker::held_fn_derived`] for the value at `span`, from its type and resolution.
     pub(super) fn value_fn_derived(&self, st: &St<'_>, span: Span) -> bool {
-        let table = &self.tables[st.module.0];
+        let table = &self.table_of(st.module);
         let Some(ty) = table.types.get(&Key::from(span)).copied() else {
             return false;
         };
@@ -264,7 +264,8 @@ impl Checker<'_> {
                         FieldInit::Field { value, .. } | FieldInit::Spread(value) => value.span,
                         FieldInit::Shorthand(name) => name.span,
                     };
-                    let holds = self.tables[st.module.0]
+                    let holds = self
+                        .table_of(st.module)
                         .types
                         .get(&Key::from(value_span))
                         .is_none_or(|t| self.holds_fn(*t, 0));
@@ -280,7 +281,7 @@ impl Checker<'_> {
                 })
             }
             _ => {
-                let table = &self.tables[st.module.0];
+                let table = &self.table_of(st.module);
                 match table.res.get(&Key::from(e.span)) {
                     Some(Res::Local(l)) => st
                         .fn_flow

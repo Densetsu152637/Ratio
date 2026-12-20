@@ -120,7 +120,7 @@ impl Checker<'_> {
     /// The obligations of module `m`, checked (`C0061` for a malformed one, which is then not
     /// enforced: the package is refused anyway).
     pub(super) fn read_obligations(&mut self, m: ModuleId) -> Vec<Ob> {
-        let module = &self.loaded.modules[m.0].ast;
+        let module = &self.module(m).ast;
         let mut out = Vec::new();
         for item in &module.items {
             if let ItemKind::Obligation(decl) = &item.kind {
@@ -153,7 +153,7 @@ impl Checker<'_> {
     ) -> Option<Ob> {
         let mut read = self.read_kinds(span, decl, problems);
         let check_name = decl.check.name.clone();
-        let module = &self.loaded.modules[m.0].ast;
+        let module = &self.module(m).ast;
         let index = module.items.iter().position(|i| {
             matches!(&i.kind, ItemKind::Fn(d) if d.name.name == check_name)
                 || matches!(&i.kind, ItemKind::Harness(d) if d.name.name == check_name)
@@ -528,7 +528,8 @@ impl Checker<'_> {
     ) -> HashMap<(ModuleId, usize), Vec<(ModuleId, usize)>> {
         let mut out: HashMap<(ModuleId, usize), Vec<(ModuleId, usize)>> = HashMap::new();
         for &m in modules {
-            let mut starts: Vec<(usize, usize, usize)> = self.loaded.modules[m.0]
+            let mut starts: Vec<(usize, usize, usize)> = self
+                .module(m)
                 .ast
                 .items
                 .iter()
@@ -536,7 +537,8 @@ impl Checker<'_> {
                 .map(|(i, it)| (it.span.start, it.span.end, i))
                 .collect();
             starts.sort_unstable();
-            let mut named: Vec<(usize, ItemRef)> = self.tables[m.0]
+            let mut named: Vec<(usize, ItemRef)> = self
+                .table_of(m)
                 .res
                 .iter()
                 .filter_map(|(k, r)| match r {
@@ -579,16 +581,13 @@ impl Checker<'_> {
             if !visited.insert((mm, i)) {
                 continue;
             }
-            let item = &self.loaded.modules[mm.0].ast.items[i];
+            let item = &self.module(mm).ast.items[i];
             let one = ast::Module {
                 meta: None,
                 items: vec![item.clone()],
                 span: item.span,
             };
-            parts.insert((
-                self.loaded.modules[mm.0].path.to_string(),
-                ratio_syntax::dump(&one),
-            ));
+            parts.insert((self.module(mm).path.to_string(), ratio_syntax::dump(&one)));
             if let Some(next) = refs.get(&(mm, i)) {
                 stack.extend(next.iter().copied());
             }

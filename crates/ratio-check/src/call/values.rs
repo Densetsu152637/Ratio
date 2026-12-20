@@ -171,7 +171,7 @@ impl Checker<'_> {
             .into_iter()
             .chain(
                 args.iter()
-                    .filter_map(|a| self.tables[b.module.0].type_at(a.value.span)),
+                    .filter_map(|a| self.table_of(b.module).type_at(a.value.span)),
             )
             .collect();
         let secret_arg = given.into_iter().any(|t| {

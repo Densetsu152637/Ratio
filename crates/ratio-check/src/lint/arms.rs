@@ -16,7 +16,7 @@ impl Checker<'_> {
             d |= match f {
                 FieldInit::Field { value, .. } | FieldInit::Spread(value) => self.ex(st, value),
                 FieldInit::Shorthand(id) => {
-                    let mut flow = match self.tables[st.module.0].res.get(&Key::from(id.span)) {
+                    let mut flow = match self.table_of(st.module).res.get(&Key::from(id.span)) {
                         Some(Res::Local(l)) => st.local(*l),
                         _ => Flow::CLEAN,
                     };
@@ -142,7 +142,7 @@ impl Checker<'_> {
         match &p.kind {
             PatternKind::Wildcard => true,
             PatternKind::Name(_) => matches!(
-                self.tables[st.module.0].patterns.get(&Key::from(p.span)),
+                self.table_of(st.module).patterns.get(&Key::from(p.span)),
                 Some(PatRes::Bind(_))
             ),
             _ => false,

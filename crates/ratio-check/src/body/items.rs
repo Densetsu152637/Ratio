@@ -355,7 +355,7 @@ impl Checker<'_> {
 
     /// Whether the expression at `span` resolved to the variant `ContextMode.main`.
     fn is_context_main(&mut self, b: &Body, span: Span) -> bool {
-        let Some(&Res::Variant(e, i)) = self.tables[b.module.0].res.get(&Key::from(span)) else {
+        let Some(&Res::Variant(e, i)) = self.table_of(b.module).res.get(&Key::from(span)) else {
             return false;
         };
         let want = self.known_type("ContextMode");

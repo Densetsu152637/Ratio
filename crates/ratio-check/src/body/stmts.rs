@@ -63,7 +63,7 @@ impl Checker<'_> {
         ) {
             return;
         }
-        let source = self.loaded.modules[b.module.0].source.as_bytes();
+        let source = self.module(b.module).source.as_bytes();
         let adjacent = rhs
             .span
             .start
@@ -216,7 +216,8 @@ impl Checker<'_> {
         while let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
             &walk.kind
         {
-            let held = self.tables[b.module.0]
+            let held = self
+                .table_of(b.module)
                 .type_at(object.span)
                 .map(|t| self.types.resolve(t));
             if held.is_some_and(|t| matches!(self.types.get(t), crate::types::Ty::Computed(_))) {

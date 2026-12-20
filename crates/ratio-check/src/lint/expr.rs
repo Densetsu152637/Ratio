@@ -40,7 +40,7 @@ impl Checker<'_> {
             ExprKind::Unary { operand, .. } => self.ex(st, operand),
             ExprKind::Binary { op, lhs, rhs } => self.ex_binary(st, e, *op, lhs, rhs),
             ExprKind::Call { callee, args, .. }
-                if self.tables[st.module.0].sugar.get(&Key::from(e.span))
+                if self.table_of(st.module).sugar.get(&Key::from(e.span))
                     == Some(&crate::tables::Sugar::UnwrapOr) =>
             {
                 self.ex_unwrap_or(st, callee, args)
@@ -445,7 +445,7 @@ impl Checker<'_> {
     /// A member access: a module's item is a name, anything else is a field of the object.
     fn ex_member(&self, st: &mut St<'_>, e: &Expr, object: &Expr, name: &ast::Ident) -> Flow {
         let module = matches!(
-            self.tables[st.module.0].res.get(&Key::from(object.span)),
+            self.table_of(st.module).res.get(&Key::from(object.span)),
             Some(Res::Module(_))
         );
         if module {

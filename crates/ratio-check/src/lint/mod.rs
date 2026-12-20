@@ -401,7 +401,7 @@ impl Checker<'_> {
         found: &mut Findings,
     ) -> Vec<(Key, Flow)> {
         let mut seen: Vec<(Key, Flow)> = Vec::new();
-        for (index, item) in self.loaded.modules[module.0].ast.items.iter().enumerate() {
+        for (index, item) in self.module(module).ast.items.iter().enumerate() {
             let allowed = allows_model_guard(item);
             let st = self.walk(cx, module, index, true);
             self.collect_item(cx.global, module, st, allowed, found, &mut seen);
@@ -566,7 +566,7 @@ impl Checker<'_> {
 
     /// Walks one item until its locals settle; with `collect`, once more to report.
     fn walk<'r>(&self, cx: &WalkCx<'r>, module: ModuleId, index: usize, collect: bool) -> St<'r> {
-        let item = &self.loaded.modules[module.0].ast.items[index];
+        let item = &self.module(module).ast.items[index];
         let mut st = St::new(
             module,
             cx.results,

@@ -62,7 +62,8 @@ impl Checker<'_> {
     /// The offsets of module `m`'s watched effects (writes, commands, the network, delegation,
     /// any tool) and `tools.refuse` calls, sorted.
     pub(super) fn deciders(&self, m: ModuleId) -> Vec<usize> {
-        let mut out: Vec<usize> = self.tables[m.0]
+        let mut out: Vec<usize> = self
+            .table_of(m)
             .res
             .iter()
             .filter_map(|(k, r)| match r {

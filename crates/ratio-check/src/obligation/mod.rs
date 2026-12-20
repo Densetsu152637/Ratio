@@ -107,7 +107,7 @@ impl Checker<'_> {
         let mut by_package: BTreeMap<String, Vec<ModuleId>> = BTreeMap::new();
         for &m in &modules {
             by_package
-                .entry(self.loaded.modules[m.0].package.to_string())
+                .entry(self.module(m).package.to_string())
                 .or_default()
                 .push(m);
         }
@@ -174,7 +174,7 @@ impl Checker<'_> {
             let region = self.region_hash(refs, cm, index);
             // Keyed by the declaring module and the text, so two modules' obligations with the
             // same text (each with its own check) are two guarantees.
-            let key = format!("{}::{}", self.loaded.modules[cm.0].path, ob.text);
+            let key = format!("{}::{}", self.module(cm).path, ob.text);
             let text = format!("{key}\n{}", crate::sha256::hex(&region));
             self.guarantees.push(Guarantee {
                 package: package.to_owned(),
@@ -184,12 +184,12 @@ impl Checker<'_> {
             });
         }
         for &(m, index) in invariants {
-            let name = crate::check::item_name(&self.loaded.modules[m.0].ast.items[index].kind)
+            let name = crate::check::item_name(&self.module(m).ast.items[index].kind)
                 .map_or_else(String::new, |i| i.name.clone());
             self.guarantees.push(Guarantee {
                 package: package.to_owned(),
                 kind: GuaranteeKind::Invariant,
-                key: format!("{}::{name}", self.loaded.modules[m.0].path),
+                key: format!("{}::{name}", self.module(m).path),
                 hash: self.region_hash(refs, m, index),
             });
         }
@@ -204,9 +204,9 @@ impl Checker<'_> {
         verdict: &mut Verdict,
     ) {
         for (m, index, check) in exemptions {
-            let name = crate::check::item_name(&self.loaded.modules[m.0].ast.items[*index].kind)
+            let name = crate::check::item_name(&self.module(*m).ast.items[*index].kind)
                 .map_or_else(String::new, |i| i.name.clone());
-            let key = format!("{}::{name}::{check}", self.loaded.modules[m.0].path);
+            let key = format!("{}::{name}::{check}", self.module(*m).path);
             verdict
                 .uncovered
                 .push(format!("`{name}` opts out of `{check}` (`@exempt`)"));
@@ -301,7 +301,7 @@ impl Checker<'_> {
         let checks: Vec<ItemRef> = obs.iter().map(|o| o.check).collect();
         for &m in ms {
             let deciders = self.deciders(m);
-            let items = &self.loaded.modules[m.0].ast.items;
+            let items = &self.module(m).ast.items;
             let mut found = Vec::new();
             for item in items {
                 if allows(item, "obligation_guard") {
@@ -311,7 +311,9 @@ impl Checker<'_> {
                 for span in &f.model_gates {
                     verdict.assumed.push(format!(
                         "a gate decided by a model call at {}:{}:{}",
-                        self.loaded.modules[m.0].path, span.line, span.col
+                        self.module(m).path,
+                        span.line,
+                        span.col
                     ));
                 }
                 found.extend(f.warnings);
@@ -330,7 +332,7 @@ impl Checker<'_> {
         invariants: &mut Vec<(ModuleId, usize)>,
         exemptions: &mut Vec<(ModuleId, usize, String)>,
     ) {
-        let items = &self.loaded.modules[m.0].ast.items;
+        let items = &self.module(m).ast.items;
         let mut problems: Vec<(Span, String)> = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let callable = matches!(item.kind, ItemKind::Fn(_) | ItemKind::Harness(_));
@@ -381,7 +383,7 @@ impl Checker<'_> {
     fn canary(&mut self, ms: &[ModuleId]) -> Option<String> {
         let mut found = None;
         for &m in ms {
-            let Some(meta) = &self.loaded.modules[m.0].ast.meta else {
+            let Some(meta) = &self.module(m).ast.meta else {
                 continue;
             };
             for f in &meta.fields {
@@ -413,7 +415,7 @@ impl Checker<'_> {
     /// with `None`).
     fn sites(&self, results: &Results, m: ModuleId, ob: Option<&Ob>) -> Vec<Site> {
         let mut out: Vec<Site> = Vec::new();
-        for (k, r) in &self.tables[m.0].res {
+        for (k, r) in &self.table_of(m).res {
             let Res::Item(r) = r else {
                 continue;
             };
@@ -444,7 +446,7 @@ impl Checker<'_> {
 
     /// The span a table key stands for, with its line and column (found from the source).
     fn key_span(&self, m: ModuleId, k: Key) -> Span {
-        let source = &self.loaded.modules[m.0].source;
+        let source = &self.module(m).source;
         let at = |offset: usize| {
             let before = source.get(..offset).unwrap_or("");
             let line = before.matches('\n').count() + 1;
@@ -486,7 +488,7 @@ impl Checker<'_> {
                 matches!(self.sig(r), ItemSig::Fn(sig) if sig.traits.effects.intersects(Effects::GUARDED))
             }
             Origin::Module(other) => {
-                self.loaded.modules[other.0].package != self.loaded.modules[m.0].package
+                self.module(other).package != self.module(m).package
                     && results
                         .summaries
                         .get(&(other, r.index))
@@ -511,7 +513,7 @@ impl Checker<'_> {
                     })
             }
             Origin::Module(other) => {
-                self.loaded.modules[other.0].package != self.loaded.modules[m.0].package
+                self.module(other).package != self.module(m).package
                     && results.summaries.get(&(other, r.index)).is_some_and(|s| {
                         s.effects.intersects(ob.classes.union(Effects::ANY_TOOL))
                             || s.tools.iter().any(|t| ob.tools.contains(t))
@@ -530,7 +532,7 @@ impl Checker<'_> {
 
     /// Whether the watched site at `span` of module `m` is one of `ob`'s.
     fn site_of(&self, results: &Results, ob: &Ob, m: ModuleId, span: Span) -> bool {
-        match self.tables[m.0].res.get(&Key::from(span)) {
+        match self.table_of(m).res.get(&Key::from(span)) {
             Some(Res::Item(r)) => self.covers(results, ob, m, *r),
             _ => true,
         }
@@ -543,7 +545,7 @@ impl Checker<'_> {
     /// pinned arguments in order (N4).
     fn plans(&self, m: ModuleId, ob: &Ob) -> HashMap<Key, walk::Plan> {
         let mut out = HashMap::new();
-        for (k, info) in &self.tables[m.0].calls {
+        for (k, info) in &self.table_of(m).calls {
             let Some(r) = info.callee else {
                 continue;
             };
@@ -643,7 +645,7 @@ impl Checker<'_> {
         let mut opted_out = 0;
         for &m in ms {
             let sites = self.sites(results, m, Some(ob));
-            let items = &self.loaded.modules[m.0].ast.items;
+            let items = &self.module(m).ast.items;
             let mut reports: Vec<(Span, String)> = Vec::new();
             let plans = self.plans(m, ob);
             for (index, item) in items.iter().enumerate() {
@@ -661,7 +663,7 @@ impl Checker<'_> {
                     opted_out += here.len();
                     continue;
                 }
-                let mut w = walk::Walk::new(&self.tables[m.0], &self.types, &plans, ob);
+                let mut w = walk::Walk::new(&self.table_of(m), &self.types, &plans, ob);
                 w.item(item);
                 let mut handlers = w.in_handler.clone();
                 handlers.sort_by_key(|s| (s.start, s.end));

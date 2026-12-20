@@ -81,7 +81,8 @@ impl Checker<'_> {
             // caller's package, called by name), so a harness's computed verdict
             // composes; a `Quote`, or anything from another package, stays stated.
             let same_package = global.packages.get(m.0) == Some(&st.package);
-            let computed_only = self.tables[st.module.0]
+            let computed_only = self
+                .table_of(st.module)
                 .types
                 .get(&Key::from(span))
                 .is_some_and(|t| {
@@ -270,7 +271,8 @@ impl Checker<'_> {
     ) -> (Dep, Dep) {
         let sig = call.sig;
         let (mut s, mut q) = out.bits();
-        let result_ty = self.tables[st.module.0]
+        let result_ty = self
+            .table_of(st.module)
             .types
             .get(&Key::from(call.span))
             .copied();
@@ -435,7 +437,7 @@ impl Checker<'_> {
             return Some(sections);
         }
         // A call of a named prompt item: its sections at the call's arguments.
-        let info = self.tables[st.module.0].calls.get(&Key::from(inner.span))?;
+        let info = self.table_of(st.module).calls.get(&Key::from(inner.span))?;
         let ItemRef {
             origin: Origin::Module(m),
             index,
@@ -521,7 +523,8 @@ impl Checker<'_> {
                     FieldInit::Spread(value) => ("..", value.span),
                 };
                 let flow = st.seen.get(&Key::from(span)).copied().unwrap_or(Flow::ALL);
-                let evidence = self.tables[st.module.0]
+                let evidence = self
+                    .table_of(st.module)
                     .types
                     .get(&Key::from(span))
                     .is_some_and(|t| self.evidence_only(*t));
@@ -547,7 +550,8 @@ impl Checker<'_> {
         } else {
             let flow = call.param(i);
             let at = Self::arg_span(call, i);
-            let evidence = self.tables[st.module.0]
+            let evidence = self
+                .table_of(st.module)
                 .types
                 .get(&Key::from(at))
                 .is_some_and(|t| {
@@ -656,7 +660,7 @@ impl Checker<'_> {
         let (Origin::Module(_), ItemSig::Fn(sig)) = (r.origin, self.sig(r)) else {
             return;
         };
-        let table = &self.tables[st.module.0];
+        let table = &self.table_of(st.module);
         let mut found = false;
         for (param, source) in sig.params.iter().zip(&info.args) {
             if !self.types.has_params(param.ty) {

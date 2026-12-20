@@ -124,7 +124,8 @@ impl Checker<'_> {
     ) -> TypeId {
         let t = self.expr(b, call, expected);
         let harness = match &call.kind {
-            ExprKind::Call { callee, .. } => self.tables[b.module.0]
+            ExprKind::Call { callee, .. } => self
+                .table_of(b.module)
                 .type_at(callee.span)
                 .map(|c| self.types.resolve(c))
                 .is_some_and(|c| matches!(self.types.get(c), Ty::Harness(..) | Ty::Error)),

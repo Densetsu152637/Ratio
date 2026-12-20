@@ -191,7 +191,7 @@ impl Checker<'_> {
 
     /// What a walked item exports.
     fn summary_of(&self, st: &St<'_>, module: ModuleId, index: usize) -> StatedSummary {
-        let item = &self.loaded.modules[module.0].ast.items[index];
+        let item = &self.module(module).ast.items[index];
         let mut sections = Vec::new();
         if let ItemKind::Prompt(decl) = &item.kind {
             self.sections(st, &decl.body, &mut sections);

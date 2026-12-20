@@ -373,7 +373,7 @@ impl Checker<'_> {
             final_loads = comps.of.iter().map(|c| comps.loads[*c].clone()).collect();
         }
         for (i, (module, index)) in g.nodes.iter().enumerate() {
-            let item = &self.loaded.modules[module.0].ast.items[*index];
+            let item = &self.module(*module).ast.items[*index];
             if matches!(
                 item.kind,
                 ItemKind::Import(_) | ItemKind::Type(_) | ItemKind::Enum(_)
