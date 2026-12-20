@@ -1,0 +1,25 @@
+// expect: check-ok
+
+// The thinking and evaluation built-ins Lite admits: stepwise answers, self-consistency,
+// a closed-set choice and the evaluation records.
+meta { name: "lite-thinking", version: "1.0.0", description: "Lite thinking", dialect: lite }
+
+type Plan = { goal: Str, steps: [Str] }
+
+fn plan(p: Prompt) -> Stepped<Plan> {
+  think.steps::<Plan>(p, ["Restate the goal.", "List the steps."])
+}
+
+fn vote(p: Prompt) -> Vote<Untrusted<Str>> {
+  think.self_consistency(3, || model.generate(p), |a| a)
+}
+
+fn route(x: Untrusted<Str>) -> Int {
+  let c = model.choose(x, ["yes", "no"])
+  eval.metric("yes", 1.0)
+  c.index
+}
+
+test "choice" {
+  eval.expect(true, "always")
+}

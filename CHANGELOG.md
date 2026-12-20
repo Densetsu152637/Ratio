@@ -12,6 +12,17 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
 
 ### Added
 
+- The Lite dialect (R-HL/S10A, spec draft 0.52): `meta { dialect: lite }` admits 40 built-ins (the agent
+  loop and structured generation over the frame's own conversation, the read tools, a few `text`
+  and `list` helpers, `think.steps`, `think.self_consistency`, the evaluation records and the
+  checks) and refuses every other built-in the file names with the new checker code `C0065`
+  (`ratio_check::dialect::LITE_BUILTINS`). A strict subset: the same file without the field
+  checks and lowers with the same IR and closure hashes and runs the same, except that every
+  frame of a Lite file has its tools cut to `read_file`, `list_dir`, `glob` and `grep`; Lite only
+  removes capability (`Module.lite` records the flag outside the canonical form). `ratio doc --dialect lite`
+  prints a reference of at most 2,000 tokens generated from the checker's tables.
+  A Lite file also names only the four read tools in tool positions (no pattern, no `tool` item),
+  writes `context` as `fresh` or `none` and `sees` empty, and has one `dialect` field (`C0065`).
 - Obligations and invariants (R-HL/R6, spec draft 0.51), an obligation check rather than a
   verification: `obligation before(write_file | …) requires check(args)` and
   `obligation dominates(effects: […]) requires verify(args)` with `@invariant fn verify`. The

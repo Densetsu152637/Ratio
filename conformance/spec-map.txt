@@ -25,3 +25,4 @@ lint 10-implementation.md#lint-rules 10-implementation.md#the-conformance-suite
 tools 06-stdlib/tools.md#ratio-tools 07-security.md#harnesses-reached-by-models 02-syntax.md#grammar 10-implementation.md#the-conformance-suite
 obligations 07-security.md#obligations-and-invariants 02-syntax.md#grammar 10-implementation.md#the-conformance-suite
 obligation-patches 07-security.md#obligations-and-invariants 10-implementation.md#the-conformance-suite
+dialect 02-syntax.md#dialects 02-syntax.md#grammar 10-implementation.md#the-conformance-suite

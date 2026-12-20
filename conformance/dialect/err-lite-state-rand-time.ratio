@@ -1,0 +1,26 @@
+// expect: check-error C0065 at 17:11
+// expect: check-error C0065 at 18:11
+// expect: check-error C0065 at 19:3
+// expect: check-error C0065 at 20:3
+// expect: check-error C0065 at 21:11
+// expect: check-error C0065 at 22:3
+// expect: check-error C0065 at 23:11
+// expect: check-error C0065 at 24:3
+// expect: check-error C0065 at 25:3
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// Package state, randomness, the clock, the log and the trace are not admitted.
+state: { n: Int } = { n: 0 }
+
+fn effects() -> Int {
+  let r = rand.int(1, 6)
+  let t = time.now()
+  log.info("hello")
+  trace.event("seen", r)
+  let s = state.get()
+  state.set({ n: r })
+  let u = state.update(|v| v)
+  state.reset()
+  trace.span("work", || r)
+}

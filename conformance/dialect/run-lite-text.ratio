@@ -1,0 +1,18 @@
+// expect: check-ok
+
+// value: ["a b c", 3, true, "x-y", ["one", "two"]]
+
+// A Lite program runs, and gives the value it gives without the `dialect` field
+// (crates/ratio-eval/tests/dialect.rs runs both and compares the value, the steps and the IR hash).
+meta { name: "run-lite-text", version: "1.0.0", description: "Lite text helpers", dialect: lite }
+
+fn main() -> (Str, Int, Bool, Str, [Str]) {
+  let words = text.split(text.trim("  a b c  "), " ")
+  (
+    text.join(words, " "),
+    text.len(text.lower("ABC")),
+    text.contains("abc", "b") and not text.is_empty("x"),
+    text.replace("x_y", "_", "-"),
+    text.lines("one\ntwo")
+  )
+}

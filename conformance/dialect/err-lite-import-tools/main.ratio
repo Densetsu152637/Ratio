@@ -1,0 +1,23 @@
+// expect: check-error C0065 at 12:24
+// expect: check-error C0065 at 17:24
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// A tool set taken from a module written in the full dialect is refused: that module's set is not
+// limited to the read tools. The Lite file writes its tools itself.
+import "lib.ratio" as lib
+
+fn from_const() -> LoopResult {
+  let c = context.current()
+  model.loop(c, tools: lib.ALL)
+}
+
+fn from_call() -> LoopResult {
+  let c = context.current()
+  model.loop(c, tools: lib.tools())
+}
+
+fn own() -> LoopResult {
+  let c = context.current()
+  model.loop(c, tools: [read_file])
+}

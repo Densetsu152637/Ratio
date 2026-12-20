@@ -267,6 +267,7 @@ impl Lowerer<'_> {
             package: m.package.to_string(),
             path: m.path.to_string(),
             items,
+            lite: ratio_check::dialect::is_lite_module(&m.ast),
         });
         Ok(())
     }

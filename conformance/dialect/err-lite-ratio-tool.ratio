@@ -1,0 +1,14 @@
+// expect: check-error C0065 at 9:10
+// expect: check-error C0065 at 13:36
+// expect: check-error C0065 at 13:44
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// The file's own `tool` items are not Lite: the declaration is refused, and so is naming one
+// where a model is offered tools (by bare name or by its string).
+pub tool lookup(word: Untrusted<Str>) -> Untrusted<Str> { word }
+
+fn offered() -> LoopResult {
+  let c = context.current()
+  model.loop(c, tools: [read_file, lookup, "ratio__lite_neg__lookup"])
+}
