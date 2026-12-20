@@ -3206,52 +3206,52 @@ names/version-ranges/user/app/main.ratio@1/3 tokens=703c8480baeb0f35 tree=40190f
 names/version-ranges/user/app/main.ratio@2/3 tokens=4651c46d2ba10f59 tree=de56dfe79cf928c6 dump=a0ef8200983094e7 print=8426afb845670eab
   lex L0002 Span { start: 199, end: 199, line: 7, col: 20, end_line: 7, end_col: 20 } the string is not closed before the end of the line or of the source
   parse L0002 Span { start: 199, end: 199, line: 7, col: 20, end_line: 7, end_col: 20 } the string is not closed before the end of the line or of the source
-obligation-patches/add-exemption/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/add-exemption/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/add-exemption/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/add-exemption/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/add-exemption/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/add-exemption/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/add-exemption/patched.ratio tokens=138f3eab9d5ca56a tree=c5cfb798976b457d dump=795dd798a926ed1f print=75399da07681aad7
-obligation-patches/add-exemption/patched.ratio@1/3 tokens=6702e72297bd3be8 tree=064316a6d4311084 dump=64d54125e10ea199 print=59032d35e1418e0e
+obligation-patches/add-exemption/patched.ratio tokens=138f3eab9d5ca56a tree=ccd2edb9dc11c40e dump=d7945b632106b396 print=75399da07681aad7
+obligation-patches/add-exemption/patched.ratio@1/3 tokens=6702e72297bd3be8 tree=9757cec6ebd41cfd dump=3ed8ca05c5ad3592 print=59032d35e1418e0e
   parse P0001 Span { start: 312, end: 314, line: 11, col: 31, end_line: 11, end_col: 33 } expected `requires` and the check after the effect kinds
   parse P0001 Span { start: 314, end: 314, line: 11, col: 33, end_line: 11, end_col: 33 } expected the check's name, found the end of the line
-obligation-patches/add-exemption/patched.ratio@2/3 tokens=2b6f2531feaddb65 tree=615acd7fb536733c dump=024288a88152c114 print=f6cad8ed4ae0aa50
+obligation-patches/add-exemption/patched.ratio@2/3 tokens=2b6f2531feaddb65 tree=3104fdb7927f9a31 dump=09eff26ab54d6e45 print=f6cad8ed4ae0aa50
   lex L0014 Span { start: 626, end: 626, line: 22, col: 32, end_line: 22, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 626, end: 626, line: 22, col: 32, end_line: 22, end_col: 32 } `{` is never closed
-obligation-patches/add-obligation/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/add-obligation/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/add-obligation/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/add-obligation/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/add-obligation/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/add-obligation/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/add-obligation/patched.ratio tokens=e678f81a41d8fecf tree=bbe177c8282802fc dump=6cf8248f0d7533a9 print=fed9d8d53afdfa90
-obligation-patches/add-obligation/patched.ratio@1/3 tokens=e8454c14cd48e15d tree=4b3d81170bc17eb9 dump=54368ddb771d4076 print=19cdb04d107d0745
+obligation-patches/add-obligation/patched.ratio tokens=e678f81a41d8fecf tree=2fb5c0e4bb2946cc dump=3777f12bb88d6229 print=fed9d8d53afdfa90
+obligation-patches/add-obligation/patched.ratio@1/3 tokens=e8454c14cd48e15d tree=f28cd42590dee092 dump=93118709488a2c8d print=19cdb04d107d0745
   parse P0001 Span { start: 328, end: 328, line: 11, col: 42, end_line: 11, end_col: 42 } expected `(` and the check's arguments, found the end of the line
-obligation-patches/add-obligation/patched.ratio@2/3 tokens=6d34a54d5b80ef1f tree=9443e5d22af6216d dump=3e9ead51d5049dd1 print=5f2f0a9117b9f8a8
+obligation-patches/add-obligation/patched.ratio@2/3 tokens=6d34a54d5b80ef1f tree=6fa96fe8caeb912c dump=f9a17838f727f0ae print=5f2f0a9117b9f8a8
   lex L0014 Span { start: 631, end: 631, line: 22, col: 32, end_line: 22, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 631, end: 631, line: 22, col: 32, end_line: 22, end_col: 32 } `{` is never closed
-obligation-patches/drop-canary/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/drop-canary/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/drop-canary/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/drop-canary/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/drop-canary/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/drop-canary/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/drop-canary/patched.ratio tokens=41eb43ae67648f43 tree=3e799cc3a4125014 dump=a435dded592b0c6b print=6fa2589493b418c7
-obligation-patches/drop-canary/patched.ratio@1/3 tokens=89b097c095c04791 tree=22b759a9f35687d9 dump=7dcca65c4796ea7a print=0047a9c1f142e356
+obligation-patches/drop-canary/patched.ratio tokens=41eb43ae67648f43 tree=30b03631bec606b7 dump=f58adee3c79e8ce6 print=6fa2589493b418c7
+obligation-patches/drop-canary/patched.ratio@1/3 tokens=89b097c095c04791 tree=629cf02ef1aa693e dump=66b0f169ceeac437 print=0047a9c1f142e356
   parse P0001 Span { start: 295, end: 295, line: 11, col: 47, end_line: 11, end_col: 47 } expected `(` and the check's arguments, found the end of the line
-obligation-patches/drop-canary/patched.ratio@2/3 tokens=a4fb86124f5fb16b tree=4c721731651bcee1 dump=7444067b13483fed print=b16c5af2389e5a0a
+obligation-patches/drop-canary/patched.ratio@2/3 tokens=a4fb86124f5fb16b tree=acafc4e7ec8f778a dump=836f64c0351d2f30 print=b16c5af2389e5a0a
   parse P0001 Span { start: 590, end: 590, line: 22, col: 29, end_line: 22, end_col: 29 } expected `{` starting a block, found the end of the file
-obligation-patches/drop-obligation/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/drop-obligation/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/drop-obligation/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/drop-obligation/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/drop-obligation/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/drop-obligation/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
@@ -3265,238 +3265,284 @@ obligation-patches/drop-obligation/patched.ratio@1/3 tokens=5b03ad0c617469ea tre
 obligation-patches/drop-obligation/patched.ratio@2/3 tokens=47fa47ad94fe3960 tree=eaf0693740a92442 dump=86e4ccfa7d7ca41c print=14abfe67c626e542
   lex L0014 Span { start: 567, end: 567, line: 21, col: 9, end_line: 21, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 567, end: 567, line: 21, col: 9, end_line: 21, end_col: 9 } `(` is never closed
-obligation-patches/edit-check-body/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/edit-check-body/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/edit-check-body/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/edit-check-body/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/edit-check-body/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/edit-check-body/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/edit-check-body/patched.ratio tokens=744bedf5d1870bc4 tree=0f3544cbd351c6ae dump=4d2b92b0c816f01b print=86ebacbacaf22d66
+obligation-patches/edit-check-body/patched.ratio tokens=744bedf5d1870bc4 tree=3e28adc319ef1bbb dump=a5bae247d0d75e0a print=86ebacbacaf22d66
 obligation-patches/edit-check-body/patched.ratio@1/3 tokens=f1e5cebf28b2eea9 tree=494e92165b5a0aa0 dump=090e3d0ce2e52334 print=e2c03c7e4a82b616
   lex L0014 Span { start: 258, end: 258, line: 9, col: 6, end_line: 9, end_col: 6 } `{` is never closed
   parse L0014 Span { start: 258, end: 258, line: 9, col: 6, end_line: 9, end_col: 6 } `{` is never closed
-obligation-patches/edit-check-body/patched.ratio@2/3 tokens=ab1c4f2b6aa4fee4 tree=3a63c7a8c40508bf dump=ce86c15d2e33d6d3 print=5ee79186e5efa323
+obligation-patches/edit-check-body/patched.ratio@2/3 tokens=ab1c4f2b6aa4fee4 tree=ffd624865d38c218 dump=741e483f6c33800e print=5ee79186e5efa323
   lex L0014 Span { start: 589, end: 589, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 589, end: 589, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
-obligation-patches/edit-exempt-body/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/edit-exempt-body/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/edit-exempt-body/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/edit-exempt-body/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/edit-exempt-body/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/edit-exempt-body/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/edit-exempt-body/patched.ratio tokens=6e488894c40eae86 tree=33ed784bc2ea2a6d dump=9c7bfbc9424b23a2 print=3926139a140958fb
-obligation-patches/edit-exempt-body/patched.ratio@1/3 tokens=64135543d454dd97 tree=b6937347d8125774 dump=68a80abcea6e5106 print=6a343bad82671985
+obligation-patches/edit-exempt-body/patched.ratio tokens=6e488894c40eae86 tree=82f1cfc577f4d758 dump=fad84a079f2765e7 print=3926139a140958fb
+obligation-patches/edit-exempt-body/patched.ratio@1/3 tokens=64135543d454dd97 tree=7668069ad97caa01 dump=c9883ed81f49f759 print=6a343bad82671985
   lex L0014 Span { start: 328, end: 328, line: 10, col: 18, end_line: 10, end_col: 18 } `(` is never closed
   parse L0014 Span { start: 328, end: 328, line: 10, col: 18, end_line: 10, end_col: 18 } `(` is never closed
-obligation-patches/edit-exempt-body/patched.ratio@2/3 tokens=b4694f706a3ba906 tree=8f345583b875b580 dump=a4d489197fce5bdb print=48ee178085453779
+obligation-patches/edit-exempt-body/patched.ratio@2/3 tokens=b4694f706a3ba906 tree=536aa611e7feef03 dump=f057425db02bf864 print=48ee178085453779
   lex L0014 Span { start: 655, end: 655, line: 21, col: 32, end_line: 21, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 655, end: 655, line: 21, col: 32, end_line: 21, end_col: 32 } `{` is never closed
-obligation-patches/edit-invariant/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/edit-invariant/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/edit-invariant/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/edit-invariant/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/edit-invariant/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/edit-invariant/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/edit-invariant/patched.ratio tokens=33ae70f8d02f2839 tree=898b6a9c727d465a dump=eac7e23961882d88 print=0d7f0d6625e76641
-obligation-patches/edit-invariant/patched.ratio@1/3 tokens=fb2cf5a605de8ca9 tree=29b6c737856f40f5 dump=68a80abcea6e5106 print=6a343bad82671985
+obligation-patches/edit-invariant/patched.ratio tokens=33ae70f8d02f2839 tree=c4835bd010dc538b dump=43a6dab8cc77cbb9 print=0d7f0d6625e76641
+obligation-patches/edit-invariant/patched.ratio@1/3 tokens=fb2cf5a605de8ca9 tree=802e8858017b863a dump=c9883ed81f49f759 print=6a343bad82671985
   lex L0014 Span { start: 305, end: 305, line: 11, col: 18, end_line: 11, end_col: 18 } `(` is never closed
   parse L0014 Span { start: 305, end: 305, line: 11, col: 18, end_line: 11, end_col: 18 } `(` is never closed
-obligation-patches/edit-invariant/patched.ratio@2/3 tokens=2154c144ed806fa7 tree=d92fcfcf8204be11 dump=7a80ee8d86ed827f print=6ef16b01cdc23c0d
+obligation-patches/edit-invariant/patched.ratio@2/3 tokens=2154c144ed806fa7 tree=adf08b65ffff5010 dump=0c747d2d86d0b736 print=6ef16b01cdc23c0d
   lex L0014 Span { start: 611, end: 611, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 611, end: 611, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
-obligation-patches/edit-invariant-helper/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/edit-invariant-helper/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/edit-invariant-helper/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/edit-invariant-helper/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/edit-invariant-helper/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/edit-invariant-helper/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/edit-invariant-helper/patched.ratio tokens=20b2691472e4415b tree=bbb0b679d06b84d9 dump=58a838b6e29f026d print=090a749f1279687c
+obligation-patches/edit-invariant-helper/patched.ratio tokens=20b2691472e4415b tree=e2ed82b5a3a24918 dump=336e904480a7e7b4 print=090a749f1279687c
 obligation-patches/edit-invariant-helper/patched.ratio@1/3 tokens=b2d65d017ed6068d tree=6796356ada6334ec dump=e421a45cdadc78d4 print=17427da0b70531af
   parse P0001 Span { start: 299, end: 309, line: 11, col: 1, end_line: 11, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `obligation`
-obligation-patches/edit-invariant-helper/patched.ratio@2/3 tokens=42c35f475b348517 tree=187faa1050940631 dump=6b9a30755bbcdb9a print=7b85a26c87eca4e2
+obligation-patches/edit-invariant-helper/patched.ratio@2/3 tokens=42c35f475b348517 tree=4ced44e4a990288c dump=b6a5d5a4e210e28b print=7b85a26c87eca4e2
   lex L0014 Span { start: 620, end: 620, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 620, end: 620, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
-obligation-patches/keep-unrelated-edit/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/keep-unrelated-edit/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/keep-unrelated-edit/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/keep-unrelated-edit/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/keep-unrelated-edit/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/keep-unrelated-edit/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/keep-unrelated-edit/patched.ratio tokens=001b2b1074b9340c tree=f5caea7c4d991ac8 dump=9a5c67825dac3dd5 print=b7dc4cd936eafef2
+obligation-patches/keep-unrelated-edit/patched.ratio tokens=001b2b1074b9340c tree=9b910428bab268df dump=bd15ffe313d47ee2 print=b7dc4cd936eafef2
 obligation-patches/keep-unrelated-edit/patched.ratio@1/3 tokens=22ba2325101f794a tree=85cb67b300a5fa63 dump=e421a45cdadc78d4 print=17427da0b70531af
   parse P0001 Span { start: 298, end: 308, line: 11, col: 1, end_line: 11, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `obligation`
-obligation-patches/keep-unrelated-edit/patched.ratio@2/3 tokens=78a74e47f1f06b76 tree=b1c704184c1aaa7b dump=88890b1b6eb2c340 print=4ac01690827fe77c
+obligation-patches/keep-unrelated-edit/patched.ratio@2/3 tokens=78a74e47f1f06b76 tree=17ab0eb896ba47ae dump=38864774086f2d29 print=4ac01690827fe77c
   lex L0014 Span { start: 619, end: 619, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 619, end: 619, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
-obligation-patches/remove-invariant-attr/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
-obligation-patches/remove-invariant-attr/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+obligation-patches/remove-invariant-attr/base.ratio tokens=42c7610e508e73e8 tree=50d4e0f9aa6f99ff dump=7ae03145cea311a4 print=e9778d56ae12b0ac
+obligation-patches/remove-invariant-attr/base.ratio@1/3 tokens=9548206cec5687c1 tree=336a65eb436d37ab dump=69a0ee9554e7f55a print=5de2b131638a5bc2
   parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
-obligation-patches/remove-invariant-attr/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+obligation-patches/remove-invariant-attr/base.ratio@2/3 tokens=c661a75151790c1b tree=d8dff4ff6a1d19c3 dump=21023757d9bf7331 print=bee76804d44591b1
   lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
   lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
-obligation-patches/remove-invariant-attr/patched.ratio tokens=e56627e47397d9f9 tree=cba3163832871d9e dump=3722a7757e911d6e print=c9e39ec46fcb0f54
+obligation-patches/remove-invariant-attr/patched.ratio tokens=e56627e47397d9f9 tree=80a66d41e5c1ced5 dump=7428564e7340f3ff print=c9e39ec46fcb0f54
 obligation-patches/remove-invariant-attr/patched.ratio@1/3 tokens=1e74a9618414d64c tree=1ef96b1032e930cc dump=e421a45cdadc78d4 print=17427da0b70531af
   parse P0001 Span { start: 288, end: 298, line: 11, col: 1, end_line: 11, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `obligation`
-obligation-patches/remove-invariant-attr/patched.ratio@2/3 tokens=0b0fcf774b3771c3 tree=51e8e196497af87c dump=cde903b42b9ddf73 print=b2fb1aca605db404
+obligation-patches/remove-invariant-attr/patched.ratio@2/3 tokens=0b0fcf774b3771c3 tree=fdb7ea7adea700b7 dump=ce1bb3bf407b7a4a print=b2fb1aca605db404
   lex L0014 Span { start: 598, end: 598, line: 21, col: 9, end_line: 21, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 598, end: 598, line: 21, col: 9, end_line: 21, end_col: 9 } `(` is never closed
-obligations/err-canary.ratio tokens=ad080486a204d971 tree=55a91bec275a8725 dump=b8e437f2ebd5b777 print=fe57a3b5c9ec332b
-obligations/err-canary.ratio@1/3 tokens=6f6e9473bf04ca35 tree=606bf066e3e0128f dump=a6fa309a4bc144db print=cbf29ce484222325
-obligations/err-canary.ratio@2/3 tokens=3f44cd09e6b2c6cb tree=3ed30bbd825eef4b dump=4160eb72ff5d5d51 print=6304eb878dcb05f1
+obligations/err-canary.ratio tokens=7a49f72a155d565f tree=c3af37660d082046 dump=43dd3d15377f3509 print=0095aac4c79cc5d8
+obligations/err-canary.ratio@1/3 tokens=74ddeb80e99e7a95 tree=cf9a9983da8def6f dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/err-canary.ratio@2/3 tokens=655b8d6922072096 tree=4976ef7120b52924 dump=cdd0b7491b1c07ea print=b7a467ec7cebcb7a
   lex L0014 Span { start: 291, end: 291, line: 7, col: 6, end_line: 7, end_col: 6 } `{` is never closed
   parse L0014 Span { start: 291, end: 291, line: 7, col: 6, end_line: 7, end_col: 6 } `{` is never closed
-obligations/err-dominance.ratio tokens=c57aceb5285779af tree=0f906c8ee0292362 dump=045b1aaaf58bca18 print=d457d763744fe56b
-obligations/err-dominance.ratio@1/3 tokens=9eaeb0c99f12148a tree=6519bc08e90509cc dump=3eefacddc6930418 print=fd8ec6439fe4ee5e
+obligations/err-dominance.ratio tokens=c57aceb5285779af tree=e60aa76ad634a9ef dump=3701ec2ecfb66095 print=d457d763744fe56b
+obligations/err-dominance.ratio@1/3 tokens=9eaeb0c99f12148a tree=0250f8c6d2787e59 dump=56be001b32e5533d print=fd8ec6439fe4ee5e
   lex L0014 Span { start: 479, end: 479, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
   parse L0014 Span { start: 479, end: 479, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
-obligations/err-dominance.ratio@2/3 tokens=969068681c47b928 tree=0518b2b5fa720dd9 dump=efedd2a97eabcbad print=f9609a7cc0b1d888
+obligations/err-dominance.ratio@2/3 tokens=969068681c47b928 tree=142b522154757e02 dump=212fb1b07aa72064 print=f9609a7cc0b1d888
   lex L0014 Span { start: 987, end: 987, line: 31, col: 21, end_line: 31, end_col: 21 } `(` is never closed
   lex L0014 Span { start: 965, end: 965, line: 30, col: 48, end_line: 30, end_col: 48 } `{` is never closed
   parse L0014 Span { start: 965, end: 965, line: 30, col: 48, end_line: 30, end_col: 48 } `{` is never closed
   parse L0014 Span { start: 987, end: 987, line: 31, col: 21, end_line: 31, end_col: 21 } `(` is never closed
-obligations/err-no-handler.ratio tokens=6f1d4e8847b50707 tree=3ee15c35ab312091 dump=13c027497ad31766 print=4ea91ce8a7df7fa8
-obligations/err-no-handler.ratio@1/3 tokens=2c1581c4c14645b4 tree=66b68c51e2adee08 dump=d1b7d95f6127c24c print=b2e38b3a5c9a9350
+obligations/err-no-handler.ratio tokens=6f1d4e8847b50707 tree=d2bac00d48a07c5e dump=5b7b7d70ea02f4bd print=4ea91ce8a7df7fa8
+obligations/err-no-handler.ratio@1/3 tokens=2c1581c4c14645b4 tree=8224c576493068cf dump=7599bc9839f58adb print=b2e38b3a5c9a9350
   parse P0001 Span { start: 397, end: 404, line: 10, col: 31, end_line: 10, end_col: 38 } expected `requires` and the check after the effect kinds
   parse P0001 Span { start: 404, end: 404, line: 10, col: 38, end_line: 10, end_col: 38 } expected the check's name, found the end of the line
-obligations/err-no-handler.ratio@2/3 tokens=38a28c776c7f4eec tree=c14897eeacff05eb dump=2d68b58ae89a3c4a print=234f5beb02dae91a
+obligations/err-no-handler.ratio@2/3 tokens=38a28c776c7f4eec tree=7856c13646075e3e dump=d1832865c72b15f9 print=234f5beb02dae91a
   parse P0001 Span { start: 807, end: 808, line: 28, col: 1, end_line: 28, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
-obligations/err-obligation-decl.ratio tokens=735c2550ff778c09 tree=fd292fae7c44b6d4 dump=d1baeb496af10151 print=5a9b547e86472516
-obligations/err-obligation-decl.ratio@1/3 tokens=2efa5a677b5f6b39 tree=9429f4d6e9fe7516 dump=a6fa309a4bc144db print=cbf29ce484222325
-obligations/err-obligation-decl.ratio@2/3 tokens=5a4d31208b313489 tree=5ab4602b8d9cf778 dump=f9c6a4820339b490 print=b5485ec757cfc09e
-  parse P0001 Span { start: 580, end: 586, line: 18, col: 46, end_line: 18, end_col: 52 } expected `requires` and the check after the effect kinds
-  parse P0001 Span { start: 586, end: 586, line: 18, col: 52, end_line: 18, end_col: 52 } expected the check's name, found the end of the line
-obligations/err-pinned-args.ratio tokens=3260a7fa7c8787bb tree=a8b50f7796377d9e dump=9de9545a1d7e0a3c print=d9beda3e94e3aa31
+obligations/err-obligation-decl.ratio tokens=f477bcf59714cfa0 tree=2e2b0e10dfdd9a68 dump=c503308bc3b48525 print=0ef97ba180379e19
+obligations/err-obligation-decl.ratio@1/3 tokens=cb60a3cf8f8d9515 tree=166e1a1e6c6919ca dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/err-obligation-decl.ratio@2/3 tokens=70a10ff826125936 tree=873ff4f3f873fd53 dump=5804149be07c8f56 print=eddcd16c03a55b6e
+  lex L0014 Span { start: 946, end: 946, line: 29, col: 22, end_line: 29, end_col: 22 } `(` is never closed
+  parse L0014 Span { start: 946, end: 946, line: 29, col: 22, end_line: 29, end_col: 22 } `(` is never closed
+obligations/err-pinned-args.ratio tokens=3260a7fa7c8787bb tree=f77b6f1821408525 dump=fa5d4cd709c87173 print=d9beda3e94e3aa31
 obligations/err-pinned-args.ratio@1/3 tokens=96c77d4d6f5eac20 tree=d24f88ccf4376d76 dump=a6fa309a4bc144db print=cbf29ce484222325
   parse P0001 Span { start: 483, end: 493, line: 12, col: 1, end_line: 12, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `obligation`
-obligations/err-pinned-args.ratio@2/3 tokens=2072aa9b7273e310 tree=fce2be54579b4eb8 dump=3cccf183a3c8ccf4 print=ecf0af766f4dfbef
+obligations/err-pinned-args.ratio@2/3 tokens=2072aa9b7273e310 tree=d969769d5a7d08bb dump=f0290e7eb570a301 print=ecf0af766f4dfbef
   lex L0014 Span { start: 989, end: 989, line: 31, col: 11, end_line: 31, end_col: 11 } `(` is never closed
   parse L0014 Span { start: 989, end: 989, line: 31, col: 11, end_line: 31, end_col: 11 } `(` is never closed
-obligations/mut-apparitor-budget.ratio tokens=973cb0ab7c280367 tree=68ff143449c8f1d7 dump=961ab426918e9104 print=3993719e161828ee
-obligations/mut-apparitor-budget.ratio@1/3 tokens=cacde867c2c1dadd tree=159d762bbd1b5b55 dump=a6fa309a4bc144db print=cbf29ce484222325
-obligations/mut-apparitor-budget.ratio@2/3 tokens=75d7493398b605ae tree=4feed1a6bec2742a dump=e5cf4a2519e38266 print=0a476266b72350c7
-  lex L0014 Span { start: 846, end: 846, line: 25, col: 17, end_line: 25, end_col: 17 } `(` is never closed
-  parse L0014 Span { start: 846, end: 846, line: 25, col: 17, end_line: 25, end_col: 17 } `(` is never closed
-obligations/mut-apparitor-loop.ratio tokens=3aa0ae82ba15789f tree=7e3051dea20573b8 dump=836d451ac1a4752c print=2e164d8becaff754
-obligations/mut-apparitor-loop.ratio@1/3 tokens=5b9f76549f572bb9 tree=4db75b9f28ddc0c5 dump=a6fa309a4bc144db print=cbf29ce484222325
-obligations/mut-apparitor-loop.ratio@2/3 tokens=d9b818261df608bc tree=bdcc306d79859520 dump=cbf8ead0e6828504 print=70ae7fd4decb42c4
-  lex L0014 Span { start: 688, end: 688, line: 17, col: 70, end_line: 17, end_col: 70 } `{` is never closed
-  parse L0014 Span { start: 688, end: 688, line: 17, col: 70, end_line: 17, end_col: 70 } `{` is never closed
-obligations/mut-apparitor-model-loop.ratio tokens=2df639ba3e90d6e0 tree=901382441d9e7c45 dump=478e0897677218e5 print=7e63022d5eb41862
-obligations/mut-apparitor-model-loop.ratio@1/3 tokens=5afbc38e25bf29c5 tree=3364e71154ce43b4 dump=a6fa309a4bc144db print=cbf29ce484222325
-obligations/mut-apparitor-model-loop.ratio@2/3 tokens=6021642a6443df15 tree=49d118e09b2224ef dump=82401b110643c0e3 print=02ec2aaf5585edf1
-  lex L0014 Span { start: 676, end: 676, line: 17, col: 17, end_line: 17, end_col: 17 } `(` is never closed
-  parse L0014 Span { start: 676, end: 676, line: 17, col: 17, end_line: 17, end_col: 17 } `(` is never closed
-obligations/mut-dominance-closure.ratio tokens=534e744e1a88880f tree=83f8d1ef54d3d8b3 dump=be21e5b386c5b935 print=c8c6db1d78474181
-obligations/mut-dominance-closure.ratio@1/3 tokens=af98dbf7d359eadb tree=385b71e3d5e4bffe dump=dd0b58acfd9f3150 print=baa0e861e793676f
+obligations/mut-apparitor-budget.ratio tokens=9b7e170610f1aa03 tree=1c5df59469809704 dump=84d0f061fc34c749 print=b0fafe272a6abd6d
+obligations/mut-apparitor-budget.ratio@1/3 tokens=5ee3e54810589e81 tree=68500eae4611d869 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-apparitor-budget.ratio@2/3 tokens=fd951acc08410af4 tree=c2fc4ba49bc179f7 dump=eae9807407e2f2a1 print=c66baaaa7319a004
+  lex L0014 Span { start: 860, end: 860, line: 25, col: 17, end_line: 25, end_col: 17 } `(` is never closed
+  parse L0014 Span { start: 860, end: 860, line: 25, col: 17, end_line: 25, end_col: 17 } `(` is never closed
+obligations/mut-apparitor-loop.ratio tokens=cca78ea5e924c5b3 tree=9832fb49ab077d4b dump=b5a63c547b04e5cc print=1743d68693d4eb47
+obligations/mut-apparitor-loop.ratio@1/3 tokens=e90badb4237ade8d tree=cc880450f9fe6a6c dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-apparitor-loop.ratio@2/3 tokens=05f49113593812de tree=1a47a21d93bc81cc dump=0f7d10897388e924 print=6fb716e1d6c1f2cf
+  parse P0001 Span { start: 702, end: 702, line: 17, col: 70, end_line: 17, end_col: 70 } expected `{` starting a block, found the end of the file
+obligations/mut-apparitor-model-loop.ratio tokens=f424f5525fc7eb2a tree=24aaef09ad46baef dump=a58fb860c467cec5 print=47296f95c66d428f
+obligations/mut-apparitor-model-loop.ratio@1/3 tokens=a399b3342e35c96d tree=647b27f698d599a4 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-apparitor-model-loop.ratio@2/3 tokens=aa52f9ab4aa310d1 tree=d5fb4285986bb803 dump=ccf83069154ffc61 print=d5b01ffe718af894
+  lex L0014 Span { start: 690, end: 690, line: 17, col: 17, end_line: 17, end_col: 17 } `(` is never closed
+  parse L0014 Span { start: 690, end: 690, line: 17, col: 17, end_line: 17, end_col: 17 } `(` is never closed
+obligations/mut-dominance-closure.ratio tokens=534e744e1a88880f tree=16e99552522174c5 dump=db88b1c900c27236 print=c8c6db1d78474181
+obligations/mut-dominance-closure.ratio@1/3 tokens=af98dbf7d359eadb tree=db94948209f87b50 dump=809d14a34e3dc169 print=baa0e861e793676f
   lex L0014 Span { start: 685, end: 685, line: 13, col: 70, end_line: 13, end_col: 70 } `(` is never closed
   lex L0014 Span { start: 614, end: 614, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
   parse L0014 Span { start: 614, end: 614, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
   parse L0014 Span { start: 685, end: 685, line: 13, col: 70, end_line: 13, end_col: 70 } `(` is never closed
-obligations/mut-dominance-closure.ratio@2/3 tokens=73242c5a13fa8396 tree=e551eee72262c25b dump=7c864da098d7cf7c print=ff63e13304063847
-obligations/mut-dominance-delete.ratio tokens=d1d67b369b5617d3 tree=a6ab78fbabe8bcca dump=c577e5eb1a68dfa6 print=79c8135cb2d7ac49
-obligations/mut-dominance-delete.ratio@1/3 tokens=c939d81c87c00b97 tree=7564f9464cff055a dump=cb0953f82323766a print=a4e69f0372410dd2
+obligations/mut-dominance-closure.ratio@2/3 tokens=73242c5a13fa8396 tree=4ebe98ffa24aee65 dump=d00a3b919b71ca41 print=ff63e13304063847
+obligations/mut-dominance-delete.ratio tokens=d1d67b369b5617d3 tree=3067cb9618d4098a dump=c87f01104e5a2639 print=79c8135cb2d7ac49
+obligations/mut-dominance-delete.ratio@1/3 tokens=c939d81c87c00b97 tree=a36ccf35ec2b471a dump=1c8ccb2f6f737cdb print=a4e69f0372410dd2
   lex L0014 Span { start: 555, end: 555, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
   parse L0014 Span { start: 555, end: 555, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
-obligations/mut-dominance-delete.ratio@2/3 tokens=0fd6849783930d0d tree=ebc923145af337ce dump=21efe16abf928b44 print=f27cc8c9a97a9691
+obligations/mut-dominance-delete.ratio@2/3 tokens=0fd6849783930d0d tree=0e53f267e458448e dump=ef6cf382073c9921 print=f27cc8c9a97a9691
   lex L0014 Span { start: 1123, end: 1123, line: 28, col: 58, end_line: 28, end_col: 58 } `{` is never closed
   parse L0014 Span { start: 1123, end: 1123, line: 28, col: 58, end_line: 28, end_col: 58 } `{` is never closed
-obligations/mut-dominance-fold.ratio tokens=3a2c5a56775658ee tree=3f32fed565bb8146 dump=6deaf31baac2c4ae print=7aea8cc6e6cd0f57
-obligations/mut-dominance-fold.ratio@1/3 tokens=79eb1ea44be3300d tree=5e8c92f681837199 dump=db4a8ac2ffc62023 print=7ed162343e578c5c
+obligations/mut-dominance-fold.ratio tokens=3a2c5a56775658ee tree=015b51e2b2074e08 dump=11188e8d8487f7c3 print=7aea8cc6e6cd0f57
+obligations/mut-dominance-fold.ratio@1/3 tokens=79eb1ea44be3300d tree=d100ed8302ec3b53 dump=db9d65ff099adafe print=7ed162343e578c5c
   parse P0001 Span { start: 597, end: 597, line: 13, col: 48, end_line: 13, end_col: 48 } expected a type, found the end of the file
-obligations/mut-dominance-fold.ratio@2/3 tokens=fa9b8d970fe5253b tree=20258174c1ea5c4a dump=6294bd4f04990095 print=97fa041754baf9ff
+obligations/mut-dominance-fold.ratio@2/3 tokens=fa9b8d970fe5253b tree=7d1eb6f2d6b838ec dump=73d833593bb92dbc print=97fa041754baf9ff
   lex L0014 Span { start: 1182, end: 1182, line: 32, col: 13, end_line: 32, end_col: 13 } `(` is never closed
   parse L0014 Span { start: 1182, end: 1182, line: 32, col: 13, end_line: 32, end_col: 13 } `(` is never closed
-obligations/mut-dominance-fresh.ratio tokens=fca1b423c79428e1 tree=f9dbc6a98c70819b dump=42094c4217a4ee91 print=46a4bb20d0259a0a
-obligations/mut-dominance-fresh.ratio@1/3 tokens=0550985788854223 tree=762210e78e811596 dump=d62e47985f71b499 print=b3a3d20701b57084
+obligations/mut-dominance-fresh.ratio tokens=fca1b423c79428e1 tree=b0dac9f3e264b189 dump=b085a584ea254bac print=46a4bb20d0259a0a
+obligations/mut-dominance-fresh.ratio@1/3 tokens=0550985788854223 tree=abbab1522d547ec8 dump=44ed3e3ecd81de4e print=b3a3d20701b57084
   lex L0014 Span { start: 589, end: 589, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
   parse L0014 Span { start: 589, end: 589, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
-obligations/mut-dominance-fresh.ratio@2/3 tokens=70a00321b9b40c10 tree=dd638e8b1be0bc2f dump=37a4f09f8c41f267 print=bb39c3bfcd65e200
+obligations/mut-dominance-fresh.ratio@2/3 tokens=70a00321b9b40c10 tree=535a1f0c8493b361 dump=f0c424a9bb513304 print=bb39c3bfcd65e200
   lex L0014 Span { start: 1197, end: 1197, line: 32, col: 13, end_line: 32, end_col: 13 } `(` is never closed
   parse L0014 Span { start: 1197, end: 1197, line: 32, col: 13, end_line: 32, end_col: 13 } `(` is never closed
-obligations/mut-dominance-handler.ratio tokens=e2013aeb641a6cbe tree=c58f4d823acc97eb dump=ae188b521f529776 print=76dfa442c1f292f3
-obligations/mut-dominance-handler.ratio@1/3 tokens=1ed08d9cf1310173 tree=856ee83e24758aa9 dump=b254997b45889d2b print=bfc0d0f8149d7604
+obligations/mut-dominance-handler.ratio tokens=e2013aeb641a6cbe tree=e675693617c55faf dump=6a24b99788b134c7 print=76dfa442c1f292f3
+obligations/mut-dominance-handler.ratio@1/3 tokens=1ed08d9cf1310173 tree=15c40dc76d9e61cd dump=347b48cb5a324908 print=bfc0d0f8149d7604
   parse P0001 Span { start: 625, end: 625, line: 13, col: 53, end_line: 13, end_col: 53 } expected `{` starting a block, found the end of the file
-obligations/mut-dominance-handler.ratio@2/3 tokens=03a63d82c8e957d9 tree=07676c77fd49aa12 dump=f95fdff30c803dc5 print=2b80cf7e9d389c3c
+obligations/mut-dominance-handler.ratio@2/3 tokens=03a63d82c8e957d9 tree=35098bab4ba01d26 dump=fceac402afffe84c print=2b80cf7e9d389c3c
   parse P0001 Span { start: 1250, end: 1250, line: 36, col: 10, end_line: 36, end_col: 10 } expected `(`, found the end of the file
-obligations/mut-dominance-other.ratio tokens=4ea07a409d092e0e tree=08a095158fbab88f dump=a52dbb3edf01eea9 print=ff06798566c3f13a
-obligations/mut-dominance-other.ratio@1/3 tokens=750abdf9a77254be tree=66df9cba87d7cb24 dump=69f515882302910e print=c89d2efac5c087df
+obligations/mut-dominance-other.ratio tokens=4ea07a409d092e0e tree=27f77a6f4f40071f dump=24d122abd5edc35c print=ff06798566c3f13a
+obligations/mut-dominance-other.ratio@1/3 tokens=750abdf9a77254be tree=04232fa521599614 dump=fc4cf7fa5cacaac5 print=c89d2efac5c087df
   lex L0014 Span { start: 580, end: 580, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
   parse L0014 Span { start: 580, end: 580, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
-obligations/mut-dominance-other.ratio@2/3 tokens=a765b091621f858d tree=b691fdc623e79fde dump=f82a9d0afea210e9 print=ea2be56c4191fc23
+obligations/mut-dominance-other.ratio@2/3 tokens=a765b091621f858d tree=767ffb8a596b978e dump=3dc9d46fe8c9e298 print=ea2be56c4191fc23
   lex L0014 Span { start: 1160, end: 1160, line: 31, col: 13, end_line: 31, end_col: 13 } `(` is never closed
   parse L0014 Span { start: 1160, end: 1160, line: 31, col: 13, end_line: 31, end_col: 13 } `(` is never closed
-obligations/mut-dominance-swap.ratio tokens=4ef26046b7246587 tree=7756644fcb4a1375 dump=b64476e42123d020 print=e62b01e83795c894
-obligations/mut-dominance-swap.ratio@1/3 tokens=bd6af78f0ca7879e tree=247849bada32c8df dump=530364c7cd8b075a print=2c5552dec6114e47
+obligations/mut-dominance-swap.ratio tokens=4ef26046b7246587 tree=a5c09106f8bb501d dump=b145eeaaa255fed7 print=e62b01e83795c894
+obligations/mut-dominance-swap.ratio@1/3 tokens=bd6af78f0ca7879e tree=577e91ac3ed75537 dump=5d787697c22e7973 print=2c5552dec6114e47
   lex L0014 Span { start: 587, end: 587, line: 13, col: 20, end_line: 13, end_col: 20 } `(` is never closed
   lex L0014 Span { start: 566, end: 566, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
   parse L0014 Span { start: 566, end: 566, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
   parse L0014 Span { start: 587, end: 587, line: 13, col: 20, end_line: 13, end_col: 20 } `(` is never closed
-obligations/mut-dominance-swap.ratio@2/3 tokens=fb1905405620c8e1 tree=d623080c5a6f6c5b dump=5e9c1e9ce6316aaa print=f2a58c21739ac483
+obligations/mut-dominance-swap.ratio@2/3 tokens=fb1905405620c8e1 tree=7ef870201ef1c723 dump=74025c81cdd745bd print=f2a58c21739ac483
   lex L0014 Span { start: 1146, end: 1146, line: 31, col: 13, end_line: 31, end_col: 13 } `(` is never closed
   parse L0014 Span { start: 1146, end: 1146, line: 31, col: 13, end_line: 31, end_col: 13 } `(` is never closed
-obligations/mut-fields-sibling.ratio tokens=31bbca01e0c850da tree=875b53e49d86df71 dump=bad9f41b1ff5221d print=5287ccf1895b1822
+obligations/mut-edit-twice.ratio tokens=00de16d162f9d0ec tree=cc04c58762e560d8 dump=ee80ee6cb4cfa694 print=b3c5cd4af0ab1c16
+obligations/mut-edit-twice.ratio@1/3 tokens=77f436c5172c0b45 tree=2ca60181f7f37d1c dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-edit-twice.ratio@2/3 tokens=8a3f064ca99dc5ad tree=43572009e1859b1f dump=e3d33be58992d15e print=f3a46a18ca07ed01
+  parse P0001 Span { start: 451, end: 451, line: 10, col: 52, end_line: 10, end_col: 52 } expected `{` starting a block, found the end of the file
+obligations/mut-fields-sibling.ratio tokens=31bbca01e0c850da tree=c31a80da5e1ba1b6 dump=4a01e3f2b99924a0 print=5287ccf1895b1822
 obligations/mut-fields-sibling.ratio@1/3 tokens=a70c577ae3ddedc1 tree=364aa666b0f72add dump=a6fa309a4bc144db print=cbf29ce484222325
-obligations/mut-fields-sibling.ratio@2/3 tokens=84782c7036eecf2e tree=5609adfbdbb0ea93 dump=88fa985c1c513de4 print=516b692973afbdd0
+obligations/mut-fields-sibling.ratio@2/3 tokens=84782c7036eecf2e tree=9908729c1b06fbae dump=a2e6d02ab134cbcb print=516b692973afbdd0
   lex L0014 Span { start: 404, end: 404, line: 12, col: 19, end_line: 12, end_col: 19 } `(` is never closed
   parse L0014 Span { start: 404, end: 404, line: 12, col: 19, end_line: 12, end_col: 19 } `(` is never closed
+obligations/mut-named-roles-swap.ratio tokens=4f890818819d1488 tree=b04fca088ab752b3 dump=37ee220f726bac75 print=577581be05212162
+obligations/mut-named-roles-swap.ratio@1/3 tokens=2ae76c4aba379265 tree=42ff3a3502ceba9e dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-named-roles-swap.ratio@2/3 tokens=ce10dc1713dfe443 tree=8884fc50be7a4cdd dump=df368dadf586abb7 print=cfbee21aa9175bdb
+  lex L0014 Span { start: 412, end: 412, line: 10, col: 8, end_line: 10, end_col: 8 } `(` is never closed
+  parse L0014 Span { start: 412, end: 412, line: 10, col: 8, end_line: 10, end_col: 8 } `(` is never closed
 obligations/mut-package-delete/main.ratio tokens=7aa7cbac76206cb4 tree=e8b04986c105116c dump=fdd68b63db05382a print=013a74724968948d
 obligations/mut-package-delete/main.ratio@1/3 tokens=ccef416a1046d585 tree=eb319e4e49f43650 dump=a6fa309a4bc144db print=cbf29ce484222325
 obligations/mut-package-delete/main.ratio@2/3 tokens=b6e1d9f722b528dc tree=f9f61b8236cf3470 dump=2c04c66a19e05328 print=87608f5238da10e2
   parse P0001 Span { start: 174, end: 174, line: 7, col: 8, end_line: 7, end_col: 8 } expected `(`, found the end of the file
-obligations/mut-package-delete/policy.ratio tokens=6fe1b89caa13538d tree=71a11b5c03728e31 dump=28e69ff00fab0feb print=ec31f5442d64d4e8
-obligations/mut-package-delete/policy.ratio@1/3 tokens=a254157c39148877 tree=2ec764b17d213ea6 dump=7c1dce8a12ffe3b3 print=04ab1c19b1341065
+obligations/mut-package-delete/policy.ratio tokens=6fe1b89caa13538d tree=d34c192213858022 dump=8613bb02d613e7e8 print=ec31f5442d64d4e8
+obligations/mut-package-delete/policy.ratio@1/3 tokens=a254157c39148877 tree=efc886e0d4449493 dump=98da02eeece4a886 print=04ab1c19b1341065
   parse P0001 Span { start: 75, end: 75, line: 3, col: 55, end_line: 3, end_col: 55 } expected `(` and the check's arguments, found the end of the line
-obligations/mut-package-delete/policy.ratio@2/3 tokens=d012210d44d4ddfc tree=12f6fafd18be82e3 dump=eb711ebe12fb484c print=789a5840203c3abf
+obligations/mut-package-delete/policy.ratio@2/3 tokens=d012210d44d4ddfc tree=70249f2cfb500a08 dump=10b02cdead95ca07 print=789a5840203c3abf
   lex L0014 Span { start: 146, end: 146, line: 5, col: 56, end_line: 5, end_col: 56 } `{` is never closed
   parse L0014 Span { start: 146, end: 146, line: 5, col: 56, end_line: 5, end_col: 56 } `{` is never closed
-obligations/ok-apparitor.ratio tokens=23faf03ee8774e40 tree=64d7e929052b72d8 dump=8096cc5e63385ee6 print=dc2bd2fc4151dba7
-obligations/ok-apparitor.ratio@1/3 tokens=0d0aa63ce511c160 tree=a96c02071504ffc1 dump=cb25438b026a01e1 print=9a3713eca327712f
-  parse P0001 Span { start: 281, end: 286, line: 7, col: 35, end_line: 7, end_col: 40 } expected `requires` and the check after the effect kinds
-  parse P0001 Span { start: 286, end: 286, line: 7, col: 40, end_line: 7, end_col: 40 } expected the check's name, found the end of the line
-obligations/ok-apparitor.ratio@2/3 tokens=4471fe4474c8e593 tree=5bf4eef0c8491072 dump=6e598b9c93c6de39 print=0152f7a9d71cbeb0
-  lex L0014 Span { start: 552, end: 552, line: 15, col: 70, end_line: 15, end_col: 70 } `{` is never closed
-  parse L0014 Span { start: 552, end: 552, line: 15, col: 70, end_line: 15, end_col: 70 } `{` is never closed
-obligations/ok-dominance.ratio tokens=033b0b009aea20ea tree=c4fa51469789d232 dump=5adbcd1b2a91a8d8 print=df0aaea741ef7968
-obligations/ok-dominance.ratio@1/3 tokens=e82d32830cc11e13 tree=14c0a6113ea4cf49 dump=12f093ab8376509f print=3005215dc8e70d2f
+obligations/mut-roles-named-swap.ratio tokens=b6ea7794ab5328e5 tree=6b62c185864feee2 dump=f532383c4e13f82a print=935ee35c2a020a69
+obligations/mut-roles-named-swap.ratio@1/3 tokens=ab9521f376c8e16d tree=8c37d1fb867f46a1 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-roles-named-swap.ratio@2/3 tokens=ae70899751b3e3b6 tree=03142f7939578163 dump=eb9439568cc0e424 print=54795dcb514be5d5
+  lex L0014 Span { start: 466, end: 466, line: 10, col: 52, end_line: 10, end_col: 52 } `{` is never closed
+  parse L0014 Span { start: 466, end: 466, line: 10, col: 52, end_line: 10, end_col: 52 } `{` is never closed
+obligations/mut-roles-swap.ratio tokens=d1ce7580b40ce44a tree=b1f390b1ee763395 dump=046dc2b27dc4ca66 print=90eebaf110808395
+obligations/mut-roles-swap.ratio@1/3 tokens=a60b2c3d31603f15 tree=1e7ac3d1e3553c40 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-roles-swap.ratio@2/3 tokens=6903901483f25d17 tree=32786e3a3f555898 dump=6921003acc753e46 print=df2d314e38248eb1
+  lex L0014 Span { start: 501, end: 501, line: 10, col: 52, end_line: 10, end_col: 52 } `{` is never closed
+  parse L0014 Span { start: 501, end: 501, line: 10, col: 52, end_line: 10, end_col: 52 } `{` is never closed
+obligations/mut-roles-twice.ratio tokens=fdafa802a086173c tree=78b29a2cd2169ce6 dump=f894b0e73ce2821c print=1111293c242cad8b
+obligations/mut-roles-twice.ratio@1/3 tokens=7969b5e0045d4ed9 tree=b96f38f6390a7303 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-roles-twice.ratio@2/3 tokens=b0b62e4e31a78349 tree=defbbe83324dbac9 dump=17aaf4a225ba3782 print=e97c8e7cf729213f
+  lex L0014 Span { start: 547, end: 547, line: 11, col: 69, end_line: 11, end_col: 69 } `(` is never closed
+  lex L0014 Span { start: 477, end: 477, line: 10, col: 52, end_line: 10, end_col: 52 } `{` is never closed
+  parse L0014 Span { start: 477, end: 477, line: 10, col: 52, end_line: 10, end_col: 52 } `{` is never closed
+  parse L0014 Span { start: 547, end: 547, line: 11, col: 69, end_line: 11, end_col: 69 } `(` is never closed
+obligations/ok-apparitor.ratio tokens=c144a2ca96bd2256 tree=aa9a9a6ee31937be dump=508d4715cfc75946 print=f281f2fe4d4c80c4
+obligations/ok-apparitor.ratio@1/3 tokens=02e88f9181dbd70d tree=1cdba6b13ecc6410 dump=054d9a1419536e62 print=f43780107cf01125
+  lex L0014 Span { start: 279, end: 279, line: 7, col: 33, end_line: 7, end_col: 33 } `(` is never closed
+  lex L0014 Span { start: 264, end: 264, line: 7, col: 18, end_line: 7, end_col: 18 } `(` is never closed
+  parse L0014 Span { start: 264, end: 264, line: 7, col: 18, end_line: 7, end_col: 18 } `(` is never closed
+  parse L0014 Span { start: 279, end: 279, line: 7, col: 33, end_line: 7, end_col: 33 } `(` is never closed
+obligations/ok-apparitor.ratio@2/3 tokens=e499a341dfd408ca tree=3b725966d475f929 dump=35da0f9abed370b6 print=5e7b5f2c9f720a75
+  lex L0014 Span { start: 566, end: 566, line: 15, col: 70, end_line: 15, end_col: 70 } `{` is never closed
+  parse L0014 Span { start: 566, end: 566, line: 15, col: 70, end_line: 15, end_col: 70 } `{` is never closed
+obligations/ok-dominance.ratio tokens=033b0b009aea20ea tree=b6981ccc5b9d34c0 dump=bc4e58ee914ce31f print=df0aaea741ef7968
+obligations/ok-dominance.ratio@1/3 tokens=e82d32830cc11e13 tree=4e2d9f3fe7d212d3 dump=f106be37f9d196b8 print=3005215dc8e70d2f
   parse P0001 Span { start: 552, end: 552, line: 16, col: 5, end_line: 16, end_col: 5 } expected `(`, found the end of the file
-obligations/ok-dominance.ratio@2/3 tokens=afcccf4e2cd55860 tree=a37c98ae1f48ea3d dump=a4501cb54ec979ae print=a69ed2f55837386d
+obligations/ok-dominance.ratio@2/3 tokens=afcccf4e2cd55860 tree=2fcdede03c44b6eb dump=b4cf0a41ca2a03d1 print=a69ed2f55837386d
   lex L0014 Span { start: 1081, end: 1081, line: 30, col: 58, end_line: 30, end_col: 58 } `{` is never closed
   parse L0014 Span { start: 1081, end: 1081, line: 30, col: 58, end_line: 30, end_col: 58 } `{` is never closed
-obligations/ok-fields.ratio tokens=3e2e442f7a5e3245 tree=70c571c0dfb7209c dump=810288c98c531171 print=a5cdea5dad592ea6
-obligations/ok-fields.ratio@1/3 tokens=f88dfcf9071a4e09 tree=38f49ddd75369ee1 dump=d1b7d95f6127c24c print=b2e38b3a5c9a9350
+obligations/ok-edit.ratio tokens=e0ac9a994dd24832 tree=ba06a7e845e0a837 dump=43b8a2ff076428f9 print=8f8cbda44afa4185
+obligations/ok-edit.ratio@1/3 tokens=7aec91ba9bb69239 tree=0730f93f5cbacecb dump=a6fa309a4bc144db print=cbf29ce484222325
+  parse P0001 Span { start: 186, end: 187, line: 6, col: 1, end_line: 6, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `o`
+obligations/ok-edit.ratio@2/3 tokens=ee37d26b2b24e8d9 tree=4076e7054b7ff6d8 dump=bc8522bb533a16d8 print=c1a7e44c0af00c5b
+  lex L0002 Span { start: 361, end: 361, line: 9, col: 29, end_line: 9, end_col: 29 } the string is not closed before the end of the line or of the source
+  lex L0014 Span { start: 352, end: 352, line: 9, col: 20, end_line: 9, end_col: 20 } `(` is never closed
+  lex L0014 Span { start: 331, end: 331, line: 8, col: 52, end_line: 8, end_col: 52 } `{` is never closed
+  parse L0014 Span { start: 331, end: 331, line: 8, col: 52, end_line: 8, end_col: 52 } `{` is never closed
+  parse L0014 Span { start: 352, end: 352, line: 9, col: 20, end_line: 9, end_col: 20 } `(` is never closed
+  parse L0002 Span { start: 361, end: 361, line: 9, col: 29, end_line: 9, end_col: 29 } the string is not closed before the end of the line or of the source
+obligations/ok-fields.ratio tokens=3e2e442f7a5e3245 tree=4a5f57789e64a4b5 dump=5f8b47824a5e5c1e print=a5cdea5dad592ea6
+obligations/ok-fields.ratio@1/3 tokens=f88dfcf9071a4e09 tree=a2dd3961f63bfd3c dump=7599bc9839f58adb print=b2e38b3a5c9a9350
   parse P0001 Span { start: 166, end: 170, line: 6, col: 31, end_line: 6, end_col: 35 } expected `requires` and the check after the effect kinds
   parse P0001 Span { start: 170, end: 170, line: 6, col: 35, end_line: 6, end_col: 35 } expected the check's name, found the end of the line
-obligations/ok-fields.ratio@2/3 tokens=8f576e860d5c67df tree=e9bbe1381ad0cdc6 dump=6bf9d151cf0f7ebe print=0964b62535079702
+obligations/ok-fields.ratio@2/3 tokens=8f576e860d5c67df tree=5dd45b8efb407fcb dump=8b42c779637275cd print=0964b62535079702
   lex L0014 Span { start: 334, end: 334, line: 11, col: 20, end_line: 11, end_col: 20 } `(` is never closed
   lex L0014 Span { start: 313, end: 313, line: 10, col: 52, end_line: 10, end_col: 52 } `{` is never closed
   parse L0014 Span { start: 313, end: 313, line: 10, col: 52, end_line: 10, end_col: 52 } `{` is never closed
   parse L0014 Span { start: 334, end: 334, line: 11, col: 20, end_line: 11, end_col: 20 } `(` is never closed
+obligations/ok-named-roles.ratio tokens=28123dd67e41b00f tree=e34a4cdb6ba8ce3e dump=3a28ef3f4b5cd98d print=3007b439c2fd1f8e
+obligations/ok-named-roles.ratio@1/3 tokens=8aae06f8fc1c12c1 tree=7123d3dcfa4266e8 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/ok-named-roles.ratio@2/3 tokens=4ce17be6cc8a7316 tree=f49cd57c801a72b7 dump=16c0295d3cb51bfa print=50cdc8586804834b
+  lex L0014 Span { start: 344, end: 344, line: 9, col: 41, end_line: 9, end_col: 41 } `{` is never closed
+  parse L0014 Span { start: 344, end: 344, line: 9, col: 41, end_line: 9, end_col: 41 } `{` is never closed
 obligations/ok-package/main.ratio tokens=666ba41a4a4a892b tree=17f98722d8e88062 dump=ceddf10da70e50e9 print=4c768c16460a3062
 obligations/ok-package/main.ratio@1/3 tokens=d06444146e67c1e1 tree=9ea6e970232184df dump=a6fa309a4bc144db print=cbf29ce484222325
 obligations/ok-package/main.ratio@2/3 tokens=cdb1bf6b4d5e10d0 tree=1a283268af41d6f2 dump=081222dfba9e9ad4 print=05d3d84106e51dd8
   lex L0014 Span { start: 365, end: 365, line: 9, col: 39, end_line: 9, end_col: 39 } `{` is never closed
   parse L0014 Span { start: 365, end: 365, line: 9, col: 39, end_line: 9, end_col: 39 } `{` is never closed
-obligations/ok-package/policy.ratio tokens=6fe1b89caa13538d tree=71a11b5c03728e31 dump=28e69ff00fab0feb print=ec31f5442d64d4e8
-obligations/ok-package/policy.ratio@1/3 tokens=a254157c39148877 tree=2ec764b17d213ea6 dump=7c1dce8a12ffe3b3 print=04ab1c19b1341065
+obligations/ok-package/policy.ratio tokens=6fe1b89caa13538d tree=d34c192213858022 dump=8613bb02d613e7e8 print=ec31f5442d64d4e8
+obligations/ok-package/policy.ratio@1/3 tokens=a254157c39148877 tree=efc886e0d4449493 dump=98da02eeece4a886 print=04ab1c19b1341065
   parse P0001 Span { start: 75, end: 75, line: 3, col: 55, end_line: 3, end_col: 55 } expected `(` and the check's arguments, found the end of the line
-obligations/ok-package/policy.ratio@2/3 tokens=d012210d44d4ddfc tree=12f6fafd18be82e3 dump=eb711ebe12fb484c print=789a5840203c3abf
+obligations/ok-package/policy.ratio@2/3 tokens=d012210d44d4ddfc tree=70249f2cfb500a08 dump=10b02cdead95ca07 print=789a5840203c3abf
   lex L0014 Span { start: 146, end: 146, line: 5, col: 56, end_line: 5, end_col: 56 } `{` is never closed
   parse L0014 Span { start: 146, end: 146, line: 5, col: 56, end_line: 5, end_col: 56 } `{` is never closed
-obligations/warn-lint-control-dependence.ratio tokens=3bb64db57f1ea39a tree=ed631c5adff69a25 dump=2a07eb69f50b1137 print=2ad927a0f1ae4607
-obligations/warn-lint-control-dependence.ratio@1/3 tokens=0c612c6de5372300 tree=50145f74a356f7b7 dump=0c44d19d8e83c933 print=3052bd2323a4db44
-obligations/warn-lint-control-dependence.ratio@2/3 tokens=1c4c7ba85855d245 tree=89aa9057cdd3d225 dump=cfce9bda4ee870bf print=49c4bf776182893d
+obligations/ok-roles.ratio tokens=ff962e544b62bf26 tree=5d4a10aded5005a5 dump=449f3f45190c7b56 print=6d1d67d7f105b1a9
+obligations/ok-roles.ratio@1/3 tokens=06dcd47793126885 tree=8bb46696b0b520bb dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/ok-roles.ratio@2/3 tokens=0b1930311d4d4d87 tree=cee419b64ee1c8ee dump=3cb28bd730305abc print=3994c4efe50657f7
+  parse P0001 Span { start: 474, end: 474, line: 13, col: 32, end_line: 13, end_col: 32 } expected `{` starting a block, found the end of the file
+obligations/warn-lint-control-dependence.ratio tokens=3bb64db57f1ea39a tree=585d1a503015fe4e dump=17590006ee2e7ffe print=2ad927a0f1ae4607
+obligations/warn-lint-control-dependence.ratio@1/3 tokens=0c612c6de5372300 tree=e5656bba519dea1e dump=8f8f3df096770c0a print=3052bd2323a4db44
+obligations/warn-lint-control-dependence.ratio@2/3 tokens=1c4c7ba85855d245 tree=3a604dd9b18532e4 dump=823669e4557164ce print=49c4bf776182893d
 quote/quoted-fields.ratio tokens=65550fbd20e8b5e4 tree=c82f804f260ce5c0 dump=51d01ffa9e800a82 print=3266a29eea7ef287
 quote/quoted-fields.ratio@1/3 tokens=41e18f3336712aef tree=90101e3e85731737 dump=0316744158ddf5be print=5a80e625f03e59a8
   lex L0014 Span { start: 1098, end: 1098, line: 22, col: 12, end_line: 22, end_col: 12 } `(` is never closed
@@ -3932,9 +3978,9 @@ syntax/parse-match.ratio@2/3 tokens=d25bf222c8a610d0 tree=5ca3130db5d985e1 dump=
   parse L0014 Span { start: 34, end: 34, line: 3, col: 14, end_line: 3, end_col: 14 } `{` is never closed
   parse L0014 Span { start: 398, end: 398, line: 17, col: 14, end_line: 17, end_col: 14 } `{` is never closed
   parse L0002 Span { start: 406, end: 406, line: 17, col: 22, end_line: 17, end_col: 22 } the string is not closed before the end of the line or of the source
-syntax/parse-obligations.ratio tokens=cb611d67c78e31d7 tree=43f52dbab707fd1c dump=7264addff714ec67 print=34348334e66b1f6b
+syntax/parse-obligations.ratio tokens=cb611d67c78e31d7 tree=79344062c71454f8 dump=06965030ddb35e1f print=34348334e66b1f6b
 syntax/parse-obligations.ratio@1/3 tokens=40c92c5856077ad9 tree=9a147ab1634f32fc dump=a6fa309a4bc144db print=cbf29ce484222325
-syntax/parse-obligations.ratio@2/3 tokens=979a000942505b68 tree=c56bf67c3c5c63f9 dump=7ab4b34f5bc893ab print=6d416205ebfd3772
+syntax/parse-obligations.ratio@2/3 tokens=979a000942505b68 tree=ff04da25a99a0315 dump=509ef84adde76263 print=6d416205ebfd3772
 syntax/parse-par-race-with-do.ratio tokens=11ccee3180bcc695 tree=4d100dbe8c12da52 dump=39a02894d5d0a86c print=0a3465ec04859cc2
 syntax/parse-par-race-with-do.ratio@1/3 tokens=20b5d0c069925e07 tree=4c38257a55c2cff1 dump=cca4e601cd6ef655 print=ccbd93a74ae5aa6d
   lex L0014 Span { start: 158, end: 158, line: 11, col: 33, end_line: 11, end_col: 33 } `(` is never closed
@@ -4053,7 +4099,7 @@ syntax/perr-not-a-place.ratio@1/3 tokens=12351f2e439c6894 tree=cdc60e627acba8e5 
   parse P0001 Span { start: 36, end: 37, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
 syntax/perr-not-a-place.ratio@2/3 tokens=e28a4da0c97a9f1b tree=8fa866a68bc2d6f0 dump=845b4190a71b9054 print=500a3f8fbc6520d6
   parse P0001 Span { start: 75, end: 75, line: 4, col: 3, end_line: 4, end_col: 3 } expected a function name, found the end of the file
-syntax/perr-obligation-requires.ratio tokens=62499b08dfc5c499 tree=ff9c1f406ed58ccd dump=63bc1001fdda2e13 print=0ddb608e40e8a2e5
+syntax/perr-obligation-requires.ratio tokens=62499b08dfc5c499 tree=0f11415cd4db2a28 dump=7f03d69067ecc3d2 print=0ddb608e40e8a2e5
   parse P0001 Span { start: 119, end: 124, line: 4, col: 31, end_line: 4, end_col: 36 } expected `requires` and the check after the effect kinds
 syntax/perr-obligation-requires.ratio@1/3 tokens=66a671b08459066f tree=06c69d2b208b5f43 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/perr-obligation-requires.ratio@2/3 tokens=75120172fb7ea773 tree=1f1f84c5bcae180b dump=a6fa309a4bc144db print=cbf29ce484222325
