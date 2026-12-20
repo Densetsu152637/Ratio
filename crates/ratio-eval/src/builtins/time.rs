@@ -404,17 +404,139 @@ fn digits(s: &[u8], at: &mut usize, n: usize, upto: bool) -> Option<i64> {
     std::str::from_utf8(&s[start..*at]).ok()?.parse().ok()
 }
 
+/// The fields a format reads, from the epoch's date and midnight until it reads them.
+struct Civil {
+    y: i64,
+    mo: i64,
+    d: i64,
+    h: i64,
+    mi: i64,
+    se: i64,
+    us: i64,
+    /// The zone's offset from UTC, in minutes.
+    off: i64,
+}
+
+impl Civil {
+    const EPOCH: Civil = Civil {
+        y: 1970,
+        mo: 1,
+        d: 1,
+        h: 0,
+        mi: 0,
+        se: 0,
+        us: 0,
+        off: 0,
+    };
+
+    /// The microseconds since the epoch, or `None` for a field out of range.
+    fn micros(&self) -> Option<i64> {
+        let Civil {
+            y,
+            mo,
+            d,
+            h,
+            mi,
+            se,
+            us,
+            off,
+        } = *self;
+        let dim = [
+            31,
+            if leap(y) { 29 } else { 28 },
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
+        if !(1..=12).contains(&mo)
+            || d < 1
+            || d > dim[usize::try_from(mo - 1).unwrap_or(0)]
+            || h > 23
+            || mi > 59
+            || se > 60
+        {
+            return None;
+        }
+        let days = days_from_civil(y, mo, d);
+        days.checked_mul(DAY)
+            .and_then(|x| x.checked_add(((h * 60 + mi) * 60 + se) * MICROS + us))
+            .and_then(|x| x.checked_sub(off * 60 * MICROS))
+    }
+}
+
+/// Reads the directive `spec` at `at` in `s` into `civil`; `None` when the text does not match.
+fn read_directive(s: &[u8], at: &mut usize, spec: char, civil: &mut Civil) -> Option<()> {
+    match spec {
+        'Y' => {
+            let neg = s.get(*at) == Some(&b'-');
+            if neg {
+                *at += 1;
+            }
+            digits(s, at, 4, false).map(|v| civil.y = if neg { -v } else { v })
+        }
+        'm' => digits(s, at, 2, false).map(|v| civil.mo = v),
+        'd' => digits(s, at, 2, false).map(|v| civil.d = v),
+        'H' => digits(s, at, 2, false).map(|v| civil.h = v),
+        'M' => digits(s, at, 2, false).map(|v| civil.mi = v),
+        'S' => digits(s, at, 2, false).map(|v| civil.se = v),
+        'f' => {
+            let start = *at;
+            digits(s, at, 9, true).map(|v| {
+                let n = *at - start;
+                civil.us = if n >= 6 {
+                    v / 10i64.pow(u32::try_from(n - 6).unwrap_or(0))
+                } else {
+                    v * 10i64.pow(u32::try_from(6 - n).unwrap_or(0))
+                };
+            })
+        }
+        'z' => read_zone(s, at, civil),
+        _ => {
+            // `%%`
+            if s.get(*at) == Some(&b'%') {
+                *at += 1;
+                Some(())
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// A zone designator: `Z`, `+02:00` or `+0200`.
+fn read_zone(s: &[u8], at: &mut usize, civil: &mut Civil) -> Option<()> {
+    if s.get(*at) == Some(&b'Z') {
+        *at += 1;
+        civil.off = 0;
+        return Some(());
+    }
+    let end = (*at + 6).min(s.len());
+    let cand = std::str::from_utf8(&s[*at..end]).unwrap_or("");
+    let take = if cand.len() >= 6 && cand.as_bytes()[3] == b':' {
+        6
+    } else {
+        5
+    };
+    let piece = cand.get(..take.min(cand.len())).unwrap_or("");
+    zone_offset(piece).map(|o| {
+        *at += piece.len();
+        civil.off = i64::from(o);
+    })
+}
+
 /// Parses `text` with `fmt`: `Ok(None)` when it does not match, `Err` for a bad format.
-#[allow(
-    clippy::too_many_lines,
-    reason = "a format-directive scanner: one arm per directive"
-)]
 fn parse_with(text: &str, fmt: &str) -> Result<Option<i64>, String> {
     let s = text.as_bytes();
     let f: Vec<char> = fmt.chars().collect();
     let mut at = 0usize;
-    let (mut y, mut mo, mut d, mut h, mut mi, mut se, mut us, mut off) =
-        (1970i64, 1i64, 1i64, 0i64, 0i64, 0i64, 0i64, 0i64);
+    let mut civil = Civil::EPOCH;
     let mut i = 0;
     while i < f.len() {
         crate::work::add(1);
@@ -433,97 +555,17 @@ fn parse_with(text: &str, fmt: &str) -> Result<Option<i64>, String> {
             return Err("a format ends in `%`".to_owned());
         };
         i += 1;
-        let got = match spec {
-            'Y' => {
-                let neg = s.get(at) == Some(&b'-');
-                if neg {
-                    at += 1;
-                }
-                digits(s, &mut at, 4, false).map(|v| y = if neg { -v } else { v })
-            }
-            'm' => digits(s, &mut at, 2, false).map(|v| mo = v),
-            'd' => digits(s, &mut at, 2, false).map(|v| d = v),
-            'H' => digits(s, &mut at, 2, false).map(|v| h = v),
-            'M' => digits(s, &mut at, 2, false).map(|v| mi = v),
-            'S' => digits(s, &mut at, 2, false).map(|v| se = v),
-            'f' => {
-                let start = at;
-                digits(s, &mut at, 9, true).map(|v| {
-                    let n = at - start;
-                    us = if n >= 6 {
-                        v / 10i64.pow(u32::try_from(n - 6).unwrap_or(0))
-                    } else {
-                        v * 10i64.pow(u32::try_from(6 - n).unwrap_or(0))
-                    };
-                })
-            }
-            'z' => {
-                if s.get(at) == Some(&b'Z') {
-                    at += 1;
-                    off = 0;
-                    Some(())
-                } else {
-                    let end = (at + 6).min(s.len());
-                    let cand = std::str::from_utf8(&s[at..end]).unwrap_or("");
-                    // `+02:00` or `+0200`.
-                    let take = if cand.len() >= 6 && cand.as_bytes()[3] == b':' {
-                        6
-                    } else {
-                        5
-                    };
-                    let piece = cand.get(..take.min(cand.len())).unwrap_or("");
-                    zone_offset(piece).map(|o| {
-                        at += piece.len();
-                        off = i64::from(o);
-                    })
-                }
-            }
-            '%' => {
-                if s.get(at) == Some(&b'%') {
-                    at += 1;
-                    Some(())
-                } else {
-                    None
-                }
-            }
-            other => return Err(format!("the format sequence `%{other}` is not supported")),
-        };
-        if got.is_none() {
+        if !matches!(spec, 'Y' | 'm' | 'd' | 'H' | 'M' | 'S' | 'f' | 'z' | '%') {
+            return Err(format!("the format sequence `%{spec}` is not supported"));
+        }
+        if read_directive(s, &mut at, spec, &mut civil).is_none() {
             return Ok(None);
         }
     }
     if at != s.len() {
         return Ok(None);
     }
-    let dim = [
-        31,
-        if leap(y) { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if !(1..=12).contains(&mo)
-        || d < 1
-        || d > dim[usize::try_from(mo - 1).unwrap_or(0)]
-        || h > 23
-        || mi > 59
-        || se > 60
-    {
-        return Ok(None);
-    }
-    let days = days_from_civil(y, mo, d);
-    let total = days
-        .checked_mul(DAY)
-        .and_then(|x| x.checked_add(((h * 60 + mi) * 60 + se) * MICROS + us))
-        .and_then(|x| x.checked_sub(off * 60 * MICROS));
-    Ok(total)
+    Ok(civil.micros())
 }
 
 pub(super) fn parse(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {

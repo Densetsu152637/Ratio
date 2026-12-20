@@ -91,70 +91,10 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
         }
         Repr::Tuple(a) => array(p, a.items.iter(), out),
         Repr::List(l) => list_array(p, l, out),
-        Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => {
-            out.push('{');
-            for (i, (n, x)) in r.layout.names.iter().zip(r.items.iter()).enumerate() {
-                if full(out) {
-                    return;
-                }
-                if i > 0 {
-                    out.push(',');
-                }
-                quote(n, out);
-                out.push(':');
-                write(p, x, out);
-            }
-            out.push('}');
-        }
-        Repr::Map(m) => {
-            out.push('{');
-            let mut cursor = m.cursor();
-            let mut first = true;
-            while let Some((k, x)) = cursor.next() {
-                if full(out) {
-                    return;
-                }
-                if !first {
-                    out.push(',');
-                }
-                first = false;
-                quote(&key_text(p, &k), out);
-                out.push(':');
-                write(p, &x, out);
-            }
-            out.push('}');
-        }
-        Repr::Variant(e, i, _) => {
-            let en = p.enums.get(*e as usize);
-            let name = en
-                .and_then(|en| en.variants.get(*i as usize))
-                .map_or_else(String::new, |v| v.json.to_string());
-            if en.is_some_and(|en| en.unit_only) {
-                quote(&name, out);
-            } else {
-                out.push_str("{\"kind\":");
-                quote(&name, out);
-                out.push('}');
-            }
-        }
-        Repr::VariantP(vd) => {
-            let name = p
-                .enums
-                .get(vd.enum_ as usize)
-                .and_then(|en| en.variants.get(vd.index as usize))
-                .map_or_else(String::new, |v| v.json.to_string());
-            out.push_str("{\"kind\":");
-            quote(&name, out);
-            if let Repr::Record(r) = &vd.payload.repr {
-                for (n, x) in r.layout.names.iter().zip(r.items.iter()) {
-                    out.push(',');
-                    quote(n, out);
-                    out.push(':');
-                    write(p, x, out);
-                }
-            }
-            out.push('}');
-        }
+        Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => write_record(p, r, out),
+        Repr::Map(m) => write_map(p, m, out),
+        Repr::Variant(e, i, _) => write_unit_variant(p, *e, *i, out),
+        Repr::VariantP(vd) => write_payload_variant(p, vd, out),
         Repr::Json(j) => write_json(p, &j.node, out),
         Repr::Item(_) | Repr::Builtin(_) | Repr::Closure(_) | Repr::Memo(_) | Repr::Native(_) => {
             quote("<fn>", out);
@@ -163,6 +103,79 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
         // The digest is keyed per process: never written (`text.show`, interpolation).
         Repr::Verified(_) => quote(crate::value::VERIFIED_TOKEN, out),
     }
+}
+
+/// A record as an object with every field.
+fn write_record(p: &Prepared, r: &crate::value::RecordData, out: &mut String) {
+    out.push('{');
+    for (i, (n, x)) in r.layout.names.iter().zip(r.items.iter()).enumerate() {
+        if full(out) {
+            return;
+        }
+        if i > 0 {
+            out.push(',');
+        }
+        quote(n, out);
+        out.push(':');
+        write(p, x, out);
+    }
+    out.push('}');
+}
+
+/// A map as an object keyed by the text of its keys.
+fn write_map(p: &Prepared, m: &crate::pmap::Map, out: &mut String) {
+    out.push('{');
+    let mut cursor = m.cursor();
+    let mut first = true;
+    while let Some((k, x)) = cursor.next() {
+        if full(out) {
+            return;
+        }
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        quote(&key_text(p, &k), out);
+        out.push(':');
+        write(p, &x, out);
+    }
+    out.push('}');
+}
+
+/// A variant without a payload: its name when every variant of the enum is bare, else
+/// `{"kind": …}`.
+fn write_unit_variant(p: &Prepared, e: u32, i: u32, out: &mut String) {
+    let en = p.enums.get(e as usize);
+    let name = en
+        .and_then(|en| en.variants.get(i as usize))
+        .map_or_else(String::new, |v| v.json.to_string());
+    if en.is_some_and(|en| en.unit_only) {
+        quote(&name, out);
+    } else {
+        out.push_str("{\"kind\":");
+        quote(&name, out);
+        out.push('}');
+    }
+}
+
+/// A variant with a payload: `{"kind": …}` followed by the fields of a record payload.
+fn write_payload_variant(p: &Prepared, vd: &crate::value::VariantData, out: &mut String) {
+    let name = p
+        .enums
+        .get(vd.enum_ as usize)
+        .and_then(|en| en.variants.get(vd.index as usize))
+        .map_or_else(String::new, |v| v.json.to_string());
+    out.push_str("{\"kind\":");
+    quote(&name, out);
+    if let Repr::Record(r) = &vd.payload.repr {
+        for (n, x) in r.layout.names.iter().zip(r.items.iter()) {
+            out.push(',');
+            quote(n, out);
+            out.push(':');
+            write(p, x, out);
+        }
+    }
+    out.push('}');
 }
 
 fn array<'a>(p: &Prepared, items: impl Iterator<Item = &'a Value>, out: &mut String) {
@@ -300,6 +313,12 @@ enum Open {
     },
 }
 
+/// What the start of a value gave: the whole value, or a container still to fill.
+enum Begun {
+    Done(Value),
+    Open(Open),
+}
+
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
@@ -423,92 +442,113 @@ impl Parser<'_> {
         let mut done: Option<Value> = None;
         loop {
             let Some(v) = done.take() else {
-                // A value begins here.
-                if stack.len() >= MAX_JSON_DEPTH {
-                    return Err(self.fail("nested deeper than 128"));
-                }
-                self.ws();
-                match self.s.get(self.i) {
-                    Some(b'[') => {
-                        self.i += 1;
-                        self.ws();
-                        if self.s.get(self.i) == Some(&b']') {
-                            self.i += 1;
-                            let list = List::from_vec(self.heap, Vec::new())?;
-                            done = Some(self.node(Json::Array(list))?);
-                        } else {
-                            stack.push(Open::Array(Vec::new()));
-                        }
-                    }
-                    Some(b'{') => {
-                        self.i += 1;
-                        self.ws();
-                        if self.s.get(self.i) == Some(&b'}') {
-                            self.i += 1;
-                            done = Some(self.node(Json::Object(Box::default()))?);
-                        } else {
-                            let key = self.key()?;
-                            stack.push(Open::Object {
-                                entries: Vec::new(),
-                                seen: std::collections::HashMap::new(),
-                                key,
-                            });
-                        }
-                    }
-                    _ => done = Some(self.scalar()?),
+                match self.begin(stack.len())? {
+                    Begun::Done(v) => done = Some(v),
+                    Begun::Open(open) => stack.push(open),
                 }
                 continue;
             };
             // A value is complete: it belongs to the container being read, if any.
-            let Some(open) = stack.last_mut() else {
+            if stack.is_empty() {
                 return Ok(v);
-            };
-            match open {
-                Open::Array(items) => {
-                    items.push(v);
-                    self.ws();
-                    match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b']') => {
-                            self.i += 1;
-                            if let Some(Open::Array(items)) = stack.pop() {
-                                let list = List::from_vec(self.heap, items)?;
-                                done = Some(self.node(Json::Array(list))?);
-                            }
-                        }
-                        _ => return Err(self.fail("expected `,` or `]`")),
-                    }
-                }
-                Open::Object { entries, seen, key } => {
-                    // A repeated key: the later value wins, in the first one's place.
-                    let name = key.as_text().unwrap_or("").to_owned();
-                    crate::work::add(2 * crate::work::len_cost(&name));
-                    if let Some(&at) = seen.get(&name) {
-                        entries[at].1 = v;
-                    } else {
-                        if entries.len() as u64 >= crate::value::MAX_ELEMS {
-                            return Err(Fault::TooLarge("an object of more than 1,000,000 keys"));
-                        }
-                        seen.insert(name, entries.len());
-                        entries.push((key.clone(), v));
-                    }
-                    self.ws();
-                    match self.s.get(self.i) {
-                        Some(b',') => {
-                            self.i += 1;
-                            *key = self.key()?;
-                        }
-                        Some(b'}') => {
-                            self.i += 1;
-                            if let Some(Open::Object { entries, .. }) = stack.pop() {
-                                done = Some(self.node(Json::Object(entries.into_boxed_slice()))?);
-                            }
-                        }
-                        _ => return Err(self.fail("expected `,` or `}`")),
-                    }
+            }
+            done = self.feed(&mut stack, v)?;
+        }
+    }
+
+    /// The start of a value at nesting `depth`: a finished scalar or empty container, or a
+    /// container to fill.
+    fn begin(&mut self, depth: usize) -> Result<Begun, Fault> {
+        if depth >= MAX_JSON_DEPTH {
+            return Err(self.fail("nested deeper than 128"));
+        }
+        self.ws();
+        match self.s.get(self.i) {
+            Some(b'[') => {
+                self.i += 1;
+                self.ws();
+                if self.s.get(self.i) == Some(&b']') {
+                    self.i += 1;
+                    let list = List::from_vec(self.heap, Vec::new())?;
+                    Ok(Begun::Done(self.node(Json::Array(list))?))
+                } else {
+                    Ok(Begun::Open(Open::Array(Vec::new())))
                 }
             }
+            Some(b'{') => {
+                self.i += 1;
+                self.ws();
+                if self.s.get(self.i) == Some(&b'}') {
+                    self.i += 1;
+                    Ok(Begun::Done(self.node(Json::Object(Box::default()))?))
+                } else {
+                    let key = self.key()?;
+                    Ok(Begun::Open(Open::Object {
+                        entries: Vec::new(),
+                        seen: std::collections::HashMap::new(),
+                        key,
+                    }))
+                }
+            }
+            _ => Ok(Begun::Done(self.scalar()?)),
         }
+    }
+
+    /// Adds the completed value `v` to the innermost open container and reads the separator
+    /// after it; the container's value when that separator closes it.
+    fn feed(&mut self, stack: &mut Vec<Open>, v: Value) -> Result<Option<Value>, Fault> {
+        match stack.last_mut() {
+            Some(Open::Array(items)) => {
+                items.push(v);
+                self.after_item(stack)
+            }
+            Some(Open::Object { entries, seen, key }) => {
+                // A repeated key: the later value wins, in the first one's place.
+                let name = key.as_text().unwrap_or("").to_owned();
+                crate::work::add(2 * crate::work::len_cost(&name));
+                if let Some(&at) = seen.get(&name) {
+                    entries[at].1 = v;
+                } else {
+                    if entries.len() as u64 >= crate::value::MAX_ELEMS {
+                        return Err(Fault::TooLarge("an object of more than 1,000,000 keys"));
+                    }
+                    seen.insert(name, entries.len());
+                    entries.push((key.clone(), v));
+                }
+                self.after_item(stack)
+            }
+            None => Ok(Some(v)),
+        }
+    }
+
+    /// The separator after an item of the innermost container: `,` reads on (the next key of
+    /// an object too), the closing bracket finishes the container.
+    fn after_item(&mut self, stack: &mut Vec<Open>) -> Result<Option<Value>, Fault> {
+        self.ws();
+        let byte = self.s.get(self.i).copied();
+        match (stack.last_mut(), byte) {
+            (Some(Open::Array(_)), Some(b',')) => self.i += 1,
+            (Some(Open::Object { key, .. }), Some(b',')) => {
+                self.i += 1;
+                *key = self.key()?;
+            }
+            (Some(Open::Array(_)), Some(b']')) => {
+                self.i += 1;
+                if let Some(Open::Array(items)) = stack.pop() {
+                    let list = List::from_vec(self.heap, items)?;
+                    return Ok(Some(self.node(Json::Array(list))?));
+                }
+            }
+            (Some(Open::Object { .. }), Some(b'}')) => {
+                self.i += 1;
+                if let Some(Open::Object { entries, .. }) = stack.pop() {
+                    return Ok(Some(self.node(Json::Object(entries.into_boxed_slice()))?));
+                }
+            }
+            (Some(Open::Array(_)), _) => return Err(self.fail("expected `,` or `]`")),
+            _ => return Err(self.fail("expected `,` or `}`")),
+        }
+        Ok(None)
     }
 
     fn number(&mut self) -> Result<Value, Fault> {
@@ -661,9 +701,161 @@ fn enum_env(p: &Prepared, e: u32, args: &[u32]) -> Vec<(String, u32)> {
         .unwrap_or_default()
 }
 
+/// What encoding one value passes down to its parts.
+struct EncodeCtx<'a> {
+    p: &'a Prepared,
+    heap: &'a Heap,
+    env: Env<'a>,
+    /// The depth of the value being encoded; its parts are one deeper.
+    depth: u32,
+}
+
+impl EncodeCtx<'_> {
+    /// A part of the value, as `Json` of type `ty`.
+    fn child(&self, v: &Value, ty: u32) -> Result<Value, Fault> {
+        encode(self.p, self.heap, v, ty, self.env, self.depth + 1)
+    }
+
+    /// The parts, each with its type, as a JSON array.
+    fn array<'v>(&self, parts: impl Iterator<Item = (&'v Value, u32)>) -> Result<Json, Fault> {
+        let mut items = Vec::new();
+        for (x, ty) in parts {
+            items.push(self.child(x, ty)?);
+        }
+        Ok(Json::Array(List::from_vec(self.heap, items)?))
+    }
+
+    /// A record of the type's `fields` as a JSON object; an optional field that is absent is
+    /// left out.
+    fn record(
+        &self,
+        fields: &[ratio_ir::FieldType],
+        r: &crate::value::RecordData,
+    ) -> Result<Json, Fault> {
+        let mut entries = Vec::new();
+        for f in fields {
+            let x = r
+                .layout
+                .index(&f.name)
+                .and_then(|i| r.items.get(i))
+                .cloned()
+                .unwrap_or_else(Value::none);
+            if f.optional && x.is_none() {
+                continue;
+            }
+            let k = Value::new_text(self.heap, f.name.clone())?;
+            entries.push((k, self.child(&x, f.ty)?));
+        }
+        Ok(Json::Object(entries.into_boxed_slice()))
+    }
+
+    /// A map as a JSON object keyed by the text of its keys, its values of type `vt`.
+    fn map(&self, m: &crate::pmap::Map, vt: u32) -> Result<Json, Fault> {
+        let mut entries = Vec::new();
+        let mut pairs = Vec::new();
+        m.for_each(&mut |k, x| pairs.push((k.clone(), x.clone())));
+        for (k, x) in pairs {
+            let key = Value::new_text(self.heap, key_text(self.p, &k))?.with_labels(k.labels);
+            entries.push((key, self.child(&x, vt)?));
+        }
+        Ok(Json::Object(entries.into_boxed_slice()))
+    }
+}
+
+/// A `Quote`'s record as a JSON object.
+fn encode_quote(heap: &Heap, r: &crate::value::RecordData) -> Result<Json, Fault> {
+    let mut entries = Vec::new();
+    for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
+        let node = match &x.repr {
+            Repr::Str(s) => Json::Str(s.clone()),
+            Repr::Int(i) => Json::Int(*i),
+            Repr::List(l) => {
+                let mut items = Vec::new();
+                for e in l.to_vec() {
+                    let Repr::Int(i) = e.repr else {
+                        return Err(Fault::Invalid("a malformed `Quote`".to_owned()));
+                    };
+                    items.push(Value::new_json(heap, Json::Int(i))?);
+                }
+                Json::Array(List::from_vec(heap, items)?)
+            }
+            _ => return Err(Fault::Invalid("a malformed `Quote`".to_owned())),
+        };
+        let k = Value::new_text(heap, name.to_string())?;
+        entries.push((k, Value::new_json(heap, node)?.with_labels(x.labels)));
+    }
+    Ok(Json::Object(entries.into_boxed_slice()))
+}
+
+/// A `Computed`'s record as a JSON object: its `value` as the type says, the rest by shape.
+fn encode_computed(
+    ctx: &EncodeCtx<'_>,
+    r: &crate::value::RecordData,
+    inner: u32,
+    labels: Labels,
+) -> Result<Json, Fault> {
+    let mut entries = Vec::new();
+    for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
+        let labelled = x.clone().with_labels(x.labels | labels);
+        let node = if &**name == "value" {
+            ctx.child(&labelled, inner)?
+        } else {
+            encode_plain(ctx.p, ctx.heap, &labelled, ctx.depth + 1)?
+        };
+        let k = Value::new_text(ctx.heap, name.to_string())?;
+        entries.push((k, node));
+    }
+    Ok(Json::Object(entries.into_boxed_slice()))
+}
+
+/// A variant without a payload: its name, or `{"kind": …}` unless every variant is bare.
+fn encode_unit_variant(p: &Prepared, heap: &Heap, e: u32, i: u32) -> Result<Json, Fault> {
+    let name = variant_json(p, e, i);
+    if p.enums.get(e as usize).is_some_and(|en| en.unit_only) {
+        Ok(Json::Str(Str::new(heap, name)?))
+    } else {
+        let k = Value::new_text(heap, "kind".to_owned())?;
+        let n = Value::new_json(heap, Json::Str(Str::new(heap, name)?))?;
+        Ok(Json::Object(vec![(k, n)].into_boxed_slice()))
+    }
+}
+
+/// A variant with a payload: `{"kind": …}` and the fields of a record payload.
+fn encode_payload_variant(
+    ctx: &EncodeCtx<'_>,
+    e: u32,
+    args: &[u32],
+    vd: &crate::value::VariantData,
+) -> Result<Json, Fault> {
+    let (p, heap) = (ctx.p, ctx.heap);
+    let env2 = enum_env(p, e, args);
+    let name = variant_json(p, vd.enum_, vd.index);
+    let k = Value::new_text(heap, "kind".to_owned())?;
+    let n = Value::new_json(heap, Json::Str(Str::new(heap, name)?))?;
+    let mut entries = vec![(k, n)];
+    if let (Some(pt), Repr::Record(r)) = (payload_type(p, e, vd.index), &vd.payload.repr)
+        && let Some(Type::Record(fields)) = p.types.get(pt as usize)
+    {
+        for f in fields {
+            let x = r
+                .layout
+                .index(&f.name)
+                .and_then(|i| r.items.get(i))
+                .cloned()
+                .unwrap_or_else(Value::none)
+                .with_labels(vd.payload.labels);
+            if f.optional && x.is_none() {
+                continue;
+            }
+            let key = Value::new_text(heap, f.name.clone())?;
+            entries.push((key, encode(p, heap, &x, f.ty, &env2, ctx.depth + 1)?));
+        }
+    }
+    Ok(Json::Object(entries.into_boxed_slice()))
+}
+
 /// `json.encode::<T>(v)`: a schema-able value as `Json`, each node labelled as the value it
 /// came from (chapter 03).
-#[allow(clippy::too_many_lines, reason = "a match with one arm per value kind")]
 pub(crate) fn encode(
     p: &Prepared,
     heap: &Heap,
@@ -678,6 +870,12 @@ pub(crate) fn encode(
     crate::work::add(1);
     let labels = v.labels;
     let t = resolve(p, ty, env).cloned().unwrap_or(Type::Error);
+    let ctx = EncodeCtx {
+        p,
+        heap,
+        env,
+        depth,
+    };
     let node = match (&t, &v.repr) {
         (Type::Option(_), Repr::None) => Json::Null,
         (Type::Option(inner) | Type::Untrusted(inner) | Type::Secret(inner), _) => {
@@ -696,125 +894,16 @@ pub(crate) fn encode(
         (_, Repr::Unit | Repr::None) => Json::Null,
         (_, Repr::Duration(d)) => Json::Str(Str::new(heap, crate::ops::duration_text(*d))?),
         (_, Repr::Money(m)) => Json::Str(Str::new(heap, crate::ops::money_text(*m))?),
-        (Type::List(elem), Repr::List(l)) => {
-            let mut items = Vec::new();
-            for x in l.to_vec() {
-                items.push(encode(p, heap, &x, *elem, env, depth + 1)?);
-            }
-            Json::Array(List::from_vec(heap, items)?)
-        }
-        (Type::Tuple(ts), Repr::Tuple(a)) => {
-            let mut items = Vec::new();
-            for (x, t) in a.items.iter().zip(ts.iter()) {
-                items.push(encode(p, heap, x, *t, env, depth + 1)?);
-            }
-            Json::Array(List::from_vec(heap, items)?)
-        }
-        (Type::Record(fields), Repr::Record(r)) => {
-            let mut entries = Vec::new();
-            for f in fields {
-                let x = r
-                    .layout
-                    .index(&f.name)
-                    .and_then(|i| r.items.get(i))
-                    .cloned()
-                    .unwrap_or_else(Value::none);
-                if f.optional && x.is_none() {
-                    continue;
-                }
-                let k = Value::new_text(heap, f.name.clone())?;
-                entries.push((k, encode(p, heap, &x, f.ty, env, depth + 1)?));
-            }
-            Json::Object(entries.into_boxed_slice())
-        }
+        (Type::List(elem), Repr::List(l)) => ctx.array(l.to_vec().iter().map(|x| (x, *elem)))?,
+        (Type::Tuple(ts), Repr::Tuple(a)) => ctx.array(a.items.iter().zip(ts.iter().copied()))?,
+        (Type::Record(fields), Repr::Record(r)) => ctx.record(fields, r)?,
         // A `Quote` encodes as its record (for logs and events); it never decodes back.
-        (Type::Quote, Repr::Quote(r)) => {
-            let mut entries = Vec::new();
-            for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
-                let node = match &x.repr {
-                    Repr::Str(s) => Json::Str(s.clone()),
-                    Repr::Int(i) => Json::Int(*i),
-                    Repr::List(l) => {
-                        let mut items = Vec::new();
-                        for e in l.to_vec() {
-                            let Repr::Int(i) = e.repr else {
-                                return Err(Fault::Invalid("a malformed `Quote`".to_owned()));
-                            };
-                            items.push(Value::new_json(heap, Json::Int(i))?);
-                        }
-                        Json::Array(List::from_vec(heap, items)?)
-                    }
-                    _ => return Err(Fault::Invalid("a malformed `Quote`".to_owned())),
-                };
-                let k = Value::new_text(heap, name.to_string())?;
-                entries.push((k, Value::new_json(heap, node)?.with_labels(x.labels)));
-            }
-            Json::Object(entries.into_boxed_slice())
-        }
+        (Type::Quote, Repr::Quote(r)) => encode_quote(heap, r)?,
         // A `Computed` encodes as its record (for logs and events); it never decodes back.
-        (Type::Computed(inner), Repr::Computed(r)) => {
-            let mut entries = Vec::new();
-            for (name, x) in r.layout.names.iter().zip(r.items.iter()) {
-                let labelled = x.clone().with_labels(x.labels | labels);
-                let node = if &**name == "value" {
-                    encode(p, heap, &labelled, *inner, env, depth + 1)?
-                } else {
-                    encode_plain(p, heap, &labelled, depth + 1)?
-                };
-                let k = Value::new_text(heap, name.to_string())?;
-                entries.push((k, node));
-            }
-            Json::Object(entries.into_boxed_slice())
-        }
-        (Type::Map(_, vt), Repr::Map(m)) => {
-            let mut entries = Vec::new();
-            let mut pairs = Vec::new();
-            m.for_each(&mut |k, x| pairs.push((k.clone(), x.clone())));
-            for (k, x) in pairs {
-                let key = Value::new_text(heap, key_text(p, &k))?.with_labels(k.labels);
-                entries.push((key, encode(p, heap, &x, *vt, env, depth + 1)?));
-            }
-            Json::Object(entries.into_boxed_slice())
-        }
-        (Type::Enum(e, args), Repr::Variant(_, i, _)) => {
-            let name = variant_json(p, *e, *i);
-            let unit_only = p.enums.get(*e as usize).is_some_and(|en| en.unit_only);
-            let _ = args;
-            if unit_only {
-                Json::Str(Str::new(heap, name)?)
-            } else {
-                let k = Value::new_text(heap, "kind".to_owned())?;
-                let n = Value::new_json(heap, Json::Str(Str::new(heap, name)?))?;
-                Json::Object(vec![(k, n)].into_boxed_slice())
-            }
-        }
-        (Type::Enum(e, args), Repr::VariantP(vd)) => {
-            let env2 = enum_env(p, *e, args);
-            let name = variant_json(p, vd.enum_, vd.index);
-            let k = Value::new_text(heap, "kind".to_owned())?;
-            let n = Value::new_json(heap, Json::Str(Str::new(heap, name)?))?;
-            let mut entries = vec![(k, n)];
-            let payload_ty = payload_type(p, *e, vd.index);
-            if let (Some(pt), Repr::Record(r)) = (payload_ty, &vd.payload.repr)
-                && let Some(Type::Record(fields)) = p.types.get(pt as usize)
-            {
-                for f in fields {
-                    let x = r
-                        .layout
-                        .index(&f.name)
-                        .and_then(|i| r.items.get(i))
-                        .cloned()
-                        .unwrap_or_else(Value::none)
-                        .with_labels(vd.payload.labels);
-                    if f.optional && x.is_none() {
-                        continue;
-                    }
-                    let key = Value::new_text(heap, f.name.clone())?;
-                    entries.push((key, encode(p, heap, &x, f.ty, &env2, depth + 1)?));
-                }
-            }
-            Json::Object(entries.into_boxed_slice())
-        }
+        (Type::Computed(inner), Repr::Computed(r)) => encode_computed(&ctx, r, *inner, labels)?,
+        (Type::Map(_, vt), Repr::Map(m)) => ctx.map(m, *vt)?,
+        (Type::Enum(e, _), Repr::Variant(_, i, _)) => encode_unit_variant(p, heap, *e, *i)?,
+        (Type::Enum(e, args), Repr::VariantP(vd)) => encode_payload_variant(&ctx, *e, args, vd)?,
         (_, Repr::Json(_)) => return Ok(v.clone()),
         _ => {
             return Err(Fault::Invalid(format!(
@@ -1108,7 +1197,6 @@ impl Decoder<'_> {
         out
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of type")]
     fn value(
         &mut self,
         j: &Value,
@@ -1125,7 +1213,6 @@ impl Decoder<'_> {
         crate::work::add(1);
         let labels = j.labels;
         let t = resolve(self.p, ty, env).cloned().unwrap_or(Type::Error);
-        let heap = self.heap;
         let out = match (&t, &node.node) {
             (Type::Json, _) => Some(j.clone()),
             (Type::Untrusted(inner) | Type::Secret(inner), _) => {
@@ -1172,99 +1259,13 @@ impl Decoder<'_> {
                 Some(m) => Some(Value::money(m).with_labels(labels)),
                 None => self.bad("not an amount"),
             },
-            (Type::List(elem), Json::Array(l)) => {
-                let mut items = Vec::new();
-                let mut ok = true;
-                let mut cursor = l.cursor();
-                let mut i = 0;
-                while let Some(x) = cursor.next() {
-                    let got =
-                        self.child(Seg::Index(i), &x.with_labels(labels), *elem, env, depth + 1)?;
-                    i += 1;
-                    match got {
-                        Some(v) => items.push(v),
-                        // A quote not found is left out of a list.
-                        None if self.absent.take().is_some() => {}
-                        None => ok = false,
-                    }
-                }
-                if ok {
-                    Some(Value::new_list(List::from_vec(heap, items)?).with_labels(labels))
-                } else {
-                    None
-                }
-            }
-            (Type::Tuple(ts), Json::Array(l)) => {
-                let xs = l.to_vec();
-                if xs.len() == ts.len() {
-                    let mut items = Vec::new();
-                    let mut ok = true;
-                    for (i, (x, t)) in xs.iter().zip(ts.iter()).enumerate() {
-                        let got = self.child(
-                            Seg::Index(i),
-                            &x.clone().with_labels(labels),
-                            *t,
-                            env,
-                            depth + 1,
-                        )?;
-                        if let Some(v) = got {
-                            items.push(v);
-                        } else {
-                            self.fatal_absent();
-                            ok = false;
-                        }
-                    }
-                    if ok {
-                        Some(Value::new_tuple(heap, items)?.with_labels(labels))
-                    } else {
-                        None
-                    }
-                } else {
-                    self.bad(&format!("expected {} elements", ts.len()))
-                }
-            }
+            (Type::List(elem), Json::Array(l)) => self.list(l, *elem, env, depth, labels)?,
+            (Type::Tuple(ts), Json::Array(l)) => self.tuple(l, ts, env, depth, labels)?,
             (Type::Record(fields), Json::Object(entries)) => {
                 self.record(entries, fields, env, depth, labels)?
             }
             (Type::Map(kt, vt), Json::Object(entries)) => {
-                let mut m = crate::pmap::Map::empty();
-                let mut ok = true;
-                for (k, x) in entries {
-                    let ktext = k.as_text().unwrap_or("");
-                    let key = match resolve(self.p, *kt, env) {
-                        Some(Type::Int) => ktext.parse::<i64>().ok().map(Value::int),
-                        Some(Type::Bool) => match ktext {
-                            "true" => Some(Value::bool(true)),
-                            "false" => Some(Value::bool(false)),
-                            _ => None,
-                        },
-                        Some(Type::Enum(e, _)) => self.unit_variant(*e, ktext),
-                        _ => Some(k.clone()),
-                    };
-                    let Some(key) = key else {
-                        self.bad_at(Some(ktext), "not a key of the map's key type");
-                        ok = false;
-                        continue;
-                    };
-                    let key = key.with_labels(k.labels | labels);
-                    match self.child(
-                        Seg::Key(k.clone()),
-                        &x.clone().with_labels(labels),
-                        *vt,
-                        env,
-                        depth + 1,
-                    )? {
-                        Some(v) => m = m.insert(heap, key, v)?,
-                        // A quote not found is left out of a map.
-                        None if self.absent.take().is_some() => {}
-                        None => ok = false,
-                    }
-                }
-                if ok {
-                    Some(Value::new_map(m).with_labels(labels))
-                } else {
-                    None
-                }
+                self.map(entries, (*kt, *vt), env, depth, labels)?
             }
             (Type::Enum(e, _), Json::Str(s))
                 if self.p.enums.get(*e as usize).is_some_and(|en| en.unit_only) =>
@@ -1275,62 +1276,190 @@ impl Decoder<'_> {
                 }
             }
             (Type::Enum(e, args), Json::Object(entries)) => {
-                let kind = entries.iter().find(|(k, _)| crate::work::key_is(k, "kind"));
-                // The variant is chosen by the `kind` node: its labels (and its key's) reach
-                // the result.
-                let chosen = kind.map_or(Labels::NONE, |(k, v)| k.labels | v.quick());
-                let labels = labels | chosen;
-                let name = kind.and_then(|(_, v)| match &v.repr {
-                    Repr::Json(n) => match &n.node {
-                        Json::Str(s) => Some(s.as_str().to_owned()),
-                        _ => None,
-                    },
-                    _ => None,
-                });
-                let en = self.p.enums.get(*e as usize);
-                let index = name
-                    .as_deref()
-                    .and_then(|n| en.and_then(|en| en.variants.iter().position(|v| &*v.json == n)))
-                    .and_then(|i| u32::try_from(i).ok());
-                match index {
-                    None => self.bad("no variant of that `kind`"),
-                    Some(i) => match payload_type(self.p, *e, i) {
-                        None => Some(
-                            Value::new_variant(heap, *e, i, self.p.variant_weight(*e, i), None)?
-                                .with_labels(labels),
-                        ),
-                        Some(pt) => {
-                            let env2 = enum_env(self.p, *e, args);
-                            let rest: Vec<(Value, Value)> = entries
-                                .iter()
-                                .filter(|(k, _)| k.as_text() != Some("kind"))
-                                .cloned()
-                                .collect();
-                            match resolve(self.p, pt, &env2).cloned() {
-                                Some(Type::Record(fields)) => {
-                                    match self.record(&rest, &fields, &env2, depth, Labels::NONE)? {
-                                        Some(payload) => Some(
-                                            Value::new_variant(
-                                                heap,
-                                                *e,
-                                                i,
-                                                self.p.variant_weight(*e, i),
-                                                Some(payload),
-                                            )?
-                                            .with_labels(labels),
-                                        ),
-                                        None => None,
-                                    }
-                                }
-                                _ => self.bad("a variant without a record payload"),
-                            }
-                        }
-                    },
-                }
+                self.variant(*e, args, entries, depth, labels)?
             }
             _ => self.bad("the wrong kind of value"),
         };
         Ok(out)
+    }
+
+    /// A JSON array as a list of `elem`.
+    fn list(
+        &mut self,
+        l: &List,
+        elem: u32,
+        env: Env<'_>,
+        depth: usize,
+        labels: Labels,
+    ) -> Result<Option<Value>, Fault> {
+        let mut items = Vec::new();
+        let mut ok = true;
+        let mut cursor = l.cursor();
+        let mut i = 0;
+        while let Some(x) = cursor.next() {
+            let got = self.child(Seg::Index(i), &x.with_labels(labels), elem, env, depth + 1)?;
+            i += 1;
+            match got {
+                Some(v) => items.push(v),
+                // A quote not found is left out of a list.
+                None if self.absent.take().is_some() => {}
+                None => ok = false,
+            }
+        }
+        if ok {
+            Ok(Some(
+                Value::new_list(List::from_vec(self.heap, items)?).with_labels(labels),
+            ))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// A JSON array as a tuple of the types `ts`.
+    fn tuple(
+        &mut self,
+        l: &List,
+        ts: &[u32],
+        env: Env<'_>,
+        depth: usize,
+        labels: Labels,
+    ) -> Result<Option<Value>, Fault> {
+        let xs = l.to_vec();
+        if xs.len() != ts.len() {
+            return Ok(self.bad(&format!("expected {} elements", ts.len())));
+        }
+        let mut items = Vec::new();
+        let mut ok = true;
+        for (i, (x, t)) in xs.iter().zip(ts.iter()).enumerate() {
+            let got = self.child(
+                Seg::Index(i),
+                &x.clone().with_labels(labels),
+                *t,
+                env,
+                depth + 1,
+            )?;
+            if let Some(v) = got {
+                items.push(v);
+            } else {
+                self.fatal_absent();
+                ok = false;
+            }
+        }
+        if ok {
+            Ok(Some(
+                Value::new_tuple(self.heap, items)?.with_labels(labels),
+            ))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// A map key from its object key text, by the map's key type.
+    fn map_key(&self, kt: u32, ktext: &str, k: &Value, env: Env<'_>) -> Option<Value> {
+        match resolve(self.p, kt, env) {
+            Some(Type::Int) => ktext.parse::<i64>().ok().map(Value::int),
+            Some(Type::Bool) => match ktext {
+                "true" => Some(Value::bool(true)),
+                "false" => Some(Value::bool(false)),
+                _ => None,
+            },
+            Some(Type::Enum(e, _)) => self.unit_variant(*e, ktext),
+            _ => Some(k.clone()),
+        }
+    }
+
+    /// A JSON object as a map from `kt` to `vt` (`types`).
+    fn map(
+        &mut self,
+        entries: &[(Value, Value)],
+        types: (u32, u32),
+        env: Env<'_>,
+        depth: usize,
+        labels: Labels,
+    ) -> Result<Option<Value>, Fault> {
+        let (kt, vt) = types;
+        let mut m = crate::pmap::Map::empty();
+        let mut ok = true;
+        for (k, x) in entries {
+            let ktext = k.as_text().unwrap_or("");
+            let Some(key) = self.map_key(kt, ktext, k, env) else {
+                self.bad_at(Some(ktext), "not a key of the map's key type");
+                ok = false;
+                continue;
+            };
+            let key = key.with_labels(k.labels | labels);
+            match self.child(
+                Seg::Key(k.clone()),
+                &x.clone().with_labels(labels),
+                vt,
+                env,
+                depth + 1,
+            )? {
+                Some(v) => m = m.insert(self.heap, key, v)?,
+                // A quote not found is left out of a map.
+                None if self.absent.take().is_some() => {}
+                None => ok = false,
+            }
+        }
+        if ok {
+            Ok(Some(Value::new_map(m).with_labels(labels)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// A JSON object as a variant of enum `e`, chosen by its `kind`, with the record payload
+    /// the variant's type names.
+    fn variant(
+        &mut self,
+        e: u32,
+        args: &[u32],
+        entries: &[(Value, Value)],
+        depth: usize,
+        labels: Labels,
+    ) -> Result<Option<Value>, Fault> {
+        let heap = self.heap;
+        let kind = entries.iter().find(|(k, _)| crate::work::key_is(k, "kind"));
+        // The variant is chosen by the `kind` node: its labels (and its key's) reach the result.
+        let chosen = kind.map_or(Labels::NONE, |(k, v)| k.labels | v.quick());
+        let labels = labels | chosen;
+        let name = kind.and_then(|(_, v)| match &v.repr {
+            Repr::Json(n) => match &n.node {
+                Json::Str(s) => Some(s.as_str().to_owned()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let en = self.p.enums.get(e as usize);
+        let index = name
+            .as_deref()
+            .and_then(|n| en.and_then(|en| en.variants.iter().position(|v| &*v.json == n)))
+            .and_then(|i| u32::try_from(i).ok());
+        let Some(i) = index else {
+            return Ok(self.bad("no variant of that `kind`"));
+        };
+        let Some(pt) = payload_type(self.p, e, i) else {
+            return Ok(Some(
+                Value::new_variant(heap, e, i, self.p.variant_weight(e, i), None)?
+                    .with_labels(labels),
+            ));
+        };
+        let env2 = enum_env(self.p, e, args);
+        let rest: Vec<(Value, Value)> = entries
+            .iter()
+            .filter(|(k, _)| k.as_text() != Some("kind"))
+            .cloned()
+            .collect();
+        let Some(Type::Record(fields)) = resolve(self.p, pt, &env2).cloned() else {
+            return Ok(self.bad("a variant without a record payload"));
+        };
+        let Some(payload) = self.record(&rest, &fields, &env2, depth, Labels::NONE)? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            Value::new_variant(heap, e, i, self.p.variant_weight(e, i), Some(payload))?
+                .with_labels(labels),
+        ))
     }
 
     fn unit_variant(&self, e: u32, name: &str) -> Option<Value> {
