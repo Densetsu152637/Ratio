@@ -265,6 +265,31 @@ pub fn refuse_injected(file: Str, change: Str) -> Bool {
     );
 }
 
+/// N3: an obligation that pins what decides a model-chosen tool loop (its conversation) is met,
+/// and reported `assumed`, never `discharged`, because the model still chooses the tools.
+#[test]
+fn a_model_chosen_tool_loop_is_assumed_never_discharged() {
+    let source = r#"obligation before(any_tool) requires reviewed(conv)
+
+fn reviewed(conv: Conversation) -> Bool {
+  true
+}
+
+@allow(model_guard)
+pub harness step(conv: Conversation) -> Int {
+  if reviewed(conv) {
+    let _ = model.loop(conv)
+  }
+  0
+}
+"#;
+    let checked = check(source);
+    assert!(errors(&checked).is_empty(), "{:?}", errors(&checked));
+    let v = &checked.verdicts[0];
+    assert_eq!(v.discharged, Vec::<String>::new(), "{v:?}");
+    assert!(v.assumed.iter().any(|a| a.contains("model.loop")), "{v:?}");
+}
+
 /// RR6-O1: both forms print back to the same tree.
 #[test]
 fn obligations_round_trip_through_the_printer() {

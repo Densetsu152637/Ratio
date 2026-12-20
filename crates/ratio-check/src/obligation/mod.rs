@@ -29,7 +29,7 @@ pub mod guarantees;
 mod guard;
 mod walk;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ratio_names::ModuleId;
 use ratio_syntax::Span;
@@ -42,6 +42,20 @@ use crate::tables::{ItemRef, Key, Origin, Res};
 
 use decl::{Kind, Ob};
 pub use guarantees::{Guarantee, GuaranteeKind, Verdict, Weakening, assumed_changes, weakenings};
+
+/// The parameters that decide what an effect built-in does, where its parameter types alone
+/// would say otherwise (N3): a model-chosen tool loop is decided by its conversation and its tool
+/// set, a dispatch by the call it runs; never by a step limit, a budget or another limit. Every
+/// other callee is decided by its parameters whose types hold text.
+const DECIDING: &[(&str, &[&str])] = &[
+    ("model.loop", &["conv", "tools"]),
+    ("tools.dispatch", &["call"]),
+    ("tools.dispatch_all", &["calls"]),
+];
+
+/// Built-ins that run tools a model chooses, whatever their operands: an obligation that covers
+/// one is reported `assumed`, never `discharged`.
+const MODEL_CHOSEN: &[&str] = &["model.loop"];
 
 /// Where an effect site of one item stands.
 struct Site {
@@ -166,6 +180,11 @@ impl Checker<'_> {
             } else if opted_out > 0 {
                 verdict.uncovered.push(format!(
                     "obligation `{}`: {opted_out} site(s) in items that opt out (`@exempt`)",
+                    ob.text
+                ));
+            } else if let Some(what) = self.model_chosen_site(results, ms, ob) {
+                verdict.assumed.push(format!(
+                    "obligation `{}`: it covers `{what}`, which runs tools a model chooses",
                     ob.text
                 ));
             } else if model_check {
@@ -417,12 +436,49 @@ impl Checker<'_> {
         }
     }
 
+    /// A site of `ob` that runs tools a model chooses ([`MODEL_CHOSEN`]), if it has one.
+    fn model_chosen_site(&self, results: &Results, ms: &[ModuleId], ob: &Ob) -> Option<String> {
+        ms.iter()
+            .flat_map(|&m| self.sites(results, m, Some(ob)))
+            .map(|s| s.what)
+            .find(|w| MODEL_CHOSEN.contains(&w.as_str()))
+    }
+
     /// Whether the watched site at `span` of module `m` is one of `ob`'s.
     fn site_of(&self, results: &Results, ob: &Ob, m: ModuleId, span: Span) -> bool {
         match self.tables[m.0].res.get(&Key::from(span)) {
             Some(Res::Item(r)) => self.covers(results, ob, m, *r),
             _ => true,
         }
+    }
+
+    /// For each call of a declaration in module `m`, by the call's span: which of the callee's
+    /// parameters decide what it does ([`DECIDING`], else the parameters whose types hold
+    /// text).
+    fn deciding_params(&self, m: ModuleId) -> HashMap<Key, Vec<bool>> {
+        let mut out = HashMap::new();
+        for (k, info) in &self.tables[m.0].calls {
+            let Some(r) = info.callee else {
+                continue;
+            };
+            let ItemSig::Fn(sig) = self.sig(r) else {
+                continue;
+            };
+            let named = DECIDING
+                .iter()
+                .find(|(path, _)| matches!(r.origin, Origin::Std(_)) && *path == self.display(r))
+                .map(|(_, params)| *params);
+            let mask = sig
+                .params
+                .iter()
+                .map(|p| match named {
+                    Some(params) => params.contains(&p.name.as_str()),
+                    None => !walk::data_free_type(&self.types, p.ty),
+                })
+                .collect();
+            out.insert(*k, mask);
+        }
+        out
     }
 
     /// Enforces `ob` over the package; returns how many sites it does not dominate, and how
@@ -440,6 +496,7 @@ impl Checker<'_> {
             let sites = self.sites(results, m, Some(ob));
             let items = &self.loaded.modules[m.0].ast.items;
             let mut reports: Vec<(Span, String)> = Vec::new();
+            let deciding = self.deciding_params(m);
             for (index, item) in items.iter().enumerate() {
                 if matches!(item.kind, ItemKind::Test(_) | ItemKind::Obligation(_)) {
                     continue;
@@ -455,7 +512,7 @@ impl Checker<'_> {
                     opted_out += here.len();
                     continue;
                 }
-                let mut w = walk::Walk::new(&self.tables[m.0], &self.types, ob);
+                let mut w = walk::Walk::new(&self.tables[m.0], &self.types, &deciding, ob);
                 w.item(item);
                 let mut handlers = w.in_handler.clone();
                 handlers.sort_by_key(|s| (s.start, s.end));

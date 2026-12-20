@@ -1,4 +1,4 @@
-// expect: check-ok
+// expect: check-error C0062 at 18:13
 
 // Mutant of ok-fields.ratio (a sibling field of the checked one written): the checker
 // must reject it.

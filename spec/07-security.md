@@ -312,8 +312,13 @@ a type that holds no text (a number, a flag, a duration, a handle such as a `Con
 least one operand must be a value the gate read. A value the gate read is a path from the same
 local as a pinned argument that equals the pinned path, is a part of it (the record holding a
 checked field) or is a field of it, but not a sibling field; or a literal equal to a pinned literal.
-So an effect whose operands all hold no text (`model.loop(conv)`, which runs tools the model
-chooses) is tied only by an obligation that pins that handle. A site that is only named (a built-in as a function
+The operand that ties the effect must also fill a parameter that **decides** what the effect
+does: for `model.loop` its conversation or tool set, for `tools.dispatch` the call it runs, for
+`tools.dispatch_all` the calls; for every other callee a parameter whose type holds text. A step
+limit, a budget or another limit decides nothing, so `model.loop(conv, max_steps: n)` under a check
+of `n` is undominated. An effect whose operands all hold no text (`model.loop(conv)`) is tied only
+by an obligation that pins that handle, and an obligation that covers a built-in running tools a
+model chooses (`model.loop`) is reported `assumed`, never `discharged`. A site that is only named (a built-in as a function
 value) has no operands to tie and is never dominated.
 
 Reordering or deleting the call, calling the check with other arguments (an empty or truncated

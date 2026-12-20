@@ -33,7 +33,7 @@ use ratio_syntax::ast::{
     StmtKind, UnaryOp,
 };
 
-use crate::tables::{Key, LocalId, ModuleTable, PatRes, Res};
+use crate::tables::{ArgSource, Key, LocalId, ModuleTable, PatRes, Res};
 use crate::types::{Ty, Types};
 
 use super::decl::{Ob, canon_arg, root_name};
@@ -83,6 +83,9 @@ fn path_of(table: &ModuleTable, e: &Expr) -> Option<(LocalId, Vec<String>)> {
 pub(super) struct Walk<'a> {
     pub(super) table: &'a ModuleTable,
     types: &'a Types,
+    /// For each call of a declaration, by the call's span: which of the callee's parameters
+    /// decide what the effect does ([`super::deciding_params`]).
+    deciding: &'a HashMap<Key, Vec<bool>>,
     pub(super) ob: &'a Ob,
     /// Every gate found, by index; a dominator is an index into it.
     gate_list: Vec<Gate>,
@@ -120,10 +123,16 @@ fn exits(b: &Block) -> bool {
 }
 
 impl<'a> Walk<'a> {
-    pub(super) fn new(table: &'a ModuleTable, types: &'a Types, ob: &'a Ob) -> Self {
+    pub(super) fn new(
+        table: &'a ModuleTable,
+        types: &'a Types,
+        deciding: &'a HashMap<Key, Vec<bool>>,
+        ob: &'a Ob,
+    ) -> Self {
         Walk {
             table,
             types,
+            deciding,
             ob,
             gate_list: Vec::new(),
             gates: HashMap::new(),
@@ -278,38 +287,75 @@ impl<'a> Walk<'a> {
 
     /// Whether `o`'s type holds no text at all (a number, a flag, a duration, a handle).
     fn data_free(&self, o: &Expr) -> bool {
-        let Some(mut t) = self.table.types.get(&Key::from(o.span)).copied() else {
-            return false;
+        self.table
+            .types
+            .get(&Key::from(o.span))
+            .is_some_and(|t| data_free_type(self.types, *t))
+    }
+
+    /// Which operands decide what the effect does. With the callee known, an operand decides
+    /// when the parameter it fills does; an operand that fills no known parameter decides
+    /// nothing. With no callee (a function or harness value), an operand decides unless its type
+    /// holds no text.
+    fn deciding_operands(
+        &self,
+        call_keys: &[Key],
+        receiver: Option<&Expr>,
+        args: &[&Expr],
+    ) -> Vec<bool> {
+        let found = call_keys.iter().find_map(|k| {
+            let info = self.table.calls.get(k)?;
+            info.callee?;
+            Some((info, self.deciding.get(k)?))
+        });
+        let Some((info, mask)) = found else {
+            return receiver
+                .into_iter()
+                .chain(args.iter().copied())
+                .map(|o| !self.data_free(o))
+                .collect();
         };
-        for _ in 0..16 {
-            match self.types.get(t) {
-                Ty::Var(v) => match self.types.vars.get(v.0 as usize).and_then(|s| s.binding) {
-                    Some(b) => t = b,
-                    None => return false,
-                },
-                Ty::Unit
-                | Ty::Never
-                | Ty::Bool
-                | Ty::Int
-                | Ty::Float
-                | Ty::Duration
-                | Ty::Money
-                | Ty::Range
-                | Ty::Handle(_) => return true,
-                _ => return false,
-            }
+        let fills = |source: ArgSource| {
+            info.args
+                .iter()
+                .position(|a| *a == source)
+                .is_some_and(|i| mask.get(i).copied().unwrap_or(false))
+        };
+        let mut out = Vec::new();
+        if receiver.is_some() {
+            out.push(fills(ArgSource::Receiver));
         }
-        false
+        for j in 0..args.len() {
+            out.push(fills(ArgSource::Arg(j)));
+        }
+        out
     }
 
     /// Records whether a call's operands are tied to its dominating gate: none untied, and at
-    /// least one tied. Operands with no text never tie an effect on their own, so an effect
-    /// whose operands are all handles or numbers (`model.loop(conv)`, which runs tools the model
-    /// chooses) is tied only by an obligation that pins that handle.
-    fn record_tied(&mut self, keys: &[Key], operands: &[&Expr], dom: Option<usize>) {
+    /// least one tied operand that decides what the effect does (N1, N3). Operands with no text
+    /// never tie an effect on their own, and neither does a checked value passed for a
+    /// parameter that decides nothing (a step limit, a budget): `model.loop(conv, max_steps:
+    /// n)` under a check of `n` is undominated; it needs an obligation that pins what decides
+    /// it.
+    fn record_tied(
+        &mut self,
+        keys: &[Key],
+        receiver: Option<&Expr>,
+        args: &[&Expr],
+        dom: Option<usize>,
+    ) {
+        let deciding = self.deciding_operands(keys, receiver, args);
         let ok = dom.is_some_and(|g| {
-            let ties: Vec<Tie> = operands.iter().map(|o| self.tie(o, g)).collect();
-            !ties.contains(&Tie::Untied) && ties.contains(&Tie::Tied)
+            let ties: Vec<Tie> = receiver
+                .into_iter()
+                .chain(args.iter().copied())
+                .map(|o| self.tie(o, g))
+                .collect();
+            !ties.contains(&Tie::Untied)
+                && ties
+                    .iter()
+                    .zip(&deciding)
+                    .any(|(t, d)| *t == Tie::Tied && *d)
         });
         for k in keys {
             self.tied.insert(*k, ok);
@@ -521,14 +567,14 @@ impl<'a> Walk<'a> {
                 if *op == ast::BinaryOp::Pipe
                     && let ExprKind::Call { callee, args, .. } = &bare(rhs).kind
                 {
-                    let mut operands: Vec<&Expr> = vec![lhs];
-                    operands.extend(args.iter().map(|a| &a.value));
+                    let operands: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
                     self.record_tied(
                         &[
-                            Key::from(callee.span),
                             Key::from(rhs.span),
                             Key::from(e.span),
+                            Key::from(callee.span),
                         ],
+                        Some(lhs),
                         &operands,
                         dom,
                     );
@@ -544,7 +590,12 @@ impl<'a> Walk<'a> {
                     self.expr(&a.value, dom);
                 }
                 let operands: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
-                self.record_tied(&[Key::from(callee.span), Key::from(e.span)], &operands, dom);
+                self.record_tied(
+                    &[Key::from(e.span), Key::from(callee.span)],
+                    None,
+                    &operands,
+                    dom,
+                );
             }
             ExprKind::WithOverride { call, config } => {
                 self.expr(call, dom);
@@ -598,4 +649,27 @@ impl<'a> Walk<'a> {
             self.expr(&a.body, dom);
         }
     }
+}
+
+/// Whether type `t` holds no text at all (a number, a flag, a duration, a handle).
+pub(super) fn data_free_type(types: &Types, mut t: crate::types::TypeId) -> bool {
+    for _ in 0..16 {
+        match types.get(t) {
+            Ty::Var(v) => match types.vars.get(v.0 as usize).and_then(|s| s.binding) {
+                Some(b) => t = b,
+                None => return false,
+            },
+            Ty::Unit
+            | Ty::Never
+            | Ty::Bool
+            | Ty::Int
+            | Ty::Float
+            | Ty::Duration
+            | Ty::Money
+            | Ty::Range
+            | Ty::Handle(_) => return true,
+            _ => return false,
+        }
+    }
+    false
 }
