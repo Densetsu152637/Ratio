@@ -452,10 +452,12 @@ impl Checker<'_> {
         }
     }
 
-    /// For each call of a declaration in module `m`, by the call's span: which of the callee's
-    /// parameters decide what it does ([`DECIDING`], else the parameters whose types hold
-    /// text).
-    fn deciding_params(&self, m: ModuleId) -> HashMap<Key, Vec<bool>> {
+    /// For each call of a declaration in module `m`, by the call's span, the call's plan for
+    /// obligation `ob`: which parameters decide what it does ([`DECIDING`], else the parameters
+    /// whose types hold text), and the role each must fill. A kind of `ob` that names roles
+    /// and matches the callee gives them by name; otherwise the deciding parameters take the
+    /// pinned arguments in order (N4).
+    fn plans(&self, m: ModuleId, ob: &Ob) -> HashMap<Key, walk::Plan> {
         let mut out = HashMap::new();
         for (k, info) in &self.tables[m.0].calls {
             let Some(r) = info.callee else {
@@ -464,11 +466,13 @@ impl Checker<'_> {
             let ItemSig::Fn(sig) = self.sig(r) else {
                 continue;
             };
+            let std = matches!(r.origin, Origin::Std(_));
+            let shown = self.display(r);
             let named = DECIDING
                 .iter()
-                .find(|(path, _)| matches!(r.origin, Origin::Std(_)) && *path == self.display(r))
+                .find(|(path, _)| std && *path == shown)
                 .map(|(_, params)| *params);
-            let mask = sig
+            let deciding: Vec<bool> = sig
                 .params
                 .iter()
                 .map(|p| match named {
@@ -476,7 +480,36 @@ impl Checker<'_> {
                     None => !walk::data_free_type(&self.types, p.ty),
                 })
                 .collect();
-            out.insert(*k, mask);
+            let explicit = ob.roles.iter().find(|(kind, _)| match kind {
+                Kind::Builtin(b) => *b == r,
+                Kind::Tool(t) => std && sig.traits.tools.contains(t),
+                Kind::Class(_) => false,
+            });
+            let roles: Vec<Option<usize>> = if let Some((_, pairs)) = explicit {
+                sig.params
+                    .iter()
+                    .map(|p| {
+                        pairs
+                            .iter()
+                            .find(|(n, _)| *n == p.name)
+                            .map(|(_, pin)| *pin)
+                    })
+                    .collect()
+            } else {
+                let mut next = 0usize;
+                deciding
+                    .iter()
+                    .map(|d| {
+                        if *d && next < ob.args.len() {
+                            next += 1;
+                            Some(next - 1)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            };
+            out.insert(*k, walk::Plan { roles });
         }
         out
     }
@@ -496,7 +529,7 @@ impl Checker<'_> {
             let sites = self.sites(results, m, Some(ob));
             let items = &self.loaded.modules[m.0].ast.items;
             let mut reports: Vec<(Span, String)> = Vec::new();
-            let deciding = self.deciding_params(m);
+            let plans = self.plans(m, ob);
             for (index, item) in items.iter().enumerate() {
                 if matches!(item.kind, ItemKind::Test(_) | ItemKind::Obligation(_)) {
                     continue;
@@ -512,7 +545,7 @@ impl Checker<'_> {
                     opted_out += here.len();
                     continue;
                 }
-                let mut w = walk::Walk::new(&self.tables[m.0], &self.types, &deciding, ob);
+                let mut w = walk::Walk::new(&self.tables[m.0], &self.types, &plans, ob);
                 w.item(item);
                 let mut handlers = w.in_handler.clone();
                 handlers.sort_by_key(|s| (s.start, s.end));

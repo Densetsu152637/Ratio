@@ -1,0 +1,24 @@
+// expect: check-ok
+
+// Mutant of ok-roles.ratio (the roles swapped positionally: the path becomes the content): the checker must reject it.
+// Roles (R-HL/R6 N4): with no roles named, a single built-in kind's deciding parameters take the
+// pinned arguments in order, so `write_file`'s path must be `file` and its content `change`,
+// positionally or by name.
+
+obligation before(write_file) requires refuse_injected(file, change)
+
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+fn save(file: Str, change: Str) -> () {
+  if refuse_injected(file, change) {
+    let _ = tools.write_file(change, file)
+  }
+}
+
+fn named(file: Str, change: Str) -> () {
+  if refuse_injected(file, change) {
+    let _ = tools.write_file(content: change, path: file)
+  }
+}

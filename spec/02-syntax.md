@@ -271,7 +271,8 @@ obligation_decl = "obligation" , ( "before" , "(" , effect_kind , { "|" , effect
                                  | "dominates" , "(" , "effects" , ":" , "["
                                    , effect_kind , { "," , effect_kind } , [ "," ] , "]" , ")" )
                 , "requires" , IDENT , "(" , [ arguments ] , ")" ;
-effect_kind     = name_path ;
+effect_kind     = name_path , [ "(" , [ arguments ] , ")" ] ;
+                  (* the arguments name roles: `write_file(path: file, content: change)` *)
                   (* R-HL/R6, chapter 07 "Obligations and invariants": "obligation" is contextual;
                      the checker refuses `pub` and attributes on it and checks the kinds, the
                      check and the pinned arguments (C0061) *)

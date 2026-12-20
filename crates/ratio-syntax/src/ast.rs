@@ -204,6 +204,10 @@ pub struct ObligationDecl {
     /// The effect kinds, as written: a dotted built-in path (`agents.spawn`), an engine tool's
     /// name (`write_file`) or an effect class (`write`).
     pub kinds: Vec<Vec<Ident>>,
+    /// Each kind's roles, by index into `kinds`: `write_file(path: file, content: change)`
+    /// names which pinned argument each parameter of the effect must be (`None` when the kind
+    /// names none).
+    pub roles: Vec<Option<Vec<Arg>>>,
     /// The check's name.
     pub check: Ident,
     /// The pinned argument expressions.

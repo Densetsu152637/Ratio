@@ -38,12 +38,23 @@ use crate::types::{Ty, Types};
 
 use super::decl::{Ob, canon_arg, root_name};
 
-/// A gate: where its check call ends, the paths its pinned arguments read (a root local and its
-/// field names), and its literal arguments' canonical forms.
+/// One pinned argument as a gate read it: a path (a root local and its field names) or a
+/// literal's canonical form.
+enum Pin {
+    Path(LocalId, Vec<String>),
+    Lit(String),
+}
+
+/// A gate: where its check call ends, and its pinned arguments in the obligation's order.
 pub(super) struct Gate {
     end: usize,
-    paths: Vec<(LocalId, Vec<String>)>,
-    lits: Vec<String>,
+    pins: Vec<Pin>,
+}
+
+/// How a call's parameters stand to an obligation, by parameter index: the pinned argument
+/// each deciding parameter must be (its role, R-HL/R6 N4); `None` for a parameter with no role.
+pub(super) struct Plan {
+    pub(super) roles: Vec<Option<usize>>,
 }
 
 /// How an operand of an effect stands to its dominating gate.
@@ -84,8 +95,8 @@ pub(super) struct Walk<'a> {
     pub(super) table: &'a ModuleTable,
     types: &'a Types,
     /// For each call of a declaration, by the call's span: which of the callee's parameters
-    /// decide what the effect does ([`super::deciding_params`]).
-    deciding: &'a HashMap<Key, Vec<bool>>,
+    /// decide what the effect does, and the role each must fill.
+    plans: &'a HashMap<Key, Plan>,
     pub(super) ob: &'a Ob,
     /// Every gate found, by index; a dominator is an index into it.
     gate_list: Vec<Gate>,
@@ -126,13 +137,13 @@ impl<'a> Walk<'a> {
     pub(super) fn new(
         table: &'a ModuleTable,
         types: &'a Types,
-        deciding: &'a HashMap<Key, Vec<bool>>,
+        plans: &'a HashMap<Key, Plan>,
         ob: &'a Ob,
     ) -> Self {
         Walk {
             table,
             types,
-            deciding,
+            plans,
             ob,
             gate_list: Vec::new(),
             gates: HashMap::new(),
@@ -207,8 +218,7 @@ impl<'a> Walk<'a> {
         }
         let mut gate = Gate {
             end: bare(e).span.end,
-            paths: Vec::new(),
-            lits: Vec::new(),
+            pins: Vec::new(),
         };
         let mut pinned = args.len() == self.ob.args.len();
         for (a, p) in args.iter().zip(&self.ob.args) {
@@ -217,7 +227,7 @@ impl<'a> Walk<'a> {
                 continue;
             }
             if root_name(&a.value).is_none() {
-                gate.lits.push(p.clone());
+                gate.pins.push(Pin::Lit(p.clone()));
                 continue;
             }
             match path_of(self.table, &a.value) {
@@ -228,7 +238,7 @@ impl<'a> Walk<'a> {
                         .get(l.0 as usize)
                         .is_some_and(|info| !info.mutable) =>
                 {
-                    gate.paths.push((l, fields));
+                    gate.pins.push(Pin::Path(l, fields));
                 }
                 _ => pinned = false,
             }
@@ -261,27 +271,34 @@ impl<'a> Walk<'a> {
     /// path, is a part of one (the record that holds a checked field, as Apparitor dispatches
     /// the call whose name it checked) or a field of one; a sibling field of a checked one is
     /// not.
-    fn tie(&self, o: &Expr, g: usize) -> Tie {
+    fn tie(&self, o: &Expr, g: usize) -> (Tie, Vec<usize>) {
         let o = bare(o);
         let gate = &self.gate_list[g];
-        if let Some((l, fields)) = path_of(self.table, o) {
-            let tied = gate
-                .paths
-                .iter()
-                .any(|(pl, pf)| *pl == l && (pf.starts_with(&fields) || fields.starts_with(pf)));
-            if tied {
-                return Tie::Tied;
-            }
-        } else if root_name(o).is_none()
-            && let Some(canon) = canon_arg(o)
-            && gate.lits.contains(&canon)
-        {
-            return Tie::Tied;
-        }
-        if self.data_free(o) {
-            Tie::Free
+        let path = path_of(self.table, o);
+        let lit = if root_name(o).is_none() {
+            canon_arg(o)
         } else {
-            Tie::Untied
+            None
+        };
+        let pins: Vec<usize> = gate
+            .pins
+            .iter()
+            .enumerate()
+            .filter(|(_, pin)| match (pin, &path, &lit) {
+                (Pin::Path(pl, pf), Some((l, fields)), _) => {
+                    pl == l && (pf.starts_with(fields) || fields.starts_with(pf))
+                }
+                (Pin::Lit(c), None, Some(canon)) => c == canon,
+                _ => false,
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !pins.is_empty() {
+            (Tie::Tied, pins)
+        } else if self.data_free(o) {
+            (Tie::Free, pins)
+        } else {
+            (Tie::Untied, pins)
         }
     }
 
@@ -293,34 +310,20 @@ impl<'a> Walk<'a> {
             .is_some_and(|t| data_free_type(self.types, *t))
     }
 
-    /// Which operands decide what the effect does. With the callee known, an operand decides
-    /// when the parameter it fills does; an operand that fills no known parameter decides
-    /// nothing. With no callee (a function or harness value), an operand decides unless its type
-    /// holds no text.
-    fn deciding_operands(
+    /// For each operand, the parameter it fills, with the call's plan; `None` with no callee
+    /// (a function or harness value).
+    fn operand_params(
         &self,
         call_keys: &[Key],
         receiver: Option<&Expr>,
         args: &[&Expr],
-    ) -> Vec<bool> {
-        let found = call_keys.iter().find_map(|k| {
+    ) -> Option<(Vec<Option<usize>>, &Plan)> {
+        let (info, plan) = call_keys.iter().find_map(|k| {
             let info = self.table.calls.get(k)?;
             info.callee?;
-            Some((info, self.deciding.get(k)?))
-        });
-        let Some((info, mask)) = found else {
-            return receiver
-                .into_iter()
-                .chain(args.iter().copied())
-                .map(|o| !self.data_free(o))
-                .collect();
-        };
-        let fills = |source: ArgSource| {
-            info.args
-                .iter()
-                .position(|a| *a == source)
-                .is_some_and(|i| mask.get(i).copied().unwrap_or(false))
-        };
+            Some((info, self.plans.get(k)?))
+        })?;
+        let fills = |source: ArgSource| info.args.iter().position(|a| *a == source);
         let mut out = Vec::new();
         if receiver.is_some() {
             out.push(fills(ArgSource::Receiver));
@@ -328,15 +331,20 @@ impl<'a> Walk<'a> {
         for j in 0..args.len() {
             out.push(fills(ArgSource::Arg(j)));
         }
-        out
+        Some((out, plan))
     }
 
-    /// Records whether a call's operands are tied to its dominating gate: none untied, and at
-    /// least one tied operand that decides what the effect does (N1, N3). Operands with no text
-    /// never tie an effect on their own, and neither does a checked value passed for a
-    /// parameter that decides nothing (a step limit, a budget): `model.loop(conv, max_steps:
-    /// n)` under a check of `n` is undominated; it needs an obligation that pins what decides
-    /// it.
+    /// Records whether a call's operands are tied to its dominating gate.
+    ///
+    /// With a known callee, each operand that fills a parameter with a role (a pinned argument
+    /// it must be) must be that pinned argument, and at least one must be (N4: `write_file(change,
+    /// file)` after a check of `(file, change)` is refused); every other operand must be a
+    /// value the gate read or hold no text. A role comes from the obligation's kind
+    /// (`write_file(path: file, content: change)`), or else the deciding parameters take the
+    /// pinned arguments in order. A checked value passed for a parameter that decides nothing (a
+    /// step limit) ties nothing (N3), and operands with no text never tie on their own (N1).
+    ///
+    /// With no callee, no operand may be untied and at least one tied operand must hold text.
     fn record_tied(
         &mut self,
         keys: &[Key],
@@ -344,18 +352,31 @@ impl<'a> Walk<'a> {
         args: &[&Expr],
         dom: Option<usize>,
     ) {
-        let deciding = self.deciding_operands(keys, receiver, args);
+        let operands: Vec<&Expr> = receiver.into_iter().chain(args.iter().copied()).collect();
         let ok = dom.is_some_and(|g| {
-            let ties: Vec<Tie> = receiver
-                .into_iter()
-                .chain(args.iter().copied())
-                .map(|o| self.tie(o, g))
-                .collect();
-            !ties.contains(&Tie::Untied)
-                && ties
-                    .iter()
-                    .zip(&deciding)
-                    .any(|(t, d)| *t == Tie::Tied && *d)
+            let ties: Vec<(Tie, Vec<usize>)> = operands.iter().map(|o| self.tie(o, g)).collect();
+            match self.operand_params(keys, receiver, args) {
+                Some((params, plan)) => {
+                    let mut role_met = false;
+                    for ((tie, pins), param) in ties.iter().zip(&params) {
+                        let role = param.and_then(|i| plan.roles.get(i).copied().flatten());
+                        match role {
+                            Some(pin) if pins.contains(&pin) => role_met = true,
+                            Some(_) => return false,
+                            None if *tie == Tie::Untied => return false,
+                            None => {}
+                        }
+                    }
+                    role_met
+                }
+                None => {
+                    !ties.iter().any(|(t, _)| *t == Tie::Untied)
+                        && operands
+                            .iter()
+                            .zip(&ties)
+                            .any(|(o, (t, _))| *t == Tie::Tied && !self.data_free(o))
+                }
+            }
         });
         for k in keys {
             self.tied.insert(*k, ok);

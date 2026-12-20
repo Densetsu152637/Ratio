@@ -485,6 +485,9 @@ impl Printer {
                 }
                 self.ident(part);
             }
+            if let Some(Some(role)) = decl.roles.get(i) {
+                self.args(role);
+            }
         }
         self.w(if decl.dominates {
             "]) requires "

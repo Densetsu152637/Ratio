@@ -318,7 +318,19 @@ does: for `model.loop` its conversation or tool set, for `tools.dispatch` the ca
 limit, a budget or another limit decides nothing, so `model.loop(conv, max_steps: n)` under a check
 of `n` is undominated. An effect whose operands all hold no text (`model.loop(conv)`) is tied only
 by an obligation that pins that handle, and an obligation that covers a built-in running tools a
-model chooses (`model.loop`) is reported `assumed`, never `discharged`. A site that is only named (a built-in as a function
+model chooses (`model.loop`) is reported `assumed`, never `discharged`.
+
+**Roles.** Each pinned argument has a role: the deciding parameter it must fill. A kind may name
+the roles, `before(write_file(path: file, content: change)) requires scan(change, file)`: each
+named parameter of that built-in (or of every built-in that runs that tool) must be the pinned
+argument named for it, positionally or by name. With no roles named, the deciding parameters of
+the callee take the pinned arguments in order, so after `before(write_file) requires
+refuse_injected(file, change)` the path must be `file` and the content `change`;
+`write_file(change, file)`, `write_file(content: file, path: change)` and `write_file(file, file)`
+are each undominated. At least one operand must fill its role, and an operand that fills a
+parameter with no role must still be a value the gate read or hold no text. A role must name a
+parameter of a built-in or engine tool kind, and its value must be one of the pinned arguments
+(`C0061`). The roles are part of the obligation's text, so of its key and hash. A site that is only named (a built-in as a function
 value) has no operands to tie and is never dominated.
 
 Reordering or deleting the call, calling the check with other arguments (an empty or truncated

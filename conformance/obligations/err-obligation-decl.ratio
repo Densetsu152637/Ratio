@@ -30,3 +30,9 @@ fn helper() -> () {}
 fn ok(file: Str) -> Bool { not text.is_empty(file) }
 
 fn counts(file: Str) -> Int { text.len(file) }
+
+obligation before(write_file(target: file)) requires ok(file)
+
+obligation before(write(path: file)) requires ok(file)
+
+obligation before(write_file(path: other)) requires ok(file)

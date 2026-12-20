@@ -45,6 +45,9 @@ pub(super) struct Ob {
     pub(super) check_name: String,
     /// The canonical form of each pinned argument.
     pub(super) args: Vec<String>,
+    /// The roles a kind names (`write_file(path: file, content: change)`): for each such kind,
+    /// each parameter's name with the index of the pinned argument it must be.
+    pub(super) roles: Vec<(Kind, Vec<(String, usize)>)>,
     /// The canonical text: what the obligation's guarantee is keyed by.
     pub(super) text: String,
 }
@@ -129,7 +132,8 @@ impl Checker<'_> {
         let mut kinds = Vec::new();
         let (mut classes, mut tools) = (Effects::NONE, Vec::new());
         let mut written = BTreeSet::new();
-        for path in &decl.kinds {
+        let mut named_roles: Vec<(Kind, &[ast::Arg], String)> = Vec::new();
+        for (i, path) in decl.kinds.iter().enumerate() {
             let text: Vec<&str> = path.iter().map(|p| p.name.as_str()).collect();
             let text = text.join(".");
             let at = path.first().map_or(span, |p| p.span);
@@ -137,8 +141,12 @@ impl Checker<'_> {
                 Some((kind, class, tool)) => {
                     classes = classes.union(class);
                     tools.extend(tool);
+                    if let Some(Some(role)) = decl.roles.get(i) {
+                        named_roles.push((kind.clone(), role.as_slice(), text.clone()));
+                    } else {
+                        written.insert(text);
+                    }
                     kinds.push(kind);
-                    written.insert(text);
                 }
                 None => problems.push((
                     at,
@@ -207,6 +215,7 @@ impl Checker<'_> {
                 )),
             }
         }
+        let roles = self.read_roles(&named_roles, &args, problems, &mut written);
         let form = if decl.dominates {
             "dominates"
         } else {
@@ -227,8 +236,102 @@ impl Checker<'_> {
             check,
             check_name,
             args,
+            roles,
             text,
         })
+    }
+
+    /// The roles of the kinds that name them, checked (`C0061`): a kind with roles is one
+    /// built-in or one engine tool, each role is a named parameter of it, and each value is one of
+    /// the pinned arguments. Each kind's text, with its roles sorted by name, goes into
+    /// `written` (so the roles are in the obligation's key and hash).
+    fn read_roles(
+        &self,
+        named: &[(Kind, &[ast::Arg], String)],
+        args: &[String],
+        problems: &mut Vec<(Span, String)>,
+        written: &mut BTreeSet<String>,
+    ) -> Vec<(Kind, Vec<(String, usize)>)> {
+        let mut out = Vec::new();
+        for (kind, role, text) in named {
+            let params = self.kind_params(kind);
+            let mut pairs: Vec<(String, usize)> = Vec::new();
+            for a in *role {
+                let Some(name) = &a.name else {
+                    problems.push((
+                        a.value.span,
+                        "a role is written `parameter: pinned argument`".to_owned(),
+                    ));
+                    continue;
+                };
+                let Some(params) = &params else {
+                    problems.push((
+                        name.span,
+                        format!(
+                            "`{text}` names roles, so it must be one built-in or one engine tool"
+                        ),
+                    ));
+                    continue;
+                };
+                if !params.contains(&name.name) {
+                    problems.push((
+                        name.span,
+                        format!("`{}` is no parameter of `{text}`", name.name),
+                    ));
+                    continue;
+                }
+                let canon = canon_arg(&a.value);
+                match canon.and_then(|c| args.iter().position(|p| *p == c)) {
+                    Some(pin) => pairs.push((name.name.clone(), pin)),
+                    None => problems.push((
+                        a.value.span,
+                        "a role's value is one of the obligation's pinned arguments".to_owned(),
+                    )),
+                }
+            }
+            pairs.sort();
+            let shown: Vec<String> = pairs
+                .iter()
+                .map(|(n, pin)| format!("{n}: {}", args.get(*pin).cloned().unwrap_or_default()))
+                .collect();
+            written.insert(format!("{text}({})", shown.join(", ")));
+            out.push((kind.clone(), pairs));
+        }
+        out
+    }
+
+    /// The parameter names every built-in of a kind takes: of the built-in, or of every
+    /// built-in that runs the tool; `None` for an effect class.
+    fn kind_params(&self, kind: &Kind) -> Option<Vec<String>> {
+        let names = |r: ItemRef| match self.sig(r) {
+            ItemSig::Fn(sig) => sig.params.iter().map(|p| p.name.clone()).collect(),
+            _ => Vec::new(),
+        };
+        match kind {
+            Kind::Builtin(r) => Some(names(*r)),
+            Kind::Tool(t) => {
+                let mut common: Option<Vec<String>> = None;
+                for s in 0..self.std.len() {
+                    for index in 0..self.std[s].module.items.len() {
+                        let r = ItemRef {
+                            origin: Origin::Std(s),
+                            index,
+                        };
+                        if let ItemSig::Fn(sig) = self.sig(r)
+                            && sig.traits.tools.contains(t)
+                        {
+                            let these = names(r);
+                            common = Some(match common {
+                                None => these,
+                                Some(c) => c.into_iter().filter(|n| these.contains(n)).collect(),
+                            });
+                        }
+                    }
+                }
+                common
+            }
+            Kind::Class(_) => None,
+        }
     }
 
     /// An effect kind as written: what it is, its effect class, and the tools it runs.

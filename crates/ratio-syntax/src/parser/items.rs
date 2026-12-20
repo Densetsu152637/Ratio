@@ -164,6 +164,7 @@ impl Parser {
         let head = self.ident("`before` or `dominates`");
         let dominates = head.name == "dominates";
         let mut kinds = Vec::new();
+        let mut roles: Vec<Option<Vec<crate::ast::Arg>>> = Vec::new();
         if self.expect(&TokenKind::LParen, "`(`") {
             if dominates {
                 let label = self.ident("`effects`");
@@ -176,15 +177,23 @@ impl Parser {
                 }
                 self.expect(&TokenKind::Colon, "`:`");
                 if self.expect(&TokenKind::LBracket, "`[`") {
-                    kinds = self.comma_list(&TokenKind::RBracket, true, "effect lists", |p| {
-                        Some(p.name_path(None, "an effect kind"))
+                    let read = self.comma_list(&TokenKind::RBracket, true, "effect lists", |p| {
+                        let path = p.name_path(None, "an effect kind");
+                        let role = p.at(&TokenKind::LParen).then(|| p.call_args());
+                        Some((path, role))
                     });
+                    for (path, role) in read {
+                        kinds.push(path);
+                        roles.push(role);
+                    }
                     self.close(&TokenKind::RBracket, "`,` or `]`");
                 }
             } else {
                 kinds.push(self.name_path(None, "an effect kind"));
+                roles.push(self.at(&TokenKind::LParen).then(|| self.call_args()));
                 while self.eat(&TokenKind::Pipe) {
                     kinds.push(self.name_path(None, "an effect kind"));
+                    roles.push(self.at(&TokenKind::LParen).then(|| self.call_args()));
                 }
             }
             self.close(&TokenKind::RParen, "`|` or `)`");
@@ -214,6 +223,7 @@ impl Parser {
         ObligationDecl {
             dominates,
             kinds,
+            roles,
             check,
             args,
         }
