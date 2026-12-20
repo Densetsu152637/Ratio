@@ -80,6 +80,32 @@ pub(super) fn canon_arg(e: &ast::Expr) -> Option<String> {
     }
 }
 
+/// The pinned arguments of an obligation in canonical form (`C0061` for one that is not a name,
+/// a field of one or a literal).
+fn pinned_args(decl: &ast::ObligationDecl, problems: &mut Vec<(Span, String)>) -> Vec<String> {
+    let mut args = Vec::new();
+    for a in &decl.args {
+        match (&a.name, canon_arg(&a.value)) {
+            (None, Some(c)) => args.push(c),
+            _ => problems.push((
+                a.value.span,
+                "a pinned argument is positional and is a name, a field of one (`edit.path`)                  or a literal without interpolations"
+                    .to_owned(),
+            )),
+        }
+    }
+    args
+}
+
+/// What [`Checker::read_kinds`] read from an obligation's kinds.
+struct KindsRead<'a> {
+    kinds: Vec<Kind>,
+    classes: Effects,
+    tools: Vec<String>,
+    written: BTreeSet<String>,
+    named_roles: Vec<(Kind, &'a [ast::Arg], String)>,
+}
+
 /// The leftmost name of a pinned argument, with the expression that writes it.
 pub(super) fn root_name(e: &ast::Expr) -> Option<&ast::Expr> {
     match &e.kind {
@@ -118,10 +144,6 @@ impl Checker<'_> {
         out
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the declaration's parts in order: kinds, check, signature, arguments, text"
-    )]
     fn read_obligation(
         &mut self,
         m: ModuleId,
@@ -129,35 +151,7 @@ impl Checker<'_> {
         decl: &ast::ObligationDecl,
         problems: &mut Vec<(Span, String)>,
     ) -> Option<Ob> {
-        let mut kinds = Vec::new();
-        let (mut classes, mut tools) = (Effects::NONE, Vec::new());
-        let mut written = BTreeSet::new();
-        let mut named_roles: Vec<(Kind, &[ast::Arg], String)> = Vec::new();
-        for (i, path) in decl.kinds.iter().enumerate() {
-            let text: Vec<&str> = path.iter().map(|p| p.name.as_str()).collect();
-            let text = text.join(".");
-            let at = path.first().map_or(span, |p| p.span);
-            match self.effect_kind(path) {
-                Some((kind, class, tool)) => {
-                    classes = classes.union(class);
-                    tools.extend(tool);
-                    if let Some(Some(role)) = decl.roles.get(i) {
-                        named_roles.push((kind.clone(), role.as_slice(), text.clone()));
-                    } else {
-                        written.insert(text);
-                    }
-                    kinds.push(kind);
-                }
-                None => problems.push((
-                    at,
-                    format!(
-                        "`{text}` is no effect kind: write an effectful built-in's path \
-                         (`agents.spawn`), an engine tool's name (`write_file`) or an effect \
-                         class (`write`, `command`, `network`, `delegate`, `any_tool`)"
-                    ),
-                )),
-            }
-        }
+        let mut read = self.read_kinds(span, decl, problems);
         let check_name = decl.check.name.clone();
         let module = &self.loaded.modules[m.0].ast;
         let index = module.items.iter().position(|i| {
@@ -175,71 +169,112 @@ impl Checker<'_> {
             origin: Origin::Module(m),
             index,
         };
-        if let ItemSig::Fn(sig) = self.sig(check).clone() {
-            if !matches!(self.types.get(sig.ret), Ty::Bool) {
-                problems.push((
-                    decl.check.span,
-                    format!(
-                        "the check `{check_name}` must return `Bool`, the result that gates each \
-                         effect"
-                    ),
-                ));
-            }
-            if sig.params.len() != decl.args.len() {
-                problems.push((
-                    decl.check.span,
-                    format!(
-                        "the obligation pins {} argument(s), but `{check_name}` takes {}",
-                        decl.args.len(),
-                        sig.params.len()
-                    ),
-                ));
-            }
-        }
+        self.check_signature(check, decl, problems);
         if decl.dominates && !has_attr(&module.items[index], "invariant") {
             problems.push((
                 decl.check.span,
                 format!("`dominates` names an `@invariant` function, and `{check_name}` is none"),
             ));
         }
-        let mut args = Vec::new();
-        for a in &decl.args {
-            let canon = canon_arg(&a.value);
-            match (&a.name, canon) {
-                (None, Some(c)) => args.push(c),
-                _ => problems.push((
-                    a.value.span,
-                    "a pinned argument is positional and is a name, a field of one (`edit.path`) \
-                     or a literal without interpolations"
-                        .to_owned(),
-                )),
-            }
-        }
-        let roles = self.read_roles(&named_roles, &args, problems, &mut written);
-        self.check_default_order(decl, &kinds, &args, problems);
+        let args = pinned_args(decl, problems);
+        let roles = self.read_roles(&read.named_roles, &args, problems, &mut read.written);
+        self.check_default_order(decl, &read.kinds, &args, problems);
         let form = if decl.dominates {
             "dominates"
         } else {
             "before"
         };
-        let kinds_text: Vec<String> = written.into_iter().collect();
+        let kinds_text: Vec<String> = read.written.into_iter().collect();
         let text = format!(
             "{form}({}) requires {check_name}({})",
             kinds_text.join(", "),
             args.join(", ")
         );
-        tools.sort();
-        tools.dedup();
+        read.tools.sort();
+        read.tools.dedup();
         Some(Ob {
-            kinds,
-            classes,
-            tools,
+            kinds: read.kinds,
+            classes: read.classes,
+            tools: read.tools,
             check,
             check_name,
             args,
             roles,
             text,
         })
+    }
+
+    /// The effect kinds an obligation names, resolved (`C0061` for one that is no effect kind).
+    fn read_kinds<'a>(
+        &self,
+        span: Span,
+        decl: &'a ast::ObligationDecl,
+        problems: &mut Vec<(Span, String)>,
+    ) -> KindsRead<'a> {
+        let mut read = KindsRead {
+            kinds: Vec::new(),
+            classes: Effects::NONE,
+            tools: Vec::new(),
+            written: BTreeSet::new(),
+            named_roles: Vec::new(),
+        };
+        for (i, path) in decl.kinds.iter().enumerate() {
+            let text: Vec<&str> = path.iter().map(|p| p.name.as_str()).collect();
+            let text = text.join(".");
+            let at = path.first().map_or(span, |p| p.span);
+            match self.effect_kind(path) {
+                Some((kind, class, tool)) => {
+                    read.classes = read.classes.union(class);
+                    read.tools.extend(tool);
+                    if let Some(Some(role)) = decl.roles.get(i) {
+                        read.named_roles
+                            .push((kind.clone(), role.as_slice(), text.clone()));
+                    } else {
+                        read.written.insert(text);
+                    }
+                    read.kinds.push(kind);
+                }
+                None => problems.push((
+                    at,
+                    format!(
+                        "`{text}` is no effect kind: write an effectful built-in's path                          (`agents.spawn`), an engine tool's name (`write_file`) or an effect                          class (`write`, `command`, `network`, `delegate`, `any_tool`)"
+                    ),
+                )),
+            }
+        }
+        read
+    }
+
+    /// The check's signature against the obligation: it returns `Bool` and takes the pinned
+    /// arguments.
+    fn check_signature(
+        &self,
+        check: ItemRef,
+        decl: &ast::ObligationDecl,
+        problems: &mut Vec<(Span, String)>,
+    ) {
+        let check_name = &decl.check.name;
+        let ItemSig::Fn(sig) = self.sig(check) else {
+            return;
+        };
+        if !matches!(self.types.get(sig.ret), Ty::Bool) {
+            problems.push((
+                decl.check.span,
+                format!(
+                    "the check `{check_name}` must return `Bool`, the result that gates each                      effect"
+                ),
+            ));
+        }
+        if sig.params.len() != decl.args.len() {
+            problems.push((
+                decl.check.span,
+                format!(
+                    "the obligation pins {} argument(s), but `{check_name}` takes {}",
+                    decl.args.len(),
+                    sig.params.len()
+                ),
+            ));
+        }
     }
 
     /// The roles of the kinds that name them, checked (`C0061`): a kind with roles is one

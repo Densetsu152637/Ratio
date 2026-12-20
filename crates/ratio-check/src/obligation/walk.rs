@@ -483,72 +483,19 @@ impl<'a> Walk<'a> {
         }
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one arm per expression form, each walking its parts"
-    )]
     pub(super) fn expr(&mut self, e: &Expr, dom: Option<usize>) {
         self.reached.insert(Key::from(e.span), dom);
         match &e.kind {
-            ExprKind::If { cond, then, else_ } => {
-                let (g, neg) = match &**cond {
-                    Condition::Expr(c) => {
-                        self.expr(c, dom);
-                        let g = self.conjunct_gate(c);
-                        // The authoritative walk of the condition: it records a gate under a
-                        // handler (the statement-level look ahead in `block` does not).
-                        let neg = if exits(then) {
-                            self.negated_gate(c)
-                        } else {
-                            None
-                        };
-                        (g, neg)
-                    }
-                    Condition::Let { value, .. } => {
-                        self.expr(value, dom);
-                        (None, None)
-                    }
-                };
-                self.block(then, self.later(dom, g));
-                match else_.as_deref() {
-                    Some(Else::If(x)) => self.expr(x, self.later(dom, neg)),
-                    Some(Else::Block(b)) => self.block(b, self.later(dom, neg)),
-                    None => {}
-                }
-            }
-            ExprKind::While { cond, body } => {
-                let g = match &**cond {
-                    Condition::Expr(c) => {
-                        self.expr(c, dom);
-                        self.conjunct_gate(c)
-                    }
-                    Condition::Let { value, .. } => {
-                        self.expr(value, dom);
-                        None
-                    }
-                };
-                self.block(body, self.later(dom, g));
-            }
-            ExprKind::Try { body, catch } => {
-                self.try_depth += 1;
-                self.block(body, dom);
-                self.try_depth -= 1;
-                match catch {
-                    Catch::Arms(arms) => self.arms(arms, dom),
-                    Catch::Bind { body, .. } => self.block(body, dom),
-                }
-            }
+            ExprKind::If { cond, then, else_ } => self.expr_if(cond, then, else_.as_deref(), dom),
+            ExprKind::While { cond, body } => self.expr_while(cond, body, dom),
+            ExprKind::Try { body, catch } => self.expr_try(body, catch, dom),
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee, dom);
                 self.arms(arms, dom);
             }
             ExprKind::Block(b) | ExprKind::Do(b) | ExprKind::Loop(b) => self.block(b, dom),
-            ExprKind::For { iter, body, .. } => {
-                self.expr(iter, dom);
-                self.block(body, dom);
-            }
-            ExprKind::Repeat { count, body } => {
-                self.expr(count, dom);
+            ExprKind::For { iter: x, body, .. } | ExprKind::Repeat { count: x, body } => {
+                self.expr(x, dom);
                 self.block(body, dom);
             }
             ExprKind::WithTimeout {
@@ -567,10 +514,8 @@ impl<'a> Walk<'a> {
                 self.block(body, dom);
             }
             ExprKind::FnExpr { params, body, .. } => {
-                for p in params {
-                    if let Some(x) = &p.default {
-                        self.expr(x, dom);
-                    }
+                for x in params.iter().filter_map(|p| p.default.as_ref()) {
+                    self.expr(x, dom);
                 }
                 self.block(body, dom);
             }
@@ -587,43 +532,12 @@ impl<'a> Walk<'a> {
                     self.expr(x, dom);
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                self.expr(lhs, dom);
-                self.expr(rhs, dom);
-                // `x |> f(a)` is `f(x, a)`: the piped value is an operand too.
-                if *op == ast::BinaryOp::Pipe
-                    && let ExprKind::Call { callee, args, .. } = &bare(rhs).kind
-                {
-                    let operands: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
-                    self.record_tied(
-                        &[
-                            Key::from(rhs.span),
-                            Key::from(e.span),
-                            Key::from(callee.span),
-                        ],
-                        Some(lhs),
-                        &operands,
-                        dom,
-                    );
-                }
-            }
+            ExprKind::Binary { op, lhs, rhs } => self.expr_binary(e, *op, lhs, rhs, dom),
             ExprKind::Index { object, index } => {
                 self.expr(object, dom);
                 self.expr(index, dom);
             }
-            ExprKind::Call { callee, args, .. } => {
-                self.expr(callee, dom);
-                for a in args {
-                    self.expr(&a.value, dom);
-                }
-                let operands: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
-                self.record_tied(
-                    &[Key::from(e.span), Key::from(callee.span)],
-                    None,
-                    &operands,
-                    dom,
-                );
-            }
+            ExprKind::Call { callee, args, .. } => self.expr_call(e, callee, args, dom),
             ExprKind::WithOverride { call, config } => {
                 self.expr(call, dom);
                 self.fields(&config.fields, dom);
@@ -644,8 +558,9 @@ impl<'a> Walk<'a> {
             ExprKind::Comprehension { element, clauses } => {
                 for c in clauses {
                     match &c.kind {
-                        CompClauseKind::For { iter, .. } => self.expr(iter, dom),
-                        CompClauseKind::If(x) => self.expr(x, dom),
+                        CompClauseKind::For { iter: x, .. } | CompClauseKind::If(x) => {
+                            self.expr(x, dom);
+                        }
                     }
                 }
                 self.expr(element, dom);
@@ -666,6 +581,105 @@ impl<'a> Walk<'a> {
             | ExprKind::Placeholder
             | ExprKind::Receiver => {}
         }
+    }
+
+    fn expr_try(&mut self, body: &Block, catch: &Catch, dom: Option<usize>) {
+        self.try_depth += 1;
+        self.block(body, dom);
+        self.try_depth -= 1;
+        match catch {
+            Catch::Arms(arms) => self.arms(arms, dom),
+            Catch::Bind { body, .. } => self.block(body, dom),
+        }
+    }
+
+    fn expr_if(
+        &mut self,
+        cond: &Condition,
+        then: &Block,
+        else_: Option<&Else>,
+        dom: Option<usize>,
+    ) {
+        let (g, neg) = match cond {
+            Condition::Expr(c) => {
+                self.expr(c, dom);
+                let g = self.conjunct_gate(c);
+                // The authoritative walk of the condition: it records a gate under a
+                // handler (the statement-level look ahead in `block` does not).
+                let neg = if exits(then) {
+                    self.negated_gate(c)
+                } else {
+                    None
+                };
+                (g, neg)
+            }
+            Condition::Let { value, .. } => {
+                self.expr(value, dom);
+                (None, None)
+            }
+        };
+        self.block(then, self.later(dom, g));
+        match else_ {
+            Some(Else::If(x)) => self.expr(x, self.later(dom, neg)),
+            Some(Else::Block(b)) => self.block(b, self.later(dom, neg)),
+            None => {}
+        }
+    }
+
+    fn expr_while(&mut self, cond: &Condition, body: &Block, dom: Option<usize>) {
+        let g = match cond {
+            Condition::Expr(c) => {
+                self.expr(c, dom);
+                self.conjunct_gate(c)
+            }
+            Condition::Let { value, .. } => {
+                self.expr(value, dom);
+                None
+            }
+        };
+        self.block(body, self.later(dom, g));
+    }
+
+    fn expr_binary(
+        &mut self,
+        e: &Expr,
+        op: ast::BinaryOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        dom: Option<usize>,
+    ) {
+        self.expr(lhs, dom);
+        self.expr(rhs, dom);
+        // `x |> f(a)` is `f(x, a)`: the piped value is an operand too.
+        if op == ast::BinaryOp::Pipe
+            && let ExprKind::Call { callee, args, .. } = &bare(rhs).kind
+        {
+            let operands: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+            self.record_tied(
+                &[
+                    Key::from(rhs.span),
+                    Key::from(e.span),
+                    Key::from(callee.span),
+                ],
+                Some(lhs),
+                &operands,
+                dom,
+            );
+        }
+    }
+
+    fn expr_call(&mut self, e: &Expr, callee: &Expr, args: &[ast::Arg], dom: Option<usize>) {
+        self.expr(callee, dom);
+        for a in args {
+            self.expr(&a.value, dom);
+        }
+        let operands: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+        self.record_tied(
+            &[Key::from(e.span), Key::from(callee.span)],
+            None,
+            &operands,
+            dom,
+        );
     }
 
     fn arms(&mut self, arms: &[ast::Arm], dom: Option<usize>) {
