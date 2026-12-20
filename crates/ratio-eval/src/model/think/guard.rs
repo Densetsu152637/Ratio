@@ -306,10 +306,14 @@ mod tests {
 
     #[test]
     fn a_long_paragraph_repeated_is_seen() {
-        let para: String = (0..100).map(|i| format!("w{i} ")).collect();
+        use std::fmt::Write as _;
+        let para = (0..100).fold(String::new(), |mut acc, i| {
+            let _ = write!(acc, "w{i} ");
+            acc
+        });
         assert!(repeats(&para.repeat(3), 20, 3));
         assert!(!repeats(&para.repeat(2), 20, 3));
-        assert!(repeats(&para.repeat(3).trim_end().to_owned(), 20, 3));
+        assert!(repeats(para.repeat(3).trim_end(), 20, 3));
     }
 
     #[test]
