@@ -14,9 +14,10 @@
 //! scan over. The state is derived from the texts the calls were given and checked against each
 //! call's text, so the answer is a pure function of `(n, k, so_far)`: replay, a reused guard and
 //! a cancelled call cannot change it. A call is charged for the bytes it walked, so a stream's
-//! total is linear in its length. Windows are compared by a 122-bit fingerprint (two polynomial
-//! hashes modulo 2^61 - 1) rather than word by word, which is what keeps a window of any `n`
-//! to constant work per word.
+//! total is linear in its length. Windows are found by a 122-bit fingerprint (two polynomial
+//! hashes modulo 2^61 - 1), which keeps a window of any `n` to constant work per word, and a
+//! fingerprint hit is confirmed by comparing the words, so the answer is exact even for text
+//! built to collide.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -132,8 +133,8 @@ pub(crate) struct Scan {
     /// The words of the scanned text, numbered in order of first appearance.
     ids: Vec<u32>,
     words: HashMap<Box<str>, u32>,
-    /// How many windows have each fingerprint.
-    counts: HashMap<Print, usize>,
+    /// The start (a word's position) of each window with a fingerprint.
+    windows: HashMap<Print, Vec<u32>>,
     /// The fingerprint of the window ending at the last scanned word.
     print: Print,
     /// `BASES[i]` to the `n - 1`.
@@ -156,7 +157,7 @@ impl Scan {
             prefix: String::new(),
             ids: Vec::new(),
             words: HashMap::new(),
-            counts: HashMap::new(),
+            windows: HashMap::new(),
             print: (0, 0),
             lead,
         }
@@ -166,7 +167,7 @@ impl Scan {
         self.prefix.clear();
         self.ids.clear();
         self.words.clear();
-        self.counts.clear();
+        self.windows.clear();
         self.print = (0, 0);
     }
 
@@ -190,7 +191,8 @@ impl Scan {
         self.print = self.rolled(id);
         self.ids.push(id);
         if self.ids.len() >= self.n {
-            *self.counts.entry(self.print).or_insert(0) += 1;
+            let start = u32::try_from(self.ids.len() - self.n).unwrap_or(u32::MAX);
+            self.windows.entry(self.print).or_default().push(start);
         }
     }
 
@@ -219,7 +221,8 @@ impl Scan {
             }
         }
         self.prefix.push_str(&rem[..committed]);
-        let count = match tail {
+        let mut work = 0;
+        let held = match tail {
             Some(w) if self.ids.len() + 1 >= self.n => {
                 // The word the text ends in is not complete: it counts for this call only.
                 let id = self
@@ -227,13 +230,45 @@ impl Scan {
                     .get(w)
                     .copied()
                     .unwrap_or_else(|| u32::try_from(self.words.len()).unwrap_or(u32::MAX));
-                self.counts.get(&self.rolled(id)).copied().unwrap_or(0) + 1
+                let bucket = self.windows.get(&self.rolled(id)).map_or(&[][..], Vec::as_slice);
+                // The trailing window itself is one of the `k`; it is not among the scanned ones.
+                bucket.len() + 1 >= k && {
+                    let mut pat = self.ids[self.ids.len() + 1 - self.n..].to_vec();
+                    pat.push(id);
+                    self.confirm(bucket, &pat, k - 1, &mut work)
+                }
             }
-            Some(_) => 0,
-            None if self.ids.len() >= self.n => self.counts.get(&self.print).copied().unwrap_or(0),
-            None => 0,
+            Some(_) => false,
+            None if self.ids.len() >= self.n => {
+                let bucket = self.windows.get(&self.print).map_or(&[][..], Vec::as_slice);
+                bucket.len() >= k && {
+                    let pat = &self.ids[self.ids.len() - self.n..];
+                    self.confirm(bucket, pat, k, &mut work)
+                }
+            }
+            None => false,
         };
-        (count >= k, rem.len())
+        (held, rem.len() + work)
+    }
+
+    /// Whether `need` of the windows starting at `bucket` (the ones with the fingerprint of
+    /// `pat`) hold exactly the words `pat`: a fingerprint hit is confirmed word by word, so
+    /// text built to collide cannot make the guard hold. The words compared are added to `work`
+    /// and charged like bytes walked. This runs when the fingerprints already say the guard
+    /// holds, which ends a stream, so it is not on the path of each call.
+    fn confirm(&self, bucket: &[u32], pat: &[u32], need: usize, work: &mut usize) -> bool {
+        let mut seen = 0;
+        for &start in bucket {
+            let start = start as usize;
+            *work += self.n;
+            if self.ids[start..start + self.n] == *pat {
+                seen += 1;
+                if seen >= need {
+                    return true;
+                }
+            }
+        }
+        seen >= need
     }
 }
 

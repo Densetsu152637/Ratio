@@ -2479,12 +2479,22 @@ fn loop_guard_is_charged_linearly_in_the_text() {
     assert_eq!(c - b, 2 * (b - a), "{a} {b} {c}");
 }
 
-/// A long stream's total charge is linear in its length (not quadratic): each delta is charged
-/// for its own bytes, since the guard scans only what is new.
+/// The same stream with an `until` that never holds and does no scan: what `model.stream` itself
+/// charges (its own `so_far` charge is per call and grows with the text, see `stream.rs`).
+const UNGUARDED: &str = r#"
+fn main() -> Untrusted<Streamed> {
+  model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| session.stream(d),
+    until: |d: Untrusted<Str>, s: Untrusted<Str>| false, opts: { model: "m" })
+}
+"#;
+
+/// A long stream's total guard charge is linear in its length (not quadratic): each delta is
+/// charged for its own bytes, since the guard scans only what is new. Measured against the same
+/// stream with a trivial `until`, so `model.stream`'s own per-call charge cancels.
 #[test]
 fn loop_guard_total_charge_over_a_stream_is_linear() {
-    let p = support::prepared(GUARDED);
-    let steps = |deltas: usize| {
+    let steps = |src: &str, deltas: usize| {
+        let p = support::prepared(src);
         let owned: Vec<String> = (0..deltas).map(|i| format!("{i:05} ")).collect();
         let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
         let h = host(&[]);
@@ -2493,7 +2503,9 @@ fn loop_guard_total_charge_over_a_stream_is_linear() {
         assert!(shown(&p, &f).contains("\"done\""), "no word repeats");
         f.steps
     };
-    let (a, b, c) = (steps(100), steps(200), steps(400));
+    let guard = |deltas: usize| steps(GUARDED, deltas) - steps(UNGUARDED, deltas);
+    let (a, b, c) = (guard(100), guard(200), guard(400));
+    assert!(a > 0, "the guard costs something");
     assert_eq!(c - b, 2 * (b - a), "{a} {b} {c}");
 }
 
