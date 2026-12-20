@@ -81,7 +81,8 @@ impl Parser {
                 | Contextual::Par
                 | Contextual::Race
                 | Contextual::Timeout
-                | Contextual::Where => return None,
+                | Contextual::Where
+                | Contextual::Tool => return None,
             }
         } else if self.at_kw(Keyword::If) || self.at_kw(Keyword::For) {
             self.nested_section()?

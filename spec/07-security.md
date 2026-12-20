@@ -95,6 +95,16 @@ a function, defined in chapter 06, `meta`). The rules for `run_harness` hold for
   take it untrusted and convert it inside with an audited `as_task` or `trust`.
 - Results go back to the model as a tool result, which it reads as data. For authored harnesses
   the results are also forced untrusted for Ratio callers (below).
+- **Ratio tools** (`tool` declarations, chapter 06, `tools`, *Ratio tools*) are a third route,
+  a specialisation of `run_harness` that inherits every rule above: the parameter rules are
+  checked statically for every source (`C0060`), arguments are decoded deep-`Untrusted` through
+  the same decoder, the tool runs as a child frame attenuated like any harness call (so it never
+  widens authority beyond the dispatching frame's, and the engine still checks every effect),
+  its result returns as a data-framed tool result with `Untrusted<Str>` text, and its name
+  carries the `ratio__` prefix, so it never takes an engine tool's name (an engine tool of the
+  same name wins). A tool is reachable only from a reply to a `model.chat` that offered it. It
+  adds no trust or declassification site and no `eval`; its declaration (name, description,
+  types) is in the package's IR hash, so a changed tool is a new, separately pinned version.
 
 ## Authored harnesses
 

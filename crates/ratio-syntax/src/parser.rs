@@ -223,8 +223,8 @@ fn brace_name(kind: BraceKind) -> &'static str {
     }
 }
 
-const ITEM_WORDS: &str =
-    "an item (`fn`, `harness`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`)";
+const ITEM_WORDS: &str = "an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or \
+     `test`)";
 const SECTION_WORDS: &str = "a prompt section (`system`, `instruct`, `task`, `data`, `image`, \
      `example`, `examples`, `format`, `steps`, `context`, `note`, `include`, `if` or `for`)";
 

@@ -1345,6 +1345,7 @@ impl Gen {
                     config: self.opt(1, 2, |g| g.record(d.min(2))),
                     body: self.block(d, 0, 3),
                     where_,
+                    tool: false,
                 })
             }
             7 | 8 => ItemKind::Prompt(PromptDecl {

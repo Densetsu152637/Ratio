@@ -61,9 +61,7 @@ impl Machine {
                 }
                 Ok(TaskStep::Host(h)) => {
                     self.park_task(task, class, n, loc);
-                    let req = self.effect_request(h.builtin, h.args, h.site, loc, None);
-                    self.mode = Mode::Effect(req);
-                    return;
+                    return self.task_host(p, *h, loc);
                 }
                 Ok(TaskStep::Fit(f)) => {
                     self.park_task(task, class, n, loc);
@@ -116,6 +114,23 @@ impl Machine {
                 None => return,
             }
         }
+    }
+
+    /// A task's plain host call (its task already parked). A dispatch of calls that include
+    /// Ratio tools (R-HL/S1) runs as a routing task above the parked one, whose answer it
+    /// becomes; any other call is an effect.
+    fn task_host(&mut self, p: &Prepared, h: crate::builtins::HostStep, loc: Loc) {
+        if let Some(route) = self.route_task(&h.builtin, &h.args, h.site) {
+            self.ctl.push(K::Task {
+                task: route,
+                class: Class::Const,
+                n: 0,
+                loc,
+            });
+            return self.drive_task(p, Resume::Start);
+        }
+        let req = self.effect_request(h.builtin, h.args, h.site, loc, None);
+        self.mode = Mode::Effect(req);
     }
 
     /// Puts the task back on the stack, to resume when what it waits for arrives.

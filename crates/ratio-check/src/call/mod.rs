@@ -81,6 +81,23 @@ enum Callable {
 }
 
 impl Checker<'_> {
+    /// The name a model calls the `tool` item `name` in scope at `origin` by
+    /// (`ratio__<package>__<tool>`), when `name` is one; `None` for anything else.
+    fn tool_item_name(&self, origin: Origin, name: &str) -> Option<String> {
+        let Some(Ok(r)) = self.scope_item(origin, name) else {
+            return None;
+        };
+        let ItemKind::Harness(decl) = &self.item(r).kind else {
+            return None;
+        };
+        let Origin::Module(m) = r.origin else {
+            return None;
+        };
+        let module = self.loaded.modules.get(m.0)?;
+        decl.tool
+            .then(|| module.package.name.tool_name(&decl.name.name))
+    }
+
     pub(crate) fn name_expr(
         &mut self,
         b: &mut Body,
@@ -105,7 +122,12 @@ impl Checker<'_> {
                 };
             }
             if target == TypeId::TOOL_NAME {
-                self.res(b, span, Res::Tool(id.name.clone()));
+                // A `tool` item in scope names that Ratio tool, by the name a model calls it
+                // (R-HL/S1); any other bare name is an engine tool's.
+                let name = self
+                    .tool_item_name(origin, &id.name)
+                    .unwrap_or_else(|| id.name.clone());
+                self.res(b, span, Res::Tool(name));
                 return TypeId::TOOL_NAME;
             }
         }

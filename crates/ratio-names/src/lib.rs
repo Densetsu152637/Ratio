@@ -31,7 +31,10 @@ pub use loader::{Limits, Loaded, LoadedModule, Loader, ModuleId, version_of};
 pub use path::{PathError, RelPath};
 pub use registry::{MemoryRegistry, Registry, RegistryError};
 pub use scope::{Binding, Resolution, Scope};
-pub use source::{Area, Lookup, PackageId, PackageName, PluginName, QualifiedName, Source};
+pub use source::{
+    Area, Lookup, MAX_TOOL_NAME, PackageId, PackageName, PluginName, QualifiedName, Source,
+    TOOL_PREFIX,
+};
 pub use version::{Op, Version, VersionReq};
 
 use ratio_syntax::ast::{StrPart, StringLit};

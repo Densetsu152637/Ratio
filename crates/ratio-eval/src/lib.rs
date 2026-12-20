@@ -78,6 +78,7 @@ mod prepare;
 pub mod prompt;
 #[cfg(test)]
 mod properties;
+mod ratio_tools;
 mod re;
 pub mod rng;
 mod schema;
@@ -181,6 +182,11 @@ pub fn evaluate_with(
     session: &frame::Session,
     host: Arc<dyn host::Host>,
 ) -> Result<Evaluation, StartError> {
+    // A program that declares Ratio tools needs a host that offers their schemas beside the
+    // engine's (`HOST_API_VERSION` 7, R-HL/S1): refused at load, before anything runs.
+    if !prepared.tools.is_empty() && !host.offers_ratio_tools() {
+        return Err(StartError::RatioTools);
+    }
     Machine::with_session(prepared, entry, args, limits, cancel, session)
         .map(|m| Evaluation::with_host(m, host))
 }

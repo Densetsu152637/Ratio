@@ -2086,6 +2086,9 @@ impl Scheduler {
         let invalid = |message: String| HostError::Invalid { message };
         let results = results.map_err(invalid)?;
         let args = bridge::named_args(req);
+        // A routed dispatch (R-HL/S1): the host must give back each result it was handed.
+        let answered = crate::host::answered_in(&args)?;
+        crate::ratio_tools::check_echo(&answered, &results).map_err(invalid)?;
         let find = |name: &str| args.iter().find(|(n, _)| &**n == name).map(|(_, x)| x);
         let all = &*req.builtin == "tools.dispatch_all";
         let calls = if all {

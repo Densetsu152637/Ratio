@@ -183,12 +183,21 @@ fn write_package(
                     w.out.push_str(" fn ");
                     w.func(f);
                 }
-                ItemKind::Harness { func, config } => {
+                ItemKind::Harness { func, config, tool } => {
                     w.out.push_str(" harness ");
                     w.func(func);
                     if let Some(c) = config {
                         w.out.push_str(" (config ");
                         w.expr(c);
+                        w.out.push(')');
+                    }
+                    // An additive kind (R-HL/S1): only a `tool` declaration writes it, so every
+                    // other package's form and hash are unchanged (no `IR_VERSION` bump).
+                    if let Some(t) = tool {
+                        w.out.push_str(" (tool ");
+                        w.out.push_str(&quote(&t.name));
+                        w.out.push(' ');
+                        w.out.push_str(&quote(&t.description));
                         w.out.push(')');
                     }
                 }

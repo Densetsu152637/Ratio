@@ -66,6 +66,10 @@ pub struct HarnessInfo {
     /// models"): it is not `pub`, it is an entry, or a parameter is not schema-able or holds
     /// trusted text (`Str`, `UserText`, `Brief`, `TrustedPrompt`), chapter 07.
     pub runnable_by_models: Result<(), String>,
+    /// For a `tool` declaration (R-HL/S1), the name a model calls it by
+    /// (`ratio__<package>__<tool>`); `None` for a plain harness. A host shows a tool's
+    /// `summary` (what its closure can do) before it approves it.
+    pub tool: Option<String>,
     /// What it may do and the trust sites it reaches.
     pub summary: Summary,
 }
@@ -212,6 +216,9 @@ impl Checked {
                     params,
                     returns,
                     runnable_by_models: runnable,
+                    tool: decl
+                        .tool
+                        .then(|| module.package.name.tool_name(&decl.name.name)),
                     summary: self
                         .summary(ModuleId(m), index)
                         .cloned()

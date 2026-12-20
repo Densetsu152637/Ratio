@@ -67,6 +67,10 @@ pub(crate) fn from_user(builtin: &str) -> bool {
 /// carries the call site's package as `package` (chapter 06; the host reads
 /// `[harness.settings."<package>"]`).
 fn injected(builtin: &str, index: usize) -> Option<Arc<str>> {
+    if crate::ratio_tools::answered_index(builtin) == Some(index) {
+        // A dispatch's routed calls' results (R-HL/S1, `HOST_API_VERSION` 7).
+        return Some(Arc::from("answered"));
+    }
     (builtin == "meta.setting" && index == 1).then(|| Arc::from("package"))
 }
 
@@ -510,11 +514,17 @@ fn count_call(req: &EffectRequest, args: &[(Arc<str>, Value)]) -> Option<Call> {
     }
 }
 
-/// The tools a `model.chat` offers: its `tools` argument met with the frame's tool set, `None`
-/// when it passes none. An argument that is not a set of names offers nothing.
-fn offered_tools(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> Option<crate::frame::ToolSet> {
+/// The tools a `model.chat` offers: its `tools` argument, without the names offered as Ratio
+/// tools (`ratio`, R-HL/S1), met with the frame's tool set, `None` when it passes none. An
+/// argument that is not a set of names offers nothing.
+fn offered_tools(
+    frame: &FrameCtx,
+    args: &[(Arc<str>, Value)],
+    ratio: &[super::RatioTool],
+) -> Option<crate::frame::ToolSet> {
     let v = arg(args, "tools").filter(|t| !t.is_none())?;
-    let set = crate::frame::config::tool_set(v, "tools")
+    let v = crate::ratio_tools::engine_names(v, ratio);
+    let set = crate::frame::config::tool_set(&v, "tools")
         .unwrap_or_else(|_| crate::frame::ToolSet::none());
     Some(set.meet(&frame.scope.tools))
 }
@@ -553,7 +563,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
             .and_then(|c| u64::try_from(c).ok())
             .unwrap_or(0);
         let max_tokens = max_tokens_of(&args);
-        let tools = offered_tools(&req.frame, &args);
+        let tools = offered_tools(&req.frame, &args, &req.ratio_tools);
         let thinking_cap = thinking_cap_of(&req.frame, &args);
         return Call::Chat(
             super::ConvId(conv),
@@ -569,6 +579,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
                 secret: false,
                 tools,
                 thinking_cap,
+                ratio_tools: req.ratio_tools.clone(),
             },
         );
     }
@@ -602,6 +613,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
                 // `chat_as` asks for a `T` with no tools offered (chapter 06).
                 tools: Some(crate::frame::ToolSet::none()),
                 thinking_cap,
+                ratio_tools: Vec::new(),
             },
         );
     }

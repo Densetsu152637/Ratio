@@ -37,6 +37,15 @@ pub(super) fn starts_with_word(s: &str, word: &str) -> bool {
         .is_some_and(|rest| !rest.chars().next().is_some_and(is_ident_continue))
 }
 
+/// `name (` after the word `tool`: a tool declaration's name and parameter list (R-HL/S1).
+pub(super) fn tool_head_ahead(s: &str) -> bool {
+    if !s.starts_with(is_ident_start) {
+        return false;
+    }
+    let len = s.chars().take_while(|c| is_ident_continue(*c)).count();
+    skip_trivia(s.get(len..).unwrap_or("")).starts_with('(')
+}
+
 /// `name :` (a parameter) as opposed to a type.
 pub(super) fn named_param(s: &str) -> bool {
     if !s.starts_with(is_ident_start) {

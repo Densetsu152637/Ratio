@@ -300,12 +300,6 @@ pub fn decode_arguments(
         Fault::Invalid(m) => ArgumentsError::NotAnObject(m),
         other => ArgumentsError::NotAnObject(format!("{other:?}")),
     })?;
-    let Repr::Json(node) = &json.repr else {
-        return Err(ArgumentsError::NotAnObject("not JSON".to_owned()));
-    };
-    let Json::Object(entries) = &node.node else {
-        return Err(ArgumentsError::NotAnObject("not an object".to_owned()));
-    };
     // The reader keeps one value of a repeated key; a model's arguments may not repeat one.
     if let Some((index, key)) = repeated_key(arguments) {
         return Err(match sig.params.iter().find(|(n, _, _)| *n == key) {
@@ -313,6 +307,30 @@ pub fn decode_arguments(
             None => ArgumentsError::Unknown { key_index: index },
         });
     }
+    decode_object(p, &heap, entry, &json)
+}
+
+/// [`decode_arguments`] of arguments already read as a JSON value (a Ratio tool's call, whose
+/// arguments the interpreter read when the reply arrived, R-HL/S1), on `heap`: the same
+/// offerability check, the same decoding through the parameters' schemas, the same refusals.
+///
+/// # Errors
+///
+/// See [`ArgumentsError`].
+pub(crate) fn decode_object(
+    p: &Prepared,
+    heap: &Heap,
+    entry: Entry,
+    json: &Value,
+) -> Result<Vec<Value>, ArgumentsError> {
+    offerable(p, entry)?;
+    let sig = &p.signatures[&entry.0];
+    let Repr::Json(node) = &json.repr else {
+        return Err(ArgumentsError::NotAnObject("not JSON".to_owned()));
+    };
+    let Json::Object(entries) = &node.node else {
+        return Err(ArgumentsError::NotAnObject("not an object".to_owned()));
+    };
     let mut given: Vec<Option<Value>> = vec![None; sig.params.len()];
     for (k, (key, value)) in entries.iter().enumerate() {
         let name = key.as_text().unwrap_or("");
@@ -325,7 +343,7 @@ pub fn decode_arguments(
                 param: param.clone(),
             });
         }
-        match crate::json::decode(p, &heap, value, *ty) {
+        match crate::json::decode(p, heap, value, *ty) {
             Ok(Ok(v)) => given[i] = Some(v),
             Ok(Err(violations)) => {
                 return Err(ArgumentsError::Mismatch {

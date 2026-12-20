@@ -329,7 +329,7 @@ impl Dump {
     }
 
     fn harness_decl(&mut self, decl: &HarnessDecl) {
-        self.node("harness", |d| {
+        self.node(if decl.tool { "tool" } else { "harness" }, |d| {
             d.name(&decl.name);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);

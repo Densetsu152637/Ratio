@@ -426,7 +426,7 @@ impl Printer {
                 self.where_block(decl.where_.as_ref());
             }
             ItemKind::Harness(decl) => {
-                self.w("harness ");
+                self.w(if decl.tool { "tool " } else { "harness " });
                 self.ident(&decl.name);
                 self.params(&decl.params);
                 self.ret_type(decl.ret.as_ref());

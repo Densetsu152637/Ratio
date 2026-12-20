@@ -148,6 +148,7 @@ fn an_answer_the_recording_cannot_write_is_an_error() {
         occurrence: 0,
         in_defer: false,
         model: None,
+        ratio_tools: Vec::new(),
     };
     let answer = Ok(samples(&p).pop().unwrap());
     let err = tape.answered(&req, &answer).unwrap_err();

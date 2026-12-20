@@ -546,6 +546,10 @@ impl Host for Guard {
         Arc::clone(&self.inner).call_tool(frame, cx, call)
     }
 
+    fn offers_ratio_tools(&self) -> bool {
+        self.inner.offers_ratio_tools()
+    }
+
     fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
         let c = self.inner.tool_class(frame, tool);
         // A class that breaks the contract is treated as the unlisted one.
@@ -597,11 +601,12 @@ impl Host for Guard {
             return refused(refusal("a hosted model"));
         }
         // A request that offers no tools (`model.chat_as`'s, or a `model.chat` offering the
-        // empty set) takes no tool calls.
-        let offers_none = req
-            .tools
-            .as_ref()
-            .is_some_and(crate::frame::ToolSet::is_empty);
+        // empty set and no Ratio tool) takes no tool calls.
+        let offers_none = req.ratio_tools.is_empty()
+            && req
+                .tools
+                .as_ref()
+                .is_some_and(crate::frame::ToolSet::is_empty);
         let name = req.builtin.to_string();
         let fut = Arc::clone(&self.inner).chat(frame, cx, conv, req);
         if offers_none {

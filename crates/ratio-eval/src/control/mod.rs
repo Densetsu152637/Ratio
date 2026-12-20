@@ -255,7 +255,13 @@ pub(crate) struct Shared {
     /// The main conversation's handles `context.main()` returned in this turn (stage 21: an
     /// authored frame that is not a `@task` entry may not reach them).
     pub main_convs: Mutex<Vec<Value>>,
+    /// The Ratio tools (R-HL/S1) the last `model.chat` on each conversation offered, by its
+    /// handle: the only ones a dispatch of that reply's calls routes to.
+    pub ratio_offers: Mutex<RatioOffers>,
 }
+
+/// Per conversation handle, the Ratio tools its last `model.chat` offered: name and harness.
+pub(crate) type RatioOffers = std::collections::HashMap<i64, Vec<(Arc<str>, u32)>>;
 
 impl Shared {
     pub(crate) fn notice(&self, text: String) {

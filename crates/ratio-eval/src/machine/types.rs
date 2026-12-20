@@ -171,6 +171,8 @@ pub struct EffectRequest {
     /// A model call's rendered request (stage 12): every model call a `model.*` or `think.*`
     /// built-in makes carries one.
     pub model: Option<Arc<crate::model::ModelSpec>>,
+    /// The Ratio tools a `model.chat` offers (R-HL/S1); empty for every other effect.
+    pub ratio_tools: Vec<crate::host::RatioTool>,
 }
 
 impl EffectRequest {

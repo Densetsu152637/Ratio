@@ -933,6 +933,10 @@ impl Host for TestingHost {
         Box::pin(async move { r.map(|value| ToolOutcome { value }) })
     }
 
+    fn offers_ratio_tools(&self) -> bool {
+        self.inner.offers_ratio_tools()
+    }
+
     /// Every tool is `abort`: none runs, so none has work to drain.
     fn tool_class(&self, _: &FrameCtx, _: &str) -> ToolClass {
         ToolClass::abort(false)

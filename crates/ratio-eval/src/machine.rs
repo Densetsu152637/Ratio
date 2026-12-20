@@ -171,6 +171,9 @@ pub enum StartError {
     NotCallable,
     /// The arguments do not fit the entry's parameters.
     Arguments,
+    /// The program declares Ratio tools (R-HL/S1) and the host does not offer their schemas
+    /// beside the engine's ([`crate::host::Host::offers_ratio_tools`]).
+    RatioTools,
 }
 
 impl std::fmt::Display for StartError {
@@ -178,6 +181,10 @@ impl std::fmt::Display for StartError {
         f.write_str(match self {
             StartError::NotCallable => "the entry is not a function the core interpreter can run",
             StartError::Arguments => "the arguments do not fit the entry's parameters",
+            StartError::RatioTools => {
+                "the program declares Ratio tools, and the host does not offer their schemas \
+                 beside the engine's tools (HOST_API_VERSION 7)"
+            }
         })
     }
 }

@@ -198,6 +198,12 @@ codes! {
     /// `format`, `steps`, `note`), or whose value is a literal outside 1 to 9 (chapter 05,
     /// "Fitting a prompt"). The number is a placeholder that root assigns at merge.
     PriorityClause => "C0059",
+    /// A `tool` declaration a model cannot be offered (R-HL/S1, chapter 06, *Ratio tools*): not
+    /// `pub`, an entry (`@turn`, `@task`), a parameter whose type holds
+    /// trusted text, a secret or a `Quote` or has no JSON form, a result with no JSON form or
+    /// holding a secret, a name (`ratio__<package>__<tool>`) over 64 bytes, or a name another
+    /// tool of the program has.
+    ToolDecl => "C0060",
 }
 
 impl Code {

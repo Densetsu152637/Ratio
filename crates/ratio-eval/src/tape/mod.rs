@@ -2405,6 +2405,10 @@ impl Host for TapeHost {
         Arc::clone(&self.inner).call_tool(frame, cx, call)
     }
 
+    fn offers_ratio_tools(&self) -> bool {
+        self.inner.offers_ratio_tools()
+    }
+
     fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
         self.inner.tool_class(frame, tool)
     }
@@ -2576,6 +2580,24 @@ fn chat_args(conv: ConvId, c: &ChatRequest) -> Vec<(Arc<str>, Value)> {
     }
     if let Some(s) = &c.schema {
         a.push((Arc::from("~schema"), Value::text(s)));
+    }
+    // The Ratio tools offered (R-HL/S1): written only when there are some, so a request
+    // without them keeps the digest it always had.
+    if !c.ratio_tools.is_empty() {
+        let mut offered = String::new();
+        for t in &c.ratio_tools {
+            use std::fmt::Write as _;
+            let _ = writeln!(
+                offered,
+                "{} {} {}",
+                t.name,
+                t.parameters,
+                t.description.len()
+            );
+            offered.push_str(&t.description);
+            offered.push('\n');
+        }
+        a.push((Arc::from("~ratio_tools"), Value::text(&offered)));
     }
     if c.instructions.is_some() || c.schema.is_some() || c.attempt > 0 || c.require_schema {
         let mut flags = format!("a{}", c.attempt);

@@ -209,6 +209,7 @@ fn the_type_taint_and_authored_corpora_check_as_expected() {
     for (dir, source) in [
         ("types", Source::User),
         ("taint", Source::User),
+        ("tools", Source::User),
         ("authored", Source::Authored(Area::Session)),
     ] {
         let mut count = 0;

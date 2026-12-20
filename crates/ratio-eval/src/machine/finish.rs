@@ -498,6 +498,17 @@ impl Machine {
         if let Some(e) = self.authored_main(name, &args, loc) {
             return self.fail(e);
         }
+        // A dispatch of calls that include Ratio tools (R-HL/S1) runs as a routing task.
+        if let Some(task) = self.route_task(name, &args, n.site) {
+            self.ctl.push(K::Task {
+                task,
+                class: Class::Const,
+                n: 0,
+                loc,
+            });
+            self.drive_task(p, Resume::Start);
+            return;
+        }
         // A `model` or `think` built-in that asks a model runs as a task (stage 12).
         let secrets = self.frames.top().ctx.scope.sees.has(SeesItem::Secrets);
         let sampling = self.frames.top().ctx.settings.sampling.clone();

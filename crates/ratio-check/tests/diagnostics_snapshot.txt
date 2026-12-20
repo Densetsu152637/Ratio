@@ -1,3 +1,4 @@
+authored/err-authored-tool.ratio main.ratio C0060 8:15 the tool `echo` cannot be offered to models: its parameter `x` holds trusted text (`Str`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
 authored/err-context-main.ratio main.ratio C0047 21:51 a configuration record takes no `..` spread: write each field
 authored/err-meta-harness-result.ratio main.ratio C0045 13:16 `harness` may load an authored harness here, whose result reaches the caller untrusted: write the harness type's result as `Untrusted<{ verdict: Str }>`
 authored/err-sinks.ratio main.ratio C0035 11:12 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
@@ -756,6 +757,25 @@ taint/warn-needs-lookup-guard.ratio main.ratio C0053 13:12 this `trust` is guard
 taint/warn-needs-lookup-guard.ratio main.ratio C0039 21:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 taint/warn-stated-guard.ratio main.ratio C0039 10:15 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 tests/script-in-const.ratio main.ratio C0016 6:22 calling `eval.script_model` makes effects, which a constant expression may not do
+tools/err-tool-collision lib.ratio C0060 4:10 the tool `find` is offered as `ratio__app__find`, which a tool in `user:app main.ratio` is offered as too
+tools/err-tool-decl.ratio main.ratio C0060 12:6 the tool `private` must be `pub`: it is offered to models
+tools/err-tool-decl.ratio main.ratio C0060 14:1 the tool `entry` may not be an entry (`@task`): a model calls it as a function
+tools/err-tool-decl.ratio main.ratio C0024 17:10 the harness `no_result` needs a return type: a harness signature is a contract
+tools/err-tool-decl.ratio main.ratio C0060 19:34 the tool `gives_prompt` cannot be offered to models: its result has no JSON form to show the model (it is a prompt)
+tools/err-tool-decl.ratio main.ratio C0060 21:34 the tool `gives_secret` cannot be offered to models: its result holds a `Secret`, which never goes back to a model
+tools/err-tool-decl.ratio main.ratio C0060 23:10 the tool `a_name_far_too_long_to_offer_to_any_model_api_at_all_whatever` is offered as `ratio__app__a_name_far_too_long_to_offer_to_any_model_api_at_all_whatever`, which is longer than 64 bytes
+tools/err-tool-params.ratio main.ratio C0060 21:15 the tool `text` cannot be offered to models: its parameter `x` holds trusted text (`Str`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 23:15 the tool `user` cannot be offered to models: its parameter `x` holds trusted text (`UserText`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 25:16 the tool `brief` cannot be offered to models: its parameter `x` holds trusted text (`Brief`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 27:17 the tool `system` cannot be offered to models: its parameter `x` has no JSON form a model could write (it is a prompt)
+tools/err-tool-params.ratio main.ratio C0060 29:15 the tool `deep` cannot be offered to models: its parameter `x` holds trusted text (`{ inner: { deep: [Str?] } }`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 31:15 the tool `keys` cannot be offered to models: its parameter `x` holds trusted text (`Map<Str, Int>`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 33:18 the tool `payload` cannot be offered to models: its parameter `x` holds trusted text (`Choice`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 35:39 the tool `defaulted` cannot be offered to models: its parameter `wording` holds trusted text (`Str`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 37:19 the tool `prompted` cannot be offered to models: its parameter `x` has no JSON form a model could write (it is a prompt)
+tools/err-tool-params.ratio main.ratio C0060 39:17 the tool `secret` cannot be offered to models: its parameter `x` is a `Secret`, which a model's JSON never is
+tools/err-tool-params.ratio main.ratio C0060 41:19 the tool `function` cannot be offered to models: its parameter `f` has no JSON form a model could write (it is a function or harness)
+tools/err-tool-params.ratio main.ratio C0060 43:16 the tool `quote` cannot be offered to models: its parameter `q` holds a `Quote`, which a model's JSON cannot give: only checking a reply against its evidence makes one
 types/constants-scheduler.ratio main.ratio C0016 10:11 calling `par` makes effects, which a constant expression may not do
 types/constants-scheduler.ratio main.ratio C0016 11:11 calling `timeout` makes effects, which a constant expression may not do
 types/constants-scheduler.ratio main.ratio C0016 13:20 calling `timeout` makes effects, which a constant expression may not do

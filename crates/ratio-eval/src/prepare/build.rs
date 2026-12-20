@@ -144,6 +144,7 @@ fn skeleton(program: &ir::Program, enums: Vec<PEnum>, rt: Runtime) -> Prepared {
             c
         },
         signatures: HashMap::new(),
+        tools: std::collections::BTreeMap::new(),
         authored: program
             .packages
             .iter()
@@ -176,7 +177,10 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
     p.number_items();
     p.prepare_items();
     p.record_signatures();
-    p.finish()
+    let tools = p.tool_decls();
+    let mut out = p.finish()?;
+    out.tools = crate::ratio_tools::tool_table(&out, tools)?;
+    Ok(out)
 }
 
 impl Preparer<'_> {
@@ -227,7 +231,7 @@ impl Preparer<'_> {
         let name: Arc<str> = Arc::from(item.name.as_str());
         match &item.kind {
             ir::ItemKind::Fn(f) => PItemKind::Func(self.func(f, FuncKind::Fn, Arc::clone(&name))),
-            ir::ItemKind::Harness { func, config } => {
+            ir::ItemKind::Harness { func, config, .. } => {
                 let f = self.func(func, FuncKind::Harness, Arc::clone(&name));
                 let config = config.as_ref().map(|c| self.config_expr(c));
                 self.out.funcs[f as usize].config = config;
@@ -245,6 +249,33 @@ impl Preparer<'_> {
                 slots: *slots,
             },
         }
+    }
+
+    /// Each `tool` declaration (R-HL/S1) with its harness's item index.
+    fn tool_decls(&self) -> Vec<(u32, ir::ToolDecl)> {
+        let mut out = Vec::new();
+        for (mi, m) in self.program.modules.iter().enumerate() {
+            for (ii, item) in m.items.iter().enumerate() {
+                let Some(ir::Item {
+                    kind:
+                        ir::ItemKind::Harness {
+                            tool: Some(decl), ..
+                        },
+                    ..
+                }) = item
+                else {
+                    continue;
+                };
+                let id = ir::ItemId {
+                    module: u32::try_from(mi).unwrap_or(u32::MAX),
+                    item: u32::try_from(ii).unwrap_or(u32::MAX),
+                };
+                if let Some(&index) = self.item_index.get(&id) {
+                    out.push((index, decl.clone()));
+                }
+            }
+        }
+        out
     }
 
     /// Records each signature against its item, and the packages' task entries.

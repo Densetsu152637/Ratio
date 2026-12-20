@@ -357,6 +357,8 @@ pub struct ScriptedHost {
     strict: AtomicBool,
     /// The wall clock: UTC microseconds, advanced a millisecond at every reading.
     wall: std::sync::atomic::AtomicI64,
+    /// Plays a host that does not offer Ratio tools (`HOST_API_VERSION` 7, R-HL/S1).
+    no_ratio_tools: AtomicBool,
 }
 
 /// The scripted wall clock's first reading: 2026-01-01T00:00:00Z.
@@ -370,6 +372,12 @@ impl std::fmt::Debug for ScriptedHost {
 
 impl ScriptedHost {
     /// A host for a session with `scope`, whose frame paths start with `root`.
+    /// Plays a host that does not offer Ratio tools (R-HL/S1): a program that declares one is
+    /// refused at load.
+    pub fn refuse_ratio_tools(&self) {
+        self.no_ratio_tools.store(true, Ordering::SeqCst);
+    }
+
     #[must_use]
     pub fn new(root: &str, scope: Scope) -> ScriptedHost {
         let mut st = State::default();
@@ -396,6 +404,7 @@ impl ScriptedHost {
             lax_decoding: std::sync::atomic::AtomicU8::new(0),
             strict: AtomicBool::new(false),
             wall: std::sync::atomic::AtomicI64::new(WALL_START),
+            no_ratio_tools: AtomicBool::new(false),
         }
     }
 
@@ -1051,6 +1060,19 @@ impl ScriptedHost {
             finished: None,
         });
         let index = lock(&self.st).seen.len() - 1;
+        // A dispatch whose calls the interpreter routed to Ratio tools (R-HL/S1): their results
+        // are appended as given; only the other calls run (a dispatch that runs none needs no
+        // scope).
+        let answered = call.answered()?;
+        if !answered.is_empty() {
+            let calls = call.tool_calls()?;
+            if calls
+                .iter()
+                .all(|c| answered.iter().any(|a| a.call_id == c.id))
+            {
+                return Ok(ToolOutcome::results(&answered));
+            }
+        }
         // The engine's own checks: the frame's scope, then secrecy from the flag.
         if let Some(e) = self
             .refuse_scope(&frame, &tool)
@@ -1092,7 +1114,19 @@ impl ScriptedHost {
         if let Err(HostError::Cancelled(o)) = &r {
             lock(&self.st).ended.push((key, *o));
         }
-        r
+        if answered.is_empty() {
+            return r;
+        }
+        // The other calls' scripted results, with the routed ones beside them.
+        r.and_then(|out| {
+            let mut all = answered;
+            match crate::host::tools_read_results(&out.value) {
+                Some(Ok(rs)) => all.extend(rs),
+                Some(Err(message)) => return Err(HostError::Invalid { message }),
+                None => return Ok(out),
+            }
+            Ok(ToolOutcome::results(&all))
+        })
     }
 
     async fn dispatch(
@@ -1485,6 +1519,10 @@ impl Host for ScriptedHost {
         call: ToolInvocation,
     ) -> HostFuture<Result<ToolOutcome, HostError>> {
         Box::pin(self.run_tool(frame, cx, call))
+    }
+
+    fn offers_ratio_tools(&self) -> bool {
+        !self.no_ratio_tools.load(Ordering::SeqCst)
     }
 
     fn tool_class(&self, _: &FrameCtx, tool: &str) -> ToolClass {

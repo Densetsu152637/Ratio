@@ -170,6 +170,10 @@ pub struct HarnessDecl {
     pub body: Block,
     /// `where { let … }` after the body.
     pub where_: Option<Block>,
+    /// Declared with `tool` rather than `harness` (R-HL/S1): a harness a model can call as a
+    /// tool, offered under `ratio__<package>__<name>`. Every rule of a harness applies; the
+    /// checker adds the tool rules (`C0060`).
+    pub tool: bool,
 }
 
 /// A `prompt` declaration: a parameterised prompt body.

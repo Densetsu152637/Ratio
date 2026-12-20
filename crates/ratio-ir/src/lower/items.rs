@@ -3,7 +3,7 @@
 use super::{Lowerer, Res_, internal};
 use crate::ir::{
     AssignOp, Expr, ExprKind, Func, Item, ItemId, ItemKind, Param, Pattern, PlaceStep, Signature,
-    Stmt,
+    Stmt, ToolDecl,
 };
 use ratio_check::{Key, Res, Ty};
 use ratio_names::ModuleId;
@@ -114,6 +114,15 @@ fn write_type(t: &ast::Type, out: &mut String, depth: usize) {
     }
 }
 
+/// A tool's description: its documentation lines, each without its one leading space, joined
+/// by line ends.
+fn tool_description(docs: &[ast::Doc]) -> String {
+    docs.iter()
+        .map(|d| d.text.strip_prefix(' ').unwrap_or(&d.text))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl Lowerer<'_> {
     pub(super) fn item(&mut self, index: usize, item: &ast::Item) -> Res_<Option<Item>> {
         let attrs = item.attrs.iter().map(|a| a.name.name.clone()).collect();
@@ -140,7 +149,17 @@ impl Lowerer<'_> {
                     captures: frame.captures,
                     body,
                 };
-                (d.name.name.clone(), ItemKind::Harness { func, config })
+                let tool = d.tool.then(|| ToolDecl {
+                    name: self.loaded.modules[self.module.0]
+                        .package
+                        .name
+                        .tool_name(&d.name.name),
+                    description: tool_description(&item.docs),
+                });
+                (
+                    d.name.name.clone(),
+                    ItemKind::Harness { func, config, tool },
+                )
             }
             ast::ItemKind::Prompt(d) => {
                 self.push_frame();

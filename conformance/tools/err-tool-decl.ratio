@@ -1,0 +1,23 @@
+// expect: check-error C0060 at 12:6
+// expect: check-error C0060 at 14:1
+// expect: check-error C0024 at 17:10
+// expect: check-error C0060 at 19:34
+// expect: check-error C0060 at 21:34
+// expect: check-error C0060 at 23:10
+
+// A tool is offered to models, so it must be `pub`, never an entry, declare its result, have
+// a result with a JSON form and no secret, and a name a model API accepts (at most 64 bytes).
+// (A missing result is the harness rule `C0024`.)
+
+tool private(x: Int) -> Int { x }
+
+@task
+pub tool entry(x: Int) -> Int { x }
+
+pub tool no_result(x: Int) { x }
+
+pub tool gives_prompt(x: Int) -> Prompt { prompt { task "x" } }
+
+pub tool gives_secret(x: Int) -> Secret<Str> { raise fail("t", "no secret here") }
+
+pub tool a_name_far_too_long_to_offer_to_any_model_api_at_all_whatever(x: Int) -> Int { x }

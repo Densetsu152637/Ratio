@@ -118,6 +118,10 @@ impl Host for NoteHost {
         Arc::clone(&self.inner).call_tool(frame, cx, call)
     }
 
+    fn offers_ratio_tools(&self) -> bool {
+        self.inner.offers_ratio_tools()
+    }
+
     fn tool_class(&self, frame: &crate::frame::FrameCtx, tool: &str) -> crate::host::ToolClass {
         self.inner.tool_class(frame, tool)
     }
