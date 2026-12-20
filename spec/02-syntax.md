@@ -557,8 +557,8 @@ of the table below and refuses every other built-in the file names with `C0065`.
 changes. A Lite file parses, resolves, type-checks, lowers and runs exactly as the same file
 without the field: the dialect is not part of the IR, so its hash is the same, and a Lite file
 can only be refused where the full language would accept it, never accepted where it would not.
-A value that is neither `lite` nor `full` (a string, a path, a name other than these two) is
-`C0065` at the value.
+A value that is neither `lite` nor `full` (a string, a path, a name other than these two), and a
+second `dialect` field, are `C0065` at the value.
 
 ```text
 meta { name: "scan", version: "1.0.0", description: "Reads a file", dialect: lite }
@@ -592,14 +592,26 @@ checker's own (`ratio_check::dialect::LITE_BUILTINS`), and every entry is a buil
 | `eval` | `expect`, `metric` |
 | prelude functions | `assert`, `assert_eq`, `ensure`, `fail` |
 
+**Tool names and frame configuration.** Lite also restricts what the file may *name*, not only
+the built-ins it calls. In a `ToolName` or `ToolSet` position (a frame's `tools`, a `need` or
+`want` entry, the `tools` of `model.chat` and `model.loop`, the names given to `tools.narrow`) a
+Lite file may write only `read_file`, `list_dir`, `glob` and `grep`, as a bare name or a string;
+any other tool, any pattern (`"*"`, `"mcp__x__*"`), and any `tool` item of the file or of an
+import is `C0065` at the name. A Lite file declares no `tool` of its own: the declaration is
+`C0065` at the tool's name. In a configuration record (a harness's `with { … }` and a call's
+`with` override) `context` is `fresh` or `none` (`main`, `fork` and any value the checker cannot
+resolve are `C0065`) and `sees` is empty or `none` (any other `sees` is `C0065`), so a Lite
+entry never takes the session's conversation or its ambient reads by what it writes. An entry's
+default context and `sees`, where the file writes none, are the frame's, chapter 04.
+
 **What Lite leaves out, by family.** Each is refused with `C0065`, and a conformance file
 (`conformance/dialect/`) pins each:
 
 - other agents, conversations and the session: `agents`, `context` beyond the two above (the main
   conversation, forks, extra conversations), `session`, `memory`;
 - loading, listing and writing harnesses, and introspection of frames: `meta`;
-- every write, command, network, browser, MCP and plugin tool: `tools` beyond the five read
-  tools and `narrow`;
+- every write, command, network, browser, MCP and plugin tool, whether called (`tools`
+  beyond the five read tools and `narrow`) or named in a tool set (above);
 - the trust sites: `trust`, `as_task`, `declassify`;
 - concurrency, retries, timeouts and caching: `par`, `race`, `par_map`, `retry`, `timeout`,
   `cached`, `memo`, `once`, `rate_limit`;

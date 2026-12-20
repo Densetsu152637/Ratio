@@ -1,0 +1,5 @@
+// expect: check-error C0065 at 3:105
+
+meta { name: "lite-twice", version: "1.0.0", description: "Two dialect fields", dialect: full, dialect: lite }
+
+fn nothing() -> Int { 0 }

@@ -19,6 +19,8 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
   (`ratio_check::dialect::LITE_BUILTINS`). A strict subset: the same file without the field
   checks, lowers (same IR and closure hashes) and runs identically. `ratio doc --dialect lite`
   prints a reference of at most 2,000 tokens generated from the checker's tables.
+  A Lite file also names only the four read tools in tool positions (no pattern, no `tool` item),
+  writes `context` as `fresh` or `none` and `sees` empty, and has one `dialect` field (`C0065`).
 - Ratio tools (R-HL/S1, spec draft 0.50): a harness declared with `tool` (`pub tool name(…) -> R`)
   is a tool a model calls, named `ratio__<package>__<tool>`. Checked statically for every source
   (`C0060`: `pub`, not an entry, `run_harness`'s parameter rules, a result with a JSON form and

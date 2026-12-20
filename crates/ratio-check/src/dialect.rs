@@ -15,12 +15,13 @@
 
 use ratio_names::ModuleId;
 use ratio_syntax::Span;
-use ratio_syntax::ast::{ExprKind, FieldInit};
+use ratio_syntax::ast::{Expr, ExprKind, FieldInit, ItemKind, Lit, RecordLit};
 
+use crate::body::Body;
 use crate::builtins;
 use crate::check::{Checker, item_name};
 use crate::diag::Code;
-use crate::tables::{ItemRef, Origin};
+use crate::tables::{ItemRef, Key, Origin, Res};
 
 /// The built-ins the Lite dialect admits, named as a program writes them: `module.name`, and a
 /// bare name for the `control` built-ins in scope without a prefix. This is the only list: the
@@ -77,6 +78,10 @@ pub const LITE_BUILTINS: &[&str] = &[
     "fail",
 ];
 
+/// The tools a Lite file may name in a `ToolName` or `ToolSet` position: the read tools,
+/// exactly (no pattern, no other engine, MCP or Ratio tool).
+pub const LITE_TOOLS: &[&str] = &["read_file", "list_dir", "glob", "grep"];
+
 /// The code a refused built-in or a bad `dialect` value is reported under.
 pub const DIALECT_CODE: &str = "C0065";
 
@@ -93,20 +98,24 @@ pub(crate) fn dialect_of(module: &ratio_syntax::ast::Module) -> Result<(Dialect,
     let Some(meta) = &module.meta else {
         return Ok((Dialect::Full, module.span));
     };
+    let mut found = None;
     for field in &meta.fields {
-        match field {
-            FieldInit::Field { name, value } if name.name == "dialect" => {
-                return match &value.kind {
-                    ExprKind::Name(n) if n.name == "lite" => Ok((Dialect::Lite, value.span)),
-                    ExprKind::Name(n) if n.name == "full" => Ok((Dialect::Full, value.span)),
-                    _ => Err(value.span),
-                };
-            }
+        let (span, dialect) = match field {
+            FieldInit::Field { name, value } if name.name == "dialect" => match &value.kind {
+                ExprKind::Name(n) if n.name == "lite" => (value.span, Dialect::Lite),
+                ExprKind::Name(n) if n.name == "full" => (value.span, Dialect::Full),
+                _ => return Err(value.span),
+            },
             FieldInit::Shorthand(name) if name.name == "dialect" => return Err(name.span),
-            _ => {}
+            _ => continue,
+        };
+        // A second `dialect` field is refused: which one wins must not depend on order.
+        if found.is_some() {
+            return Err(span);
         }
+        found = Some((dialect, span));
     }
-    Ok((Dialect::Full, meta.span))
+    Ok(found.unwrap_or((Dialect::Full, meta.span)))
 }
 
 /// The name of a built-in as [`LITE_BUILTINS`] spells it.
@@ -128,6 +137,85 @@ impl Checker<'_> {
             .map_or(Dialect::Full, |(dialect, _)| dialect)
     }
 
+    /// Whether `origin` is a module written in the Lite dialect.
+    fn is_lite(&self, origin: Origin) -> bool {
+        matches!(origin, Origin::Module(m) if self.dialect_at(m) == Dialect::Lite)
+    }
+
+    /// `C0065` where a Lite file names a tool in a `ToolName` or `ToolSet` position other than
+    /// the four read tools (a pattern, a write, command, network or MCP tool, and the file's own
+    /// `tool` items included): `tool` is the name as written or as a model would call it.
+    pub(crate) fn dialect_tool(&mut self, origin: Origin, tool: &str, span: Span) {
+        if !self.is_lite(origin) || LITE_TOOLS.contains(&tool) {
+            return;
+        }
+        self.report(
+            origin,
+            Code::Dialect,
+            span,
+            format!(
+                "`{tool}` is not a tool the Lite dialect may name: it names only {} (chapter 02, \
+                 \"Dialects\")",
+                LITE_TOOLS.join(", ")
+            ),
+        );
+    }
+
+    /// `C0065` on what a Lite file's configuration literal widens: a `context` other than
+    /// `fresh` or `none` (`main`, `fork`, anything not resolved) and a `sees` that is not empty.
+    pub(crate) fn dialect_config(&mut self, b: &Body, config: &RecordLit) {
+        let origin = b.origin();
+        if !self.is_lite(origin) {
+            return;
+        }
+        for f in &config.fields {
+            let (name, value) = match f {
+                FieldInit::Field { name, value } => (name, Some(value)),
+                FieldInit::Shorthand(name) => (name, None),
+                FieldInit::Spread(_) => continue,
+            };
+            let refused = match (name.name.as_str(), value) {
+                ("context", Some(v)) => !self.is_lite_context(b, v),
+                ("sees", Some(v)) => {
+                    !matches!(&v.kind, ExprKind::Lit(Lit::None))
+                        && !matches!(&v.kind, ExprKind::Record(r) if r.fields.is_empty())
+                }
+                ("context" | "sees", None) => true,
+                _ => false,
+            };
+            if refused {
+                self.report(
+                    origin,
+                    Code::Dialect,
+                    name.span,
+                    format!(
+                        "the Lite dialect writes `context` as `fresh` or `none` and `sees` empty: \
+                         this `{}` would reach the session or the main conversation (chapter 02, \
+                         \"Dialects\")",
+                        name.name
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Whether `v` is `fresh`, `none` or the literal `none`: a context a Lite file may declare.
+    fn is_lite_context(&mut self, b: &Body, v: &Expr) -> bool {
+        if matches!(&v.kind, ExprKind::Lit(Lit::None)) {
+            return true;
+        }
+        let want = self.known_type("ContextMode");
+        let want = self.types.resolve(want);
+        let Some(&Res::Variant(e, i)) = self.tables[b.module.0].res.get(&Key::from(v.span)) else {
+            return false;
+        };
+        self.types.as_enum(want) == Some(e)
+            && matches!(
+                self.types.enum_def(e).variants[i].name.as_str(),
+                "fresh" | "none"
+            )
+    }
+
     /// `C0065` on a `dialect` value that names no dialect, once per module.
     pub(crate) fn dialect_rules(&mut self) {
         let loaded = self.loaded;
@@ -135,13 +223,32 @@ impl Checker<'_> {
             if !self.checked.get(m).copied().unwrap_or(false) {
                 continue;
             }
+            // A Lite file declares no `tool` of its own: a model-callable tool is authority the
+            // dialect leaves to the full language.
+            if dialect_of(&module.ast).is_ok_and(|(d, _)| d == Dialect::Lite) {
+                for item in &module.ast.items {
+                    if let ItemKind::Harness(decl) = &item.kind
+                        && decl.tool
+                    {
+                        self.report(
+                            Origin::Module(ModuleId(m)),
+                            Code::Dialect,
+                            decl.name.span,
+                            format!(
+                                "the Lite dialect declares no `tool` (`{}`): a tool a model calls                                  is written in the full dialect (chapter 02, \"Dialects\")",
+                                decl.name.name
+                            ),
+                        );
+                    }
+                }
+            }
             if let Err(span) = dialect_of(&module.ast) {
                 self.report(
                     Origin::Module(ModuleId(m)),
                     Code::Dialect,
                     span,
-                    "`dialect` names `lite` or `full`, written as a bare name (chapter 02, \
-                     \"Dialects\")"
+                    "`dialect` is written once and names `lite` or `full` as a bare name \
+                     (chapter 02, \"Dialects\")"
                         .to_owned(),
                 );
             }

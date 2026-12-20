@@ -23,6 +23,11 @@ subset and not a fork.
 | Reference | `ratio doc --dialect lite`, generated from `LITE_BUILTINS` and the checker's own signature tables (about 650 tokens) | It cannot drift: a signature or an entry changes the text, and a test holds it under 2,000 tokens (one per four bytes) |
 | Diagnostic | One new code `C0065`, also for a `dialect` value that is neither `lite` nor `full` | A refusal names the built-in and says what Lite admits |
 
+| Tool names | In `ToolName`/`ToolSet` positions only `read_file`, `list_dir`, `glob`, `grep`; no pattern; no `tool` item (declaring or naming) | Review F1: a tool set is a second namespace beside the built-ins, and a model-written file must not offer write, command, network or MCP tools |
+| Frame configuration | `context` is `fresh`/`none`, `sees` empty | Review F2: `context: main` would make `context.current()` the main conversation |
+| Duplicate field | A second `dialect` is `C0065` | Review F3: order must not decide the dialect |
+| Token rule (RS10A-L2) | One token per four bytes, rounded up (the engine's fallback rate), about 650 for the reference | Named in the node outcome so "the project tokenizer" is not read as a model tokenizer |
+
 ## Rejected
 
 - **A separate grammar or a different file extension.** It would split the ecosystem; a header field

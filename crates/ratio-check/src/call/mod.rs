@@ -155,6 +155,7 @@ impl Checker<'_> {
             if !self.tool_offer_here(origin, &n, span) {
                 return TypeId::ERROR;
             }
+            self.dialect_tool(origin, &n, span);
             n
         } else {
             if let Some(module) = self.imported_tool(origin, &id.name) {
@@ -171,6 +172,7 @@ impl Checker<'_> {
                 );
                 return TypeId::ERROR;
             }
+            self.dialect_tool(origin, &id.name, span);
             id.name.clone()
         };
         self.res(b, span, Res::Tool(name));
