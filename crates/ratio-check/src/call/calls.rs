@@ -269,27 +269,7 @@ impl Checker<'_> {
             let ty = self.call_value(b, e.span, field, None, type_args, args);
             return wrap(self, ty);
         }
-        let in_module =
-            builtins::method_module(&self.types, base).and_then(|m| match self.std_module(m) {
-                ModRef::Std(s) => self.std[s].scope.get(&name.name).map(|&index| ItemRef {
-                    origin: Origin::Std(s),
-                    index,
-                }),
-                _ => None,
-            });
-        let candidate = in_module.or_else(|| {
-            let r = match self.scope_item(origin, &name.name) {
-                Some(Ok(r)) => Some(r),
-                Some(Err(())) => None,
-                None => match prelude::lookup(&name.name) {
-                    Some(PreludeName::Function(f)) => self.control_function(f),
-                    _ => None,
-                },
-            }?;
-            let sig = self.fn_sig(r)?;
-            self.accepts(&sig, base).then_some(r)
-        });
-        let Some(r) = candidate else {
+        let Some(r) = self.method_candidate(origin, base, &name.name) else {
             let shown = self.types.display(base);
             self.report(
                 origin,
@@ -320,6 +300,31 @@ impl Checker<'_> {
             },
         );
         wrap(self, ty)
+    }
+
+    /// The declaration a method call names: in the module of the object's type, else a function
+    /// in scope (or of the prelude) that accepts the object as its first argument.
+    fn method_candidate(&mut self, origin: Origin, base: TypeId, name: &str) -> Option<ItemRef> {
+        let in_module =
+            builtins::method_module(&self.types, base).and_then(|m| match self.std_module(m) {
+                ModRef::Std(s) => self.std[s].scope.get(name).map(|&index| ItemRef {
+                    origin: Origin::Std(s),
+                    index,
+                }),
+                _ => None,
+            });
+        in_module.or_else(|| {
+            let r = match self.scope_item(origin, name) {
+                Some(Ok(r)) => Some(r),
+                Some(Err(())) => None,
+                None => match prelude::lookup(name) {
+                    Some(PreludeName::Function(f)) => self.control_function(f),
+                    _ => None,
+                },
+            }?;
+            let sig = self.fn_sig(r)?;
+            self.accepts(&sig, base).then_some(r)
+        })
     }
 
     /// `x ?? d` for `x.unwrap_or(d)` and `maybe.unwrap_or(x, d)` (`t` is `x`'s type), checked
