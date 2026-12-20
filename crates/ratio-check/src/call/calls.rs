@@ -174,6 +174,7 @@ impl Checker<'_> {
             && let Some(sig) = self.fn_sig(r)
         {
             self.internal_builtin(b, r, callee.span);
+            self.dialect_use(b.origin(), r, callee.span);
             self.res(b, callee.span, Res::Item(r));
             let ty = self.sig_type(r, &sig, callee.span);
             self.record_type(b.module, callee.span, ty);
@@ -284,6 +285,7 @@ impl Checker<'_> {
             return TypeId::ERROR;
         };
         self.internal_builtin(b, r, name.span);
+        self.dialect_use(b.origin(), r, name.span);
         self.res(b, callee.span, Res::Item(r));
         let ty = self.sig_type(r, &sig, callee.span);
         self.record_type(b.module, callee.span, ty);

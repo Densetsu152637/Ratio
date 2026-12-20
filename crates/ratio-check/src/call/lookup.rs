@@ -72,6 +72,7 @@ impl Checker<'_> {
                     if !self.tool_offer_here(origin, &tool, span) {
                         return TypeId::ERROR;
                     }
+                    self.dialect_tool(origin, &tool, span);
                     self.res(b, span, crate::tables::Res::Tool(tool));
                     TypeId::TOOL_NAME
                 }

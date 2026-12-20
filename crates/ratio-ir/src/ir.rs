@@ -93,6 +93,10 @@ pub struct Module {
     /// lowered with tests ([`crate::lower_tests`]), which fills their slots with items marked
     /// [`Item::test`]: the **test overlay**.
     pub items: Vec<Option<Item>>,
+    /// Whether the file's `meta` header says `dialect: lite` (chapter 02, "Dialects"). Not part
+    /// of the canonical form or any hash: the same file without the field has the same IR. The
+    /// engine reads it to limit every frame of a Lite file to the read tools.
+    pub lite: bool,
 }
 
 /// A reference to an item: the module's index in [`Program::modules`] and the item's index

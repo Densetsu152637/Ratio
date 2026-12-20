@@ -1,0 +1,4 @@
+// expect: parse-ok
+
+// A full-dialect helper: `par` is not in Lite, and is fine here.
+pub fn spread(fs: [fn() -> Int]) -> [Int] { par(fs) }

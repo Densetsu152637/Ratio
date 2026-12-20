@@ -221,6 +221,10 @@ codes! {
     /// A `canary` that is not a plain, non-empty string, or a package with an evolvable knob or a
     /// slot and no canary (R-HL/R6).
     Canary => "C0064",
+    /// A built-in a file written in the Lite dialect (`meta { dialect: lite }`) may not use, or
+    /// a `dialect` value that is neither `lite` nor `full` (R-HL/S10A, chapter 02,
+    /// "Dialects").
+    Dialect => "C0065",
 }
 
 impl Code {

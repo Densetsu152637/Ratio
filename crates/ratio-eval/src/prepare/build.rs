@@ -123,6 +123,7 @@ fn skeleton(program: &ir::Program, enums: Vec<PEnum>, rt: Runtime) -> Prepared {
             .iter()
             .map(|m| (Arc::from(m.package.as_str()), Arc::from(m.path.as_str())))
             .collect(),
+        lite: program.modules.iter().map(|m| m.lite).collect(),
         hashes: program
             .modules
             .iter()

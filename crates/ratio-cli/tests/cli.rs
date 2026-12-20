@@ -1661,3 +1661,39 @@ fn lint_fix_says_when_the_rounds_run_out() {
     assert!(!stderr(&o).contains("not a fixed point"), "{}", stderr(&o));
     assert!(!fs::read_to_string(&file).unwrap().contains("== true"));
 }
+
+#[test]
+fn doc_prints_the_lite_reference_within_two_thousand_tokens() {
+    let o = ratio(&["doc", "--dialect", "lite"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let reference = stdout(&o);
+    assert!(
+        reference.contains("fn loop(conv: Conversation"),
+        "{reference}"
+    );
+    assert!(reference.contains("fn read_file("));
+    assert!(!reference.contains("write_file") && !reference.contains("spawn"));
+    assert!(
+        reference.len().div_ceil(4) <= 2000,
+        "{} tokens",
+        reference.len().div_ceil(4)
+    );
+    // The same text the library generates, so the command adds nothing by hand.
+    assert_eq!(reference, ratio::checker::dialect::lite_reference());
+}
+
+#[test]
+fn doc_refuses_anything_but_the_lite_dialect() {
+    for args in [
+        &["doc"][..],
+        &["doc", "--dialect", "full"],
+        &["doc", "--dialect"],
+    ] {
+        let o = ratio(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        assert_eq!(stdout(&o), "");
+    }
+    let o = ratio(&["check", "conformance/dialect/err-lite-trust.ratio"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stdout(&o).contains("error C0065: `trust` is not in the Lite dialect"));
+}
