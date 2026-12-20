@@ -754,6 +754,43 @@ fn buffers_are_charged_to_the_heap_as_they_grow() {
     }
 }
 
+/// The heap a CSV record takes is held while the record is checked and used: the smallest heap
+/// that parses a wide header and row is fixed (it was measured before `csv_parse` was split into
+/// helpers), so a record at the limit is refused exactly as before.
+#[test]
+fn a_csv_record_at_the_heap_limit_is_refused_as_before() {
+    let p = prepared("fn csv(s: Str) -> Int { list.len(codec.csv_parse(s)) }");
+    let names: Vec<String> = (0..300).map(|i| format!("c{i}")).collect();
+    let row: Vec<String> = (0..300).map(|i| i.to_string()).collect();
+    let text = Value::text(&format!(
+        "{}
+{}
+",
+        names.join(","),
+        row.join(",")
+    ));
+    let parses = |heap: u64| {
+        let limits = Limits {
+            heap,
+            ..Limits::default()
+        };
+        let f = run_with(&p, "csv", vec![text.clone()], limits);
+        matches!(f.outcome, Outcome::Returned(_))
+    };
+    let (mut lo, mut hi) = (1u64, 1 << 24);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if parses(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    assert_eq!(lo, CSV_HEAP_THRESHOLD);
+}
+
+const CSV_HEAP_THRESHOLD: u64 = 85_552;
+
 // ---- floats ----
 
 /// `math` and `vec` results as bit patterns: the same on every platform, because only

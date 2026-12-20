@@ -311,13 +311,14 @@ fn field_value(cx: &Cx<'_>, f: Field<'_>, labels: Labels) -> Result<Value, RtErr
     }
 }
 
-/// One record of a CSV text: its fields, up to the end of the line.
+/// One record of a CSV text: its fields, up to the end of the line, and the charge for them,
+/// which the caller holds while it checks and uses the record.
 fn read_record(
     cx: &mut Cx<'_>,
     r: &mut Reader<'_>,
     delim: char,
     labels: Labels,
-) -> Result<Vec<Value>, RtError> {
+) -> Result<(Vec<Value>, Charge), RtError> {
     let mut fields: Vec<Value> = Vec::new();
     let mut fields_charge = Charge::none();
     loop {
@@ -327,7 +328,7 @@ fn read_record(
             .map_err(|_| cx.fault(Fault::Heap, Labels::NONE))?;
         fields.push(field_value(cx, f, labels)?);
         if end != End::Delimiter {
-            return Ok(fields);
+            return Ok((fields, fields_charge));
         }
     }
 }
@@ -465,7 +466,7 @@ pub(super) fn csv_parse(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> 
     };
     while !r.at_end() {
         let start_line = r.line;
-        let fields = read_record(cx, &mut r, delim, labels)?;
+        let (fields, _fields_charge) = read_record(cx, &mut r, delim, labels)?;
         table.record(cx, fields, start_line)?;
     }
     new_list(cx, table.rows, labels)
