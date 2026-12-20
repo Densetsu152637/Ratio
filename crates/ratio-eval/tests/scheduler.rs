@@ -327,6 +327,65 @@ fn classified(s: Str) -> Str { model.classify::<Mood>(s); "sent" }
 fn dispatched(s: Str, c: Conversation, t: ToolCall) -> Str { tools.dispatch(c, t); "sent" }
 "#;
 
+const MCP: &str = r#"
+fn mcp_named(server: Str, tool: Str) -> Str { tools.mcp_call(server, tool, json.parse("[]")); "sent" }
+fn by_name(name: Str) -> Str { tools.call_tool(name, json.parse("[]")); "sent" }
+"#;
+
+/// `mcp__<server>__<tool>` must name one pair: a server with `__`, a leading or trailing `_`
+/// or a `*`, or an empty part, is refused before the host is asked, so a name never stands for
+/// two servers' tools; a tool with `__` in it still has one name.
+#[test]
+fn an_ambiguous_mcp_tool_name_is_refused() {
+    let p = support::prepared(MCP);
+    for (server, tool) in [
+        ("a__b", "c"),
+        ("a_", "b"),
+        ("_a", "b"),
+        ("a*", "b"),
+        ("", "b"),
+        ("a", ""),
+    ] {
+        let h = host();
+        h.tool(
+            "mcp__a__b__c",
+            ToolClass::abort(false),
+            Behaviour::Reply(Value::text("x")),
+        );
+        let f = run_on(
+            &p,
+            "mcp_named",
+            vec![Value::text(server), Value::text(tool)],
+            &h,
+        );
+        assert_eq!(raised(&p, &f).0, "Invalid", "{server:?} {tool:?}");
+        assert!(h.seen().is_empty(), "{server:?} {tool:?}");
+    }
+    for name in ["mcp__a__", "mcp___a__b", "mcp__a_b"] {
+        let h = host();
+        let f = run_on(&p, "by_name", vec![Value::text(name)], &h);
+        assert_eq!(raised(&p, &f).0, "Invalid", "{name:?}");
+        assert!(h.seen().is_empty(), "{name:?}");
+    }
+    let h = host();
+    h.tool(
+        "mcp__a__b__c",
+        ToolClass::abort(false),
+        Behaviour::Reply(Value::text("x")),
+    );
+    let f = run_on(
+        &p,
+        "mcp_named",
+        vec![Value::text("a"), Value::text("b__c")],
+        &h,
+    );
+    assert!(
+        matches!(f.outcome, Outcome::Returned(_)),
+        "{:?}",
+        raised(&p, &f)
+    );
+}
+
 #[test]
 fn every_secrecy_sink_refuses_a_labelled_value_at_the_guard() {
     let p = support::prepared(SINKS);

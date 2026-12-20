@@ -262,6 +262,33 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     a
 }
 
+/// Whether `server` may stand in an MCP tool name: non-empty, without `__` or `*`, and neither
+/// starting nor ending with `_`. These keep `mcp__<server>__<tool>` unambiguous: the server is
+/// everything up to the first `__` after the prefix, so no two (server, tool) pairs share a name.
+fn mcp_server_ok(server: &str) -> bool {
+    !server.is_empty()
+        && !server.contains("__")
+        && !server.contains('*')
+        && !server.starts_with('_')
+        && !server.ends_with('_')
+}
+
+/// The engine's name of `server`'s tool `tool` (`mcp__<server>__<tool>`), or `None` when the
+/// pair has no unambiguous name ([`mcp_server_ok`]; an empty tool, or one with `*`).
+pub(crate) fn mcp_name(server: &str, tool: &str) -> Option<String> {
+    (mcp_server_ok(server) && !tool.is_empty() && !tool.contains('*'))
+        .then(|| format!("mcp__{server}__{tool}"))
+}
+
+/// The (server, tool) an MCP tool name names, when it is one written by [`mcp_name`]: `None`
+/// for a name without the prefix or one no pair encodes.
+pub(crate) fn mcp_parts(name: &str) -> Option<(&str, &str)> {
+    let rest = name.strip_prefix("mcp__")?;
+    let at = rest.find("__")?;
+    let (server, tool) = (&rest[..at], &rest[at + 2..]);
+    (mcp_name(server, tool).as_deref() == Some(name)).then_some((server, tool))
+}
+
 /// The tool a `tools.*` built-in calls, or `None` for an engine read that calls none.
 fn tool_name(builtin: &str, args: &[(Arc<str>, Value)]) -> Option<String> {
     let name = builtin.strip_prefix("tools.")?;

@@ -144,6 +144,40 @@ fn named(args: &[(Arc<str>, Value)]) -> impl Iterator<Item = (&str, &Value)> {
     args.iter().map(|(n, v)| (&**n, v))
 }
 
+/// Refuses an MCP tool call whose name is ambiguous (`Invalid`): `tools.mcp_*`'s `server` and
+/// `tool` must have the one name [`super::bridge::mcp_name`] gives them, and a name passed to
+/// `tools.call_tool` with the `mcp__` prefix must be one it gives, so the scope the call is
+/// checked against and the server the host reaches agree.
+fn check_mcp_name(call: &ToolInvocation) -> Result<(), HostError> {
+    let text = |n: &str| call.arg(n).and_then(Value::as_text).unwrap_or_default();
+    let ok =
+        match &*call.builtin {
+            "tools.mcp_call" => super::bridge::mcp_name(text("server"), text("tool"))
+                .is_some_and(|n| *n == *call.tool),
+            "tools.mcp_resources"
+            | "tools.mcp_read_resource"
+            | "tools.mcp_prompts"
+            | "tools.mcp_get_prompt" => super::bridge::mcp_parts(&call.tool)
+                .is_some_and(|(server, _)| server == text("server")),
+            "tools.call_tool" if call.tool.starts_with("mcp__") => {
+                super::bridge::mcp_parts(&call.tool).is_some()
+            }
+            _ => true,
+        };
+    if ok {
+        Ok(())
+    } else {
+        Err(HostError::Invalid {
+            message: format!(
+                "`{}` names an MCP server or tool without one unambiguous name \
+                 (`mcp__<server>__<tool>`: a server without `__` or `*`, not starting or ending \
+                 with `_`; a non-empty tool)",
+                call.builtin
+            ),
+        })
+    }
+}
+
 fn refusal(what: &str) -> HostError {
     HostError::secrecy(format!("a secret cannot reach {what}"))
 }
@@ -279,6 +313,7 @@ impl Guard {
     /// `Denied { by: secrecy }` when a labelled argument would reach a sink.
     pub fn check_tool(&self, frame: &FrameCtx, call: &mut ToolInvocation) -> Result<(), HostError> {
         no_prompts(&call.builtin, named(&call.args))?;
+        check_mcp_name(call)?;
         let labels = args_labels(&call.args);
         call.secret = !labels.is_empty();
         if !call.secret {
