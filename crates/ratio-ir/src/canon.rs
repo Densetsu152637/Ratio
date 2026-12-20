@@ -29,8 +29,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::ir::{
-    ArgFrom, Arm, AssignOp, Callee, Catch, Expr, ExprKind, Func, ItemKind, ListItem, Lit, Pattern,
-    PlaceStep, Program, PromptPart, RecordPart, RecordPat, Stmt, Type, UnOp,
+    ArgFrom, Arm, AssignOp, Callee, Catch, Expr, ExprKind, Func, Item, ItemId, ItemKind, ListItem,
+    Lit, Pattern, PlaceStep, Program, PromptPart, RecordPart, RecordPat, Stmt, Type, UnOp,
 };
 use crate::{IR_VERSION, STDLIB_VERSION};
 
@@ -59,13 +59,13 @@ pub fn quote(s: &str) -> String {
 /// Numbers every package's expressions and computes the packages' hashes, following the tree
 /// at most `max_depth` deep (`None` when it is deeper).
 pub(crate) fn finish(program: &mut Program, max_depth: usize) -> Option<()> {
-    for p in 0..program.packages.len() {
+    (0..program.packages.len()).try_for_each(|p| {
         let (text, overlay) = write_package(program, p, max_depth)?;
         program.packages[p].hash = ratio_check::sha256(text.as_bytes());
         program.packages[p].overlay_hash =
             overlay.map_or([0; 32], |o| ratio_check::sha256(o.as_bytes()));
-    }
-    Some(())
+        Some(())
+    })
 }
 
 /// The canonical form of package `package` (an index into [`Program::packages`]); `None`
@@ -106,32 +106,34 @@ struct Names {
     modules: Vec<(String, String, Vec<Option<String>>)>,
 }
 
+impl Names {
+    fn of(program: &Program) -> Self {
+        Names {
+            modules: program
+                .modules
+                .iter()
+                .map(|m| {
+                    (
+                        m.package.clone(),
+                        m.path.clone(),
+                        m.items
+                            .iter()
+                            .map(|i| i.as_ref().map(|i| i.name.clone()))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The package's form, and its test overlay's when it has test items.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one item kind per arm, written in the form's order"
-)]
 fn write_package(
     program: &mut Program,
     package: usize,
     max_depth: usize,
 ) -> Option<(String, Option<String>)> {
-    let names = Names {
-        modules: program
-            .modules
-            .iter()
-            .map(|m| {
-                (
-                    m.package.clone(),
-                    m.path.clone(),
-                    m.items
-                        .iter()
-                        .map(|i| i.as_ref().map(|i| i.name.clone()))
-                        .collect(),
-                )
-            })
-            .collect(),
-    };
+    let names = Names::of(program);
     let mut order: Vec<u32> = program.packages[package].modules.clone();
     order.sort_by(|a, b| {
         names.modules[*a as usize]
@@ -140,24 +142,8 @@ fn write_package(
     });
     let enums = std::mem::take(&mut program.enums);
     let types = std::mem::take(&mut program.types);
-    let mut w = Writer {
-        out: String::new(),
-        next: 0,
-        names: &names,
-        enums: &enums,
-        types: &types,
-        type_local: HashMap::new(),
-        type_queue: Vec::new(),
-        enum_local: HashMap::new(),
-        enum_queue: Vec::new(),
-        depth: 0,
-        max_depth,
-        too_deep: false,
-        used: std::collections::BTreeSet::new(),
-    };
-    let _ = writeln!(w.out, "ratio-ir {IR_VERSION}");
-    let _ = writeln!(w.out, "stdlib {STDLIB_VERSION}");
-    let _ = writeln!(w.out, "package {}", quote(&program.packages[package].name));
+    let mut w = Writer::new(&names, &enums, &types, 0, max_depth);
+    w.header("ratio-ir", &program.packages[package].name);
     for &m in &order {
         let module = &mut program.modules[m as usize];
         let _ = writeln!(w.out, "module {}", quote(&module.path));
@@ -167,89 +153,28 @@ fn write_package(
             .flatten()
             .filter(|i| i.test.is_none())
         {
-            w.out.push_str("item ");
-            w.out.push_str(&quote(&item.name));
-            if item.public {
-                w.out.push_str(" pub");
-            }
-            w.out.push_str(" (attrs");
-            for a in &item.attrs {
-                w.out.push(' ');
-                w.out.push_str(&quote(a));
-            }
-            w.out.push(')');
-            match &mut item.kind {
-                ItemKind::Fn(f) => {
-                    w.out.push_str(" fn ");
-                    w.func(f);
-                }
-                ItemKind::Harness { func, config, tool } => {
-                    w.out.push_str(" harness ");
-                    w.func(func);
-                    if let Some(c) = config {
-                        w.out.push_str(" (config ");
-                        w.expr(c);
-                        w.out.push(')');
-                    }
-                    // An additive kind (R-HL/S1): only a `tool` declaration writes it, so every
-                    // other package's form and hash are unchanged (no `IR_VERSION` bump).
-                    if let Some(t) = tool {
-                        w.out.push_str(" (tool ");
-                        w.out.push_str(&quote(&t.name));
-                        w.out.push(' ');
-                        w.out.push_str(&quote(&t.description));
-                        w.out.push(')');
-                    }
-                }
-                ItemKind::Prompt(f) => {
-                    w.out.push_str(" prompt ");
-                    w.func(f);
-                }
-                ItemKind::Const { value, slots } => {
-                    let _ = write!(w.out, " const (slots {slots}) ");
-                    w.expr(value);
-                }
-                ItemKind::State { value, slots } => {
-                    let _ = write!(w.out, " state (slots {slots}) ");
-                    w.expr(value);
-                }
-            }
-            w.out.push('\n');
+            w.item(item);
         }
     }
     // An additive kind (R-HL/R6): only a package with a guarantee writes these lines.
-    for g in &program.packages[package].guarantees {
-        w.out.push_str("guarantee ");
-        w.out.push_str(g);
-        w.out.push('\n');
-    }
+    w.out.extend(
+        program.packages[package]
+            .guarantees
+            .iter()
+            .map(|g| format!("guarantee {g}\n")),
+    );
     w.defs();
     w.prompt_texts();
     let (out, too_deep, next) = (w.out, w.too_deep, w.next);
     // The overlay: its own form, numbered on from the package's last node.
-    let overlay = write_overlay(
+    let (overlay, overlay_deep) = write_overlay(
         program,
         package,
         &order,
-        Writer {
-            out: String::new(),
-            next,
-            names: &names,
-            enums: &enums,
-            types: &types,
-            type_local: HashMap::new(),
-            type_queue: Vec::new(),
-            enum_local: HashMap::new(),
-            enum_queue: Vec::new(),
-            depth: 0,
-            max_depth,
-            too_deep: false,
-            used: std::collections::BTreeSet::new(),
-        },
+        Writer::new(&names, &enums, &types, next, max_depth),
     );
     program.enums = enums;
     program.types = types;
-    let (overlay, overlay_deep) = overlay;
     (!too_deep && !overlay_deep).then_some((out, overlay))
 }
 
@@ -271,9 +196,7 @@ fn write_overlay(
     if !has_tests {
         return (None, false);
     }
-    let _ = writeln!(o.out, "ratio-test-overlay {IR_VERSION}");
-    let _ = writeln!(o.out, "stdlib {STDLIB_VERSION}");
-    let _ = writeln!(o.out, "package {}", quote(&program.packages[package].name));
+    o.header("ratio-test-overlay", &program.packages[package].name);
     for &m in order {
         let module = &mut program.modules[m as usize];
         let _ = writeln!(o.out, "module {}", quote(&module.path));
@@ -311,7 +234,93 @@ struct Writer<'a> {
     used: std::collections::BTreeSet<String>,
 }
 
-impl Writer<'_> {
+impl<'a> Writer<'a> {
+    fn new(
+        names: &'a Names,
+        enums: &'a [crate::ir::EnumDef],
+        types: &'a [Type],
+        next: u32,
+        max_depth: usize,
+    ) -> Self {
+        Writer {
+            out: String::new(),
+            next,
+            names,
+            enums,
+            types,
+            type_local: HashMap::new(),
+            type_queue: Vec::new(),
+            enum_local: HashMap::new(),
+            enum_queue: Vec::new(),
+            depth: 0,
+            max_depth,
+            too_deep: false,
+            used: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// The first lines of a form: its kind and version, the library's version, the package.
+    fn header(&mut self, kind: &str, package: &str) {
+        let _ = writeln!(self.out, "{kind} {IR_VERSION}");
+        let _ = writeln!(self.out, "stdlib {STDLIB_VERSION}");
+        let _ = writeln!(self.out, "package {}", quote(package));
+    }
+
+    /// One item's line.
+    fn item(&mut self, item: &mut Item) {
+        self.out.push_str("item ");
+        self.out.push_str(&quote(&item.name));
+        if item.public {
+            self.out.push_str(" pub");
+        }
+        self.out.push_str(" (attrs");
+        self.out
+            .extend(item.attrs.iter().map(|a| format!(" {}", quote(a))));
+        self.out.push(')');
+        self.item_kind(&mut item.kind);
+        self.out.push('\n');
+    }
+
+    fn item_kind(&mut self, kind: &mut ItemKind) {
+        match kind {
+            ItemKind::Fn(f) => {
+                self.out.push_str(" fn ");
+                self.func(f);
+            }
+            ItemKind::Harness { func, config, tool } => {
+                self.out.push_str(" harness ");
+                self.func(func);
+                if let Some(c) = config {
+                    self.out.push_str(" (config ");
+                    self.expr(c);
+                    self.out.push(')');
+                }
+                // An additive kind (R-HL/S1): only a `tool` declaration writes it, so every
+                // other package's form and hash are unchanged (no `IR_VERSION` bump).
+                if let Some(t) = tool {
+                    let _ = write!(
+                        self.out,
+                        " (tool {} {})",
+                        quote(&t.name),
+                        quote(&t.description)
+                    );
+                }
+            }
+            ItemKind::Prompt(f) => {
+                self.out.push_str(" prompt ");
+                self.func(f);
+            }
+            ItemKind::Const { value, slots } => {
+                let _ = write!(self.out, " const (slots {slots}) ");
+                self.expr(value);
+            }
+            ItemKind::State { value, slots } => {
+                let _ = write!(self.out, " state (slots {slots}) ");
+                self.expr(value);
+            }
+        }
+    }
+
     /// Enters one level of the tree; `false` (and the form refused) beyond the bound.
     fn enter(&mut self) -> bool {
         self.depth += 1;
@@ -391,43 +400,45 @@ impl Writer<'_> {
     fn defs(&mut self) {
         self.out.push_str("defs\n");
         let (mut ti, mut ei) = (0, 0);
+        // Writing a definition can queue more, so the queues are read as they grow.
         loop {
-            if ti < self.type_queue.len() {
-                let g = self.type_queue[ti];
+            if let Some(&g) = self.type_queue.get(ti) {
                 let _ = write!(self.out, "type t{ti} ");
                 self.type_def(g);
                 self.out.push('\n');
                 ti += 1;
-            } else if ei < self.enum_queue.len() {
-                let g = self.enum_queue[ei];
-                let def = &self.enums[g as usize];
-                let _ = write!(
-                    self.out,
-                    "enum e{ei} {} {}",
-                    quote(&def.origin),
-                    quote(&def.name)
-                );
-                self.out.push_str(" (params");
-                for p in &def.params {
-                    self.out.push(' ');
-                    self.out.push_str(&quote(p));
-                }
-                self.out.push(')');
-                for v in &def.variants {
-                    self.out.push_str(" (variant ");
-                    self.out.push_str(&quote(&v.name));
-                    if let Some(p) = v.payload {
-                        self.out.push(' ');
-                        self.ty(p);
-                    }
-                    self.out.push(')');
-                }
-                self.out.push('\n');
+            } else if let Some(&g) = self.enum_queue.get(ei) {
+                self.enum_def(ei, g);
                 ei += 1;
             } else {
                 break;
             }
         }
+    }
+
+    /// The line of the enum `g` (an index into the program's enums), local number `ei`.
+    fn enum_def(&mut self, ei: usize, g: u32) {
+        let def = &self.enums[g as usize];
+        let _ = write!(
+            self.out,
+            "enum e{ei} {} {}",
+            quote(&def.origin),
+            quote(&def.name)
+        );
+        self.out.push_str(" (params");
+        self.out
+            .extend(def.params.iter().map(|p| format!(" {}", quote(p))));
+        self.out.push(')');
+        for v in &def.variants {
+            self.out.push_str(" (variant ");
+            self.out.push_str(&quote(&v.name));
+            if let Some(p) = v.payload {
+                self.out.push(' ');
+                self.ty(p);
+            }
+            self.out.push(')');
+        }
+        self.out.push('\n');
     }
 
     fn type_def(&mut self, g: u32) {
@@ -469,25 +480,7 @@ impl Writer<'_> {
             Type::Tuple(xs) => self.wrap("tuple", &xs),
             Type::Untrusted(x) => self.wrap("untrusted", &[x]),
             Type::Secret(x) => self.wrap("secret", &[x]),
-            Type::Record(fields) => {
-                self.out.push_str("(record");
-                for f in fields {
-                    self.out.push_str(" (field ");
-                    self.out.push_str(&quote(&f.name));
-                    self.out.push(' ');
-                    self.ty(f.ty);
-                    if f.optional {
-                        self.out.push_str(" opt");
-                    }
-                    if !f.meta.is_empty() {
-                        self.out.push_str(" (meta ");
-                        self.out.push_str(&quote(&f.meta));
-                        self.out.push(')');
-                    }
-                    self.out.push(')');
-                }
-                self.out.push(')');
-            }
+            Type::Record(fields) => self.record_type(&fields),
             Type::Enum(e, args) => {
                 self.out.push_str("(enum ");
                 self.en(e);
@@ -497,29 +490,48 @@ impl Writer<'_> {
                 }
                 self.out.push(')');
             }
-            Type::Fn(ps, r) | Type::Harness(ps, r) => {
-                let tag = if matches!(self.types[g as usize], Type::Fn(..)) {
-                    "(fn ("
-                } else {
-                    "(harness ("
-                };
-                self.out.push_str(tag);
-                for (i, p) in ps.iter().enumerate() {
-                    if i > 0 {
-                        self.out.push(' ');
-                    }
-                    self.ty(*p);
-                }
-                self.out.push_str(") ");
-                self.ty(r);
-                self.out.push(')');
-            }
+            Type::Fn(ps, r) => self.callable_type("(fn (", &ps, r),
+            Type::Harness(ps, r) => self.callable_type("(harness (", &ps, r),
             Type::Param(n) => {
                 self.out.push_str("(param ");
                 self.out.push_str(&quote(&n));
                 self.out.push(')');
             }
         }
+    }
+
+    fn record_type(&mut self, fields: &[crate::ir::FieldType]) {
+        self.out.push_str("(record");
+        for f in fields {
+            self.out.push_str(" (field ");
+            self.out.push_str(&quote(&f.name));
+            self.out.push(' ');
+            self.ty(f.ty);
+            if f.optional {
+                self.out.push_str(" opt");
+            }
+            if !f.meta.is_empty() {
+                self.out.push_str(" (meta ");
+                self.out.push_str(&quote(&f.meta));
+                self.out.push(')');
+            }
+            self.out.push(')');
+        }
+        self.out.push(')');
+    }
+
+    /// A function or harness type: `open` is its opening, then the parameters and the result.
+    fn callable_type(&mut self, open: &str, params: &[u32], result: u32) {
+        self.out.push_str(open);
+        for (i, p) in params.iter().enumerate() {
+            if i > 0 {
+                self.out.push(' ');
+            }
+            self.ty(*p);
+        }
+        self.out.push_str(") ");
+        self.ty(result);
+        self.out.push(')');
     }
 
     fn wrap(&mut self, tag: &str, xs: &[u32]) {
@@ -617,121 +629,28 @@ impl Writer<'_> {
         self.out.push(')');
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per kind of expression")]
     fn expr_inner(&mut self, e: &mut Expr) {
         e.id = self.next;
         self.next += 1;
         match &mut e.kind {
             ExprKind::Lit(l) => self.lit(l),
-            ExprKind::Local(s) => {
-                let _ = write!(self.out, "(local {s})");
-            }
-            ExprKind::Item(id) => {
-                let (pkg, path, items) = &self.names.modules[id.module as usize];
-                let name = items
-                    .get(id.item as usize)
-                    .and_then(Clone::clone)
-                    .unwrap_or_else(|| format!("#{}", id.item));
-                let _ = write!(
-                    self.out,
-                    "(item {} {} {})",
-                    quote(pkg),
-                    quote(path),
-                    quote(&name)
-                );
-            }
-            ExprKind::Builtin(n) => {
-                self.used.insert(n.clone());
-                let _ = write!(self.out, "(builtin {})", quote(n));
-            }
-            ExprKind::Concat(xs) => {
-                self.out.push_str("(concat");
-                self.exprs(xs);
-                self.out.push(')');
-            }
-            ExprKind::Show { value, spec } => {
-                self.out.push_str("(show ");
-                self.expr(value);
-                if let Some(s) = spec {
-                    self.out.push(' ');
-                    self.out.push_str(&quote(s));
-                }
-                self.out.push(')');
-            }
-            ExprKind::Tuple(xs) => {
-                self.out.push_str("(tuple");
-                self.exprs(xs);
-                self.out.push(')');
-            }
-            ExprKind::List(items) => {
-                self.out.push_str("(list");
-                for item in items {
-                    match item {
-                        ListItem::One(x) => {
-                            self.out.push(' ');
-                            self.expr(x);
-                        }
-                        ListItem::Spread(x) => {
-                            self.out.push_str(" (spread ");
-                            self.expr(x);
-                            self.out.push(')');
-                        }
-                    }
-                }
-                self.out.push(')');
-            }
-            ExprKind::Record { parts, ty } => {
-                self.out.push_str("(record ");
-                self.ty(*ty);
-                self.record_parts(parts);
-                self.out.push(')');
-            }
-            ExprKind::Map(entries) => {
-                self.out.push_str("(map");
-                for (k, v) in entries {
-                    self.out.push_str(" (");
-                    self.out.push_str(&quote(k));
-                    self.out.push(' ');
-                    self.expr(v);
-                    self.out.push(')');
-                }
-                self.out.push(')');
-            }
+            ExprKind::Local(s) => self.local(*s),
+            ExprKind::Item(id) => self.item_ref(*id),
+            ExprKind::Builtin(n) => self.builtin_ref(n),
+            ExprKind::Concat(xs) => self.sequence("concat", xs),
+            ExprKind::Show { value, spec } => self.show(value, spec.as_deref()),
+            ExprKind::Tuple(xs) => self.sequence("tuple", xs),
+            ExprKind::List(items) => self.list(items),
+            ExprKind::Record { parts, ty } => self.record(parts, *ty),
+            ExprKind::Map(entries) => self.map(entries),
             ExprKind::Variant {
                 enum_,
                 index,
                 payload,
-            } => {
-                self.out.push_str("(variant ");
-                self.en(*enum_);
-                let _ = write!(self.out, " {index}");
-                self.opt(payload.as_mut());
-                self.out.push(')');
-            }
-            ExprKind::Block(stmts) => {
-                self.out.push_str("(block");
-                for s in stmts {
-                    self.out.push(' ');
-                    self.stmt(s);
-                }
-                self.out.push(')');
-            }
-            ExprKind::Unary(op, x) => {
-                let tag = match op {
-                    UnOp::Neg => "(neg ",
-                    UnOp::Not => "(not ",
-                };
-                self.out.push_str(tag);
-                self.expr(x);
-                self.out.push(')');
-            }
-            ExprKind::Binary(op, a, b) => {
-                let _ = write!(self.out, "(bin {} ", quote(op.name()));
-                self.expr(a);
-                self.out.push(' ');
-                self.expr(b);
-                self.out.push(')');
-            }
+            } => self.variant(*enum_, *index, payload.as_mut()),
+            ExprKind::Block(stmts) => self.block(stmts),
+            ExprKind::Unary(op, x) => self.unary(*op, x),
+            ExprKind::Binary(op, a, b) => self.binary(op.name(), a, b),
             ExprKind::And(a, b) => self.pair("and", a, b),
             ExprKind::Or(a, b) => self.pair("or", a, b),
             ExprKind::Coalesce(a, b) => self.pair("coalesce", a, b),
@@ -739,214 +658,346 @@ impl Writer<'_> {
                 value,
                 enum_,
                 index,
-            } => {
-                self.out.push_str("(is ");
-                self.expr(value);
-                self.out.push(' ');
-                self.en(*enum_);
-                let _ = write!(self.out, " {index})");
-            }
+            } => self.is_variant(value, *enum_, *index),
             ExprKind::Call {
                 callee,
                 args,
                 order,
                 type_args,
-            } => {
-                self.out.push_str("(call ");
-                match callee {
-                    Callee::Item(id) => {
-                        let (pkg, path, items) = &self.names.modules[id.module as usize];
-                        let name = items
-                            .get(id.item as usize)
-                            .and_then(Clone::clone)
-                            .unwrap_or_else(|| format!("#{}", id.item));
-                        let _ = write!(
-                            self.out,
-                            "(item {} {} {})",
-                            quote(pkg),
-                            quote(path),
-                            quote(&name)
-                        );
-                    }
-                    Callee::Builtin(n) => {
-                        self.used.insert(n.clone());
-                        let _ = write!(self.out, "(builtin {})", quote(n));
-                    }
-                    Callee::Value(f) => {
-                        self.out.push_str("(value ");
-                        self.expr(f);
-                        self.out.push(')');
-                    }
-                }
-                self.args(args, order, type_args);
-                self.out.push(')');
-            }
+            } => self.call(callee, args, order, type_args),
             ExprKind::Effect {
                 builtin,
                 args,
                 order,
                 type_args,
-            } => {
-                self.used.insert(builtin.clone());
-                let _ = write!(self.out, "(effect {}", quote(builtin));
-                self.args(args, order, type_args);
-                self.out.push(')');
-            }
-            ExprKind::Field { object, name } => {
-                self.out.push_str("(field ");
-                self.expr(object);
-                self.out.push(' ');
-                self.out.push_str(&quote(name));
-                self.out.push(')');
-            }
-            ExprKind::OptChain { object, slot, then } => {
-                self.out.push_str("(opt ");
-                self.expr(object);
-                let _ = write!(self.out, " {slot} ");
-                self.expr(then);
-                self.out.push(')');
-            }
+            } => self.effect(builtin, args, order, type_args),
+            ExprKind::Field { object, name } => self.field(object, name),
+            ExprKind::OptChain { object, slot, then } => self.opt_chain(object, *slot, then),
             ExprKind::Index { object, index } => self.pair("index", object, index),
-            ExprKind::If { cond, then, else_ } => {
-                self.out.push_str("(if ");
-                self.expr(cond);
-                self.out.push(' ');
-                self.expr(then);
-                self.opt(else_.as_mut());
-                self.out.push(')');
-            }
+            ExprKind::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_mut()),
             ExprKind::IfLet {
                 pattern,
                 value,
                 unwrap,
                 then,
                 else_,
-            } => {
-                self.out.push_str("(if-let ");
-                self.pattern(pattern);
-                self.out.push_str(if *unwrap { " unwrap " } else { " " });
-                self.expr(value);
-                self.out.push(' ');
-                self.expr(then);
-                self.opt(else_.as_mut());
-                self.out.push(')');
-            }
-            ExprKind::Match { scrutinee, arms } => {
-                self.out.push_str("(match ");
-                self.expr(scrutinee);
-                self.arms(arms);
-                self.out.push(')');
-            }
+            } => self.if_let(pattern, value, *unwrap, then, else_.as_mut()),
+            ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms),
             ExprKind::For {
                 pattern,
                 iter,
                 body,
-            } => {
-                self.out.push_str("(for ");
-                self.pattern(pattern);
-                self.out.push(' ');
-                self.expr(iter);
-                self.out.push(' ');
-                self.expr(body);
-                self.out.push(')');
-            }
+            } => self.for_expr(pattern, iter, body),
             ExprKind::While { cond, body } => self.pair("while", cond, body),
             ExprKind::WhileLet {
                 pattern,
                 value,
                 unwrap,
                 body,
-            } => {
-                self.out.push_str("(while-let ");
-                self.pattern(pattern);
-                self.out.push_str(if *unwrap { " unwrap " } else { " " });
-                self.expr(value);
-                self.out.push(' ');
-                self.expr(body);
-                self.out.push(')');
-            }
-            ExprKind::Loop(b) => {
-                self.out.push_str("(loop ");
-                self.expr(b);
-                self.out.push(')');
-            }
+            } => self.while_let(pattern, value, *unwrap, body),
+            ExprKind::Loop(b) => self.wrap_expr("loop", b),
             ExprKind::Repeat { count, body } => self.pair("repeat", count, body),
-            ExprKind::Break(x) => {
-                self.out.push_str("(break");
-                self.opt(x.as_mut());
-                self.out.push(')');
-            }
+            ExprKind::Break(x) => self.jump("break", x.as_mut()),
             ExprKind::Continue => self.out.push_str("(continue)"),
-            ExprKind::Return(x) => {
-                self.out.push_str("(return");
-                self.opt(x.as_mut());
-                self.out.push(')');
-            }
-            ExprKind::Raise(x) => {
-                self.out.push_str("(raise ");
-                self.expr(x);
-                self.out.push(')');
-            }
-            ExprKind::Try { body, catch } => {
-                self.out.push_str("(try ");
-                self.expr(body);
-                match catch {
-                    Catch::Arms(arms) => {
-                        self.out.push_str(" (arms");
-                        self.arms(arms);
-                        self.out.push(')');
-                    }
-                    Catch::Bind(slot, b) => {
-                        let _ = write!(self.out, " (bind {slot} ");
-                        self.expr(b);
-                        self.out.push(')');
-                    }
-                }
-                self.out.push(')');
-            }
-            ExprKind::Closure(f) => {
-                self.out.push_str("(closure ");
-                self.func(f);
-                self.out.push(')');
-            }
-            ExprKind::Prompt(parts) => {
-                self.out.push_str("(prompt");
-                self.prompt(parts);
-                self.out.push(')');
-            }
-            ExprKind::Par(xs) => {
-                self.out.push_str("(par");
-                self.exprs(xs);
-                self.out.push(')');
-            }
-            ExprKind::Race(xs) => {
-                self.out.push_str("(race");
-                self.exprs(xs);
-                self.out.push(')');
-            }
+            ExprKind::Return(x) => self.jump("return", x.as_mut()),
+            ExprKind::Raise(x) => self.wrap_expr("raise", x),
+            ExprKind::Try { body, catch } => self.try_expr(body, catch),
+            ExprKind::Closure(f) => self.closure(f),
+            ExprKind::Prompt(parts) => self.prompt_expr(parts),
+            ExprKind::Par(xs) => self.sequence("par", xs),
+            ExprKind::Race(xs) => self.sequence("race", xs),
             ExprKind::WithTimeout {
                 duration,
                 body,
                 else_,
-            } => {
-                self.out.push_str("(timeout ");
-                self.expr(duration);
-                self.out.push(' ');
-                self.expr(body);
-                self.opt(else_.as_mut());
-                self.out.push(')');
-            }
+            } => self.timeout(duration, body, else_.as_mut()),
             ExprKind::With { config, body } => self.pair("with", config, body),
             ExprKind::Override { call, config } => self.pair("override", call, config),
-            ExprKind::ToolName(n) => {
-                let _ = write!(self.out, "(tool {})", quote(n));
+            ExprKind::ToolName(n) => self.tool_name(n),
+            ExprKind::ToolSet(x) => self.wrap_expr("tool-set", x),
+        }
+    }
+
+    fn local(&mut self, slot: u32) {
+        let _ = write!(self.out, "(local {slot})");
+    }
+
+    fn tool_name(&mut self, name: &str) {
+        let _ = write!(self.out, "(tool {})", quote(name));
+    }
+
+    fn match_expr(&mut self, scrutinee: &mut Expr, arms: &mut [Arm]) {
+        self.out.push_str("(match ");
+        self.expr(scrutinee);
+        self.arms(arms);
+        self.out.push(')');
+    }
+
+    fn closure(&mut self, f: &mut Func) {
+        self.out.push_str("(closure ");
+        self.func(f);
+        self.out.push(')');
+    }
+
+    fn prompt_expr(&mut self, parts: &mut [PromptPart]) {
+        self.out.push_str("(prompt");
+        self.prompt(parts);
+        self.out.push(')');
+    }
+
+    /// An item named by what it is: package, module path and item name.
+    fn item_ref(&mut self, id: ItemId) {
+        let (pkg, path, items) = &self.names.modules[id.module as usize];
+        let name = items
+            .get(id.item as usize)
+            .and_then(Clone::clone)
+            .unwrap_or_else(|| format!("#{}", id.item));
+        let _ = write!(
+            self.out,
+            "(item {} {} {})",
+            quote(pkg),
+            quote(path),
+            quote(&name)
+        );
+    }
+
+    /// A built-in, which the package then names for its prompt-text lines.
+    fn builtin_ref(&mut self, name: &str) {
+        self.used.insert(name.to_owned());
+        let _ = write!(self.out, "(builtin {})", quote(name));
+    }
+
+    /// `(tag x y ..)`.
+    fn sequence(&mut self, tag: &str, xs: &mut [Expr]) {
+        self.out.push('(');
+        self.out.push_str(tag);
+        self.exprs(xs);
+        self.out.push(')');
+    }
+
+    /// `(tag x)`.
+    fn wrap_expr(&mut self, tag: &str, x: &mut Expr) {
+        self.out.push('(');
+        self.out.push_str(tag);
+        self.out.push(' ');
+        self.expr(x);
+        self.out.push(')');
+    }
+
+    /// `(tag)` or `(tag x)`, for `break` and `return`.
+    fn jump(&mut self, tag: &str, x: Option<&mut Box<Expr>>) {
+        self.out.push('(');
+        self.out.push_str(tag);
+        self.opt(x);
+        self.out.push(')');
+    }
+
+    fn show(&mut self, value: &mut Expr, spec: Option<&str>) {
+        self.out.push_str("(show ");
+        self.expr(value);
+        if let Some(s) = spec {
+            self.out.push(' ');
+            self.out.push_str(&quote(s));
+        }
+        self.out.push(')');
+    }
+
+    fn list(&mut self, items: &mut [ListItem]) {
+        self.out.push_str("(list");
+        for item in items {
+            match item {
+                ListItem::One(x) => {
+                    self.out.push(' ');
+                    self.expr(x);
+                }
+                ListItem::Spread(x) => {
+                    self.out.push_str(" (spread ");
+                    self.expr(x);
+                    self.out.push(')');
+                }
             }
-            ExprKind::ToolSet(x) => {
-                self.out.push_str("(tool-set ");
-                self.expr(x);
+        }
+        self.out.push(')');
+    }
+
+    fn record(&mut self, parts: &mut [RecordPart], ty: u32) {
+        self.out.push_str("(record ");
+        self.ty(ty);
+        self.record_parts(parts);
+        self.out.push(')');
+    }
+
+    fn map(&mut self, entries: &mut [(String, Expr)]) {
+        self.out.push_str("(map");
+        for (k, v) in entries {
+            self.out.push_str(" (");
+            self.out.push_str(&quote(k));
+            self.out.push(' ');
+            self.expr(v);
+            self.out.push(')');
+        }
+        self.out.push(')');
+    }
+
+    fn variant(&mut self, enum_: u32, index: u32, payload: Option<&mut Box<Expr>>) {
+        self.out.push_str("(variant ");
+        self.en(enum_);
+        let _ = write!(self.out, " {index}");
+        self.opt(payload);
+        self.out.push(')');
+    }
+
+    fn block(&mut self, stmts: &mut [Stmt]) {
+        self.out.push_str("(block");
+        for s in stmts {
+            self.out.push(' ');
+            self.stmt(s);
+        }
+        self.out.push(')');
+    }
+
+    fn unary(&mut self, op: UnOp, x: &mut Expr) {
+        let tag = match op {
+            UnOp::Neg => "(neg ",
+            UnOp::Not => "(not ",
+        };
+        self.out.push_str(tag);
+        self.expr(x);
+        self.out.push(')');
+    }
+
+    fn binary(&mut self, op: &str, a: &mut Expr, b: &mut Expr) {
+        let _ = write!(self.out, "(bin {} ", quote(op));
+        self.expr(a);
+        self.out.push(' ');
+        self.expr(b);
+        self.out.push(')');
+    }
+
+    fn is_variant(&mut self, value: &mut Expr, enum_: u32, index: u32) {
+        self.out.push_str("(is ");
+        self.expr(value);
+        self.out.push(' ');
+        self.en(enum_);
+        let _ = write!(self.out, " {index})");
+    }
+
+    fn call(
+        &mut self,
+        callee: &mut Callee,
+        args: &mut [Expr],
+        order: &[ArgFrom],
+        type_args: &[u32],
+    ) {
+        self.out.push_str("(call ");
+        match callee {
+            Callee::Item(id) => self.item_ref(*id),
+            Callee::Builtin(n) => self.builtin_ref(n),
+            Callee::Value(f) => {
+                self.out.push_str("(value ");
+                self.expr(f);
                 self.out.push(')');
             }
         }
+        self.args(args, order, type_args);
+        self.out.push(')');
+    }
+
+    fn effect(&mut self, builtin: &str, args: &mut [Expr], order: &[ArgFrom], type_args: &[u32]) {
+        self.used.insert(builtin.to_owned());
+        let _ = write!(self.out, "(effect {}", quote(builtin));
+        self.args(args, order, type_args);
+        self.out.push(')');
+    }
+
+    fn field(&mut self, object: &mut Expr, name: &str) {
+        self.out.push_str("(field ");
+        self.expr(object);
+        self.out.push(' ');
+        self.out.push_str(&quote(name));
+        self.out.push(')');
+    }
+
+    fn opt_chain(&mut self, object: &mut Expr, slot: u32, then: &mut Expr) {
+        self.out.push_str("(opt ");
+        self.expr(object);
+        let _ = write!(self.out, " {slot} ");
+        self.expr(then);
+        self.out.push(')');
+    }
+
+    fn if_expr(&mut self, cond: &mut Expr, then: &mut Expr, else_: Option<&mut Box<Expr>>) {
+        self.out.push_str("(if ");
+        self.expr(cond);
+        self.out.push(' ');
+        self.expr(then);
+        self.opt(else_);
+        self.out.push(')');
+    }
+
+    fn if_let(
+        &mut self,
+        pattern: &Pattern,
+        value: &mut Expr,
+        unwrap: bool,
+        then: &mut Expr,
+        else_: Option<&mut Box<Expr>>,
+    ) {
+        self.out.push_str("(if-let ");
+        self.pattern(pattern);
+        self.out.push_str(if unwrap { " unwrap " } else { " " });
+        self.expr(value);
+        self.out.push(' ');
+        self.expr(then);
+        self.opt(else_);
+        self.out.push(')');
+    }
+
+    fn for_expr(&mut self, pattern: &Pattern, iter: &mut Expr, body: &mut Expr) {
+        self.out.push_str("(for ");
+        self.pattern(pattern);
+        self.out.push(' ');
+        self.expr(iter);
+        self.out.push(' ');
+        self.expr(body);
+        self.out.push(')');
+    }
+
+    fn while_let(&mut self, pattern: &Pattern, value: &mut Expr, unwrap: bool, body: &mut Expr) {
+        self.out.push_str("(while-let ");
+        self.pattern(pattern);
+        self.out.push_str(if unwrap { " unwrap " } else { " " });
+        self.expr(value);
+        self.out.push(' ');
+        self.expr(body);
+        self.out.push(')');
+    }
+
+    fn try_expr(&mut self, body: &mut Expr, catch: &mut Catch) {
+        self.out.push_str("(try ");
+        self.expr(body);
+        match catch {
+            Catch::Arms(arms) => {
+                self.out.push_str(" (arms");
+                self.arms(arms);
+                self.out.push(')');
+            }
+            Catch::Bind(slot, b) => {
+                let _ = write!(self.out, " (bind {slot} ");
+                self.expr(b);
+                self.out.push(')');
+            }
+        }
+        self.out.push(')');
+    }
+
+    fn timeout(&mut self, duration: &mut Expr, body: &mut Expr, else_: Option<&mut Box<Expr>>) {
+        self.out.push_str("(timeout ");
+        self.expr(duration);
+        self.out.push(' ');
+        self.expr(body);
+        self.opt(else_);
+        self.out.push(')');
     }
 
     fn pair(&mut self, tag: &str, a: &mut Expr, b: &mut Expr) {

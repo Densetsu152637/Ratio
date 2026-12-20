@@ -12,11 +12,6 @@
 //! separate **prepared form** built from it, which is never serialised or hashed, so making
 //! the interpreter faster never changes a hash.
 
-#![allow(
-    clippy::many_single_char_names,
-    reason = "interpreter code names values, patterns and nodes briefly (v, p, n, k)"
-)]
-
 pub mod canon;
 pub mod closure;
 mod ir;
