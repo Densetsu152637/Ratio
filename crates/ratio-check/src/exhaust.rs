@@ -317,12 +317,14 @@ impl<'t> Exhaust<'t> {
                     return Space::Open;
                 };
                 let n = self.types.enum_def(id).variants.len();
-                let mut ctors = Vec::with_capacity(n);
-                for i in 0..n {
-                    let fields = self.types.payload(ty, i).into_iter().collect();
-                    ctors.push((Ctor::Variant(i), fields));
-                }
-                Space::Finite(ctors)
+                Space::Finite(
+                    (0..n)
+                        .map(|i| {
+                            let fields = self.types.payload(ty, i).into_iter().collect();
+                            (Ctor::Variant(i), fields)
+                        })
+                        .collect(),
+                )
             }
             Ty::List(elem) => Space::List(elem),
             _ => Space::Open,

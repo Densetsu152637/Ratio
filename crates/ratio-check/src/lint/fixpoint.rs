@@ -17,18 +17,16 @@ impl Checker<'_> {
     /// the budget); none when the program makes no formal evaluation (`formal`), as nothing
     /// can reach one then.
     pub(super) fn reach_all(&self, r: ItemRef, formal: bool) -> Dep {
-        let mut reach = Dep::NONE;
         if !formal {
-            return reach;
+            return Dep::NONE;
         }
         let n = match self.sig(r) {
             ItemSig::Fn(sig) => sig.params.len(),
             _ => 0,
         };
-        for i in 0..n {
-            reach |= Dep::value_of(i) | Dep::quote_of(i);
-        }
-        reach
+        (0..n).fold(Dep::NONE, |reach, i| {
+            reach | Dep::value_of(i) | Dep::quote_of(i)
+        })
     }
 
     /// Whether any checked module calls or names `formal.eval` or `think.formalise`.
