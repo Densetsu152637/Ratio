@@ -324,13 +324,16 @@ model chooses (`model.loop`) is reported `assumed`, never `discharged`.
 the roles, `before(write_file(path: file, content: change)) requires scan(change, file)`: each
 named parameter of that built-in (or of every built-in that runs that tool) must be the pinned
 argument named for it, positionally or by name. With no roles named, the deciding parameters of
-the callee take the pinned arguments in order, so after `before(write_file) requires
-refuse_injected(file, change)` the path must be `file` and the content `change`;
-`write_file(change, file)`, `write_file(content: file, path: change)` and `write_file(file, file)`
-are each undominated. At least one operand must fill its role, and an operand that fills a
-parameter with no role must still be a value the gate read or hold no text. A role must name a
-parameter of a built-in or engine tool kind, and its value must be one of the pinned arguments
-(`C0061`). The roles are part of the obligation's text, so of its key and hash. A site that is only named (a built-in as a function
+the callee take the pinned arguments in order, but only when there are as many deciding
+parameters as pinned arguments; a built-in or tool kind without roles whose count differs is
+refused (`C0061`), and at any other site with no known roles every deciding operand must hold
+no text, so the site fails closed. After `before(write_file) requires refuse_injected(file,
+change)` the path must be `file` and the content `change`; `write_file(change, file)`,
+`write_file(content: file, path: change)` and `write_file(file, file)` are each undominated. At
+least one operand must fill its role; an operand of a deciding parameter with no role must hold
+no text, so `edit_file(file, change, file)` is undominated; a parameter that decides nothing
+(`edit_file`'s `old`, a step limit) takes anything. A role must name a deciding parameter of a
+built-in or engine tool kind, and its value must be one of the pinned arguments (`C0061`). The roles are part of the obligation's text, so of its key and hash. A site that is only named (a built-in as a function
 value) has no operands to tie and is never dominated.
 
 Reordering or deleting the call, calling the check with other arguments (an empty or truncated

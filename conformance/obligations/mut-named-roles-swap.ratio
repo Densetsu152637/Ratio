@@ -1,4 +1,4 @@
-// expect: check-ok
+// expect: check-error C0062 at 16:13
 
 // Mutant of ok-named-roles.ratio (the roles swapped): the checker must reject it.
 // Roles named in the obligation (R-HL/R6 N4): each parameter of the effect must be the pinned

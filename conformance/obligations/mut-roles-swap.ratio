@@ -1,4 +1,4 @@
-// expect: check-ok
+// expect: check-error C0062 at 16:13
 
 // Mutant of ok-roles.ratio (the roles swapped positionally: the path becomes the content): the checker must reject it.
 // Roles (R-HL/R6 N4): with no roles named, a single built-in kind's deciding parameters take the

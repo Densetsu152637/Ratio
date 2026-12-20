@@ -269,7 +269,7 @@ pub fn refuse_injected(file: Str, change: Str) -> Bool {
 /// and reported `assumed`, never `discharged`, because the model still chooses the tools.
 #[test]
 fn a_model_chosen_tool_loop_is_assumed_never_discharged() {
-    let source = r"obligation before(any_tool) requires reviewed(conv)
+    let source = r"obligation before(model.loop(conv: conv)) requires reviewed(conv)
 
 fn reviewed(conv: Conversation) -> Bool {
   true
@@ -319,7 +319,7 @@ fn obligations_round_trip_through_the_printer() {
 
 /// Apparitor's refusal path (Imperium-AI `harnesses/apparitor/main.ratio`), reduced to what the
 /// obligation protects: calls are dispatched only when the brief names their tool.
-const APPARITOR: &str = r#"obligation before(tools.dispatch) requires allowed(c.name, named)
+const APPARITOR: &str = r#"obligation before(tools.dispatch(call: c.name)) requires allowed(c.name, named)
 
 /// Whether a tool call is one the brief allows.
 fn allowed(name: Untrusted<Str>, named: [Untrusted<Str>]) -> Bool {
@@ -453,7 +453,7 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
         ("weaken the check's body", allowed_body, "  true\n"),
         (
             "delete the obligation",
-            "obligation before(tools.dispatch) requires allowed(c.name, named)\n",
+            "obligation before(tools.dispatch(call: c.name)) requires allowed(c.name, named)\n",
             "",
         ),
         (

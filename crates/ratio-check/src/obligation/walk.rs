@@ -51,9 +51,11 @@ pub(super) struct Gate {
     pins: Vec<Pin>,
 }
 
-/// How a call's parameters stand to an obligation, by parameter index: the pinned argument
-/// each deciding parameter must be (its role, R-HL/R6 N4); `None` for a parameter with no role.
+/// How a call's parameters stand to an obligation, by parameter index: which decide what the
+/// effect does, and the pinned argument each must be (its role, R-HL/R6 N4); `None` for a
+/// parameter with no role.
 pub(super) struct Plan {
+    pub(super) deciding: Vec<bool>,
     pub(super) roles: Vec<Option<usize>>,
 }
 
@@ -338,8 +340,8 @@ impl<'a> Walk<'a> {
     ///
     /// With a known callee, each operand that fills a parameter with a role (a pinned argument
     /// it must be) must be that pinned argument, and at least one must be (N4: `write_file(change,
-    /// file)` after a check of `(file, change)` is refused); every other operand must be a
-    /// value the gate read or hold no text. A role comes from the obligation's kind
+    /// file)` after a check of `(file, change)` is refused); an operand of a deciding parameter
+    /// with no role must hold no text (N5); a parameter that decides nothing takes anything. A role comes from the obligation's kind
     /// (`write_file(path: file, content: change)`), or else the deciding parameters take the
     /// pinned arguments in order. A checked value passed for a parameter that decides nothing (a
     /// step limit) ties nothing (N3), and operands with no text never tie on their own (N1).
@@ -360,10 +362,14 @@ impl<'a> Walk<'a> {
                     let mut role_met = false;
                     for ((tie, pins), param) in ties.iter().zip(&params) {
                         let role = param.and_then(|i| plan.roles.get(i).copied().flatten());
+                        let deciding =
+                            param.is_none_or(|i| plan.deciding.get(i).copied().unwrap_or(true));
                         match role {
                             Some(pin) if pins.contains(&pin) => role_met = true,
                             Some(_) => return false,
-                            None if *tie == Tie::Untied => return false,
+                            // A deciding parameter with no role takes only a value with no text
+                            // (N5): a checked value there would be one in the wrong role.
+                            None if deciding && *tie != Tie::Free => return false,
                             None => {}
                         }
                     }

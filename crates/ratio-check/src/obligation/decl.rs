@@ -216,6 +216,7 @@ impl Checker<'_> {
             }
         }
         let roles = self.read_roles(&named_roles, &args, problems, &mut written);
+        self.check_default_order(decl, &kinds, &args, problems);
         let form = if decl.dominates {
             "dominates"
         } else {
@@ -280,6 +281,16 @@ impl Checker<'_> {
                     ));
                     continue;
                 }
+                if !self.kind_deciding(kind).contains(&name.name) {
+                    problems.push((
+                        name.span,
+                        format!(
+                            "`{}` does not decide what `{text}` does, so it can take no role",
+                            name.name
+                        ),
+                    ));
+                    continue;
+                }
                 let canon = canon_arg(&a.value);
                 match canon.and_then(|c| args.iter().position(|p| *p == c)) {
                     Some(pin) => pairs.push((name.name.clone(), pin)),
@@ -298,6 +309,92 @@ impl Checker<'_> {
             out.push((kind.clone(), pairs));
         }
         out
+    }
+
+    /// A kind with no roles takes the pinned arguments in order onto its deciding parameters,
+    /// so a built-in or tool kind without roles must have as many deciding parameters as the
+    /// obligation pins (N5, `C0061`); otherwise its roles must be named.
+    fn check_default_order(
+        &self,
+        decl: &ast::ObligationDecl,
+        kinds: &[Kind],
+        args: &[String],
+        problems: &mut Vec<(Span, String)>,
+    ) {
+        if kinds.len() != decl.kinds.len() {
+            // A kind failed to resolve and is reported already.
+            return;
+        }
+        for (i, (kind, path)) in kinds.iter().zip(&decl.kinds).enumerate() {
+            if matches!(decl.roles.get(i), Some(Some(_))) || matches!(kind, Kind::Class(_)) {
+                continue;
+            }
+            for r in self.kind_builtins(kind) {
+                let deciding = self.deciding_mask(r).iter().filter(|d| **d).count();
+                if deciding != args.len() {
+                    let text: Vec<&str> = path.iter().map(|p| p.name.as_str()).collect();
+                    problems.push((
+                        path.first().map_or(decl.check.span, |p| p.span),
+                        format!(
+                            "`{}` has {deciding} deciding parameter(s) and the obligation pins {}: \
+                             name the roles (`{}(parameter: pinned, …)`)",
+                            text.join("."),
+                            args.len(),
+                            text.join(".")
+                        ),
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The built-ins a kind names: the built-in, or every built-in that runs the tool.
+    fn kind_builtins(&self, kind: &Kind) -> Vec<ItemRef> {
+        match kind {
+            Kind::Builtin(r) => vec![*r],
+            Kind::Tool(t) => {
+                let mut out = Vec::new();
+                for s in 0..self.std.len() {
+                    for index in 0..self.std[s].module.items.len() {
+                        let r = ItemRef {
+                            origin: Origin::Std(s),
+                            index,
+                        };
+                        if let ItemSig::Fn(sig) = self.sig(r)
+                            && sig.traits.tools.contains(t)
+                        {
+                            out.push(r);
+                        }
+                    }
+                }
+                out
+            }
+            Kind::Class(_) => Vec::new(),
+        }
+    }
+
+    /// The parameter names that decide what every built-in of a kind does.
+    fn kind_deciding(&self, kind: &Kind) -> Vec<String> {
+        let mut common: Option<Vec<String>> = None;
+        for r in self.kind_builtins(kind) {
+            let ItemSig::Fn(sig) = self.sig(r) else {
+                continue;
+            };
+            let mask = self.deciding_mask(r);
+            let these: Vec<String> = sig
+                .params
+                .iter()
+                .zip(&mask)
+                .filter(|(_, d)| **d)
+                .map(|(p, _)| p.name.clone())
+                .collect();
+            common = Some(match common {
+                None => these,
+                Some(c) => c.into_iter().filter(|n| these.contains(n)).collect(),
+            });
+        }
+        common.unwrap_or_default()
     }
 
     /// The parameter names every built-in of a kind takes: of the built-in, or of every

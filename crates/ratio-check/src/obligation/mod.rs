@@ -49,6 +49,8 @@ pub use guarantees::{Guarantee, GuaranteeKind, Verdict, Weakening, assumed_chang
 /// other callee is decided by its parameters whose types hold text.
 const DECIDING: &[(&str, &[&str])] = &[
     ("model.loop", &["conv", "tools"]),
+    // The text replaced only selects where the new text goes; the path and the new text decide.
+    ("tools.edit_file", &["path", "new"]),
     ("tools.dispatch", &["call"]),
     ("tools.dispatch_all", &["calls"]),
 ];
@@ -467,19 +469,7 @@ impl Checker<'_> {
                 continue;
             };
             let std = matches!(r.origin, Origin::Std(_));
-            let shown = self.display(r);
-            let named = DECIDING
-                .iter()
-                .find(|(path, _)| std && *path == shown)
-                .map(|(_, params)| *params);
-            let deciding: Vec<bool> = sig
-                .params
-                .iter()
-                .map(|p| match named {
-                    Some(params) => params.contains(&p.name.as_str()),
-                    None => !walk::data_free_type(&self.types, p.ty),
-                })
-                .collect();
+            let deciding = self.deciding_mask(r);
             let explicit = ob.roles.iter().find(|(kind, _)| match kind {
                 Kind::Builtin(b) => *b == r,
                 Kind::Tool(t) => std && sig.traits.tools.contains(t),
@@ -495,12 +485,15 @@ impl Checker<'_> {
                             .map(|(_, pin)| *pin)
                     })
                     .collect()
-            } else {
+            } else if deciding.iter().filter(|d| **d).count() == ob.args.len() {
+                // The default order: only when the deciding parameters and the pinned
+                // arguments match one to one (N5); otherwise no role is known and the site
+                // fails closed.
                 let mut next = 0usize;
                 deciding
                     .iter()
                     .map(|d| {
-                        if *d && next < ob.args.len() {
+                        if *d {
                             next += 1;
                             Some(next - 1)
                         } else {
@@ -508,10 +501,33 @@ impl Checker<'_> {
                         }
                     })
                     .collect()
+            } else {
+                vec![None; deciding.len()]
             };
-            out.insert(*k, walk::Plan { roles });
+            out.insert(*k, walk::Plan { deciding, roles });
         }
         out
+    }
+
+    /// Which parameters of callee `r` decide what it does: [`DECIDING`] for the built-ins it
+    /// lists, else the parameters whose types hold text.
+    pub(super) fn deciding_mask(&self, r: ItemRef) -> Vec<bool> {
+        let ItemSig::Fn(sig) = self.sig(r) else {
+            return Vec::new();
+        };
+        let std = matches!(r.origin, Origin::Std(_));
+        let shown = self.display(r);
+        let named = DECIDING
+            .iter()
+            .find(|(path, _)| std && *path == shown)
+            .map(|(_, params)| *params);
+        sig.params
+            .iter()
+            .map(|p| match named {
+                Some(params) => params.contains(&p.name.as_str()),
+                None => !walk::data_free_type(&self.types, p.ty),
+            })
+            .collect()
     }
 
     /// Enforces `ob` over the package; returns how many sites it does not dominate, and how

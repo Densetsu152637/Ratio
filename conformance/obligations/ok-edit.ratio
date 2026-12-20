@@ -1,0 +1,16 @@
+// expect: check-ok
+
+// Roles on `edit_file` (R-HL/R6 N5): the path and the new text decide what it does and take
+// their roles; the text replaced decides nothing and takes any value.
+
+obligation before(edit_file(path: file, new: change)) requires refuse_injected(file, change)
+
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+fn edit(file: Str, old_text: Str, change: Str) -> () {
+  if refuse_injected(file, change) {
+    let _ = tools.edit_file(file, old_text, change)
+  }
+}

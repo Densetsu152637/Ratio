@@ -292,10 +292,11 @@ fn a_tools_declaration_is_in_the_hash() {
 fn obligations_and_invariants_are_in_the_hash() {
     let check = "fn ok(p: Str) -> Bool { not text.is_empty(p) }\n";
     let plain = check.to_owned();
-    let obliged = format!("obligation before(write_file) requires ok(p)\n{check}");
-    let other_args = format!("obligation before(write_file) requires ok(q)\n{check}");
+    let obliged = format!("obligation before(run_command) requires ok(p)\n{check}");
+    let other_args = format!("obligation before(run_command) requires ok(q)\n{check}");
     let other_body =
-        "obligation before(write_file) requires ok(p)\nfn ok(p: Str) -> Bool { true }\n".to_owned();
+        "obligation before(run_command) requires ok(p)\nfn ok(p: Str) -> Bool { true }\n"
+            .to_owned();
     let invariant = format!("@invariant\n{check}");
     let hashes = |src: &str| {
         let p = lower(src);
@@ -315,7 +316,7 @@ fn obligations_and_invariants_are_in_the_hash() {
     assert!(!text(&plain).contains("guarantee "));
     assert!(
         text(&obliged)
-            .contains(r#"guarantee obligation "main.ratio::before(write_file) requires ok(p)" "#),
+            .contains(r#"guarantee obligation "main.ratio::before(run_command) requires ok(p)" "#),
         "{}",
         text(&obliged)
     );

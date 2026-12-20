@@ -6,7 +6,7 @@
 // obligation protects: a call is dispatched only when the brief names its tool, and the call
 // dispatched is the call checked.
 
-obligation before(tools.dispatch) requires allowed(c.name, named)
+obligation before(tools.dispatch(call: c.name)) requires allowed(c.name, named)
 
 /// Whether a tool call is one the brief allows.
 fn allowed(name: Untrusted<Str>, named: [Untrusted<Str>]) -> Bool {
