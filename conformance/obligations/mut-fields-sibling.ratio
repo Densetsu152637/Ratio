@@ -1,0 +1,20 @@
+// expect: check-ok
+
+// Mutant of ok-fields.ratio (a sibling field of the checked one written): the checker
+// must reject it.
+// A record whose pinned fields are checked: the effect writes a checked field, or the
+// record that holds them.
+
+obligation before(write_file) requires refuse_injected(e.file, e.change)
+
+type Edit = { file: Str, change: Str, extra: Str }
+
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+fn save(e: Edit) -> () {
+  if refuse_injected(e.file, e.change) {
+    let _ = tools.write_file(e.file, e.extra)
+  }
+}

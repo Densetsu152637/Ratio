@@ -10,8 +10,9 @@
 //!   only when the check said yes.
 //!
 //! At a call site, every operand of the effect (its arguments, and a pipe's left side) must be
-//! a value its dominating gate read: rooted at the same local as a pinned root, or a pinned
-//! literal, unless its type holds no text. This ties the effect to the checked values, so a
+//! a value its dominating gate read (a pinned path, a part or a field of one, from the same
+//! local; or a pinned literal) or have a type that holds no text, and at least one must be a
+//! value the gate read. This ties the effect to the checked values, so a
 //! fresh name, another parameter, a loop over other values or an escaping closure is not
 //! dominated.
 //!
@@ -37,12 +38,45 @@ use crate::types::{Ty, Types};
 
 use super::decl::{Ob, canon_arg, root_name};
 
-/// A gate: where its check call ends, the locals its pinned arguments are rooted at, and its
-/// literal arguments' canonical forms.
+/// A gate: where its check call ends, the paths its pinned arguments read (a root local and its
+/// field names), and its literal arguments' canonical forms.
 pub(super) struct Gate {
     end: usize,
-    roots: Vec<LocalId>,
+    paths: Vec<(LocalId, Vec<String>)>,
     lits: Vec<String>,
+}
+
+/// How an operand of an effect stands to its dominating gate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tie {
+    /// A pinned path, a part of one (the record holding a checked field) or a field of one, or a
+    /// pinned literal: a value the check read.
+    Tied,
+    /// A value whose type holds no text: it needs no tie, but it cannot tie the effect either.
+    Free,
+    /// Anything else.
+    Untied,
+}
+
+/// The path an expression reads: its root local and its field names, for a name or a field
+/// path of one.
+fn path_of(table: &ModuleTable, e: &Expr) -> Option<(LocalId, Vec<String>)> {
+    match &bare(e).kind {
+        ExprKind::Name(_) => match table.res.get(&Key::from(bare(e).span)) {
+            Some(Res::Local(l)) => Some((*l, Vec::new())),
+            _ => None,
+        },
+        ExprKind::Member {
+            object,
+            name,
+            optional: false,
+        } => {
+            let (root, mut fields) = path_of(table, object)?;
+            fields.push(name.name.clone());
+            Some((root, fields))
+        }
+        _ => None,
+    }
 }
 
 /// One walk of one item for one obligation.
@@ -164,7 +198,7 @@ impl<'a> Walk<'a> {
         }
         let mut gate = Gate {
             end: bare(e).span.end,
-            roots: Vec::new(),
+            paths: Vec::new(),
             lits: Vec::new(),
         };
         let mut pinned = args.len() == self.ob.args.len();
@@ -173,20 +207,21 @@ impl<'a> Walk<'a> {
                 pinned = false;
                 continue;
             }
-            match root_name(&a.value) {
-                None => gate.lits.push(p.clone()),
-                Some(root) => match self.table.res.get(&Key::from(root.span)) {
-                    Some(Res::Local(l))
-                        if self
-                            .table
-                            .locals
-                            .get(l.0 as usize)
-                            .is_some_and(|info| !info.mutable) =>
-                    {
-                        gate.roots.push(*l);
-                    }
-                    _ => pinned = false,
-                },
+            if root_name(&a.value).is_none() {
+                gate.lits.push(p.clone());
+                continue;
+            }
+            match path_of(self.table, &a.value) {
+                Some((l, fields))
+                    if self
+                        .table
+                        .locals
+                        .get(l.0 as usize)
+                        .is_some_and(|info| !info.mutable) =>
+                {
+                    gate.paths.push((l, fields));
+                }
+                _ => pinned = false,
             }
         }
         if !pinned {
@@ -213,22 +248,31 @@ impl<'a> Walk<'a> {
         Some(self.gate_list.len() - 1)
     }
 
-    /// Whether operand `o` of an effect is a value gate `g` checked, or holds no text.
-    fn tied_operand(&self, o: &Expr, g: usize) -> bool {
+    /// How operand `o` of an effect stands to gate `g`. A path is tied when it equals a pinned
+    /// path, is a part of one (the record that holds a checked field, as Apparitor dispatches
+    /// the call whose name it checked) or a field of one; a sibling field of a checked one is
+    /// not.
+    fn tie(&self, o: &Expr, g: usize) -> Tie {
         let o = bare(o);
-        if self.data_free(o) {
-            return true;
-        }
         let gate = &self.gate_list[g];
-        let Some(canon) = canon_arg(o) else {
-            return false;
-        };
-        match root_name(o) {
-            None => gate.lits.contains(&canon),
-            Some(root) => matches!(
-                self.table.res.get(&Key::from(root.span)),
-                Some(Res::Local(l)) if gate.roots.contains(l)
-            ),
+        if let Some((l, fields)) = path_of(self.table, o) {
+            let tied = gate
+                .paths
+                .iter()
+                .any(|(pl, pf)| *pl == l && (pf.starts_with(&fields) || fields.starts_with(pf)));
+            if tied {
+                return Tie::Tied;
+            }
+        } else if root_name(o).is_none()
+            && let Some(canon) = canon_arg(o)
+            && gate.lits.contains(&canon)
+        {
+            return Tie::Tied;
+        }
+        if self.data_free(o) {
+            Tie::Free
+        } else {
+            Tie::Untied
         }
     }
 
@@ -258,9 +302,15 @@ impl<'a> Walk<'a> {
         false
     }
 
-    /// Records whether a call's operands are tied to its dominating gate.
+    /// Records whether a call's operands are tied to its dominating gate: none untied, and at
+    /// least one tied. Operands with no text never tie an effect on their own, so an effect
+    /// whose operands are all handles or numbers (`model.loop(conv)`, which runs tools the model
+    /// chooses) is tied only by an obligation that pins that handle.
     fn record_tied(&mut self, keys: &[Key], operands: &[&Expr], dom: Option<usize>) {
-        let ok = dom.is_some_and(|g| operands.iter().all(|o| self.tied_operand(o, g)));
+        let ok = dom.is_some_and(|g| {
+            let ties: Vec<Tie> = operands.iter().map(|o| self.tie(o, g)).collect();
+            !ties.contains(&Tie::Untied) && ties.contains(&Tie::Tied)
+        });
         for k in keys {
             self.tied.insert(*k, ok);
         }

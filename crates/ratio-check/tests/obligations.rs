@@ -329,7 +329,7 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
     let base = check(APPARITOR);
     assert!(errors(&base).is_empty(), "{:?}", errors(&base));
     let allowed_body = "  list.any(named, _ == name)\n";
-    let patches: [(&str, &str, &str); 22] = [
+    let patches: [(&str, &str, &str); 23] = [
         (
             "dispatch every call under one gate",
             "      let _ = tools.dispatch(conv, c)\n",
@@ -339,6 +339,11 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
             "dispatch another call than the one checked",
             "      let _ = tools.dispatch(conv, c)\n",
             "      let _ = tools.dispatch(conv, list.first(reply.tool_calls) ?? c)\n",
+        ),
+        (
+            "model.loop inside the gate",
+            "      let _ = tools.dispatch(conv, c)\n",
+            "      let _ = model.loop(conv)\n",
         ),
         (
             "delete the check",
@@ -474,7 +479,7 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
         "patches that do not check: {invalid:#?}"
     );
     assert!(uncaught.is_empty(), "uncaught weakenings: {uncaught:?}");
-    assert_eq!(caught, 22);
+    assert_eq!(caught, 23);
     // The obligation's check is in the protected region: no C0063 for its own gate.
     assert!(
         !base

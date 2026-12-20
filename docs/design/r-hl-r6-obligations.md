@@ -36,14 +36,14 @@ values, before declared effects, and says nothing about what a check computes.
 ## Experiment (RR6-O8)
 
 `crates/ratio-check/tests/obligations.rs` marks Apparitor's refusal path (`tools.dispatch` only
-when `allowed(c.name, named)`) as an obligation and applies 22 weakening patches (the critic's two
-operand redirections added in fix round 1, dispatching every call under one gate and dispatching
-another call): deleting,
+when `allowed(c.name, named)`) as an obligation and applies 23 weakening patches (the critic's three
+operand redirections added in fix rounds 1 and 2: dispatching every call under one gate, dispatching
+another call, and `model.loop` inside the gate): deleting,
 constant-folding, disjoining, negating the guard, a literal, truncating or redirecting its
 arguments, dispatching in the other branch, before the loop, through a closure, through
 `tools.call_tool` or `model.loop`, ignoring the result, wrapping it in a handler, rebinding the
 call, a `var` list, weakening the check's body, deleting the obligation, changing its pinned
-arguments, and opting the harness out. All 22 are caught by the checker or by set inclusion; the
+arguments, and opting the harness out. All 23 are caught by the checker or by set inclusion; the
 canary does not exist yet, so none relies on it.
 
 ## Not in this node

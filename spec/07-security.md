@@ -307,10 +307,13 @@ shapes, and no other counts:
   `break` or `continue`, and the site is later in the same block (or in the `else`).
 
 **The effect acts on what was checked.** At a call site, every operand of the effect (its
-arguments, and the piped value of `x |> f(…)`) must be a value the dominating gate read: a name
-that resolves to the same local as a pinned root at the gate, or a field path of one, or a literal
-equal to a pinned literal; an operand whose type holds no text (a number, a flag, a duration, a
-handle such as a `Conversation`) needs no tie. A site that is only named (a built-in as a function
+arguments, and the piped value of `x |> f(…)`) must be a value the dominating gate read, or have
+a type that holds no text (a number, a flag, a duration, a handle such as a `Conversation`), and at
+least one operand must be a value the gate read. A value the gate read is a path from the same
+local as a pinned argument that equals the pinned path, is a part of it (the record holding a
+checked field) or is a field of it, but not a sibling field; or a literal equal to a pinned literal.
+So an effect whose operands all hold no text (`model.loop(conv)`, which runs tools the model
+chooses) is tied only by an obligation that pins that handle. A site that is only named (a built-in as a function
 value) has no operands to tie and is never dominated.
 
 Reordering or deleting the call, calling the check with other arguments (an empty or truncated

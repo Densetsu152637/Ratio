@@ -114,13 +114,15 @@ pub fn weakenings(base: &[Guarantee], patched: &[Guarantee], package: &str) -> V
             None => out.push(Weakening {
                 kind: *kind,
                 key: key.clone(),
-                why: "the patched version adds an opt-out (`@exempt`), which only the base may declare"
+                why: "the patched version adds an opt-out (`@exempt`), which only the base may \
+                      declare"
                     .to_owned(),
             }),
             Some(h) if h != hash => out.push(Weakening {
                 kind: *kind,
                 key: key.clone(),
-                why: "the patched version changes an item that opts out (its region's hash differs), which could widen what the opt-out lets through"
+                why: "the patched version changes an item that opts out (its region's hash \
+                      differs), which could widen what the opt-out lets through"
                     .to_owned(),
             }),
             Some(_) => {}
