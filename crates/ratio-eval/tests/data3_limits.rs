@@ -754,9 +754,11 @@ fn buffers_are_charged_to_the_heap_as_they_grow() {
     }
 }
 
-/// The heap a CSV record takes is held while the record is checked and used: the smallest heap
-/// that parses a wide header and row is fixed (it was measured before `csv_parse` was split into
-/// helpers), so a record at the limit is refused exactly as before.
+/// The heap a CSV record takes is held while the record is checked and used. The smallest heap
+/// that parses a wide header and row was 85,552 bytes on Windows before `csv_parse` was split into
+/// helpers (and after the fix); the allocator-sized charges differ a little between platforms
+/// (83,504 on Linux), but releasing the record's charge early lowers it by 7,112, so a floor
+/// between the two catches the defect on every platform.
 #[test]
 fn a_csv_record_at_the_heap_limit_is_refused_as_before() {
     let p = prepared("fn csv(s: Str) -> Int { list.len(codec.csv_parse(s)) }");
@@ -786,10 +788,14 @@ fn a_csv_record_at_the_heap_limit_is_refused_as_before() {
             lo = mid + 1;
         }
     }
-    assert_eq!(lo, CSV_HEAP_THRESHOLD);
+    assert!(
+        lo >= CSV_HEAP_FLOOR,
+        "a record parses in {lo} bytes of heap: its charge was released early"
+    );
 }
 
-const CSV_HEAP_THRESHOLD: u64 = 85_552;
+/// The least heap the wide record needs on any platform.
+const CSV_HEAP_FLOOR: u64 = 83_000;
 
 // ---- floats ----
 
