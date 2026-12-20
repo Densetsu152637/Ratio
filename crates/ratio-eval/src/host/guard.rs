@@ -458,29 +458,37 @@ fn no_tool_calls(
     fut: HostFuture<Result<ModelResponse, HostError>>,
     builtin: &str,
 ) -> HostFuture<Result<ModelResponse, HostError>> {
-    only_tool_calls(fut, builtin, Vec::new())
+    only_tool_calls(fut, builtin, crate::frame::ToolSet::none(), Vec::new())
 }
 
-/// A reply to a request that offered no engine tool, refused when it carries a call to any tool
-/// but the Ratio tools it offered (`allowed`, R-HL/S1; none for a request that offered no
-/// tools at all).
+/// A reply to a request that offered the engine tools `offered` and the Ratio tools `ratio`
+/// (R-HL/S1), refused when it carries a call to any other tool: what a model was not offered is
+/// never dispatched, whatever else the frame's scope holds.
 fn only_tool_calls(
     fut: HostFuture<Result<ModelResponse, HostError>>,
     builtin: &str,
-    allowed: Vec<Arc<str>>,
+    offered: crate::frame::ToolSet,
+    ratio: Vec<Arc<str>>,
 ) -> HostFuture<Result<ModelResponse, HostError>> {
     let builtin = builtin.to_owned();
     Box::pin(async move {
         match fut.await {
-            Ok(r) if r.tool_calls.iter().any(|c| !allowed.contains(&c.name)) => {
-                let what = if allowed.is_empty() {
-                    "offers no tools"
-                } else {
-                    "offers only Ratio tools"
+            Ok(r)
+                if r.tool_calls
+                    .iter()
+                    .any(|c| !ratio.contains(&c.name) && !offered.allows(&c.name)) =>
+            {
+                let what = match (offered.is_empty(), ratio.is_empty()) {
+                    (true, true) => "offers no tools",
+                    (true, false) => "offers only Ratio tools",
+                    (false, _) => "offers only some tools",
                 };
                 Err(HostError::ModelFailed {
                     message: Labelled::new(
-                        format!("a reply to `{builtin}`, which {what}, carries other tool calls"),
+                        format!(
+                            "a reply to `{builtin}`, which {what}, carries a call to a tool it \
+                             did not offer"
+                        ),
                         r.text.labels,
                     ),
                 })
@@ -625,12 +633,10 @@ impl Host for Guard {
         if req.secret && !self.is_local(&frame, req.model.as_ref()) {
             return refused(refusal("a hosted model"));
         }
-        // A request that offers no engine tool (`model.chat_as`'s, or a `model.chat` offering
-        // the empty set) takes no tool calls but to the Ratio tools it offers (R-HL/S1).
-        let offers_none = req
-            .tools
-            .as_ref()
-            .is_some_and(crate::frame::ToolSet::is_empty);
+        // A request that names the tools it offers (`model.chat_as`'s none, or a `model.chat`'s
+        // `tools`) takes no tool calls but to those and to the Ratio tools it offers (R-HL/S1);
+        // only a request that passes no `tools` offers the frame's whole scope.
+        let offered = req.tools.clone();
         let ratio: Vec<Arc<str>> = req
             .ratio_tools
             .iter()
@@ -638,10 +644,9 @@ impl Host for Guard {
             .collect();
         let name = req.builtin.to_string();
         let fut = Arc::clone(&self.inner).chat(frame, cx, conv, req);
-        if offers_none {
-            only_tool_calls(fut, &name, ratio)
-        } else {
-            fut
+        match offered {
+            Some(offered) => only_tool_calls(fut, &name, offered, ratio),
+            None => fut,
         }
     }
 

@@ -212,7 +212,9 @@ the calls' order: a result whose id no call has, two results for one call, and a
 without one, are refused (`Invalid`). A reply's calls must have non-empty, distinct ids, JSON
 arguments and number at most 1,024 (`MAX_TOOL_CALLS`), else the call fails (`ModelFailed`); the
 guard refuses (`ModelFailed`) a reply with tool calls to a request that offers no tools (every
-`ModelRequest`, and a `ChatRequest` whose `tools` is the empty set). The calls' ids, names and
+`ModelRequest`, and a `ChatRequest` whose `tools` is the empty set), and a reply to a
+`ChatRequest` that names its `tools` when a call names a tool neither that set nor its
+`ratio_tools` offers: only a request with no `tools` offers the frame's whole scope. The calls' ids, names and
 arguments carry the reply's labels and the arguments' own. A host's own value for those
 built-ins (not a typed answer) is passed on as before.
 

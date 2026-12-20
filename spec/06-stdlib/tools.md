@@ -189,10 +189,10 @@ calls, under the frame it runs in.
 
 **Routing.** `tools.dispatch` and `tools.dispatch_all` (written out, or a step of `model.loop`)
 send a call to a Ratio tool only when its name is one the last `model.chat` on that
-conversation offered; every other call, a Ratio name the chat did not offer included, goes to
-the engine as before (which refuses a tool it does not have). A reply to a `model.chat` that
-offers no engine tool may call only the Ratio tools it offered (else `ModelFailed`, as for a
-request that offers no tools). For each routed call, in the calls' order:
+conversation offered; every other call goes to the engine as before (which refuses a tool it
+does not have). A reply to a `model.chat` that passes `tools` may call only the engine tools and
+the Ratio tools that `tools` offered (else `ModelFailed`, as for a request that offers no
+tools), so a Ratio name the chat did not offer never reaches the engine either. For each routed call, in the calls' order:
 
 1. its arguments are decoded deep-`Untrusted` through the tool's parameter schemas, as
    `run_harness` decodes them (an unknown, repeated or missing argument, or one that does not
