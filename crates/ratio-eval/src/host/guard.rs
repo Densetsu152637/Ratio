@@ -364,7 +364,8 @@ impl Guard {
 
     /// `model.count_tokens` of a conversation (an engine operation): a labelled conversation (or
     /// one whose labels cannot be read) counted for a hosted model is refused, as a count of
-    /// labelled text is; a `model` that names no model is `Invalid`, as for a typed count.
+    /// labelled text is; a `model` that names no model is `Invalid`, as for a typed count, and
+    /// so is an `x` that is not a conversation id.
     ///
     /// # Errors
     ///
@@ -373,6 +374,9 @@ impl Guard {
         if &*op.builtin != "model.count_tokens" {
             return Ok(());
         }
+        // Text and prompts are counted through the typed count; what reaches the operation
+        // must be a conversation, a non-negative integer id. Anything else is refused rather
+        // than counted unchecked.
         let Some(conv) = op
             .args
             .iter()
@@ -380,7 +384,10 @@ impl Guard {
             .and_then(|(_, v)| v.as_int())
             .and_then(|c| u64::try_from(c).ok())
         else {
-            return Ok(());
+            return Err(HostError::Invalid {
+                message: "`model.count_tokens` of something that is not a conversation id"
+                    .to_owned(),
+            });
         };
         let given = op
             .args
