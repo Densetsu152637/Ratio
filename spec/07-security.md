@@ -306,15 +306,26 @@ shapes, and no other counts:
 - the gate is negated in a statement `if not G { … }` whose block holds a `return`, `raise`,
   `break` or `continue`, and the site is later in the same block (or in the `else`).
 
+**The effect acts on what was checked.** At a call site, every operand of the effect (its
+arguments, and the piped value of `x |> f(…)`) must be a value the dominating gate read: a name
+that resolves to the same local as a pinned root at the gate, or a field path of one, or a literal
+equal to a pinned literal; an operand whose type holds no text (a number, a flag, a duration, a
+handle such as a `Conversation`) needs no tie. A site that is only named (a built-in as a function
+value) has no operands to tie and is never dominated.
+
 Reordering or deleting the call, calling the check with other arguments (an empty or truncated
-diff), a `var` root, binding a pinned name again between the gate and the site, a check whose
+diff), a `var` root, binding a pinned name again between the gate and the site, writing a fresh
+name, another parameter or a literal instead of a checked value, a loop or closure that acts on
+other values under the gate, a check whose
 `Bool` goes nowhere, a site in a closure written before the gate, and an effect inside a prompt
 body each leave a site undominated. A gate written inside a `try` body is reported and counts for
 nothing: a handler could swallow the check's failure.
 
 **Hashes and set inclusion.** Each obligation, invariant, opt-out and canary is a **guarantee** of
-the package. An obligation is keyed by its canonical text (the sorted kinds, the check, the pinned
-arguments) and hashed with its check's **region**; an invariant's hash is its region. A region is
+the package. An obligation is keyed by its declaring module's path and its canonical text (the
+sorted kinds, the check, the pinned arguments) and hashed with its check's **region**; an
+invariant's hash is its region; an opt-out is keyed by its item and check and hashed with its
+item's region, so widening an exempt item is a weakening too. A region is
 the span-free tree of the declaration and of every declaration of its package it reaches. The
 guarantees are in the canonical IR (an additive `guarantee` line per guarantee), so each is part of
 the IR hash and the closure hash. A patched version keeps a base version's guarantees when every
@@ -339,8 +350,8 @@ declare one; that rule arrives with those constructs (R-HL/S2, R-HL/R3).
 **The verdict.** For each package with a guarantee the checker reports three lists
 (`Checked::verdicts`): **discharged** (obligations met at every site by a check that makes no model
 call), **assumed** (an obligation whose check calls a model, a gate a model call decides, the canary
-suite) and **uncovered** (an obligation with an undominated site, an opt-out, a watched effect no
-obligation names). A promotion diff shows changes to `assumed` first
+suite) and **uncovered** (an obligation with an undominated site or a site in an item that opts
+out, an opt-out, a watched effect no obligation names). A promotion diff shows changes to `assumed` first
 (`ratio_check::assumed_changes`).
 
 The rules hold for every source. They add no trust or declassify site, widen no authority and

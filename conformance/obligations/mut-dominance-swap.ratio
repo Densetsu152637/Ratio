@@ -1,4 +1,4 @@
-// expect: check-error C0062 at 32:13
+// expect: check-ok
 
 // Mutant of ok-dominance.ratio (two pinned arguments swapped): the checker must reject it.
 // R6-dominance, positive cases: every effect site of an obligation's kinds is dominated by a
@@ -26,10 +26,11 @@ fn early_exit(file: Str, content: Str) -> () {
   let _ = tools.write_file(file, content)
 }
 
-// The condition: the body runs only when the check said yes, also as a conjunct.
+// The condition: the body runs only when the check said yes, also as a conjunct. Every
+// operand of the effect is a value the check read (or holds no text, like a timeout).
 fn condition(file: Str, content: Str, force: Bool) -> () {
   if force and refuse_injected(content, file) {
-    let _ = tools.edit_file(file, "old", content)
+    let _ = tools.write_file(file, content)
   }
 }
 

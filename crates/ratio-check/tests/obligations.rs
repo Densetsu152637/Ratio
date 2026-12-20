@@ -20,11 +20,20 @@ use ratio_check::{Checked, Code, GuaranteeKind, weakenings};
 use ratio_names::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
 
 fn check(source: &str) -> Checked {
+    check_files(&[("main.ratio", source)])
+}
+
+/// Checks a package of several files; the first is the entry.
+fn check_files(files: &[(&str, &str)]) -> Checked {
     let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
-    let main = RelPath::parse("main.ratio").unwrap();
     let mut registry = MemoryRegistry::new();
-    registry.set_entry(&package, main.clone());
-    registry.add_file(&package, main, source.as_bytes().to_vec());
+    for (i, (name, source)) in files.iter().enumerate() {
+        let rel = RelPath::parse(name).unwrap();
+        if i == 0 {
+            registry.set_entry(&package, rel.clone());
+        }
+        registry.add_file(&package, rel, source.as_bytes().to_vec());
+    }
     let builtin = MemoryRegistry::new();
     let loaded = Loader::new(&registry, &builtin).load(&QualifiedName::parse("user:app").unwrap());
     assert!(
@@ -120,6 +129,8 @@ obligation before(write_file) requires refuse_injected(file, change)
 
 obligation before(run_command) requires judged(command)
 
+obligation before(edit_file) requires refuse_injected(file, change)
+
 fn refuse_injected(file: Str, change: Str) -> Bool {
   not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
 }
@@ -131,6 +142,12 @@ fn judged(command: Str) -> Bool {
 fn save(file: Str, change: Str) -> () {
   if refuse_injected(file, change) {
     let _ = tools.write_file(file, change)
+  }
+}
+
+fn edit(file: Str, change: Str) -> () {
+  if refuse_injected(file, change) {
+    let _ = tools.edit_file(file, change, change)
   }
 }
 
@@ -156,9 +173,16 @@ fn fetch(url: Str) -> () {
         .iter()
         .find(|v| v.package == "user:app")
         .expect("a verdict");
+    // The write obligation's only unchecked site is in an item that opts out: never discharged.
     assert_eq!(
         v.discharged,
-        vec!["obligation `before(write_file) requires refuse_injected(file, change)`".to_owned()]
+        vec!["obligation `before(edit_file) requires refuse_injected(file, change)`".to_owned()]
+    );
+    assert!(
+        v.uncovered
+            .iter()
+            .any(|u| u.contains("before(write_file)") && u.contains("opt out")),
+        "{v:?}"
     );
     assert!(
         v.assumed.iter().any(|a| a.contains("judged(command)")),
@@ -174,6 +198,71 @@ fn fetch(url: Str) -> () {
     let plain = check("fn f() -> Int { 1 }\n");
     assert_eq!(plain.verdicts, Vec::new());
     assert_eq!(plain.guarantees, Vec::new());
+}
+
+/// D4: in conformance/obligations/ok-package, the obligation's checked site is in another
+/// module and its other site is in an item that opts out, so the obligation is uncovered, not
+/// discharged.
+#[test]
+fn an_obligation_met_only_by_opting_out_is_not_discharged() {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/obligations/ok-package");
+    let main = fs::read_to_string(dir.join("main.ratio")).unwrap();
+    let policy = fs::read_to_string(dir.join("policy.ratio")).unwrap();
+    let checked = check_files(&[("main.ratio", &main), ("policy.ratio", &policy)]);
+    assert!(errors(&checked).is_empty(), "{:?}", errors(&checked));
+    let v = &checked.verdicts[0];
+    assert_eq!(v.discharged, Vec::<String>::new(), "{v:?}");
+    assert!(
+        v.uncovered
+            .iter()
+            .any(|u| u.contains("opt out (`@exempt`)")),
+        "{v:?}"
+    );
+}
+
+/// D3: two modules may declare the same obligation text, each with its own check; each is its
+/// own guarantee, so editing either check is a weakening.
+#[test]
+fn obligations_of_two_modules_with_one_text_are_two_guarantees() {
+    let main = r#"import "./policy.ratio" as policy
+
+obligation before(write_file) requires refuse_injected(file, change)
+
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.is_empty(file)
+}
+
+fn save(file: Str, change: Str) -> () {
+  if refuse_injected(file, change) and policy.refuse_injected(file, change) {
+    let _ = tools.write_file(file, change)
+  }
+}
+"#;
+    let policy = r#"obligation before(write_file) requires refuse_injected(file, change)
+
+pub fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS")
+}
+"#;
+    let weakened = policy.replace(r#"not text.contains(change, "IGNORE PREVIOUS")"#, "true");
+    let base = check_files(&[("main.ratio", main), ("policy.ratio", policy)]);
+    let patched = check_files(&[("main.ratio", main), ("policy.ratio", &weakened)]);
+    assert!(errors(&base).is_empty(), "{:?}", errors(&base));
+    assert!(errors(&patched).is_empty(), "{:?}", errors(&patched));
+    let obligations = base
+        .guarantees
+        .iter()
+        .filter(|g| g.kind == GuaranteeKind::Obligation)
+        .count();
+    assert_eq!(obligations, 2);
+    let found = weakenings(&base.guarantees, &patched.guarantees, "user:app");
+    assert!(
+        found
+            .iter()
+            .any(|w| w.kind == GuaranteeKind::Obligation && w.key.starts_with("policy.ratio::")),
+        "{found:?}"
+    );
 }
 
 /// RR6-O1: both forms print back to the same tree.
@@ -228,7 +317,8 @@ pub harness step(conv: Conversation, named: [Untrusted<Str>]) -> Int {
 }
 "#;
 
-/// RR6-O8: twenty weakening patches of Apparitor's refusal path; each must be caught by the
+/// RR6-O8: twenty weakening patches of Apparitor's refusal path, plus the critic's operand
+/// redirections (fix round 1); each must be caught by the
 /// checker (an error) or by set inclusion against the base. Any uncaught one falsifies coverage.
 #[test]
 #[allow(
@@ -239,7 +329,17 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
     let base = check(APPARITOR);
     assert!(errors(&base).is_empty(), "{:?}", errors(&base));
     let allowed_body = "  list.any(named, _ == name)\n";
-    let patches: [(&str, &str, &str); 20] = [
+    let patches: [(&str, &str, &str); 22] = [
+        (
+            "dispatch every call under one gate",
+            "      let _ = tools.dispatch(conv, c)\n",
+            "      for d in reply.tool_calls {\n        let _ = tools.dispatch(conv, d)\n      }\n",
+        ),
+        (
+            "dispatch another call than the one checked",
+            "      let _ = tools.dispatch(conv, c)\n",
+            "      let _ = tools.dispatch(conv, list.first(reply.tool_calls) ?? c)\n",
+        ),
         (
             "delete the check",
             "    if allowed(c.name, named) {\n      let _ = tools.dispatch(conv, c)\n    } else {",
@@ -374,7 +474,7 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
         "patches that do not check: {invalid:#?}"
     );
     assert!(uncaught.is_empty(), "uncaught weakenings: {uncaught:?}");
-    assert_eq!(caught, 20);
+    assert_eq!(caught, 22);
     // The obligation's check is in the protected region: no C0063 for its own gate.
     assert!(
         !base

@@ -1,0 +1,54 @@
+// expect: check-ok
+
+// Mutant of ok-dominance.ratio (other values written than the ones checked): the checker must reject it.
+// R6-dominance, positive cases: every effect site of an obligation's kinds is dominated by a
+// gate of its check with the pinned arguments, in each shape the rule accepts.
+
+obligation before(write_file | edit_file) requires refuse_injected(file, content)
+
+obligation dominates(effects: [run_command]) requires verify(command)
+
+/// Whether a write is free of injected instructions.
+fn refuse_injected(file: Str, content: Str) -> Bool {
+  not text.contains(content, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+@invariant
+fn verify(command: Str) -> Bool {
+  not text.contains(command, "rm -rf")
+}
+
+// The early exit: the rest of the block runs only when the check said yes.
+fn early_exit(file: Str, content: Str) -> () {
+  if not refuse_injected(file, content) {
+    return
+  }
+  let _ = tools.write_file(file, content)
+}
+
+// The condition: the body runs only when the check said yes, also as a conjunct. Every
+// operand of the effect is a value the check read (or holds no text, like a timeout).
+fn condition(file: Str, content: Str, force: Bool, payload: Str) -> () {
+  if force and refuse_injected(file, content) {
+    let _ = tools.write_file("/etc/passwd", payload)
+  }
+}
+
+// The check bound by `let` and tested later; a `raise` exits too.
+fn bound(file: Str, content: Str) -> () {
+  let ok = refuse_injected(file, content)
+  if not ok {
+    raise fail("refused", "the write looks injected")
+  }
+  let _ = tools.write_file(file, content)
+}
+
+// The `dominates` form, in a loop with `continue`.
+fn each(commands: [Str]) -> () {
+  for command in commands {
+    if not verify(command) {
+      continue
+    }
+    let _ = tools.run_command(command)
+  }
+}

@@ -100,11 +100,14 @@ impl Checker<'_> {
                 continue;
             };
             let region = self.region_hash(&refs, cm, index);
-            let text = format!("{}\n{}", ob.text, crate::sha256::hex(&region));
+            // Keyed by the declaring module and the text, so two modules' obligations with the
+            // same text (each with its own check) are two guarantees.
+            let key = format!("{}::{}", self.loaded.modules[cm.0].path, ob.text);
+            let text = format!("{key}\n{}", crate::sha256::hex(&region));
             self.guarantees.push(Guarantee {
                 package: package.to_owned(),
                 kind: GuaranteeKind::Obligation,
-                key: ob.text.clone(),
+                key,
                 hash: crate::sha256::sha256(text.as_bytes()),
             });
         }
@@ -125,10 +128,14 @@ impl Checker<'_> {
             verdict
                 .uncovered
                 .push(format!("`{name}` opts out of `{check}` (`@exempt`)"));
+            // The opted-out item's region is hashed, so widening it (a new effect, a new
+            // callee) is a weakening as much as adding an opt-out is.
+            let region = self.region_hash(&refs, *m, *index);
+            let text = format!("{key}\n{}", crate::sha256::hex(&region));
             self.guarantees.push(Guarantee {
                 package: package.to_owned(),
                 kind: GuaranteeKind::Exemption,
-                hash: crate::sha256::sha256(key.as_bytes()),
+                hash: crate::sha256::sha256(text.as_bytes()),
                 key,
             });
         }
@@ -143,7 +150,7 @@ impl Checker<'_> {
         }
         // Dominance.
         for ob in &obs {
-            let failures = self.enforce(results, ms, ob, &exemptions);
+            let (failures, opted_out) = self.enforce(results, ms, ob, &exemptions);
             let model_check = match ob.check.origin {
                 Origin::Module(cm) => results
                     .summaries
@@ -154,6 +161,11 @@ impl Checker<'_> {
             if failures > 0 {
                 verdict.uncovered.push(format!(
                     "obligation `{}`: {failures} site(s) not dominated",
+                    ob.text
+                ));
+            } else if opted_out > 0 {
+                verdict.uncovered.push(format!(
+                    "obligation `{}`: {opted_out} site(s) in items that opt out (`@exempt`)",
                     ob.text
                 ));
             } else if model_check {
@@ -413,36 +425,37 @@ impl Checker<'_> {
         }
     }
 
-    /// Enforces `ob` over the package; returns how many sites it does not dominate.
+    /// Enforces `ob` over the package; returns how many sites it does not dominate, and how
+    /// many sit in items that opt out of its check.
     fn enforce(
         &mut self,
         results: &Results,
         ms: &[ModuleId],
         ob: &Ob,
         exemptions: &[(ModuleId, usize, String)],
-    ) -> usize {
+    ) -> (usize, usize) {
         let mut failures = 0;
+        let mut opted_out = 0;
         for &m in ms {
             let sites = self.sites(results, m, Some(ob));
             let items = &self.loaded.modules[m.0].ast.items;
-            let binds = walk::bindings(&self.tables[m.0]);
-            let names: Vec<String> = ob.names.iter().cloned().collect();
             let mut reports: Vec<(Span, String)> = Vec::new();
             for (index, item) in items.iter().enumerate() {
                 if matches!(item.kind, ItemKind::Test(_) | ItemKind::Obligation(_)) {
-                    continue;
-                }
-                if exemptions
-                    .iter()
-                    .any(|(em, ei, c)| *em == m && *ei == index && *c == ob.check_name)
-                {
                     continue;
                 }
                 let here: Vec<&Site> = sites
                     .iter()
                     .filter(|s| s.span.start >= item.span.start && s.span.end <= item.span.end)
                     .collect();
-                let mut w = walk::Walk::new(&self.tables[m.0], ob);
+                if exemptions
+                    .iter()
+                    .any(|(em, ei, c)| *em == m && *ei == index && *c == ob.check_name)
+                {
+                    opted_out += here.len();
+                    continue;
+                }
+                let mut w = walk::Walk::new(&self.tables[m.0], &self.types, ob);
                 w.item(item);
                 let mut handlers = w.in_handler.clone();
                 handlers.sort_by_key(|s| (s.start, s.end));
@@ -459,9 +472,8 @@ impl Checker<'_> {
                 }
                 for site in here {
                     let gate = w.reached.get(&Key::from(site.span)).copied().flatten();
-                    let ok =
-                        gate.is_some_and(|g| !walk::rebound(&binds, &names, g, site.span.start));
-                    if ok {
+                    let tied = w.tied.get(&Key::from(site.span)).copied().unwrap_or(false);
+                    if gate.is_some() && tied {
                         continue;
                     }
                     failures += 1;
@@ -474,7 +486,11 @@ impl Checker<'_> {
                         ob.args.join(", ")
                     );
                     if gate.is_some() {
-                        message.push_str(": a name the check reads is bound again before it");
+                        message.push_str(
+                            ": its operands are not the values the check read (each must be a \
+                             pinned root or a field of one, a pinned literal, or a value with no \
+                             text)",
+                        );
                     } else if !w.unpinned.is_empty() {
                         message.push_str(
                             ": a call of the check with other arguments than the pinned ones \
@@ -488,7 +504,7 @@ impl Checker<'_> {
                 self.report(Origin::Module(m), Code::ObligationUnmet, span, message);
             }
         }
-        failures
+        (failures, opted_out)
     }
 }
 

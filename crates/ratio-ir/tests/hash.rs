@@ -314,7 +314,8 @@ fn obligations_and_invariants_are_in_the_hash() {
     let text = |src: &str| canon::canonical_text(&lower(src), 0).unwrap_or_default();
     assert!(!text(&plain).contains("guarantee "));
     assert!(
-        text(&obliged).contains(r#"guarantee obligation "before(write_file) requires ok(p)" "#),
+        text(&obliged)
+            .contains(r#"guarantee obligation "main.ratio::before(write_file) requires ok(p)" "#),
         "{}",
         text(&obliged)
     );

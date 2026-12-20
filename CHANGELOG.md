@@ -17,7 +17,7 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
   `obligation dominates(effects: […]) requires verify(args)` with `@invariant fn verify`. The
   checker requires a gate of the check with exactly the pinned arguments to dominate every effect
   site of the declared kinds on the structured tree, never inside a `try` body and never with its
-  `Bool` ignored (`C0061`, `C0062`); warns in such packages where a constant, a closure capturing
+  `Bool` ignored, with every operand of the effect a value the gate checked (`C0061`, `C0062`); warns in such packages where a constant, a closure capturing
   one, or a model call decides a skip, a `raise`, a `tools.refuse` or an effect (`C0063`, lint
   `obligation_guard`); and checks `meta { canary: "<suite>" }` (`C0064`). Each package's
   guarantees (obligations hashed with their check's region, invariant regions, `@exempt` opt-outs,

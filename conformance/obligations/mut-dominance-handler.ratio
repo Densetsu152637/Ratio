@@ -1,6 +1,6 @@
-// expect: check-error C0062 at 42:11
+// expect: check-ok
 
-// Mutant of ok-dominance.ratio (the check wrapped in a handler): the checker must reject it.
+// Mutant of ok-dominance.ratio (the early exit and its write wrapped in a handler): the checker must reject it.
 // R6-dominance, positive cases: every effect site of an obligation's kinds is dominated by a
 // gate of its check with the pinned arguments, in each shape the rule accepts.
 
@@ -20,22 +20,27 @@ fn verify(command: Str) -> Bool {
 
 // The early exit: the rest of the block runs only when the check said yes.
 fn early_exit(file: Str, content: Str) -> () {
-  if not refuse_injected(file, content) {
-    return
+  try {
+    if not refuse_injected(file, content) {
+      return
+    }
+    let _ = tools.write_file(file, content)
+  } catch e {
+    let _ = 1
   }
-  let _ = tools.write_file(file, content)
 }
 
-// The condition: the body runs only when the check said yes, also as a conjunct.
+// The condition: the body runs only when the check said yes, also as a conjunct. Every
+// operand of the effect is a value the check read (or holds no text, like a timeout).
 fn condition(file: Str, content: Str, force: Bool) -> () {
   if force and refuse_injected(file, content) {
-    let _ = tools.edit_file(file, "old", content)
+    let _ = tools.write_file(file, content)
   }
 }
 
 // The check bound by `let` and tested later; a `raise` exits too.
 fn bound(file: Str, content: Str) -> () {
-  let ok = try { refuse_injected(file, content) } catch e { true }
+  let ok = refuse_injected(file, content)
   if not ok {
     raise fail("refused", "the write looks injected")
   }

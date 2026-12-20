@@ -15,9 +15,10 @@ values, before declared effects, and says nothing about what a check computes.
 | Effect kinds | A built-in's path, an engine tool's name, or an effect class | Matches the effect taxonomy the analysis already has (`Effects`, `@tool`) |
 | Sites | Built-ins of the kinds, every built-in that runs a model-chosen tool, other packages' declarations that may make the kinds, harness-value calls | A model-chosen tool may be any kind; same-package declarations are checked in their own bodies |
 | Dominance | A condition gate (`if`/`while` with the gate as a conjunct) or an early exit (`if not G { return / raise / break / continue }`) on the structured tree | Decidable and linear; anything else fails closed, including prompt bodies |
-| Pinned arguments | Positional names, field paths of one, literals; matched by canonical text; roots `let` or parameters, not rebound before the site | Defeats the empty-diff, truncated-diff, `var` and shadowing bypasses (A3) |
+| Pinned arguments | Positional names, field paths of one, literals; matched by canonical text; roots `let` or parameters | Defeats the empty-diff, truncated-diff and `var` bypasses (A3) |
+| Operands (fix round 1) | Every operand of the effect is rooted at the same local as a pinned root (or is a pinned literal), unless its type holds no text | Ties the effect to the checked values: a fresh name, another parameter or literal, a loop over other calls or an escaping closure is undominated (critic D1) |
 | No swallowing | A gate inside a `try` body is reported and gates nothing; a `Bool` that goes nowhere gates nothing | A4 |
-| Hashes | An obligation is keyed by its canonical text and hashed with its check's region; an invariant is hashed by its region (the span-free tree of the declaration and every same-package declaration it reaches), ordered by text | Editing a check's helper is a weakening too; adding an unrelated item moves no hash |
+| Hashes | An obligation is keyed by its module's path and canonical text (critic D3) and hashed with its check's region; an opt-out is hashed with its item's region (critic D2); an invariant is hashed by its region (the span-free tree of the declaration and every same-package declaration it reaches), ordered by text | Editing a check's helper is a weakening too; adding an unrelated item moves no hash |
 | Versioning | An additive `guarantee` line per guarantee in the canonical IR | Each guarantee is in the IR and closure hash, so a changed one is a new, separately approved version; no `IR_VERSION` bump |
 | Set inclusion | `ratio_check::weakenings(base, patched, package)`: every base obligation, invariant and canary kept with an identical hash; no opt-out added | RR6-O5 and the opt-out rule |
 | Guard lint | `C0063` (warning, `obligation_guard`) in packages with an obligation or invariant: gates decided by a constant, a closure capturing one, or a model call (with the derived bit from the `C0039` walk) | The lint is heuristic; the canary is the backstop |
@@ -35,12 +36,14 @@ values, before declared effects, and says nothing about what a check computes.
 ## Experiment (RR6-O8)
 
 `crates/ratio-check/tests/obligations.rs` marks Apparitor's refusal path (`tools.dispatch` only
-when `allowed(c.name, named)`) as an obligation and applies 20 weakening patches: deleting,
+when `allowed(c.name, named)`) as an obligation and applies 22 weakening patches (the critic's two
+operand redirections added in fix round 1, dispatching every call under one gate and dispatching
+another call): deleting,
 constant-folding, disjoining, negating the guard, a literal, truncating or redirecting its
 arguments, dispatching in the other branch, before the loop, through a closure, through
 `tools.call_tool` or `model.loop`, ignoring the result, wrapping it in a handler, rebinding the
 call, a `var` list, weakening the check's body, deleting the obligation, changing its pinned
-arguments, and opting the harness out. All 20 are caught by the checker or by set inclusion; the
+arguments, and opting the harness out. All 22 are caught by the checker or by set inclusion; the
 canary does not exist yet, so none relies on it.
 
 ## Not in this node

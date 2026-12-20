@@ -9,6 +9,12 @@
 //!   or `continue` among its statements: the rest of the enclosing block (and the `else`) runs
 //!   only when the check said yes.
 //!
+//! At a call site, every operand of the effect (its arguments, and a pipe's left side) must be
+//! a value its dominating gate read: rooted at the same local as a pinned root, or a pinned
+//! literal, unless its type holds no text. This ties the effect to the checked values, so a
+//! fresh name, another parameter, a loop over other values or an escaping closure is not
+//! dominated.
+//!
 //! A **gate** is a call of the obligation's check with exactly its pinned arguments (each
 //! argument's root name a `let`-bound or parameter local, never a `var`), or a local bound by
 //! `let ok = check(args)`. A gate written inside a `try` body counts for nothing and is reported:
@@ -27,15 +33,31 @@ use ratio_syntax::ast::{
 };
 
 use crate::tables::{Key, LocalId, ModuleTable, PatRes, Res};
+use crate::types::{Ty, Types};
 
 use super::decl::{Ob, canon_arg, root_name};
+
+/// A gate: where its check call ends, the locals its pinned arguments are rooted at, and its
+/// literal arguments' canonical forms.
+pub(super) struct Gate {
+    end: usize,
+    roots: Vec<LocalId>,
+    lits: Vec<String>,
+}
 
 /// One walk of one item for one obligation.
 pub(super) struct Walk<'a> {
     pub(super) table: &'a ModuleTable,
+    types: &'a Types,
     pub(super) ob: &'a Ob,
-    /// Locals bound by `let ok = check(args)`, with the end of the call.
+    /// Every gate found, by index; a dominator is an index into it.
+    gate_list: Vec<Gate>,
+    /// Locals bound by `let ok = check(args)`, with their gate.
     gates: HashMap<LocalId, usize>,
+    /// For each call reached, by its callee's and its own span: whether every operand is a
+    /// value its dominating gate checked (a pinned root or a field path of one, a pinned
+    /// literal) or a value with no text (RR6-O3: the effect acts on what was checked).
+    pub(super) tied: HashMap<Key, bool>,
     try_depth: usize,
     /// Each expression reached, with the end of the latest gate dominating it.
     pub(super) reached: HashMap<Key, Option<usize>>,
@@ -63,20 +85,15 @@ fn exits(b: &Block) -> bool {
     })
 }
 
-fn later(a: Option<usize>, b: Option<usize>) -> Option<usize> {
-    match (a, b) {
-        (Some(x), Some(y)) => Some(x.max(y)),
-        (x, None) => x,
-        (None, y) => y,
-    }
-}
-
 impl<'a> Walk<'a> {
-    pub(super) fn new(table: &'a ModuleTable, ob: &'a Ob) -> Self {
+    pub(super) fn new(table: &'a ModuleTable, types: &'a Types, ob: &'a Ob) -> Self {
         Walk {
             table,
+            types,
             ob,
+            gate_list: Vec::new(),
             gates: HashMap::new(),
+            tied: HashMap::new(),
             try_depth: 0,
             reached: HashMap::new(),
             in_handler: Vec::new(),
@@ -120,46 +137,66 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Whether `e` is a call of the check with its pinned arguments, each rooted at an
+    /// The later of two dominators (the one whose check call ends later).
+    fn later(&self, a: Option<usize>, b: Option<usize>) -> Option<usize> {
+        match (a, b) {
+            (Some(x), Some(y)) => {
+                if self.gate_list[y].end > self.gate_list[x].end {
+                    Some(y)
+                } else {
+                    Some(x)
+                }
+            }
+            (x, None) => x,
+            (None, y) => y,
+        }
+    }
+
+    /// The gate `e` is if it is a call of the check with its pinned arguments, each rooted at an
     /// immutable local; records the near misses.
-    fn is_check_call(&mut self, e: &Expr) -> bool {
+    fn is_check_call(&mut self, e: &Expr) -> Option<Gate> {
         let ExprKind::Call { callee, args, .. } = &bare(e).kind else {
-            return false;
+            return None;
         };
         let target = self.table.res.get(&Key::from(callee.span));
-        let is_check = matches!(target, Some(Res::Item(r)) if *r == self.ob.check);
-        if !is_check {
-            return false;
+        if !matches!(target, Some(Res::Item(r)) if *r == self.ob.check) {
+            return None;
         }
-        let pinned = args.len() == self.ob.args.len()
-            && args.iter().zip(&self.ob.args).all(|(a, p)| {
-                a.name.is_none()
-                    && canon_arg(&a.value).as_deref() == Some(p.as_str())
-                    && self.immutable_root(&a.value)
-            });
+        let mut gate = Gate {
+            end: bare(e).span.end,
+            roots: Vec::new(),
+            lits: Vec::new(),
+        };
+        let mut pinned = args.len() == self.ob.args.len();
+        for (a, p) in args.iter().zip(&self.ob.args) {
+            if a.name.is_some() || canon_arg(&a.value).as_deref() != Some(p.as_str()) {
+                pinned = false;
+                continue;
+            }
+            match root_name(&a.value) {
+                None => gate.lits.push(p.clone()),
+                Some(root) => match self.table.res.get(&Key::from(root.span)) {
+                    Some(Res::Local(l))
+                        if self
+                            .table
+                            .locals
+                            .get(l.0 as usize)
+                            .is_some_and(|info| !info.mutable) =>
+                    {
+                        gate.roots.push(*l);
+                    }
+                    _ => pinned = false,
+                },
+            }
+        }
         if !pinned {
             self.unpinned.push(e.span);
+            return None;
         }
-        pinned
+        Some(gate)
     }
 
-    /// Whether an argument's root name (if it has one) is a local that cannot be reassigned.
-    fn immutable_root(&self, e: &Expr) -> bool {
-        let Some(root) = root_name(e) else {
-            // A literal.
-            return true;
-        };
-        match self.table.res.get(&Key::from(root.span)) {
-            Some(Res::Local(l)) => self
-                .table
-                .locals
-                .get(l.0 as usize)
-                .is_some_and(|info| !info.mutable),
-            _ => false,
-        }
-    }
-
-    /// The end of the gate `e` is, if it is one (outside any `try` body).
+    /// The gate `e` is, if it is one (outside any `try` body).
     fn gate(&mut self, e: &Expr) -> Option<usize> {
         let e = bare(e);
         if let ExprKind::Name(_) = &e.kind
@@ -167,14 +204,66 @@ impl<'a> Walk<'a> {
         {
             return self.gates.get(l).copied();
         }
-        if self.is_check_call(e) {
-            if self.try_depth > 0 {
-                self.in_handler.push(e.span);
-                return None;
-            }
-            return Some(e.span.end);
+        let g = self.is_check_call(e)?;
+        if self.try_depth > 0 {
+            self.in_handler.push(e.span);
+            return None;
         }
-        None
+        self.gate_list.push(g);
+        Some(self.gate_list.len() - 1)
+    }
+
+    /// Whether operand `o` of an effect is a value gate `g` checked, or holds no text.
+    fn tied_operand(&self, o: &Expr, g: usize) -> bool {
+        let o = bare(o);
+        if self.data_free(o) {
+            return true;
+        }
+        let gate = &self.gate_list[g];
+        let Some(canon) = canon_arg(o) else {
+            return false;
+        };
+        match root_name(o) {
+            None => gate.lits.contains(&canon),
+            Some(root) => matches!(
+                self.table.res.get(&Key::from(root.span)),
+                Some(Res::Local(l)) if gate.roots.contains(l)
+            ),
+        }
+    }
+
+    /// Whether `o`'s type holds no text at all (a number, a flag, a duration, a handle).
+    fn data_free(&self, o: &Expr) -> bool {
+        let Some(mut t) = self.table.types.get(&Key::from(o.span)).copied() else {
+            return false;
+        };
+        for _ in 0..16 {
+            match self.types.get(t) {
+                Ty::Var(v) => match self.types.vars.get(v.0 as usize).and_then(|s| s.binding) {
+                    Some(b) => t = b,
+                    None => return false,
+                },
+                Ty::Unit
+                | Ty::Never
+                | Ty::Bool
+                | Ty::Int
+                | Ty::Float
+                | Ty::Duration
+                | Ty::Money
+                | Ty::Range
+                | Ty::Handle(_) => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Records whether a call's operands are tied to its dominating gate.
+    fn record_tied(&mut self, keys: &[Key], operands: &[&Expr], dom: Option<usize>) {
+        let ok = dom.is_some_and(|g| operands.iter().all(|o| self.tied_operand(o, g)));
+        for k in keys {
+            self.tied.insert(*k, ok);
+        }
     }
 
     /// The gate a condition holds as a conjunct.
@@ -188,7 +277,7 @@ impl<'a> Walk<'a> {
         {
             let a = self.conjunct_gate(lhs);
             let b = self.conjunct_gate(rhs);
-            return later(a, b);
+            return self.later(a, b);
         }
         self.gate(e)
     }
@@ -213,12 +302,13 @@ impl<'a> Walk<'a> {
                     if let PatternKind::Name(_) = &pattern.kind
                         && let Some(PatRes::Bind(l)) =
                             self.table.patterns.get(&Key::from(pattern.span))
-                        && self.is_check_call(value)
+                        && let Some(g) = self.is_check_call(value)
                     {
                         if self.try_depth > 0 {
                             self.in_handler.push(value.span);
                         } else {
-                            self.gates.insert(*l, bare(value).span.end);
+                            self.gate_list.push(g);
+                            self.gates.insert(*l, self.gate_list.len() - 1);
                         }
                     }
                 }
@@ -243,7 +333,7 @@ impl<'a> Walk<'a> {
                         _ => None,
                     };
                     self.expr(e, dom);
-                    dom = later(dom, exit);
+                    dom = self.later(dom, exit);
                 }
             }
         }
@@ -296,10 +386,10 @@ impl<'a> Walk<'a> {
                         (None, None)
                     }
                 };
-                self.block(then, later(dom, g));
+                self.block(then, self.later(dom, g));
                 match else_.as_deref() {
-                    Some(Else::If(x)) => self.expr(x, later(dom, neg)),
-                    Some(Else::Block(b)) => self.block(b, later(dom, neg)),
+                    Some(Else::If(x)) => self.expr(x, self.later(dom, neg)),
+                    Some(Else::Block(b)) => self.block(b, self.later(dom, neg)),
                     None => {}
                 }
             }
@@ -314,7 +404,7 @@ impl<'a> Walk<'a> {
                         None
                     }
                 };
-                self.block(body, later(dom, g));
+                self.block(body, self.later(dom, g));
             }
             ExprKind::Try { body, catch } => {
                 self.try_depth += 1;
@@ -374,9 +464,25 @@ impl<'a> Walk<'a> {
                     self.expr(x, dom);
                 }
             }
-            ExprKind::Binary { lhs, rhs, .. } => {
+            ExprKind::Binary { op, lhs, rhs } => {
                 self.expr(lhs, dom);
                 self.expr(rhs, dom);
+                // `x |> f(a)` is `f(x, a)`: the piped value is an operand too.
+                if *op == ast::BinaryOp::Pipe
+                    && let ExprKind::Call { callee, args, .. } = &bare(rhs).kind
+                {
+                    let mut operands: Vec<&Expr> = vec![lhs];
+                    operands.extend(args.iter().map(|a| &a.value));
+                    self.record_tied(
+                        &[
+                            Key::from(callee.span),
+                            Key::from(rhs.span),
+                            Key::from(e.span),
+                        ],
+                        &operands,
+                        dom,
+                    );
+                }
             }
             ExprKind::Index { object, index } => {
                 self.expr(object, dom);
@@ -387,6 +493,8 @@ impl<'a> Walk<'a> {
                 for a in args {
                     self.expr(&a.value, dom);
                 }
+                let operands: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+                self.record_tied(&[Key::from(callee.span), Key::from(e.span)], &operands, dom);
             }
             ExprKind::WithOverride { call, config } => {
                 self.expr(call, dom);
@@ -440,31 +548,4 @@ impl<'a> Walk<'a> {
             self.expr(&a.body, dom);
         }
     }
-}
-
-/// The checked bindings of a module that may hide a pinned name: `(start, name)` sorted.
-pub(super) fn bindings(table: &ModuleTable) -> Vec<(usize, String)> {
-    let mut out: Vec<(usize, String)> = table
-        .patterns
-        .iter()
-        .filter_map(|(k, p)| match p {
-            PatRes::Bind(l) => table
-                .locals
-                .get(l.0 as usize)
-                .map(|info| (k.start, info.name.clone())),
-            PatRes::Variant(..) => None,
-        })
-        .collect();
-    out.sort();
-    out
-}
-
-/// Whether a binding of one of `names` starts in `from..to`: a name the check read may mean
-/// something else at the effect.
-pub(super) fn rebound(binds: &[(usize, String)], names: &[String], from: usize, to: usize) -> bool {
-    let i = binds.partition_point(|(s, _)| *s < from);
-    binds[i..]
-        .iter()
-        .take_while(|(s, _)| *s < to)
-        .any(|(_, n)| names.contains(n))
 }

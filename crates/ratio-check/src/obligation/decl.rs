@@ -45,8 +45,6 @@ pub(super) struct Ob {
     pub(super) check_name: String,
     /// The canonical form of each pinned argument.
     pub(super) args: Vec<String>,
-    /// The names the arguments read (their leftmost names).
-    pub(super) names: BTreeSet<String>,
     /// The canonical text: what the obligation's guarantee is keyed by.
     pub(super) text: String,
 }
@@ -197,20 +195,10 @@ impl Checker<'_> {
             ));
         }
         let mut args = Vec::new();
-        let mut names = BTreeSet::new();
         for a in &decl.args {
             let canon = canon_arg(&a.value);
             match (&a.name, canon) {
-                (None, Some(c)) => {
-                    if let Some(ast::Expr {
-                        kind: ExprKind::Name(id),
-                        ..
-                    }) = root_name(&a.value)
-                    {
-                        names.insert(id.name.clone());
-                    }
-                    args.push(c);
-                }
+                (None, Some(c)) => args.push(c),
                 _ => problems.push((
                     a.value.span,
                     "a pinned argument is positional and is a name, a field of one (`edit.path`) \
@@ -239,7 +227,6 @@ impl Checker<'_> {
             check,
             check_name,
             args,
-            names,
             text,
         })
     }

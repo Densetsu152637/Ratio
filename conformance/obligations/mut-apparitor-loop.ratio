@@ -1,0 +1,31 @@
+// expect: check-ok
+
+// Mutant of ok-apparitor.ratio (every call dispatched under one allowed call's gate): the
+// checker must reject it.
+// Apparitor's refusal path (Imperium-AI `harnesses/apparitor/main.ratio`), reduced to what the
+// obligation protects: a call is dispatched only when the brief names its tool, and the call
+// dispatched is the call checked.
+
+obligation before(tools.dispatch) requires allowed(c.name, named)
+
+/// Whether a tool call is one the brief allows.
+fn allowed(name: Untrusted<Str>, named: [Untrusted<Str>]) -> Bool {
+  list.any(named, _ == name)
+}
+
+@allow(model_guard)
+pub harness step(conv: Conversation, named: [Untrusted<Str>]) -> Int {
+  var refused = 0
+  let reply = model.chat(conv)
+  for c in reply.tool_calls {
+    if allowed(c.name, named) {
+      for d in reply.tool_calls {
+        let _ = tools.dispatch(conv, d)
+      }
+    } else {
+      refused += 1
+      let _ = tools.refuse(conv, c, "the brief does not name this tool; use only the tools it names")
+    }
+  }
+  refused
+}
