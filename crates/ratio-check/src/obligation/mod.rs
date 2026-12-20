@@ -663,7 +663,7 @@ impl Checker<'_> {
                     opted_out += here.len();
                     continue;
                 }
-                let mut w = walk::Walk::new(&self.table_of(m), &self.types, &plans, ob);
+                let mut w = walk::Walk::new(self.table_of(m), &self.types, &plans, ob);
                 w.item(item);
                 let mut handlers = w.in_handler.clone();
                 handlers.sort_by_key(|s| (s.start, s.end));
