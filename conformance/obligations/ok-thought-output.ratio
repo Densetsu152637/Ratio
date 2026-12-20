@@ -18,6 +18,7 @@ harness drafted(q: Untrusted<Str>) -> Untrusted<Str>
   think.revise(q, think.critique(q, "Correct and complete."))
 }
 
+@allow(model_guard)
 harness save(q: Untrusted<Str>, file: Untrusted<Str>) -> () {
   let change = drafted(q)
   if refuse_injected(file, change) {

@@ -46,8 +46,8 @@ fn promoted(q: Untrusted<Str>) -> Str? {
 
 // The thought's result passed to a tool, under a trusted guard: no warning, no refusal.
 harness save(q: Untrusted<Str>, file: Str, approved: Bool) -> () {
-  let text = draft(q)
+  let body = draft(q)
   if approved {
-    let _ = tools.write_file(file, text)
+    let _ = tools.write_file(file, body)
   }
 }
