@@ -754,48 +754,38 @@ fn buffers_are_charged_to_the_heap_as_they_grow() {
     }
 }
 
-/// The heap a CSV record takes is held while the record is checked and used. The smallest heap
-/// that parses a wide header and row was 85,552 bytes on Windows before `csv_parse` was split into
-/// helpers (and after the fix); the allocator-sized charges differ a little between platforms
-/// (83,504 on Linux), but releasing the record's charge early lowers it by 7,112, so a floor
-/// between the two catches the defect on every platform.
+/// The heap a CSV record takes is held while the record is checked and used: the least heap that
+/// parses a wide header and row, with the fast paths off, is where it was before `csv_parse` was
+/// split into helpers (measured on `origin/experimental`), so a record at the limit is refused
+/// exactly as before. With the machine's frame credit it may be up to a frame credit higher.
 #[test]
 fn a_csv_record_at_the_heap_limit_is_refused_as_before() {
-    let p = prepared("fn csv(s: Str) -> Int { list.len(codec.csv_parse(s)) }");
+    let src = "fn csv(s: Str) -> Int { list.len(codec.csv_parse(s)) }";
     let names: Vec<String> = (0..300).map(|i| format!("c{i}")).collect();
     let row: Vec<String> = (0..300).map(|i| i.to_string()).collect();
-    let text = Value::text(&format!(
+    let args = [Value::text(&format!(
         "{}
 {}
 ",
         names.join(","),
         row.join(",")
-    ));
-    let parses = |heap: u64| {
-        let limits = Limits {
-            heap,
-            ..Limits::default()
-        };
-        let f = run_with(&p, "csv", vec![text.clone()], limits);
-        matches!(f.outcome, Outcome::Returned(_))
-    };
-    let (mut lo, mut hi) = (1u64, 1 << 24);
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if parses(mid) {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
+    ))];
+    let fast = prepared(src);
+    let mut p = prepared(src);
+    std::sync::Arc::get_mut(&mut p)
+        .unwrap()
+        .set_fast_paths(false);
+    let lo = least_heap(&p, "csv", &args);
+    assert_eq!(lo, CSV_LEAST);
+    let with_credit = least_heap(&fast, "csv", &args);
     assert!(
-        lo >= CSV_HEAP_FLOOR,
-        "a record parses in {lo} bytes of heap: its charge was released early"
+        (lo..=lo + FRAME_CREDIT).contains(&with_credit),
+        "{with_credit} with the frame credit"
     );
 }
 
-/// The least heap the wide record needs on any platform.
-const CSV_HEAP_FLOOR: u64 = 83_000;
+/// The least heap the wide record needs with the fast paths off.
+const CSV_LEAST: u64 = 83_504;
 
 // ---- floats ----
 
