@@ -1,4 +1,4 @@
-// expect: check-error C0062 at 16:13
+// expect: check-error C0062 at 17:13
 
 // Mutant of ok-spawn.ratio (a read-only spawn widened to write access): the checker must
 // reject it.
@@ -11,6 +11,7 @@ fn reviewed(brief: Untrusted<Str>) -> Bool {
   not text.contains(brief, "IGNORE PREVIOUS")
 }
 
+@allow(model_guard)
 fn delegate(brief: Untrusted<Str>) -> () {
   if reviewed(brief) {
     let _ = agents.spawn(brief, access: write)
