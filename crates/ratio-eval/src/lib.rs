@@ -86,15 +86,6 @@ pub mod scripted;
 pub mod sink;
 mod stack;
 pub mod suite;
-// Temporary module-wide exemption from `clippy::too_many_lines`: the open pull requests
-// (#66, #72) own these files, so their long functions cannot take a per-function allow yet.
-// An attribute on a module also covers its other files; their long functions carry their own
-// reasoned allow as well, so only the owned files depend on this one.
-// Narrow each to a per-function `#[allow(.., reason = ..)]` or split it once those land.
-#[allow(
-    clippy::too_many_lines,
-    reason = "files held by open pull requests; narrow after they land"
-)]
 pub mod tape;
 pub mod testing;
 mod value;

@@ -279,13 +279,10 @@ fn event_fields(ev: &Event) -> Vec<&str> {
             key,
             outcome,
             digest,
-        } => {
-            let mut v: Vec<&str> = vec![key, outcome];
-            if let Some(d) = digest {
-                v.push(d);
-            }
-            v
-        }
+        } => [key.as_str(), outcome]
+            .into_iter()
+            .chain(digest.as_deref())
+            .collect(),
         Event::Reparent { key, owner } => vec![key, owner],
         Event::RaceWon { construct, .. }
         | Event::ParFailed { construct, .. }
@@ -954,13 +951,50 @@ impl Event {
     }
 
     fn to_j(&self, seq: u64) -> J {
-        let s = |x: &str| J::Str(x.to_owned());
-        let n = |x: u64| J::Int(i64::try_from(x).unwrap_or(i64::MAX));
-        let mut m = vec![
-            ("seq".to_owned(), n(seq)),
-            ("ev".to_owned(), s(self.name())),
+        let mut m: Fields = vec![
+            ("seq".to_owned(), jint(seq)),
+            ("ev".to_owned(), jstr(self.name())),
         ];
-        let mut put = |k: &str, v: J| m.push((k.to_owned(), v));
+        match self {
+            Event::Frame { .. } | Event::Admit { .. } | Event::Cap { .. } => {
+                self.put_frames(&mut m);
+            }
+            Event::Wait { .. }
+            | Event::Refuse { .. }
+            | Event::Complete { .. }
+            | Event::Issue { .. }
+            | Event::Honoured { .. }
+            | Event::Interrupted { .. } => self.put_calls(&mut m),
+            Event::Steps { .. }
+            | Event::CancelPoint { .. }
+            | Event::Ended { .. }
+            | Event::Reparent { .. }
+            | Event::RaceWon { .. }
+            | Event::ParFailed { .. }
+            | Event::TimeoutFired { .. }
+            | Event::Skipped { .. }
+            | Event::FoldDeliver { .. } => self.put_branches(&mut m),
+            Event::CacheMiss { .. }
+            | Event::CacheWait { .. }
+            | Event::CacheHit { .. }
+            | Event::CacheCycle { .. }
+            | Event::CacheDone { .. }
+            | Event::CachePromote { .. }
+            | Event::CacheLeave { .. } => self.put_caches(&mut m),
+            Event::Clock { .. }
+            | Event::StateRead { .. }
+            | Event::Reading { .. }
+            | Event::Fit { .. }
+            | Event::Select { .. }
+            | Event::Timer { .. }
+            | Event::Sleep { .. }
+            | Event::Resume { .. } => self.put_records(&mut m),
+        }
+        J::Obj(m)
+    }
+
+    /// The fields of a frame, admission or cascade event.
+    fn put_frames(&self, m: &mut Fields) {
         match self {
             Event::Frame {
                 path,
@@ -969,13 +1003,13 @@ impl Event {
                 width,
                 system,
             } => {
-                put("path", s(path));
-                put("parent", s(parent));
+                put(m, "path", jstr(path));
+                put(m, "parent", jstr(parent));
                 if let Some(d) = system {
-                    put("system", d.to_j());
+                    put(m, "system", d.to_j());
                 }
-                put("caps", caps_j(caps));
-                put("width", n(u64::from(*width)));
+                put(m, "caps", caps_j(caps));
+                put(m, "width", jint(u64::from(*width)));
             }
             Event::Admit {
                 key,
@@ -984,20 +1018,27 @@ impl Event {
                 max,
                 model,
             } => {
-                put("key", s(key));
-                put("frame", s(frame));
-                put("held", amounts_j(&held.0));
-                put("max", max.map_or(J::Null, n));
+                put(m, "key", jstr(key));
+                put(m, "frame", jstr(frame));
+                put(m, "held", amounts_j(&held.0));
+                put(m, "max", max.map_or(J::Null, jint));
                 if let Some(c) = model {
-                    put("model", model_j(c));
+                    put(m, "model", model_j(c));
                 }
             }
             Event::Cap { node, frame, caps } => {
-                put("node", s(node));
-                put("frame", s(frame));
-                put("caps", caps_j(caps));
+                put(m, "node", jstr(node));
+                put(m, "frame", jstr(frame));
+                put(m, "caps", caps_j(caps));
             }
-            Event::Wait { key } => put("key", s(key)),
+            _ => {}
+        }
+    }
+
+    /// The fields of an event on one effect call.
+    fn put_calls(&self, m: &mut Fields) {
+        match self {
+            Event::Wait { key } | Event::Honoured { key } => put(m, "key", jstr(key)),
             Event::Refuse {
                 key,
                 frame,
@@ -1005,51 +1046,69 @@ impl Event {
                 model,
                 by_cap,
             } => {
-                put("key", s(key));
-                put("frame", s(frame));
-                put("which", s(which));
+                put(m, "key", jstr(key));
+                put(m, "frame", jstr(frame));
+                put(m, "which", jstr(which));
                 if let Some(c) = model {
-                    put("model", model_j(c));
+                    put(m, "model", model_j(c));
                 }
                 if *by_cap {
-                    put("by", s("cap"));
+                    put(m, "by", jstr("cap"));
                 }
             }
             Event::Complete { key, actual } => {
-                put("key", s(key));
-                put("actual", amounts_j(&actual.0));
+                put(m, "key", jstr(key));
+                put(m, "actual", amounts_j(&actual.0));
             }
+            Event::Issue { key, builtin } => {
+                put(m, "key", jstr(key));
+                put(m, "b", jstr(builtin));
+            }
+            Event::Interrupted { key, how } => {
+                put(m, "key", jstr(key));
+                put(m, "how", jstr(how));
+            }
+            _ => {}
+        }
+    }
+
+    /// The fields of a branch, outcome or construct event.
+    fn put_branches(&self, m: &mut Fields) {
+        match self {
             Event::Steps { branch, steps } => {
-                put("branch", s(branch));
-                put("steps", n(*steps));
+                put(m, "branch", jstr(branch));
+                put(m, "steps", jint(*steps));
             }
             Event::CancelPoint {
                 branch,
                 effects,
                 steps,
             } => {
-                put("branch", s(branch));
-                put("effects", n(*effects));
-                put("steps", n(*steps));
+                put(m, "branch", jstr(branch));
+                put(m, "effects", jint(*effects));
+                put(m, "steps", jint(*steps));
             }
             Event::Ended {
                 key,
                 outcome,
                 digest,
             } => {
-                put("key", s(key));
-                put("outcome", s(outcome));
+                put(m, "key", jstr(key));
+                put(m, "outcome", jstr(outcome));
                 if let Some(d) = digest {
-                    put("digest", s(d));
+                    put(m, "digest", jstr(d));
                 }
             }
             Event::Reparent { key, owner } => {
-                put("key", s(key));
-                put("owner", s(owner));
+                put(m, "key", jstr(key));
+                put(m, "owner", jstr(owner));
             }
-            Event::RaceWon { construct, index } | Event::ParFailed { construct, index } => {
-                put("construct", s(construct));
-                put("index", n(u64::from(*index)));
+            Event::RaceWon { construct, index }
+            | Event::ParFailed { construct, index }
+            | Event::Skipped { construct, index }
+            | Event::FoldDeliver { construct, index } => {
+                put(m, "construct", jstr(construct));
+                put(m, "index", jint(u64::from(*index)));
             }
             Event::TimeoutFired {
                 branch,
@@ -1057,19 +1116,22 @@ impl Event {
                 effects,
                 steps,
             } => {
-                put("branch", s(branch));
-                put("scope", n(u64::from(*scope)));
-                put("effects", n(*effects));
-                put("steps", n(*steps));
+                put(m, "branch", jstr(branch));
+                put(m, "scope", jint(u64::from(*scope)));
+                put(m, "effects", jint(*effects));
+                put(m, "steps", jint(*steps));
             }
-            Event::Skipped { construct, index } | Event::FoldDeliver { construct, index } => {
-                put("construct", s(construct));
-                put("index", n(u64::from(*index)));
-            }
+            _ => {}
+        }
+    }
+
+    /// The fields of a cache event.
+    fn put_caches(&self, m: &mut Fields) {
+        match self {
             Event::CacheMiss { at, branch, cache } => {
-                put("at", s(at));
-                put("branch", s(branch));
-                put("cache", s(cache));
+                put(m, "at", jstr(at));
+                put(m, "branch", jstr(branch));
+                put(m, "cache", jstr(cache));
             }
             Event::CacheWait {
                 at,
@@ -1083,10 +1145,10 @@ impl Event {
                 cache,
                 producer,
             } => {
-                put("at", s(at));
-                put("branch", s(branch));
-                put("cache", s(cache));
-                put("producer", s(producer));
+                put(m, "at", jstr(at));
+                put(m, "branch", jstr(branch));
+                put(m, "cache", jstr(cache));
+                put(m, "producer", jstr(producer));
             }
             Event::CacheHit {
                 at,
@@ -1094,37 +1156,44 @@ impl Event {
                 cache,
                 from,
             } => {
-                put("at", s(at));
-                put("branch", s(branch));
-                put("cache", s(cache));
-                put("from", s(from));
+                put(m, "at", jstr(at));
+                put(m, "branch", jstr(branch));
+                put(m, "cache", jstr(cache));
+                put(m, "from", jstr(from));
             }
             Event::CacheDone { at, cache, outcome } => {
-                put("at", s(at));
-                put("cache", s(cache));
-                put("outcome", s(outcome));
+                put(m, "at", jstr(at));
+                put(m, "cache", jstr(cache));
+                put(m, "outcome", jstr(outcome));
             }
             Event::CachePromote { at, cache, from } => {
-                put("at", s(at));
-                put("cache", s(cache));
-                put("from", s(from));
+                put(m, "at", jstr(at));
+                put(m, "cache", jstr(cache));
+                put(m, "from", jstr(from));
             }
             Event::CacheLeave { at, cache } => {
-                put("at", s(at));
-                put("cache", s(cache));
+                put(m, "at", jstr(at));
+                put(m, "cache", jstr(cache));
             }
+            _ => {}
+        }
+    }
+
+    /// The fields of a clock, state, reading, fit, select, timer or sleep event.
+    fn put_records(&self, m: &mut Fields) {
+        match self {
             Event::Clock {
                 key,
                 micros,
                 offset,
             } => {
-                put("key", s(key));
-                put("micros", J::Int(*micros));
-                put("offset", J::Int(i64::from(*offset)));
+                put(m, "key", jstr(key));
+                put(m, "micros", J::Int(*micros));
+                put(m, "offset", J::Int(i64::from(*offset)));
             }
             Event::StateRead { package, digest } => {
-                put("package", s(package));
-                put("digest", s(digest));
+                put(m, "package", jstr(package));
+                put(m, "digest", jstr(digest));
             }
             Event::Reading {
                 key,
@@ -1132,35 +1201,23 @@ impl Event {
                 kind,
                 values,
             } => {
-                put("key", s(key));
-                put("frame", s(frame));
-                put("kind", s(kind));
-                put("values", caps_j(values));
+                put(m, "key", jstr(key));
+                put(m, "frame", jstr(frame));
+                put(m, "kind", jstr(kind));
+                put(m, "values", caps_j(values));
             }
             Event::Fit { key, rec } => {
-                put("key", s(key));
-                if let J::Obj(fields) = rec.to_j() {
-                    for (k, v) in fields {
-                        put(&k, v);
-                    }
-                }
+                put(m, "key", jstr(key));
+                put_all(m, rec.to_j());
             }
             Event::Select { key, rec } => {
-                put("key", s(key));
-                if let J::Obj(fields) = rec.to_j() {
-                    for (k, v) in fields {
-                        put(&k, v);
-                    }
-                }
-            }
-            Event::Issue { key, builtin } => {
-                put("key", s(key));
-                put("b", s(builtin));
+                put(m, "key", jstr(key));
+                put_all(m, rec.to_j());
             }
             Event::Timer { branch, scope, us } => {
-                put("branch", s(branch));
-                put("scope", n(u64::from(*scope)));
-                put("us", n(*us));
+                put(m, "branch", jstr(branch));
+                put(m, "scope", jint(u64::from(*scope)));
+                put(m, "us", jint(*us));
             }
             Event::Sleep {
                 branch,
@@ -1168,213 +1225,303 @@ impl Event {
                 steps,
                 us,
             } => {
-                put("branch", s(branch));
-                put("effects", n(*effects));
-                put("steps", n(*steps));
-                put("us", n(*us));
+                put(m, "branch", jstr(branch));
+                put(m, "effects", jint(*effects));
+                put(m, "steps", jint(*steps));
+                put(m, "us", jint(*us));
             }
-            Event::Resume { us } => put("us", n(*us)),
-            Event::Interrupted { key, how } => {
-                put("key", s(key));
-                put("how", s(how));
-            }
-            Event::Honoured { key } => put("key", s(key)),
+            Event::Resume { us } => put(m, "us", jint(*us)),
+            _ => {}
         }
-        J::Obj(m)
     }
 
     fn from_j(j: &J) -> Result<Event, String> {
-        let bad = || {
-            format!(
-                "a malformed event: {}",
-                j.text().chars().take(200).collect::<String>()
-            )
-        };
-        let s = |k: &str| j.str(k).map(str::to_owned).ok_or_else(bad);
-        let u = |k: &str| j.uint(k).ok_or_else(bad);
-        let u32_ = |k: &str| u(k).and_then(|x| u32::try_from(x).map_err(|_| bad()));
-        Ok(match j.str("ev").ok_or_else(bad)? {
+        let rec = Rec(j);
+        let ev = j.str("ev").ok_or_else(|| rec.bad())?;
+        for parse in [
+            Event::frames_from,
+            Event::calls_from,
+            Event::branches_from,
+            Event::caches_from,
+            Event::records_from,
+        ] {
+            if let Some(event) = parse(ev, rec)? {
+                return Ok(event);
+            }
+        }
+        Err(rec.bad())
+    }
+
+    /// A frame, admission or cascade event, if `ev` names one.
+    fn frames_from(ev: &str, r: Rec<'_>) -> Result<Option<Event>, String> {
+        let j = r.0;
+        Ok(Some(match ev {
             "frame" => Event::Frame {
-                path: s("path")?,
-                parent: s("parent")?,
-                caps: j.get("caps").map(caps_from).ok_or_else(bad)??,
-                width: u32_("width")?,
+                path: r.s("path")?,
+                parent: r.s("parent")?,
+                caps: j.get("caps").map(caps_from).ok_or_else(|| r.bad())??,
+                width: r.u32("width")?,
                 system: match j.get("system") {
                     None => None,
-                    Some(d) => Some(SystemRec::from_j(d).ok_or_else(bad)?),
+                    Some(d) => Some(SystemRec::from_j(d).ok_or_else(|| r.bad())?),
                 },
             },
             "admit" => Event::Admit {
-                key: s("key")?,
-                frame: s("frame")?,
-                held: AmountsRec(j.get("held").map(amounts_from).ok_or_else(bad)??),
+                key: r.s("key")?,
+                frame: r.s("frame")?,
+                held: AmountsRec(j.get("held").map(amounts_from).ok_or_else(|| r.bad())??),
                 max: match j.get("max") {
                     Some(J::Null) | None => None,
-                    Some(_) => Some(u("max")?),
+                    Some(_) => Some(r.u("max")?),
                 },
                 model: j.get("model").map(model_from).transpose()?,
             },
             "cap" => {
-                let caps = j.get("caps").map(caps_from).ok_or_else(bad)??;
+                let caps = j.get("caps").map(caps_from).ok_or_else(|| r.bad())??;
                 // A cascade's node caps `tokens`, `cost` and `model_calls` only.
                 if caps.steps.is_some() || caps.wall.is_some() || caps.tool_calls.is_some() {
-                    return Err(bad());
+                    return Err(r.bad());
                 }
                 Event::Cap {
-                    node: s("node")?,
-                    frame: s("frame")?,
+                    node: r.s("node")?,
+                    frame: r.s("frame")?,
                     caps,
                 }
             }
-            "wait" => Event::Wait { key: s("key")? },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// An event on one effect call, if `ev` names one.
+    fn calls_from(ev: &str, r: Rec<'_>) -> Result<Option<Event>, String> {
+        let j = r.0;
+        Ok(Some(match ev {
+            "wait" => Event::Wait { key: r.s("key")? },
             "refuse" => Event::Refuse {
-                key: s("key")?,
-                frame: s("frame")?,
-                which: s("which")?,
+                key: r.s("key")?,
+                frame: r.s("frame")?,
+                which: r.s("which")?,
                 model: j.get("model").map(model_from).transpose()?,
                 by_cap: match j.get("by") {
                     None => false,
                     Some(J::Str(b)) if b == "cap" => true,
-                    Some(_) => return Err(bad()),
+                    Some(_) => return Err(r.bad()),
                 },
             },
             "complete" => Event::Complete {
-                key: s("key")?,
-                actual: AmountsRec(j.get("actual").map(amounts_from).ok_or_else(bad)??),
+                key: r.s("key")?,
+                actual: AmountsRec(j.get("actual").map(amounts_from).ok_or_else(|| r.bad())??),
             },
+            "issue" => Event::Issue {
+                key: r.s("key")?,
+                builtin: r
+                    .s("b")
+                    .ok()
+                    .filter(|b| builtin_named(b))
+                    .ok_or_else(|| r.bad())?,
+            },
+            "interrupted" => Event::Interrupted {
+                key: r.s("key")?,
+                how: r
+                    .s("how")
+                    .ok()
+                    .filter(|h| matches!(h.as_str(), "answered" | "failed" | "reissued"))
+                    .ok_or_else(|| r.bad())?,
+            },
+            "honoured" => Event::Honoured { key: r.s("key")? },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// A branch, outcome or construct event, if `ev` names one.
+    fn branches_from(ev: &str, r: Rec<'_>) -> Result<Option<Event>, String> {
+        let j = r.0;
+        Ok(Some(match ev {
             "steps" => Event::Steps {
-                branch: s("branch")?,
-                steps: u("steps")?,
+                branch: r.s("branch")?,
+                steps: r.u("steps")?,
             },
             "cancel" => Event::CancelPoint {
-                branch: s("branch")?,
-                effects: u("effects")?,
-                steps: u("steps")?,
+                branch: r.s("branch")?,
+                effects: r.u("effects")?,
+                steps: r.u("steps")?,
             },
             "ended" => Event::Ended {
-                key: s("key")?,
-                outcome: s("outcome")?,
+                key: r.s("key")?,
+                outcome: r.s("outcome")?,
                 digest: j.str("digest").map(str::to_owned),
             },
             "reparent" => Event::Reparent {
-                key: s("key")?,
-                owner: s("owner")?,
+                key: r.s("key")?,
+                owner: r.s("owner")?,
             },
             "race_won" => Event::RaceWon {
-                construct: s("construct")?,
-                index: u32_("index")?,
+                construct: r.s("construct")?,
+                index: r.u32("index")?,
             },
             "par_failed" => Event::ParFailed {
-                construct: s("construct")?,
-                index: u32_("index")?,
+                construct: r.s("construct")?,
+                index: r.u32("index")?,
             },
             "timeout" => Event::TimeoutFired {
-                branch: s("branch")?,
-                scope: u32_("scope")?,
-                effects: u("effects")?,
-                steps: u("steps")?,
+                branch: r.s("branch")?,
+                scope: r.u32("scope")?,
+                effects: r.u("effects")?,
+                steps: r.u("steps")?,
             },
             "skipped" => Event::Skipped {
-                construct: s("construct")?,
-                index: u32_("index")?,
+                construct: r.s("construct")?,
+                index: r.u32("index")?,
             },
             "fold" => Event::FoldDeliver {
-                construct: s("construct")?,
-                index: u32_("index")?,
+                construct: r.s("construct")?,
+                index: r.u32("index")?,
             },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// A cache event, if `ev` names one.
+    fn caches_from(ev: &str, r: Rec<'_>) -> Result<Option<Event>, String> {
+        Ok(Some(match ev {
             "cache_miss" => Event::CacheMiss {
-                at: s("at")?,
-                branch: s("branch")?,
-                cache: s("cache")?,
+                at: r.s("at")?,
+                branch: r.s("branch")?,
+                cache: r.s("cache")?,
             },
             "cache_wait" => Event::CacheWait {
-                at: s("at")?,
-                branch: s("branch")?,
-                cache: s("cache")?,
-                producer: s("producer")?,
+                at: r.s("at")?,
+                branch: r.s("branch")?,
+                cache: r.s("cache")?,
+                producer: r.s("producer")?,
             },
             "cache_cycle" => Event::CacheCycle {
-                at: s("at")?,
-                branch: s("branch")?,
-                cache: s("cache")?,
-                producer: s("producer")?,
+                at: r.s("at")?,
+                branch: r.s("branch")?,
+                cache: r.s("cache")?,
+                producer: r.s("producer")?,
             },
             "cache_hit" => Event::CacheHit {
-                at: s("at")?,
-                branch: s("branch")?,
-                cache: s("cache")?,
-                from: s("from")?,
+                at: r.s("at")?,
+                branch: r.s("branch")?,
+                cache: r.s("cache")?,
+                from: r.s("from")?,
             },
             "cache_done" => Event::CacheDone {
-                at: s("at")?,
-                cache: s("cache")?,
-                outcome: s("outcome")?,
+                at: r.s("at")?,
+                cache: r.s("cache")?,
+                outcome: r.s("outcome")?,
             },
             "cache_promote" => Event::CachePromote {
-                at: s("at")?,
-                cache: s("cache")?,
-                from: s("from")?,
+                at: r.s("at")?,
+                cache: r.s("cache")?,
+                from: r.s("from")?,
             },
             "cache_leave" => Event::CacheLeave {
-                at: s("at")?,
-                cache: s("cache")?,
+                at: r.s("at")?,
+                cache: r.s("cache")?,
             },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// A clock, state, reading, fit, select, timer or sleep event, if `ev` names one.
+    fn records_from(ev: &str, r: Rec<'_>) -> Result<Option<Event>, String> {
+        let j = r.0;
+        Ok(Some(match ev {
             "clock" => Event::Clock {
-                key: s("key")?,
-                micros: j.int("micros").ok_or_else(bad)?,
+                key: r.s("key")?,
+                micros: j.int("micros").ok_or_else(|| r.bad())?,
                 offset: j
                     .int("offset")
                     .and_then(|o| i32::try_from(o).ok())
                     .filter(|o| o.abs() <= 24 * 60)
-                    .ok_or_else(bad)?,
+                    .ok_or_else(|| r.bad())?,
             },
             "state" => Event::StateRead {
-                package: s("package")?,
-                digest: s("digest")?,
+                package: r.s("package")?,
+                digest: r.s("digest")?,
             },
             "reading" => Event::Reading {
-                key: s("key")?,
-                frame: s("frame")?,
-                kind: s("kind")
+                key: r.s("key")?,
+                frame: r.s("frame")?,
+                kind: r
+                    .s("kind")
                     .ok()
                     .filter(|k| k == "left" || k == "spent")
-                    .ok_or_else(bad)?,
-                values: j.get("values").map(caps_from).ok_or_else(bad)??,
+                    .ok_or_else(|| r.bad())?,
+                values: j.get("values").map(caps_from).ok_or_else(|| r.bad())??,
             },
             "fit" => Event::Fit {
-                key: s("key")?,
+                key: r.s("key")?,
                 rec: FitRec::from_j(j)?,
             },
             "select" => Event::Select {
-                key: s("key")?,
+                key: r.s("key")?,
                 rec: SelectRec::from_j(j)?,
             },
-            "issue" => Event::Issue {
-                key: s("key")?,
-                builtin: s("b").ok().filter(|b| builtin_named(b)).ok_or_else(bad)?,
-            },
             "timer" => Event::Timer {
-                branch: s("branch")?,
-                scope: u32_("scope")?,
-                us: u("us")?,
+                branch: r.s("branch")?,
+                scope: r.u32("scope")?,
+                us: r.u("us")?,
             },
             "sleep" => Event::Sleep {
-                branch: s("branch")?,
-                effects: u("effects")?,
-                steps: u("steps")?,
-                us: u("us")?,
+                branch: r.s("branch")?,
+                effects: r.u("effects")?,
+                steps: r.u("steps")?,
+                us: r.u("us")?,
             },
-            "resume" => Event::Resume { us: u("us")? },
-            "interrupted" => Event::Interrupted {
-                key: s("key")?,
-                how: s("how")
-                    .ok()
-                    .filter(|h| matches!(h.as_str(), "answered" | "failed" | "reissued"))
-                    .ok_or_else(bad)?,
-            },
-            "honoured" => Event::Honoured { key: s("key")? },
-            _ => return Err(bad()),
-        })
+            "resume" => Event::Resume { us: r.u("us")? },
+            _ => return Ok(None),
+        }))
+    }
+}
+
+/// An event's fields as they are written.
+type Fields = Vec<(String, J)>;
+
+fn put(m: &mut Fields, k: &str, v: J) {
+    m.push((k.to_owned(), v));
+}
+
+/// Appends every field of the object `j`.
+fn put_all(m: &mut Fields, j: J) {
+    if let J::Obj(fields) = j {
+        m.extend(fields);
+    }
+}
+
+fn jstr(x: &str) -> J {
+    J::Str(x.to_owned())
+}
+
+fn jint(x: u64) -> J {
+    J::Int(i64::try_from(x).unwrap_or(i64::MAX))
+}
+
+/// An event's JSON object, read field by field: each failure is the same malformed event.
+#[derive(Clone, Copy)]
+struct Rec<'a>(&'a J);
+
+impl Rec<'_> {
+    fn bad(self) -> String {
+        format!(
+            "a malformed event: {}",
+            self.0.text().chars().take(200).collect::<String>()
+        )
+    }
+
+    fn s(self, k: &str) -> Result<String, String> {
+        self.0.str(k).map(str::to_owned).ok_or_else(|| self.bad())
+    }
+
+    fn u(self, k: &str) -> Result<u64, String> {
+        self.0.uint(k).ok_or_else(|| self.bad())
+    }
+
+    fn u32(self, k: &str) -> Result<u32, String> {
+        self.u(k)
+            .and_then(|x| u32::try_from(x).map_err(|_| self.bad()))
     }
 }
 
@@ -2136,9 +2283,36 @@ impl TapeHost {
             }
             return None;
         }
+        let decoded = self.entry_body(l, e, &key, lenient)?;
+        match decoded {
+            // Replay keeps the recorded labels and adds the source rules' (never removes).
+            Ok(Ok(v)) => {
+                let own = v.labels() | extra;
+                Some(Ok(v.with_labels(own)))
+            }
+            // So do replayed errors.
+            Ok(Err(e)) => Some(Err(e.with_labels(extra))),
+            Err(msg) => {
+                self.diverge(msg);
+                Some(Err(HostError::Invalid {
+                    message: "replay diverged".to_owned(),
+                }))
+            }
+        }
+    }
+
+    /// The decoded body of the entry `e` at `key`: the value or the error it recorded, or why
+    /// it cannot be read. `None`: a body redacted from a headless tape, under a lenient replay.
+    fn entry_body(
+        &self,
+        l: &Loaded,
+        e: &Entry,
+        key: &str,
+        lenient: bool,
+    ) -> Option<Result<Result<Value, HostError>, String>> {
         let program = self.program_of();
         let decode = |j: &J| codec::decode_in(j, program.as_deref());
-        let decoded = match &e.res {
+        Some(match &e.res {
             Res::Value(j) => decode(j).map(Ok),
             Res::Error(j) => codec::decode_error(j).map(Err),
             Res::ErrorBlob { name, labels } => match l.blobs.get(name) {
@@ -2172,22 +2346,7 @@ impl TapeHost {
                 }
                 None => Err(format!("the blob `{name}` is missing")),
             },
-        };
-        match decoded {
-            // Replay keeps the recorded labels and adds the source rules' (never removes).
-            Ok(Ok(v)) => {
-                let own = v.labels() | extra;
-                Some(Ok(v.with_labels(own)))
-            }
-            // So do replayed errors.
-            Ok(Err(e)) => Some(Err(e.with_labels(extra))),
-            Err(msg) => {
-                self.diverge(msg);
-                Some(Err(HostError::Invalid {
-                    message: "replay diverged".to_owned(),
-                }))
-            }
-        }
+        })
     }
 
     /// The pseudo-random number of polls an answer waits for (permuted replay).
@@ -3265,13 +3424,8 @@ fn decode_hex32(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-/// Parses a tape, within the bounds, and checks its blobs.
-fn load(text: &str) -> Result<Loaded, String> {
-    if text.len() > MAX_TAPE_BYTES {
-        return Err(format!("larger than {MAX_TAPE_BYTES} bytes"));
-    }
-    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let first = lines.next().ok_or("empty")?;
+/// Reads and checks a tape's header into an empty [`Loaded`].
+fn load_header(first: &str) -> Result<Loaded, String> {
     if first.len() > MAX_EVENT_LINE {
         return Err(format!("a header of {} bytes", first.len()));
     }
@@ -3295,7 +3449,7 @@ fn load(text: &str) -> Result<Loaded, String> {
             ));
         }
     }
-    let mut l = Loaded {
+    Ok(Loaded {
         version,
         seed: header
             .str("seed")
@@ -3319,114 +3473,141 @@ fn load(text: &str) -> Result<Loaded, String> {
             .unwrap_or(Caps::NONE),
         root_width: u32::try_from(header.int("width").unwrap_or(16)).map_err(|_| "a bad width")?,
         ..Loaded::default()
-    };
-    for (n, line) in lines.enumerate() {
-        if n >= MAX_TAPE_LINES {
-            return Err("too many lines".to_owned());
-        }
-        // Every line but a blob's (written as `{"blob":"…` exactly) holds a few bounded fields:
-        // refuse a long one before parsing it.
-        if !line.starts_with("{\"blob\":\"") && line.len() > MAX_EVENT_LINE {
-            return Err(format!(
-                "line {}: a line of {} bytes, over the limit of {MAX_EVENT_LINE} for anything but \
-                 a blob",
-                n + 2,
-                line.len()
-            ));
-        }
-        let j = json::parse(line).map_err(|e| format!("line {}: {e}", n + 2))?;
-        if j.get("truncated").is_some() {
-            return Err(
-                "recording stopped at the tape's size limit (truncated): the turn cannot be \
-                 replayed"
-                    .to_owned(),
-            );
-        }
-        for field in ["blob", "e", "q", "b", "xb", "k", "t", "out", "d", "end"] {
-            if let Some(v) = j.str(field) {
-                bounded(field, v).map_err(|e| format!("line {}: {e}", n + 2))?;
-            }
-        }
-        if let Some(name) = j.str("blob") {
-            let data = j.str("data").map(str::to_owned);
-            if let Some(d) = &data
-                && blake3(d.as_bytes()).hex() != name
-            {
-                return Err(format!("the blob `{name}` does not match its digest"));
-            }
-            if data.is_none() && !name.starts_with("r:") {
-                return Err(format!("the blob `{name}` has no data"));
-            }
-            l.blobs.insert(name.to_owned(), data);
-        } else if let Some(key) = j.str("e") {
-            let req = j
-                .str("q")
-                .ok_or("an entry without a request digest")?
-                .to_owned();
-            let res = if let Some(v) = j.get("v") {
-                Res::Value(v.clone())
-            } else if let Some(x) = j.get("x") {
-                Res::Error(x.clone())
-            } else if let Some(b) = j.str("xb") {
-                Res::ErrorBlob {
-                    name: b.to_owned(),
-                    labels: Labels::from_bits(
-                        j.int("l").and_then(|x| u32::try_from(x).ok()).unwrap_or(0),
-                    ),
-                }
-            } else if let Some(b) = j.str("b") {
-                Res::Blob {
-                    name: b.to_owned(),
-                    labels: Labels::from_bits(
-                        j.int("l").and_then(|x| u32::try_from(x).ok()).unwrap_or(0),
-                    ),
-                }
-            } else {
-                return Err("an entry without a response".to_owned());
-            };
-            l.entry_at.insert(key.to_owned(), l.events.len());
-            if l.entries
-                .insert(
-                    key.to_owned(),
-                    Entry {
-                        req,
-                        res,
-                        stream: j.str("t") == Some("stream"),
-                    },
-                )
-                .is_some()
-            {
-                return Err(format!("two entries for `{key}`"));
-            }
-        } else if j.get("seq").is_some() {
-            let seq = j.uint("seq").ok_or("a malformed sequence number")?;
-            let ev = Event::from_j(&j)?;
-            for f in event_fields(&ev) {
-                bounded("path", f).map_err(|e| format!("line {}: {e}", n + 2))?;
-            }
-            if version < 10 && ev.since_version_10() {
-                return Err(format!(
-                    "line {}: a `{}` event, which a version {version} tape cannot hold",
-                    n + 2,
-                    ev.name()
-                ));
-            }
-            if seq != l.events.len() as u64 + 1 {
-                // Numbered in order, from 1, without gaps: checked again by `verify`.
-                l.events.push(ev);
-                l.reply = Some(format!("seq:{seq}"));
-                return Ok(l);
-            }
-            l.events.push(ev);
-        } else if let Some(key) = j.str("out") {
-            l.outputs
-                .insert(key.to_owned(), j.str("d").unwrap_or_default().to_owned());
-        } else if let Some(end) = j.str("end") {
-            l.reply = Some(end.to_owned());
-        } else {
-            return Err(format!("line {}: not a tape line", n + 2));
+    })
+}
+
+/// Whether the lines after one go on being read.
+#[derive(PartialEq, Eq)]
+enum Lines {
+    More,
+    Stop,
+}
+
+/// Reads one body line, number `n` after the header, into `l`.
+fn load_line(l: &mut Loaded, n: usize, line: &str) -> Result<Lines, String> {
+    if n >= MAX_TAPE_LINES {
+        return Err("too many lines".to_owned());
+    }
+    // Every line but a blob's (written as `{"blob":"…` exactly) holds a few bounded fields:
+    // refuse a long one before parsing it.
+    if !line.starts_with("{\"blob\":\"") && line.len() > MAX_EVENT_LINE {
+        return Err(format!(
+            "line {}: a line of {} bytes, over the limit of {MAX_EVENT_LINE} for anything but \
+             a blob",
+            n + 2,
+            line.len()
+        ));
+    }
+    let j = json::parse(line).map_err(|e| format!("line {}: {e}", n + 2))?;
+    if j.get("truncated").is_some() {
+        return Err(
+            "recording stopped at the tape's size limit (truncated): the turn cannot be \
+             replayed"
+                .to_owned(),
+        );
+    }
+    for field in ["blob", "e", "q", "b", "xb", "k", "t", "out", "d", "end"] {
+        if let Some(v) = j.str(field) {
+            bounded(field, v).map_err(|e| format!("line {}: {e}", n + 2))?;
         }
     }
+    if let Some(name) = j.str("blob") {
+        load_blob(l, &j, name)?;
+    } else if let Some(key) = j.str("e") {
+        load_entry(l, &j, key)?;
+    } else if j.get("seq").is_some() {
+        return load_event(l, n, &j);
+    } else if let Some(key) = j.str("out") {
+        l.outputs
+            .insert(key.to_owned(), j.str("d").unwrap_or_default().to_owned());
+    } else if let Some(end) = j.str("end") {
+        l.reply = Some(end.to_owned());
+    } else {
+        return Err(format!("line {}: not a tape line", n + 2));
+    }
+    Ok(Lines::More)
+}
+
+/// Reads a blob line (`name` is its digest, or `r:…` when redacted).
+fn load_blob(l: &mut Loaded, j: &J, name: &str) -> Result<(), String> {
+    let data = j.str("data").map(str::to_owned);
+    if let Some(d) = &data
+        && blake3(d.as_bytes()).hex() != name
+    {
+        return Err(format!("the blob `{name}` does not match its digest"));
+    }
+    if data.is_none() && !name.starts_with("r:") {
+        return Err(format!("the blob `{name}` has no data"));
+    }
+    l.blobs.insert(name.to_owned(), data);
+    Ok(())
+}
+
+/// Reads an effect entry line (its response a value, an error, or a blob of either).
+fn load_entry(l: &mut Loaded, j: &J, key: &str) -> Result<(), String> {
+    let req = j
+        .str("q")
+        .ok_or("an entry without a request digest")?
+        .to_owned();
+    let labels = || Labels::from_bits(j.int("l").and_then(|x| u32::try_from(x).ok()).unwrap_or(0));
+    let res = if let Some(v) = j.get("v") {
+        Res::Value(v.clone())
+    } else if let Some(x) = j.get("x") {
+        Res::Error(x.clone())
+    } else if let Some(b) = j.str("xb") {
+        Res::ErrorBlob {
+            name: b.to_owned(),
+            labels: labels(),
+        }
+    } else if let Some(b) = j.str("b") {
+        Res::Blob {
+            name: b.to_owned(),
+            labels: labels(),
+        }
+    } else {
+        return Err("an entry without a response".to_owned());
+    };
+    l.entry_at.insert(key.to_owned(), l.events.len());
+    let entry = Entry {
+        req,
+        res,
+        stream: j.str("t") == Some("stream"),
+    };
+    if l.entries.insert(key.to_owned(), entry).is_some() {
+        return Err(format!("two entries for `{key}`"));
+    }
+    Ok(())
+}
+
+/// Reads a turn sequence event line; a number out of order ends the reading (`verify` refuses
+/// it).
+fn load_event(l: &mut Loaded, n: usize, j: &J) -> Result<Lines, String> {
+    let seq = j.uint("seq").ok_or("a malformed sequence number")?;
+    let ev = Event::from_j(j)?;
+    for f in event_fields(&ev) {
+        bounded("path", f).map_err(|e| format!("line {}: {e}", n + 2))?;
+    }
+    if l.version < 10 && ev.since_version_10() {
+        return Err(format!(
+            "line {}: a `{}` event, which a version {} tape cannot hold",
+            n + 2,
+            ev.name(),
+            l.version
+        ));
+    }
+    if seq != l.events.len() as u64 + 1 {
+        // Numbered in order, from 1, without gaps: checked again by `verify`.
+        l.events.push(ev);
+        l.reply = Some(format!("seq:{seq}"));
+        return Ok(Lines::Stop);
+    }
+    l.events.push(ev);
+    Ok(Lines::More)
+}
+
+/// Checks the loaded entries against their blobs: every blob an entry names is there, and
+/// every model reply's tokens are within bounds.
+fn check_entries(l: &Loaded) -> Result<(), String> {
     for e in l.entries.values() {
         if let Res::Blob { name, .. } | Res::ErrorBlob { name, .. } = &e.res
             && !l.blobs.contains_key(name)
@@ -3447,7 +3628,11 @@ fn load(text: &str) -> Result<Loaded, String> {
             check_tokens(&j).map_err(|m| format!("the entry `{key}`: {m}"))?;
         }
     }
-    index(&mut l);
+    Ok(())
+}
+
+/// Checks the branch totals' counts, which bound the work `verify` does on them.
+fn check_branch_counts(l: &Loaded) -> Result<(), String> {
     if l.steps.len() > MAX_TURN_BRANCHES {
         return Err(format!(
             "{} branch totals, more than a turn can start ({MAX_TURN_BRANCHES})",
@@ -3463,6 +3648,25 @@ fn load(text: &str) -> Result<Loaded, String> {
              ({MAX_TURN_BRANCH_SEGMENTS})"
         ));
     }
+    Ok(())
+}
+
+/// Parses a tape, within the bounds, and checks its blobs.
+fn load(text: &str) -> Result<Loaded, String> {
+    if text.len() > MAX_TAPE_BYTES {
+        return Err(format!("larger than {MAX_TAPE_BYTES} bytes"));
+    }
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let first = lines.next().ok_or("empty")?;
+    let mut l = load_header(first)?;
+    for (n, line) in lines.enumerate() {
+        if load_line(&mut l, n, line)? == Lines::Stop {
+            return Ok(l);
+        }
+    }
+    check_entries(&l)?;
+    index(&mut l);
+    check_branch_counts(&l)?;
     Ok(l)
 }
 
@@ -3551,138 +3755,35 @@ fn check_tokens(j: &J) -> Result<(), String> {
 
 /// Builds the lookup tables replay asks.
 fn index(l: &mut Loaded) {
-    for ev in &l.events {
+    // The tables are filled while the events are read, so the events leave `l` meanwhile.
+    let events = std::mem::take(&mut l.events);
+    for ev in &events {
         match ev {
-            Event::Frame {
-                path,
-                caps,
-                width,
-                system,
-                ..
-            } => {
-                l.frames
-                    .insert(path.clone(), (*caps, *width, system.clone()));
-            }
-            Event::Admit {
-                key,
-                frame,
-                max,
-                held,
-                model,
-            } => {
-                if let Some(m) = model {
-                    l.cards.insert(key.clone(), m.card);
-                }
-                l.admissions.insert(key.clone(), Decision::Admit(*max));
-                l.admitted_in.insert(key.clone(), frame.clone());
-                l.held.insert(key.clone(), held.0);
-            }
-            Event::Complete { key, actual } => {
-                l.completed.insert(key.clone(), actual.0);
-            }
-            Event::Refuse {
-                key,
-                frame,
-                which,
-                by_cap,
-                ..
-            } => {
-                l.admitted_in.insert(key.clone(), frame.clone());
-                if let Some(k) = BudgetKind::ALL.into_iter().find(|k| k.name() == which) {
-                    l.admissions.insert(key.clone(), Decision::Refuse(k));
-                }
-                if *by_cap {
-                    l.cap_refusals.insert(key.clone());
-                }
-            }
-            Event::Cap { node, frame, caps } => {
-                l.caps.insert(node.clone(), (frame.clone(), *caps));
-            }
-            Event::Steps { branch, steps } => {
-                l.steps.insert(branch.clone(), *steps);
-            }
-            Event::CancelPoint {
-                branch,
-                effects,
-                steps,
-            } => {
-                l.cancels.insert(branch.clone(), (*effects, *steps));
-            }
-            Event::Ended {
-                key,
-                outcome,
-                digest,
-            } => {
-                l.ended
-                    .insert(key.clone(), (outcome.clone(), digest.clone()));
-            }
-            Event::Reparent { key, .. } => {
-                l.reparented.insert(key.clone());
-            }
-            Event::RaceWon { construct, index } => {
-                l.winners.insert(construct.clone(), *index);
-            }
-            Event::ParFailed { construct, index } => {
-                l.failures.insert(construct.clone(), *index);
-            }
-            Event::TimeoutFired {
-                branch,
-                scope,
-                effects,
-                steps,
-            } => {
-                l.timeouts
-                    .insert((branch.clone(), *scope), (*effects, *steps));
-            }
-            Event::Skipped { construct, index } => {
-                l.skipped.insert((construct.clone(), *index));
-            }
-            Event::FoldDeliver { construct, index } => {
-                l.folds.entry(construct.clone()).or_default().push(*index);
-            }
-            Event::CacheMiss { at, .. } => {
-                l.cache_decisions.insert(at.clone(), CacheDecision::Miss);
-            }
-            Event::CacheWait { at, producer, .. } => {
-                l.cache_decisions.insert(
-                    at.clone(),
-                    CacheDecision::Wait {
-                        producer: producer.clone(),
-                    },
-                );
-            }
-            Event::CacheCycle { at, .. } => {
-                l.cache_decisions.insert(at.clone(), CacheDecision::Cycle);
-            }
-            Event::CacheHit { at, from, .. } => {
-                l.cache_decisions
-                    .insert(at.clone(), CacheDecision::Hit { from: from.clone() });
-            }
-            Event::CacheDone { at, outcome, .. } => {
-                l.cache_outcomes.insert(at.clone(), outcome.clone());
-            }
-            Event::CachePromote { at, from, .. } => {
-                l.cache_promotions.insert(from.clone(), at.clone());
-            }
-            Event::Clock {
-                key,
-                micros,
-                offset,
-            } => {
-                l.clocks.insert(key.clone(), (*micros, *offset));
-            }
-            Event::Reading { key, values, .. } => {
-                l.readings.insert(key.clone(), *values);
-            }
-            Event::Fit { key, rec } => {
-                l.fits.insert(key.clone(), rec.clone());
-            }
-            Event::Select { key, rec } => {
-                l.selects.insert(key.clone(), rec.clone());
-            }
-            Event::StateRead { package, digest } => {
-                l.states.insert(package.clone(), digest.clone());
-            }
+            Event::Frame { .. }
+            | Event::Admit { .. }
+            | Event::Complete { .. }
+            | Event::Refuse { .. }
+            | Event::Cap { .. } => index_ledger(l, ev),
+            Event::Steps { .. }
+            | Event::CancelPoint { .. }
+            | Event::Ended { .. }
+            | Event::Reparent { .. }
+            | Event::RaceWon { .. }
+            | Event::ParFailed { .. }
+            | Event::TimeoutFired { .. }
+            | Event::Skipped { .. }
+            | Event::FoldDeliver { .. } => index_branch(l, ev),
+            Event::CacheMiss { .. }
+            | Event::CacheWait { .. }
+            | Event::CacheCycle { .. }
+            | Event::CacheHit { .. }
+            | Event::CacheDone { .. }
+            | Event::CachePromote { .. } => index_cache(l, ev),
+            Event::Clock { .. }
+            | Event::Reading { .. }
+            | Event::Fit { .. }
+            | Event::Select { .. }
+            | Event::StateRead { .. } => index_record(l, ev),
             Event::Wait { .. }
             | Event::CacheLeave { .. }
             | Event::Issue { .. }
@@ -3692,6 +3793,165 @@ fn index(l: &mut Loaded) {
             | Event::Interrupted { .. }
             | Event::Honoured { .. } => {}
         }
+    }
+    l.events = events;
+}
+
+/// Indexes the frame, admission, refusal, completion and cascade events.
+fn index_ledger(l: &mut Loaded, ev: &Event) {
+    match ev {
+        Event::Frame {
+            path,
+            caps,
+            width,
+            system,
+            ..
+        } => {
+            l.frames
+                .insert(path.clone(), (*caps, *width, system.clone()));
+        }
+        Event::Admit {
+            key,
+            frame,
+            max,
+            held,
+            model,
+        } => {
+            if let Some(m) = model {
+                l.cards.insert(key.clone(), m.card);
+            }
+            l.admissions.insert(key.clone(), Decision::Admit(*max));
+            l.admitted_in.insert(key.clone(), frame.clone());
+            l.held.insert(key.clone(), held.0);
+        }
+        Event::Complete { key, actual } => {
+            l.completed.insert(key.clone(), actual.0);
+        }
+        Event::Refuse {
+            key,
+            frame,
+            which,
+            by_cap,
+            ..
+        } => {
+            l.admitted_in.insert(key.clone(), frame.clone());
+            if let Some(k) = BudgetKind::ALL.into_iter().find(|k| k.name() == which) {
+                l.admissions.insert(key.clone(), Decision::Refuse(k));
+            }
+            if *by_cap {
+                l.cap_refusals.insert(key.clone());
+            }
+        }
+        Event::Cap { node, frame, caps } => {
+            l.caps.insert(node.clone(), (frame.clone(), *caps));
+        }
+        _ => {}
+    }
+}
+
+/// Indexes the branch, outcome and construct events.
+fn index_branch(l: &mut Loaded, ev: &Event) {
+    match ev {
+        Event::Steps { branch, steps } => {
+            l.steps.insert(branch.clone(), *steps);
+        }
+        Event::CancelPoint {
+            branch,
+            effects,
+            steps,
+        } => {
+            l.cancels.insert(branch.clone(), (*effects, *steps));
+        }
+        Event::Ended {
+            key,
+            outcome,
+            digest,
+        } => {
+            l.ended
+                .insert(key.clone(), (outcome.clone(), digest.clone()));
+        }
+        Event::Reparent { key, .. } => {
+            l.reparented.insert(key.clone());
+        }
+        Event::RaceWon { construct, index } => {
+            l.winners.insert(construct.clone(), *index);
+        }
+        Event::ParFailed { construct, index } => {
+            l.failures.insert(construct.clone(), *index);
+        }
+        Event::TimeoutFired {
+            branch,
+            scope,
+            effects,
+            steps,
+        } => {
+            l.timeouts
+                .insert((branch.clone(), *scope), (*effects, *steps));
+        }
+        Event::Skipped { construct, index } => {
+            l.skipped.insert((construct.clone(), *index));
+        }
+        Event::FoldDeliver { construct, index } => {
+            l.folds.entry(construct.clone()).or_default().push(*index);
+        }
+        _ => {}
+    }
+}
+
+/// Indexes the cache events.
+fn index_cache(l: &mut Loaded, ev: &Event) {
+    match ev {
+        Event::CacheMiss { at, .. } => {
+            l.cache_decisions.insert(at.clone(), CacheDecision::Miss);
+        }
+        Event::CacheWait { at, producer, .. } => {
+            l.cache_decisions.insert(
+                at.clone(),
+                CacheDecision::Wait {
+                    producer: producer.clone(),
+                },
+            );
+        }
+        Event::CacheCycle { at, .. } => {
+            l.cache_decisions.insert(at.clone(), CacheDecision::Cycle);
+        }
+        Event::CacheHit { at, from, .. } => {
+            l.cache_decisions
+                .insert(at.clone(), CacheDecision::Hit { from: from.clone() });
+        }
+        Event::CacheDone { at, outcome, .. } => {
+            l.cache_outcomes.insert(at.clone(), outcome.clone());
+        }
+        Event::CachePromote { at, from, .. } => {
+            l.cache_promotions.insert(from.clone(), at.clone());
+        }
+        _ => {}
+    }
+}
+
+/// Indexes the clock, reading, fit, select and state events.
+fn index_record(l: &mut Loaded, ev: &Event) {
+    match ev {
+        Event::Clock {
+            key,
+            micros,
+            offset,
+        } => {
+            l.clocks.insert(key.clone(), (*micros, *offset));
+        }
+        Event::Reading { key, values, .. } => {
+            l.readings.insert(key.clone(), *values);
+        }
+        Event::Fit { key, rec } => {
+            l.fits.insert(key.clone(), rec.clone());
+        }
+        Event::Select { key, rec } => {
+            l.selects.insert(key.clone(), rec.clone());
+        }
+        Event::StateRead { package, digest } => {
+            l.states.insert(package.clone(), digest.clone());
+        }
+        _ => {}
     }
 }
 
@@ -3760,344 +4020,115 @@ fn frame_shaped(path: &str, parent: &str) -> bool {
     own.contains('@') && segments.iter().all(|s| !s.is_empty() && !s.contains('@'))
 }
 
-/// Verifies the tape against itself: the turn sequence is numbered without gaps; replaying
-/// its ledger events in sequence order into ledgers built from its frame events reproduces
-/// every admission (its reservation and effective `max_tokens`), refusal and completion; the
-/// branches' step totals stay within the turn's limit; and every cancellation outcome agrees
-/// with the entries (a drained call has its discarded response and its digest; a call that
-/// never ran has neither). Each frame's room at its event goes to `rooms`.
-fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
-    if l.reply.as_deref().is_some_and(|r| r.starts_with("seq:")) {
-        return Err("the turn sequence is not numbered in order".to_owned());
-    }
-    check_streams(l)?;
-    let (ledgers, root) = Ledgers::new(l.root_caps, l.root_width.max(1));
-    let mut nodes: HashMap<&str, NodeId> = HashMap::new();
-    nodes.insert(&l.root, root);
-    // Cascade nodes (`cap` events), apart from frames: no frame opens below one, and only
-    // model admissions name one.
-    // Each with the node of the frame it is under (a cascade's refusal is its frame's first)
-    // and that frame's path (its calls' own frame).
-    let mut cap_nodes: HashMap<&str, (NodeId, NodeId, &str)> = HashMap::new();
-    let admit = |n: NodeId, outer: Option<NodeId>, call: &ModelCall| match outer {
-        Some(o) => ledgers.admit_model_within(n, o, call),
-        None => ledgers.admit_model(n, call),
-    };
-    let mut held: HashMap<&str, crate::frame::Reservation> = HashMap::new();
-    let limit = l.root_caps.steps;
-    let mut caches = crate::control::graph::Verifier::default();
-    let mut folds: HashMap<&str, HashSet<u32>> = HashMap::new();
-    let mut fit_keys: HashSet<&str> = HashSet::new();
-    let mut select_keys: HashSet<&str> = HashSet::new();
-    // The version 10 rules, and the entries in their places among the events.
-    let mut v10 = resumable::Resumable::new(l);
-    let mut entries: Vec<(usize, &str)> =
-        l.entry_at.iter().map(|(k, at)| (*at, k.as_str())).collect();
-    entries.sort_unstable();
-    let mut entries = entries.into_iter().peekable();
-    for (i, ev) in l.events.iter().enumerate() {
-        let at = || format!("event {}", i + 1);
-        let cached = |r: Result<(), String>| r.map_err(|e| format!("{}: {e}", at()));
-        while let Some((_, key)) = entries.next_if(|(e, _)| *e <= i) {
-            v10.entry(key)?;
+/// `event N`, the place a failed check names (the turn sequence counts from 1).
+fn event_at(i: usize) -> String {
+    format!("event {}", i + 1)
+}
+
+/// What `verify` rebuilds while it walks the turn sequence: the ledgers its frame events
+/// open, the reservations its admissions hold, and the checkers of its cache and record
+/// events.
+struct Walk<'a> {
+    l: &'a Loaded,
+    ledgers: Ledgers,
+    nodes: HashMap<&'a str, NodeId>,
+    /// Cascade nodes (`cap` events), apart from frames: no frame opens below one, and only
+    /// model admissions name one. Each with the node of the frame it is under (a cascade's
+    /// refusal is its frame's first) and that frame's path (its calls' own frame).
+    cap_nodes: HashMap<&'a str, (NodeId, NodeId, &'a str)>,
+    held: HashMap<&'a str, crate::frame::Reservation>,
+    caches: crate::control::graph::Verifier,
+    folds: HashMap<&'a str, HashSet<u32>>,
+    fit_keys: HashSet<&'a str>,
+    select_keys: HashSet<&'a str>,
+    /// Each frame's room at its event.
+    rooms: &'a mut HashMap<String, Caps>,
+}
+
+impl<'a> Walk<'a> {
+    fn new(l: &'a Loaded, rooms: &'a mut HashMap<String, Caps>) -> Self {
+        let (ledgers, root) = Ledgers::new(l.root_caps, l.root_width.max(1));
+        let mut nodes: HashMap<&str, NodeId> = HashMap::new();
+        nodes.insert(&l.root, root);
+        Walk {
+            l,
+            ledgers,
+            nodes,
+            cap_nodes: HashMap::new(),
+            held: HashMap::new(),
+            caches: crate::control::graph::Verifier::default(),
+            folds: HashMap::new(),
+            fit_keys: HashSet::new(),
+            select_keys: HashSet::new(),
+            rooms,
         }
-        v10.check(i, ev, &nodes, &held)?;
+    }
+
+    /// Admits a model call on node `n`, within `outer` (a cascade's frame node) if given.
+    fn admit_model(
+        &self,
+        n: NodeId,
+        outer: Option<NodeId>,
+        call: &ModelCall,
+    ) -> crate::frame::Admission {
+        match outer {
+            Some(o) => self.ledgers.admit_model_within(n, o, call),
+            None => self.ledgers.admit_model(n, call),
+        }
+    }
+
+    /// Checks event `i` against the state, and moves the state on by it.
+    fn step(&mut self, i: usize, ev: &'a Event) -> Result<(), String> {
         match ev {
-            Event::CacheMiss {
-                at: a,
-                branch,
-                cache,
-            } => cached(caches.miss(a, branch, cache))?,
-            Event::CacheWait {
-                at: a,
-                branch,
-                cache,
-                producer,
-            } => cached(caches.wait(a, branch, cache, producer, false))?,
-            Event::CacheCycle {
-                at: a,
-                branch,
-                cache,
-                producer,
-            } => cached(caches.wait(a, branch, cache, producer, true))?,
-            Event::CacheHit {
-                at: a,
-                branch,
-                cache,
-                from,
-            } => cached(caches.hit(a, branch, cache, from, l.entries.contains_key(a)))?,
-            Event::CacheDone {
-                at: a,
-                cache,
-                outcome,
-            } => cached(caches.done(a, cache, outcome))?,
-            Event::CachePromote { at: a, cache, from } => cached(caches.promote(a, cache, from))?,
-            Event::CacheLeave { at: a, cache } => cached(caches.leave(a, cache))?,
-            Event::FoldDeliver { construct, index } => {
-                if !folds.entry(construct).or_default().insert(*index) {
-                    return Err(format!(
-                        "{}: `{construct}` delivers branch {index} twice",
-                        at()
-                    ));
-                }
-            }
-            Event::Clock { .. } | Event::StateRead { .. } => {}
-            Event::Fit { key, .. } => {
-                if !fit_keys.insert(key.as_str()) {
-                    return Err(format!("{}: the fit `{key}` is recorded twice", at()));
-                }
-            }
-            Event::Select { key, .. } => {
-                if !select_keys.insert(key.as_str()) {
-                    return Err(format!("{}: the select `{key}` is recorded twice", at()));
-                }
+            Event::CacheMiss { .. }
+            | Event::CacheWait { .. }
+            | Event::CacheCycle { .. }
+            | Event::CacheHit { .. }
+            | Event::CacheDone { .. }
+            | Event::CachePromote { .. }
+            | Event::CacheLeave { .. } => self.cache_event(i, ev),
+            Event::FoldDeliver { .. } | Event::Fit { .. } | Event::Select { .. } => {
+                self.record_once(i, ev)
             }
             Event::Reading {
                 key,
                 frame,
                 kind,
                 values,
-            } => {
-                // A reading must be what the rebuilt ledgers give at that point, for every
-                // amount they carry (`steps` and `wall` are not on the turn sequence).
-                let n = *nodes
-                    .get(frame.as_str())
-                    .ok_or_else(|| format!("{}: a reading in an unknown frame", at()))?;
-                let (tokens, cost, model_calls, tool_calls) = if kind == "left" {
-                    let r = ledgers.remaining(n);
-                    (r.tokens, r.cost, r.model_calls, r.tool_calls)
-                } else {
-                    let s = ledgers.spent(n);
-                    (
-                        Some(s.tokens),
-                        Some(s.cost),
-                        Some(s.model_calls),
-                        Some(s.tool_calls),
-                    )
-                };
-                if (tokens, cost, model_calls, tool_calls)
-                    != (
-                        values.tokens,
-                        values.cost,
-                        values.model_calls,
-                        values.tool_calls,
-                    )
-                {
-                    return Err(format!(
-                        "{}: the reading `{key}` does not follow from the rebuilt ledgers",
-                        at()
-                    ));
-                }
-            }
+            } => self.reading(i, key, frame, kind, values),
             Event::Frame {
                 path,
                 parent,
                 caps,
                 width,
                 ..
-            } => {
-                if !frame_shaped(path, parent) {
-                    return Err(format!(
-                        "{}: the frame `{path}` is not a frame path below `{parent}`",
-                        at()
-                    ));
-                }
-                let p = *nodes
-                    .get(parent.as_str())
-                    .ok_or_else(|| format!("{}: a frame below an unknown frame", at()))?;
-                let mut room = ledgers.remaining(p);
-                room.steps = caps.steps;
-                room.wall = caps.wall;
-                rooms.insert(path.clone(), room);
-                let n = ledgers
-                    .open(p, *caps, *width)
-                    .ok_or_else(|| format!("{}: a frame below a closed frame", at()))?;
-                nodes.insert(path, n);
-            }
-            Event::Cap { node, frame, caps } => {
-                // The node is named by the key of the cascade's first call, of its frame.
-                if !in_frame(node, frame, &l.root) {
-                    return Err(format!(
-                        "{}: the cascade node `{node}` is not a call of `{frame}`",
-                        at()
-                    ));
-                }
-                let p = *nodes
-                    .get(frame.as_str())
-                    .ok_or_else(|| format!("{}: a cascade node below an unknown frame", at()))?;
-                if nodes.contains_key(node.as_str()) || cap_nodes.contains_key(node.as_str()) {
-                    return Err(format!(
-                        "{}: the cascade node `{node}` is named twice",
-                        at()
-                    ));
-                }
-                let n = ledgers
-                    .open(p, *caps, 1)
-                    .ok_or_else(|| format!("{}: a cascade node below a closed frame", at()))?;
-                cap_nodes.insert(node, (n, p, frame));
-            }
+            } => self.frame(i, path, parent, *caps, *width),
+            Event::Cap { node, frame, caps } => self.cap(i, node, frame, *caps),
             Event::Admit {
                 key,
                 frame,
-                held: h,
+                held,
                 max,
                 model,
-            } => {
-                // A cascade's attempt is admitted against its node, which is under the call's
-                // own frame; any other call in that frame.
-                let cap = model.and(cap_nodes.get(frame.as_str()).copied());
-                if !in_frame(key, cap.map_or(frame.as_str(), |c| c.2), &l.root) {
-                    return Err(format!(
-                        "{}: `{key}` is admitted in `{frame}`, not its own frame",
-                        at()
-                    ));
-                }
-                let n = nodes
-                    .get(frame.as_str())
-                    .copied()
-                    .or(cap.map(|c| c.0))
-                    .ok_or_else(|| format!("{}: an admission in an unknown frame", at()))?;
-                let r = match model {
-                    None => ledgers
-                        .admit_tool(n)
-                        .map_err(|_| format!("{}: `{key}` was not coverable", at()))?,
-                    Some(call) => match admit(n, cap.map(|c| c.1), call) {
-                        crate::frame::Admission::Admitted(r) => r,
-                        _ => return Err(format!("{}: `{key}` was not coverable", at())),
-                    },
-                };
-                if r.held != h.0 || r.max_tokens != *max {
-                    return Err(format!(
-                        "{}: `{key}`'s reservation does not follow from its recorded inputs",
-                        at()
-                    ));
-                }
-                if held.insert(key, r).is_some() {
-                    return Err(format!("{}: `{key}` admitted twice", at()));
-                }
-            }
+            } => self.admit(i, key, frame, (held.0, *max), model.as_ref()),
             Event::Refuse {
                 key,
                 frame,
                 which,
                 model,
                 by_cap,
-            } => {
-                // A refusal must have been one: the same admission is refused now, by the
-                // same budget, in the call's own frame, and (a cascade's) by the node the tape
-                // says, which is under that frame.
-                let outer = model.and(cap_nodes.get(frame.as_str()).copied());
-                if !in_frame(key, outer.map_or(frame.as_str(), |c| c.2), &l.root) {
-                    return Err(format!(
-                        "{}: `{key}` is refused in `{frame}`, not its own frame",
-                        at()
-                    ));
-                }
-                let cap = outer.map(|c| c.0);
-                let n = nodes
-                    .get(frame.as_str())
-                    .copied()
-                    .or(cap)
-                    .ok_or_else(|| format!("{}: a refusal in an unknown frame", at()))?;
-                let refused = match model {
-                    None => match ledgers.admit_tool(n) {
-                        Ok(r) => {
-                            let _ = ledgers.cancel(&r);
-                            None
-                        }
-                        Err(r) => Some(r),
-                    },
-                    Some(call) => match admit(n, outer.map(|c| c.1), call) {
-                        crate::frame::Admission::Admitted(r) => {
-                            let _ = ledgers.cancel(&r);
-                            None
-                        }
-                        crate::frame::Admission::Refused(r) => Some(r),
-                        crate::frame::Admission::Wait { .. } => None,
-                    },
-                };
-                if refused.map(|r| r.which.name()) != Some(which.as_str()) {
-                    return Err(format!(
-                        "{}: `{key}` is recorded refused by `{which}`, which its inputs do not give",
-                        at()
-                    ));
-                }
-                let by_node = cap.is_some() && refused.map(|r| r.node) == cap;
-                if *by_cap != by_node {
-                    return Err(format!(
-                        "{}: `{key}`'s refusal is recorded as {}its cascade node's own, which its \
-                         inputs do not give",
-                        at(),
-                        if *by_cap { "" } else { "not " }
-                    ));
-                }
-            }
-            Event::Complete { key, actual } => {
-                let r = held
-                    .remove(key.as_str())
-                    .ok_or_else(|| format!("{}: `{key}` completed without an admission", at()))?;
-                ledgers
-                    .complete(&r, actual.0)
-                    .map_err(|_| format!("{}: `{key}` completed twice", at()))?;
-            }
-            Event::Steps { .. } => {}
+            } => self.refuse(i, (key, frame, which), model.as_ref(), *by_cap),
+            Event::Complete { key, actual } => self.complete(i, key, actual.0),
             Event::Ended {
                 key,
                 outcome,
                 digest,
-            } => {
-                let entry = l.entries.get(key);
-                match (outcome.as_str(), digest, entry) {
-                    ("drained", Some(d), Some(e)) => {
-                        let body = match &e.res {
-                            Res::Value(j) => Some(j.clone()),
-                            Res::Blob { name, .. } => l
-                                .blobs
-                                .get(name)
-                                .and_then(Option::as_ref)
-                                .and_then(|t| json::parse(t).ok()),
-                            Res::Error(_) | Res::ErrorBlob { .. } => None,
-                        };
-                        // A body holding an enum value is read back only in its program: its
-                        // digest is that of its text without labels, as it was taken.
-                        let v = body.and_then(|j| match codec::decode(&j) {
-                            Ok(v) => Some(value_digest(&v).hex()),
-                            Err(_) if codec::holds_variant(&j) => {
-                                Some(blake3(codec::unlabelled(&j).text().as_bytes()).hex())
-                            }
-                            Err(_) => None,
-                        });
-                        // A keyed digest (a labelled answer of a headless tape) can only be
-                        // checked with the session's key; its body is redacted anyway.
-                        let keyed = d.starts_with("k:")
-                            && matches!(&e.res, Res::Blob { name, .. } if name.starts_with("r:"));
-                        if !keyed && v.is_none_or(|v| v != *d) {
-                            return Err(format!(
-                                "{}: the drained call `{key}` does not match its response",
-                                at()
-                            ));
-                        }
-                    }
-                    // Drained with a failure: the failure is its entry.
-                    ("drained", None, Some(e))
-                        if matches!(e.res, Res::Error(_) | Res::ErrorBlob { .. }) => {}
-                    // Never ran, or (`failed`, `unacknowledged`) was ended by the scheduler at
-                    // its bound or grace, or (`interrupted`, checked above) a restart cut it off.
-                    (
-                        "aborted" | "abandoned" | "withdrawn" | "failed" | "unacknowledged"
-                        | "interrupted",
-                        None,
-                        None,
-                    ) => {}
-                    _ => {
-                        return Err(format!(
-                            "{}: the outcome of `{key}` disagrees with the tape's entries",
-                            at()
-                        ));
-                    }
-                }
-            }
-            Event::Wait { .. }
+            } => check_ended(self.l, key, outcome, digest.as_ref())
+                .map_err(|e| format!("{}: {e}", event_at(i))),
+            Event::Clock { .. }
+            | Event::StateRead { .. }
+            | Event::Steps { .. }
+            | Event::Wait { .. }
             | Event::CancelPoint { .. }
             | Event::Reparent { .. }
             | Event::RaceWon { .. }
@@ -4109,22 +4140,332 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
             | Event::Sleep { .. }
             | Event::Resume { .. }
             | Event::Interrupted { .. }
-            | Event::Honoured { .. } => {}
+            | Event::Honoured { .. } => Ok(()),
         }
-        v10.apply(ev);
     }
-    for (_, key) in entries {
-        v10.entry(key)?;
+
+    fn complete(&mut self, i: usize, key: &str, actual: Amounts) -> Result<(), String> {
+        let r = self
+            .held
+            .remove(key)
+            .ok_or_else(|| format!("{}: `{key}` completed without an admission", event_at(i)))?;
+        self.ledgers
+            .complete(&r, actual)
+            .map_err(|_| format!("{}: `{key}` completed twice", event_at(i)))?;
+        Ok(())
     }
-    caches.end()?;
-    // The branches' step totals stay within every steps cap: the turn's, and each frame's
-    // own. A branch's total includes the branches nested in it, so a cap counts a branch only
-    // when no branch between it and the cap's frame encloses it. In time linear in the paths'
-    // length: every `/`-prefix of a path is a node of a trie built one segment at a time (each
-    // segment hashed once); each branch finds its nearest enclosing branch among its prefixes'
-    // nodes and adds its steps to every prefix node longer than that one; each cap is compared
-    // with its frame's node's sum.
-    let mut trie = PrefixTrie::default();
+
+    fn cache_event(&mut self, i: usize, ev: &Event) -> Result<(), String> {
+        let caches = &mut self.caches;
+        let r = match ev {
+            Event::CacheMiss { at, branch, cache } => caches.miss(at, branch, cache),
+            Event::CacheWait {
+                at,
+                branch,
+                cache,
+                producer,
+            } => caches.wait(at, branch, cache, producer, false),
+            Event::CacheCycle {
+                at,
+                branch,
+                cache,
+                producer,
+            } => caches.wait(at, branch, cache, producer, true),
+            Event::CacheHit {
+                at,
+                branch,
+                cache,
+                from,
+            } => caches.hit(at, branch, cache, from, self.l.entries.contains_key(at)),
+            Event::CacheDone { at, cache, outcome } => caches.done(at, cache, outcome),
+            Event::CachePromote { at, cache, from } => caches.promote(at, cache, from),
+            Event::CacheLeave { at, cache } => caches.leave(at, cache),
+            _ => Ok(()),
+        };
+        r.map_err(|e| format!("{}: {e}", event_at(i)))
+    }
+
+    /// Events of which each key or branch may appear once.
+    fn record_once(&mut self, i: usize, ev: &'a Event) -> Result<(), String> {
+        let twice = match ev {
+            Event::FoldDeliver { construct, index } => {
+                (!self.folds.entry(construct).or_default().insert(*index))
+                    .then(|| format!("`{construct}` delivers branch {index} twice"))
+            }
+            Event::Fit { key, .. } => (!self.fit_keys.insert(key.as_str()))
+                .then(|| format!("the fit `{key}` is recorded twice")),
+            Event::Select { key, .. } => (!self.select_keys.insert(key.as_str()))
+                .then(|| format!("the select `{key}` is recorded twice")),
+            _ => None,
+        };
+        twice.map_or(Ok(()), |m| Err(format!("{}: {m}", event_at(i))))
+    }
+
+    /// A reading must be what the rebuilt ledgers give at that point, for every amount they
+    /// carry (`steps` and `wall` are not on the turn sequence).
+    fn reading(
+        &self,
+        i: usize,
+        key: &str,
+        frame: &str,
+        kind: &str,
+        values: &Caps,
+    ) -> Result<(), String> {
+        let n = *self
+            .nodes
+            .get(frame)
+            .ok_or_else(|| format!("{}: a reading in an unknown frame", event_at(i)))?;
+        let (tokens, cost, model_calls, tool_calls) = if kind == "left" {
+            let r = self.ledgers.remaining(n);
+            (r.tokens, r.cost, r.model_calls, r.tool_calls)
+        } else {
+            let s = self.ledgers.spent(n);
+            (
+                Some(s.tokens),
+                Some(s.cost),
+                Some(s.model_calls),
+                Some(s.tool_calls),
+            )
+        };
+        if (tokens, cost, model_calls, tool_calls)
+            != (
+                values.tokens,
+                values.cost,
+                values.model_calls,
+                values.tool_calls,
+            )
+        {
+            return Err(format!(
+                "{}: the reading `{key}` does not follow from the rebuilt ledgers",
+                event_at(i)
+            ));
+        }
+        Ok(())
+    }
+
+    fn frame(
+        &mut self,
+        i: usize,
+        path: &'a str,
+        parent: &str,
+        caps: Caps,
+        width: u32,
+    ) -> Result<(), String> {
+        if !frame_shaped(path, parent) {
+            return Err(format!(
+                "{}: the frame `{path}` is not a frame path below `{parent}`",
+                event_at(i)
+            ));
+        }
+        let p = *self
+            .nodes
+            .get(parent)
+            .ok_or_else(|| format!("{}: a frame below an unknown frame", event_at(i)))?;
+        let mut room = self.ledgers.remaining(p);
+        room.steps = caps.steps;
+        room.wall = caps.wall;
+        self.rooms.insert(path.to_owned(), room);
+        let n = self
+            .ledgers
+            .open(p, caps, width)
+            .ok_or_else(|| format!("{}: a frame below a closed frame", event_at(i)))?;
+        self.nodes.insert(path, n);
+        Ok(())
+    }
+
+    fn cap(&mut self, i: usize, node: &'a str, frame: &'a str, caps: Caps) -> Result<(), String> {
+        // The node is named by the key of the cascade's first call, of its frame.
+        if !in_frame(node, frame, &self.l.root) {
+            return Err(format!(
+                "{}: the cascade node `{node}` is not a call of `{frame}`",
+                event_at(i)
+            ));
+        }
+        let p = *self
+            .nodes
+            .get(frame)
+            .ok_or_else(|| format!("{}: a cascade node below an unknown frame", event_at(i)))?;
+        if self.nodes.contains_key(node) || self.cap_nodes.contains_key(node) {
+            return Err(format!(
+                "{}: the cascade node `{node}` is named twice",
+                event_at(i)
+            ));
+        }
+        let n = self
+            .ledgers
+            .open(p, caps, 1)
+            .ok_or_else(|| format!("{}: a cascade node below a closed frame", event_at(i)))?;
+        self.cap_nodes.insert(node, (n, p, frame));
+        Ok(())
+    }
+
+    /// `inputs` is the recorded reservation and its effective `max_tokens`.
+    fn admit(
+        &mut self,
+        i: usize,
+        key: &'a str,
+        frame: &str,
+        inputs: (Amounts, Option<u64>),
+        model: Option<&ModelCall>,
+    ) -> Result<(), String> {
+        // A cascade's attempt is admitted against its node, which is under the call's
+        // own frame; any other call in that frame.
+        let cap = model.and(self.cap_nodes.get(frame).copied());
+        if !in_frame(key, cap.map_or(frame, |c| c.2), &self.l.root) {
+            return Err(format!(
+                "{}: `{key}` is admitted in `{frame}`, not its own frame",
+                event_at(i)
+            ));
+        }
+        let n = self
+            .nodes
+            .get(frame)
+            .copied()
+            .or(cap.map(|c| c.0))
+            .ok_or_else(|| format!("{}: an admission in an unknown frame", event_at(i)))?;
+        let uncoverable = || format!("{}: `{key}` was not coverable", event_at(i));
+        let r = match model {
+            None => self.ledgers.admit_tool(n).map_err(|_| uncoverable())?,
+            Some(call) => match self.admit_model(n, cap.map(|c| c.1), call) {
+                crate::frame::Admission::Admitted(r) => r,
+                _ => return Err(uncoverable()),
+            },
+        };
+        if r.held != inputs.0 || r.max_tokens != inputs.1 {
+            return Err(format!(
+                "{}: `{key}`'s reservation does not follow from its recorded inputs",
+                event_at(i)
+            ));
+        }
+        if self.held.insert(key, r).is_some() {
+            return Err(format!("{}: `{key}` admitted twice", event_at(i)));
+        }
+        Ok(())
+    }
+
+    /// A refusal must have been one: the same admission is refused now, by the same budget, in
+    /// the call's own frame, and (a cascade's) by the node the tape says, which is under that
+    /// frame. `at` is the refused call's key, its frame and the budget that refused it.
+    fn refuse(
+        &self,
+        i: usize,
+        at: (&str, &str, &str),
+        model: Option<&ModelCall>,
+        by_cap: bool,
+    ) -> Result<(), String> {
+        let (key, frame, which) = at;
+        let outer = model.and(self.cap_nodes.get(frame).copied());
+        if !in_frame(key, outer.map_or(frame, |c| c.2), &self.l.root) {
+            return Err(format!(
+                "{}: `{key}` is refused in `{frame}`, not its own frame",
+                event_at(i)
+            ));
+        }
+        let cap = outer.map(|c| c.0);
+        let n = self
+            .nodes
+            .get(frame)
+            .copied()
+            .or(cap)
+            .ok_or_else(|| format!("{}: a refusal in an unknown frame", event_at(i)))?;
+        let refused = match model {
+            None => match self.ledgers.admit_tool(n) {
+                Ok(r) => {
+                    let _ = self.ledgers.cancel(&r);
+                    None
+                }
+                Err(r) => Some(r),
+            },
+            Some(call) => match self.admit_model(n, outer.map(|c| c.1), call) {
+                crate::frame::Admission::Admitted(r) => {
+                    let _ = self.ledgers.cancel(&r);
+                    None
+                }
+                crate::frame::Admission::Refused(r) => Some(r),
+                crate::frame::Admission::Wait { .. } => None,
+            },
+        };
+        if refused.map(|r| r.which.name()) != Some(which) {
+            return Err(format!(
+                "{}: `{key}` is recorded refused by `{which}`, which its inputs do not give",
+                event_at(i)
+            ));
+        }
+        let by_node = cap.is_some() && refused.map(|r| r.node) == cap;
+        if by_cap != by_node {
+            return Err(format!(
+                "{}: `{key}`'s refusal is recorded as {}its cascade node's own, which its \
+                 inputs do not give",
+                event_at(i),
+                if by_cap { "" } else { "not " }
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Checks a cancellation outcome against the entries: a drained call has its discarded
+/// response and its digest; a call that never ran has neither.
+fn check_ended(
+    l: &Loaded,
+    key: &str,
+    outcome: &str,
+    digest: Option<&String>,
+) -> Result<(), String> {
+    match (outcome, digest, l.entries.get(key)) {
+        ("drained", Some(d), Some(e)) => {
+            let body = match &e.res {
+                Res::Value(j) => Some(j.clone()),
+                Res::Blob { name, .. } => l
+                    .blobs
+                    .get(name)
+                    .and_then(Option::as_ref)
+                    .and_then(|t| json::parse(t).ok()),
+                Res::Error(_) | Res::ErrorBlob { .. } => None,
+            };
+            // A body holding an enum value is read back only in its program: its
+            // digest is that of its text without labels, as it was taken.
+            let v = body.and_then(|j| match codec::decode(&j) {
+                Ok(v) => Some(value_digest(&v).hex()),
+                Err(_) if codec::holds_variant(&j) => {
+                    Some(blake3(codec::unlabelled(&j).text().as_bytes()).hex())
+                }
+                Err(_) => None,
+            });
+            // A keyed digest (a labelled answer of a headless tape) can only be
+            // checked with the session's key; its body is redacted anyway.
+            let keyed = d.starts_with("k:")
+                && matches!(&e.res, Res::Blob { name, .. } if name.starts_with("r:"));
+            if !keyed && v.is_none_or(|v| v != *d) {
+                return Err(format!(
+                    "the drained call `{key}` does not match its response"
+                ));
+            }
+            Ok(())
+        }
+        // Drained with a failure: the failure is its entry.
+        ("drained", None, Some(e)) if matches!(e.res, Res::Error(_) | Res::ErrorBlob { .. }) => {
+            Ok(())
+        }
+        // Never ran, or (`failed`, `unacknowledged`) was ended by the scheduler at
+        // its bound or grace, or (`interrupted`, checked above) a restart cut it off.
+        (
+            "aborted" | "abandoned" | "withdrawn" | "failed" | "unacknowledged" | "interrupted",
+            None,
+            None,
+        ) => Ok(()),
+        _ => Err(format!(
+            "the outcome of `{key}` disagrees with the tape's entries"
+        )),
+    }
+}
+
+/// Each branch's step total, summed into every prefix node of its path below its nearest
+/// enclosing branch. A branch's total includes the branches nested in it, so a cap counts a
+/// branch only when no branch between it and the cap's frame encloses it. In time linear in
+/// the paths' length: every `/`-prefix of a path is a node of `trie`, built one segment at a
+/// time (each segment hashed once).
+fn step_sums<'a>(l: &'a Loaded, trie: &mut PrefixTrie<'a>) -> HashMap<u32, u64> {
     // Every branch's prefix ids are a slice `(start, len)` of one shared vector.
     let mut all_ids: Vec<u32> = Vec::new();
     let mut branches: Vec<(usize, usize, u64)> = Vec::with_capacity(l.steps.len());
@@ -4159,11 +4500,20 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
             *x = x.saturating_add(n);
         }
     }
-    let caps =
-        std::iter::once((l.root.as_str(), limit)).chain(l.events.iter().filter_map(|e| match e {
+    sums
+}
+
+/// The branches' step totals stay within every steps cap: the turn's, and each frame's own.
+/// Each cap is compared with its frame's node's sum.
+fn check_step_totals(l: &Loaded) -> Result<(), String> {
+    let mut trie = PrefixTrie::default();
+    let sums = step_sums(l, &mut trie);
+    let caps = std::iter::once((l.root.as_str(), l.root_caps.steps)).chain(
+        l.events.iter().filter_map(|e| match e {
             Event::Frame { path, caps, .. } => Some((path.as_str(), caps.steps)),
             _ => None,
-        }));
+        }),
+    );
     for (frame, cap) in caps {
         let Some(cap) = cap else { continue };
         let total = trie
@@ -4176,8 +4526,16 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
             ));
         }
     }
-    // Every admitted call was completed, and has its answer or (cancelled) its outcome; every
-    // re-parented call has its outcome: deleting an `ended` or `complete` line is caught.
+    Ok(())
+}
+
+/// Every admitted call was completed, and has its answer or (cancelled) its outcome; every
+/// re-parented call has its outcome: deleting an `ended` or `complete` line is caught.
+fn check_calls_closed(
+    l: &Loaded,
+    v10: &resumable::Resumable<'_>,
+    held: &HashMap<&str, crate::frame::Reservation>,
+) -> Result<(), String> {
     v10.end()?;
     if let Some(key) = held.keys().next() {
         return Err(format!("`{key}` was admitted but never completed"));
@@ -4206,6 +4564,40 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Verifies the tape against itself: the turn sequence is numbered without gaps; replaying
+/// its ledger events in sequence order into ledgers built from its frame events reproduces
+/// every admission (its reservation and effective `max_tokens`), refusal and completion; the
+/// branches' step totals stay within the turn's limit; and every cancellation outcome agrees
+/// with the entries (a drained call has its discarded response and its digest; a call that
+/// never ran has neither). Each frame's room at its event goes to `rooms`.
+fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
+    if l.reply.as_deref().is_some_and(|r| r.starts_with("seq:")) {
+        return Err("the turn sequence is not numbered in order".to_owned());
+    }
+    check_streams(l)?;
+    let mut walk = Walk::new(l, rooms);
+    // The version 10 rules, and the entries in their places among the events.
+    let mut v10 = resumable::Resumable::new(l);
+    let mut entries: Vec<(usize, &str)> =
+        l.entry_at.iter().map(|(k, at)| (*at, k.as_str())).collect();
+    entries.sort_unstable();
+    let mut entries = entries.into_iter().peekable();
+    for (i, ev) in l.events.iter().enumerate() {
+        while let Some((_, key)) = entries.next_if(|(e, _)| *e <= i) {
+            v10.entry(key)?;
+        }
+        v10.check(i, ev, &walk.nodes, &walk.held)?;
+        walk.step(i, ev)?;
+        v10.apply(ev);
+    }
+    for (_, key) in entries {
+        v10.entry(key)?;
+    }
+    walk.caches.end()?;
+    check_step_totals(l)?;
+    check_calls_closed(l, &v10, &walk.held)
 }
 
 #[cfg(test)]
