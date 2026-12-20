@@ -156,7 +156,7 @@ impl Checker<'_> {
     }
 
     /// The modules reachable from `start` through imports, `start` included.
-    fn reach(&self, start: ModuleId) -> BTreeSet<usize> {
+    pub(crate) fn reach(&self, start: ModuleId) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
         let mut work = vec![start.0];
         while let Some(m) = work.pop() {

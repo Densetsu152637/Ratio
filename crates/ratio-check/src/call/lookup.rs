@@ -69,6 +69,9 @@ impl Checker<'_> {
                         && self.tool_ref_name(r).is_some() =>
                 {
                     let tool = self.tool_ref_name(r).unwrap_or_default();
+                    if !self.tool_offer_here(origin, &tool, span) {
+                        return TypeId::ERROR;
+                    }
                     self.res(b, span, crate::tables::Res::Tool(tool));
                     TypeId::TOOL_NAME
                 }

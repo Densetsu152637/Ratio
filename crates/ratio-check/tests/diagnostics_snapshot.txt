@@ -758,10 +758,14 @@ taint/warn-needs-lookup-guard.ratio main.ratio C0039 21:13 this effect (write) i
 taint/warn-stated-guard.ratio main.ratio C0039 10:15 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 tests/script-in-const.ratio main.ratio C0016 6:22 calling `eval.script_model` makes effects, which a constant expression may not do
 tools/err-tool-collision lib.ratio C0060 4:10 the tool `find` is offered as `ratio__app__find`, which a tool in `user:app main.ratio` is offered as too
-tools/err-tool-config.ratio main.ratio C0060 15:10 the tool `read_file` has the name of an engine tool: in a `ToolSet` the bare name would mean this tool, not the engine's; rename it
-tools/err-tool-config.ratio main.ratio C0060 17:48 `ratio__app__lookup` is a Ratio tool: a frame's `tools` grants engine tools only; offer it in a `model.chat`'s or `model.loop`'s `tools`
-tools/err-tool-config.ratio main.ratio C0060 19:62 `ratio__app__lookup` is a Ratio tool: a frame's `tools` grants engine tools only; offer it in a `model.chat`'s or `model.loop`'s `tools`
-tools/err-tool-config.ratio main.ratio C0060 21:52 `ratio__app__lookup` is a Ratio tool: a frame's `tools` grants engine tools only; offer it in a `model.chat`'s or `model.loop`'s `tools`
+tools/err-tool-config.ratio main.ratio C0060 20:10 the tool `read_file` has the name of an engine tool: in a `ToolSet` the bare name would mean this tool, not the engine's; rename it
+tools/err-tool-config.ratio main.ratio C0060 22:48 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 24:62 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 26:52 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 28:29 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 31:29 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 35:21 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 41:21 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
 tools/err-tool-decl.ratio main.ratio C0060 12:6 the tool `private` must be `pub`: it is offered to models
 tools/err-tool-decl.ratio main.ratio C0060 14:1 the tool `entry` may not be an entry (`@task`): a model calls it as a function
 tools/err-tool-decl.ratio main.ratio C0024 17:10 the harness `no_result` needs a return type: a harness signature is a contract
@@ -781,6 +785,7 @@ tools/err-tool-params.ratio main.ratio C0060 37:19 the tool `prompted` cannot be
 tools/err-tool-params.ratio main.ratio C0060 39:17 the tool `secret` cannot be offered to models: its parameter `x` is a `Secret`, which a model's JSON never is
 tools/err-tool-params.ratio main.ratio C0060 41:19 the tool `function` cannot be offered to models: its parameter `f` has no JSON form a model could write (it is a function or harness)
 tools/err-tool-params.ratio main.ratio C0060 43:16 the tool `quote` cannot be offered to models: its parameter `q` holds a `Quote`, which a model's JSON cannot give: only checking a reply against its evidence makes one
+tools/err-tool-transitive main.ratio C0060 8:79 `seek` is not in scope, but `user:app sub.ratio` declares a tool `seek`: write its path (`<module>.seek`) or import the name; a bare name here would mean an engine tool
 types/constants-scheduler.ratio main.ratio C0016 10:11 calling `par` makes effects, which a constant expression may not do
 types/constants-scheduler.ratio main.ratio C0016 11:11 calling `timeout` makes effects, which a constant expression may not do
 types/constants-scheduler.ratio main.ratio C0016 13:20 calling `timeout` makes effects, which a constant expression may not do

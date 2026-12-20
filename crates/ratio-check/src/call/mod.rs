@@ -103,22 +103,46 @@ impl Checker<'_> {
             .then(|| module.package.name.tool_name(&decl.name.name))
     }
 
-    /// A module `origin` imports that declares a `tool` named `name` (which `name` alone does
-    /// not reach): its path, for the message that refuses the bare name.
+    /// Whether the Ratio tool `tool` may be named at `span`: only as an element of a list
+    /// literal written as a `model.chat`'s or `model.loop`'s `tools`. Anywhere else (a constant,
+    /// a `let`, a function's result, a configuration) it is refused (`C0060`), since a set built
+    /// there could reach a frame's `tools`, where the name would be an engine grant that wins
+    /// over the tool and leaves its name to any engine tool that has it.
+    pub(crate) fn tool_offer_here(&mut self, origin: Origin, tool: &str, span: Span) -> bool {
+        if self.tool_offers.contains(&span) {
+            return true;
+        }
+        self.report(
+            origin,
+            Code::ToolDecl,
+            span,
+            format!(
+                "`{tool}` is a Ratio tool, named only in the list written as a `model.chat`'s or \
+                 `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built \
+                 elsewhere could reach one"
+            ),
+        );
+        false
+    }
+
+    /// A module of `origin`'s import closure that declares a `tool` named `name` (which `name`
+    /// alone does not reach): its path, for the message that refuses the bare name.
     fn imported_tool(&self, origin: Origin, name: &str) -> Option<String> {
         let Origin::Module(m) = origin else {
             return None;
         };
-        let module = self.loaded.modules.get(m.0)?;
-        module.imports.values().find_map(|t| {
-            let target = self.loaded.modules.get(t.0)?;
-            target
+        self.reach(m)
+            .into_iter()
+            .filter(|&t| t != m.0)
+            .find_map(|t| {
+                let target = self.loaded.modules.get(t)?;
+                target
                 .ast
                 .items
                 .iter()
                 .any(|i| matches!(&i.kind, ItemKind::Harness(d) if d.tool && d.name.name == name))
                 .then(|| target.describe())
-        })
+            })
     }
 
     /// A bare name where a `ToolName` is expected (chapter 02, rule 10): a `tool` item in scope
@@ -128,6 +152,9 @@ impl Checker<'_> {
     fn tool_name_expr(&mut self, b: &mut Body, id: &Ident, span: Span) -> TypeId {
         let origin = b.origin();
         let name = if let Some(n) = self.tool_item_name(origin, &id.name) {
+            if !self.tool_offer_here(origin, &n, span) {
+                return TypeId::ERROR;
+            }
             n
         } else {
             if let Some(module) = self.imported_tool(origin, &id.name) {

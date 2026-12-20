@@ -445,7 +445,8 @@ section         = "system" , expr
     block this, so `fail` matches `Verdict.fail` even though `fail(…)` is also a function. Where
     the expected type is `ToolSet` or `ToolName`, a bare identifier that is not a local binding
     names a tool (`tools: [read_file, grep]`); a name that is a `tool` item in scope names that
-    Ratio tool by its qualified name `ratio__<package>__<tool>` (chapter 06, `tools`). `ContextMode`'s variant `none` is spelt like the
+    Ratio tool by its qualified name `ratio__<package>__<tool>`, and only in the list written as a
+    `model.chat`'s or `model.loop`'s `tools` (chapter 06, `tools`, *Ratio tools*). `ContextMode`'s variant `none` is spelt like the
     keyword: where a `ContextMode` is expected (including the optional configuration field
     `context`), `none` is that variant; where a `ContextMode?` is, it is the absent value, and
     a pattern names the variant `ContextMode.none`. Everywhere else the qualified form is needed

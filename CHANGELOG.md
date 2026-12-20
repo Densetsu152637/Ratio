@@ -15,8 +15,8 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
 - Ratio tools (R-HL/S1, spec draft 0.50): a harness declared with `tool` (`pub tool name(…) -> R`)
   is a tool a model calls, named `ratio__<package>__<tool>`. Checked statically for every source
   (`C0060`: `pub`, not an entry, `run_harness`'s parameter rules, a result with a JSON form and
-  no secret, a name of at most 64 bytes unique in the program and not an engine tool's, never
-  named in a frame's `tools`); its name, description and types are in the IR hash. A `model.chat`
+  no secret, a name of at most 64 bytes unique in the program and not an engine tool's, named only in the list
+  written as a `model.chat`'s or `model.loop`'s `tools`); its name, description and types are in the IR hash. A `model.chat`
   (or `model.loop`) offers it when its `tools` names it (an imported one by its path, `lib.find`);
   a dispatch routes a call only to a tool the conversation's last chat offered, decodes its
   arguments deep-`Untrusted` (a repeated key is refused), and runs it as a child frame attenuated

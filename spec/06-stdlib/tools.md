@@ -161,9 +161,12 @@ taint, effects, the authored rules), with these rules added, checked for every s
   most 64 bytes and no other tool of the program has it, and the tool's own name is no engine
   tool's (a bare name in a `ToolSet` would otherwise mean the tool where the engine's was meant).
 
-A tool is never named in a configuration's `tools` (a harness's declared configuration, a call
-override, a `with` block): a frame's `tools` grants engine tools, and a Ratio tool is offered,
-never granted (`C0060`).
+A `tool` item names its Ratio tool only as an element of the list literal written as a
+`model.chat`'s or `model.loop`'s `tools` argument. Anywhere else (a configuration's `tools`, a
+constant, a `let`, a function's result) it is refused (`C0060`): a frame's `tools` grants
+engine tools, and a Ratio tool is offered, never granted, so a set holding it that reached a
+frame would make its name an engine grant that wins over the tool. Its qualified name written as
+a string stays an ordinary name everywhere (an explicit engine grant in a frame).
 
 The name, the description (the item's `///` documentation, each line's one leading space
 dropped, lines joined by line ends) and the parameter and result types are all in the package's
@@ -176,7 +179,7 @@ parameters without a default required, no other property.
 its `tools` argument names it: a bare `tool` item in scope written where a `ToolSet` or
 `ToolName` is expected names that tool (chapter 02, rule 10), as does an imported module's tool
 by its path (`lib.find`) and its qualified name in a string. The bare name of a tool that an
-imported module declares but that is not in scope is refused (`C0060`), never read as an engine
+imported module (directly or through other imports) declares but that is not in scope is refused (`C0060`), never read as an engine
 tool's name. The engine's name wins a collision: a name the frame's tool set holds exactly, or that
 another entry of `tools` (a pattern) covers within the frame's tool set, stays an engine tool.
 Every other Ratio name is taken out of the engine set and sent as a spec beside the engine's
