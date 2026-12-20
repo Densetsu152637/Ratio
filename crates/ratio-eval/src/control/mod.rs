@@ -255,7 +255,17 @@ pub(crate) struct Shared {
     /// The main conversation's handles `context.main()` returned in this turn (stage 21: an
     /// authored frame that is not a `@task` entry may not reach them).
     pub main_convs: Mutex<Vec<Value>>,
+    /// The Ratio tools (R-HL/S1) the last `model.chat` on each conversation offered, by its
+    /// handle: the only ones a dispatch of that reply's calls routes to.
+    pub ratio_offers: Mutex<RatioOffers>,
+    /// The calls (conversation handle, call id) to an offered Ratio tool whose arguments, as
+    /// the model wrote them, repeat a key: the JSON reader keeps one value, so such a call is
+    /// refused rather than run on a value the transcript does not show alone (R-HL/S1).
+    pub ratio_repeats: Mutex<std::collections::HashSet<(i64, Arc<str>)>>,
 }
+
+/// Per conversation handle, the Ratio tools its last `model.chat` offered: name and harness.
+pub(crate) type RatioOffers = std::collections::HashMap<i64, Vec<(Arc<str>, u32)>>;
 
 impl Shared {
     pub(crate) fn notice(&self, text: String) {

@@ -1,0 +1,9 @@
+// expect: check-ok
+
+// A tool of an imported module, named by its path or by an imported name.
+
+import "./lib.ratio"
+import "./other.ratio" { seek }
+
+fn by_path() -> LoopResult { let c = context.current(); model.loop(c, tools: [lib.find]) }
+fn by_name() -> LoopResult { let c = context.current(); model.loop(c, tools: [seek]) }

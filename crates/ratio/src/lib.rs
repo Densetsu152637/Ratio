@@ -83,8 +83,8 @@ pub use ratio_eval::{evaluate_in, frame};
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
-/// `const _: () = assert!(ratio::HOST_API_VERSION == 5);`; version 5 carries a model's tool
-/// calls and typed tool results).
+/// `const _: () = assert!(ratio::HOST_API_VERSION == 7);`; version 5 carries a model's tool
+/// calls and typed tool results, version 7 Ratio tools).
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).
@@ -386,7 +386,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.49";
+pub const SPEC_DRAFT: &str = "0.50";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
 /// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are

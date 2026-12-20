@@ -1,10 +1,30 @@
 # The Ratio specification
 
-Version: draft 0.49 (2026-12-14). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.50 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
+
+**Changes in draft 0.50.** Ratio tools (R-HL/S1): harnesses a model calls as tools, written in
+Ratio. `HOST_API_VERSION` 7; new checker code `C0060`; the contextual keyword `tool`; the IR gains
+the additive kind `tool` (no `IR_VERSION` bump, no existing hash changes); `TAPE_VERSION` stays 10.
+
+- Chapter 02: `tool_decl` (`tool name(…) -> R …`, `tool` contextual at an item's head); rule 10:
+  a bare `tool` item where a `ToolSet` or `ToolName` is expected names that Ratio tool by its
+  qualified name `ratio__<package>__<tool>`.
+- Chapter 06, `tools`, *Ratio tools*: the declaration rules (`pub`, not an entry,
+  `run_harness`'s parameter rules, a result with a JSON form and no secret, a name of at
+  most 64 bytes unique in the program); offering by `model.chat`'s `tools` (the engine's name
+  wins a collision); routing by `tools.dispatch` and `tools.dispatch_all` (and `model.loop`) to a
+  child frame attenuated like any harness call, arguments decoded deep-`Untrusted`, the result a
+  data-framed tool result; recursion bounded by the depth limit; taped and replayed.
+- Chapter 07, *Harnesses reached by models*: tools as a third route under the same rules.
+- Chapter 10: `HOST_API_VERSION` 7 (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`,
+  `StartError::RatioTools`, a dispatch's `answered`), `C0060`, the IR kind `tool`.
+- **Compatibility.** A breaking change for hosts (a struct gains a field, the version moves); a
+  host that does not offer Ratio tools keeps its behaviour, and only programs that declare a
+  tool are refused on it. No existing package, IR hash or tape changes.
 
 **Changes in draft 0.49.** A hard thinking cap on the host trait (R-TC): `HOST_API_VERSION` 6. No grammar change,
 no new checker code, no new built-in or shared type; `TAPE_VERSION` stays 10 (draft 0.48) and the IR version 2.

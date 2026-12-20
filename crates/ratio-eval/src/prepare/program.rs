@@ -36,6 +36,8 @@ pub struct Prepared {
     pub(crate) closures: Vec<LoadedPackage>,
     /// Each harness's signature, by its item index ([`Entry`]).
     pub(crate) signatures: HashMap<u32, ir::Signature>,
+    /// The program's Ratio tools (R-HL/S1), by the name a model calls them by.
+    pub(crate) tools: std::collections::BTreeMap<Arc<str>, crate::ratio_tools::PTool>,
     /// The authored packages of the program, by name (from their source, chapter 07).
     pub(crate) authored: std::collections::HashSet<Arc<str>>,
     /// Every harness declared `@task`, as its frames' origin names it: `(package, key)`.

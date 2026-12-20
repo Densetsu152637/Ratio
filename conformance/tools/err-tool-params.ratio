@@ -1,0 +1,43 @@
+// expect: check-error C0060 at 21:15
+// expect: check-error C0060 at 23:15
+// expect: check-error C0060 at 25:16
+// expect: check-error C0060 at 27:17
+// expect: check-error C0060 at 29:15
+// expect: check-error C0060 at 31:15
+// expect: check-error C0060 at 33:18
+// expect: check-error C0060 at 35:39
+// expect: check-error C0060 at 37:19
+// expect: check-error C0060 at 39:17
+// expect: check-error C0060 at 41:19
+// expect: check-error C0060 at 43:16
+
+// Every argument a model writes is decoded deep-`Untrusted` (the `run_harness` rules,
+// chapter 07): a tool parameter may hold no trusted text anywhere, no secret and no `Quote`,
+// and must have a JSON form a model could write.
+
+type Nested = { inner: { deep: [Str?] } }
+enum Choice { plain, worded { text: Str } }
+
+pub tool text(x: Str) -> Int { 1 }
+
+pub tool user(x: UserText) -> Int { 1 }
+
+pub tool brief(x: Brief) -> Int { 1 }
+
+pub tool system(x: TrustedPrompt) -> Int { 1 }
+
+pub tool deep(x: Nested) -> Int { 1 }
+
+pub tool keys(x: Map<Str, Int>) -> Int { 1 }
+
+pub tool payload(x: Choice) -> Int { 1 }
+
+pub tool defaulted(x: Untrusted<Str>, wording: Str = "Be brief") -> Int { 1 }
+
+pub tool prompted(x: Prompt) -> Int { 1 }
+
+pub tool secret(x: Secret<Untrusted<Str>>) -> Int { 1 }
+
+pub tool function(f: fn(Int) -> Int) -> Int { 1 }
+
+pub tool quote(q: Quote) -> Int { 1 }

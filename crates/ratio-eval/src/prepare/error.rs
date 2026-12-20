@@ -7,6 +7,9 @@ pub enum PrepareError {
     MissingRuntime(&'static str),
     /// The program is nested too deeply to prepare on this stack.
     TooDeep,
+    /// A Ratio tool the program cannot offer (R-HL/S1): two tools of one name, or a parameter
+    /// with no schema. The checker refuses each first (`C0060`).
+    Tool(String),
 }
 
 impl std::fmt::Display for PrepareError {
@@ -16,6 +19,7 @@ impl std::fmt::Display for PrepareError {
                 write!(f, "the program lacks the prelude enum `{n}`")
             }
             PrepareError::TooDeep => f.write_str("the program is nested too deeply to prepare"),
+            PrepareError::Tool(why) => write!(f, "the Ratio tool {why}"),
         }
     }
 }

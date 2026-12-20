@@ -1,0 +1,8 @@
+// expect: check-error C0060 at 8:79
+
+// A tool of a module reached only through another import is not in scope; its bare name is
+// refused rather than read as an engine tool's name.
+
+import "./lib.ratio"
+
+fn offered() -> LoopResult { let c = context.current(); model.loop(c, tools: [seek]) }

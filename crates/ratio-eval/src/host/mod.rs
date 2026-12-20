@@ -56,11 +56,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub use crate::ratio_tools::RatioTool;
 pub(crate) use guard::Refused;
 pub use guard::{Guard, SinkRule, operation_rule, sink_rule};
 pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_script};
 pub(crate) use tools::read_results as tools_read_results;
-pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, tool_calls_in};
+pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, answered_in, tool_calls_in};
 
 pub use crate::frame::Structured;
 use crate::frame::{Card, FrameCtx, Location};
@@ -72,7 +73,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 6);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 7);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -119,7 +120,17 @@ use crate::value::Value;
 /// [`Card::thinking_cap`] (the backend can enforce one). The cap is never part of a request's
 /// tape digest (a cap on the call's `opts` is digested with them already, a frame's `thinking`
 /// never was), so every tape recorded before version 6 keeps its digests and replays.
-pub const HOST_API_VERSION: u32 = 6;
+///
+/// Version 7 (R-HL/S1) carries Ratio tools, harnesses declared with `tool` that a model calls
+/// as tools: [`ChatRequest::ratio_tools`] (each a [`RatioTool`]: name, description and
+/// parameter schema), which the host sends beside the engine's tool specs;
+/// [`Host::offers_ratio_tools`], without which a program that declares a tool is refused at
+/// load; and the `answered` argument of a `tools.dispatch` or `tools.dispatch_all` whose calls
+/// include routed ones ([`ToolInvocation::answered`]): the host runs only the other calls and
+/// answers with every result, the answered ones exactly as given, in any order. A request
+/// with no Ratio tool and a dispatch with no `answered` are digested as before, so every
+/// earlier tape replays.
+pub const HOST_API_VERSION: u32 = 7;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -792,6 +803,13 @@ pub struct ChatRequest {
     /// The hard cap on the call's reasoning tokens (`HOST_API_VERSION` 6): as
     /// [`ModelRequest::thinking_cap`].
     pub thinking_cap: Option<u64>,
+    /// The Ratio tools the request offers (`HOST_API_VERSION` 7, R-HL/S1): harnesses declared
+    /// with `tool`, which the host sends to the model beside the engine's tools, as function
+    /// tools with these names (all `ratio__…`), descriptions and parameter schemas. Empty for
+    /// every request but a `model.chat` whose `tools` names one; a name in it is never in
+    /// [`ChatRequest::tools`] (the engine's name won any collision before the request was
+    /// built). A host never runs one: a call to it is the interpreter's to route.
+    pub ratio_tools: Vec<RatioTool>,
 }
 
 /// Which family of engine operations an [`Operation`] belongs to.
@@ -978,6 +996,16 @@ pub trait Host: Send + Sync + 'static {
     /// A tool's cancellation class (an unlisted tool is [`ToolClass::UNLISTED`]; a server's
     /// own read-only claim never makes a tool `abort`).
     fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass;
+
+    /// Whether the host offers Ratio tools (`HOST_API_VERSION` 7, R-HL/S1): it sends each
+    /// [`ChatRequest::ratio_tools`] spec to the model beside the engine's tools, and answers a
+    /// dispatch that carries `answered` results ([`ToolInvocation::answered`]) by appending them
+    /// for their calls without running them. A program that declares a tool is refused at load
+    /// by a host that does not (`StartError::RatioTools`). A host that wraps another answers
+    /// as the inner one does.
+    fn offers_ratio_tools(&self) -> bool {
+        false
+    }
 
     /// Whether `path` matches `ratio.secret_paths` (a write of secret content to such a path
     /// is not a sink, chapter 03).

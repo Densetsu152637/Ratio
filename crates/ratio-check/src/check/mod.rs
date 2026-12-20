@@ -206,6 +206,10 @@ pub(crate) struct Checker<'a> {
     /// An exhaustiveness check went over its bound; later ones are skipped.
     pub(crate) exhaust_refused: bool,
     pub(crate) fuel_reported: bool,
+    /// The spans of the elements of the list literals written as the `tools` argument of a
+    /// `model.chat` or `model.loop` being checked: the only places a `tool` item names a Ratio
+    /// tool (R-HL/S1); anywhere else it is refused (`C0060`).
+    pub(crate) tool_offers: Vec<Span>,
     /// The effect logs of user items, by item; harness configurations under their harness's
     /// reference in `configs`.
     pub(crate) logs: HashMap<ItemRef, EffectLog>,
@@ -267,6 +271,7 @@ impl<'a> Checker<'a> {
             deep_reported: false,
             exhaust_refused: false,
             fuel_reported: false,
+            tool_offers: Vec::new(),
             logs: HashMap::new(),
             config_logs: HashMap::new(),
             where_calls: HashMap::new(),

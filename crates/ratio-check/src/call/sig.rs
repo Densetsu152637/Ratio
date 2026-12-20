@@ -1,7 +1,7 @@
 //! A call of a declared function: its type parameters, arguments and result.
 
 use ratio_syntax::Span;
-use ratio_syntax::ast::{self, Arg, Expr};
+use ratio_syntax::ast::{self, Arg, Expr, ExprKind};
 
 use crate::body::{Body, is_closure};
 use crate::builtins::{self, TrustKind};
@@ -364,7 +364,29 @@ impl Checker<'_> {
         if let Some(c) = callback {
             b.callback.push(c);
         }
+        // The elements of a list literal written as a `model.chat`'s or `model.loop`'s `tools`
+        // are where a `tool` item may name its Ratio tool (R-HL/S1).
+        let offers = match (
+            callee.std_name.as_ref().map(|(m, n)| (*m, n.as_str())),
+            sig.params.get(i),
+            &value.kind,
+        ) {
+            (Some(("model", "chat" | "loop")), Some(p), ExprKind::List(items))
+                if p.name == "tools" =>
+            {
+                items
+                    .iter()
+                    .filter(|it| !it.spread)
+                    .map(|it| it.expr.span)
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let pushed = offers.len();
+        self.tool_offers.extend(offers);
         let got = self.expr(b, value, Some(want));
+        self.tool_offers
+            .truncate(self.tool_offers.len().saturating_sub(pushed));
         if callback.is_some() {
             b.callback.pop();
             // Only a closure written in place (checked where it stands) or a named

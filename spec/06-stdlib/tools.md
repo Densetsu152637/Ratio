@@ -134,3 +134,92 @@ as today and are not visible to Ratio.
 | `tools.uninstall_extension` | `(kind: ExtensionKind, name: Str) -> ()` | Removes one; asks when an agent did not install it | `NotFound`, `Denied` | `tool:uninstall_extension` |
 | `tools.suggest_local_model` | `(task: Str, needs: [Str], context_tokens: Int? = none) -> Untrusted<Str>` | Suggests a local model to download for a task (daemon sessions) | `NotFound` | `tool:suggest_local_model` |
 | `tools.run_script` | `(code: Untrusted<Str>) -> Untrusted<ScriptResult>` | Runs a program in Imperium's code mode when it is built and enabled; the program runs in the confined Monty worker, never in Ratio. `{ output, summary, error? }` | `NotFound` (code mode off), `ToolFailed` | `tool:run_script` |
+
+## Ratio tools
+
+A **Ratio tool** (R-HL/S1) is a harness a model calls as a tool: the language's way to give a
+model a bespoke, typed tool written in Ratio, without a new engine tool. It is declared with the
+contextual keyword `tool` in place of `harness` (chapter 02, *Grammar*):
+
+```ratio
+/// Looks a word up in the glossary.
+pub tool lookup(word: Untrusted<Str>, times: Int = 1) -> Untrusted<Str> { "found {word} x{times}" }
+
+fn agent() -> LoopResult { let c = context.current(); model.loop(c, tools: [read_file, lookup]) }
+```
+
+**Declaration.** A tool is a harness for every purpose (frames, configuration, attenuation,
+taint, effects, the authored rules), with these rules added, checked for every source (`C0060`):
+
+- it is `pub` and not an entry (`@turn`, `@task`); like every harness it declares its result
+  (`-> R`, `C0024`);
+- every parameter type follows `run_harness`'s rules (chapter 07, *Harnesses reached by
+  models*): it holds no trusted text (`Str`, `UserText`, `Brief`, `TrustedPrompt`) anywhere, no
+  `Secret` and no `Quote`, and has a JSON form a model could write;
+- its result type has a JSON form and holds no `Secret`;
+- its name, `ratio__<package>__<tool>` (the package's name with each `.` written `_`), is at
+  most 64 bytes and no other tool of the program has it, and the tool's own name is no engine
+  tool's (a bare name in a `ToolSet` would otherwise mean the tool where the engine's was meant).
+
+A `tool` item names its Ratio tool only as an element of the list literal written as a
+`model.chat`'s or `model.loop`'s `tools` argument. Anywhere else (a configuration's `tools`, a
+constant, a `let`, a function's result) it is refused (`C0060`): a frame's `tools` grants
+engine tools, and a Ratio tool is offered, never granted, so a set holding it that reached a
+frame would make its name an engine grant that wins over the tool. Its qualified name written as
+a string stays an ordinary name everywhere (an explicit engine grant in a frame).
+
+The name, the description (the item's `///` documentation, each line's one leading space
+dropped, lines joined by line ends) and the parameter and result types are all in the package's
+canonical IR, so a change to any of them is a new IR hash and a new closure hash: a new,
+separately approved version of the package. The tool's parameter schema is derived from its
+parameters (chapter 03, *Types are schemas*): an object with a property per parameter, the
+parameters without a default required, no other property.
+
+**Offering.** A `model.chat` (written out, or a step of `model.loop`) offers a Ratio tool when
+its `tools` argument names it: a bare `tool` item in scope written where a `ToolSet` or
+`ToolName` is expected names that tool (chapter 02, rule 10), as does an imported module's tool
+by its path (`lib.find`) and its qualified name in a string. The bare name of a tool that an
+imported module (directly or through other imports) declares but that is not in scope is refused (`C0060`), never read as an engine
+tool's name. The engine's name wins a collision: a name the frame's tool set holds exactly, or that
+another entry of `tools` (a pattern) covers within the frame's tool set, stays an engine tool.
+Every other Ratio name is taken out of the engine set and sent as a spec beside the engine's
+(`HOST_API_VERSION` 7, chapter 10). A `tools` of `none` (the frame's offered set) offers no
+Ratio tool. Offering a tool grants nothing: the engine sees only the tools the Ratio tool itself
+calls, under the frame it runs in.
+
+**Routing.** `tools.dispatch` and `tools.dispatch_all` (written out, or a step of `model.loop`)
+send a call to a Ratio tool only when its name is one the last `model.chat` on that
+conversation offered; every other call, a Ratio name the chat did not offer included, goes to
+the engine as before (which refuses a tool it does not have). A reply to a `model.chat` that
+offers no engine tool may call only the Ratio tools it offered (else `ModelFailed`, as for a
+request that offers no tools). For each routed call, in the calls' order:
+
+1. its arguments are decoded deep-`Untrusted` through the tool's parameter schemas, as
+   `run_harness` decodes them (an unknown, repeated or missing argument, or one that does not
+   fit, gives a `failed` result and nothing runs; a repeated key is found in the arguments as
+   the model wrote them, before the reader keeps one of its values);
+2. the tool runs as a child frame of the dispatching frame, attenuated like any harness call
+   (chapter 04, R10), so it can do no more than that frame, and the engine checks every effect
+   it makes;
+3. its value is the result: `ok`, with a text value as its text and any other value as JSON; a
+   catchable error gives `denied` (for `Denied { by }`, with that `by`) or `failed`, with the
+   error's kind and message as the text. A budget, cancellation or fatal error passes through
+   the dispatch.
+
+Then the dispatch reaches the host as before, at the same site, carrying the routed calls'
+results as `answered`: the host runs only the other calls and appends every result to the
+conversation in the calls' order, each framed as data like every tool result, the routed ones
+exactly as given (the interpreter refuses an answer that changes or drops one, `Invalid`). The
+program gets the `ToolResult`s in the calls' order, their text `Untrusted<Str>` as always.
+
+**Recursion.** A tool that runs `model.loop` offering itself nests a frame per call, so the
+frame depth limit (chapter 04, *Recursion and depth*) ends it with `Budget { which: depth }`.
+
+**Replay.** The offered specs are part of the chat's request digest and the `answered` results
+part of the dispatch's, both written only when present (so no earlier tape's digest changes);
+a replay re-runs each routed tool from the tape and must reach the same results, or it
+diverges at the dispatch.
+
+**No new authority.** A tool adds no trust or declassification site and no `eval`: its source
+is a checked, pinned package like any other, its arguments are untrusted, and its result
+reaches the program and the model as untrusted data.

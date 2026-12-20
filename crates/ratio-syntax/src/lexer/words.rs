@@ -3,7 +3,7 @@
 
 use super::scan::{
     fn_expr_ahead, is_ident_continue, is_ident_start, is_type_name, looks_like_record, named_param,
-    skip_trivia, starts_with_word,
+    skip_trivia, starts_with_word, tool_head_ahead,
 };
 use super::{Delim, Frame, Lexer, PatEnd, PendKind, Word, WordCtx};
 use crate::number;
@@ -69,6 +69,7 @@ impl Lexer<'_> {
                 self.add_pending(PendKind::Block);
             }
             Word::Contextual(Contextual::Meta) => self.add_pending(PendKind::Record),
+            Word::Contextual(Contextual::Tool) => self.add_head(false, true),
             Word::Contextual(Contextual::Format) => self.format_section = true,
             Word::Contextual(_) | Word::Ident => {}
         }
@@ -91,6 +92,13 @@ impl Lexer<'_> {
                 .then_some(Contextual::Timeout),
             "where" => (self.last_sig.is_some() && self.last_sig == self.closed_item_body)
                 .then_some(Contextual::Where),
+            // `tool name(` at the start of an item (after `pub` or attributes too): a Ratio
+            // tool's declaration head (R-HL/S1). Anywhere else `tool` is a name.
+            "tool" => (self.stack.is_empty()
+                && (stmt_start
+                    || matches!(self.prev_kind(), Some(TokenKind::Keyword(Keyword::Pub))))
+                && tool_head_ahead(next))
+            .then_some(Contextual::Tool),
             other => {
                 if stmt_start && self.in_prompt_body() {
                     Contextual::prompt_section(other)

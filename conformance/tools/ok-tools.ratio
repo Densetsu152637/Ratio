@@ -1,0 +1,35 @@
+// expect: check-ok
+
+// Ratio tools (R-HL/S1; chapter 06, *Ratio tools*): `pub`, non-entry harnesses declared with
+// `tool`, whose parameters a model can write (untrusted text, numbers, records, lists, enums,
+// options, defaults) and whose result has a JSON form. A bare tool item in a `ToolSet` names
+// that tool (`ratio__<package>__<tool>`); a string can name it too.
+
+type Query = { terms: [Untrusted<Str>], limit: Int? }
+enum Mode { quick, thorough }
+
+/// Looks a word up in the glossary.
+pub tool lookup(word: Untrusted<Str>, times: Int = 1) -> Untrusted<Str> { "found {word} x{times}" }
+
+/// Searches with a structured query.
+pub tool search(q: Query, mode: Mode = Mode.quick) -> [Untrusted<Str>] { q.terms }
+
+/// Reads within the caller's authority, narrowed further.
+pub tool narrow_read(file: Untrusted<Str>) -> Int with { tools: [read_file] } { 1 }
+
+/// A trusted-text result is fine: it goes back to the model as data.
+pub tool label() -> Str { "ok" }
+
+fn offered() -> LoopResult {
+  let c = context.current()
+  model.loop(c, tools: [read_file, lookup, search, "ratio__app__label"])
+}
+
+fn written_out() -> [ToolResult] {
+  let c = context.current()
+  let reply = model.chat(c, tools: [lookup])
+  tools.dispatch_all(c, reply.tool_calls)
+}
+
+// `tool` stays an ordinary name everywhere but an item's head.
+fn tool(tool: Int) -> Int { let tool2 = tool; tool2 }

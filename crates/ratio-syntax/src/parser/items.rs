@@ -38,7 +38,8 @@ impl Parser {
             TokenKind::Keyword(Keyword::Enum) => ItemKind::Enum(self.enum_decl()),
             TokenKind::Keyword(Keyword::Const) => ItemKind::Const(self.const_decl()),
             TokenKind::Keyword(Keyword::Fn) => ItemKind::Fn(self.fn_decl()),
-            TokenKind::Keyword(Keyword::Harness) => ItemKind::Harness(self.harness_decl()),
+            TokenKind::Keyword(Keyword::Harness) => ItemKind::Harness(self.harness_decl(false)),
+            TokenKind::Contextual(Contextual::Tool) => ItemKind::Harness(self.harness_decl(true)),
             TokenKind::Keyword(Keyword::Prompt) => ItemKind::Prompt(self.prompt_decl()),
             TokenKind::Contextual(Contextual::State) => ItemKind::State(self.state_decl()),
             TokenKind::Keyword(Keyword::Test) => {
@@ -249,9 +250,14 @@ impl Parser {
         }
     }
 
-    fn harness_decl(&mut self) -> HarnessDecl {
+    /// `harness name(…) …`, or `tool name(…) …` (`tool`: a Ratio tool, R-HL/S1).
+    fn harness_decl(&mut self, tool: bool) -> HarnessDecl {
         self.bump();
-        let name = self.ident("a harness name");
+        let name = self.ident(if tool {
+            "a tool name"
+        } else {
+            "a harness name"
+        });
         let params = self.params();
         let ret = self.ret_type();
         let config = if self.eat_kw(Keyword::With) {
@@ -268,6 +274,7 @@ impl Parser {
             config,
             body,
             where_,
+            tool,
         }
     }
 

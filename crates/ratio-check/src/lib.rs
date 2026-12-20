@@ -41,6 +41,7 @@ mod sha256;
 mod stack;
 mod stated;
 mod tables;
+mod tools;
 mod types;
 
 pub use analysis::{Effects, Load, MAX_SITE_WORK, Summary, TrustSite};
@@ -247,6 +248,7 @@ fn check_budgeted(
     checker.finish_tables();
     let results = checker.analyse();
     checker.authored_rules(&results);
+    checker.tool_rules();
     checker.quote_rules();
     checker.computed_rules();
     checker.lint(&results);

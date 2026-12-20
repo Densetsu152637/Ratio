@@ -2065,6 +2065,11 @@ impl Scheduler {
                     .field("model")
                     .and_then(|m| m.as_text().map(str::to_owned))
                     .unwrap_or_default();
+                crate::ratio_tools::note_repeats(
+                    self.machine_of(id).shared(),
+                    &f.req,
+                    &reply.tool_calls,
+                );
                 crate::model::chat_reply_value(self.machine_of(id).prepared(), &reply, &model)
             }
             // A typed tool answer (`HOST_API_VERSION` 5) was taped as the host gave it: the
@@ -2086,6 +2091,9 @@ impl Scheduler {
         let invalid = |message: String| HostError::Invalid { message };
         let results = results.map_err(invalid)?;
         let args = bridge::named_args(req);
+        // A routed dispatch (R-HL/S1): the host must give back each result it was handed.
+        let answered = crate::host::answered_in(&args)?;
+        crate::ratio_tools::check_echo(&answered, &results).map_err(invalid)?;
         let find = |name: &str| args.iter().find(|(n, _)| &**n == name).map(|(_, x)| x);
         let all = &*req.builtin == "tools.dispatch_all";
         let calls = if all {

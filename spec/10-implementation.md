@@ -196,7 +196,7 @@ becomes typed (above); and every prompt crosses the trait rendered (below): `Cha
 `Operation` gains `rendered` (its prompt-valued arguments, by name). The host contract suite
 checks that a `require_schema` request on a card that enforces no schema is refused before it is
 sent, that a reply to a request without a schema claims no mechanism, and that counts are
-deterministic. R-TC ships `HOST_API_VERSION` 6, the hard thinking cap: `ModelRequest` and `ChatRequest` gain `thinking_cap` (`Option<u64>`, the resolved `thinking.budget_tokens`) and `Card` gains `thinking_cap` (whether the backend can enforce one; a host that cannot is warned about once per site). R-HOST5 ships `HOST_API_VERSION` 5, a model's tool calls: `ModelResponse` gains
+deterministic. R-HL/S1 ships `HOST_API_VERSION` 7, Ratio tools (chapter 06, `tools`, *Ratio tools*): `ChatRequest` gains `ratio_tools` (`Vec<RatioTool>`, each `{ name, description, parameters }`, the parameters a JSON Schema text), the specs a host sends beside the engine's tool specs (never a name in `ChatRequest::tools`); the trait gains `offers_ratio_tools` (default `false`), and `evaluate_with` refuses a program that declares a tool on a host that does not offer them (`StartError::RatioTools`), before anything runs; and a `tools.dispatch` or `tools.dispatch_all` whose calls include routed ones carries the argument `answered` (a typed tool answer, `ToolInvocation::answered`), whose calls the host does not run: it appends each given result for its call and answers with it unchanged among the others' (the interpreter refuses a changed or missing one, `Invalid`). The chat's request digest gains `~ratio_tools` and the dispatch's `answered`, each only when present, so every earlier tape replays; `TAPE_VERSION` stays 10. R-TC ships `HOST_API_VERSION` 6, the hard thinking cap: `ModelRequest` and `ChatRequest` gain `thinking_cap` (`Option<u64>`, the resolved `thinking.budget_tokens`) and `Card` gains `thinking_cap` (whether the backend can enforce one; a host that cannot is warned about once per site). R-HOST5 ships `HOST_API_VERSION` 5, a model's tool calls: `ModelResponse` gains
 `tool_calls` (`Vec<ToolCall>`, each `{ id, name, arguments }` with the arguments as the JSON text
 the model wrote, a `Labelled<String>`, in the model's order) and `Finish` gains `ToolCalls`;
 `ChatRequest` gains `tools` (`Option<ToolSet>`: a `model.chat`'s `tools` argument met with the
@@ -410,7 +410,8 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
   cannot misread such a kind: there is no reader of the canonical IR (it is written only to be
   hashed, and every library lowers from source), and an older parser refuses the source form
   itself (`P0001`). The first such kind is `include-inline` (slice S), what a section's
-  `priority` clause lowers to.
+  `priority` clause lowers to; the second is `tool` (R-HL/S1), the `(tool "<name>"
+  "<description>")` a `tool` declaration's harness item carries.
 - **`ratio::TAPE_VERSION`** (an integer, from stage 11a) changes whenever the tape's file format
   changes (its header, entry encoding or label encoding). The first version covers the format of
   chapter 01: entries for input-bearing effects only, the numbered turn-sequence events, blob
@@ -822,6 +823,7 @@ the limits; `C0031`, `C0032`, `C0039` and `C0053` are warnings):
 | `C0057` | A `Computed` where nothing can check one: a type holding it in `json.decode`, a model reply's type, a package's `state`, an entry's parameters or result, or the value of `cached`, `memo` or `once`; a `Computed` spread with `..`; a generic function that may reach one of these at a type parameter, instantiated at a type holding a `Computed` (slice F). A harness with a `Computed` parameter is not offerable to `run_harness`: that is `ratio::offerable`'s report, not this code |
 | `C0058` | A value a model or another agent stated (chapter 03, *Stated values*) as an input of a formal evaluation: an operand of `formal.eval` or `think.formalise`, the haystack of a `Quote` operand, an element of `consts`, the `object` of `formal.eval`, or `via`; an argument for a parameter that reaches one; a function with such a parameter named as a value |
 | `C0059` | A `priority` clause on a section that is never trimmed (`system`, `instruct`, `task`, `format`, `steps`, `note`), or whose value is an integer literal, or a negated one (`-1`), outside 1 to 9 (slice S). The number is provisional until the slice merges |
+| `C0060` | A `tool` declaration a model cannot be offered (chapter 06, `tools`, *Ratio tools*): not `pub`, an entry (`@turn`, `@task`), a parameter whose type holds trusted text, a `Secret` or a `Quote` or has no JSON form, a result with no JSON form or holding a `Secret`, a name (`ratio__<package>__<tool>`) over 64 bytes, a name another tool of the program has, a tool with an engine tool's name, a `tool` item named anywhere but an element of the list written as a `model.chat`'s or `model.loop`'s `tools`, or the bare name of a tool that a module of the import closure declares and that is not in scope |
 
 The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
 Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker

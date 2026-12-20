@@ -121,6 +121,8 @@ pub enum ItemKind {
     Harness {
         func: Func,
         config: Option<Expr>,
+        /// `Some` for a harness declared with `tool` (R-HL/S1): what a model is offered.
+        tool: Option<ToolDecl>,
     },
     /// A prompt template: a function whose body builds a `Prompt`.
     Prompt(Func),
@@ -135,6 +137,19 @@ pub enum ItemKind {
         value: Expr,
         slots: u32,
     },
+}
+
+/// A Ratio tool's declaration (R-HL/S1, chapter 06, *Ratio tools*): the name a model calls it
+/// by and the description it is offered with. Both are in the canonical form, so a change to
+/// either is a new IR hash and a new closure hash (a new version of the package); the tool's
+/// parameter schema follows from its parameters' types, which are there already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolDecl {
+    /// `ratio__<package>__<tool>` ([`ratio_names::PackageName::tool_name`]).
+    pub name: String,
+    /// The item's documentation comment (`///` lines joined by line ends, each line's one
+    /// leading space dropped); empty when it has none.
+    pub description: String,
 }
 
 /// A function body: a declared function, a harness, a prompt, a closure or a `fn` expression.

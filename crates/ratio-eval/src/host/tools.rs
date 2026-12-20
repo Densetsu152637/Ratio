@@ -275,6 +275,41 @@ impl ToolInvocation {
     pub fn tool_calls(&self) -> Result<Vec<ToolCall>, HostError> {
         tool_calls_in(&self.args)
     }
+
+    /// The results the interpreter already has for some of a dispatch's calls, those routed to
+    /// Ratio tools (`HOST_API_VERSION` 7, R-HL/S1): the host runs none of these calls, appends
+    /// each result to the conversation for its call as it is given (data, like every tool
+    /// result), and answers with it unchanged among the others. Empty when the dispatch
+    /// carries none.
+    ///
+    /// # Errors
+    ///
+    /// `Invalid` for an `answered` argument that is not a typed tool answer.
+    pub fn answered(&self) -> Result<Vec<ToolResult>, HostError> {
+        answered_in(&self.args)
+    }
+}
+
+/// The `answered` results in a dispatch's arguments (see [`ToolInvocation::answered`]).
+///
+/// # Errors
+///
+/// `Invalid` for an `answered` argument that is not a typed tool answer.
+pub fn answered_in(args: &[(Arc<str>, Value)]) -> Result<Vec<ToolResult>, HostError> {
+    let Some(v) = args
+        .iter()
+        .find(|(n, _)| &**n == "answered")
+        .map(|(_, v)| v)
+    else {
+        return Ok(Vec::new());
+    };
+    match read_results(v) {
+        Some(Ok(rs)) => Ok(rs),
+        Some(Err(message)) => Err(HostError::Invalid { message }),
+        None => Err(HostError::Invalid {
+            message: "`answered` is not a typed tool answer".to_owned(),
+        }),
+    }
 }
 
 /// The tool calls in a `call` or `calls` argument (see [`ToolInvocation::tool_calls`]); a host

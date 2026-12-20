@@ -254,3 +254,33 @@ fn enum_type_parameters_are_in_the_form_in_declared_order() {
         ratio_check::sha256(ba.as_bytes())
     );
 }
+
+/// A `tool` declaration is versioned (R-HL/S1): its name, its description and turning a
+/// harness into a tool each change the package's IR hash and closure hash; a package with no
+/// tool keeps the hash it had (the kind is additive).
+#[test]
+fn a_tools_declaration_is_in_the_hash() {
+    let hashes = |src: &str| {
+        let p = lower(src);
+        (p.packages[0].hash, p.packages[0].closure_hash)
+    };
+    let harness = hashes("pub harness find(x: Int) -> Int { x }");
+    let tool = hashes("pub tool find(x: Int) -> Int { x }");
+    let renamed = hashes("pub tool seek(x: Int) -> Int { x }");
+    let described = hashes("/// Finds x.\npub tool find(x: Int) -> Int { x }");
+    let redescribed = hashes("/// Finds y.\npub tool find(x: Int) -> Int { x }");
+    let all = [harness, tool, renamed, described, redescribed];
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert_ne!(a.0, b.0, "IR hash");
+            assert_ne!(a.1, b.1, "closure hash");
+        }
+    }
+    // The canonical form names the kind only for a tool.
+    let text = |src: &str| canon::canonical_text(&lower(src), 0).unwrap_or_default();
+    assert!(!text("pub harness find(x: Int) -> Int { x }").contains("(tool "));
+    assert!(
+        text("/// Finds x.\npub tool find(x: Int) -> Int { x }")
+            .contains(r#"(tool "ratio__app__find" "Finds x.")"#)
+    );
+}

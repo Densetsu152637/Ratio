@@ -123,6 +123,15 @@ Host API 6 (R-TC) carries the hard thinking cap: `ModelRequest::thinking_cap` an
 backend can enforce one); a backend that cannot gets a once-per-site `log.warn`. `HOST_API_VERSION`
 6; `TAPE_VERSION` stays 10 (a version 10 tape is unchanged by the cap). Spec draft 0.49.
 
+Host API 7 (R-HL/S1) carries Ratio tools, harnesses declared with `tool` that a model calls as
+tools: `ChatRequest::ratio_tools` (each a `RatioTool`: name `ratio__<package>__<tool>`,
+description, parameter schema) is sent beside the engine's specs; `Host::offers_ratio_tools`
+(default `false`) gates them, and `evaluate_with` refuses a program that declares a tool on a host
+that does not offer them (`StartError::RatioTools`); a dispatch whose calls include routed ones
+carries `answered` (`ToolInvocation::answered`), which the host appends unchanged and does not run.
+New checker code `C0060`; the IR's additive `tool` kind changes no existing hash. `TAPE_VERSION`
+stays 10. Spec draft 0.50.
+
 Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
 parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`
 section kind a `priority` clause lowers to. Only a package that uses the clause gets a new hash;

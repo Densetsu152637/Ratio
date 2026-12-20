@@ -13,6 +13,9 @@ use crate::labels::Labels;
 use crate::prepare::{NodeId, PCallee, PItemKind, PKind, Prepared};
 use crate::value::Value;
 
+/// The most conversations whose Ratio tool offer is remembered at once.
+const MAX_OFFERS: usize = 4096;
+
 impl Machine {
     /// An effect request at `site` in the current frame and branch, with the next occurrence.
     pub(super) fn effect_request(
@@ -32,6 +35,11 @@ impl Machine {
             .unwrap_or([0; 32]);
         let occurrence = self.frames.next_occ(site);
         self.effects += 1;
+        let ratio_tools = if &*builtin == "model.chat" {
+            self.ratio_offer(&args)
+        } else {
+            Vec::new()
+        };
         EffectRequest {
             builtin,
             args,
@@ -42,7 +50,78 @@ impl Machine {
             occurrence,
             in_defer: self.ctl.iter().any(|k| matches!(k, K::Defers { .. })),
             model,
+            ratio_tools,
         }
+    }
+
+    /// The Ratio tools a `model.chat` with these arguments offers in the current frame
+    /// (R-HL/S1), remembered for its conversation so that only they are routed from its
+    /// reply's calls. A chat that offers none forgets what the conversation's last one did.
+    fn ratio_offer(&mut self, args: &[Option<Value>]) -> Vec<crate::host::RatioTool> {
+        let Some(conv) = crate::ratio_tools::conv_of(args) else {
+            return Vec::new();
+        };
+        let tools = args.get(1).cloned().flatten();
+        let offer =
+            crate::ratio_tools::offer(&self.p, &self.frames.top().ctx.scope.tools, tools.as_ref());
+        let mut offers = self
+            .shared
+            .ratio_offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if offer.is_empty() {
+            offers.remove(&conv);
+            return Vec::new();
+        }
+        // Bounded: past the limit no further conversation is remembered, so its calls go
+        // to the engine, which refuses a tool it does not have (fails closed).
+        if offers.len() >= MAX_OFFERS && !offers.contains_key(&conv) {
+            return Vec::new();
+        }
+        offers.insert(
+            conv,
+            offer
+                .iter()
+                .map(|(t, item)| (std::sync::Arc::clone(&t.name), *item))
+                .collect(),
+        );
+        offer.into_iter().map(|(t, _)| t).collect()
+    }
+
+    /// The routing of a dispatch whose calls include some to Ratio tools the conversation's
+    /// last `model.chat` offered (R-HL/S1): a task to run in place of the host call. `None`
+    /// when no call routes (the dispatch goes to the host as it is).
+    pub(super) fn route_task(
+        &self,
+        builtin: &Arc<str>,
+        args: &[Option<Value>],
+        site: u32,
+    ) -> Option<Box<dyn crate::builtins::Task>> {
+        crate::ratio_tools::answered_index(builtin)?;
+        let conv = crate::ratio_tools::conv_of(args)?;
+        let offered = self
+            .shared
+            .ratio_offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&conv)
+            .cloned()?;
+        let routed = crate::ratio_tools::routed(builtin, args, &offered);
+        if routed.is_empty() {
+            return None;
+        }
+        let repeated = routed
+            .iter()
+            .filter_map(|(c, _)| c.field("id")?.as_text().map(Arc::from))
+            .filter(|id: &Arc<str>| crate::ratio_tools::repeats(&self.shared, conv, id))
+            .collect();
+        Some(Box::new(crate::ratio_tools::RouteTask::new(
+            Arc::clone(builtin),
+            args.to_vec(),
+            routed,
+            repeated,
+            site,
+        )))
     }
 
     /// Calls a function the interpreter made (stage 12), as a task.

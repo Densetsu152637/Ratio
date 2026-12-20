@@ -46,6 +46,7 @@ prompt pub raise repeat return test true try type var while with`.
 | `system instruct task data example examples format steps context note include image` | at the start of a prompt section | ordinary names (`context.main()` inside a prompt section is the `context` section followed by an expression) |
 | `priority` | after a complete prompt section, on its line | an ordinary name (`let priority = 3`) |
 | `where` | directly after the `}` that closes the body of a `fn` or `harness` item | an ordinary name (`let where = 1`) |
+| `tool` | at the start of an item (after its attributes and `pub`), followed by a name and `(` | an ordinary name (`let tool = 1`, `fn tool()`) |
 
 **Members.** After `.`, `?.` and `::`, any keyword is an identifier, so `model.loop`,
 `meta.harness` and `e.kind is Denied` need no escaping.
@@ -235,7 +236,7 @@ meta_decl       = "meta" , record_lit , ";" ;
 item            = { attribute } , [ "pub" ] , declaration , ";"
                 | test_decl , ";" ;
 declaration     = import_decl | type_decl | enum_decl | const_decl
-                | fn_decl | harness_decl | prompt_decl | state_decl ;
+                | fn_decl | harness_decl | tool_decl | prompt_decl | state_decl ;
 attribute       = "@" , IDENT , [ "(" , [ arguments ] , ")" ] ;
 
 import_decl     = "import" , import_path , [ "as" , IDENT ]
@@ -257,6 +258,10 @@ fn_decl         = "fn" , IDENT , [ type_params ] , "(" , [ params ] , ")" , [ "-
                 , [ where_block ] ;
 harness_decl    = "harness" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
                 , [ "with" , record_lit ] , block , [ where_block ] ;
+tool_decl       = "tool" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
+                , [ "with" , record_lit ] , block , [ where_block ] ;
+                  (* "tool" is contextual; a Ratio tool, chapter 06 `tools`: the checker
+                     requires `pub` (C0060) and `-> type` (C0024, as for every harness) *)
 where_block     = "where" , "{" , [ let_stmt , { ";" , let_stmt } , [ ";" ] ] , "}" ;
                   (* "where" is a keyword only here, rule 15 *)
 prompt_decl     = "prompt" , IDENT , "(" , [ params ] , ")" , prompt_body ;
@@ -439,7 +444,9 @@ section         = "system" , expr
     (`effort: high`, `context: fresh`, `mode: plan`); names from the prelude and imports do not
     block this, so `fail` matches `Verdict.fail` even though `fail(…)` is also a function. Where
     the expected type is `ToolSet` or `ToolName`, a bare identifier that is not a local binding
-    names a tool (`tools: [read_file, grep]`). `ContextMode`'s variant `none` is spelt like the
+    names a tool (`tools: [read_file, grep]`); a name that is a `tool` item in scope names that
+    Ratio tool by its qualified name `ratio__<package>__<tool>`, and only in the list written as a
+    `model.chat`'s or `model.loop`'s `tools` (chapter 06, `tools`, *Ratio tools*). `ContextMode`'s variant `none` is spelt like the
     keyword: where a `ContextMode` is expected (including the optional configuration field
     `context`), `none` is that variant; where a `ContextMode?` is, it is the absent value, and
     a pattern names the variant `ContextMode.none`. Everywhere else the qualified form is needed
