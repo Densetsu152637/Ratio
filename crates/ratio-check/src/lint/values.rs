@@ -14,7 +14,7 @@ impl Checker<'_> {
     /// A name: a local's flow, or a declaration's (clean: constants are constant). A
     /// declaration of a checked module named as a value (not called) is noted.
     pub(super) fn name_flow(&self, st: &mut St<'_>, e: &Expr, as_value: bool) -> Flow {
-        match self.tables[st.module.0].res.get(&Key::from(e.span)) {
+        match self.table_of(st.module).res.get(&Key::from(e.span)) {
             Some(Res::Local(l)) => st.local(*l),
             Some(Res::Item(r)) => {
                 if as_value
@@ -35,7 +35,7 @@ impl Checker<'_> {
     /// the value's own bits too. A scorer's `run.spent` and `run.error` are not stated.
     pub(super) fn member_flow(&self, st: &St<'_>, obj: Flow, object: &Expr, field: &str) -> Flow {
         if let ExprKind::Name(_) = &bare(object).kind
-            && let Some(Res::Local(l)) = self.tables[st.module.0].res.get(&Key::from(object.span))
+            && let Some(Res::Local(l)) = self.table_of(st.module).res.get(&Key::from(object.span))
             && st
                 .clean_fields
                 .get(l)
@@ -43,7 +43,8 @@ impl Checker<'_> {
         {
             return Flow::derived(obj.d);
         }
-        let ty = self.tables[st.module.0]
+        let ty = self
+            .table_of(st.module)
             .types
             .get(&Key::from(object.span))
             .map(|t| self.types.get(*t));
@@ -146,7 +147,8 @@ impl Checker<'_> {
     /// quotes.
     pub(super) fn maker_call(&self, st: &St<'_>, e: &Expr) -> Option<Maker> {
         let e = bare(e);
-        let r = self.tables[st.module.0]
+        let r = self
+            .table_of(st.module)
             .calls
             .get(&Key::from(e.span))
             .and_then(|i| i.callee)?;
@@ -164,7 +166,7 @@ impl Checker<'_> {
     fn maker_of(&self, st: &St<'_>, e: &Expr) -> Option<Maker> {
         let e = bare(e);
         match &e.kind {
-            ExprKind::Name(_) => match self.tables[st.module.0].res.get(&Key::from(e.span)) {
+            ExprKind::Name(_) => match self.table_of(st.module).res.get(&Key::from(e.span)) {
                 Some(Res::Local(l)) if !st.reassigned.contains(l) => st.exempt.get(l).copied(),
                 _ => None,
             },
@@ -176,7 +178,7 @@ impl Checker<'_> {
     /// be no stated choice: the prelude's `Formalised` or `PassageAnswer`, or an optional
     /// `Quote`.
     fn tag_kind(&self, st: &St<'_>, span: Span) -> Option<TagKind> {
-        let mut t = *self.tables[st.module.0].types.get(&Key::from(span))?;
+        let mut t = *self.table_of(st.module).types.get(&Key::from(span))?;
         while let Ty::Untrusted(a) = self.types.get(t) {
             t = *a;
         }

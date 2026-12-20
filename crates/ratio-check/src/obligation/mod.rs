@@ -41,6 +41,9 @@ use crate::diag::Code;
 use crate::tables::{ItemRef, Key, Origin, Res};
 
 use decl::{Kind, Ob};
+
+/// The declarations each item of a package refers to, keyed by item.
+type PackageRefs = HashMap<(ModuleId, usize), Vec<(ModuleId, usize)>>;
 pub use guarantees::{Guarantee, GuaranteeKind, Verdict, Weakening, assumed_changes, weakenings};
 
 /// The only parameters of effect built-ins that decide nothing (N8: the rule is inverted to fail
@@ -104,7 +107,7 @@ impl Checker<'_> {
         let mut by_package: BTreeMap<String, Vec<ModuleId>> = BTreeMap::new();
         for &m in &modules {
             by_package
-                .entry(self.loaded.modules[m.0].package.to_string())
+                .entry(self.module(m).package.to_string())
                 .or_default()
                 .push(m);
         }
@@ -113,10 +116,6 @@ impl Checker<'_> {
         }
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "the package's rules in order: declarations, guarantees, dominance, lint, verdict"
-    )]
     fn package_obligations(&mut self, results: &Results, package: &str, ms: &[ModuleId]) {
         let mut obs: Vec<Ob> = Vec::new();
         for &m in ms {
@@ -137,55 +136,8 @@ impl Checker<'_> {
             package: package.to_owned(),
             ..Verdict::default()
         };
-        // Guarantees.
-        for ob in &obs {
-            let ItemRef {
-                origin: Origin::Module(cm),
-                index,
-            } = ob.check
-            else {
-                continue;
-            };
-            let region = self.region_hash(&refs, cm, index);
-            // Keyed by the declaring module and the text, so two modules' obligations with the
-            // same text (each with its own check) are two guarantees.
-            let key = format!("{}::{}", self.loaded.modules[cm.0].path, ob.text);
-            let text = format!("{key}\n{}", crate::sha256::hex(&region));
-            self.guarantees.push(Guarantee {
-                package: package.to_owned(),
-                kind: GuaranteeKind::Obligation,
-                key,
-                hash: crate::sha256::sha256(text.as_bytes()),
-            });
-        }
-        for &(m, index) in &invariants {
-            let name = crate::check::item_name(&self.loaded.modules[m.0].ast.items[index].kind)
-                .map_or_else(String::new, |i| i.name.clone());
-            self.guarantees.push(Guarantee {
-                package: package.to_owned(),
-                kind: GuaranteeKind::Invariant,
-                key: format!("{}::{name}", self.loaded.modules[m.0].path),
-                hash: self.region_hash(&refs, m, index),
-            });
-        }
-        for (m, index, check) in &exemptions {
-            let name = crate::check::item_name(&self.loaded.modules[m.0].ast.items[*index].kind)
-                .map_or_else(String::new, |i| i.name.clone());
-            let key = format!("{}::{name}::{check}", self.loaded.modules[m.0].path);
-            verdict
-                .uncovered
-                .push(format!("`{name}` opts out of `{check}` (`@exempt`)"));
-            // The opted-out item's region is hashed, so widening it (a new effect, a new
-            // callee) is a weakening as much as adding an opt-out is.
-            let region = self.region_hash(&refs, *m, *index);
-            let text = format!("{key}\n{}", crate::sha256::hex(&region));
-            self.guarantees.push(Guarantee {
-                package: package.to_owned(),
-                kind: GuaranteeKind::Exemption,
-                hash: crate::sha256::sha256(text.as_bytes()),
-                key,
-            });
-        }
+        self.record_guarantees(package, &refs, &obs, &invariants);
+        self.record_exemptions(package, &refs, &exemptions, &mut verdict);
         if let Some(suite) = &canary {
             verdict.assumed.push(format!("canary suite `{suite}`"));
             self.guarantees.push(Guarantee {
@@ -195,9 +147,93 @@ impl Checker<'_> {
                 hash: crate::sha256::sha256(suite.as_bytes()),
             });
         }
-        // Dominance.
-        for ob in &obs {
-            let (failures, opted_out) = self.enforce(results, ms, ob, &exemptions);
+        self.dominance_verdicts(results, ms, &obs, &exemptions, &mut verdict);
+        self.unnamed_effects(results, ms, &obs, &mut verdict);
+        if !obs.is_empty() || !invariants.is_empty() {
+            self.run_guard_lint(results, ms, &obs, &mut verdict);
+        }
+        self.verdicts.push(verdict);
+    }
+
+    /// The obligation and invariant guarantees of one package.
+    fn record_guarantees(
+        &mut self,
+        package: &str,
+        refs: &PackageRefs,
+        obs: &[Ob],
+        invariants: &[(ModuleId, usize)],
+    ) {
+        for ob in obs {
+            let ItemRef {
+                origin: Origin::Module(cm),
+                index,
+            } = ob.check
+            else {
+                continue;
+            };
+            let region = self.region_hash(refs, cm, index);
+            // Keyed by the declaring module and the text, so two modules' obligations with the
+            // same text (each with its own check) are two guarantees.
+            let key = format!("{}::{}", self.module(cm).path, ob.text);
+            let text = format!("{key}\n{}", crate::sha256::hex(&region));
+            self.guarantees.push(Guarantee {
+                package: package.to_owned(),
+                kind: GuaranteeKind::Obligation,
+                key,
+                hash: crate::sha256::sha256(text.as_bytes()),
+            });
+        }
+        for &(m, index) in invariants {
+            let name = crate::check::item_name(&self.module(m).ast.items[index].kind)
+                .map_or_else(String::new, |i| i.name.clone());
+            self.guarantees.push(Guarantee {
+                package: package.to_owned(),
+                kind: GuaranteeKind::Invariant,
+                key: format!("{}::{name}", self.module(m).path),
+                hash: self.region_hash(refs, m, index),
+            });
+        }
+    }
+
+    /// The `@exempt` opt-outs of one package: each an uncovered line and an exemption guarantee.
+    fn record_exemptions(
+        &mut self,
+        package: &str,
+        refs: &PackageRefs,
+        exemptions: &[(ModuleId, usize, String)],
+        verdict: &mut Verdict,
+    ) {
+        for (m, index, check) in exemptions {
+            let name = crate::check::item_name(&self.module(*m).ast.items[*index].kind)
+                .map_or_else(String::new, |i| i.name.clone());
+            let key = format!("{}::{name}::{check}", self.module(*m).path);
+            verdict
+                .uncovered
+                .push(format!("`{name}` opts out of `{check}` (`@exempt`)"));
+            // The opted-out item's region is hashed, so widening it (a new effect, a new
+            // callee) is a weakening as much as adding an opt-out is.
+            let region = self.region_hash(refs, *m, *index);
+            let text = format!("{key}\n{}", crate::sha256::hex(&region));
+            self.guarantees.push(Guarantee {
+                package: package.to_owned(),
+                kind: GuaranteeKind::Exemption,
+                hash: crate::sha256::sha256(text.as_bytes()),
+                key,
+            });
+        }
+    }
+
+    /// Dominance: each obligation's verdict line (`C0062`).
+    fn dominance_verdicts(
+        &mut self,
+        results: &Results,
+        ms: &[ModuleId],
+        obs: &[Ob],
+        exemptions: &[(ModuleId, usize, String)],
+        verdict: &mut Verdict,
+    ) {
+        for ob in obs {
+            let (failures, opted_out) = self.enforce(results, ms, ob, exemptions);
             let model_check = match ob.check.origin {
                 Origin::Module(cm) => results
                     .summaries
@@ -229,7 +265,16 @@ impl Checker<'_> {
                 verdict.discharged.push(format!("obligation `{}`", ob.text));
             }
         }
-        // Watched effects no obligation names.
+    }
+
+    /// Watched effects no obligation names.
+    fn unnamed_effects(
+        &self,
+        results: &Results,
+        ms: &[ModuleId],
+        obs: &[Ob],
+        verdict: &mut Verdict,
+    ) {
         let mut unnamed: BTreeSet<String> = BTreeSet::new();
         for &m in ms {
             for site in self.sites(results, m, None) {
@@ -243,32 +288,40 @@ impl Checker<'_> {
                 .uncovered
                 .push(format!("`{what}` (no obligation names it)"));
         }
-        // The guard lint.
+    }
+
+    /// The guard lint (`C0063`) over every item of the package's modules.
+    fn run_guard_lint(
+        &mut self,
+        results: &Results,
+        ms: &[ModuleId],
+        obs: &[Ob],
+        verdict: &mut Verdict,
+    ) {
         let checks: Vec<ItemRef> = obs.iter().map(|o| o.check).collect();
-        if !obs.is_empty() || !invariants.is_empty() {
-            for &m in ms {
-                let deciders = self.deciders(m);
-                let items = &self.loaded.modules[m.0].ast.items;
-                let mut found = Vec::new();
-                for item in items {
-                    if allows(item, "obligation_guard") {
-                        continue;
-                    }
-                    let f = self.guard_lint(results, m, item, &checks, &deciders);
-                    for span in &f.model_gates {
-                        verdict.assumed.push(format!(
-                            "a gate decided by a model call at {}:{}:{}",
-                            self.loaded.modules[m.0].path, span.line, span.col
-                        ));
-                    }
-                    found.extend(f.warnings);
+        for &m in ms {
+            let deciders = self.deciders(m);
+            let items = &self.module(m).ast.items;
+            let mut found = Vec::new();
+            for item in items {
+                if allows(item, "obligation_guard") {
+                    continue;
                 }
-                for (span, message) in found {
-                    self.report(Origin::Module(m), Code::ObligationGuard, span, message);
+                let f = self.guard_lint(results, m, item, &checks, &deciders);
+                for span in &f.model_gates {
+                    verdict.assumed.push(format!(
+                        "a gate decided by a model call at {}:{}:{}",
+                        self.module(m).path,
+                        span.line,
+                        span.col
+                    ));
                 }
+                found.extend(f.warnings);
+            }
+            for (span, message) in found {
+                self.report(Origin::Module(m), Code::ObligationGuard, span, message);
             }
         }
-        self.verdicts.push(verdict);
     }
 
     /// `@invariant` and `@exempt(check)` on the items of module `m` (`C0061` where misplaced).
@@ -279,7 +332,7 @@ impl Checker<'_> {
         invariants: &mut Vec<(ModuleId, usize)>,
         exemptions: &mut Vec<(ModuleId, usize, String)>,
     ) {
-        let items = &self.loaded.modules[m.0].ast.items;
+        let items = &self.module(m).ast.items;
         let mut problems: Vec<(Span, String)> = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let callable = matches!(item.kind, ItemKind::Fn(_) | ItemKind::Harness(_));
@@ -330,7 +383,7 @@ impl Checker<'_> {
     fn canary(&mut self, ms: &[ModuleId]) -> Option<String> {
         let mut found = None;
         for &m in ms {
-            let Some(meta) = &self.loaded.modules[m.0].ast.meta else {
+            let Some(meta) = &self.module(m).ast.meta else {
                 continue;
             };
             for f in &meta.fields {
@@ -362,7 +415,7 @@ impl Checker<'_> {
     /// with `None`).
     fn sites(&self, results: &Results, m: ModuleId, ob: Option<&Ob>) -> Vec<Site> {
         let mut out: Vec<Site> = Vec::new();
-        for (k, r) in &self.tables[m.0].res {
+        for (k, r) in &self.table_of(m).res {
             let Res::Item(r) = r else {
                 continue;
             };
@@ -393,7 +446,7 @@ impl Checker<'_> {
 
     /// The span a table key stands for, with its line and column (found from the source).
     fn key_span(&self, m: ModuleId, k: Key) -> Span {
-        let source = &self.loaded.modules[m.0].source;
+        let source = &self.module(m).source;
         let at = |offset: usize| {
             let before = source.get(..offset).unwrap_or("");
             let line = before.matches('\n').count() + 1;
@@ -435,7 +488,7 @@ impl Checker<'_> {
                 matches!(self.sig(r), ItemSig::Fn(sig) if sig.traits.effects.intersects(Effects::GUARDED))
             }
             Origin::Module(other) => {
-                self.loaded.modules[other.0].package != self.loaded.modules[m.0].package
+                self.module(other).package != self.module(m).package
                     && results
                         .summaries
                         .get(&(other, r.index))
@@ -460,7 +513,7 @@ impl Checker<'_> {
                     })
             }
             Origin::Module(other) => {
-                self.loaded.modules[other.0].package != self.loaded.modules[m.0].package
+                self.module(other).package != self.module(m).package
                     && results.summaries.get(&(other, r.index)).is_some_and(|s| {
                         s.effects.intersects(ob.classes.union(Effects::ANY_TOOL))
                             || s.tools.iter().any(|t| ob.tools.contains(t))
@@ -479,7 +532,7 @@ impl Checker<'_> {
 
     /// Whether the watched site at `span` of module `m` is one of `ob`'s.
     fn site_of(&self, results: &Results, ob: &Ob, m: ModuleId, span: Span) -> bool {
-        match self.tables[m.0].res.get(&Key::from(span)) {
+        match self.table_of(m).res.get(&Key::from(span)) {
             Some(Res::Item(r)) => self.covers(results, ob, m, *r),
             _ => true,
         }
@@ -492,7 +545,7 @@ impl Checker<'_> {
     /// pinned arguments in order (N4).
     fn plans(&self, m: ModuleId, ob: &Ob) -> HashMap<Key, walk::Plan> {
         let mut out = HashMap::new();
-        for (k, info) in &self.tables[m.0].calls {
+        for (k, info) in &self.table_of(m).calls {
             let Some(r) = info.callee else {
                 continue;
             };
@@ -592,7 +645,7 @@ impl Checker<'_> {
         let mut opted_out = 0;
         for &m in ms {
             let sites = self.sites(results, m, Some(ob));
-            let items = &self.loaded.modules[m.0].ast.items;
+            let items = &self.module(m).ast.items;
             let mut reports: Vec<(Span, String)> = Vec::new();
             let plans = self.plans(m, ob);
             for (index, item) in items.iter().enumerate() {
@@ -610,7 +663,7 @@ impl Checker<'_> {
                     opted_out += here.len();
                     continue;
                 }
-                let mut w = walk::Walk::new(&self.tables[m.0], &self.types, &plans, ob);
+                let mut w = walk::Walk::new(self.table_of(m), &self.types, &plans, ob);
                 w.item(item);
                 let mut handlers = w.in_handler.clone();
                 handlers.sort_by_key(|s| (s.start, s.end));

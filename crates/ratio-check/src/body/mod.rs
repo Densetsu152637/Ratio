@@ -273,7 +273,7 @@ impl Checker<'_> {
     }
 
     pub(crate) fn local_info(&self, b: &Body, id: LocalId) -> &LocalInfo {
-        &self.tables[b.module.0].locals[id.0 as usize]
+        &self.table_of(b.module).locals[id.0 as usize]
     }
 }
 

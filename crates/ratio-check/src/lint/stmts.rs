@@ -116,7 +116,7 @@ impl Checker<'_> {
         while let ExprKind::Member { object, .. } | ExprKind::Index { object, .. } = &root.kind {
             root = object;
         }
-        let local = match self.tables[st.module.0].res.get(&Key::from(root.span)) {
+        let local = match self.table_of(st.module).res.get(&Key::from(root.span)) {
             Some(Res::Local(l)) => Some(*l),
             _ => None,
         };

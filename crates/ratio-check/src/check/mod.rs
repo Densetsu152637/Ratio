@@ -314,9 +314,14 @@ impl<'a> Checker<'a> {
             .collect()
     }
 
+    /// The loaded module `m`: ids come from this load, so they are in range.
+    pub(crate) fn module(&self, m: ModuleId) -> &'a ratio_names::LoadedModule {
+        &self.loaded.modules[m.0]
+    }
+
     pub(crate) fn items(&self, origin: Origin) -> &'a [ast::Item] {
         match origin {
-            Origin::Module(m) => &self.loaded.modules[m.0].ast.items,
+            Origin::Module(m) => &self.module(m).ast.items,
             Origin::Std(s) => &self.std[s].module.items,
         }
     }
@@ -402,6 +407,11 @@ impl<'a> Checker<'a> {
                     .to_owned(),
             );
         }
+    }
+
+    /// The tables of module `m`: ids come from this load, so they are in range.
+    pub(crate) fn table_of(&self, m: ModuleId) -> &ModuleTable {
+        &self.tables[m.0]
     }
 
     pub(crate) fn table(&mut self, module: ModuleId) -> &mut ModuleTable {

@@ -100,7 +100,7 @@ impl Types {
                 self.write(*r, out);
             }
             Ty::Param(p) => out.push_str(&self.param_def(*p).name),
-            Ty::Var(v) => match self.vars[v.0 as usize].binding {
+            Ty::Var(v) => match self.binding_of(*v) {
                 Some(b) => self.write(b, out),
                 None => out.push_str(&self.param_def(self.vars[v.0 as usize].param).name),
             },
