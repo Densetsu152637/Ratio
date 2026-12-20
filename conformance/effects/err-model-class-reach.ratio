@@ -1,0 +1,58 @@
+// expect: check-error C0065 at 29:3
+// expect: check-error C0065 at 33:3
+// expect: check-error C0065 at 37:62
+// expect: check-error C0065 at 40:16
+// expect: check-error C0065 at 44:20
+// expect: check-error C0065 at 48:21
+// expect: check-error C0065 at 49:3
+// expect: check-error C0065 at 53:3
+// expect: check-error C0065 at 56:28
+
+// The effect class `model` (chapter 03, "Effect classes") follows what a body uses: helpers
+// with no class and harnesses, however deep; closures it writes (a `model.stream` callback
+// included); and it refuses what it cannot see: a parameter that holds a function or a
+// harness, a harness value, a built-in that may run tools, and a class other than `model`.
+
+fn note(entry: NewMemory) -> () {
+  memory.remember(entry)
+}
+
+fn wrapped(entry: NewMemory) -> () {
+  note(entry)
+}
+
+harness streams(q: Untrusted<Str>) -> () {
+  session.stream(q)
+}
+
+fn through_fn(entry: NewMemory) -> () effects: model {
+  wrapped(entry)
+}
+
+harness through_harness(q: Untrusted<Str>) -> () effects: model {
+  streams(q)
+}
+
+fn in_callback(q: Untrusted<Str>) -> Untrusted<Streamed> effects: model {
+  model.stream(prompt { data q as "question" }, on_text: |t| session.stream(t))
+}
+
+fn takes_fn(f: fn() -> Untrusted<Str>) -> Untrusted<Str> effects: model {
+  f()
+}
+
+fn takes_record(r: { run: fn() -> Int }) -> Int effects: model {
+  r.run()
+}
+
+fn takes_harness(h: harness(Untrusted<Str>) -> ()) -> () effects: model {
+  h(model.generate(prompt { instruct "Say hello." }))
+}
+
+fn loops(conv: Conversation) -> LoopResult effects: model {
+  model.loop(conv)
+}
+
+fn wrong() -> Int effects: tools {
+  1
+}

@@ -1,0 +1,26 @@
+// expect: check-ok
+
+// R-T5 (chapter 03, "Effect classes"; R-RT/EFFECT): an obligation over an effect kind applies to
+// a thought's output unchanged. A thought's result written to a file must pass the obligation's
+// check with the pinned arguments, exactly as any other value; the class adds no exemption.
+
+obligation before(write_file) requires refuse_injected(file, change)
+
+fn refuse_injected(file: Untrusted<Str>, change: Untrusted<Str>) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+/// A model-only thought.
+harness drafted(q: Untrusted<Str>) -> Untrusted<Str>
+  effects: model
+  with { tools: [], permissions: { mode: plan }, context: fresh }
+{
+  think.revise(q, think.critique(q, "Correct and complete."))
+}
+
+harness save(q: Untrusted<Str>, file: Untrusted<Str>) -> () {
+  let change = drafted(q)
+  if refuse_injected(file, change) {
+    let _ = tools.write_file(file, change)
+  }
+}

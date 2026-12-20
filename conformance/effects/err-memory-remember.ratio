@@ -1,0 +1,10 @@
+// expect: check-error C0065 at 8:3
+
+// The effect class `model` refuses `memory.remember` (chapter 03, "Effect classes"): a
+// model-only frame's `tools: []` does not stop it.
+
+fn keep(q: Untrusted<Str>, entry: NewMemory) -> Untrusted<Str> effects: model {
+  let a = model.generate(prompt { data q as "question" })
+  memory.remember(entry)
+  a
+}

@@ -1,10 +1,26 @@
 # The Ratio specification
 
-Version: draft 0.51 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.52 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
+
+**Changes in draft 0.52.** The static effect class `model` (R-RT/EFFECT, thought-language T1):
+an `effects: model` clause on a `fn` or a harness, checked statically. New checker code `C0065`;
+`effects` is contextual in a declaration head; no IR, tape, host or built-in change.
+
+- Chapter 02: `effects_clause` (`effects: IDENT`) after the return type of `fn_decl`,
+  `harness_decl` and `tool_decl`.
+- Chapter 03, *Effect classes*: the allow-list (the model calls of `model` and `think`, except
+  `think.clarify`, `think.formalise` and `model.loop`; the `control` reads `retry`, `cancelled`,
+  `budget_left` and `spent`; pure computation), reach through closures, helpers and harnesses,
+  no callable parameters and no harness values, the exposed class, and R-T5: a thought's output is
+  model-derived for `C0039` and `C0053` and every obligation applies to it unchanged. The sentence
+  "there is no effect annotation" is replaced.
+- Chapter 10: `C0065`.
+- **Compatibility.** Additive: `effects` stays a name everywhere but before a `:` in a declaration
+  head, and no existing program, IR hash or tape changes.
 
 **Changes in draft 0.51.** Obligations and invariants (R-HL/R6): an obligation check, not a
 verification. New checker codes `C0061` to `C0064` (`C0063` a warning, lint `obligation_guard`);

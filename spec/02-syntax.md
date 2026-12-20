@@ -256,12 +256,16 @@ enum_decl       = "enum" , IDENT , "{" , variant , { "," , variant } , [ "," ] ,
 variant         = IDENT , [ record_type ] ;
 type_params     = "<" , IDENT , { "," , IDENT } , ">" ;
 const_decl      = "const" , IDENT , [ ":" , type ] , "=" , expr ;
-fn_decl         = "fn" , IDENT , [ type_params ] , "(" , [ params ] , ")" , [ "->" , type ] , block
-                , [ where_block ] ;
+fn_decl         = "fn" , IDENT , [ type_params ] , "(" , [ params ] , ")" , [ "->" , type ]
+                , [ effects_clause ] , block , [ where_block ] ;
 harness_decl    = "harness" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
-                , [ "with" , record_lit ] , block , [ where_block ] ;
+                , [ effects_clause ] , [ "with" , record_lit ] , block , [ where_block ] ;
 tool_decl       = "tool" , IDENT , "(" , [ params ] , ")" , [ "->" , type ]
-                , [ "with" , record_lit ] , block , [ where_block ] ;
+                , [ effects_clause ] , [ "with" , record_lit ] , block , [ where_block ] ;
+effects_clause  = "effects" , ":" , IDENT ;
+                  (* R-RT/EFFECT, chapter 03 "Effect classes": "effects" is contextual, read by
+                     its text when ":" follows it in a declaration head; the only class is
+                     `model`, and the checker refuses any other name (C0065) *)
                   (* "tool" is contextual; a Ratio tool, chapter 06 `tools`: the checker
                      requires `pub` (C0060) and `-> type` (C0024, as for every harness) *)
 where_block     = "where" , "{" , [ let_stmt , { ";" , let_stmt } , [ ";" ] ] , "}" ;

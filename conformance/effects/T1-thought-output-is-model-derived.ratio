@@ -1,0 +1,53 @@
+// expect: check-warning C0039 at 34:13
+// expect: check-warning C0053 at 42:12
+
+// R-T5 (chapter 03, "Effect classes"; R-RT/EFFECT): a thought's output is model-derived, so the
+// guarded-effect lint warns on it as on any model output (`C0039` on an effect, `C0053` on a
+// trust site), and the class adds no refusal of its own where the output flows: a harness that
+// passes a thought's result to a tool still checks. Obligations apply unchanged
+// (`conformance/obligations/ok-thought-output.ratio`).
+
+type Verdict = { pass: Bool, reasons: [Str] }
+
+/// A model-only thought: the frame and the class.
+harness judge(p: Prompt) -> Untrusted<Verdict>
+  effects: model
+  with { tools: [], permissions: { mode: plan }, context: fresh }
+{
+  model.generate_as::<Verdict>(p)
+}
+
+/// A function of the class.
+fn draft(q: Untrusted<Str>) -> Untrusted<Str> effects: model {
+  think.step_back(q)
+}
+
+/// A function of the class whose output is a model's confidence.
+fn sure(q: Untrusted<Str>, a: Untrusted<Str>) -> Float effects: model {
+  think.confidence(q, a).value
+}
+
+// The thought's verdict is the only guard on a write.
+harness fix(p: Prompt, file: Str) -> () {
+  let v = judge(p)
+  if v.pass {
+    let _ = tools.write_file(file, "fixed")
+  }
+}
+
+// The class's confidence is the only guard on a trust site.
+fn promoted(q: Untrusted<Str>) -> Str? {
+  let a = draft(q)
+  if sure(q, a) > 0.9 {
+    return trust(a, because: "the thought is confident")
+  }
+  none
+}
+
+// The thought's result passed to a tool, under a trusted guard: no warning, no refusal.
+harness save(q: Untrusted<Str>, file: Str, approved: Bool) -> () {
+  let text = draft(q)
+  if approved {
+    let _ = tools.write_file(file, text)
+  }
+}

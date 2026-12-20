@@ -5,13 +5,23 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 
 ## 0.8.0 (unreleased)
 
-Spec drafts 0.48 to 0.51. A minor version: new public API (`Prepared::enum_value`, Ratio tools), `HOST_API_VERSION` 7
+Spec drafts 0.48 to 0.52. A minor version: new public API (`Prepared::enum_value`, Ratio tools), `HOST_API_VERSION` 7
 (the hard thinking cap in 6 and Ratio tools in 7, each a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
 to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
 `context.pending` (an empty list when nothing is pending).
 
 ### Added
 
+- The static effect class `model` (R-RT/EFFECT, spec draft 0.52): `fn f(…) -> T effects: model`
+  and `harness h(…) -> T effects: model with { … }`. The checker allows such a body, and
+  everything it uses, only the model calls of `model` and `think` (not `think.clarify`,
+  `think.formalise` or `model.loop`), the engine reads `retry`, `cancelled`, `budget_left` and
+  `spent`, and pure computation; it refuses every other effect (`session.stream`,
+  `memory.remember`, `state` writes, `think.clarify` and `agents.spawn` among them), a parameter
+  that holds a function or a harness, a harness value call and any class but `model` (`C0065`).
+  `Checked::effect_class` exposes each `fn`'s and harness's class (`EffectClass`). Additive: no
+  existing program, IR hash, tape or host field changes; a thought's output stays model-derived
+  for `C0039` and `C0053`, and obligations apply to it unchanged.
 - Obligations and invariants (R-HL/R6, spec draft 0.51), an obligation check rather than a
   verification: `obligation before(write_file | …) requires check(args)` and
   `obligation dominates(effects: […]) requires verify(args)` with `@invariant fn verify`. The
