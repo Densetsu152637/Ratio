@@ -593,6 +593,7 @@ fn a_labelled_conversation_reaches_no_hosted_model() {
         attempt: 0,
         secret: false,
         tools: None,
+        thinking_cap: None,
     };
     let r = ratio_eval::block_on(guard.chat(
         frame("turn", None, FrameKind::Entry, "turn"),

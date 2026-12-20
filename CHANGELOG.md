@@ -5,13 +5,19 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 
 ## 0.8.0 (unreleased)
 
-Spec draft 0.48. A minor version: new public API (`Prepared::enum_value`), and `TAPE_VERSION`
-10. `HOST_API_VERSION` stays 5 and `IR_VERSION` 2. Imperium, pinned at 0.7.0, needs a pin bump
+Spec drafts 0.48 and 0.49. A minor version: new public API (`Prepared::enum_value`), `HOST_API_VERSION` 6
+(the hard thinking cap, a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
 to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
 `context.pending` (an empty list when nothing is pending).
 
 ### Added
 
+- Host API 6: the hard thinking cap. `ModelRequest::thinking_cap` and `ChatRequest::thinking_cap`
+  carry `thinking.budget_tokens` (the call's `opts.thinking`, else the frame's `thinking`) to the
+  host, which enforces it where its backend can (`Card::thinking_cap`); elsewhere the cap is
+  advisory and a `log.warn` event names the model once per call site. The cap is not part of a request's tape
+  digest (a cap on `opts` is digested with them as before), so every existing tape replays. Chosen over a `think.steps(visible: false)` default
+  because the cap must hold for every call, not only for programs that use `think.steps`.
 - `model.loop` is evaluated (it raised `Unsupported`). Each step is a `model.chat` and, when the
   reply has tool calls, a `tools.dispatch_all` of them, made at the loop's call site as the
   written-out calls would be, so they are admitted, charged, permission-checked, guarded and

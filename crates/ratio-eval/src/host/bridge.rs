@@ -251,6 +251,8 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     if m.require_schema {
         flags.push_str(" require_schema");
     }
+    // `thinking_cap` is deliberately not digested (R-TC): a cap on `opts` is digested with them
+    // already, and a frame's `thinking` never was, so a tape recorded before keeps its digests.
     a.push((Arc::from("~call"), Value::text(&flags)));
     a.sort_by(|x, y| x.0.cmp(&y.0));
     a
@@ -307,6 +309,27 @@ fn model_of(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> ModelRef {
             .or(from_frame)
             .unwrap_or_else(|| "default".to_owned()),
     ))
+}
+
+/// The hard cap on a call's reasoning tokens (`thinking.budget_tokens`, R-TC): the call's
+/// `opts.thinking` field, else the frame's `thinking` setting, else none. A negative or
+/// absent value is no cap; `0` is a cap of zero.
+pub(crate) fn thinking_cap_of(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> Option<u64> {
+    arg(args, "opts")
+        .and_then(opts_thinking_cap)
+        .or_else(|| frame.settings.thinking.as_ref().and_then(budget_of))
+}
+
+/// The cap a `thinking` value sets: its `budget_tokens`, when not negative.
+fn budget_of(t: &Value) -> Option<u64> {
+    t.field("budget_tokens")
+        .and_then(|b| b.as_int())
+        .and_then(|b| u64::try_from(b).ok())
+}
+
+/// The cap a call's `opts` value sets (`opts.thinking.budget_tokens`).
+fn opts_thinking_cap(opts: &Value) -> Option<u64> {
+    opts.field("thinking").as_ref().and_then(budget_of)
 }
 
 /// The bound a `drain` operation is failed at.
@@ -531,6 +554,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
             .unwrap_or(0);
         let max_tokens = max_tokens_of(&args);
         let tools = offered_tools(&req.frame, &args);
+        let thinking_cap = thinking_cap_of(&req.frame, &args);
         return Call::Chat(
             super::ConvId(conv),
             super::ChatRequest {
@@ -544,6 +568,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
                 attempt: 0,
                 secret: false,
                 tools,
+                thinking_cap,
             },
         );
     }
@@ -551,6 +576,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
         return Call::Unknown(builtin);
     };
     let max_tokens = max_tokens_of(&args);
+    let thinking_cap = thinking_cap_of(&req.frame, &args);
     // `model.chat_as`: a structured request on a conversation, its instructions rendered.
     if &*builtin == "model.chat_as" {
         let conv = arg(&args, "conv")
@@ -575,6 +601,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
                 secret: false,
                 // `chat_as` asks for a `T` with no tools offered (chapter 06).
                 tools: Some(crate::frame::ToolSet::none()),
+                thinking_cap,
             },
         );
     }
@@ -629,6 +656,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
         raw: spec.raw,
         require_schema: spec.require_schema,
         secret: false,
+        thinking_cap,
     };
     match spec.kind {
         CallKind::Generate => Call::Model(m),

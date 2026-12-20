@@ -4500,6 +4500,21 @@ tests/self-consistency-samples.ratio@2/3 tokens=48ecfdcfc024918d tree=cae6d79ed8
   parse L0014 Span { start: 276, end: 276, line: 6, col: 21, end_line: 6, end_col: 21 } `[` is never closed
   parse L0014 Span { start: 342, end: 342, line: 9, col: 5, end_line: 9, end_col: 5 } `{` is never closed
   parse L0002 Span { start: 361, end: 361, line: 9, col: 24, end_line: 9, end_col: 24 } the string is not closed before the end of the line or of the source
+tests/thinking-cap.ratio tokens=244ab4ae0dc6be6a tree=f2a38feab82fd5b4 dump=efba9b8b8fdffab3 print=0a3d88fcd4f4a934
+tests/thinking-cap.ratio@1/3 tokens=6029e8d68e161479 tree=c26fcf22302e259b dump=a6fa309a4bc144db print=cbf29ce484222325
+tests/thinking-cap.ratio@2/3 tokens=5ecac776dea01728 tree=7547562f5459f547 dump=5e3fa9645096b567 print=f317d77c0855a0d2
+  lex L0003 Span { start: 843, end: 844, line: 18, col: 31, end_line: 18, end_col: 32 } a `\` at the end of the source
+  lex L0002 Span { start: 842, end: 842, line: 18, col: 30, end_line: 18, end_col: 30 } the string is not closed before the end of the line or of the source
+  lex L0014 Span { start: 834, end: 834, line: 18, col: 22, end_line: 18, end_col: 22 } `{` is never closed
+  lex L0014 Span { start: 833, end: 833, line: 18, col: 21, end_line: 18, end_col: 21 } `[` is never closed
+  lex L0014 Span { start: 832, end: 832, line: 18, col: 20, end_line: 18, end_col: 20 } `(` is never closed
+  lex L0014 Span { start: 811, end: 811, line: 17, col: 52, end_line: 17, end_col: 52 } `{` is never closed
+  parse L0014 Span { start: 811, end: 811, line: 17, col: 52, end_line: 17, end_col: 52 } `{` is never closed
+  parse L0014 Span { start: 832, end: 832, line: 18, col: 20, end_line: 18, end_col: 20 } `(` is never closed
+  parse L0014 Span { start: 833, end: 833, line: 18, col: 21, end_line: 18, end_col: 21 } `[` is never closed
+  parse L0014 Span { start: 834, end: 834, line: 18, col: 22, end_line: 18, end_col: 22 } `{` is never closed
+  parse L0002 Span { start: 842, end: 842, line: 18, col: 30, end_line: 18, end_col: 30 } the string is not closed before the end of the line or of the source
+  parse L0003 Span { start: 843, end: 844, line: 18, col: 31, end_line: 18, end_col: 32 } a `\` at the end of the source
 tests/tools-has.ratio tokens=632971da4f09a59c tree=08c6e2feb6b5f863 dump=e0c3f03a61c3e135 print=ce06186b3e424061
 tests/tools-has.ratio@1/3 tokens=ac90e771a257a9dd tree=b0e4effa2319c614 dump=a6fa309a4bc144db print=cbf29ce484222325
 tests/tools-has.ratio@2/3 tokens=bbc3e6475ac02d39 tree=19372bbf361035c1 dump=c2cbed85d3d10fb6 print=a330549df88e2db3

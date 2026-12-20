@@ -1511,6 +1511,8 @@ fn model_from(j: &J) -> Result<ModelCall, String> {
             local: matches!(j.get("local"), Some(J::Bool(true))),
             structured,
             logprobs,
+            // Not recorded: no admission reads it.
+            thinking_cap: false,
         },
         min_reply: opt_from(j, "min_reply")?.unwrap_or(crate::frame::MIN_REPLY_TOKENS),
     })
