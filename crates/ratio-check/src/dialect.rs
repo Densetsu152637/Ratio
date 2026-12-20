@@ -128,6 +128,13 @@ fn qualified(module: &str, name: &str) -> String {
     }
 }
 
+/// Whether a parsed module's header says `dialect: lite` (what lowering records for the engine,
+/// which clamps a Lite file's frames to the read tools: [`LITE_TOOLS`]).
+#[must_use]
+pub fn is_lite_module(module: &ratio_syntax::ast::Module) -> bool {
+    matches!(dialect_of(module), Ok((Dialect::Lite, _)))
+}
+
 impl Checker<'_> {
     /// The dialect of module `m` (the full language for a module that is not in the load).
     fn dialect_at(&self, m: ModuleId) -> Dialect {
@@ -179,7 +186,7 @@ impl Checker<'_> {
         if !self.is_lite(origin) {
             return;
         }
-        if matches!(std_name, Some(("model", "loop" | "chat")))
+        if matches!(std_name, Some(("model", "loop")))
             && !params_given
                 .iter()
                 .any(|(p, given)| *p == "tools" && *given)
@@ -188,7 +195,8 @@ impl Checker<'_> {
                 origin,
                 Code::Dialect,
                 span,
-                "a Lite file writes the `tools` of `model.loop` and `model.chat`: left out, they                  inherit the caller's tools (chapter 02, \"Dialects\")"
+                "a Lite file writes the `tools` of `model.loop`: left out, it would inherit the \
+                 caller's tools (chapter 02, \"Dialects\")"
                     .to_owned(),
             );
         }
@@ -211,7 +219,8 @@ impl Checker<'_> {
                 origin,
                 Code::Dialect,
                 span,
-                "a Lite file takes no tool set from a module written in the full dialect: write                  the tools in this file (chapter 02, \"Dialects\")"
+                "a Lite file takes no tool set from a module written in the full dialect: write \
+                 the tools in this file (chapter 02, \"Dialects\")"
                     .to_owned(),
             );
         }

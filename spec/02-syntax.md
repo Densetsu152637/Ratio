@@ -604,15 +604,19 @@ resolve are `C0065`) and `sees` is empty or `none` (any other `sees` is `C0065`)
 entry never takes the session's conversation or its ambient reads by what it writes. An entry's
 default context and `sees`, where the file writes none, are the frame's, chapter 04.
 
-**Tool sets are written in the file.** A Lite file never offers a tool set it did not write.
-`model.loop` and `model.chat` called with no `tools` argument would offer the caller's tools, so a
-Lite file writes `tools:` at each (`C0065` otherwise; the `tools` of a harness's own `with` is the
-other place a set is written). A tool set taken from a module written in the full dialect (a
-`ToolSet` constant, a function or harness whose result holds a `ToolName` or `ToolSet`, named or
-called) is `C0065` at the use, since that module's set is not limited to the four read tools. A
-Lite module may take a set from another Lite module. The dialect is checked statically and is
-not in the IR, so the engine does not clamp a Lite frame's tools at run time; the checker's rules
-above are what keeps a Lite file to the read tools.
+**Tool sets and the run-time clamp.** The engine, not only the checker, keeps a Lite file to the
+read tools. The file's `dialect` is recorded in the lowered program beside, not in, the canonical
+form (the IR and closure hashes are those of the same file without the field), and every frame
+the engine opens for a harness, an entry or a `with` block of a Lite file has its tool set
+intersected with `read_file`, `list_dir`, `glob` and `grep` after attenuation. A set the frame
+inherits (a harness whose `with` writes no `tools`), is passed as a parameter, takes from an
+import (`lib.ALL`, `lib.tools()`) or names by a pattern is therefore cut to those four at the one
+place the engine builds a frame's set, and the frames below it are attenuated from it. A Lite
+`fn` is not a frame: it runs under its caller's frame and authority, so a Lite function called
+from a full-dialect frame holds that frame's tools. The checker gives the same limits as early
+diagnostics: `model.loop` called without `tools` (it would offer the caller's set), and any item
+of a full-dialect module whose type holds a `ToolName` or `ToolSet`, named or called, are
+`C0065`; a Lite module may take a set from another Lite module.
 
 **What Lite leaves out, by family.** Each is refused with `C0065`, and a conformance file
 (`conformance/dialect/`) pins each:

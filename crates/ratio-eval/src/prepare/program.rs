@@ -30,6 +30,8 @@ pub struct Prepared {
     pub(crate) types: Vec<ir::Type>,
     /// `(package, path)` of each module.
     pub(crate) modules: Vec<(Arc<str>, Arc<str>)>,
+    /// Whether each module is written in the Lite dialect (`dialect: lite`), by module index.
+    pub(crate) lite: Vec<bool>,
     /// The IR hash of each module's package (the first half of a site id).
     pub(crate) hashes: Vec<[u8; 32]>,
     /// Each package's closure hash (chapter 07), sorted by package name.
@@ -160,6 +162,26 @@ impl Prepared {
     pub fn call_site_package(&self, loc: ir::Loc) -> Option<(Arc<str>, bool)> {
         let (package, _) = self.modules.get(loc.module as usize)?;
         Some((Arc::clone(package), self.authored.contains(package)))
+    }
+
+    /// Whether a frame opened with `origin` at `loc` belongs to a file written in the Lite
+    /// dialect: a block by the module of its site, a harness or entry by the module its key
+    /// names. Such a frame's tools are limited to the read tools (`frame::LITE_TOOLS`).
+    pub(crate) fn is_lite_frame(&self, origin: &crate::frame::FrameOrigin, loc: ir::Loc) -> bool {
+        use crate::frame::FrameOrigin;
+        match origin {
+            FrameOrigin::Session => false,
+            FrameOrigin::Block { .. } => {
+                self.lite.get(loc.module as usize).copied().unwrap_or(false)
+            }
+            FrameOrigin::Entry { package, key, .. } | FrameOrigin::Harness { package, key, .. } => {
+                let path = key.rsplit_once("::").map_or(&**key, |(p, _)| p);
+                self.modules
+                    .iter()
+                    .zip(&self.lite)
+                    .any(|((pk, pa), lite)| *lite && pk == package && &**pa == path)
+            }
+        }
     }
 
     /// Whether `origin` enters a harness declared `@task` (an authored `@task` entry may use

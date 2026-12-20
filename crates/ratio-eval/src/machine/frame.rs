@@ -109,6 +109,7 @@ impl Machine {
         let gate = crate::frame::stack::AuthoredGate {
             authored: self.p.is_authored(&origin),
             task_entry: self.p.is_task_entry(&origin),
+            lite: self.p.is_lite_frame(&origin, loc),
         };
         match self.frames.open(
             self.steps, kind, &request, settings, name, site, loc, origin, gate,

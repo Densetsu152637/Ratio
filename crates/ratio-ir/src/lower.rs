@@ -229,6 +229,7 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
             package: package.clone(),
             path: m.path.to_string(),
             items,
+            lite: ratio_check::dialect::is_lite_module(&m.ast),
         });
         let index = u32::try_from(i).unwrap_or(u32::MAX);
         match packages.iter_mut().find(|p| p.name == package) {

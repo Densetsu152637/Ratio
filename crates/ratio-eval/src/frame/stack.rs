@@ -133,7 +133,14 @@ impl FrameOrigin {
 pub(crate) struct AuthoredGate {
     pub authored: bool,
     pub task_entry: bool,
+    /// The harness's (or block's) file is written in the Lite dialect: the frame's tools are
+    /// limited to the read tools, whatever it inherits, is passed or imports (R-HL/S10A).
+    pub lite: bool,
 }
+
+/// The tools a Lite frame may hold: the four read tools (chapter 02, "Dialects"). One list with
+/// the checker's `LITE_TOOLS`, which a test compares.
+pub const LITE_TOOLS: [&str; 4] = ["read_file", "list_dir", "glob", "grep"];
 
 /// One element of a branch path: `c<construct site>#<occurrence>.b<branch index>`, or for the
 /// `step` of a `par_fold`, `c<site>#<occurrence>.fold` (index [`FOLD`]).
@@ -406,6 +413,13 @@ impl FrameStack {
             scope: depth_scope,
         };
         let mut scope = attenuate(&parent_scope, &room, request, kind).map_err(refuse)?;
+        // A Lite file's frame holds at most the read tools: one meet here covers an inherited
+        // set, a set passed in or imported, a call's override and a block. Its callees and
+        // blocks are attenuated from it, so they never regain a tool.
+        if gate.lite {
+            let read = ToolSet::of(LITE_TOOLS.iter().map(|t| ToolPat::Name(Arc::from(*t))));
+            scope.tools = scope.tools.meet(&read);
+        }
         // An authored harness never sees secrets, at either tier (chapter 07): asking for them
         // is refused, and inheriting them (an entry, a `fork` frame) drops them. Its blocks
         // and callees are attenuated from it, so they never regain them.
