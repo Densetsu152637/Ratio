@@ -269,7 +269,7 @@ pub fn refuse_injected(file: Str, change: Str) -> Bool {
 /// and reported `assumed`, never `discharged`, because the model still chooses the tools.
 #[test]
 fn a_model_chosen_tool_loop_is_assumed_never_discharged() {
-    let source = r#"obligation before(any_tool) requires reviewed(conv)
+    let source = r"obligation before(any_tool) requires reviewed(conv)
 
 fn reviewed(conv: Conversation) -> Bool {
   true
@@ -282,7 +282,7 @@ pub harness step(conv: Conversation) -> Int {
   }
   0
 }
-"#;
+";
     let checked = check(source);
     assert!(errors(&checked).is_empty(), "{:?}", errors(&checked));
     let v = &checked.verdicts[0];
