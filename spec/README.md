@@ -10,8 +10,9 @@ and `ratio check`) are built in this repository.
 pure built-in whose result is a function for `model.stream`'s `until`. No grammar, host, tape or IR change.
 
 - Chapter 06, *think*, *The loop detector*: the one definition of a text loop (words, windows, the
-  trailing n-gram holding `k` times), examined over the last `4·n·k` words so a stream's total
-  charge is linear in its length; LOOP-GUARD (Imperium-AI #523) is a separate tool-call rule.
+  trailing n-gram holding `k` times anywhere in the text), evaluated incrementally per stream so a
+  stream's total charge is linear in its length; LOOP-GUARD (Imperium-AI #523) is a separate
+  tool-call rule.
 - **Compatibility.** Additive: `think.loop_guard` is a new name; no existing program changes.
 
 **Changes in draft 0.51.** Obligations and invariants (R-HL/R6): an obligation check, not a

@@ -33,7 +33,7 @@ pub(crate) use checks::check;
 pub(crate) use confidence::Confidence;
 pub(crate) use consensus::{Consensus, uncertainty};
 pub(crate) use debate::debate;
-pub(crate) use guard::{GuardTask, loop_guard};
+pub(crate) use guard::{GuardTask, Scan, loop_guard};
 pub(crate) use lookup::NeedsLookup;
 pub(crate) use mcts::mcts;
 pub(crate) use refine::refine;

@@ -2463,10 +2463,10 @@ fn loop_guard_lets_a_stream_that_does_not_loop_finish() {
     assert_eq!(shown(&p, &f), r#"{"stopped":"done","text":"a b c d e "}"#);
 }
 
-/// A call examines only the text's tail, so what it costs beyond the program's own steps does not
-/// grow with the text.
+/// A fresh call is charged for the bytes it walks, all of the text: doubling the text doubles what
+/// the call costs beyond the program's own steps.
 #[test]
-fn loop_guard_charge_is_bounded_by_its_window() {
+fn loop_guard_is_charged_linearly_in_the_text() {
     let p = support::prepared(GUARDED);
     let steps = |words: usize| {
         let text = "abcdefg ".repeat(words);
@@ -2475,12 +2475,12 @@ fn loop_guard_charge_is_bounded_by_its_window() {
         f.steps
     };
     let (a, b, c) = (steps(1024), steps(2048), steps(4096));
-    assert_eq!(a, b, "{a} {b} {c}");
-    assert_eq!(b, c, "{a} {b} {c}");
+    assert!(b > a && c > b, "{a} {b} {c}");
+    assert_eq!(c - b, 2 * (b - a), "{a} {b} {c}");
 }
 
-/// A long stream's total charge is linear in its length (not quadratic): each delta costs the
-/// same once the text is longer than the window.
+/// A long stream's total charge is linear in its length (not quadratic): each delta is charged
+/// for its own bytes, since the guard scans only what is new.
 #[test]
 fn loop_guard_total_charge_over_a_stream_is_linear() {
     let p = support::prepared(GUARDED);

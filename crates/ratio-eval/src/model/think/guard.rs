@@ -5,12 +5,21 @@
 //! maximal runs of non-whitespace characters; the trailing n-gram is its last `n` words; the
 //! guard holds when that n-gram occurs `k` times among the text's windows of `n` consecutive
 //! words (the trailing window counts, and windows may overlap). Fewer than `n` words never
-//! holds. Only the last `WINDOW_FACTOR * n * k` words are examined, so a call costs the same
-//! however long the text has grown and a stream's total charge is linear in its length. One pass
-//! numbers those words, one pass matches the pattern (Knuth-Morris-Pratt), so the scan is linear
-//! in the window whatever `n` is, and the call is charged for the window's bytes.
+//! holds. The answer is over the whole text, wherever the repeats lie.
+//!
+//! A stream calls the guard after every delta with a text that extends the last one, so the
+//! guard keeps a [`Scan`] (its words numbered, a count per window) in the function value and a
+//! call walks only the bytes after the text it has already scanned (a word the text ends in is
+//! not yet complete and is walked again); a text that does not extend the scanned one starts the
+//! scan over. The state is derived from the texts the calls were given and checked against each
+//! call's text, so the answer is a pure function of `(n, k, so_far)`: replay, a reused guard and
+//! a cancelled call cannot change it. A call is charged for the bytes it walked, so a stream's
+//! total is linear in its length. Windows are compared by a 122-bit fingerprint (two polynomial
+//! hashes modulo 2^61 - 1) rather than word by word, which is what keeps a window of any `n`
+//! to constant work per word.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use super::common::{Args, at, bad, fault};
 use crate::builtins::{Resume, Task, TaskStep};
@@ -21,8 +30,16 @@ use crate::model::NativeKind;
 use crate::ops::steps_for;
 use crate::value::Value;
 
-/// The examined tail is this many times `n * k` words (spec/06-stdlib/think.md).
-const WINDOW_FACTOR: usize = 4;
+/// The modulus of the window fingerprints, a Mersenne prime.
+const MOD: u64 = (1 << 61) - 1;
+/// The bases of the two fingerprints.
+const BASES: [u64; 2] = [0x1F3D_5B79_A1C3_E5D7, 0x2545_F491_4F6C_DD1D];
+
+fn mul(a: u64, b: u64) -> u64 {
+    u64::try_from((u128::from(a) * u128::from(b)) % u128::from(MOD)).unwrap_or(0)
+}
+
+type Print = (u64, u64);
 
 /// The largest `n` and `k`: a window of a million words is no guard.
 const MAX_PARAM: i64 = 1_000_000;
@@ -46,33 +63,35 @@ pub(crate) fn loop_guard(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError>
     }
     Value::new_native(
         cx.heap,
-        NativeKind::LoopGuard,
+        NativeKind::LoopGuard(Arc::new(Mutex::new(Scan::new(
+            usize::try_from(params[0]).unwrap_or(usize::MAX),
+        )))),
         vec![Value::int(params[0]), Value::int(params[1])],
     )
     .map_err(|f| fault(cx, f))
 }
 
-/// The task of a call of the guard: charge for the text, then decide.
+/// The task of a call of the guard: scan what is new, charge for it, then answer.
 #[derive(Debug)]
 pub(crate) struct GuardTask {
-    n: usize,
+    scan: Arc<Mutex<Scan>>,
     k: usize,
     so_far: Value,
+    held: bool,
 }
 
 impl GuardTask {
-    pub(crate) fn new(captured: &[Value], args: &[Value]) -> Self {
-        let size = |i: usize| {
-            captured
-                .get(i)
-                .and_then(Value::as_int)
-                .and_then(|x| usize::try_from(x).ok())
-                .unwrap_or(usize::MAX)
-        };
+    pub(crate) fn new(scan: &Arc<Mutex<Scan>>, captured: &[Value], args: &[Value]) -> Self {
+        let k = captured
+            .get(1)
+            .and_then(Value::as_int)
+            .and_then(|x| usize::try_from(x).ok())
+            .unwrap_or(usize::MAX);
         Self {
-            n: size(0),
-            k: size(1),
+            scan: Arc::clone(scan),
+            k,
             so_far: args.get(1).cloned().unwrap_or_default(),
+            held: false,
         }
     }
 }
@@ -85,93 +104,146 @@ impl Task for GuardTask {
                 let Some(text) = self.so_far.as_text() else {
                     return Err(bad(cx, "the loop guard needs the text so far", labels));
                 };
-                let tail = tail_window(text, self.n, self.k);
-                Ok(TaskStep::Charge(steps_for(tail.len() as u64)))
+                let mut scan = match self.scan.lock() {
+                    Ok(g) => g,
+                    Err(p) => {
+                        let mut g = p.into_inner();
+                        g.reset();
+                        g
+                    }
+                };
+                let (held, walked) = scan.decide(text, self.k);
+                self.held = held;
+                Ok(TaskStep::Charge(steps_for(walked as u64)))
             }
-            Resume::Charged => {
-                let held = self
-                    .so_far
-                    .as_text()
-                    .is_some_and(|t| repeats(tail_window(t, self.n, self.k), self.n, self.k));
-                Ok(TaskStep::Done(Value::bool(held).with_labels(labels)))
-            }
+            Resume::Charged => Ok(TaskStep::Done(Value::bool(self.held).with_labels(labels))),
             Resume::Raised(e) => Err(e),
             Resume::Value(_) => Err(bad(cx, "the loop guard resumed out of order", labels)),
         }
     }
 }
 
-/// The suffix of `text` holding its last `WINDOW_FACTOR * n * k` words (all of it when it has
-/// fewer), found by walking back from the end, so the cost is the suffix's, not the text's.
-pub(crate) fn tail_window(text: &str, n: usize, k: usize) -> &str {
-    let words = n.saturating_mul(k).saturating_mul(WINDOW_FACTOR);
-    match text.split_whitespace().rev().take(words).last() {
-        Some(first) => &text[first.as_ptr() as usize - text.as_ptr() as usize..],
-        None => "",
-    }
+/// What a guard has scanned of its stream's text.
+#[derive(Debug)]
+pub(crate) struct Scan {
+    n: usize,
+    /// The scanned text: through the whitespace after its last complete word.
+    prefix: String,
+    /// The words of the scanned text, numbered in order of first appearance.
+    ids: Vec<u32>,
+    words: HashMap<Box<str>, u32>,
+    /// How many windows have each fingerprint.
+    counts: HashMap<Print, usize>,
+    /// The fingerprint of the window ending at the last scanned word.
+    print: Print,
+    /// `BASES[i]` to the `n - 1`.
+    lead: Print,
 }
 
-/// Whether the last `n` words of `text` occur `k` times in it: the detector.
-pub(crate) fn repeats(text: &str, n: usize, k: usize) -> bool {
-    let mut ids: HashMap<&str, u32> = HashMap::new();
-    let seq: Vec<u32> = text
-        .split_whitespace()
-        .map(|w| {
-            let next = u32::try_from(ids.len()).unwrap_or(u32::MAX);
-            *ids.entry(w).or_insert(next)
-        })
-        .collect();
-    if n == 0 || seq.len() < n {
-        return false;
+impl Scan {
+    pub(crate) fn new(n: usize) -> Self {
+        let mut lead = (1_u64, 1_u64);
+        let (mut e, mut b) = (n.saturating_sub(1), BASES);
+        while e > 0 {
+            if e & 1 == 1 {
+                lead = (mul(lead.0, b[0]), mul(lead.1, b[1]));
+            }
+            b = [mul(b[0], b[0]), mul(b[1], b[1])];
+            e >>= 1;
+        }
+        Self {
+            n,
+            prefix: String::new(),
+            ids: Vec::new(),
+            words: HashMap::new(),
+            counts: HashMap::new(),
+            print: (0, 0),
+            lead,
+        }
     }
-    let pat = &seq[seq.len() - n..];
-    // The failure function of the pattern.
-    let mut fail = vec![0_usize; n];
-    let mut j = 0;
-    for i in 1..n {
-        while j > 0 && pat[i] != pat[j] {
-            j = fail[j - 1];
-        }
-        if pat[i] == pat[j] {
-            j += 1;
-        }
-        fail[i] = j;
+
+    pub(crate) fn reset(&mut self) {
+        self.prefix.clear();
+        self.ids.clear();
+        self.words.clear();
+        self.counts.clear();
+        self.print = (0, 0);
     }
-    // Every occurrence, overlapping ones included.
-    let (mut seen, mut j) = (0_usize, 0_usize);
-    for &w in &seq {
-        while j > 0 && (j == n || w != pat[j]) {
-            j = fail[j - 1];
+
+    /// The fingerprint after a word `id` follows the scanned words: the window moves on by one.
+    fn rolled(&self, id: u32) -> Print {
+        let mut p = self.print;
+        if self.ids.len() >= self.n {
+            let out = u64::from(self.ids[self.ids.len() - self.n]) + 1;
+            p = (
+                (p.0 + MOD - mul(out, self.lead.0)) % MOD,
+                (p.1 + MOD - mul(out, self.lead.1)) % MOD,
+            );
         }
-        if w == pat[j] {
-            j += 1;
+        let v = u64::from(id) + 1;
+        ((mul(p.0, BASES[0]) + v) % MOD, (mul(p.1, BASES[1]) + v) % MOD)
+    }
+
+    fn push(&mut self, word: &str) {
+        let next = u32::try_from(self.words.len()).unwrap_or(u32::MAX);
+        let id = *self.words.entry(word.into()).or_insert(next);
+        self.print = self.rolled(id);
+        self.ids.push(id);
+        if self.ids.len() >= self.n {
+            *self.counts.entry(self.print).or_insert(0) += 1;
         }
-        if j == n {
-            seen += 1;
-            if seen >= k {
-                return true;
+    }
+
+    /// Whether the last `n` words of `text` occur `k` times in it, and how many bytes of it
+    /// were walked to say so. Walks only the part past the text last scanned when `text`
+    /// extends it, and all of `text` otherwise.
+    pub(crate) fn decide(&mut self, text: &str, k: usize) -> (bool, usize) {
+        if self.n == 0 {
+            return (false, 0);
+        }
+        if !text.as_bytes().starts_with(self.prefix.as_bytes()) {
+            self.reset();
+        }
+        let start = self.prefix.len();
+        let rem = &text[start..];
+        let mut tail: Option<&str> = None;
+        let mut committed = 0;
+        for w in rem.split_whitespace() {
+            let end = w.as_ptr() as usize - rem.as_ptr() as usize + w.len();
+            match rem[end..].chars().next() {
+                Some(c) => {
+                    self.push(w);
+                    committed = end + c.len_utf8();
+                }
+                None => tail = Some(w),
             }
         }
+        self.prefix.push_str(&rem[..committed]);
+        let count = match tail {
+            Some(w) if self.ids.len() + 1 >= self.n => {
+                // The word the text ends in is not complete: it counts for this call only.
+                let id = self
+                    .words
+                    .get(w)
+                    .copied()
+                    .unwrap_or_else(|| u32::try_from(self.words.len()).unwrap_or(u32::MAX));
+                self.counts.get(&self.rolled(id)).copied().unwrap_or(0) + 1
+            }
+            Some(_) => 0,
+            None if self.ids.len() >= self.n => self.counts.get(&self.print).copied().unwrap_or(0),
+            None => 0,
+        };
+        (count >= k, rem.len())
     }
-    false
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{repeats, tail_window};
+    use super::Scan;
 
-    #[test]
-    fn the_examined_tail_is_bounded_whatever_the_text() {
-        // 4 * n * k = 8 words: the charged suffix stays the same size as the text grows, so a
-        // stream's total charge is linear in its length.
-        let sizes: Vec<usize> = [100_usize, 1_000, 10_000]
-            .iter()
-            .map(|w| tail_window(&"abc ".repeat(*w), 1, 2).len())
-            .collect();
-        assert_eq!(sizes[0], sizes[1]);
-        assert_eq!(sizes[1], sizes[2]);
-        assert_eq!(tail_window("a b", 1, 2), "a b", "a short text is whole");
-        assert_eq!(tail_window("", 1, 2), "");
+    /// The detector on a whole text, from a fresh scan.
+    fn repeats(text: &str, n: usize, k: usize) -> bool {
+        Scan::new(n).decide(text, k).0
     }
 
     #[test]
@@ -189,5 +261,52 @@ mod tests {
             repeats("  a\n\tb  a b ", 2, 2),
             "any whitespace separates words"
         );
+    }
+
+    #[test]
+    fn a_long_paragraph_repeated_is_seen() {
+        let para: String = (0..100).map(|i| format!("w{i} ")).collect();
+        assert!(repeats(&para.repeat(3), 20, 3));
+        assert!(!repeats(&para.repeat(2), 20, 3));
+        assert!(repeats(&para.repeat(3).trim_end().to_owned(), 20, 3));
+    }
+
+    #[test]
+    fn a_stream_in_pieces_answers_as_the_whole_text_does() {
+        let text = "a b c d a b c d x a b c d a b c d a b c d ";
+        for cut in [1_usize, 2, 3, 5, 7] {
+            let mut scan = Scan::new(3);
+            let mut at = 0;
+            while at < text.len() {
+                at = (at + cut).min(text.len());
+                let (held, _) = scan.decide(&text[..at], 4);
+                assert_eq!(held, repeats(&text[..at], 3, 4), "cut {cut} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_that_does_not_extend_the_last_starts_over() {
+        let mut scan = Scan::new(1);
+        assert!(scan.decide("x x x", 3).0);
+        assert!(!scan.decide("y z", 2).0);
+        assert!(scan.decide("y y", 2).0);
+        assert!(!scan.decide("ab", 2).0, "a longer word is not its prefix");
+        assert!(!scan.decide("abc", 2).0);
+    }
+
+    #[test]
+    fn a_call_walks_only_what_is_new() {
+        let mut scan = Scan::new(2);
+        let text = "abc ".repeat(1000);
+        let (_, first) = scan.decide(&text, 3);
+        assert_eq!(first, text.len(), "a fresh scan walks the whole text");
+        let longer = format!("{text}def ");
+        let (_, next) = scan.decide(&longer, 3);
+        assert_eq!(next, "def ".len());
+        let (_, tail) = scan.decide(&format!("{longer}gh"), 3);
+        assert_eq!(tail, "gh".len());
+        let (_, again) = scan.decide(&format!("{longer}ghi "), 3);
+        assert_eq!(again, "ghi ".len(), "an unfinished word is walked again");
     }
 }

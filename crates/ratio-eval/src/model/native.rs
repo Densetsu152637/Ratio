@@ -26,7 +26,7 @@ pub(crate) enum NativeKind {
     /// The `i`th model call of a template.
     Ask(Arc<AskTemplate>, u32),
     /// `think.loop_guard(n, k)`: `n` and `k` captured, called with the delta and the text so far.
-    LoopGuard,
+    LoopGuard(std::sync::Arc<std::sync::Mutex<super::think::Scan>>),
 }
 
 /// The task a call of a native function runs as.
@@ -37,7 +37,9 @@ pub(crate) fn native_task(n: &Arc<NativeData>, args: &[Value]) -> Box<dyn Task> 
             args: n.captured.iter().skip(1).cloned().collect(),
             started: false,
         }),
-        NativeKind::LoopGuard => Box::new(super::think::GuardTask::new(&n.captured, args)),
+        NativeKind::LoopGuard(scan) => {
+            Box::new(super::think::GuardTask::new(scan, &n.captured, args))
+        }
         NativeKind::Ask(t, i) => {
             let mut task = ModelTask::new(
                 t.ctx.clone(),
