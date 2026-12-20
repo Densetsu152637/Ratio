@@ -64,9 +64,12 @@ changes nothing else:
    0591–05BD, 1AB0–1AFF, 1DC0–1DFF, 20D0–20FF, FE20–FE2F.
 3. **Bracket openers** (`[`, U+FF3B). After one, a gap, an optional slash and a gap are read;
    then the longest run of characters that fold to ASCII letters, digits or `_`, gap characters
-   inside it skipped. The fold maps U+FF01–FF5E to ASCII and the mathematical alphanumerics
-   (U+1D400–1D6A5 letters, U+1D7CE–1D7FF digits) to ASCII, then takes the first character of
-   the lower case, with U+017F to `s` and U+0131 to `i`. The opener is defused when the run, or
+   inside it skipped. The fold lower-cases ASCII; maps any other character whose NFKC
+   compatibility form, lower-cased, is ASCII letters, digits or `_` to that form (fullwidth and
+   mathematical letters, `ℐ`, `Ⅰ`, `ℹ`, `Ⓘ`, `ſ`, `ﬁ`, some to more than one character); maps the
+   confusables of Latin letters that NFKC leaves apart (Cyrillic, Greek, Armenian and Cherokee
+   lookalikes, the Latin small capitals, `ı`; the table is `ratio_ir::prompts`'s), as written or
+   lower-cased; and otherwise takes the first character of the lower case. The opener is defused when the run, or
    its part before its first gap character, is `inst`, `system_prompt`, `available_tools`,
    `tool_calls`, `tool_results`, `tool_content` or `think`. So `xs[i]` and `[1]` stay.
 4. **Bound.** More than 16 characters skipped after an opener defuse it whatever follows, and so

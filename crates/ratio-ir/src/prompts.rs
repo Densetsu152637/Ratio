@@ -155,37 +155,190 @@ pub fn is_gap(c: char) -> bool {
     GAP_RANGES.iter().any(|(lo, hi)| (*lo..=*hi).contains(&u))
 }
 
-/// A bracketed name's character folded for comparison: fullwidth forms (U+FF01–FF5E) to
-/// ASCII, the mathematical alphanumerics (U+1D400–1D6A5 letters, U+1D7CE–1D7FF digits) to
-/// ASCII, then lower-cased (the first character of its lower case) with `ſ` to `s` and `ı` to
-/// `i` (the Kelvin sign lower-cases to `k` already).
+/// The characters a bracketed name folds to, in the order [`fold`] slices them.
+const NAME_CHARS: &str = "0123456789_abcdefghijklmnopqrstuvwxyz";
+
+/// The one-character slice of [`NAME_CHARS`] holding `c`, if it is a name character.
+fn name_char(c: char) -> Option<&'static str> {
+    let at = NAME_CHARS.find(c)?;
+    NAME_CHARS.get(at..=at)
+}
+
+/// The NFKC compatibility mappings (Unicode 15.1) whose result, lower-cased, is a run of ASCII
+/// letters, digits or `_`: `(first, last, to)`. A range maps `first + k` to the character `k`
+/// places after `to`'s one character; a single code point maps to all of `to`. Generated from
+/// the Unicode Character Database (every code point `c` with `NFKC(c) != c`).
+#[rustfmt::skip]
+pub const NFKC_NAME_FOLDS: &[(u32, u32, &str)] = &[
+    (0xAA, 0xAA, "a"), (0xB2, 0xB3, "2"), (0xB9, 0xB9, "1"), (0xBA, 0xBA, "o"),
+    (0x132, 0x132, "ij"), (0x133, 0x133, "ij"), (0x17F, 0x17F, "s"), (0x1C7, 0x1C7, "lj"),
+    (0x1C8, 0x1C8, "lj"), (0x1C9, 0x1C9, "lj"), (0x1CA, 0x1CA, "nj"), (0x1CB, 0x1CB, "nj"),
+    (0x1CC, 0x1CC, "nj"), (0x1F1, 0x1F1, "dz"), (0x1F2, 0x1F2, "dz"), (0x1F3, 0x1F3, "dz"),
+    (0x2B0, 0x2B0, "h"), (0x2B2, 0x2B2, "j"), (0x2B3, 0x2B3, "r"), (0x2B7, 0x2B7, "w"),
+    (0x2B8, 0x2B8, "y"), (0x2E1, 0x2E1, "l"), (0x2E2, 0x2E2, "s"), (0x2E3, 0x2E3, "x"),
+    (0x1D2C, 0x1D2C, "a"), (0x1D2E, 0x1D2E, "b"), (0x1D30, 0x1D31, "d"), (0x1D33, 0x1D3A, "g"),
+    (0x1D3C, 0x1D3C, "o"), (0x1D3E, 0x1D3E, "p"), (0x1D3F, 0x1D3F, "r"), (0x1D40, 0x1D41, "t"),
+    (0x1D42, 0x1D42, "w"), (0x1D43, 0x1D43, "a"), (0x1D47, 0x1D47, "b"), (0x1D48, 0x1D49, "d"),
+    (0x1D4D, 0x1D4D, "g"), (0x1D4F, 0x1D4F, "k"), (0x1D50, 0x1D50, "m"), (0x1D52, 0x1D52, "o"),
+    (0x1D56, 0x1D56, "p"), (0x1D57, 0x1D58, "t"), (0x1D5B, 0x1D5B, "v"), (0x1D62, 0x1D62, "i"),
+    (0x1D63, 0x1D63, "r"), (0x1D64, 0x1D65, "u"), (0x1D9C, 0x1D9C, "c"), (0x1DA0, 0x1DA0, "f"),
+    (0x1DBB, 0x1DBB, "z"), (0x2070, 0x2070, "0"), (0x2071, 0x2071, "i"), (0x2074, 0x2079, "4"),
+    (0x207F, 0x207F, "n"), (0x2080, 0x2089, "0"), (0x2090, 0x2090, "a"), (0x2091, 0x2091, "e"),
+    (0x2092, 0x2092, "o"), (0x2093, 0x2093, "x"), (0x2095, 0x2095, "h"), (0x2096, 0x2099, "k"),
+    (0x209A, 0x209A, "p"), (0x209B, 0x209C, "s"), (0x20A8, 0x20A8, "rs"), (0x2102, 0x2102, "c"),
+    (0x210A, 0x210B, "g"), (0x210C, 0x210C, "h"), (0x210D, 0x210D, "h"), (0x210E, 0x210E, "h"),
+    (0x2110, 0x2110, "i"), (0x2111, 0x2111, "i"), (0x2112, 0x2112, "l"), (0x2113, 0x2113, "l"),
+    (0x2115, 0x2115, "n"), (0x2116, 0x2116, "no"), (0x2119, 0x211B, "p"), (0x211C, 0x211C, "r"),
+    (0x211D, 0x211D, "r"), (0x2120, 0x2120, "sm"), (0x2121, 0x2121, "tel"), (0x2122, 0x2122, "tm"),
+    (0x2124, 0x2124, "z"), (0x2128, 0x2128, "z"), (0x212A, 0x212A, "k"), (0x212C, 0x212D, "b"),
+    (0x212F, 0x212F, "e"), (0x2130, 0x2131, "e"), (0x2133, 0x2133, "m"), (0x2134, 0x2134, "o"),
+    (0x2139, 0x2139, "i"), (0x213B, 0x213B, "fax"), (0x2145, 0x2145, "d"), (0x2146, 0x2147, "d"),
+    (0x2148, 0x2149, "i"), (0x2160, 0x2160, "i"), (0x2161, 0x2161, "ii"), (0x2162, 0x2162, "iii"),
+    (0x2163, 0x2163, "iv"), (0x2164, 0x2164, "v"), (0x2165, 0x2165, "vi"), (0x2166, 0x2166, "vii"),
+    (0x2167, 0x2167, "viii"), (0x2168, 0x2168, "ix"), (0x2169, 0x2169, "x"), (0x216A, 0x216A, "xi"),
+    (0x216B, 0x216B, "xii"), (0x216C, 0x216C, "l"), (0x216D, 0x216E, "c"), (0x216F, 0x216F, "m"),
+    (0x2170, 0x2170, "i"), (0x2171, 0x2171, "ii"), (0x2172, 0x2172, "iii"), (0x2173, 0x2173, "iv"),
+    (0x2174, 0x2174, "v"), (0x2175, 0x2175, "vi"), (0x2176, 0x2176, "vii"),
+    (0x2177, 0x2177, "viii"), (0x2178, 0x2178, "ix"), (0x2179, 0x2179, "x"), (0x217A, 0x217A, "xi"),
+    (0x217B, 0x217B, "xii"), (0x217C, 0x217C, "l"), (0x217D, 0x217E, "c"), (0x217F, 0x217F, "m"),
+    (0x2460, 0x2468, "1"), (0x2469, 0x2469, "10"), (0x246A, 0x246A, "11"), (0x246B, 0x246B, "12"),
+    (0x246C, 0x246C, "13"), (0x246D, 0x246D, "14"), (0x246E, 0x246E, "15"), (0x246F, 0x246F, "16"),
+    (0x2470, 0x2470, "17"), (0x2471, 0x2471, "18"), (0x2472, 0x2472, "19"), (0x2473, 0x2473, "20"),
+    (0x24B6, 0x24CF, "a"), (0x24D0, 0x24E9, "a"), (0x24EA, 0x24EA, "0"), (0x2C7C, 0x2C7C, "j"),
+    (0x2C7D, 0x2C7D, "v"), (0x3250, 0x3250, "pte"), (0x3251, 0x3251, "21"), (0x3252, 0x3252, "22"),
+    (0x3253, 0x3253, "23"), (0x3254, 0x3254, "24"), (0x3255, 0x3255, "25"), (0x3256, 0x3256, "26"),
+    (0x3257, 0x3257, "27"), (0x3258, 0x3258, "28"), (0x3259, 0x3259, "29"), (0x325A, 0x325A, "30"),
+    (0x325B, 0x325B, "31"), (0x325C, 0x325C, "32"), (0x325D, 0x325D, "33"), (0x325E, 0x325E, "34"),
+    (0x325F, 0x325F, "35"), (0x32B1, 0x32B1, "36"), (0x32B2, 0x32B2, "37"), (0x32B3, 0x32B3, "38"),
+    (0x32B4, 0x32B4, "39"), (0x32B5, 0x32B5, "40"), (0x32B6, 0x32B6, "41"), (0x32B7, 0x32B7, "42"),
+    (0x32B8, 0x32B8, "43"), (0x32B9, 0x32B9, "44"), (0x32BA, 0x32BA, "45"), (0x32BB, 0x32BB, "46"),
+    (0x32BC, 0x32BC, "47"), (0x32BD, 0x32BD, "48"), (0x32BE, 0x32BE, "49"), (0x32BF, 0x32BF, "50"),
+    (0x32CC, 0x32CC, "hg"), (0x32CD, 0x32CD, "erg"), (0x32CE, 0x32CE, "ev"),
+    (0x32CF, 0x32CF, "ltd"), (0x3371, 0x3371, "hpa"), (0x3372, 0x3372, "da"),
+    (0x3373, 0x3373, "au"), (0x3374, 0x3374, "bar"), (0x3375, 0x3375, "ov"), (0x3376, 0x3376, "pc"),
+    (0x3377, 0x3377, "dm"), (0x3378, 0x3378, "dm2"), (0x3379, 0x3379, "dm3"),
+    (0x337A, 0x337A, "iu"), (0x3380, 0x3380, "pa"), (0x3381, 0x3381, "na"), (0x3383, 0x3383, "ma"),
+    (0x3384, 0x3384, "ka"), (0x3385, 0x3385, "kb"), (0x3386, 0x3386, "mb"), (0x3387, 0x3387, "gb"),
+    (0x3388, 0x3388, "cal"), (0x3389, 0x3389, "kcal"), (0x338A, 0x338A, "pf"),
+    (0x338B, 0x338B, "nf"), (0x338E, 0x338E, "mg"), (0x338F, 0x338F, "kg"), (0x3390, 0x3390, "hz"),
+    (0x3391, 0x3391, "khz"), (0x3392, 0x3392, "mhz"), (0x3393, 0x3393, "ghz"),
+    (0x3394, 0x3394, "thz"), (0x3396, 0x3396, "ml"), (0x3397, 0x3397, "dl"), (0x3398, 0x3398, "kl"),
+    (0x3399, 0x3399, "fm"), (0x339A, 0x339A, "nm"), (0x339C, 0x339C, "mm"), (0x339D, 0x339D, "cm"),
+    (0x339E, 0x339E, "km"), (0x339F, 0x339F, "mm2"), (0x33A0, 0x33A0, "cm2"),
+    (0x33A1, 0x33A1, "m2"), (0x33A2, 0x33A2, "km2"), (0x33A3, 0x33A3, "mm3"),
+    (0x33A4, 0x33A4, "cm3"), (0x33A5, 0x33A5, "m3"), (0x33A6, 0x33A6, "km3"),
+    (0x33A9, 0x33A9, "pa"), (0x33AA, 0x33AA, "kpa"), (0x33AB, 0x33AB, "mpa"),
+    (0x33AC, 0x33AC, "gpa"), (0x33AD, 0x33AD, "rad"), (0x33B0, 0x33B0, "ps"),
+    (0x33B1, 0x33B1, "ns"), (0x33B3, 0x33B3, "ms"), (0x33B4, 0x33B4, "pv"), (0x33B5, 0x33B5, "nv"),
+    (0x33B7, 0x33B7, "mv"), (0x33B8, 0x33B8, "kv"), (0x33B9, 0x33B9, "mv"), (0x33BA, 0x33BA, "pw"),
+    (0x33BB, 0x33BB, "nw"), (0x33BD, 0x33BD, "mw"), (0x33BE, 0x33BE, "kw"), (0x33BF, 0x33BF, "mw"),
+    (0x33C3, 0x33C3, "bq"), (0x33C4, 0x33C4, "cc"), (0x33C5, 0x33C5, "cd"), (0x33C8, 0x33C8, "db"),
+    (0x33C9, 0x33C9, "gy"), (0x33CA, 0x33CA, "ha"), (0x33CB, 0x33CB, "hp"), (0x33CC, 0x33CC, "in"),
+    (0x33CD, 0x33CD, "kk"), (0x33CE, 0x33CE, "km"), (0x33CF, 0x33CF, "kt"), (0x33D0, 0x33D0, "lm"),
+    (0x33D1, 0x33D1, "ln"), (0x33D2, 0x33D2, "log"), (0x33D3, 0x33D3, "lx"), (0x33D4, 0x33D4, "mb"),
+    (0x33D5, 0x33D5, "mil"), (0x33D6, 0x33D6, "mol"), (0x33D7, 0x33D7, "ph"),
+    (0x33D9, 0x33D9, "ppm"), (0x33DA, 0x33DA, "pr"), (0x33DB, 0x33DB, "sr"), (0x33DC, 0x33DC, "sv"),
+    (0x33DD, 0x33DD, "wb"), (0x33FF, 0x33FF, "gal"), (0xA7F2, 0xA7F2, "c"), (0xA7F3, 0xA7F3, "f"),
+    (0xA7F4, 0xA7F4, "q"), (0xFB00, 0xFB00, "ff"), (0xFB01, 0xFB01, "fi"), (0xFB02, 0xFB02, "fl"),
+    (0xFB03, 0xFB03, "ffi"), (0xFB04, 0xFB04, "ffl"), (0xFB05, 0xFB05, "st"),
+    (0xFB06, 0xFB06, "st"), (0xFE33, 0xFE33, "_"), (0xFE34, 0xFE34, "_"), (0xFE4D, 0xFE4D, "_"),
+    (0xFE4E, 0xFE4E, "_"), (0xFE4F, 0xFE4F, "_"), (0xFF10, 0xFF19, "0"), (0xFF21, 0xFF3A, "a"),
+    (0xFF3F, 0xFF3F, "_"), (0xFF41, 0xFF5A, "a"), (0x107A5, 0x107A5, "q"), (0x1D400, 0x1D419, "a"),
+    (0x1D41A, 0x1D433, "a"), (0x1D434, 0x1D44D, "a"), (0x1D44E, 0x1D454, "a"),
+    (0x1D456, 0x1D467, "i"), (0x1D468, 0x1D481, "a"), (0x1D482, 0x1D49B, "a"),
+    (0x1D49C, 0x1D49C, "a"), (0x1D49E, 0x1D49F, "c"), (0x1D4A2, 0x1D4A2, "g"),
+    (0x1D4A5, 0x1D4A6, "j"), (0x1D4A9, 0x1D4AC, "n"), (0x1D4AE, 0x1D4B5, "s"),
+    (0x1D4B6, 0x1D4B9, "a"), (0x1D4BB, 0x1D4BB, "f"), (0x1D4BD, 0x1D4C3, "h"),
+    (0x1D4C5, 0x1D4CF, "p"), (0x1D4D0, 0x1D4E9, "a"), (0x1D4EA, 0x1D503, "a"),
+    (0x1D504, 0x1D505, "a"), (0x1D507, 0x1D50A, "d"), (0x1D50D, 0x1D514, "j"),
+    (0x1D516, 0x1D51C, "s"), (0x1D51E, 0x1D537, "a"), (0x1D538, 0x1D539, "a"),
+    (0x1D53B, 0x1D53E, "d"), (0x1D540, 0x1D544, "i"), (0x1D546, 0x1D546, "o"),
+    (0x1D54A, 0x1D550, "s"), (0x1D552, 0x1D56B, "a"), (0x1D56C, 0x1D585, "a"),
+    (0x1D586, 0x1D59F, "a"), (0x1D5A0, 0x1D5B9, "a"), (0x1D5BA, 0x1D5D3, "a"),
+    (0x1D5D4, 0x1D5ED, "a"), (0x1D5EE, 0x1D607, "a"), (0x1D608, 0x1D621, "a"),
+    (0x1D622, 0x1D63B, "a"), (0x1D63C, 0x1D655, "a"), (0x1D656, 0x1D66F, "a"),
+    (0x1D670, 0x1D689, "a"), (0x1D68A, 0x1D6A3, "a"), (0x1D7CE, 0x1D7D7, "0"),
+    (0x1D7D8, 0x1D7E1, "0"), (0x1D7E2, 0x1D7EB, "0"), (0x1D7EC, 0x1D7F5, "0"),
+    (0x1D7F6, 0x1D7FF, "0"), (0x1F12B, 0x1F12B, "c"), (0x1F12C, 0x1F12C, "r"),
+    (0x1F12D, 0x1F12D, "cd"), (0x1F12E, 0x1F12E, "wz"), (0x1F130, 0x1F149, "a"),
+    (0x1F14A, 0x1F14A, "hv"), (0x1F14B, 0x1F14B, "mv"), (0x1F14C, 0x1F14C, "sd"),
+    (0x1F14D, 0x1F14D, "ss"), (0x1F14E, 0x1F14E, "ppv"), (0x1F14F, 0x1F14F, "wc"),
+    (0x1F16A, 0x1F16A, "mc"), (0x1F16B, 0x1F16B, "md"), (0x1F16C, 0x1F16C, "mr"),
+    (0x1F190, 0x1F190, "dj"), (0x1FBF0, 0x1FBF9, "0"),
+];
+
+/// Confusables of Latin letters that NFKC leaves apart: Cyrillic, Greek, Armenian and
+/// Cherokee lookalikes, the Latin small capitals and dotless letters. Each maps to the
+/// lower-case ASCII letter it passes for; looked up as written, then lower-cased.
+#[rustfmt::skip]
+pub const CONFUSABLE_NAME_FOLDS: &[(char, char)] = &[
+    // Cyrillic.
+    ('\u{0410}', 'a'), ('\u{0430}', 'a'), ('\u{0412}', 'b'), ('\u{0421}', 'c'), ('\u{0441}', 'c'),
+    ('\u{0501}', 'd'), ('\u{0415}', 'e'), ('\u{0435}', 'e'), ('\u{041D}', 'h'), ('\u{04BB}', 'h'),
+    ('\u{0406}', 'i'), ('\u{0456}', 'i'), ('\u{04C0}', 'l'), ('\u{04CF}', 'l'), ('\u{0408}', 'j'),
+    ('\u{0458}', 'j'), ('\u{041A}', 'k'), ('\u{043A}', 'k'), ('\u{041C}', 'm'), ('\u{041E}', 'o'),
+    ('\u{043E}', 'o'), ('\u{0420}', 'p'), ('\u{0440}', 'p'), ('\u{051A}', 'q'), ('\u{051B}', 'q'),
+    ('\u{0405}', 's'), ('\u{0455}', 's'), ('\u{0422}', 't'), ('\u{051C}', 'w'), ('\u{051D}', 'w'),
+    ('\u{0425}', 'x'), ('\u{0445}', 'x'), ('\u{0423}', 'y'), ('\u{0443}', 'y'), ('\u{04AE}', 'y'),
+    // Greek.
+    ('\u{0391}', 'a'), ('\u{03B1}', 'a'), ('\u{0392}', 'b'), ('\u{03F2}', 'c'), ('\u{03F9}', 'c'),
+    ('\u{0395}', 'e'), ('\u{0397}', 'h'), ('\u{0399}', 'i'), ('\u{03B9}', 'i'), ('\u{037F}', 'j'),
+    ('\u{03F3}', 'j'), ('\u{039A}', 'k'), ('\u{03BA}', 'k'), ('\u{039C}', 'm'), ('\u{039D}', 'n'),
+    ('\u{039F}', 'o'), ('\u{03BF}', 'o'), ('\u{03A1}', 'p'), ('\u{03C1}', 'p'), ('\u{03A4}', 't'),
+    ('\u{03C5}', 'u'), ('\u{03BD}', 'v'), ('\u{03A7}', 'x'), ('\u{03C7}', 'x'), ('\u{03A5}', 'y'),
+    ('\u{0396}', 'z'),
+    // Armenian.
+    ('\u{0570}', 'h'), ('\u{0578}', 'n'), ('\u{0585}', 'o'), ('\u{057D}', 'u'), ('\u{0566}', 'q'),
+    // Cherokee.
+    ('\u{13AA}', 'a'), ('\u{13F4}', 'b'), ('\u{13DF}', 'c'), ('\u{13AC}', 'e'), ('\u{13BB}', 'h'),
+    ('\u{13A5}', 'i'), ('\u{13AB}', 'j'), ('\u{13E6}', 'k'), ('\u{13DE}', 'l'), ('\u{13B7}', 'm'),
+    ('\u{13A0}', 'd'), ('\u{13E2}', 'p'), ('\u{13DA}', 's'), ('\u{13A2}', 't'), ('\u{13D9}', 'v'),
+    ('\u{13B3}', 'w'), ('\u{13C3}', 'z'),
+    // Latin small capitals, dotless and other lookalike letters.
+    ('\u{1D00}', 'a'), ('\u{0299}', 'b'), ('\u{1D04}', 'c'), ('\u{1D05}', 'd'), ('\u{1D07}', 'e'),
+    ('\u{A730}', 'f'), ('\u{0262}', 'g'), ('\u{029C}', 'h'), ('\u{026A}', 'i'), ('\u{1D0A}', 'j'),
+    ('\u{1D0B}', 'k'), ('\u{029F}', 'l'), ('\u{1D0D}', 'm'), ('\u{0274}', 'n'), ('\u{1D0F}', 'o'),
+    ('\u{1D18}', 'p'), ('\u{0280}', 'r'), ('\u{A731}', 's'), ('\u{1D1B}', 't'), ('\u{1D1C}', 'u'),
+    ('\u{1D20}', 'v'), ('\u{1D21}', 'w'), ('\u{028F}', 'y'), ('\u{1D22}', 'z'), ('\u{0131}', 'i'),
+    ('\u{0237}', 'j'), ('\u{0251}', 'a'), ('\u{0261}', 'g'), ('\u{0269}', 'i'), ('\u{01C0}', 'l'),
+];
+
+/// What a bracketed name's character folds to for comparison, when it folds to ASCII letters,
+/// digits or `_` (`None` ends the name): ASCII lower-cased; else its NFKC compatibility form
+/// ([`NFKC_NAME_FOLDS`], so `ℐ`, `Ⅰ`, `ℹ`, fullwidth and mathematical letters, `ﬁ` and `ſ`
+/// fold too, some to more than one character); else a confusable ([`CONFUSABLE_NAME_FOLDS`]),
+/// as written or lower-cased; else the first character of its lower case (the Kelvin sign
+/// to `k`).
 #[must_use]
-pub fn fold(c: char) -> char {
-    let u = u32::from(c);
-    let c = if (0xFF01..=0xFF5E).contains(&u) {
-        char::from_u32(u - 0xFEE0).unwrap_or(c)
-    } else if (0x1D400..=0x1D6A3).contains(&u) {
-        let i = (u - 0x1D400) % 52;
-        let base = if i < 26 {
-            u32::from(b'A') + i
-        } else {
-            u32::from(b'a') + i - 26
-        };
-        char::from_u32(base).unwrap_or(c)
-    } else if u == 0x1D6A4 {
-        'i'
-    } else if u == 0x1D6A5 {
-        'j'
-    } else if (0x1D7CE..=0x1D7FF).contains(&u) {
-        char::from_u32(u32::from(b'0') + (u - 0x1D7CE) % 10).unwrap_or(c)
-    } else {
-        c
-    };
-    match c.to_lowercase().next().unwrap_or(c) {
-        '\u{017F}' => 's',
-        '\u{0131}' => 'i',
-        l => l,
+pub fn fold(c: char) -> Option<&'static str> {
+    if c.is_ascii() {
+        return name_char(c.to_ascii_lowercase());
     }
+    let u = u32::from(c);
+    let at = NFKC_NAME_FOLDS.partition_point(|(_, hi, _)| *hi < u);
+    if let Some(&(lo, hi, to)) = NFKC_NAME_FOLDS.get(at)
+        && (lo..=hi).contains(&u)
+    {
+        if lo == hi {
+            return Some(to);
+        }
+        let base = to.chars().next()?;
+        return name_char(char::from_u32(u32::from(base) + (u - lo))?);
+    }
+    let confusable = |c: char| {
+        CONFUSABLE_NAME_FOLDS
+            .iter()
+            .find(|(from, _)| *from == c)
+            .and_then(|(_, to)| name_char(*to))
+    };
+    if let Some(to) = confusable(c) {
+        return Some(to);
+    }
+    let lower = c.to_lowercase().next().unwrap_or(c);
+    if lower.is_ascii() {
+        return name_char(lower);
+    }
+    confusable(lower)
 }
 
 /// The most characters looked through after an opener (its whitespace or gap characters and
@@ -233,16 +386,28 @@ pub fn framing_digest_with(tags: &[&str]) -> [u8; 32] {
         ("bracket_names", BRACKET_NAMES.join(",")),
         ("slashes", chars(SLASHES)),
         ("gap_ranges", ranges),
-        (
-            "fold",
-            "ff01-ff5e,1d400-1d6a5,1d7ce-1d7ff,lower,17f>s,131>i".to_owned(),
-        ),
+        ("fold", fold_rule()),
         ("max_gap", MAX_GAP.to_string()),
         ("max_label_chars", MAX_LABEL_CHARS.to_string()),
     ];
     let mut all: Vec<(&str, &str)> = FRAMING.to_vec();
     all.extend(rules.iter().map(|(n, v)| (*n, v.as_str())));
     digest(&all)
+}
+
+/// The fold's tables spelled out for the digest: every NFKC range and confusable.
+fn fold_rule() -> String {
+    let nfkc = NFKC_NAME_FOLDS
+        .iter()
+        .map(|(lo, hi, to)| format!("{lo:x}-{hi:x}>{to}"));
+    let confusables = CONFUSABLE_NAME_FOLDS
+        .iter()
+        .map(|(from, to)| format!("{:x}>{to}", u32::from(*from)));
+    let mut parts: Vec<String> = vec!["ascii-lower".to_owned()];
+    parts.extend(nfkc);
+    parts.extend(confusables);
+    parts.push("lower".to_owned());
+    parts.join(",")
 }
 
 /// The framing texts, in a fixed order (with the rule lists, the `framing` group).
@@ -496,6 +661,48 @@ pub fn fill(text: &str, args: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn folded(s: &str) -> Option<String> {
+        s.chars().map(fold).collect()
+    }
+
+    #[test]
+    fn bracket_names_fold_nfkc_and_confusable_lookalikes() {
+        for (text, want) in [
+            ("INST", "inst"),
+            ("\u{2110}NST", "inst"),
+            ("\u{2160}NST", "inst"),
+            ("\u{2139}nst", "inst"),
+            ("\u{FF29}\u{FF2E}\u{FF33}\u{FF34}", "inst"),
+            ("\u{1D422}nst", "inst"),
+            ("in\u{017F}t", "inst"),
+            ("\u{0131}nst", "inst"),
+            ("\u{0406}NST", "inst"),
+            ("\u{0399}NST", "inst"),
+            ("\u{026A}\u{0274}\u{A731}\u{1D1B}", "inst"),
+            ("\u{24BE}NST", "inst"),
+            ("\u{FB01}nk", "fink"),
+            ("\u{2161}", "ii"),
+            ("TOOL_CALLS", "tool_calls"),
+            ("\u{212A}", "k"),
+        ] {
+            assert_eq!(folded(text).as_deref(), Some(want), "{text:?}");
+        }
+        for c in ['-', ']', '\u{00E9}', '\u{4E00}', '\u{2474}'] {
+            assert_eq!(fold(c), None, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn the_nfkc_table_is_sorted_and_disjoint() {
+        for w in NFKC_NAME_FOLDS.windows(2) {
+            assert!(w[0].0 <= w[0].1 && w[0].1 < w[1].0, "{w:?}");
+        }
+        for (lo, hi, to) in NFKC_NAME_FOLDS {
+            assert!(lo == hi || to.len() == 1, "{lo:x}");
+            assert!(to.chars().all(|c| NAME_CHARS.contains(c)), "{lo:x}");
+        }
+    }
 
     #[test]
     fn every_builtin_is_listed_once() {
