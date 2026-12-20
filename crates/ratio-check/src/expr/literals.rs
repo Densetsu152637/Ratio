@@ -228,8 +228,8 @@ impl Checker<'_> {
         span: Span,
     ) -> TypeId {
         let mut acc = Some(TypeId::NEVER);
-        for (t, _) in found {
-            acc = acc.and_then(|a| self.types.join(&mut self.memo, a, *t));
+        for (t, at) in found {
+            acc = acc.and_then(|a| self.join_at(b, *at, a, *t));
         }
         if let Some(acc) = acc {
             return acc;

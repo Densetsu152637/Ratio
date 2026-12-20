@@ -67,9 +67,10 @@ changes nothing else:
    inside it skipped. The fold lower-cases ASCII; maps any other character whose NFKC
    compatibility form, lower-cased, is ASCII letters, digits or `_` to that form (fullwidth and
    mathematical letters, `ℐ`, `Ⅰ`, `ℹ`, `Ⓘ`, `ſ`, `ﬁ`, some to more than one character); maps the
-   confusables of Latin letters that NFKC leaves apart (Cyrillic, Greek, Armenian and Cherokee
-   lookalikes, the Latin small capitals, `ı`; the table is `ratio_ir::prompts`'s), as written or
-   lower-cased; and otherwise takes the first character of the lower case. The opener is defused when the run, or
+   confusables of Latin letters that NFKC leaves apart (Cyrillic, Greek, Armenian, Cherokee,
+   Lisu and Coptic lookalikes, the Latin small capitals, `ı`; the table is `ratio_ir::prompts`'s),
+   as written or lower-cased, and a character whose one-character NFKC form is such a confusable
+   (the mathematical dotless `ı` and `ȷ`, the mathematical Greek capitals); and otherwise takes the first character of the lower case. The opener is defused when the run, or
    its part before its first gap character, is `inst`, `system_prompt`, `available_tools`,
    `tool_calls`, `tool_results`, `tool_content` or `think`. So `xs[i]` and `[1]` stay.
 4. **Bound.** More than 16 characters skipped after an opener defuse it whatever follows, and so

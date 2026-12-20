@@ -35,7 +35,7 @@ digest in the IR hash covers them):
   `Default_Ignorable_Code_Point`, the other format characters `Cf` and the main combining-mark
   blocks), an optional slash and a gap, and is defused when the name after it, folded
   (ASCII lower case, NFKC compatibility forms that are ASCII letters, digits or `_`, then the
-  confusables of Latin letters such as Cyrillic `І` and `ı`; gap
+  confusables of Latin letters such as Cyrillic `І`, `ı`, Lisu and Coptic lookalikes, and the characters whose NFKC form is one; gap
   characters inside skipped, more than 16 of them defusing, whole or up to the first), is `inst`, `system_prompt`,
   `available_tools`, `tool_calls`, `tool_results`, `tool_content` or `think`. `xs[i]` and
   `[thinking]` are left as they are.

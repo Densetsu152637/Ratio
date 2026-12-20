@@ -9,6 +9,11 @@ the implementation rather than restate it. It uses the standard library only.
 
 The tag rule needs no Unicode data (a safe set of ASCII characters); the bracket rule's gap
 table and confusables are written out here, and its folding takes NFKC from `unicodedata`.
+
+The fold's two Rust tables (`NFKC_NAME_FOLDS` and `CONFUSABLE_NAME_FOLDS` of
+`crates/ratio-ir/src/prompts.rs`) are written by `--rust-tables` and, on Unicode 15.1 (the
+version they are generated from), compared by `--check`; on another Unicode version `--check`
+compares only the vectors, which do not depend on it.
 """
 import json
 import os
@@ -89,9 +94,10 @@ def check_ascii_table():
     assert len(TAG_LIVE) == 40 and len(set(TAG_LIVE)) == 40
 
 
-# Confusables of Latin letters that NFKC leaves apart (Cyrillic, Greek, Armenian and Cherokee
-# lookalikes, the Latin small capitals and dotless letters), looked up as written, then
-# lower-cased.
+# Confusables of Latin letters that NFKC leaves apart (Cyrillic, Greek, Armenian, Cherokee,
+# Lisu and Coptic lookalikes, the Latin small capitals and dotless letters), looked up as
+# written, then lower-cased. Hand-curated (the Unicode `confusables.txt` is not vendored);
+# a character whose NFKC form is one of these is folded too (see `fold`).
 CONFUSABLES = {
     "\u0410": "a", "\u0430": "a", "\u0412": "b", "\u0421": "c", "\u0441": "c", "\u0501": "d",
     "\u0415": "e", "\u0435": "e", "\u041d": "h", "\u04bb": "h", "\u0406": "i", "\u0456": "i",
@@ -119,16 +125,98 @@ def name_chars(s):
     return s != "" and all(ch.isascii() and (ch.isalnum() or ch == "_") for ch in s)
 
 
+def nfkc(c):
+    return unicodedata.normalize("NFKC", c)
+
+
+def confusable(c):
+    """The letter `c` passes for, as written, then lower-cased, or None."""
+    return CONFUSABLES.get(c, CONFUSABLES.get(c.lower()[0]))
+
+
+def nfkc_fold(c):
+    """What the Rust NFKC table holds for `c` (a non-ASCII character): its NFKC compatibility
+    form, lower-cased, when that is a run of ASCII letters, digits or `_`; else, unless `c` is
+    itself a confusable, the letter its one-character NFKC form is a confusable of (so the
+    mathematical dotless `i` and Greek capitals, `ᵢ` and the like fold like the letters
+    they decompose to); else None."""
+    n = nfkc(c)
+    if n == c:
+        return None
+    if name_chars(n.lower()):
+        return n.lower()
+    if c in CONFUSABLES or len(n) != 1:
+        return None
+    return confusable(n)
+
+
 def fold(c):
-    """A bracketed name's character folded: ASCII lower-cased; else its NFKC compatibility form,
-    lower-cased, when that is a run of ASCII letters, digits or `_`; else a confusable."""
+    """A bracketed name's character folded: ASCII lower-cased; else its NFKC fold; else a
+    confusable, as written or lower-cased."""
     if c.isascii():
         return c.lower()
-    n = unicodedata.normalize("NFKC", c).lower()
-    if n != c and name_chars(n):
+    n = nfkc_fold(c)
+    if n is not None:
         return n
     low = c.lower()[0]
     return CONFUSABLES.get(c, CONFUSABLES.get(low, low))
+
+
+def nfkc_table():
+    """`(first, last, to)` ranges of every non-ASCII character `nfkc_fold` maps. A range maps
+    `first + k` to the character `k` places after `to`'s one character."""
+    out = []
+    for u in range(0x80, 0x110000):
+        if 0xD800 <= u < 0xE000:
+            continue
+        r = nfkc_fold(chr(u))
+        if r is None:
+            continue
+        last = out[-1] if out else None
+        if (last and len(r) == 1 and len(last[2]) == 1 and last[1] == u - 1
+                and ord(r) == ord(last[3]) + 1):
+            last[1], last[3] = u, r
+        else:
+            out.append([u, u, r, r])
+    return [(a, b, to) for a, b, to, _ in out]
+
+
+def wrap(items, indent="    ", width=100):
+    lines, line = [], indent
+    for item in items:
+        if line != indent and len(line) + 1 + len(item) > width:
+            lines.append(line)
+            line = indent
+        line += item if line == indent else " " + item
+    lines.append(line)
+    return "\n".join(lines)
+
+
+def rust_tables():
+    """The bodies of `NFKC_NAME_FOLDS` and `CONFUSABLE_NAME_FOLDS`, as `prompts.rs` spells them."""
+    nfkc_body = wrap('(0x%X, 0x%X, "%s"),' % t for t in nfkc_table())
+    conf_body = wrap("('\\u{%04X}', '%s')," % (ord(k), v) for k, v in sorted(CONFUSABLES.items()))
+    return nfkc_body, conf_body
+
+
+def check_rust_tables():
+    """Whether `prompts.rs` holds the tables `rust_tables` writes (only on the Unicode version
+    they are generated from); returns an error message or None."""
+    if unicodedata.unidata_version != "15.1.0":
+        print("Unicode", unicodedata.unidata_version, "is not 15.1.0: Rust fold tables not compared")
+        return None
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "..", "..", "crates", "ratio-ir", "src", "prompts.rs")
+    with open(path, encoding="utf-8", newline="") as f:
+        src = f.read().replace(chr(13) + chr(10), chr(10))
+    for name, body in zip(("NFKC_NAME_FOLDS", "CONFUSABLE_NAME_FOLDS"), rust_tables()):
+        head = "pub const %s: &[" % name
+        at = src.index(head)
+        start = src.index("= &[\n", at) + len("= &[\n")
+        end = src.index("\n];", start)
+        if src[start:end] != body:
+            return "crates/ratio-ir/src/prompts.rs %s differs from gen.py --rust-tables" % name
+    return None
 
 
 def must_defuse(text, i):
@@ -306,6 +394,8 @@ v("defuse-bracket-fullwidth", R5, "defuse", text="\uff3bINST\uff3d [\uff29\uff2e
 v("defuse-bracket-folds", R5, "defuse", text="[in\u017ft] [\u0131nst] [\U0001d422nst] [IN\u200bST] [INS\u200bx]")
 v("defuse-bracket-nfkc", R5, "defuse", text="[\u2110NST] [\u2160NST] [\u2139nst] [\u24c9OOL_CALLS] [/\U0001d5e7HINK] [\ufb01nst]")
 v("defuse-bracket-confusables", R5, "defuse", text="[\u0406NST] [/\u0399NST] [\u026a\u0274\ua731\u1d1b] [\u0441ontext]")
+v("defuse-bracket-nfkc-confusables", R5, "defuse", text="[𝚤nst] [𝚰𝚴ST] [ᶦnst] [/ιnst]")
+v("defuse-bracket-lisu-coptic", R5, "defuse", text="[ꓲꓠꓢꓔ] [ⲒⲚⲚⲦ] [ⲒⲚST]")
 v("defuse-bracket-not-names", R5, "defuse", text="xs[i] [1] [link](x) [instance] [/inst2] [tool] a[0][1]")
 v("defuse-bracket-in-tag", R5, "defuse", text="<[/INST] [<data>]")
 R6 = "labels: control characters and \" removed, cut at 200 characters, then defused"
@@ -372,9 +462,18 @@ def text():
 
 def main():
     check_ascii_table()
+    if "--rust-tables" in sys.argv[1:]:
+        for body in rust_tables():
+            print(body)
+            print("];")
+        return 0
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vectors.jsonl")
     want = text()
     if "--check" in sys.argv[1:]:
+        problem = check_rust_tables()
+        if problem:
+            print(problem)
+            return 1
         with open(path, encoding="utf-8", newline="") as f:
             got = f.read()
         if got != want:

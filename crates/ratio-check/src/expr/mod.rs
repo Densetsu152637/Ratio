@@ -40,6 +40,19 @@ impl Checker<'_> {
         got
     }
 
+    /// [`Types::join`] of `x` and `y` at `span`. A join that takes a harness value to a
+    /// function type (`harness <: fn`) is a flow of the harness into a plain function value, so
+    /// it is noted like `mismatch_at` notes one (`C0062`).
+    pub(crate) fn join_at(&mut self, b: &Body, span: Span, x: TypeId, y: TypeId) -> Option<TypeId> {
+        let erased_before = std::mem::take(&mut self.types.erased_harness);
+        let joined = self.types.join(&mut self.memo, x, y);
+        let erased = std::mem::replace(&mut self.types.erased_harness, erased_before);
+        if joined.is_some() && erased {
+            self.harness_erased(b, span);
+        }
+        joined
+    }
+
     /// Reports `got` where `want` was expected, unless `got` is a subtype of it.
     pub(crate) fn mismatch(&mut self, b: &Body, span: Span, got: TypeId, want: TypeId) -> bool {
         self.mismatch_at(b, span, got, want, None)

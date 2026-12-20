@@ -386,6 +386,36 @@ fn an_ambiguous_mcp_tool_name_is_refused() {
     );
 }
 
+/// The `mcp__` names of the calls a model chose are held to the same rule, however they reach
+/// the host (`tools.dispatch`): an ambiguous one is refused before the host is asked, a name
+/// one pair writes (the server is everything up to the first `__`) passes.
+#[test]
+fn an_ambiguous_mcp_name_a_model_chose_is_refused() {
+    let p = support::prepared(SINKS);
+    let call = |name: &str| {
+        Value::record(vec![
+            ("id", Value::text("1")),
+            ("name", Value::text(name)),
+            ("arguments", Value::text("{}")),
+        ])
+        .unwrap()
+    };
+    for name in ["mcp__a__", "mcp___a__b", "mcp__a_b", "mcp__a_", "mcp__*__x"] {
+        let h = host();
+        let args = vec![Value::text("s"), Value::unit(), call(name)];
+        let f = run_on(&p, "dispatched", args, &h);
+        assert_eq!(raised(&p, &f).0, "Invalid", "{name:?}");
+        assert!(h.seen().is_empty(), "{name:?} reached the host");
+    }
+    // One pair writes this name: server `a`, tool `_b`.
+    let h = host();
+    let args = vec![Value::text("s"), Value::unit(), call("mcp__a___b")];
+    let f = run_on(&p, "dispatched", args, &h);
+    if let Outcome::Raised(e) = &f.outcome {
+        assert_ne!(e.kind(&p), "Invalid");
+    }
+}
+
 #[test]
 fn every_secrecy_sink_refuses_a_labelled_value_at_the_guard() {
     let p = support::prepared(SINKS);

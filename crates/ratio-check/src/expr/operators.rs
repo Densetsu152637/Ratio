@@ -119,7 +119,7 @@ impl Checker<'_> {
         };
         if let Some(want) = want {
             let l = self.expr(b, lhs, Some(want));
-            if self.types.join(&mut self.memo, l, want).is_none() {
+            if self.join_at(b, lhs.span, l, want).is_none() {
                 self.mismatch(b, lhs.span, l, want);
             }
         } else {
@@ -155,7 +155,7 @@ impl Checker<'_> {
             BinaryOp::Eq | BinaryOp::Ne => {
                 let l = self.expr(b, lhs, None);
                 let r = self.expr(b, rhs, Some(l));
-                if self.types.join(&mut self.memo, l, r).is_none() {
+                if self.join_at(b, e.span, l, r).is_none() {
                     let (l, r) = (self.types.display(l), self.types.display(r));
                     self.report(
                         b.origin(),
@@ -207,10 +207,10 @@ impl Checker<'_> {
         let result = match op {
             BinaryOp::Add | BinaryOp::Sub if l == r && (number(&tl) || amount(&tl)) => Some(l),
             BinaryOp::Add if self.types.is_text(l) && self.types.is_text(r) => {
-                self.types.join(&mut self.memo, l, r)
+                self.join_at(b, span, l, r)
             }
             BinaryOp::Add if matches!((&tl, &tr), (Ty::List(_), Ty::List(_))) => {
-                self.types.join(&mut self.memo, l, r)
+                self.join_at(b, span, l, r)
             }
             BinaryOp::Mul | BinaryOp::Div if l == r && number(&tl) => Some(l),
             BinaryOp::Mul | BinaryOp::Div if amount(&tl) && tr == Ty::Int => Some(l),

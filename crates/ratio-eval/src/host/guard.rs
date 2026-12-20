@@ -146,8 +146,10 @@ fn named(args: &[(Arc<str>, Value)]) -> impl Iterator<Item = (&str, &Value)> {
 
 /// Refuses an MCP tool call whose name is ambiguous (`Invalid`): `tools.mcp_*`'s `server` and
 /// `tool` must have the one name [`super::bridge::mcp_name`] gives them, and a name passed to
-/// `tools.call_tool` with the `mcp__` prefix must be one it gives, so the scope the call is
-/// checked against and the server the host reaches agree.
+/// `tools.call_tool` with the `mcp__` prefix must be one it gives, and so must every `mcp__`
+/// name of a call a model chose (`tools.dispatch`, `tools.dispatch_all`, so `model.loop`), so
+/// the scope the call is checked against and the server the host reaches agree. A host takes
+/// the server to be everything up to the first `__` after the prefix.
 fn check_mcp_name(call: &ToolInvocation) -> Result<(), HostError> {
     let text = |n: &str| call.arg(n).and_then(Value::as_text).unwrap_or_default();
     let ok =
@@ -162,6 +164,10 @@ fn check_mcp_name(call: &ToolInvocation) -> Result<(), HostError> {
             "tools.call_tool" if call.tool.starts_with("mcp__") => {
                 super::bridge::mcp_parts(&call.tool).is_some()
             }
+            // The calls a model chose reach the host by the names it wrote.
+            "tools.dispatch" | "tools.dispatch_all" => call.tool_calls()?.iter().all(|c| {
+                !c.name.starts_with("mcp__") || super::bridge::mcp_parts(&c.name).is_some()
+            }),
             _ => true,
         };
     if ok {
