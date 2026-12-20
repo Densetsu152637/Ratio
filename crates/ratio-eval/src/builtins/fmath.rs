@@ -397,7 +397,7 @@ fn pow_trivial(a: &PowArgs) -> Option<f64> {
         || (a.ix == 0x7ff0_0000 && a.lx != 0)
         || a.iy > 0x7ff0_0000
         || (a.iy == 0x7ff0_0000 && a.ly != 0);
-    nan.then(|| a.x + a.y)
+    nan.then_some(a.x + a.y)
 }
 
 /// Whether `y` is an odd integer when `x < 0`: 0 not an integer, 1 odd, 2 even.
@@ -595,12 +595,12 @@ fn pow_overflow(s: f64, p_l: f64, p_h: f64) -> Option<f64> {
     let i = lo(z);
     if j >= 0x4090_0000 {
         // z >= 1024
-        ((j - 0x4090_0000) as u32 | i != 0 || p_l + OVT > z - p_h).then(|| s * HUGE * HUGE)
+        ((j - 0x4090_0000) as u32 | i != 0 || p_l + OVT > z - p_h).then_some(s * HUGE * HUGE)
     } else {
         // z <= -1075
         ((j & 0x7fff_ffff) >= 0x4090_cc00
             && ((j as u32).wrapping_sub(0xc090_cc00) | i != 0 || p_l <= z - p_h))
-            .then(|| s * TINY * TINY)
+            .then_some(s * TINY * TINY)
     }
 }
 
