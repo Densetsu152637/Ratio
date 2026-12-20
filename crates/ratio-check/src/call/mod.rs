@@ -303,7 +303,9 @@ impl Checker<'_> {
                 if matches!(r.origin, Origin::Module(_)) {
                     b.log.consts.push((r, span));
                 }
-                self.const_type(r, span)
+                let ty = self.const_type(r, span);
+                self.dialect_import(origin, r, ty, span);
+                ty
             }
             ItemKind::Fn(_) | ItemKind::Harness(_) | ItemKind::Prompt(_) => {
                 let Some(sig) = self.fn_sig(r) else {
@@ -328,6 +330,7 @@ impl Checker<'_> {
                     return TypeId::ERROR;
                 }
                 self.res(b, span, Res::Item(r));
+                self.dialect_import(origin, r, sig.ret, span);
                 self.log_use(b, r, &sig, span, "referring to");
                 let ty = self.sig_type(r, &sig, span);
                 if sig.type_params.is_empty() {

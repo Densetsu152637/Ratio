@@ -22,6 +22,7 @@ use crate::builtins;
 use crate::check::{Checker, item_name};
 use crate::diag::Code;
 use crate::tables::{ItemRef, Key, Origin, Res};
+use crate::types::TypeId;
 
 /// The built-ins the Lite dialect admits, named as a program writes them: `module.name`, and a
 /// bare name for the `control` built-ins in scope without a prefix. This is the only list: the
@@ -161,6 +162,61 @@ impl Checker<'_> {
         );
     }
 
+    /// `C0065` where a Lite file reaches a tool set it did not write: a `model.loop` or
+    /// `model.chat` call with no `tools` argument (the frame's inherited set), and a call or a
+    /// name of a non-Lite module's item whose type holds a `ToolName` or `ToolSet` (`lib.ALL`,
+    /// `lib.tools()`). A Lite file's effective tools are then only what the file itself writes,
+    /// and `dialect_tool` limits that to the read tools.
+    pub(crate) fn dialect_call(
+        &mut self,
+        origin: Origin,
+        callee: Option<ItemRef>,
+        std_name: Option<(&str, &str)>,
+        params_given: &[(&str, bool)],
+        result: TypeId,
+        span: Span,
+    ) {
+        if !self.is_lite(origin) {
+            return;
+        }
+        if matches!(std_name, Some(("model", "loop" | "chat")))
+            && !params_given
+                .iter()
+                .any(|(p, given)| *p == "tools" && *given)
+        {
+            self.report(
+                origin,
+                Code::Dialect,
+                span,
+                "a Lite file writes the `tools` of `model.loop` and `model.chat`: left out, they                  inherit the caller's tools (chapter 02, \"Dialects\")"
+                    .to_owned(),
+            );
+        }
+        if let Some(r) = callee {
+            self.dialect_import(origin, r, result, span);
+        }
+    }
+
+    /// `C0065` where a Lite file uses an item of a non-Lite module whose type `ty` holds a tool
+    /// name or set: the module is not bound by the Lite table, so its tool set is not either.
+    pub(crate) fn dialect_import(&mut self, origin: Origin, r: ItemRef, ty: TypeId, span: Span) {
+        let (true, Origin::Module(other)) = (self.is_lite(origin), r.origin) else {
+            return;
+        };
+        if Origin::Module(other) == origin || self.dialect_at(other) == Dialect::Lite {
+            return;
+        }
+        if self.types.holds_tool_names(ty) {
+            self.report(
+                origin,
+                Code::Dialect,
+                span,
+                "a Lite file takes no tool set from a module written in the full dialect: write                  the tools in this file (chapter 02, \"Dialects\")"
+                    .to_owned(),
+            );
+        }
+    }
+
     /// `C0065` on what a Lite file's configuration literal widens: a `context` other than
     /// `fresh` or `none` (`main`, `fork`, anything not resolved) and a `sees` that is not empty.
     pub(crate) fn dialect_config(&mut self, b: &Body, config: &RecordLit) {
@@ -235,7 +291,8 @@ impl Checker<'_> {
                             Code::Dialect,
                             decl.name.span,
                             format!(
-                                "the Lite dialect declares no `tool` (`{}`): a tool a model calls                                  is written in the full dialect (chapter 02, \"Dialects\")",
+                                "the Lite dialect declares no `tool` (`{}`): a tool a model calls \
+                                 is written in the full dialect (chapter 02, \"Dialects\")",
                                 decl.name.name
                             ),
                         );

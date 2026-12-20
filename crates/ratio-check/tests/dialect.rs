@@ -182,7 +182,7 @@ fn a_refusal_is_the_only_difference_the_dialect_makes() {
     for entry in fs::read_dir(&dir).unwrap().flatten() {
         let path = entry.path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if !(name.starts_with("err-lite-") && name != "err-lite-dialect.ratio") {
+        if !path.is_file() || !(name.starts_with("err-lite-") && name != "err-lite-dialect.ratio") {
             continue;
         }
         let lite = fs::read_to_string(&path).unwrap();

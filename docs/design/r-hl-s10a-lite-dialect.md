@@ -28,6 +28,8 @@ subset and not a fork.
 | Duplicate field | A second `dialect` is `C0065` | Review F3: order must not decide the dialect |
 | Token rule (RS10A-L2) | One token per four bytes, rounded up (the engine's fallback rate), about 650 for the reference | Named in the node outcome so "the project tokenizer" is not read as a model tokenizer |
 
+| Inherited and imported tool sets | `model.loop`/`model.chat` must write `tools`; a `ToolName`/`ToolSet` item of a non-Lite module is refused (checker only) | Review D1/D4. Option (a), clamping the frame at run time, needs the dialect in the IR beside the hash (a side field like `signatures`) and a hook where a frame's tool set is built; not done blind. The static rules leave only sets the file writes, each name limited to the read tools. A frame that inherits tools through a harness configuration left unwritten (an entry) is the frame's default, chapter 04 |
+
 ## Rejected
 
 - **A separate grammar or a different file extension.** It would split the ecosystem; a header field

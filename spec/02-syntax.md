@@ -594,7 +594,7 @@ checker's own (`ratio_check::dialect::LITE_BUILTINS`), and every entry is a buil
 
 **Tool names and frame configuration.** Lite also restricts what the file may *name*, not only
 the built-ins it calls. In a `ToolName` or `ToolSet` position (a frame's `tools`, a `need` or
-`want` entry, the `tools` of `model.chat` and `model.loop`, the names given to `tools.narrow`) a
+`want` entry, the `tools` of `model.chat` and `model.loop`, the set given to `tools.narrow`) a
 Lite file may write only `read_file`, `list_dir`, `glob` and `grep`, as a bare name or a string;
 any other tool, any pattern (`"*"`, `"mcp__x__*"`), and any `tool` item of the file or of an
 import is `C0065` at the name. A Lite file declares no `tool` of its own: the declaration is
@@ -603,6 +603,16 @@ import is `C0065` at the name. A Lite file declares no `tool` of its own: the de
 resolve are `C0065`) and `sees` is empty or `none` (any other `sees` is `C0065`), so a Lite
 entry never takes the session's conversation or its ambient reads by what it writes. An entry's
 default context and `sees`, where the file writes none, are the frame's, chapter 04.
+
+**Tool sets are written in the file.** A Lite file never offers a tool set it did not write.
+`model.loop` and `model.chat` called with no `tools` argument would offer the caller's tools, so a
+Lite file writes `tools:` at each (`C0065` otherwise; the `tools` of a harness's own `with` is the
+other place a set is written). A tool set taken from a module written in the full dialect (a
+`ToolSet` constant, a function or harness whose result holds a `ToolName` or `ToolSet`, named or
+called) is `C0065` at the use, since that module's set is not limited to the four read tools. A
+Lite module may take a set from another Lite module. The dialect is checked statically and is
+not in the IR, so the engine does not clamp a Lite frame's tools at run time; the checker's rules
+above are what keeps a Lite file to the read tools.
 
 **What Lite leaves out, by family.** Each is refused with `C0065`, and a conformance file
 (`conformance/dialect/`) pins each:

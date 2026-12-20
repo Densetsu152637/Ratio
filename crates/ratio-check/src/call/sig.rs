@@ -103,6 +103,25 @@ impl Checker<'_> {
         self.std_rules(b, site, &callee, &targs, &slots);
         self.answer_rules(b, site, &callee, &slots, &mut result);
         self.argument_rules(b, site, name, &slots);
+        let given: Vec<(&str, bool)> = sig
+            .params
+            .iter()
+            .zip(&slots)
+            .map(|(p, s)| {
+                (
+                    p.name.as_str(),
+                    matches!(s, Some(ArgSource::Arg(_) | ArgSource::Receiver)),
+                )
+            })
+            .collect();
+        self.dialect_call(
+            b.origin(),
+            r,
+            callee.std_name.as_ref().map(|(m, n)| (*m, n.as_str())),
+            &given,
+            result,
+            span,
+        );
         if traits.loads {
             self.loads_rule(b, site, name, &slots, &targs);
         }
