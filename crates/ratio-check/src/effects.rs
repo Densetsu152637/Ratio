@@ -259,54 +259,14 @@ impl Checker<'_> {
                     .collect()
             })
             .collect();
-        let n = nodes.len();
-        let (mut index, mut low) = (vec![usize::MAX; n], vec![0usize; n]);
-        let (mut on_stack, mut stack) = (vec![false; n], Vec::new());
-        let mut next = 0usize;
         let mut cyclic: Vec<usize> = Vec::new();
-        for root in 0..n {
-            if index[root] != usize::MAX {
-                continue;
-            }
-            let mut frames: Vec<(usize, usize)> = vec![(root, 0)];
-            index[root] = next;
-            low[root] = next;
-            next += 1;
-            stack.push(root);
-            on_stack[root] = true;
-            while let Some(&mut (v, ref mut edge)) = frames.last_mut() {
-                if let Some(&w) = edges[v].get(*edge) {
-                    *edge += 1;
-                    if index[w] == usize::MAX {
-                        index[w] = next;
-                        low[w] = next;
-                        next += 1;
-                        stack.push(w);
-                        on_stack[w] = true;
-                        frames.push((w, 0));
-                    } else if on_stack[w] {
-                        low[v] = low[v].min(index[w]);
-                    }
-                    continue;
-                }
-                frames.pop();
-                if let Some(&(parent, _)) = frames.last() {
-                    low[parent] = low[parent].min(low[v]);
-                }
-                if low[v] == index[v] {
-                    let mut component = Vec::new();
-                    while let Some(w) = stack.pop() {
-                        on_stack[w] = false;
-                        component.push(w);
-                        if w == v {
-                            break;
-                        }
-                    }
-                    let looped = component.len() > 1 || edges[v].contains(&v);
-                    if looped {
-                        cyclic.extend(component);
-                    }
-                }
+        for component in crate::scc::components(&edges) {
+            let looped = component.len() > 1
+                || component
+                    .first()
+                    .is_some_and(|&v| edges.get(v).is_some_and(|out| out.contains(&v)));
+            if looped {
+                cyclic.extend(component);
             }
         }
         cyclic.sort_unstable();

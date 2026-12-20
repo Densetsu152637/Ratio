@@ -37,6 +37,7 @@ mod pattern;
 mod quote;
 mod relate;
 pub mod report;
+mod scc;
 mod schema;
 mod sha256;
 mod stack;

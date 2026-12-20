@@ -61,37 +61,10 @@ impl Types {
     fn subtype_step(&mut self, memo: &mut Memo, a: TypeId, b: TypeId) -> bool {
         let (ta, tb) = (self.get(a).clone(), self.get(b).clone());
         if let Ty::Var(v) = ta {
-            if let Some(bound) = self.vars[v.0 as usize].binding {
-                return self.subtype(memo, bound, b);
-            }
-            if self.occurs(v, b) {
-                return false;
-            }
-            self.bind_var(v, b);
-            return true;
+            return self.subtype_var_below(memo, v, b);
         }
         if let Ty::Var(v) = tb {
-            let binding = self.vars[v.0 as usize].binding;
-            return match binding {
-                None if self.occurs(v, a) => false,
-                None => {
-                    self.bind_var(v, a);
-                    true
-                }
-                Some(bound) => {
-                    if self.subtype(memo, a, bound) {
-                        return true;
-                    }
-                    match self.join(memo, a, bound) {
-                        Some(wider) if self.occurs(v, wider) => false,
-                        Some(wider) => {
-                            self.bind_var(v, wider);
-                            true
-                        }
-                        None => false,
-                    }
-                }
-            };
+            return self.subtype_var_above(memo, a, v);
         }
         match (&ta, &tb) {
             (Ty::Option(x), Ty::Option(y))
@@ -124,19 +97,7 @@ impl Types {
             }
             (Ty::Enum(e1, xs), Ty::Enum(e2, ys)) => {
                 let variance = self.enum_def(*e1).variance.clone();
-                e1 == e2
-                    && xs
-                        .iter()
-                        .zip(ys.iter())
-                        .zip(variance)
-                        .all(|((x, y), v)| match v {
-                            Variance::Bivariant => true,
-                            Variance::Covariant => self.subtype(memo, *x, *y),
-                            Variance::Contravariant => self.subtype(memo, *y, *x),
-                            Variance::Invariant => {
-                                self.subtype(memo, *x, *y) && self.subtype(memo, *y, *x)
-                            }
-                        })
+                e1 == e2 && self.args_related(memo, xs, ys, variance)
             }
             (Ty::Fn(p1, r1) | Ty::Harness(p1, r1), Ty::Fn(p2, r2))
             | (Ty::Harness(p1, r1), Ty::Harness(p2, r2)) => {
@@ -152,6 +113,64 @@ impl Types {
                 _ => false,
             },
         }
+    }
+
+    /// `v <: b` for a variable `v`: through its binding, else bind it to `b` (unless that is
+    /// circular).
+    fn subtype_var_below(&mut self, memo: &mut Memo, v: VarId, b: TypeId) -> bool {
+        if let Some(bound) = self.binding_of(v) {
+            return self.subtype(memo, bound, b);
+        }
+        if self.occurs(v, b) {
+            return false;
+        }
+        self.bind_var(v, b);
+        true
+    }
+
+    /// `a <: v` for a variable `v`: against its binding (widening it to the join when need be),
+    /// else bind it to `a` (unless that is circular).
+    fn subtype_var_above(&mut self, memo: &mut Memo, a: TypeId, v: VarId) -> bool {
+        match self.binding_of(v) {
+            None if self.occurs(v, a) => false,
+            None => {
+                self.bind_var(v, a);
+                true
+            }
+            Some(bound) => {
+                if self.subtype(memo, a, bound) {
+                    return true;
+                }
+                match self.join(memo, a, bound) {
+                    Some(wider) if self.occurs(v, wider) => false,
+                    Some(wider) => {
+                        self.bind_var(v, wider);
+                        true
+                    }
+                    None => false,
+                }
+            }
+        }
+    }
+
+    /// Whether type arguments `xs` relate to `ys` as each parameter's variance says; the
+    /// relation stops at the shortest list.
+    fn args_related(
+        &mut self,
+        memo: &mut Memo,
+        xs: &[TypeId],
+        ys: &[TypeId],
+        variance: Vec<Variance>,
+    ) -> bool {
+        xs.iter()
+            .zip(ys.iter())
+            .zip(variance)
+            .all(|((x, y), v)| match v {
+                Variance::Bivariant => true,
+                Variance::Covariant => self.subtype(memo, *x, *y),
+                Variance::Contravariant => self.subtype(memo, *y, *x),
+                Variance::Invariant => self.subtype(memo, *x, *y) && self.subtype(memo, *y, *x),
+            })
     }
 
     /// The least common supertype of `a` and `b`, if they have one.
@@ -256,7 +275,9 @@ impl Types {
 
     /// Binds `v` to `t`, remembering the old binding while a quiet relation may undo it.
     pub(crate) fn bind_var(&mut self, v: VarId, t: TypeId) {
-        let state = &mut self.vars[v.0 as usize];
+        let Some(state) = self.vars.get_mut(v.0 as usize) else {
+            return;
+        };
         if self.quiet > 0 {
             self.trail.push((v, state.binding));
         }
@@ -266,8 +287,10 @@ impl Types {
     /// Undoes the bindings made since the trail had `mark` entries.
     pub(crate) fn undo(&mut self, mark: usize) {
         while self.trail.len() > mark {
-            if let Some((v, old)) = self.trail.pop() {
-                self.vars[v.0 as usize].binding = old;
+            if let Some((v, old)) = self.trail.pop()
+                && let Some(state) = self.vars.get_mut(v.0 as usize)
+            {
+                state.binding = old;
             }
         }
     }

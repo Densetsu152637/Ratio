@@ -182,7 +182,6 @@ impl Checker<'_> {
     }
 
     fn assign(&mut self, b: &mut Body, target: &ast::Expr, op: ast::AssignOp, value: &ast::Expr) {
-        let origin = b.origin();
         let mut root = target;
         while let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
             &root.kind
@@ -190,6 +189,28 @@ impl Checker<'_> {
             root = object;
         }
         let place = self.expr(b, target, None);
+        self.assign_through(b, target);
+        if let ast::ExprKind::Name(name) = &root.kind {
+            self.assign_root(b, name);
+        }
+        if op == ast::AssignOp::Set {
+            self.expect(b, value, place);
+            return;
+        }
+        let right = self.expr(b, value, Some(place));
+        let binop = match op {
+            ast::AssignOp::Add => ast::BinaryOp::Add,
+            ast::AssignOp::Sub => ast::BinaryOp::Sub,
+            ast::AssignOp::Mul => ast::BinaryOp::Mul,
+            _ => ast::BinaryOp::Div,
+        };
+        let result = self.arith(b, binop, place, right, value.span);
+        self.mismatch(b, value.span, result, place);
+    }
+
+    /// An assignment may not go through a `Computed` or a `Quote` on its way to the place.
+    fn assign_through(&mut self, b: &Body, target: &ast::Expr) {
+        let origin = b.origin();
         // An assignment through a `Computed` would rebuild one nobody evaluated.
         let mut walk = target;
         while let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
@@ -220,62 +241,52 @@ impl Checker<'_> {
             }
             walk = object;
         }
-        if let ast::ExprKind::Name(name) = &root.kind {
-            match b.local(&name.name) {
-                Some(id) if !self.local_info(b, id).mutable => self.report(
+    }
+
+    /// The root name of an assignment target must be a `var` of this body, not captured.
+    fn assign_root(&mut self, b: &Body, name: &ast::Ident) {
+        let origin = b.origin();
+        match b.local(&name.name) {
+            Some(id) if !self.local_info(b, id).mutable => self.report(
+                origin,
+                Code::NotAssignable,
+                name.span,
+                format!("`{}` is not a `var`, so it cannot be assigned", name.name),
+            ),
+            Some(id) if b.crossed_sugar(id).is_some() => {
+                let what = b.crossed_sugar(id).unwrap_or_default().to_owned();
+                self.report(
                     origin,
                     Code::NotAssignable,
                     name.span,
-                    format!("`{}` is not a `var`, so it cannot be assigned", name.name),
-                ),
-                Some(id) if b.crossed_sugar(id).is_some() => {
-                    let what = b.crossed_sugar(id).unwrap_or_default().to_owned();
+                    format!(
+                        "`{}` is captured by {what}, whose body becomes a closure: it \
+                         cannot assign a `var` declared outside it (use `let` or a new name, \
+                         or a `for` loop)",
+                        name.name
+                    ),
+                );
+            }
+            Some(id) => {
+                let (declared, now) = b.levels(id);
+                if declared < now {
                     self.report(
                         origin,
                         Code::NotAssignable,
                         name.span,
                         format!(
-                            "`{}` is captured by {what}, whose body becomes a closure: it \
-                             cannot assign a `var` declared outside it (use `let` or a new name, \
-                             or a `for` loop)",
+                            "`{}` is captured by this closure, which cannot assign to it",
                             name.name
                         ),
                     );
                 }
-                Some(id) => {
-                    let (declared, now) = b.levels(id);
-                    if declared < now {
-                        self.report(
-                            origin,
-                            Code::NotAssignable,
-                            name.span,
-                            format!(
-                                "`{}` is captured by this closure, which cannot assign to it",
-                                name.name
-                            ),
-                        );
-                    }
-                }
-                None => self.report(
-                    origin,
-                    Code::NotAssignable,
-                    name.span,
-                    format!("`{}` is not a local `var`", name.name),
-                ),
             }
+            None => self.report(
+                origin,
+                Code::NotAssignable,
+                name.span,
+                format!("`{}` is not a local `var`", name.name),
+            ),
         }
-        if op == ast::AssignOp::Set {
-            self.expect(b, value, place);
-            return;
-        }
-        let right = self.expr(b, value, Some(place));
-        let binop = match op {
-            ast::AssignOp::Add => ast::BinaryOp::Add,
-            ast::AssignOp::Sub => ast::BinaryOp::Sub,
-            ast::AssignOp::Mul => ast::BinaryOp::Mul,
-            _ => ast::BinaryOp::Div,
-        };
-        let result = self.arith(b, binop, place, right, value.span);
-        self.mismatch(b, value.span, result, place);
     }
 }
