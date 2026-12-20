@@ -1562,6 +1562,67 @@ fn blind(s: Str) -> Untrusted<Str> {
 }
 "#;
 
+const BOUND: &str = r#"
+fn routed(s: Str) -> Untrusted<Str> {
+  model.generate(prompt { instruct "Summarise."; data s }, opts: { model: model.route(tier: frontier) })
+}
+fn session_model(s: Str) -> Untrusted<Str> {
+  model.generate(prompt { instruct "Summarise."; data s }, opts: { model: ModelRef.session })
+}
+fn named(s: Str) -> Untrusted<Str> {
+  model.generate(prompt { instruct "Summarise."; data s }, opts: { model: "m" })
+}
+fn system_secret(s: Str) -> Untrusted<Str> {
+  with { system: prompt { instruct s } } { model.generate(prompt { instruct "Summarise." }, opts: { model: "cloud" }) }
+}
+fn system_local(s: Str) -> Untrusted<Str> {
+  with { system: prompt { instruct s } } { model.generate(prompt { instruct "Summarise." }, opts: { model: "m" }) }
+}
+"#;
+
+/// The guard decides on the model the host will use: a selector it cannot bind to one model
+/// (a route, `ModelRef.session`) leaves the host free to pick a hosted one, so a secret is
+/// refused; a named local model still takes it.
+#[test]
+fn a_secret_reaches_only_a_model_the_request_binds() {
+    let p = support::prepared(BOUND);
+    for entry in ["routed", "session_model"] {
+        let h = host(&["x"]);
+        let f = run_args(&p, entry, vec![support::secret("k")], &h);
+        assert_eq!(kind(&p, &f), "Denied", "{entry}: {}", shown(&p, &f));
+        assert!(h.model_calls().is_empty(), "{entry}");
+    }
+    let h = host(&["x"]);
+    let f = run_args(&p, "named", vec![support::secret("k")], &h);
+    assert!(
+        matches!(f.outcome, Outcome::Returned(_)),
+        "{}",
+        shown(&p, &f)
+    );
+}
+
+/// A frame setting the host builds the request from (`system` here) carries its labels to
+/// the hosted-model gate.
+#[test]
+fn a_labelled_frame_setting_reaches_no_hosted_model() {
+    let p = support::prepared(BOUND);
+    let h = host(&["x"]);
+    let f = run_args(&p, "system_secret", vec![support::secret("k")], &h);
+    assert_eq!(kind(&p, &f), "Denied", "{}", shown(&p, &f));
+    assert!(h.model_calls().is_empty());
+    let h = host(&["x"]);
+    let f = run_args(&p, "system_local", vec![support::secret("k")], &h);
+    assert!(
+        matches!(f.outcome, Outcome::Returned(_)),
+        "{}",
+        shown(&p, &f)
+    );
+    assert!(
+        h.model_calls()[0].secret,
+        "the local call is flagged secret"
+    );
+}
+
 /// A model output derived from a secret is secret; a secret never reaches a hosted model
 /// (`Denied { by: secrecy }`, before any call) nor leaves a frame without `secrets`.
 #[test]

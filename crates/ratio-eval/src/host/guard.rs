@@ -346,17 +346,45 @@ impl Guard {
             .is_some_and(|c| c.location == Location::Local)
     }
 
-    /// Checks a model request and sets its secrecy flag: a labelled prompt or option may
-    /// reach a local model only.
+    /// Whether `model` is the model the host will use for a request with `options` in `frame`,
+    /// and local: the selector the host reads (`opts.model`, else the frame's `model`) must name
+    /// exactly `model`, so the guard decides on the one identity the host resolves. A selector
+    /// that names no model here (`ModelRef.session`, `inherit`, `Routed`) or another model leaves
+    /// the host free to resolve it otherwise: it counts as hosted (fail closed).
+    fn is_bound_local(
+        &self,
+        frame: &FrameCtx,
+        options: &[(Arc<str>, Value)],
+        model: Option<&ModelRef>,
+    ) -> bool {
+        let selector = options
+            .iter()
+            .find(|(n, _)| &**n == "opts")
+            .and_then(|(_, o)| o.field("model"))
+            .filter(|m| !m.is_none())
+            .or_else(|| frame.settings.model.clone().filter(|m| !m.is_none()));
+        let bound = match (&selector, model) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(s), Some(m)) => super::bridge::model_name(s).as_deref() == Some(&*m.0),
+        };
+        bound && self.is_local(frame, model)
+    }
+
+    /// Checks a model request and sets its secrecy flag: a labelled prompt, option or frame
+    /// setting (`system`, `thinking`, `sampling`, `effort`, `model`) may reach a local model
+    /// only, and only one the request binds ([`Guard::is_bound_local`]).
     ///
     /// # Errors
     ///
     /// `Denied { by: secrecy }` for a secret sent to a hosted model.
     pub fn check_model(&self, frame: &FrameCtx, req: &mut ModelRequest) -> Result<(), HostError> {
         no_prompts(&req.builtin, named(&req.options))?;
-        let labels = req.rendered.labels() | labels_of(req.options.iter().map(|(_, v)| v));
+        let labels = req.rendered.labels()
+            | labels_of(req.options.iter().map(|(_, v)| v))
+            | frame.settings.model_labels();
         req.secret = !labels.is_empty();
-        if req.secret && !self.is_local(frame, Some(&req.model)) {
+        if req.secret && !self.is_bound_local(frame, &req.options, Some(&req.model)) {
             return Err(refusal(&format!("the hosted model `{}`", req.model.0)));
         }
         Ok(())
@@ -625,12 +653,28 @@ impl Host for Guard {
         if let Err(e) = Guard::check_chat(&mut req) {
             return refused(e);
         }
+        // The conversation the guard checks is the one the host is told: a `conv` among the
+        // request's options must name exactly it (no other conversation can be resolved from
+        // them; a value that is no conversation id is refused too).
+        let mismatched = req
+            .options
+            .iter()
+            .find(|(n, _)| &**n == "conv")
+            .is_some_and(|(_, v)| v.as_int().and_then(|c| u64::try_from(c).ok()) != Some(conv.0));
+        if mismatched {
+            return refused(HostError::Invalid {
+                message: format!(
+                    "`{}` on a conversation its `conv` does not name",
+                    req.builtin
+                ),
+            });
+        }
         let conv_labelled = self
             .inner
             .conversation_labels(&frame, conv)
             .map_or(true, |l| !l.is_empty());
-        req.secret |= conv_labelled;
-        if req.secret && !self.is_local(&frame, req.model.as_ref()) {
+        req.secret |= conv_labelled || !frame.settings.model_labels().is_empty();
+        if req.secret && !self.is_bound_local(&frame, &req.options, req.model.as_ref()) {
             return refused(refusal("a hosted model"));
         }
         // A request that names the tools it offers (`model.chat_as`'s none, or a `model.chat`'s
