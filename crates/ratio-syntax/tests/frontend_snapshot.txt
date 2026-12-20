@@ -4324,6 +4324,10 @@ taint/err-cascade-calls.ratio@1/3 tokens=a573a356c7fc978f tree=9fed88b0f2d19e40 
 taint/err-cascade-calls.ratio@2/3 tokens=ca0538a00942e020 tree=1f313e7288b36441 dump=5fe3806c766bb5d2 print=0a9aee9b4eaac389
   lex L0014 Span { start: 579, end: 579, line: 17, col: 45, end_line: 17, end_col: 45 } `{` is never closed
   parse L0014 Span { start: 579, end: 579, line: 17, col: 45, end_line: 17, end_col: 45 } `{` is never closed
+taint/err-commitment-key.ratio tokens=a5c39ca5e16bf4dc tree=0080d0e3c5a81c3e dump=e440c06e4be9548c print=e0e62038a1a6c73d
+taint/err-commitment-key.ratio@1/3 tokens=b79961f516e13631 tree=a053d7b169891dab dump=a6fa309a4bc144db print=cbf29ce484222325
+taint/err-commitment-key.ratio@2/3 tokens=921f03ee20dac5a0 tree=76534573ae1726e4 dump=eacd4c765fa1e9af print=3ebc562d62aa767f
+  parse P0001 Span { start: 643, end: 643, line: 14, col: 30, end_line: 14, end_col: 30 } expected a type, found the end of the file
 taint/err-needs-lookup-answer.ratio tokens=c95ade4948576226 tree=5c15589998d6fd18 dump=4866bd498138c519 print=8b636d09004afad8
 taint/err-needs-lookup-answer.ratio@1/3 tokens=322400373591ac7d tree=55bf48f3f0111a5c dump=a6fa309a4bc144db print=cbf29ce484222325
 taint/err-needs-lookup-answer.ratio@2/3 tokens=3b7be6cc530ff26a tree=0c283b0ac3a2368d dump=16e56ae3a1744798 print=c3ca8187f7a5fa29

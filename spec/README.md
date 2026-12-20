@@ -22,7 +22,10 @@ version 2.
   agent stated, through `trust` and through a parameter that reaches one. Host API 8: the
   `commitments` operation family and the frame's commitment authority.
 - **Compatibility.** Additive: `commitments` is a new standard module name (a local of that name
-  still shadows it), no existing program, IR hash or tape changes.
+  still shadows it) and no program's meaning changes. A package's own hash is unchanged, but the
+  prelude grew, so closure and program hashes (and with them suite scorer hashes) change, as for
+  any standard-library addition; a `Sees` record holds one more optional field (24 bytes more
+  heap where a program builds one).
 
 **Changes in draft 0.51.** Obligations and invariants (R-HL/R6): an obligation check, not a
 verification. New checker codes `C0061` to `C0064` (`C0063` a warning, lint `obligation_guard`);
