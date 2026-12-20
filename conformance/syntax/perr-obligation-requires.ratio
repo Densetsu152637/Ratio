@@ -1,0 +1,4 @@
+// expect: parse-error P0001 at 4:31
+
+// An obligation names its check after `requires`.
+obligation before(write_file) needs ok(path)

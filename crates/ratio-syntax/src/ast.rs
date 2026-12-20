@@ -84,6 +84,9 @@ pub enum ItemKind {
     Prompt(PromptDecl),
     State(StateDecl),
     Test(TestDecl),
+    /// `obligation before(kinds) requires check(args)` or `obligation dominates(effects:
+    /// [kinds]) requires check(args)` (R-HL/R6; chapter 07, *Obligations and invariants*).
+    Obligation(ObligationDecl),
 }
 
 /// `import path [as name] [{ a, b }]`.
@@ -189,6 +192,26 @@ pub struct PromptDecl {
 pub struct StateDecl {
     pub ty: Type,
     pub value: Expr,
+}
+
+/// An obligation (R-HL/R6): every effect site of the declared kinds in the package must be
+/// dominated by a call of `check` with exactly these arguments, whose `Bool` result gates it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObligationDecl {
+    /// `dominates(effects: [...])` rather than `before(...)`: the check must be an
+    /// `@invariant` function.
+    pub dominates: bool,
+    /// The effect kinds, as written: a dotted built-in path (`agents.spawn`), an engine tool's
+    /// name (`write_file`) or an effect class (`write`).
+    pub kinds: Vec<Vec<Ident>>,
+    /// Each kind's roles, by index into `kinds`: `write_file(path: file, content: change)`
+    /// names which pinned argument each parameter of the effect must be (`None` when the kind
+    /// names none).
+    pub roles: Vec<Option<Vec<Arg>>>,
+    /// The check's name.
+    pub check: Ident,
+    /// The pinned argument expressions.
+    pub args: Vec<Arg>,
 }
 
 /// `test "name" { … }`.

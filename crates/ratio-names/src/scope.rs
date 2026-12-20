@@ -112,7 +112,7 @@ fn exports(module: &LoadedModule) -> HashMap<&str, (usize, bool)> {
     found
 }
 
-/// The name a declaration defines (imports, `state` and tests define none).
+/// The name a declaration defines (imports, `state`, tests and obligations define none).
 fn item_name(kind: &ItemKind) -> Option<&Ident> {
     match kind {
         ItemKind::Type(decl) => Some(&decl.name),
@@ -121,7 +121,9 @@ fn item_name(kind: &ItemKind) -> Option<&Ident> {
         ItemKind::Fn(decl) => Some(&decl.name),
         ItemKind::Harness(decl) => Some(&decl.name),
         ItemKind::Prompt(decl) => Some(&decl.name),
-        ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) => None,
+        ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {
+            None
+        }
     }
 }
 

@@ -46,6 +46,14 @@ pub(super) fn tool_head_ahead(s: &str) -> bool {
     skip_trivia(s.get(len..).unwrap_or("")).starts_with('(')
 }
 
+/// `before (` or `dominates (` next: an obligation's head (R-HL/R6).
+pub(super) fn obligation_head_ahead(s: &str) -> bool {
+    let len = s.chars().take_while(|c| is_ident_continue(*c)).count();
+    let word = s.get(..len).unwrap_or("");
+    matches!(word, "before" | "dominates")
+        && skip_trivia(s.get(len..).unwrap_or("")).starts_with('(')
+}
+
 /// `name :` (a parameter) as opposed to a type.
 pub(super) fn named_param(s: &str) -> bool {
     if !s.starts_with(is_ident_start) {

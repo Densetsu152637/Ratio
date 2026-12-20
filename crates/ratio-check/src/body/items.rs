@@ -104,7 +104,11 @@ impl Checker<'_> {
                 let mut b = Body::new(module, Ret::Forbidden);
                 self.block(&mut b, &decl.body, None);
             }
-            ItemKind::Import(_) | ItemKind::Type(_) | ItemKind::Enum(_) => {}
+            // An obligation's rules run after the analysis (`obligation`).
+            ItemKind::Import(_)
+            | ItemKind::Type(_)
+            | ItemKind::Enum(_)
+            | ItemKind::Obligation(_) => {}
         }
     }
 

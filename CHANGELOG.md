@@ -5,13 +5,26 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
 
 ## 0.8.0 (unreleased)
 
-Spec drafts 0.48 to 0.50. A minor version: new public API (`Prepared::enum_value`, Ratio tools), `HOST_API_VERSION` 7
+Spec drafts 0.48 to 0.51. A minor version: new public API (`Prepared::enum_value`, Ratio tools), `HOST_API_VERSION` 7
 (the hard thinking cap in 6 and Ratio tools in 7, each a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
 to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
 `context.pending` (an empty list when nothing is pending).
 
 ### Added
 
+- Obligations and invariants (R-HL/R6, spec draft 0.51), an obligation check rather than a
+  verification: `obligation before(write_file | …) requires check(args)` and
+  `obligation dominates(effects: […]) requires verify(args)` with `@invariant fn verify`. The
+  checker requires a gate of the check with exactly the pinned arguments to dominate every effect
+  site of the declared kinds on the structured tree, never inside a `try` body and never with its
+  `Bool` ignored, with every operand of the effect a value the gate checked (`C0061`, `C0062`); warns in such packages where a constant, a closure capturing
+  one, or a model call decides a skip, a `raise`, a `tools.refuse` or an effect (`C0063`, lint
+  `obligation_guard`); and checks `meta { canary: "<suite>" }` (`C0064`). Each package's
+  guarantees (obligations hashed with their check's region, invariant regions, `@exempt` opt-outs,
+  the canary) are in `Checked::guarantees` and the canonical IR (an additive `guarantee` line);
+  `ratio_check::weakenings` compares a base with a patched version (set inclusion: a patch keeps
+  every guarantee and adds no opt-out). `Checked::verdicts` gives each package's discharged,
+  assumed and uncovered lists. No host, tape or existing hash changes.
 - Ratio tools (R-HL/S1, spec draft 0.50): a harness declared with `tool` (`pub tool name(…) -> R`)
   is a tool a model calls, named `ratio__<package>__<tool>`. Checked statically for every source
   (`C0060`: `pub`, not an entry, `run_harness`'s parameter rules, a result with a JSON form and

@@ -4,8 +4,8 @@
 use super::{ITEM_WORDS, Parser, point};
 use crate::ast::{
     Attribute, Block, ConstDecl, EnumDecl, FnDecl, HarnessDecl, Ident, Import, ImportPath, Item,
-    ItemKind, Param, PromptDecl, SourceName, StateDecl, StmtKind, StringLit, TestDecl, Type,
-    TypeDecl, Variant,
+    ItemKind, ObligationDecl, Param, PromptDecl, SourceName, StateDecl, StmtKind, StringLit,
+    TestDecl, Type, TypeDecl, Variant,
 };
 use crate::diag::Code;
 use crate::token::{BraceKind, Contextual, Keyword, TokenKind};
@@ -42,6 +42,9 @@ impl Parser {
             TokenKind::Contextual(Contextual::Tool) => ItemKind::Harness(self.harness_decl(true)),
             TokenKind::Keyword(Keyword::Prompt) => ItemKind::Prompt(self.prompt_decl()),
             TokenKind::Contextual(Contextual::State) => ItemKind::State(self.state_decl()),
+            TokenKind::Contextual(Contextual::Obligation) => {
+                ItemKind::Obligation(self.obligation_decl())
+            }
             TokenKind::Keyword(Keyword::Test) => {
                 if public || !attrs.is_empty() {
                     self.report(
@@ -150,6 +153,79 @@ impl Parser {
             parts,
             version,
             span: self.finish(start),
+        }
+    }
+
+    /// `obligation before(k | …) requires check(args)` or `obligation dominates(effects: [k, …])
+    /// requires check(args)` (R-HL/R6). The words `before`, `dominates`, `effects` and
+    /// `requires` are names the parser reads by their text, so none is reserved.
+    fn obligation_decl(&mut self) -> ObligationDecl {
+        self.bump();
+        let head = self.ident("`before` or `dominates`");
+        let dominates = head.name == "dominates";
+        let mut kinds = Vec::new();
+        let mut roles: Vec<Option<Vec<crate::ast::Arg>>> = Vec::new();
+        if self.expect(&TokenKind::LParen, "`(`") {
+            if dominates {
+                let label = self.ident("`effects`");
+                if label.name != "effects" {
+                    self.report(
+                        Code::UnexpectedToken,
+                        "expected `effects: [...]` in `dominates(...)`",
+                        label.span,
+                    );
+                }
+                self.expect(&TokenKind::Colon, "`:`");
+                if self.expect(&TokenKind::LBracket, "`[`") {
+                    let read = self.comma_list(&TokenKind::RBracket, true, "effect lists", |p| {
+                        let path = p.name_path(None, "an effect kind");
+                        let role = p.at(&TokenKind::LParen).then(|| p.call_args());
+                        Some((path, role))
+                    });
+                    for (path, role) in read {
+                        kinds.push(path);
+                        roles.push(role);
+                    }
+                    self.close(&TokenKind::RBracket, "`,` or `]`");
+                }
+            } else {
+                kinds.push(self.name_path(None, "an effect kind"));
+                roles.push(self.at(&TokenKind::LParen).then(|| self.call_args()));
+                while self.eat(&TokenKind::Pipe) {
+                    kinds.push(self.name_path(None, "an effect kind"));
+                    roles.push(self.at(&TokenKind::LParen).then(|| self.call_args()));
+                }
+            }
+            self.close(&TokenKind::RParen, "`|` or `)`");
+        }
+        if kinds.is_empty() {
+            self.report(
+                Code::UnexpectedToken,
+                "an obligation names at least one effect kind",
+                head.span,
+            );
+        }
+        let word = self.ident("`requires`");
+        if word.name != "requires" {
+            self.report(
+                Code::UnexpectedToken,
+                "expected `requires` and the check after the effect kinds",
+                word.span,
+            );
+        }
+        let check = self.ident("the check's name");
+        let args = if self.at(&TokenKind::LParen) {
+            self.call_args()
+        } else {
+            self.expected("`(` and the check's arguments");
+            Vec::new()
+        };
+        ObligationDecl {
+            dominates,
+            kinds,
+            roles,
+            check,
+            args,
         }
     }
 

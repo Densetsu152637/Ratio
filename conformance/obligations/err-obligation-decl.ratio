@@ -1,0 +1,49 @@
+// expect: check-error C0061 at 19:19
+// expect: check-error C0061 at 21:40
+// expect: check-error C0061 at 23:35
+// expect: check-error C0061 at 25:55
+// expect: check-error C0061 at 27:19
+// expect: check-error C0061 at 27:43
+// expect: check-error C0061 at 29:1
+// expect: check-error C0061 at 29:23
+// expect: check-error C0061 at 31:1
+// expect: check-error C0061 at 34:1
+// expect: check-error C0061 at 41:30
+// expect: check-error C0061 at 43:25
+// expect: check-error C0061 at 45:36
+// expect: check-error C0061 at 47:29
+// expect: check-error C0061 at 49:19
+
+// RR6-O1: what a malformed obligation or obligation attribute is refused for.
+
+obligation before(read_nothing) requires ok(file)
+
+obligation before(write_file) requires missing(file)
+
+obligation before(write) requires counts(file)
+
+obligation dominates(effects: [run_command]) requires ok(file)
+
+obligation before(write_file) requires ok(text.trim(file))
+
+pub obligation before(write_file) requires ok(file)
+
+@invariant
+const LIMIT = 3
+
+@exempt(nothing)
+fn helper() -> () {}
+
+fn ok(file: Str) -> Bool { not text.is_empty(file) }
+
+fn counts(file: Str) -> Int { text.len(file) }
+
+obligation before(write_file(target: file)) requires ok(file)
+
+obligation before(write(path: file)) requires ok(file)
+
+obligation before(write_file(path: other)) requires ok(file)
+
+obligation before(edit_file(old: file)) requires ok(file)
+
+obligation before(write_file) requires ok(file)
