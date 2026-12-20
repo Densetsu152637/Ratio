@@ -53,7 +53,7 @@ use crate::machine::Cx;
 use crate::plist::List;
 use crate::prepare::Prepared;
 use crate::prompt::framing;
-use crate::value::{Fault, Repr, Value};
+use crate::value::{Fault, Repr, Section, Value};
 
 /// The most bytes of haystack (all of a call's sections together).
 pub(crate) const MAX_HAYSTACK_BYTES: u64 = 4 * 1024 * 1024;
@@ -293,16 +293,18 @@ pub(crate) fn pattern(quote: &str, o: &Opts) -> Pat {
 
 /// The failure function of `p`.
 fn failure(p: &[char]) -> Vec<usize> {
-    let mut f = vec![0usize; p.len()];
+    let mut f: Vec<usize> = Vec::with_capacity(p.len());
     let mut k = 0usize;
-    for i in 1..p.len() {
-        while k > 0 && p[i] != p[k] {
-            k = f[k - 1];
+    for (i, c) in p.iter().enumerate() {
+        if i > 0 {
+            while k > 0 && p.get(k) != Some(c) {
+                k = f.get(k - 1).copied().unwrap_or(0);
+            }
+            if p.get(k) == Some(c) {
+                k += 1;
+            }
         }
-        if p[i] == p[k] {
-            k += 1;
-        }
-        f[i] = k;
+        f.push(k);
     }
     f
 }
@@ -310,12 +312,15 @@ fn failure(p: &[char]) -> Vec<usize> {
 /// The start of every occurrence of `p` in `h`, overlapping ones included, at most `cap`.
 fn find_all(h: &[char], p: &[char], fail: &[usize], cap: usize) -> Vec<usize> {
     let mut out = Vec::new();
+    if p.is_empty() {
+        return out;
+    }
     let mut k = 0usize;
     for (i, c) in h.iter().enumerate() {
-        while k > 0 && (k == p.len() || p[k] != *c) {
-            k = fail[k - 1];
+        while k > 0 && p.get(k) != Some(c) {
+            k = fail.get(k - 1).copied().unwrap_or(0);
         }
-        if p[k] == *c {
+        if p.get(k) == Some(c) {
             k += 1;
         }
         if k == p.len() {
@@ -404,34 +409,37 @@ pub(crate) fn locate(hays: &[Source<'_>], quotes: &[&str], o: &Opts) -> Vec<Foun
     prepared
         .iter()
         .zip(hits)
-        .map(|(p, per)| {
-            if let Some(m) = p.miss {
-                return Found::Miss(m);
-            }
-            let found: Vec<usize> = per
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| !m.is_empty())
-                .map(|(i, _)| i)
-                .collect();
-            let Some(&source) = found.first() else {
-                return Found::Miss(Miss::NotFound);
-            };
-            let (&start, &end) = per[source].iter().next().unwrap_or((&0, &0));
-            let matches = per
-                .iter()
-                .map(BTreeMap::len)
-                .sum::<usize>()
-                .min(MAX_MATCHES);
-            Found::Hit(Hit {
-                source,
-                start,
-                end,
-                found,
-                matches,
-            })
-        })
+        .map(|(p, per)| found_of(p, &per))
         .collect()
+}
+
+/// What one quote found: its miss, or its hit in the first haystack that holds it.
+fn found_of(p: &Pat, per: &[BTreeMap<usize, usize>]) -> Found {
+    if let Some(m) = p.miss {
+        return Found::Miss(m);
+    }
+    let found: Vec<usize> = per
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    let Some(&source) = found.first() else {
+        return Found::Miss(Miss::NotFound);
+    };
+    let (&start, &end) = per[source].iter().next().unwrap_or((&0, &0));
+    let matches = per
+        .iter()
+        .map(BTreeMap::len)
+        .sum::<usize>()
+        .min(MAX_MATCHES);
+    Found::Hit(Hit {
+        source,
+        start,
+        end,
+        found,
+        matches,
+    })
 }
 
 /// The characters `start..end` of `text`.
@@ -601,16 +609,78 @@ fn read_options(c: &Ctx, labels: Labels) -> Result<(Opts, bool, Option<Vec<Strin
     Ok((o, repair, ground))
 }
 
+/// The text `data` sections of a prompt as haystacks, each as the model sees it.
+fn data_candidates(
+    c: &Ctx,
+    heap: &Heap,
+    own: Labels,
+    sections: &[Section],
+) -> Result<Vec<Hay>, RtError> {
+    let mut candidates = Vec::new();
+    for s in sections {
+        if s.kind != SectionKind::Data || s.format.is_some() {
+            continue;
+        }
+        let Some(text) = s.values.first().and_then(Value::as_text) else {
+            continue;
+        };
+        let label = s
+            .values
+            .get(1)
+            .and_then(Value::as_text)
+            .unwrap_or("data")
+            .to_owned();
+        let labels = s.values.iter().fold(own, |l, x| l | x.quick());
+        let kept = match s.kept {
+            Some(k) if k <= text.len() && text.is_char_boundary(k) => &text[..k],
+            _ => text,
+        };
+        let value = Value::new_text(heap, kept.to_owned())
+            .map_err(|f| util::fault(c, f, labels))?
+            .with_labels(labels);
+        candidates.push(Hay { label, text: value });
+    }
+    Ok(candidates)
+}
+
+/// The candidates that are evidence: all of one, or those `quote.ground` names.
+fn grounded(
+    bad: &dyn Fn(&str) -> RtError,
+    candidates: Vec<Hay>,
+    ground: Option<Vec<String>>,
+) -> Result<Vec<Hay>, RtError> {
+    match ground {
+        None if candidates.len() >= 2 => Err(bad(
+            "the prompt has several text `data` sections: `quote.ground` must name the ones that are evidence",
+        )),
+        None => Ok(candidates),
+        Some(names) => {
+            if names.is_empty() {
+                return Err(bad("`quote.ground` names no section"));
+            }
+            if let Some(n) = names
+                .iter()
+                .find(|n| !candidates.iter().any(|h| h.label == **n))
+            {
+                return Err(bad(&format!(
+                    "`quote.ground` names `{}`, which is no text `data` section of the prompt",
+                    cut(n)
+                )));
+            }
+            Ok(candidates
+                .into_iter()
+                .filter(|h| names.contains(&h.label))
+                .collect())
+        }
+    }
+}
+
 /// The plan of a call whose result type is `ty`, or `None` when `ty` holds no `Quote`.
 ///
 /// # Errors
 ///
 /// `Invalid`, before any model call: a call that cannot check a quote with a `Quote` in its
 /// type, evidence that is missing or not named, options out of range, or too much evidence.
-#[allow(
-    clippy::too_many_lines,
-    reason = "validates every option of the call in the spec's order, then plans the check"
-)]
 pub(crate) fn plan(
     c: &Ctx,
     heap: &Heap,
@@ -649,64 +719,13 @@ pub(crate) fn plan(
             let Repr::Prompt(pd) = &p.repr else {
                 return Err(bad("a `Quote` needs a prompt with `data` sections"));
             };
-            let own = p.labels();
-            let mut candidates: Vec<Hay> = Vec::new();
-            for s in &pd.sections {
-                if s.kind != SectionKind::Data || s.format.is_some() {
-                    continue;
-                }
-                let Some(text) = s.values.first().and_then(Value::as_text) else {
-                    continue;
-                };
-                let label = s
-                    .values
-                    .get(1)
-                    .and_then(Value::as_text)
-                    .unwrap_or("data")
-                    .to_owned();
-                let labels = s.values.iter().fold(own, |l, x| l | x.quick());
-                let kept = match s.kept {
-                    Some(k) if k <= text.len() && text.is_char_boundary(k) => &text[..k],
-                    _ => text,
-                };
-                let value = Value::new_text(heap, kept.to_owned())
-                    .map_err(|f| util::fault(c, f, labels))?
-                    .with_labels(labels);
-                candidates.push(Hay { label, text: value });
-            }
+            let candidates = data_candidates(c, heap, p.labels(), &pd.sections)?;
             if candidates.is_empty() {
                 return Err(bad(
-                    "the result type holds a `Quote` and the prompt has no text `data` section \
-                     to check it against",
+                    "the result type holds a `Quote` and the prompt has no text `data` section to check it against",
                 ));
             }
-            match ground {
-                None if candidates.len() >= 2 => {
-                    return Err(bad(
-                        "the prompt has several text `data` sections: `quote.ground` must name \
-                         the ones that are evidence",
-                    ));
-                }
-                None => hays = candidates,
-                Some(names) => {
-                    if names.is_empty() {
-                        return Err(bad("`quote.ground` names no section"));
-                    }
-                    for n in &names {
-                        if !candidates.iter().any(|h| h.label == *n) {
-                            return Err(bad(&format!(
-                                "`quote.ground` names `{}`, which is no text `data` section of \
-                                 the prompt",
-                                cut(n)
-                            )));
-                        }
-                    }
-                    hays = candidates
-                        .into_iter()
-                        .filter(|h| names.contains(&h.label))
-                        .collect();
-                }
-            }
+            hays = grounded(&bad, candidates, ground)?;
         }
     }
     let bytes = hays_bytes(&hays);
@@ -748,7 +767,7 @@ pub(crate) fn plan_of(c: &Ctx, hays: Vec<Hay>) -> Result<Arc<Plan>, RtError> {
     let bytes = hays_bytes(&hays);
     if bytes > MAX_HAYSTACK_BYTES {
         return Err(bad(&format!(
-            "the evidence is {bytes} bytes, over the {MAX_HAYSTACK_BYTES} a `Quote` is checked              against"
+            "the evidence is {bytes} bytes, over the {MAX_HAYSTACK_BYTES} a `Quote` is checked against"
         )));
     }
     Ok(Arc::new(Plan {

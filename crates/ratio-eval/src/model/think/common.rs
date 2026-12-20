@@ -113,3 +113,50 @@ pub(super) fn stopping(
         converged: f("converged").and_then(|v| float_of(&v)),
     })
 }
+
+/// The nodes of a search, addressed by the ids [`Arena::push`] issued.
+///
+/// Nodes are only ever added, so an id the arena issued stays valid for its whole life, and
+/// every id a search holds came from the arena; that invariant is the one place indexing is
+/// allowed.
+#[derive(Debug)]
+pub(super) struct Arena<T>(Vec<T>);
+
+impl<T> Arena<T> {
+    /// An arena holding its root, id 0.
+    pub(super) fn new(root: T) -> Self {
+        Self(vec![root])
+    }
+
+    /// Adds a node and returns its id.
+    pub(super) fn push(&mut self, node: T) -> usize {
+        self.0.push(node);
+        self.0.len() - 1
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.0.iter()
+    }
+}
+
+impl<T> std::ops::Index<usize> for Arena<T> {
+    type Output = T;
+
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ids come from `push`; see the type"
+    )]
+    fn index(&self, id: usize) -> &T {
+        &self.0[id]
+    }
+}
+
+impl<T> std::ops::IndexMut<usize> for Arena<T> {
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ids come from `push`; see the type"
+    )]
+    fn index_mut(&mut self, id: usize) -> &mut T {
+        &mut self.0[id]
+    }
+}

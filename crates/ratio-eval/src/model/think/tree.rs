@@ -2,7 +2,7 @@
 
 use std::fmt::Debug;
 
-use super::common::{Args, at, bad, fault, float_of, int_arg, list};
+use super::common::{Arena, Args, at, bad, fault, float_of, int_arg, list};
 use super::labelling::Labelling;
 use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::RtError;
@@ -35,12 +35,12 @@ pub(crate) fn tree_search(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>,
         beam: beam.and_then(|b| usize::try_from(b).ok()),
         max_nodes,
         max_depth,
-        nodes: vec![TNode {
+        nodes: Arena::new(TNode {
             value: root,
             parent: None,
             depth: 0,
             score: 0.0,
-        }],
+        }),
         frontier: Vec::new(),
         expanded: 0,
         st: TreeSt::Goal(0),
@@ -77,7 +77,7 @@ struct Tree {
     beam: Option<usize>,
     max_nodes: i64,
     max_depth: i64,
-    nodes: Vec<TNode>,
+    nodes: Arena<TNode>,
     frontier: Vec<usize>,
     expanded: i64,
     st: TreeSt,
@@ -222,13 +222,13 @@ impl Task for Tree {
                 let parent = self.expanding;
                 let depth = self.nodes[parent].depth + 1;
                 for c in v.elements().unwrap_or_default() {
-                    self.nodes.push(TNode {
+                    let id = self.nodes.push(TNode {
                         value: c,
                         parent: Some(parent),
                         depth,
                         score: 0.0,
                     });
-                    self.children.push(self.nodes.len() - 1);
+                    self.children.push(id);
                 }
                 self.step(cx)
             }

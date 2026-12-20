@@ -2,7 +2,7 @@
 
 use std::fmt::Debug;
 
-use super::common::{Args, at, bad, fault, float_of, int_arg, list};
+use super::common::{Arena, Args, at, bad, fault, float_of, int_arg, list};
 use super::labelling::Labelling;
 use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::RtError;
@@ -21,13 +21,13 @@ pub(crate) fn mcts(cx: &mut Cx<'_>, args: &Args) -> Result<Box<dyn Task>, RtErro
         rollout: at(args, 2).unwrap_or_default(),
         iterations,
         exploration,
-        nodes: vec![MNode {
+        nodes: Arena::new(MNode {
             value: at(args, 0).unwrap_or_default(),
             parent: None,
             children: None,
             visits: 0,
             total: 0.0,
-        }],
+        }),
         done: 0,
         expanded: 0,
         leaf: 0,
@@ -50,7 +50,7 @@ struct Mcts {
     rollout: Value,
     iterations: i64,
     exploration: f64,
-    nodes: Vec<MNode>,
+    nodes: Arena<MNode>,
     done: i64,
     expanded: i64,
     leaf: usize,
@@ -153,14 +153,13 @@ impl Task for Mcts {
             let i = self.leaf;
             let mut kids = Vec::new();
             for c in v.elements().unwrap_or_default() {
-                self.nodes.push(MNode {
+                kids.push(self.nodes.push(MNode {
                     value: c,
                     parent: Some(i),
                     children: None,
                     visits: 0,
                     total: 0.0,
-                });
-                kids.push(self.nodes.len() - 1);
+                }));
             }
             let target = kids.first().copied().unwrap_or(i);
             self.nodes[i].children = Some(kids);
