@@ -417,70 +417,12 @@ impl Checker<'_> {
             let last = i + 1 == stmts.len();
             match &stmt.kind {
                 ast::StmtKind::Bind { pattern, value } => {
-                    let t = self.expr(b, value, None);
-                    let Some(found) = self.chain_kind_of(t) else {
-                        let resolved = self.types.resolve(t);
-                        if resolved != TypeId::ERROR {
-                            let shown = self.types.display(t);
-                            self.report(
-                                b.origin(),
-                                Code::ChainKind,
-                                value.span,
-                                format!(
-                                    "a bind's source is a `Result` or an option, not `{shown}`"
-                                ),
-                            );
-                        }
-                        return TypeId::ERROR;
-                    };
-                    let chain = kind.unwrap_or(found);
-                    if found != chain {
-                        self.report(
-                            b.origin(),
-                            Code::ChainKind,
-                            value.span,
-                            format!(
-                                "this chain block chains {} (its first bind's), not {}: convert \
-                                 with `.ok()` or `.ok_or(err)`",
-                                chain.name(),
-                                found.name()
-                            ),
-                        );
-                        return TypeId::ERROR;
-                    }
-                    // What was dropped before the first bind, once the chain's kind is known.
-                    if kind.is_none()
-                        && let Some(Chain::Pending(drops)) = b.chains.last_mut()
-                    {
-                        let drops = std::mem::take(drops);
-                        b.chains.push(Chain::On(chain));
-                        for (t, at) in drops {
-                            self.dropped(b, t, at);
-                        }
-                        b.chains.pop();
-                    }
-                    let module = match chain {
-                        ChainKind::Result => "either",
-                        ChainKind::Option => "maybe",
-                    };
-                    let what = format!("the bind at {}:{}", stmt.span.line, stmt.span.col);
-                    return self.sugar_call(
+                    return self.chain_bind(
                         b,
-                        stmt.span,
-                        (module, "and_then"),
-                        &[
-                            SArg::Typed(t, value.span),
-                            SArg::Lambda(Lambda {
-                                pattern,
-                                body: LambdaBody::Chain {
-                                    stmts: &stmts[i + 1..],
-                                    kind: chain,
-                                    end: stmt.span,
-                                },
-                                what,
-                                reuse: false,
-                            }),
-                        ],
+                        stmt,
+                        (pattern, value),
+                        kind,
+                        &stmts[i + 1..],
                         expected,
                     );
                 }
@@ -503,6 +445,83 @@ impl Checker<'_> {
             "a chain block ends with its value, an expression after its last bind".to_owned(),
         );
         TypeId::ERROR
+    }
+
+    /// One bind of a chain: `either.and_then` (or `maybe.and_then`) of its source with a closure
+    /// of the statements `after` it.
+    fn chain_bind(
+        &mut self,
+        b: &mut Body,
+        stmt: &ast::Stmt,
+        (pattern, value): (&ast::Pattern, &Expr),
+        kind: Option<ChainKind>,
+        after: &[ast::Stmt],
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        let t = self.expr(b, value, None);
+        let Some(found) = self.chain_kind_of(t) else {
+            let resolved = self.types.resolve(t);
+            if resolved != TypeId::ERROR {
+                let shown = self.types.display(t);
+                self.report(
+                    b.origin(),
+                    Code::ChainKind,
+                    value.span,
+                    format!("a bind's source is a `Result` or an option, not `{shown}`"),
+                );
+            }
+            return TypeId::ERROR;
+        };
+        let chain = kind.unwrap_or(found);
+        if found != chain {
+            self.report(
+                b.origin(),
+                Code::ChainKind,
+                value.span,
+                format!(
+                    "this chain block chains {} (its first bind's), not {}: convert \
+                         with `.ok()` or `.ok_or(err)`",
+                    chain.name(),
+                    found.name()
+                ),
+            );
+            return TypeId::ERROR;
+        }
+        // What was dropped before the first bind, once the chain's kind is known.
+        if kind.is_none()
+            && let Some(Chain::Pending(drops)) = b.chains.last_mut()
+        {
+            let drops = std::mem::take(drops);
+            b.chains.push(Chain::On(chain));
+            for (t, at) in drops {
+                self.dropped(b, t, at);
+            }
+            b.chains.pop();
+        }
+        let module = match chain {
+            ChainKind::Result => "either",
+            ChainKind::Option => "maybe",
+        };
+        let what = format!("the bind at {}:{}", stmt.span.line, stmt.span.col);
+        self.sugar_call(
+            b,
+            stmt.span,
+            (module, "and_then"),
+            &[
+                SArg::Typed(t, value.span),
+                SArg::Lambda(Lambda {
+                    pattern,
+                    body: LambdaBody::Chain {
+                        stmts: after,
+                        kind: chain,
+                        end: stmt.span,
+                    },
+                    what,
+                    reuse: false,
+                }),
+            ],
+            expected,
+        )
     }
 
     /// A chain's final expression: `Ok { value: e }` for a `Result` chain, `e` itself for an
