@@ -70,6 +70,7 @@ them.
 | `system` | `TrustedPrompt` | The system prompt of the frame's conversation; trusted text only. On an entry with `context: main`, it replaces the main conversation's system prompt for the turn (the host applies it before the turn's first model call; its kind and digest are on the tape) |
 | `system_append` | `TrustedPrompt` | Only on an entry's own frame with `context: main`, and never with `system`: trusted text the host appends to the main conversation's system prompt for the turn, as a trusted section after its own assembled prompt (what `context.system_default` returns), before the turn's first model call; its kind and digest are on the tape. Never inherited. Anywhere else, or beside `system`, the checker refuses it (`C0046`) and the interpreter raises `Invalid`; labelled or untrusted text is refused as for `system` |
 | `title` | `Str` | Shown on the frame's events, in the transcript and in the Agents panel; defaults to the harness name |
+| `commitments` | `CommitmentView` | The commitment keys the frame may write (chapter 06, `commitments`): `all`, or `CommitmentView.Keys { keys }`; inherited from the caller when absent, and at most the caller's (a wider request is `Denied { by: attenuation }`) |
 | `attended` | `Bool` | `false` makes the frame treat the session as unattended (no questions to the user); `true` is refused if the caller is unattended (with `Denied { by: attenuation }`) |
 
 Tool names in `tools` are resolved by the checker against the tool universe it knows (Imperium's
@@ -144,6 +145,7 @@ by the frame's `sees` capability, a record of booleans:
 | `agents` | `agents.list()`, `agents.status()` reports, `agents.knowledge()` cards |
 | `system_default` | `context.system_default()` |
 | `state` | `state.get()` (writes need `state` and an entry's own frame or its `fork` frames) |
+| `commitments` | `commitments.read()`, on the keys of a `CommitmentView` (`all`, or `CommitmentView.Keys { keys }`) rather than a `Bool`; a read of a key outside them, or by a frame that sees none, is `Denied { by: sees }` (chapter 06, `commitments`) |
 | `secrets` | holding secret-labelled values: receiving them as arguments or results, running effects whose results would carry the label, and taking a cache hit (`cached`, `memo`, `once`) whose value is labelled (chapter 03) |
 
 Defaults: an entry's own frame sees everything; a `fork` frame inherits its caller's `sees`
@@ -188,6 +190,7 @@ per dimension, at frame opening, and again by the engine at every effect.
 | Effort, sampling | As requested | Bounded by budget |
 | Budgets | `min(requested, caller's remaining)` per budget kind | Spending debits every ancestor; unspent returns |
 | `sees` | Requested ∩ caller's | Defaults above |
+| Commitments | Reads: `sees.commitments`, at most the caller's; writes: `commitments`, the caller's or a request within them | A key the caller lacks is `Denied { by: attenuation }`, never dropped (chapter 06, `commitments`) |
 | Depth | Caller's depth + 1 ≤ `limits.depth` | Default limit 8 |
 | Width | ≤ caller's width | Running branches in the frame tree; parked branches hold no slot (chapter 03) |
 | Attended | Caller's and requested | An unattended frame cannot ask the user anything. Frames of a subagent are never attended: a subagent asks its dispatcher by raising `Question` |
