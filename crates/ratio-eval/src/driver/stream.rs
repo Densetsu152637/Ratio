@@ -110,10 +110,9 @@ impl Scheduler {
     }
 
     /// A polled stream that was open a moment ago is gone: fatal, as for a control without one.
-    fn stream_lost(&mut self, id: TaskId) -> bool {
+    fn stream_lost(&mut self, id: TaskId) {
         let e = self.fatal("a polled stream was not open");
         self.resume(id, Err(e));
-        true
     }
 
     /// Polls the open stream of a task in `State::Streaming`; whether it progressed.
@@ -126,84 +125,100 @@ impl Scheduler {
             .as_mut()
             .is_some_and(|b| b.as_mut().poll(cx).is_ready())
         {
-            // The cancelled request was not ended within the grace: charged all it held, and
-            // taped so (a replay charges the same).
-            let Some(s) = self.tasks[id].stream.take() else {
-                return self.stream_lost(id);
-            };
-            let usage = self.close_held(&s);
-            let outcome = if s.overrun {
-                Err(overrun())
-            } else {
-                Ok(Finish::Cancelled)
-            };
-            self.stream_entry(&s, &outcome, usage);
-            let c = match outcome {
-                Ok(_) => Closed::End(StreamEnd {
-                    usage,
-                    finish: Finish::Cancelled,
-                }),
-                Err(e) => Closed::Failed(e),
-            };
-            self.answer_end(id, &s, c);
+            self.stream_overdue(id);
             return true;
         }
         let Poll::Ready(item) = s.stream.poll_next(cx) else {
             return false;
         };
         match item {
-            StreamItem::Delta(d) => {
-                if s.cancelling || s.overrun {
-                    // Deltas after the cancellation are discarded.
-                    self.tasks[id].state = State::Streaming;
-                    return true;
-                }
-                s.bytes = s.bytes.saturating_add(d.value.len());
-                s.deltas.push(d.clone());
-                if s.deltas.len() > MAX_STREAM_DELTAS || s.bytes > MAX_STREAM_BYTES {
-                    s.deltas.pop();
-                    s.overrun = true;
-                    s.token.cancel();
-                    let bound = self.stream_grace();
-                    if let Some(s) = self.tasks[id].stream.as_mut() {
-                        s.bound = bound;
-                    }
-                    self.tasks[id].state = State::Streaming;
-                    return true;
-                }
-                let v = Value::text(&d.value).with_labels(d.labels);
-                self.tasks[id].state = State::Ready;
-                if let Some(m) = &mut self.tasks[id].machine {
-                    m.resume_effect(Ok(v));
-                }
-            }
-            StreamItem::End(end) => {
-                let Some(s) = self.tasks[id].stream.take() else {
-                    return self.stream_lost(id);
-                };
-                self.close_stream(&s, end.usage);
-                if s.overrun {
-                    let e = overrun();
-                    self.stream_entry(&s, &Err(e.clone()), end.usage);
-                    self.answer_end(id, &s, Closed::Failed(e));
-                } else {
-                    self.stream_entry(&s, &Ok(end.finish), end.usage);
-                    self.answer_end(id, &s, Closed::End(end));
-                }
-            }
-            StreamItem::Failed(e, usage) => {
-                // A failure is charged what the host reports, or the text it delivered.
-                let Some(s) = self.tasks[id].stream.take() else {
-                    return self.stream_lost(id);
-                };
-                let usage = usage.unwrap_or_else(|| delivered(&s));
-                self.close_stream(&s, usage);
-                let e = if s.overrun { overrun() } else { e };
-                self.stream_entry(&s, &Err(e.clone()), usage);
-                self.answer_end(id, &s, Closed::Failed(e));
-            }
+            StreamItem::Delta(d) => self.stream_delta(id, &d),
+            StreamItem::End(end) => self.stream_ended(id, end),
+            StreamItem::Failed(e, usage) => self.stream_failed(id, e, usage),
         }
         true
+    }
+
+    /// The cancelled request was not ended within the grace: charged all it held, and taped so
+    /// (a replay charges the same).
+    fn stream_overdue(&mut self, id: TaskId) {
+        let Some(s) = self.tasks[id].stream.take() else {
+            return self.stream_lost(id);
+        };
+        let usage = self.close_held(&s);
+        let outcome = if s.overrun {
+            Err(overrun())
+        } else {
+            Ok(Finish::Cancelled)
+        };
+        self.stream_entry(&s, &outcome, usage);
+        let c = match outcome {
+            Ok(_) => Closed::End(StreamEnd {
+                usage,
+                finish: Finish::Cancelled,
+            }),
+            Err(e) => Closed::Failed(e),
+        };
+        self.answer_end(id, &s, c);
+    }
+
+    /// A delta of the open stream: handed to the branch, or discarded after a cancellation,
+    /// or the overrun of the stream's bounds, which cancels it.
+    fn stream_delta(&mut self, id: TaskId, d: &Labelled<String>) {
+        let Some(s) = self.tasks[id].stream.as_mut() else {
+            return self.stream_lost(id);
+        };
+        if s.cancelling || s.overrun {
+            // Deltas after the cancellation are discarded.
+            self.tasks[id].state = State::Streaming;
+            return;
+        }
+        s.bytes = s.bytes.saturating_add(d.value.len());
+        s.deltas.push(d.clone());
+        if s.deltas.len() > MAX_STREAM_DELTAS || s.bytes > MAX_STREAM_BYTES {
+            s.deltas.pop();
+            s.overrun = true;
+            s.token.cancel();
+            let bound = self.stream_grace();
+            if let Some(s) = self.tasks[id].stream.as_mut() {
+                s.bound = bound;
+            }
+            self.tasks[id].state = State::Streaming;
+            return;
+        }
+        let v = Value::text(&d.value).with_labels(d.labels);
+        self.tasks[id].state = State::Ready;
+        if let Some(m) = &mut self.tasks[id].machine {
+            m.resume_effect(Ok(v));
+        }
+    }
+
+    /// The open stream ended.
+    fn stream_ended(&mut self, id: TaskId, end: StreamEnd) {
+        let Some(s) = self.tasks[id].stream.take() else {
+            return self.stream_lost(id);
+        };
+        self.close_stream(&s, end.usage);
+        if s.overrun {
+            let e = overrun();
+            self.stream_entry(&s, &Err(e.clone()), end.usage);
+            self.answer_end(id, &s, Closed::Failed(e));
+        } else {
+            self.stream_entry(&s, &Ok(end.finish), end.usage);
+            self.answer_end(id, &s, Closed::End(end));
+        }
+    }
+
+    /// The open stream failed: charged what the host reports, or the text it delivered.
+    fn stream_failed(&mut self, id: TaskId, e: HostError, usage: Option<crate::host::Usage>) {
+        let Some(s) = self.tasks[id].stream.take() else {
+            return self.stream_lost(id);
+        };
+        let usage = usage.unwrap_or_else(|| delivered(&s));
+        self.close_stream(&s, usage);
+        let e = if s.overrun { overrun() } else { e };
+        self.stream_entry(&s, &Err(e.clone()), usage);
+        self.answer_end(id, &s, Closed::Failed(e));
     }
 
     /// The abort grace a cancelled stream has to end, or none while replaying: the replayed
@@ -302,8 +317,7 @@ impl Scheduler {
     pub(super) fn poll_abandoned(&mut self, cx: &mut Context<'_>) -> bool {
         let mut progressed = false;
         let mut i = 0;
-        while i < self.abandoned.len() {
-            let s = &mut self.abandoned[i];
+        while let Some(s) = self.abandoned.get_mut(i) {
             let expired = s
                 .bound
                 .as_mut()
@@ -439,8 +453,9 @@ pub(crate) fn read_stream_record(v: &Value) -> Result<Taped, String> {
         .filter(|u| u.len() == 3)
         .ok_or_else(|| bad("no usage"))?;
     let n = |i: usize| {
-        usage[i]
-            .as_int()
+        usage
+            .get(i)
+            .and_then(Value::as_int)
             .and_then(|x| u64::try_from(x).ok())
             .ok_or_else(|| bad("a usage count that is not a non-negative integer"))
     };
