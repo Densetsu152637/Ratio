@@ -313,10 +313,12 @@ least one operand must be a value the gate read. A value the gate read is a path
 local as a pinned argument that equals the pinned path, is a part of it (the record holding a
 checked field) or is a field of it, but not a sibling field; or a literal equal to a pinned literal.
 The operand that ties the effect must also fill a parameter that **decides** what the effect
-does: for `model.loop` its conversation or tool set, for `tools.dispatch` the call it runs, for
-`tools.dispatch_all` the calls; for every other callee a parameter whose type holds text. A step
-limit, a budget or another limit decides nothing, so `model.loop(conv, max_steps: n)` under a check
-of `n` is undominated. An effect whose operands all hold no text (`model.loop(conv)`) is tied only
+does. Every parameter of every callee decides, except a short allow-list
+(`ratio_check::NON_DECIDING`, each entry justified and pinned by a test): `tools.run_tests`'s
+`format`, `tools.edit_file`'s `old`, `model.loop`'s `until` and `agents.spawn`'s `budget`, none of
+which can widen the effect or carry model text into it. A deciding operand with no role must hold
+no text (a number, a flag, a duration, a handle), so a checked step limit ties nothing and
+`model.loop(conv, max_steps: n)` under a check of `n` is undominated. An effect whose operands all hold no text (`model.loop(conv)`) is tied only
 by an obligation that pins that handle, and an obligation that covers a built-in running tools a
 model chooses (`model.loop`) is reported `assumed`, never `discharged`.
 
@@ -335,7 +337,9 @@ no text, so `edit_file(file, change, file)` is undominated; a parameter that dec
 (`edit_file`'s `old`, a step limit) takes anything. An option word (an enum of unit variants, such
 as `agents.spawn`'s `access`) decides but stays out of the count for the default order; with no
 role it must be left to its default or be a value the gate read, so `agents.spawn(brief, access:
-write)` under `before(agents.spawn(brief: brief))` is undominated. A role must name a deciding parameter of a
+write)` under `before(agents.spawn(brief: brief))` is undominated, as is a spawn that adds any
+`knowledge`, `title`, `tags`, `tier` or `effort` the check did not read. `format` is on the
+allow-list, so `tools.run_tests(command, format: cargo)` under a check of `command` is dominated. A role must name a deciding parameter of a
 built-in or engine tool kind, and its value must be one of the pinned arguments (`C0061`). The roles are part of the obligation's text, so of its key and hash. A site that is only named (a built-in as a function
 value) has no operands to tie and is never dominated.
 

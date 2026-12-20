@@ -696,6 +696,7 @@ pub(super) fn data_free_type(types: &Types, mut t: crate::types::TypeId) -> bool
             | Ty::Money
             | Ty::Range
             | Ty::Handle(_) => return true,
+            Ty::Option(inner) => t = *inner,
             _ => return false,
         }
     }
@@ -714,6 +715,7 @@ pub(super) fn unit_enum_type(types: &Types, mut t: crate::types::TypeId) -> bool
                 None => return false,
             },
             Ty::Enum(id, _) => return types.enum_def(*id).unit_only(),
+            Ty::Option(inner) => t = *inner,
             _ => return false,
         }
     }

@@ -16,7 +16,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ratio_check::{Checked, Code, GuaranteeKind, weakenings};
+use ratio_check::{Checked, Code, GuaranteeKind, NON_DECIDING, weakenings};
 use ratio_names::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
 
 fn check(source: &str) -> Checked {
@@ -288,6 +288,45 @@ pub harness step(conv: Conversation) -> Int {
     let v = &checked.verdicts[0];
     assert_eq!(v.discharged, Vec::<String>::new(), "{v:?}");
     assert!(v.assumed.iter().any(|a| a.contains("model.loop")), "{v:?}");
+}
+
+/// N8: every parameter of an effect built-in decides what it does, except exactly these, each
+/// justified in `NON_DECIDING`. Adding an entry widens what a gate lets through, so it must be
+/// changed here too, where review sees it.
+#[test]
+fn the_non_deciding_allow_list_is_exactly_the_reviewed_one() {
+    let listed: Vec<(&str, &str)> = NON_DECIDING.iter().map(|(b, p, _)| (*b, *p)).collect();
+    assert_eq!(
+        listed,
+        vec![
+            ("tools.run_tests", "format"),
+            ("tools.edit_file", "old"),
+            ("model.loop", "until"),
+            ("agents.spawn", "budget"),
+        ]
+    );
+    assert!(NON_DECIDING.iter().all(|(_, _, why)| !why.is_empty()));
+}
+
+/// N8: `format` is on the allow-list, so a test run gated by a check of its command is
+/// dominated whatever report format it asks for.
+#[test]
+fn a_test_run_may_choose_its_report_format() {
+    let source = r"obligation before(run_command) requires safe(command)
+
+fn safe(command: Str) -> Bool {
+  not text.contains(command, ";
+    ")
+}
+
+fn test(command: Str) -> () {
+  if safe(command) {
+    let _ = tools.run_tests(command, format: cargo)
+  }
+}
+";
+    let checked = check(source);
+    assert!(errors(&checked).is_empty(), "{:?}", errors(&checked));
 }
 
 /// RR6-O1: both forms print back to the same tree.

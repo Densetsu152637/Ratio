@@ -43,22 +43,32 @@ use crate::tables::{ItemRef, Key, Origin, Res};
 use decl::{Kind, Ob};
 pub use guarantees::{Guarantee, GuaranteeKind, Verdict, Weakening, assumed_changes, weakenings};
 
-/// The parameters that decide what an effect built-in does, where its parameter types alone
-/// would say otherwise (N3): a model-chosen tool loop is decided by its conversation and its tool
-/// set, a dispatch by the call it runs; never by a step limit, a budget or another limit. Every
-/// other callee is decided by its parameters whose types hold text.
-const DECIDING: &[(&str, &[&str])] = &[
-    ("model.loop", &["conv", "tools"]),
-    // The text replaced only selects where the new text goes; the path and the new text decide.
-    ("tools.edit_file", &["path", "new"]),
-    // What the agent is told, which harness or agent it is, its model, where it runs and what
-    // it may touch (N7: `access: write` widens a read-only spawn).
+/// The only parameters of effect built-ins that decide nothing (N8: the rule is inverted to fail
+/// closed). Every other parameter of every callee decides what the effect does: an operand of a
+/// deciding parameter with no role must hold no text and be no option word, else the site is
+/// undominated. Each entry names only parameters that provably cannot widen the effect or carry
+/// model text into it; a test pins this list exactly, so any addition shows in review.
+pub const NON_DECIDING: &[(&str, &str, &str)] = &[
+    (
+        "tools.run_tests",
+        "format",
+        "selects how the report is parsed; the command, which decides what runs, is checked",
+    ),
+    (
+        "tools.edit_file",
+        "old",
+        "selects where the checked new text goes; it adds no text to the file",
+    ),
+    (
+        "model.loop",
+        "until",
+        "a stop predicate can only end the loop sooner",
+    ),
     (
         "agents.spawn",
-        &["brief", "package", "agent", "model", "location", "access"],
+        "budget",
+        "a child's budget is capped by its parent's (attenuation), so it can only lower a cap",
     ),
-    ("tools.dispatch", &["call"]),
-    ("tools.dispatch_all", &["calls"]),
 ];
 
 /// Built-ins that run tools a model chooses, whatever their operands: an obligation that covers
@@ -517,30 +527,29 @@ impl Checker<'_> {
         out
     }
 
-    /// Which parameters of callee `r` decide what it does: [`DECIDING`] for the built-ins it
-    /// lists, else the parameters whose types hold text.
+    /// Which parameters of callee `r` decide what it does: all of them, except the
+    /// [`NON_DECIDING`] entries of a built-in (N8).
     pub(super) fn deciding_mask(&self, r: ItemRef) -> Vec<bool> {
         let ItemSig::Fn(sig) = self.sig(r) else {
             return Vec::new();
         };
         let std = matches!(r.origin, Origin::Std(_));
         let shown = self.display(r);
-        let named = DECIDING
-            .iter()
-            .find(|(path, _)| std && *path == shown)
-            .map(|(_, params)| *params);
         sig.params
             .iter()
-            .map(|p| match named {
-                Some(params) => params.contains(&p.name.as_str()),
-                None => !walk::data_free_type(&self.types, p.ty),
+            .map(|p| {
+                !(std
+                    && NON_DECIDING
+                        .iter()
+                        .any(|(path, param, _)| *path == shown && *param == p.name))
             })
             .collect()
     }
 
     /// The deciding parameters of callee `r` that count for the default order of roles: every
-    /// deciding parameter except an option word (an enum of unit variants), which takes no role
-    /// by default (N7).
+    /// deciding parameter that can hold text. An option word (an enum of unit variants, N7) and
+    /// a value with no text (a number, a flag, a handle) take no role by default; with no role
+    /// an option word must be left to its default or be a value the gate read.
     pub(super) fn counted_mask(&self, r: ItemRef) -> Vec<bool> {
         let ItemSig::Fn(sig) = self.sig(r) else {
             return Vec::new();
@@ -548,7 +557,10 @@ impl Checker<'_> {
         sig.params
             .iter()
             .zip(self.deciding_mask(r))
-            .map(|(p, d)| d && !walk::unit_enum_type(&self.types, p.ty))
+            .map(|(p, d)| {
+                d && !walk::unit_enum_type(&self.types, p.ty)
+                    && !walk::data_free_type(&self.types, p.ty)
+            })
             .collect()
     }
 
