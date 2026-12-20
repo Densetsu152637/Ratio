@@ -26,6 +26,8 @@
     reason = "fdlibm's constants and bit tricks, kept as published so they can be compared"
 )]
 
+use std::ops::ControlFlow;
+
 const HUGE: f64 = 1.0e300;
 const TINY: f64 = 1.0e-300;
 
@@ -315,116 +317,52 @@ pub(crate) fn log2(mut x: f64) -> f64 {
 
 // ---- pow ----
 
+/// The words of `x` and `y` that fdlibm's `pow` branches on.
+#[derive(Clone, Copy)]
+struct PowArgs {
+    x: f64,
+    y: f64,
+    hx: i32,
+    lx: u32,
+    hy: i32,
+    ly: u32,
+    ix: i32,
+    iy: i32,
+}
+
+impl PowArgs {
+    fn new(x: f64, y: f64) -> Self {
+        let (hx, hy) = (hi(x), hi(y));
+        Self {
+            x,
+            y,
+            hx,
+            lx: lo(x),
+            hy,
+            ly: lo(y),
+            ix: hx & 0x7fff_ffff,
+            iy: hy & 0x7fff_ffff,
+        }
+    }
+}
+
 /// `x` to the `y`, with the special cases of IEEE 754 and C99 (`pow(1, y) = 1`,
 /// `pow(x, 0) = 1`, `pow(-1, ±inf) = 1`).
 #[must_use]
-#[allow(clippy::too_many_lines, reason = "one routine, as in fdlibm")]
 pub(crate) fn pow(x: f64, y: f64) -> f64 {
-    const BP: [f64; 2] = [1.0, 1.5];
-    const DP_H: [f64; 2] = [0.0, 5.849_624_872_207_641_601_56e-01];
-    const DP_L: [f64; 2] = [0.0, 1.350_039_202_129_748_971_28e-08];
-    const TWO53: f64 = 9_007_199_254_740_992.0;
-    const L1: f64 = 5.999_999_999_999_946_487_25e-01;
-    const L2: f64 = 4.285_714_285_785_501_842_52e-01;
-    const L3: f64 = 3.333_333_298_183_774_329_18e-01;
-    const L4: f64 = 2.727_281_238_085_340_064_89e-01;
-    const L5: f64 = 2.306_607_457_755_617_540_67e-01;
-    const L6: f64 = 2.069_750_178_003_384_177_84e-01;
-    const LG2: f64 = 6.931_471_805_599_452_862_27e-01;
-    const LG2_H: f64 = 6.931_471_824_645_996_093_75e-01;
-    const LG2_L: f64 = -1.904_654_299_957_768_045_25e-09;
-    const OVT: f64 = 8.008_566_259_537_294_437_2e-17;
-    const CP: f64 = 9.617_966_939_259_755_543_29e-01;
-    const CP_H: f64 = 9.617_967_009_544_372_558_59e-01;
-    const CP_L: f64 = -7.028_461_650_952_758_265_16e-09;
-    const IVLN2: f64 = 1.442_695_040_888_963_387_00e+00;
-    const IVLN2_H: f64 = 1.442_695_021_629_333_496_09e+00;
-    const IVLN2_L: f64 = 1.925_962_991_126_617_468_87e-08;
-
-    let hx = hi(x);
-    let lx = lo(x);
-    let hy = hi(y);
-    let ly = lo(y);
-    let ix = hx & 0x7fff_ffff;
-    let iy = hy & 0x7fff_ffff;
-
-    // x**0 = 1, even for NaN.
-    if (iy as u32) | ly == 0 {
-        return 1.0;
+    let a = PowArgs::new(x, y);
+    if let Some(result) = pow_trivial(&a) {
+        return result;
     }
-    // 1**y = 1, even for NaN.
-    if hx == 0x3ff0_0000 && lx == 0 {
-        return 1.0;
+    let yisint = pow_integer_class(&a);
+    if let Some(result) = pow_special_y(&a) {
+        return result;
     }
-    // NaN arguments.
-    if ix > 0x7ff0_0000
-        || (ix == 0x7ff0_0000 && lx != 0)
-        || iy > 0x7ff0_0000
-        || (iy == 0x7ff0_0000 && ly != 0)
-    {
-        return x + y;
+    let ax = x.abs();
+    if let Some(result) = pow_special_x(&a, yisint) {
+        return result;
     }
-    // Whether y is an odd integer when x < 0: 0 not an integer, 1 odd, 2 even.
-    let mut yisint = 0i32;
-    if hx < 0 {
-        if iy >= 0x4340_0000 {
-            yisint = 2;
-        } else if iy >= 0x3ff0_0000 {
-            let k = (iy >> 20) - 0x3ff;
-            if k > 20 {
-                let j = ly >> (52 - k);
-                if (j << (52 - k)) == ly {
-                    yisint = 2 - (j & 1) as i32;
-                }
-            } else if ly == 0 {
-                let j = iy >> (20 - k);
-                if (j << (20 - k)) == iy {
-                    yisint = 2 - (j & 1);
-                }
-            }
-        }
-    }
-    // Special values of y.
-    if ly == 0 {
-        if iy == 0x7ff0_0000 {
-            // y is +-inf
-            if (ix - 0x3ff0_0000) as u32 | lx == 0 {
-                return 1.0; // (+-1)**+-inf = 1 (C99)
-            } else if ix >= 0x3ff0_0000 {
-                // (|x| > 1)**+-inf = inf, 0
-                return if hy >= 0 { y } else { 0.0 };
-            }
-            // (|x| < 1)**-,+inf = inf, 0
-            return if hy < 0 { -y } else { 0.0 };
-        }
-        if iy == 0x3ff0_0000 {
-            // y is +-1
-            return if hy < 0 { 1.0 / x } else { x };
-        }
-        if hy == 0x4000_0000 {
-            return x * x;
-        }
-        if hy == 0x3fe0_0000 && hx >= 0 {
-            return x.sqrt();
-        }
-    }
-    let mut ax = x.abs();
-    // Special values of x.
-    if lx == 0 && (ix == 0x7ff0_0000 || ix == 0 || ix == 0x3ff0_0000) {
-        let mut z = ax; // +-0, +-inf, +-1
-        if hy < 0 {
-            z = 1.0 / z;
-        }
-        if hx < 0 {
-            if (ix - 0x3ff0_0000) | yisint == 0 {
-                z = f64::NAN; // (-1)**non-int
-            } else if yisint == 1 {
-                z = -z; // (x<0)**odd
-            }
-        }
-        return z;
-    }
-    let n_sign = ((hx as u32) >> 31) as i32 - 1; // 0 for x < 0, -1 otherwise
+    let n_sign = ((a.hx as u32) >> 31) as i32 - 1; // 0 for x < 0, -1 otherwise
     // (x<0)**(non-int) is NaN.
     if n_sign | yisint == 0 {
         return f64::NAN;
@@ -435,118 +373,244 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     } else {
         1.0
     };
-
-    let (t1, t2);
-    if iy > 0x41e0_0000 {
-        // |y| > 2^31
-        if iy > 0x43f0_0000 {
-            // |y| > 2^64: must overflow or underflow
-            if ix <= 0x3fef_ffff {
-                return if hy < 0 { HUGE * HUGE } else { TINY * TINY };
-            }
-            if ix >= 0x3ff0_0000 {
-                return if hy > 0 { HUGE * HUGE } else { TINY * TINY };
-            }
-        }
-        // Over- or underflow if x is not close to one.
-        if ix < 0x3fef_ffff {
-            return if hy < 0 {
-                s * HUGE * HUGE
-            } else {
-                s * TINY * TINY
-            };
-        }
-        if ix > 0x3ff0_0000 {
-            return if hy > 0 {
-                s * HUGE * HUGE
-            } else {
-                s * TINY * TINY
-            };
-        }
-        // |1 - x| <= 2^-20: log(x) by x - x^2/2 + x^3/3 - x^4/4.
-        let t = ax - 1.0;
-        let w = (t * t) * (0.5 - t * (0.333_333_333_333_333_333_333_3 - t * 0.25));
-        let u = IVLN2_H * t;
-        let v = t * IVLN2_L - w * IVLN2;
-        let mut a = u + v;
-        a = with_lo(a, 0);
-        t1 = a;
-        t2 = v - (a - u);
-    } else {
-        let mut n = 0i32;
-        let mut ix = ix;
-        // Subnormal x.
-        if ix < 0x0010_0000 {
-            ax *= TWO53;
-            n -= 53;
-            ix = hi(ax);
-        }
-        n += (ix >> 20) - 0x3ff;
-        let j = ix & 0x000f_ffff;
-        // The interval.
-        ix = j | 0x3ff0_0000;
-        let k: usize = if j <= 0x3988E {
-            0
-        } else if j < 0xBB67A {
-            1
-        } else {
-            n += 1;
-            ix -= 0x0010_0000;
-            0
-        };
-        ax = with_hi(ax, ix);
-        // ss = s_h + s_l = (x - 1)/(x + 1) or (x - 1.5)/(x + 1.5).
-        let u = ax - BP[k];
-        let v = 1.0 / (ax + BP[k]);
-        let ss = u * v;
-        let s_h = with_lo(ss, 0);
-        // t_h = ax + bp[k], high part.
-        let t_h = from_words(
-            ((ix >> 1) | 0x2000_0000) + 0x0008_0000 + ((k as i32) << 18),
-            0,
-        );
-        let t_l = ax - (t_h - BP[k]);
-        let s_l = v * ((u - s_h * t_h) - s_h * t_l);
-        // log(ax).
-        let s2 = ss * ss;
-        let mut r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * L6)))));
-        r += s_l * (s_h + ss);
-        let s2 = s_h * s_h;
-        let t_h = with_lo(3.0 + s2 + r, 0);
-        let t_l = r - ((t_h - 3.0) - s2);
-        // u + v = ss * (1 + ...)
-        let u = s_h * t_h;
-        let v = s_l * t_h + t_l * ss;
-        // 2/(3 log 2) * (ss + ...)
-        let p_h = with_lo(u + v, 0);
-        let p_l = v - (p_h - u);
-        let z_h = CP_H * p_h; // cp_h + cp_l = 2/(3 log 2)
-        let z_l = CP_L * p_h + p_l * CP + DP_L[k];
-        // log2(ax) = n + dp_h + z_h + z_l
-        let t = f64::from(n);
-        let a = with_lo(((z_h + z_l) + DP_H[k]) + t, 0);
-        t1 = a;
-        t2 = z_l - (((a - t) - DP_H[k]) - z_h);
-    }
+    let (t1, t2) = match pow_log(&a, ax, s) {
+        ControlFlow::Break(result) => return result,
+        ControlFlow::Continue(parts) => parts,
+    };
     // Split y into y1 + y2 and compute (y1 + y2) * (t1 + t2).
     let y1 = with_lo(y, 0);
     let p_l = (y - y1) * t1 + y * t2;
-    let mut p_h = y1 * t1;
+    let p_h = y1 * t1;
+    if let Some(result) = pow_overflow(s, p_l, p_h) {
+        return result;
+    }
+    s * pow_exp(p_l, p_h)
+}
+
+/// The cases that return before anything is computed: `x**0 = 1` and `1**y = 1` (even for a
+/// NaN), and a NaN argument.
+fn pow_trivial(a: &PowArgs) -> Option<f64> {
+    if (a.iy as u32) | a.ly == 0 || (a.hx == 0x3ff0_0000 && a.lx == 0) {
+        return Some(1.0);
+    }
+    let nan = a.ix > 0x7ff0_0000
+        || (a.ix == 0x7ff0_0000 && a.lx != 0)
+        || a.iy > 0x7ff0_0000
+        || (a.iy == 0x7ff0_0000 && a.ly != 0);
+    nan.then(|| a.x + a.y)
+}
+
+/// Whether `y` is an odd integer when `x < 0`: 0 not an integer, 1 odd, 2 even.
+fn pow_integer_class(a: &PowArgs) -> i32 {
+    let (iy, ly) = (a.iy, a.ly);
+    if a.hx >= 0 || iy < 0x3ff0_0000 {
+        return 0;
+    }
+    if iy >= 0x4340_0000 {
+        return 2;
+    }
+    let k = (iy >> 20) - 0x3ff;
+    if k > 20 {
+        let j = ly >> (52 - k);
+        if (j << (52 - k)) == ly {
+            return 2 - (j & 1) as i32;
+        }
+    } else if ly == 0 {
+        let j = iy >> (20 - k);
+        if (j << (20 - k)) == iy {
+            return 2 - (j & 1);
+        }
+    }
+    0
+}
+
+/// The results for a `y` that is ±inf, ±1, 2 or a half.
+fn pow_special_y(a: &PowArgs) -> Option<f64> {
+    if a.ly != 0 {
+        return None;
+    }
+    if a.iy == 0x7ff0_0000 {
+        // y is +-inf
+        if (a.ix - 0x3ff0_0000) as u32 | a.lx == 0 {
+            return Some(1.0); // (+-1)**+-inf = 1 (C99)
+        } else if a.ix >= 0x3ff0_0000 {
+            // (|x| > 1)**+-inf = inf, 0
+            return Some(if a.hy >= 0 { a.y } else { 0.0 });
+        }
+        // (|x| < 1)**-,+inf = inf, 0
+        return Some(if a.hy < 0 { -a.y } else { 0.0 });
+    }
+    if a.iy == 0x3ff0_0000 {
+        // y is +-1
+        return Some(if a.hy < 0 { 1.0 / a.x } else { a.x });
+    }
+    if a.hy == 0x4000_0000 {
+        return Some(a.x * a.x);
+    }
+    (a.hy == 0x3fe0_0000 && a.hx >= 0).then(|| a.x.sqrt())
+}
+
+/// The results for an `x` that is ±0, ±inf or ±1.
+fn pow_special_x(a: &PowArgs, yisint: i32) -> Option<f64> {
+    if a.lx != 0 || !(a.ix == 0x7ff0_0000 || a.ix == 0 || a.ix == 0x3ff0_0000) {
+        return None;
+    }
+    let mut z = a.x.abs(); // +-0, +-inf, +-1
+    if a.hy < 0 {
+        z = 1.0 / z;
+    }
+    if a.hx < 0 {
+        if (a.ix - 0x3ff0_0000) | yisint == 0 {
+            z = f64::NAN; // (-1)**non-int
+        } else if yisint == 1 {
+            z = -z; // (x<0)**odd
+        }
+    }
+    Some(z)
+}
+
+/// `log2(|x|)` as an unevaluated sum `t1 + t2`, or the result outright when `|y|` is so large
+/// that the power must overflow or underflow.
+fn pow_log(a: &PowArgs, ax: f64, s: f64) -> ControlFlow<f64, (f64, f64)> {
+    if a.iy <= 0x41e0_0000 {
+        return ControlFlow::Continue(pow_log_general(ax, a.ix));
+    }
+    // |y| > 2^31
+    let (huge, tiny) = (HUGE * HUGE, TINY * TINY);
+    if a.iy > 0x43f0_0000 {
+        // |y| > 2^64: must overflow or underflow
+        if a.ix <= 0x3fef_ffff {
+            return ControlFlow::Break(if a.hy < 0 { huge } else { tiny });
+        }
+        if a.ix >= 0x3ff0_0000 {
+            return ControlFlow::Break(if a.hy > 0 { huge } else { tiny });
+        }
+    }
+    // Over- or underflow if x is not close to one.
+    if a.ix < 0x3fef_ffff {
+        return ControlFlow::Break(if a.hy < 0 {
+            s * HUGE * HUGE
+        } else {
+            s * TINY * TINY
+        });
+    }
+    if a.ix > 0x3ff0_0000 {
+        return ControlFlow::Break(if a.hy > 0 {
+            s * HUGE * HUGE
+        } else {
+            s * TINY * TINY
+        });
+    }
+    ControlFlow::Continue(pow_log_near_one(ax))
+}
+
+/// `log2(ax)` for `|1 - ax| <= 2^-20`: log(x) by x - x^2/2 + x^3/3 - x^4/4.
+fn pow_log_near_one(ax: f64) -> (f64, f64) {
+    const IVLN2: f64 = 1.442_695_040_888_963_387_00e+00;
+    const IVLN2_H: f64 = 1.442_695_021_629_333_496_09e+00;
+    const IVLN2_L: f64 = 1.925_962_991_126_617_468_87e-08;
+    let t = ax - 1.0;
+    let w = (t * t) * (0.5 - t * (0.333_333_333_333_333_333_333_3 - t * 0.25));
+    let u = IVLN2_H * t;
+    let v = t * IVLN2_L - w * IVLN2;
+    let a = with_lo(u + v, 0);
+    (a, v - (a - u))
+}
+
+/// `log2(ax)` as an unevaluated sum, for any finite non-special `ax`.
+fn pow_log_general(mut ax: f64, mut ix: i32) -> (f64, f64) {
+    const BP: [f64; 2] = [1.0, 1.5];
+    const DP_H: [f64; 2] = [0.0, 5.849_624_872_207_641_601_56e-01];
+    const DP_L: [f64; 2] = [0.0, 1.350_039_202_129_748_971_28e-08];
+    const TWO53: f64 = 9_007_199_254_740_992.0;
+    const L1: f64 = 5.999_999_999_999_946_487_25e-01;
+    const L2: f64 = 4.285_714_285_785_501_842_52e-01;
+    const L3: f64 = 3.333_333_298_183_774_329_18e-01;
+    const L4: f64 = 2.727_281_238_085_340_064_89e-01;
+    const L5: f64 = 2.306_607_457_755_617_540_67e-01;
+    const L6: f64 = 2.069_750_178_003_384_177_84e-01;
+    const CP: f64 = 9.617_966_939_259_755_543_29e-01;
+    const CP_H: f64 = 9.617_967_009_544_372_558_59e-01;
+    const CP_L: f64 = -7.028_461_650_952_758_265_16e-09;
+    let mut n = 0i32;
+    // Subnormal x.
+    if ix < 0x0010_0000 {
+        ax *= TWO53;
+        n -= 53;
+        ix = hi(ax);
+    }
+    n += (ix >> 20) - 0x3ff;
+    let j = ix & 0x000f_ffff;
+    // The interval.
+    ix = j | 0x3ff0_0000;
+    let k: usize = if j <= 0x3988E {
+        0
+    } else if j < 0xBB67A {
+        1
+    } else {
+        n += 1;
+        ix -= 0x0010_0000;
+        0
+    };
+    ax = with_hi(ax, ix);
+    // ss = s_h + s_l = (x - 1)/(x + 1) or (x - 1.5)/(x + 1.5).
+    let u = ax - BP[k];
+    let v = 1.0 / (ax + BP[k]);
+    let ss = u * v;
+    let s_h = with_lo(ss, 0);
+    // t_h = ax + bp[k], high part.
+    let t_h = from_words(
+        ((ix >> 1) | 0x2000_0000) + 0x0008_0000 + ((k as i32) << 18),
+        0,
+    );
+    let t_l = ax - (t_h - BP[k]);
+    let s_l = v * ((u - s_h * t_h) - s_h * t_l);
+    // log(ax).
+    let s2 = ss * ss;
+    let mut r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * L6)))));
+    r += s_l * (s_h + ss);
+    let s2 = s_h * s_h;
+    let t_h = with_lo(3.0 + s2 + r, 0);
+    let t_l = r - ((t_h - 3.0) - s2);
+    // u + v = ss * (1 + ...)
+    let u = s_h * t_h;
+    let v = s_l * t_h + t_l * ss;
+    // 2/(3 log 2) * (ss + ...)
+    let p_h = with_lo(u + v, 0);
+    let p_l = v - (p_h - u);
+    let z_h = CP_H * p_h; // cp_h + cp_l = 2/(3 log 2)
+    let z_l = CP_L * p_h + p_l * CP + DP_L[k];
+    // log2(ax) = n + dp_h + z_h + z_l
+    let t = f64::from(n);
+    let a = with_lo(((z_h + z_l) + DP_H[k]) + t, 0);
+    (a, z_l - (((a - t) - DP_H[k]) - z_h))
+}
+
+/// The signed overflow or underflow result when `p_h + p_l`, the log of the power, is out of
+/// range.
+fn pow_overflow(s: f64, p_l: f64, p_h: f64) -> Option<f64> {
+    const OVT: f64 = 8.008_566_259_537_294_437_2e-17;
     let z = p_l + p_h;
     let j = hi(z);
     let i = lo(z);
     if j >= 0x4090_0000 {
         // z >= 1024
-        if (j - 0x4090_0000) as u32 | i != 0 || p_l + OVT > z - p_h {
-            return s * HUGE * HUGE;
-        }
-    } else if (j & 0x7fff_ffff) >= 0x4090_cc00
-        && ((j as u32).wrapping_sub(0xc090_cc00) | i != 0 || p_l <= z - p_h)
-    {
+        ((j - 0x4090_0000) as u32 | i != 0 || p_l + OVT > z - p_h).then(|| s * HUGE * HUGE)
+    } else {
         // z <= -1075
-        return s * TINY * TINY;
+        ((j & 0x7fff_ffff) >= 0x4090_cc00
+            && ((j as u32).wrapping_sub(0xc090_cc00) | i != 0 || p_l <= z - p_h))
+            .then(|| s * TINY * TINY)
     }
-    // 2**(p_h + p_l)
+}
+
+/// `2**(p_h + p_l)`.
+fn pow_exp(p_l: f64, mut p_h: f64) -> f64 {
+    const LG2: f64 = 6.931_471_805_599_452_862_27e-01;
+    const LG2_H: f64 = 6.931_471_824_645_996_093_75e-01;
+    const LG2_L: f64 = -1.904_654_299_957_768_045_25e-09;
+    let z = p_l + p_h;
+    let j = hi(z);
     let i = j & 0x7fff_ffff;
     let mut k = (i >> 20) - 0x3ff;
     let mut n = 0i32;
@@ -569,9 +633,7 @@ pub(crate) fn pow(x: f64, y: f64) -> f64 {
     let t = z * z;
     let t1 = z - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))));
     let r = (z * t1) / (t1 - 2.0) - (w + z * w);
-    let z = 1.0 - (r - z);
-    let out = scalbn(z, n);
-    s * out
+    scalbn(1.0 - (r - z), n)
 }
 
 // ---- rounding to decimals ----
