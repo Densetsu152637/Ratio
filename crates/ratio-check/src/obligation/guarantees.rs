@@ -73,8 +73,8 @@ pub struct Weakening {
 /// packages' guarantees, which are skipped). Every obligation, invariant and canary of the base
 /// must be in the patched version with an identical hash (deleting an obligation, removing an
 /// `@invariant` attribute, or any edit inside an invariant region or a check's region is a
-/// weakening), and every exemption of the patched version must be one of the base's: a patch
-/// cannot add an opt-out. Empty when the patched version keeps every guarantee.
+/// weakening), and every exemption of the patched version must be one of the base's with an
+/// identical hash: a patch can neither add an opt-out nor widen an item that has one. Empty when the patched version keeps every guarantee.
 #[must_use]
 pub fn weakenings(base: &[Guarantee], patched: &[Guarantee], package: &str) -> Vec<Weakening> {
     let index = |list: &[Guarantee]| -> BTreeMap<(GuaranteeKind, String), [u8; 32]> {
@@ -106,15 +106,24 @@ pub fn weakenings(base: &[Guarantee], patched: &[Guarantee], package: &str) -> V
             Some(_) => {}
         }
     }
-    for (kind, key) in new.keys() {
-        if *kind == GuaranteeKind::Exemption && !old.contains_key(&(*kind, key.clone())) {
-            out.push(Weakening {
+    for ((kind, key), hash) in &new {
+        if *kind != GuaranteeKind::Exemption {
+            continue;
+        }
+        match old.get(&(*kind, key.clone())) {
+            None => out.push(Weakening {
                 kind: *kind,
                 key: key.clone(),
-                why: "the patched version adds an opt-out (`@exempt`), which only the base may \
-                      declare"
+                why: "the patched version adds an opt-out (`@exempt`), which only the base may declare"
                     .to_owned(),
-            });
+            }),
+            Some(h) if h != hash => out.push(Weakening {
+                kind: *kind,
+                key: key.clone(),
+                why: "the patched version changes an item that opts out (its region's hash differs), which could widen what the opt-out lets through"
+                    .to_owned(),
+            }),
+            Some(_) => {}
         }
     }
     out

@@ -1,3 +1,5 @@
+// expect: parse-ok
+
 obligation before(write_file) requires refuse_injected(file, change)
 
 pub fn refuse_injected(file: Str, change: Str) -> Bool {

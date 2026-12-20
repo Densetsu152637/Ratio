@@ -1,4 +1,4 @@
-// expect: check-ok
+// expect: check-error C0062 at 42:15
 
 // Mutant of ok-dominance.ratio (a closure built under the gate escapes through a var and writes other values): the checker must reject it.
 // R6-dominance, positive cases: every effect site of an obligation's kinds is dominated by a

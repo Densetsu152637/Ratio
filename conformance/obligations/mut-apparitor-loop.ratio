@@ -1,4 +1,4 @@
-// expect: check-ok
+// expect: check-error C0062 at 23:17
 
 // Mutant of ok-apparitor.ratio (every call dispatched under one allowed call's gate): the
 // checker must reject it.

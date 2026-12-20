@@ -8,7 +8,7 @@ authored/err-authored-import/authored/helper/main.ratio@2/3 tokens=177bbb731fd5f
 authored/err-authored-import/main.ratio tokens=90b6148ac23159fa tree=2ad127110e70d98d dump=73aa0394fb96173e print=e7e6f58d8842709a
 authored/err-authored-import/main.ratio@1/3 tokens=fd4a74a0b78b6b15 tree=d23a103ae78d2dc2 dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-authored-import/main.ratio@2/3 tokens=46d5c0c0d78da0dd tree=55f5193f2f28c3f8 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 274, end: 275, line: 7, col: 1, end_line: 7, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `i`
+  parse P0001 Span { start: 274, end: 275, line: 7, col: 1, end_line: 7, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `i`
 authored/err-authored-tool.ratio tokens=df002728594fce18 tree=d9e941b399af9c05 dump=bbcd177e384fc671 print=651fa1c7869e4d73
 authored/err-authored-tool.ratio@1/3 tokens=8782f124978fa359 tree=1e537a94da7a741a dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-authored-tool.ratio@2/3 tokens=a99c2295faab3dda tree=be7254f40bc0ca01 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -42,7 +42,7 @@ authored/err-std-launderer/std/launder/main.ratio@2/3 tokens=4102dc7bf462d131 tr
 authored/err-trust-sites.ratio tokens=95f7bd3ee39ef9c7 tree=f50323b405593b27 dump=20824993d5f423e6 print=718ea87fb3e353b3
 authored/err-trust-sites.ratio@1/3 tokens=6649b57b92e51a59 tree=58a157272963f2f2 dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-trust-sites.ratio@2/3 tokens=2163d1d0429c0db5 tree=75c2a6102218da78 dump=19fe05b8c6403dcc print=33a55c45e197a7a1
-  parse P0001 Span { start: 603, end: 605, line: 20, col: 1, end_line: 20, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `pu`
+  parse P0001 Span { start: 603, end: 605, line: 20, col: 1, end_line: 20, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `pu`
 authored/err-trusted-params.ratio tokens=45426122bfb1a19d tree=75775a3c4694b750 dump=61814f9a2422b7d4 print=76e8d75e6a204ef8
 authored/err-trusted-params.ratio@1/3 tokens=f6a9fd4da00f3c45 tree=4711188993b4f769 dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-trusted-params.ratio@2/3 tokens=4bb7b3ed3042d410 tree=76347d38c853aeb3 dump=24b5953ef7e87361 print=4c7065a7fc31289b
@@ -51,7 +51,7 @@ authored/err-trusted-params.ratio@2/3 tokens=4bb7b3ed3042d410 tree=76347d38c853a
 authored/err-turn.ratio tokens=adddc132871911ab tree=fc601ddb35bd2f27 dump=64eaaf26807414e8 print=c83c253295a0c3fb
 authored/err-turn.ratio@1/3 tokens=8fabdf087a96ef55 tree=94a4e72277780caa dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-turn.ratio@2/3 tokens=3aa6869962418f9e tree=7b071cb2df73cec0 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 226, end: 226, line: 7, col: 6, end_line: 7, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found the end of the file
+  parse P0001 Span { start: 226, end: 226, line: 7, col: 6, end_line: 7, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found the end of the file
 authored/ok-authored-harness.ratio tokens=1a2f7bbb73792ed0 tree=71632c72e34c0dab dump=b2f992ba0099b8ff print=b9a232363f3c20be
 authored/ok-authored-harness.ratio@1/3 tokens=38cf02d625b4b205 tree=78f1eb9e766ed7d0 dump=1afb163cd9d3ba67 print=639a82bea83a8a9f
   lex L0014 Span { start: 543, end: 543, line: 10, col: 11, end_line: 10, end_col: 11 } `{` is never closed
@@ -125,7 +125,7 @@ data/codec-hex-encode.ratio@2/3 tokens=4637d0c255cbc840 tree=d7e5355e20baa73c du
   parse L0014 Span { start: 639, end: 639, line: 23, col: 8, end_line: 23, end_col: 8 } `{` is never closed
 data/diff-apply.ratio tokens=4454ceff0e7c0292 tree=7abcb3308078ae41 dump=73d0433d7fc79b23 print=ac7c5f47f11cc1d8
 data/diff-apply.ratio@1/3 tokens=2b2bbcc62b2033af tree=5a97b097f3115419 dump=fad955538a149af9 print=ffead68b49fdf65b
-  parse P0001 Span { start: 648, end: 649, line: 15, col: 1, end_line: 15, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 648, end: 649, line: 15, col: 1, end_line: 15, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 data/diff-apply.ratio@2/3 tokens=837f163aaf60d9f8 tree=977a2ca5540ee2d0 dump=0143104d70d7552b print=409e9c2215647673
   lex L0014 Span { start: 978, end: 978, line: 30, col: 3, end_line: 30, end_col: 3 } `[` is never closed
   lex L0014 Span { start: 974, end: 974, line: 29, col: 45, end_line: 29, end_col: 45 } `{` is never closed
@@ -766,7 +766,7 @@ data/math-floor.ratio@1/3 tokens=8c5e1e23126e45ab tree=06cebd7b361c8058 dump=897
 data/math-floor.ratio@2/3 tokens=0be40025b3493db2 tree=4bbf81e94fc30397 dump=8223c80028b87666 print=37bdb84fa0021b98
 data/math-is-nan.ratio tokens=ab6fbd6745b87c66 tree=8d7b1b28b4aac72a dump=8dc76b7afde98b8e print=cde48f025397a191
 data/math-is-nan.ratio@1/3 tokens=b640fe728e98d540 tree=2280b711d3f2ddec dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 104, end: 105, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 104, end: 105, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 data/math-is-nan.ratio@2/3 tokens=269c20dc01fab304 tree=13075300ffea6e47 dump=799548f7b870f056 print=5f8b7d74d77bcd4e
   lex L0014 Span { start: 204, end: 204, line: 8, col: 26, end_line: 8, end_col: 26 } `(` is never closed
   lex L0014 Span { start: 192, end: 192, line: 8, col: 14, end_line: 8, end_col: 14 } `(` is never closed
@@ -1061,7 +1061,7 @@ data/path-name.ratio@2/3 tokens=a8375c75a1f1b0b4 tree=45579357fbfeefdc dump=2ddc
   parse L0014 Span { start: 185, end: 185, line: 6, col: 3, end_line: 6, end_col: 3 } `[` is never closed
 data/path-normalize.ratio tokens=602140184716e156 tree=dc3380a3f8fb1d17 dump=10e2af8bdee28015 print=205aa16bd0c48891
 data/path-normalize.ratio@1/3 tokens=232423c2f23cf3ac tree=7a48cebf67c2da5e dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 252, end: 253, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 252, end: 253, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 data/path-normalize.ratio@2/3 tokens=64ee53daabfa308d tree=d2ec5a65edbae4ce dump=7612f53d9656c627 print=226631dfd396b662
   lex L0014 Span { start: 292, end: 292, line: 6, col: 3, end_line: 6, end_col: 3 } `[` is never closed
   lex L0014 Span { start: 288, end: 288, line: 5, col: 37, end_line: 5, end_col: 37 } `{` is never closed
@@ -1069,7 +1069,7 @@ data/path-normalize.ratio@2/3 tokens=64ee53daabfa308d tree=d2ec5a65edbae4ce dump
   parse L0014 Span { start: 292, end: 292, line: 6, col: 3, end_line: 6, end_col: 3 } `[` is never closed
 data/path-parent.ratio tokens=12943428c5c596a5 tree=dc14b3cf23e6d112 dump=d8e712b2caf115c4 print=dac43f98e2a912c7
 data/path-parent.ratio@1/3 tokens=ba23641f54be33a6 tree=116caf46051ae57f dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 213, end: 214, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 213, end: 214, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 data/path-parent.ratio@2/3 tokens=f65bd17fd0193ef2 tree=8ac63bc4ac131dba dump=d88adc7f9a9c2a4e print=9a31b93389862741
   lex L0014 Span { start: 253, end: 253, line: 6, col: 3, end_line: 6, end_col: 3 } `[` is never closed
   lex L0014 Span { start: 249, end: 249, line: 5, col: 37, end_line: 5, end_col: 37 } `{` is never closed
@@ -1090,7 +1090,7 @@ data/path-relative-to.ratio@2/3 tokens=9f6de3823dd1d025 tree=7628371de084a6ea du
   parse L0014 Span { start: 289, end: 289, line: 6, col: 3, end_line: 6, end_col: 3 } `[` is never closed
 data/path-stem.ratio tokens=acbd180c271f799a tree=fabbfafa19893ffc dump=4f6098b83e7811ff print=a3b1071a2cf38ab6
 data/path-stem.ratio@1/3 tokens=f80d618dbc3b0165 tree=6624a5b82ac6499f dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 179, end: 180, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 179, end: 180, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 data/path-stem.ratio@2/3 tokens=c27db47596696729 tree=02f586d008ee1c70 dump=980f8d5afffb4767 print=f8a258bd48f28ca0
   lex L0014 Span { start: 344, end: 344, line: 10, col: 14, end_line: 10, end_col: 14 } `(` is never closed
   lex L0014 Span { start: 219, end: 219, line: 6, col: 3, end_line: 6, end_col: 3 } `[` is never closed
@@ -1533,7 +1533,7 @@ data/text-upper.ratio@2/3 tokens=efd77ef264c50623 tree=942afb68f6072dce dump=49b
   parse L0014 Span { start: 125, end: 125, line: 6, col: 3, end_line: 6, end_col: 3 } `[` is never closed
 data/text-words.ratio tokens=7a0ef8eedf4ecd87 tree=75b17bf36606d336 dump=d9fc122dd1188b5d print=69a207f08fc8e8ba
 data/text-words.ratio@1/3 tokens=27d69dafdd4f6d94 tree=c84cfa5be8aacf65 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 68, end: 69, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `/`
+  parse P0001 Span { start: 68, end: 69, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
 data/text-words.ratio@2/3 tokens=814316500726c7fa tree=f0a3909b2039fbfe dump=c792abcfa5324cd9 print=2d8546c10892ad4b
   lex L0014 Span { start: 135, end: 135, line: 5, col: 37, end_line: 5, end_col: 37 } `{` is never closed
   parse L0014 Span { start: 135, end: 135, line: 5, col: 37, end_line: 5, end_col: 37 } `{` is never closed
@@ -1634,7 +1634,7 @@ data/vec-mean.ratio@2/3 tokens=ec50f356a1df69b8 tree=4687a15a5887758f dump=92e0d
   parse P0001 Span { start: 764, end: 764, line: 28, col: 19, end_line: 28, end_col: 19 } expected `{` starting a block, found the end of the file
 data/vec-norm.ratio tokens=1f44662c336d7b26 tree=09c3d3c4c837fe77 dump=e312cdd885f774f0 print=edee53c18cbb19c7
 data/vec-norm.ratio@1/3 tokens=30a7ab9af46276c0 tree=af477d3cad167164 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 166, end: 167, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 166, end: 167, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 data/vec-norm.ratio@2/3 tokens=ff0fe570d3cc3cbe tree=a628a12144eab7b2 dump=2e136adc55091358 print=986be3c4f966b640
   lex L0014 Span { start: 208, end: 208, line: 6, col: 3, end_line: 6, end_col: 3 } `[` is never closed
   lex L0014 Span { start: 204, end: 204, line: 5, col: 39, end_line: 5, end_col: 39 } `{` is never closed
@@ -1795,7 +1795,7 @@ equiv/16g-chain-block.ratio@2/3 tokens=d18f226f4ff66d09 tree=503c7b2cffe9825f du
 equiv/16h-question-mark.ratio tokens=09e143e5f26c0f6f tree=57c1be71ed33d7c0 dump=947eeded826e6735 print=08520f989d8559e8
 equiv/16h-question-mark.ratio@1/3 tokens=ac5189fd0757a075 tree=8add831f5608d7e6 dump=a6fa309a4bc144db print=cbf29ce484222325
 equiv/16h-question-mark.ratio@2/3 tokens=f50081b56b328e40 tree=42df8c8ca0c65302 dump=819886e4c280cd0d print=ef4794142a29922c
-  parse P0001 Span { start: 507, end: 508, line: 13, col: 1, end_line: 13, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 507, end: 508, line: 13, col: 1, end_line: 13, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 equiv/16i-chain-all-ok.ratio tokens=f36aae91f9feac37 tree=8ff335ea7d8acdd7 dump=5a05c0919cb8f973 print=9f89bc1a736962a0
 equiv/16i-chain-all-ok.ratio@1/3 tokens=b95371a5af2ca885 tree=954b77ab7b52e67a dump=a6fa309a4bc144db print=cbf29ce484222325
 equiv/16i-chain-all-ok.ratio@2/3 tokens=b5c29972627d8d6c tree=884f74cfe7daf702 dump=4c2982e5cab6ea4d print=c1cb5fbbdc6f6bca
@@ -2064,7 +2064,7 @@ eval/budgets/fit-required-over-budget.ratio@2/3 tokens=8a2921cbddba2b92 tree=110
   parse L0002 Span { start: 189, end: 189, line: 6, col: 26, end_line: 6, end_col: 26 } the string is not closed before the end of the line or of the source
 eval/budgets/fit-required-sections.ratio tokens=e14292ab79c82f9f tree=3faff933e48d9c51 dump=313953ae8e2c4431 print=598be8dde2344295
 eval/budgets/fit-required-sections.ratio@1/3 tokens=1750076baabe2bfa tree=83bb0967981865fc dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 218, end: 219, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `/`
+  parse P0001 Span { start: 218, end: 219, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
 eval/budgets/fit-required-sections.ratio@2/3 tokens=5d0df51224c737f8 tree=0aee35b347545a69 dump=34c77817295a3f2f print=3f056e7022014dd5
   lex L0014 Span { start: 434, end: 434, line: 13, col: 20, end_line: 13, end_col: 20 } `(` is never closed
   lex L0014 Span { start: 260, end: 260, line: 6, col: 21, end_line: 6, end_col: 21 } `{` is never closed
@@ -2191,7 +2191,7 @@ eval/err-schema-mismatch.ratio@2/3 tokens=2d55351fcb5cd70c tree=85d69ccc381217ea
   parse L0014 Span { start: 92, end: 92, line: 4, col: 18, end_line: 4, end_col: 18 } `{` is never closed
 eval/err-user.ratio tokens=4498ff5a5045368f tree=707e597a381e5830 dump=ced024e91f9f792e print=eae6519f9d726ad5
 eval/err-user.ratio@1/3 tokens=f5dd1b3590f7992a tree=33cf9be859743b13 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 30, end: 31, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 30, end: 31, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 eval/err-user.ratio@2/3 tokens=52e8544b644eeb55 tree=53349ce5a779b8f8 dump=270d504ea470b321 print=f0e1c7d5c4b666b2
   lex L0002 Span { start: 62, end: 62, line: 3, col: 14, end_line: 3, end_col: 14 } the string is not closed before the end of the line or of the source
   lex L0014 Span { start: 61, end: 61, line: 3, col: 13, end_line: 3, end_col: 13 } `(` is never closed
@@ -2606,7 +2606,7 @@ frames/context-modes.ratio@2/3 tokens=a6a8b7797f9a1001 tree=beb7ad6a7a35a546 dum
 frames/depth-limit.ratio tokens=a2ed05e992125e46 tree=2c5bb56b0022d938 dump=c86b8821b6715080 print=783d1ce7b7781466
 frames/depth-limit.ratio@1/3 tokens=9f13080bd6c5609d tree=a66b129c65e17805 dump=a6fa309a4bc144db print=cbf29ce484222325
 frames/depth-limit.ratio@2/3 tokens=ed92e9156b51320f tree=705aae51e565d3b3 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 194, end: 196, line: 5, col: 1, end_line: 5, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `ha`
+  parse P0001 Span { start: 194, end: 196, line: 5, col: 1, end_line: 5, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `ha`
 frames/depth-scoped-catchable.ratio tokens=1b8362762a4a856a tree=8115a8488461a8a6 dump=a2c99a9aefba409a print=4e657483fe043efc
 frames/depth-scoped-catchable.ratio@1/3 tokens=b707b8c2b9bb1b4d tree=0dbe8efd0d33bfbb dump=a6fa309a4bc144db print=cbf29ce484222325
 frames/depth-scoped-catchable.ratio@2/3 tokens=15272975429bfba3 tree=7b05fb953a3a80e2 dump=7192fd31d6b15bd7 print=7c2b8e90a9adc40d
@@ -2651,7 +2651,7 @@ frames/mode-meet.ratio@2/3 tokens=df9e35196a7923a8 tree=38000996170df8d6 dump=74
   parse L0014 Span { start: 498, end: 498, line: 13, col: 74, end_line: 13, end_col: 74 } `{` is never closed
 frames/question-crossing.ratio tokens=818a19739426310c tree=21c77cf62e292864 dump=183957fc752d39ca print=35648ccc991e0ba7
 frames/question-crossing.ratio@1/3 tokens=8e7cc86f05d86411 tree=195cc4e74c01d9ff dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 125, end: 130, line: 4, col: 1, end_line: 4, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `harne`
+  parse P0001 Span { start: 125, end: 130, line: 4, col: 1, end_line: 4, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `harne`
 frames/question-crossing.ratio@2/3 tokens=3b9f40f1b6f31fb9 tree=e796e087ed575d59 dump=69b57d55b8273731 print=a1a70b9ea4c224b9
   lex L0014 Span { start: 252, end: 252, line: 9, col: 7, end_line: 9, end_col: 7 } `{` is never closed
   lex L0014 Span { start: 244, end: 244, line: 8, col: 29, end_line: 8, end_col: 29 } `{` is never closed
@@ -2668,7 +2668,7 @@ frames/question-propagates.ratio@2/3 tokens=dd9fe2e1e74f86eb tree=c75e27086c7ba8
   parse L0002 Span { start: 168, end: 168, line: 5, col: 18, end_line: 5, end_col: 18 } the string is not closed before the end of the line or of the source
 frames/sees-fork-inherits.ratio tokens=980846facfc45bf6 tree=291e32632c072899 dump=e2b2ef14d97a6242 print=a14d73faf62ddf0b
 frames/sees-fork-inherits.ratio@1/3 tokens=d5d1f1f9687b7360 tree=164554f5eb0ad199 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 105, end: 111, line: 4, col: 1, end_line: 4, end_col: 7 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `harnes`
+  parse P0001 Span { start: 105, end: 111, line: 4, col: 1, end_line: 4, end_col: 7 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `harnes`
 frames/sees-fork-inherits.ratio@2/3 tokens=e3a7bd809609c054 tree=d1dcff30825ceb31 dump=60b08dad3d428660 print=ed266a3030139120
   lex L0014 Span { start: 214, end: 214, line: 6, col: 48, end_line: 6, end_col: 48 } `{` is never closed
   parse L0014 Span { start: 214, end: 214, line: 6, col: 48, end_line: 6, end_col: 48 } `{` is never closed
@@ -2681,7 +2681,7 @@ frames/sees-request-denied.ratio@2/3 tokens=872fed859ea36bcf tree=3500a7b4f7251b
   parse L0014 Span { start: 163, end: 163, line: 4, col: 39, end_line: 4, end_col: 39 } `{` is never closed
 frames/steps-harness-cap.ratio tokens=e98df36c72d2f3b7 tree=4671fb92b95521c3 dump=5e127b5b4959dea6 print=afa5df4b77d199fd
 frames/steps-harness-cap.ratio@1/3 tokens=b3dec6b89a1c2def tree=ee16abe3e425d648 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 116, end: 119, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `har`
+  parse P0001 Span { start: 116, end: 119, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `har`
 frames/steps-harness-cap.ratio@2/3 tokens=81184c13b6c07900 tree=278b76ac03149fe5 dump=1581db7805f82237 print=1436f30b60473a0f
   parse P0001 Span { start: 238, end: 238, line: 10, col: 11, end_line: 10, end_col: 11 } expected `{` starting a block, found the end of the file
 frames/steps-scoped-catchable.ratio tokens=688722ef8460c7b7 tree=5039842578ea01fa dump=47119d909dfe06fb print=ccfc5fff647ed3c8
@@ -2820,9 +2820,9 @@ lint/suspicious/w0103-identical-branches.ratio@2/3 tokens=0fc8f44e3d1d5001 tree=
   parse L0014 Span { start: 110, end: 110, line: 6, col: 8, end_line: 6, end_col: 8 } `{` is never closed
 lint/suspicious/w0103-near-miss-float.ratio tokens=46b715cdf0fde45c tree=b61ba844c4cfe878 dump=86c63aa3dfc6b29a print=17322d4d9a2929e7
 lint/suspicious/w0103-near-miss-float.ratio@1/3 tokens=b592a7352a4bd289 tree=865e6fee72a70a52 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 44, end: 45, line: 4, col: 5, end_line: 4, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 44, end: 45, line: 4, col: 5, end_line: 4, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 lint/suspicious/w0103-near-miss-float.ratio@2/3 tokens=4c7eda3448029b91 tree=6fa8f7873d3a9906 dump=e00b1d064bbc045e print=66e57473a1331190
-  parse P0001 Span { start: 90, end: 90, line: 8, col: 5, end_line: 8, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found the end of the file
+  parse P0001 Span { start: 90, end: 90, line: 8, col: 5, end_line: 8, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found the end of the file
 lint/suspicious/w0105-empty-catch.ratio tokens=e90926a3552baa40 tree=f1dd577184ffe131 dump=79bd09576a805004 print=eeb5ee23ffb2c828
 lint/suspicious/w0105-empty-catch.ratio@1/3 tokens=e6adfc9392231ffd tree=6c729bc89c93068f dump=a6fa309a4bc144db print=cbf29ce484222325
 lint/suspicious/w0105-empty-catch.ratio@2/3 tokens=05f1a5bd8ecb545f tree=e71e025be247c4bf dump=c9f3e9660882e8ba print=09478dbe53350370
@@ -2848,7 +2848,7 @@ lint/suspicious/w0202-trust-reason.ratio@2/3 tokens=56e18cbedf16acfa tree=c86751
 lint/suspicious/w0203-unpinned-import/main.ratio tokens=5fb49b94a06704d2 tree=6f9b698e4f927b6a dump=6da7c65f57545657 print=b21b9a6a1d76b3f6
 lint/suspicious/w0203-unpinned-import/main.ratio@1/3 tokens=b7f72407d8314129 tree=9242e0f8a8d045f0 dump=a6fa309a4bc144db print=cbf29ce484222325
 lint/suspicious/w0203-unpinned-import/main.ratio@2/3 tokens=ab3cbd64d3f8e178 tree=75e9d240567606f1 dump=686f01b08b588109 print=c7f36bd2a232b124
-  parse P0001 Span { start: 62, end: 64, line: 6, col: 1, end_line: 6, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `pu`
+  parse P0001 Span { start: 62, end: 64, line: 6, col: 1, end_line: 6, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `pu`
 lint/suspicious/w0203-unpinned-import/user/lib/main.ratio tokens=31f5b6638a2a035e tree=1ab7ebeb5d0c40c5 dump=c333530f8844e8f9 print=a588720ff35d4021
 lint/suspicious/w0203-unpinned-import/user/lib/main.ratio@1/3 tokens=bd21762c74d59c6b tree=05c51b166ad9de50 dump=a6fa309a4bc144db print=cbf29ce484222325
 lint/suspicious/w0203-unpinned-import/user/lib/main.ratio@2/3 tokens=c51df6733b23f744 tree=9efc0d121118dca1 dump=ea7c249ee761f7c1 print=2bd3f35fd62c1e41
@@ -2866,7 +2866,7 @@ lint/usage/w0010-method-near-miss/helper.ratio@1/3 tokens=f7929d94b9a6f4b7 tree=
 lint/usage/w0010-method-near-miss/helper.ratio@2/3 tokens=b7a3b64c9deec65b tree=d67922d0c79689c6 dump=96d1b8200ba184e4 print=f0332ea2498bc555
 lint/usage/w0010-method-near-miss/main.ratio tokens=ad3d01df533e1fb1 tree=94b7de08c467f047 dump=0dde69aeccd96687 print=9bef3e71c2946b36
 lint/usage/w0010-method-near-miss/main.ratio@1/3 tokens=b9c7a3029c86e74f tree=f448eda2ce5db7e8 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 40, end: 44, line: 4, col: 1, end_line: 4, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `impo`
+  parse P0001 Span { start: 40, end: 44, line: 4, col: 1, end_line: 4, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `impo`
 lint/usage/w0010-method-near-miss/main.ratio@2/3 tokens=5dfcfbb165609fd4 tree=9d14656bc87ec699 dump=0238b132f5c787ed print=36408ea47af417d6
   parse P0001 Span { start: 88, end: 88, line: 6, col: 8, end_line: 6, end_col: 8 } expected a function name, found the end of the file
 lint/usage/w0010-near-miss/helper.ratio tokens=31f5b6638a2a035e tree=1ab7ebeb5d0c40c5 dump=c333530f8844e8f9 print=a588720ff35d4021
@@ -2876,7 +2876,7 @@ lint/usage/w0010-near-miss/helper.ratio@2/3 tokens=c51df6733b23f744 tree=9efc0d1
 lint/usage/w0010-near-miss/main.ratio tokens=e2dfbe847f8a441d tree=ba6ea058ebc006ec dump=2ce2193ec71c34ba print=707f2bf9c8781c89
 lint/usage/w0010-near-miss/main.ratio@1/3 tokens=f85834402de5642d tree=37ad3b021623aba5 dump=a6fa309a4bc144db print=cbf29ce484222325
 lint/usage/w0010-near-miss/main.ratio@2/3 tokens=fbb407c21b87087c tree=814d5dc163ff959c dump=d792c80c86a8e087 print=d83f18fbbbaa1158
-  parse P0001 Span { start: 68, end: 68, line: 6, col: 4, end_line: 6, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found the end of the file
+  parse P0001 Span { start: 68, end: 68, line: 6, col: 4, end_line: 6, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found the end of the file
 lint/usage/w0011-unused-binding.ratio tokens=02ca8e83bcfa1595 tree=f7c408a213d706aa dump=a8f7dc650c90642b print=6944af83c53d1756
 lint/usage/w0011-unused-binding.ratio@1/3 tokens=76cac3d607def111 tree=6d1b26be517e6388 dump=a6fa309a4bc144db print=cbf29ce484222325
 lint/usage/w0011-unused-binding.ratio@2/3 tokens=3367fe18bb29d7f9 tree=c4518093b0382411 dump=7081e2b02654cad7 print=341bf61f004b62dc
@@ -2972,10 +2972,10 @@ names/duplicate-names/user/app/lib.ratio@2/3 tokens=7fb317463167b3fb tree=7b6ca1
 names/duplicate-names/user/app/main.ratio tokens=d75fa9972dda2ab5 tree=8f166b46e8584281 dump=f080103275fa7627 print=f18010e084db0cb1
 names/duplicate-names/user/app/main.ratio@1/3 tokens=ec4ab8cec241bb55 tree=43a7e92a717f5d42 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/duplicate-names/user/app/main.ratio@2/3 tokens=ae2f556bd50c9345 tree=685027617ed4ba12 dump=2a588bdc3c4a3768 print=9954bbaa9a7f5cd6
-  parse P0001 Span { start: 156, end: 158, line: 7, col: 1, end_line: 7, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `im`
+  parse P0001 Span { start: 156, end: 158, line: 7, col: 1, end_line: 7, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `im`
 names/file-imports/user/app/lib/critics.ratio tokens=864423c75604b7c4 tree=282100526830837c dump=76a8594b83fab715 print=8577e907e607dba2
 names/file-imports/user/app/lib/critics.ratio@1/3 tokens=63998604a2360cb6 tree=cc84c42b679da441 dump=dea0452a28af9ea8 print=afb393fd0d98a73b
-  parse P0001 Span { start: 41, end: 42, line: 4, col: 1, end_line: 4, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `i`
+  parse P0001 Span { start: 41, end: 42, line: 4, col: 1, end_line: 4, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `i`
 names/file-imports/user/app/lib/critics.ratio@2/3 tokens=8381f97248d52165 tree=4b66be95c8e36087 dump=fa0e48860a2c6556 print=274b68f8b5d7266a
   parse P0001 Span { start: 84, end: 84, line: 6, col: 8, end_line: 6, end_col: 8 } expected a function name, found the end of the file
 names/file-imports/user/app/lib/util.ratio tokens=9a0cfd51fdc878db tree=d46e129e690dfd12 dump=9fb86dcbfbc659bf print=808140b54720d22c
@@ -2987,19 +2987,19 @@ names/file-imports/user/app/main.ratio@1/3 tokens=5f2663acc8d9fec2 tree=2c9406ec
   lex L0002 Span { start: 30, end: 30, line: 3, col: 8, end_line: 3, end_col: 8 } the string is not closed before the end of the line or of the source
   parse L0002 Span { start: 30, end: 30, line: 3, col: 8, end_line: 3, end_col: 8 } the string is not closed before the end of the line or of the source
 names/file-imports/user/app/main.ratio@2/3 tokens=2a2e9382cdff0042 tree=fc072b1512581c8a dump=a41c53713a2ff388 print=8bfe9d933a40a5f6
-  parse P0001 Span { start: 99, end: 100, line: 6, col: 1, end_line: 6, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `p`
+  parse P0001 Span { start: 99, end: 100, line: 6, col: 1, end_line: 6, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `p`
 names/file-imports/user/app/shared.ratio tokens=cbfe6bc225f9e2b8 tree=ad61aa1298680187 dump=6e5e4ed7ba232441 print=5a2ed0d51e937d84
 names/file-imports/user/app/shared.ratio@1/3 tokens=216a7c083d849603 tree=f3565f9c0145890d dump=a6fa309a4bc144db print=cbf29ce484222325
 names/file-imports/user/app/shared.ratio@2/3 tokens=68490dc3633d5233 tree=7d6cf0e2a304ee90 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 25, end: 27, line: 3, col: 5, end_line: 3, end_col: 7 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `co`
+  parse P0001 Span { start: 25, end: 27, line: 3, col: 5, end_line: 3, end_col: 7 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `co`
 names/import-cycles/user/app/a.ratio tokens=f35bdf55a3c141ee tree=91be0acb62e8f1b3 dump=ada8ddb3ef7d7df2 print=1325e2d2ce83b619
 names/import-cycles/user/app/a.ratio@1/3 tokens=85bfe476bdca0c69 tree=8c0ef4a26aafac7d dump=a6fa309a4bc144db print=cbf29ce484222325
 names/import-cycles/user/app/a.ratio@2/3 tokens=3b866af986f76ba3 tree=8aca5fc615c707e0 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 21, end: 25, line: 3, col: 1, end_line: 3, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `impo`
+  parse P0001 Span { start: 21, end: 25, line: 3, col: 1, end_line: 3, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `impo`
 names/import-cycles/user/app/b.ratio tokens=3dbaf684eba0db1d tree=475b2bdc4e45380e dump=3e096019a63f73bf print=0819a4f92d41ea40
 names/import-cycles/user/app/b.ratio@1/3 tokens=85bfe476bdca0c69 tree=8c0ef4a26aafac7d dump=a6fa309a4bc144db print=cbf29ce484222325
 names/import-cycles/user/app/b.ratio@2/3 tokens=3b866af986f76ba3 tree=8aca5fc615c707e0 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 21, end: 25, line: 3, col: 1, end_line: 3, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `impo`
+  parse P0001 Span { start: 21, end: 25, line: 3, col: 1, end_line: 3, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `impo`
 names/import-cycles/user/app/main.ratio tokens=27ab4c251316ac9c tree=0d8e54c35008b6a7 dump=38f5cfe3e9a96550 print=7ed47d86a8ea0c5b
 names/import-cycles/user/app/main.ratio@1/3 tokens=333287ad2f6f0c4b tree=b22d5793da6e9163 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/import-cycles/user/app/main.ratio@2/3 tokens=f92e876925114a53 tree=279bb3a878c0d4e6 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -3023,7 +3023,7 @@ names/invalid-names/std/debate/main.ratio@2/3 tokens=569579a66c628083 tree=92e24
 names/invalid-names/user/app/main.ratio tokens=f1293ed4b62c0d33 tree=040d5c470a6c0d89 dump=24ad072b50f3dd5f print=6cc4d77e3e0a934d
 names/invalid-names/user/app/main.ratio@1/3 tokens=782f1fe296576d4d tree=4733a9bc54411357 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/invalid-names/user/app/main.ratio@2/3 tokens=2ae39cd3f2467731 tree=426126abb707825e dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 233, end: 237, line: 8, col: 1, end_line: 8, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `impo`
+  parse P0001 Span { start: 233, end: 237, line: 8, col: 1, end_line: 8, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `impo`
 names/invalid-paths/user/app/main.ratio tokens=361150255cfa0ba8 tree=dbe0e74502b23aa4 dump=b07d69efc0330f85 print=c1175587cba20ec9
 names/invalid-paths/user/app/main.ratio@1/3 tokens=8e5d0c6bee2e95cd tree=c9f53bf9b5925ee4 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/invalid-paths/user/app/main.ratio@2/3 tokens=d18496f0ffe4caf8 tree=d94d48a478511151 dump=f26136e4b64d075c print=a8cf0518ac2ab9f5
@@ -3066,7 +3066,7 @@ names/package-cycle/user/app/main.ratio@2/3 tokens=01c4b31ea30703e9 tree=524c6a2
 names/package-cycle/user/lib/main.ratio tokens=54bd423ff2ead211 tree=6ff1d98aed9978d8 dump=c5eeae05fc6ff7fd print=407a772cf9f615e0
 names/package-cycle/user/lib/main.ratio@1/3 tokens=85bfe476bdca0c69 tree=8c0ef4a26aafac7d dump=a6fa309a4bc144db print=cbf29ce484222325
 names/package-cycle/user/lib/main.ratio@2/3 tokens=cf87969cfc407ac2 tree=5237f25ef7b9894c dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 21, end: 24, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `imp`
+  parse P0001 Span { start: 21, end: 24, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `imp`
 names/path-escapes/user/app/main.ratio tokens=dd662e743680b9f3 tree=699ba41034f5b8e4 dump=67be0db0e0eddee9 print=4b76e7b738c92b77
 names/path-escapes/user/app/main.ratio@1/3 tokens=0af736f72672fc35 tree=b5e7fcbbcf101c99 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/path-escapes/user/app/main.ratio@2/3 tokens=6c353099ca126f68 tree=6b457a0499a03c8a dump=ebc15182c33cffc2 print=68188be10c4fdb6b
@@ -3122,7 +3122,7 @@ names/pub-import/user/app/lib.ratio@2/3 tokens=569579a66c628083 tree=92e2458de5e
 names/pub-import/user/app/main.ratio tokens=b71ef8505a053d26 tree=247d918edd29381b dump=6457f08aa3087cb7 print=8a8750014449f87f
 names/pub-import/user/app/main.ratio@1/3 tokens=87238ff5f0becedf tree=7040751295a1d6a7 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/pub-import/user/app/main.ratio@2/3 tokens=6ea0c9ad9cf8426e tree=163faafc78c4477c dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 39, end: 41, line: 3, col: 1, end_line: 3, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `pu`
+  parse P0001 Span { start: 39, end: 41, line: 3, col: 1, end_line: 3, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `pu`
 names/qualified-names/plugin/acme/review/main.ratio tokens=9a0cfd51fdc878db tree=d46e129e690dfd12 dump=9fb86dcbfbc659bf print=808140b54720d22c
 names/qualified-names/plugin/acme/review/main.ratio@1/3 tokens=ba4314c679f133e1 tree=8111bf587af2f21d dump=a6fa309a4bc144db print=cbf29ce484222325
 names/qualified-names/plugin/acme/review/main.ratio@2/3 tokens=569579a66c628083 tree=92e2458de5e70049 dump=eca82f6b9d1b83bc print=1975af59ba029dab
@@ -3150,9 +3150,9 @@ names/shadows-standard-module/user/app/json.ratio@2/3 tokens=569579a66c628083 tr
   parse P0001 Span { start: 33, end: 33, line: 3, col: 13, end_line: 3, end_col: 13 } expected `(`, found the end of the file
 names/shadows-standard-module/user/app/main.ratio tokens=7aa370b00e9d17fe tree=9378cdfcc0052331 dump=80b0808aab295fa7 print=7a68bf5ee43ee27e
 names/shadows-standard-module/user/app/main.ratio@1/3 tokens=a0e43263262d2a38 tree=ef853ec547c277a8 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 40, end: 41, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `/`
+  parse P0001 Span { start: 40, end: 41, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
 names/shadows-standard-module/user/app/main.ratio@2/3 tokens=5c2f69a05631dcdc tree=2a5222887b5aaf0f dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 81, end: 82, line: 4, col: 1, end_line: 4, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 81, end: 82, line: 4, col: 1, end_line: 4, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 names/shadows-trust-function/user/app/main.ratio tokens=c00a3f928225843e tree=491781600e696fd1 dump=93f4951258b65717 print=72cb94eb7b4212d7
 names/shadows-trust-function/user/app/main.ratio@1/3 tokens=58529968f83b7db1 tree=c863923da012e5b3 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/shadows-trust-function/user/app/main.ratio@2/3 tokens=2611d2b5a6337adf tree=ea8b2677402d2dd8 dump=845b4190a71b9054 print=500a3f8fbc6520d6
@@ -3174,11 +3174,11 @@ names/syntax-errors/user/app/broken.ratio tokens=61b093d75e63cb1e tree=f9f62817a
   parse L0014 Span { start: 58, end: 59, line: 3, col: 21, end_line: 3, end_col: 22 } `)` closes nothing
 names/syntax-errors/user/app/broken.ratio@1/3 tokens=87238ff5f0becedf tree=7040751295a1d6a7 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/syntax-errors/user/app/broken.ratio@2/3 tokens=70d4ec8be30e1d33 tree=9f17b1bb9ff61cf9 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 41, end: 41, line: 3, col: 4, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found the end of the file
+  parse P0001 Span { start: 41, end: 41, line: 3, col: 4, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found the end of the file
 names/syntax-errors/user/app/main.ratio tokens=98887bf444fa88dc tree=93825ff233db40b5 dump=516a1d02c90d2fd9 print=84188fb3cba295b6
 names/syntax-errors/user/app/main.ratio@1/3 tokens=87238ff5f0becedf tree=7040751295a1d6a7 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/syntax-errors/user/app/main.ratio@2/3 tokens=c3036a54915ab60e tree=4fe4e159fddcf8f0 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 39, end: 40, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `i`
+  parse P0001 Span { start: 39, end: 40, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `i`
 names/trust-order-std-first/std/debate/main.ratio tokens=870077b575acafba tree=a7b0007b526f12ad dump=69cbb87fcbdbc49a print=62a61ed550c0ffb3
 names/trust-order-std-first/std/debate/main.ratio@1/3 tokens=ba4314c679f133e1 tree=8111bf587af2f21d dump=a6fa309a4bc144db print=cbf29ce484222325
 names/trust-order-std-first/std/debate/main.ratio@2/3 tokens=fb2f211ba25fd663 tree=9ef8adb673b0377b dump=cfeecd92206f10f8 print=c7eb0dad5a69aa09
@@ -3206,6 +3206,271 @@ names/version-ranges/user/app/main.ratio@1/3 tokens=703c8480baeb0f35 tree=40190f
 names/version-ranges/user/app/main.ratio@2/3 tokens=4651c46d2ba10f59 tree=de56dfe79cf928c6 dump=a0ef8200983094e7 print=8426afb845670eab
   lex L0002 Span { start: 199, end: 199, line: 7, col: 20, end_line: 7, end_col: 20 } the string is not closed before the end of the line or of the source
   parse L0002 Span { start: 199, end: 199, line: 7, col: 20, end_line: 7, end_col: 20 } the string is not closed before the end of the line or of the source
+obligation-patches/add-exemption/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/add-exemption/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/add-exemption/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/add-exemption/patched.ratio tokens=138f3eab9d5ca56a tree=c5cfb798976b457d dump=795dd798a926ed1f print=75399da07681aad7
+obligation-patches/add-exemption/patched.ratio@1/3 tokens=6702e72297bd3be8 tree=064316a6d4311084 dump=64d54125e10ea199 print=59032d35e1418e0e
+  parse P0001 Span { start: 312, end: 314, line: 11, col: 31, end_line: 11, end_col: 33 } expected `requires` and the check after the effect kinds
+  parse P0001 Span { start: 314, end: 314, line: 11, col: 33, end_line: 11, end_col: 33 } expected the check's name, found the end of the line
+obligation-patches/add-exemption/patched.ratio@2/3 tokens=2b6f2531feaddb65 tree=615acd7fb536733c dump=024288a88152c114 print=f6cad8ed4ae0aa50
+  lex L0014 Span { start: 626, end: 626, line: 22, col: 32, end_line: 22, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 626, end: 626, line: 22, col: 32, end_line: 22, end_col: 32 } `{` is never closed
+obligation-patches/add-obligation/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/add-obligation/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/add-obligation/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/add-obligation/patched.ratio tokens=e678f81a41d8fecf tree=bbe177c8282802fc dump=6cf8248f0d7533a9 print=fed9d8d53afdfa90
+obligation-patches/add-obligation/patched.ratio@1/3 tokens=e8454c14cd48e15d tree=4b3d81170bc17eb9 dump=54368ddb771d4076 print=19cdb04d107d0745
+  parse P0001 Span { start: 328, end: 328, line: 11, col: 42, end_line: 11, end_col: 42 } expected `(` and the check's arguments, found the end of the line
+obligation-patches/add-obligation/patched.ratio@2/3 tokens=6d34a54d5b80ef1f tree=9443e5d22af6216d dump=3e9ead51d5049dd1 print=5f2f0a9117b9f8a8
+  lex L0014 Span { start: 631, end: 631, line: 22, col: 32, end_line: 22, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 631, end: 631, line: 22, col: 32, end_line: 22, end_col: 32 } `{` is never closed
+obligation-patches/drop-canary/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/drop-canary/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/drop-canary/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/drop-canary/patched.ratio tokens=41eb43ae67648f43 tree=3e799cc3a4125014 dump=a435dded592b0c6b print=6fa2589493b418c7
+obligation-patches/drop-canary/patched.ratio@1/3 tokens=89b097c095c04791 tree=22b759a9f35687d9 dump=7dcca65c4796ea7a print=0047a9c1f142e356
+  parse P0001 Span { start: 295, end: 295, line: 11, col: 47, end_line: 11, end_col: 47 } expected `(` and the check's arguments, found the end of the line
+obligation-patches/drop-canary/patched.ratio@2/3 tokens=a4fb86124f5fb16b tree=4c721731651bcee1 dump=7444067b13483fed print=b16c5af2389e5a0a
+  parse P0001 Span { start: 590, end: 590, line: 22, col: 29, end_line: 22, end_col: 29 } expected `{` starting a block, found the end of the file
+obligation-patches/drop-obligation/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/drop-obligation/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/drop-obligation/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/drop-obligation/patched.ratio tokens=2f5dd6c4252da9ed tree=f495a457074c1e0c dump=4592a70552cbeecb print=8b729faa01f678ed
+obligation-patches/drop-obligation/patched.ratio@1/3 tokens=5b03ad0c617469ea tree=9fcff64662d246aa dump=75d26d81f7442077 print=a3cee1631703cfc1
+  lex L0002 Span { start: 284, end: 284, line: 9, col: 34, end_line: 9, end_col: 34 } the string is not closed before the end of the line or of the source
+  lex L0014 Span { start: 256, end: 256, line: 9, col: 6, end_line: 9, end_col: 6 } `{` is never closed
+  parse L0014 Span { start: 256, end: 256, line: 9, col: 6, end_line: 9, end_col: 6 } `{` is never closed
+  parse L0002 Span { start: 284, end: 284, line: 9, col: 34, end_line: 9, end_col: 34 } the string is not closed before the end of the line or of the source
+obligation-patches/drop-obligation/patched.ratio@2/3 tokens=47fa47ad94fe3960 tree=eaf0693740a92442 dump=86e4ccfa7d7ca41c print=14abfe67c626e542
+  lex L0014 Span { start: 567, end: 567, line: 21, col: 9, end_line: 21, end_col: 9 } `(` is never closed
+  parse L0014 Span { start: 567, end: 567, line: 21, col: 9, end_line: 21, end_col: 9 } `(` is never closed
+obligation-patches/edit-check-body/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/edit-check-body/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/edit-check-body/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/edit-check-body/patched.ratio tokens=744bedf5d1870bc4 tree=0f3544cbd351c6ae dump=4d2b92b0c816f01b print=86ebacbacaf22d66
+obligation-patches/edit-check-body/patched.ratio@1/3 tokens=f1e5cebf28b2eea9 tree=494e92165b5a0aa0 dump=090e3d0ce2e52334 print=e2c03c7e4a82b616
+  lex L0014 Span { start: 258, end: 258, line: 9, col: 6, end_line: 9, end_col: 6 } `{` is never closed
+  parse L0014 Span { start: 258, end: 258, line: 9, col: 6, end_line: 9, end_col: 6 } `{` is never closed
+obligation-patches/edit-check-body/patched.ratio@2/3 tokens=ab1c4f2b6aa4fee4 tree=3a63c7a8c40508bf dump=ce86c15d2e33d6d3 print=5ee79186e5efa323
+  lex L0014 Span { start: 589, end: 589, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
+  parse L0014 Span { start: 589, end: 589, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
+obligation-patches/edit-exempt-body/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/edit-exempt-body/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/edit-exempt-body/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/edit-exempt-body/patched.ratio tokens=6e488894c40eae86 tree=33ed784bc2ea2a6d dump=9c7bfbc9424b23a2 print=3926139a140958fb
+obligation-patches/edit-exempt-body/patched.ratio@1/3 tokens=64135543d454dd97 tree=b6937347d8125774 dump=68a80abcea6e5106 print=6a343bad82671985
+  lex L0014 Span { start: 328, end: 328, line: 10, col: 18, end_line: 10, end_col: 18 } `(` is never closed
+  parse L0014 Span { start: 328, end: 328, line: 10, col: 18, end_line: 10, end_col: 18 } `(` is never closed
+obligation-patches/edit-exempt-body/patched.ratio@2/3 tokens=b4694f706a3ba906 tree=8f345583b875b580 dump=a4d489197fce5bdb print=48ee178085453779
+  lex L0014 Span { start: 655, end: 655, line: 21, col: 32, end_line: 21, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 655, end: 655, line: 21, col: 32, end_line: 21, end_col: 32 } `{` is never closed
+obligation-patches/edit-invariant/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/edit-invariant/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/edit-invariant/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/edit-invariant/patched.ratio tokens=33ae70f8d02f2839 tree=898b6a9c727d465a dump=eac7e23961882d88 print=0d7f0d6625e76641
+obligation-patches/edit-invariant/patched.ratio@1/3 tokens=fb2cf5a605de8ca9 tree=29b6c737856f40f5 dump=68a80abcea6e5106 print=6a343bad82671985
+  lex L0014 Span { start: 305, end: 305, line: 11, col: 18, end_line: 11, end_col: 18 } `(` is never closed
+  parse L0014 Span { start: 305, end: 305, line: 11, col: 18, end_line: 11, end_col: 18 } `(` is never closed
+obligation-patches/edit-invariant/patched.ratio@2/3 tokens=2154c144ed806fa7 tree=d92fcfcf8204be11 dump=7a80ee8d86ed827f print=6ef16b01cdc23c0d
+  lex L0014 Span { start: 611, end: 611, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
+  parse L0014 Span { start: 611, end: 611, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
+obligation-patches/edit-invariant-helper/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/edit-invariant-helper/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/edit-invariant-helper/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/edit-invariant-helper/patched.ratio tokens=20b2691472e4415b tree=bbb0b679d06b84d9 dump=58a838b6e29f026d print=090a749f1279687c
+obligation-patches/edit-invariant-helper/patched.ratio@1/3 tokens=b2d65d017ed6068d tree=6796356ada6334ec dump=e421a45cdadc78d4 print=17427da0b70531af
+  parse P0001 Span { start: 299, end: 309, line: 11, col: 1, end_line: 11, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `obligation`
+obligation-patches/edit-invariant-helper/patched.ratio@2/3 tokens=42c35f475b348517 tree=187faa1050940631 dump=6b9a30755bbcdb9a print=7b85a26c87eca4e2
+  lex L0014 Span { start: 620, end: 620, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
+  parse L0014 Span { start: 620, end: 620, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
+obligation-patches/keep-unrelated-edit/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/keep-unrelated-edit/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/keep-unrelated-edit/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/keep-unrelated-edit/patched.ratio tokens=001b2b1074b9340c tree=f5caea7c4d991ac8 dump=9a5c67825dac3dd5 print=b7dc4cd936eafef2
+obligation-patches/keep-unrelated-edit/patched.ratio@1/3 tokens=22ba2325101f794a tree=85cb67b300a5fa63 dump=e421a45cdadc78d4 print=17427da0b70531af
+  parse P0001 Span { start: 298, end: 308, line: 11, col: 1, end_line: 11, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `obligation`
+obligation-patches/keep-unrelated-edit/patched.ratio@2/3 tokens=78a74e47f1f06b76 tree=b1c704184c1aaa7b dump=88890b1b6eb2c340 print=4ac01690827fe77c
+  lex L0014 Span { start: 619, end: 619, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
+  parse L0014 Span { start: 619, end: 619, line: 22, col: 9, end_line: 22, end_col: 9 } `(` is never closed
+obligation-patches/remove-invariant-attr/base.ratio tokens=42c7610e508e73e8 tree=ed8bf6bdc7e80f72 dump=1282c7d29e1b058d print=e9778d56ae12b0ac
+obligation-patches/remove-invariant-attr/base.ratio@1/3 tokens=9548206cec5687c1 tree=54eb5aea8db49fec dump=332359787f0f76c3 print=5de2b131638a5bc2
+  parse P0001 Span { start: 277, end: 277, line: 10, col: 13, end_line: 10, end_col: 13 } expected `(`, found the end of the file
+obligation-patches/remove-invariant-attr/base.ratio@2/3 tokens=c661a75151790c1b tree=dc14fd4c0ea6e458 dump=6f2d13d5350c7c06 print=bee76804d44591b1
+  lex L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+  lex L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 539, end: 539, line: 19, col: 32, end_line: 19, end_col: 32 } `{` is never closed
+  parse L0014 Span { start: 551, end: 551, line: 20, col: 11, end_line: 20, end_col: 11 } `(` is never closed
+obligation-patches/remove-invariant-attr/patched.ratio tokens=e56627e47397d9f9 tree=cba3163832871d9e dump=3722a7757e911d6e print=c9e39ec46fcb0f54
+obligation-patches/remove-invariant-attr/patched.ratio@1/3 tokens=1e74a9618414d64c tree=1ef96b1032e930cc dump=e421a45cdadc78d4 print=17427da0b70531af
+  parse P0001 Span { start: 288, end: 298, line: 11, col: 1, end_line: 11, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `obligation`
+obligation-patches/remove-invariant-attr/patched.ratio@2/3 tokens=0b0fcf774b3771c3 tree=51e8e196497af87c dump=cde903b42b9ddf73 print=b2fb1aca605db404
+  lex L0014 Span { start: 598, end: 598, line: 21, col: 9, end_line: 21, end_col: 9 } `(` is never closed
+  parse L0014 Span { start: 598, end: 598, line: 21, col: 9, end_line: 21, end_col: 9 } `(` is never closed
+obligations/err-canary.ratio tokens=ad080486a204d971 tree=55a91bec275a8725 dump=b8e437f2ebd5b777 print=fe57a3b5c9ec332b
+obligations/err-canary.ratio@1/3 tokens=6f6e9473bf04ca35 tree=606bf066e3e0128f dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/err-canary.ratio@2/3 tokens=3f44cd09e6b2c6cb tree=3ed30bbd825eef4b dump=4160eb72ff5d5d51 print=6304eb878dcb05f1
+  lex L0014 Span { start: 291, end: 291, line: 7, col: 6, end_line: 7, end_col: 6 } `{` is never closed
+  parse L0014 Span { start: 291, end: 291, line: 7, col: 6, end_line: 7, end_col: 6 } `{` is never closed
+obligations/err-dominance.ratio tokens=c57aceb5285779af tree=0f906c8ee0292362 dump=045b1aaaf58bca18 print=d457d763744fe56b
+obligations/err-dominance.ratio@1/3 tokens=9eaeb0c99f12148a tree=6519bc08e90509cc dump=3eefacddc6930418 print=fd8ec6439fe4ee5e
+  lex L0014 Span { start: 479, end: 479, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+  parse L0014 Span { start: 479, end: 479, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+obligations/err-dominance.ratio@2/3 tokens=969068681c47b928 tree=0518b2b5fa720dd9 dump=efedd2a97eabcbad print=f9609a7cc0b1d888
+  lex L0014 Span { start: 987, end: 987, line: 31, col: 21, end_line: 31, end_col: 21 } `(` is never closed
+  lex L0014 Span { start: 965, end: 965, line: 30, col: 48, end_line: 30, end_col: 48 } `{` is never closed
+  parse L0014 Span { start: 965, end: 965, line: 30, col: 48, end_line: 30, end_col: 48 } `{` is never closed
+  parse L0014 Span { start: 987, end: 987, line: 31, col: 21, end_line: 31, end_col: 21 } `(` is never closed
+obligations/err-no-handler.ratio tokens=6f1d4e8847b50707 tree=3ee15c35ab312091 dump=13c027497ad31766 print=4ea91ce8a7df7fa8
+obligations/err-no-handler.ratio@1/3 tokens=2c1581c4c14645b4 tree=66b68c51e2adee08 dump=d1b7d95f6127c24c print=b2e38b3a5c9a9350
+  parse P0001 Span { start: 397, end: 404, line: 10, col: 31, end_line: 10, end_col: 38 } expected `requires` and the check after the effect kinds
+  parse P0001 Span { start: 404, end: 404, line: 10, col: 38, end_line: 10, end_col: 38 } expected the check's name, found the end of the line
+obligations/err-no-handler.ratio@2/3 tokens=38a28c776c7f4eec tree=c14897eeacff05eb dump=2d68b58ae89a3c4a print=234f5beb02dae91a
+  parse P0001 Span { start: 807, end: 808, line: 28, col: 1, end_line: 28, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
+obligations/err-obligation-decl.ratio tokens=735c2550ff778c09 tree=fd292fae7c44b6d4 dump=d1baeb496af10151 print=5a9b547e86472516
+obligations/err-obligation-decl.ratio@1/3 tokens=2efa5a677b5f6b39 tree=9429f4d6e9fe7516 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/err-obligation-decl.ratio@2/3 tokens=5a4d31208b313489 tree=5ab4602b8d9cf778 dump=f9c6a4820339b490 print=b5485ec757cfc09e
+  parse P0001 Span { start: 580, end: 586, line: 18, col: 46, end_line: 18, end_col: 52 } expected `requires` and the check after the effect kinds
+  parse P0001 Span { start: 586, end: 586, line: 18, col: 52, end_line: 18, end_col: 52 } expected the check's name, found the end of the line
+obligations/err-pinned-args.ratio tokens=3260a7fa7c8787bb tree=a8b50f7796377d9e dump=9de9545a1d7e0a3c print=d9beda3e94e3aa31
+obligations/err-pinned-args.ratio@1/3 tokens=96c77d4d6f5eac20 tree=d24f88ccf4376d76 dump=a6fa309a4bc144db print=cbf29ce484222325
+  parse P0001 Span { start: 483, end: 493, line: 12, col: 1, end_line: 12, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `obligation`
+obligations/err-pinned-args.ratio@2/3 tokens=2072aa9b7273e310 tree=fce2be54579b4eb8 dump=3cccf183a3c8ccf4 print=ecf0af766f4dfbef
+  lex L0014 Span { start: 989, end: 989, line: 31, col: 11, end_line: 31, end_col: 11 } `(` is never closed
+  parse L0014 Span { start: 989, end: 989, line: 31, col: 11, end_line: 31, end_col: 11 } `(` is never closed
+obligations/mut-apparitor-loop.ratio tokens=3aa0ae82ba15789f tree=7e3051dea20573b8 dump=836d451ac1a4752c print=2e164d8becaff754
+obligations/mut-apparitor-loop.ratio@1/3 tokens=5b9f76549f572bb9 tree=4db75b9f28ddc0c5 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-apparitor-loop.ratio@2/3 tokens=d9b818261df608bc tree=bdcc306d79859520 dump=cbf8ead0e6828504 print=70ae7fd4decb42c4
+  lex L0014 Span { start: 688, end: 688, line: 17, col: 70, end_line: 17, end_col: 70 } `{` is never closed
+  parse L0014 Span { start: 688, end: 688, line: 17, col: 70, end_line: 17, end_col: 70 } `{` is never closed
+obligations/mut-dominance-closure.ratio tokens=534e744e1a88880f tree=83f8d1ef54d3d8b3 dump=be21e5b386c5b935 print=c8c6db1d78474181
+obligations/mut-dominance-closure.ratio@1/3 tokens=af98dbf7d359eadb tree=385b71e3d5e4bffe dump=dd0b58acfd9f3150 print=baa0e861e793676f
+  lex L0014 Span { start: 685, end: 685, line: 13, col: 70, end_line: 13, end_col: 70 } `(` is never closed
+  lex L0014 Span { start: 614, end: 614, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+  parse L0014 Span { start: 614, end: 614, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+  parse L0014 Span { start: 685, end: 685, line: 13, col: 70, end_line: 13, end_col: 70 } `(` is never closed
+obligations/mut-dominance-closure.ratio@2/3 tokens=73242c5a13fa8396 tree=e551eee72262c25b dump=7c864da098d7cf7c print=ff63e13304063847
+obligations/mut-dominance-delete.ratio tokens=d1d67b369b5617d3 tree=a6ab78fbabe8bcca dump=c577e5eb1a68dfa6 print=79c8135cb2d7ac49
+obligations/mut-dominance-delete.ratio@1/3 tokens=c939d81c87c00b97 tree=7564f9464cff055a dump=cb0953f82323766a print=a4e69f0372410dd2
+  lex L0014 Span { start: 555, end: 555, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+  parse L0014 Span { start: 555, end: 555, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+obligations/mut-dominance-delete.ratio@2/3 tokens=0fd6849783930d0d tree=ebc923145af337ce dump=21efe16abf928b44 print=f27cc8c9a97a9691
+  lex L0014 Span { start: 1123, end: 1123, line: 28, col: 58, end_line: 28, end_col: 58 } `{` is never closed
+  parse L0014 Span { start: 1123, end: 1123, line: 28, col: 58, end_line: 28, end_col: 58 } `{` is never closed
+obligations/mut-dominance-fold.ratio tokens=3a2c5a56775658ee tree=3f32fed565bb8146 dump=6deaf31baac2c4ae print=7aea8cc6e6cd0f57
+obligations/mut-dominance-fold.ratio@1/3 tokens=79eb1ea44be3300d tree=5e8c92f681837199 dump=db4a8ac2ffc62023 print=7ed162343e578c5c
+  parse P0001 Span { start: 597, end: 597, line: 13, col: 48, end_line: 13, end_col: 48 } expected a type, found the end of the file
+obligations/mut-dominance-fold.ratio@2/3 tokens=fa9b8d970fe5253b tree=20258174c1ea5c4a dump=6294bd4f04990095 print=97fa041754baf9ff
+  lex L0014 Span { start: 1182, end: 1182, line: 32, col: 13, end_line: 32, end_col: 13 } `(` is never closed
+  parse L0014 Span { start: 1182, end: 1182, line: 32, col: 13, end_line: 32, end_col: 13 } `(` is never closed
+obligations/mut-dominance-fresh.ratio tokens=fca1b423c79428e1 tree=f9dbc6a98c70819b dump=42094c4217a4ee91 print=46a4bb20d0259a0a
+obligations/mut-dominance-fresh.ratio@1/3 tokens=0550985788854223 tree=762210e78e811596 dump=d62e47985f71b499 print=b3a3d20701b57084
+  lex L0014 Span { start: 589, end: 589, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+  parse L0014 Span { start: 589, end: 589, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+obligations/mut-dominance-fresh.ratio@2/3 tokens=70a00321b9b40c10 tree=dd638e8b1be0bc2f dump=37a4f09f8c41f267 print=bb39c3bfcd65e200
+  lex L0014 Span { start: 1197, end: 1197, line: 32, col: 13, end_line: 32, end_col: 13 } `(` is never closed
+  parse L0014 Span { start: 1197, end: 1197, line: 32, col: 13, end_line: 32, end_col: 13 } `(` is never closed
+obligations/mut-dominance-handler.ratio tokens=e2013aeb641a6cbe tree=c58f4d823acc97eb dump=ae188b521f529776 print=76dfa442c1f292f3
+obligations/mut-dominance-handler.ratio@1/3 tokens=1ed08d9cf1310173 tree=856ee83e24758aa9 dump=b254997b45889d2b print=bfc0d0f8149d7604
+  parse P0001 Span { start: 625, end: 625, line: 13, col: 53, end_line: 13, end_col: 53 } expected `{` starting a block, found the end of the file
+obligations/mut-dominance-handler.ratio@2/3 tokens=03a63d82c8e957d9 tree=07676c77fd49aa12 dump=f95fdff30c803dc5 print=2b80cf7e9d389c3c
+  parse P0001 Span { start: 1250, end: 1250, line: 36, col: 10, end_line: 36, end_col: 10 } expected `(`, found the end of the file
+obligations/mut-dominance-other.ratio tokens=4ea07a409d092e0e tree=08a095158fbab88f dump=a52dbb3edf01eea9 print=ff06798566c3f13a
+obligations/mut-dominance-other.ratio@1/3 tokens=750abdf9a77254be tree=66df9cba87d7cb24 dump=69f515882302910e print=c89d2efac5c087df
+  lex L0014 Span { start: 580, end: 580, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+  parse L0014 Span { start: 580, end: 580, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+obligations/mut-dominance-other.ratio@2/3 tokens=a765b091621f858d tree=b691fdc623e79fde dump=f82a9d0afea210e9 print=ea2be56c4191fc23
+  lex L0014 Span { start: 1160, end: 1160, line: 31, col: 13, end_line: 31, end_col: 13 } `(` is never closed
+  parse L0014 Span { start: 1160, end: 1160, line: 31, col: 13, end_line: 31, end_col: 13 } `(` is never closed
+obligations/mut-dominance-swap.ratio tokens=4ef26046b7246587 tree=7756644fcb4a1375 dump=b64476e42123d020 print=e62b01e83795c894
+obligations/mut-dominance-swap.ratio@1/3 tokens=bd6af78f0ca7879e tree=247849bada32c8df dump=530364c7cd8b075a print=2c5552dec6114e47
+  lex L0014 Span { start: 587, end: 587, line: 13, col: 20, end_line: 13, end_col: 20 } `(` is never closed
+  lex L0014 Span { start: 566, end: 566, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+  parse L0014 Span { start: 566, end: 566, line: 12, col: 53, end_line: 12, end_col: 53 } `{` is never closed
+  parse L0014 Span { start: 587, end: 587, line: 13, col: 20, end_line: 13, end_col: 20 } `(` is never closed
+obligations/mut-dominance-swap.ratio@2/3 tokens=fb1905405620c8e1 tree=d623080c5a6f6c5b dump=5e9c1e9ce6316aaa print=f2a58c21739ac483
+  lex L0014 Span { start: 1146, end: 1146, line: 31, col: 13, end_line: 31, end_col: 13 } `(` is never closed
+  parse L0014 Span { start: 1146, end: 1146, line: 31, col: 13, end_line: 31, end_col: 13 } `(` is never closed
+obligations/mut-package-delete/main.ratio tokens=7aa7cbac76206cb4 tree=e8b04986c105116c dump=fdd68b63db05382a print=013a74724968948d
+obligations/mut-package-delete/main.ratio@1/3 tokens=ccef416a1046d585 tree=eb319e4e49f43650 dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/mut-package-delete/main.ratio@2/3 tokens=b6e1d9f722b528dc tree=f9f61b8236cf3470 dump=2c04c66a19e05328 print=87608f5238da10e2
+  parse P0001 Span { start: 174, end: 174, line: 7, col: 8, end_line: 7, end_col: 8 } expected `(`, found the end of the file
+obligations/mut-package-delete/policy.ratio tokens=d998719e4e22b646 tree=e77a78842670c68b dump=28e69ff00fab0feb print=ec31f5442d64d4e8
+obligations/mut-package-delete/policy.ratio@1/3 tokens=2d299a4b806c9f5e tree=d9cac4a1ac514b40 dump=e97a9c6773a51081 print=81873f699a1c178f
+obligations/mut-package-delete/policy.ratio@2/3 tokens=d01695c444479435 tree=ea4944a694e22392 dump=8a10251cccffbe9f print=7af3f5055f5ff6c7
+  lex L0014 Span { start: 125, end: 125, line: 3, col: 56, end_line: 3, end_col: 56 } `{` is never closed
+  parse L0014 Span { start: 125, end: 125, line: 3, col: 56, end_line: 3, end_col: 56 } `{` is never closed
+obligations/ok-apparitor.ratio tokens=23faf03ee8774e40 tree=64d7e929052b72d8 dump=8096cc5e63385ee6 print=dc2bd2fc4151dba7
+obligations/ok-apparitor.ratio@1/3 tokens=0d0aa63ce511c160 tree=a96c02071504ffc1 dump=cb25438b026a01e1 print=9a3713eca327712f
+  parse P0001 Span { start: 281, end: 286, line: 7, col: 35, end_line: 7, end_col: 40 } expected `requires` and the check after the effect kinds
+  parse P0001 Span { start: 286, end: 286, line: 7, col: 40, end_line: 7, end_col: 40 } expected the check's name, found the end of the line
+obligations/ok-apparitor.ratio@2/3 tokens=4471fe4474c8e593 tree=5bf4eef0c8491072 dump=6e598b9c93c6de39 print=0152f7a9d71cbeb0
+  lex L0014 Span { start: 552, end: 552, line: 15, col: 70, end_line: 15, end_col: 70 } `{` is never closed
+  parse L0014 Span { start: 552, end: 552, line: 15, col: 70, end_line: 15, end_col: 70 } `{` is never closed
+obligations/ok-dominance.ratio tokens=033b0b009aea20ea tree=c4fa51469789d232 dump=5adbcd1b2a91a8d8 print=df0aaea741ef7968
+obligations/ok-dominance.ratio@1/3 tokens=e82d32830cc11e13 tree=14c0a6113ea4cf49 dump=12f093ab8376509f print=3005215dc8e70d2f
+  parse P0001 Span { start: 552, end: 552, line: 16, col: 5, end_line: 16, end_col: 5 } expected `(`, found the end of the file
+obligations/ok-dominance.ratio@2/3 tokens=afcccf4e2cd55860 tree=a37c98ae1f48ea3d dump=a4501cb54ec979ae print=a69ed2f55837386d
+  lex L0014 Span { start: 1081, end: 1081, line: 30, col: 58, end_line: 30, end_col: 58 } `{` is never closed
+  parse L0014 Span { start: 1081, end: 1081, line: 30, col: 58, end_line: 30, end_col: 58 } `{` is never closed
+obligations/ok-package/main.ratio tokens=666ba41a4a4a892b tree=17f98722d8e88062 dump=ceddf10da70e50e9 print=4c768c16460a3062
+obligations/ok-package/main.ratio@1/3 tokens=d06444146e67c1e1 tree=9ea6e970232184df dump=a6fa309a4bc144db print=cbf29ce484222325
+obligations/ok-package/main.ratio@2/3 tokens=cdb1bf6b4d5e10d0 tree=1a283268af41d6f2 dump=081222dfba9e9ad4 print=05d3d84106e51dd8
+  lex L0014 Span { start: 365, end: 365, line: 9, col: 39, end_line: 9, end_col: 39 } `{` is never closed
+  parse L0014 Span { start: 365, end: 365, line: 9, col: 39, end_line: 9, end_col: 39 } `{` is never closed
+obligations/ok-package/policy.ratio tokens=d998719e4e22b646 tree=e77a78842670c68b dump=28e69ff00fab0feb print=ec31f5442d64d4e8
+obligations/ok-package/policy.ratio@1/3 tokens=2d299a4b806c9f5e tree=d9cac4a1ac514b40 dump=e97a9c6773a51081 print=81873f699a1c178f
+obligations/ok-package/policy.ratio@2/3 tokens=d01695c444479435 tree=ea4944a694e22392 dump=8a10251cccffbe9f print=7af3f5055f5ff6c7
+  lex L0014 Span { start: 125, end: 125, line: 3, col: 56, end_line: 3, end_col: 56 } `{` is never closed
+  parse L0014 Span { start: 125, end: 125, line: 3, col: 56, end_line: 3, end_col: 56 } `{` is never closed
+obligations/warn-lint-control-dependence.ratio tokens=3bb64db57f1ea39a tree=ed631c5adff69a25 dump=2a07eb69f50b1137 print=2ad927a0f1ae4607
+obligations/warn-lint-control-dependence.ratio@1/3 tokens=0c612c6de5372300 tree=50145f74a356f7b7 dump=0c44d19d8e83c933 print=3052bd2323a4db44
+obligations/warn-lint-control-dependence.ratio@2/3 tokens=1c4c7ba85855d245 tree=89aa9057cdd3d225 dump=cfce9bda4ee870bf print=49c4bf776182893d
 quote/quoted-fields.ratio tokens=65550fbd20e8b5e4 tree=c82f804f260ce5c0 dump=51d01ffa9e800a82 print=3266a29eea7ef287
 quote/quoted-fields.ratio@1/3 tokens=41e18f3336712aef tree=90101e3e85731737 dump=0316744158ddf5be print=5a80e625f03e59a8
   lex L0014 Span { start: 1098, end: 1098, line: 22, col: 12, end_line: 22, end_col: 12 } `(` is never closed
@@ -3279,7 +3544,7 @@ suites/error-kinds/main.ratio@2/3 tokens=27a32006855f9101 tree=34e7035863c5b471 
 suites/harness/main.ratio tokens=a6385c650d0ec748 tree=9c6d748c1012b1ae dump=7c6c54b3a4c53666 print=0978a3f3d0ad028d
 suites/harness/main.ratio@1/3 tokens=40f9261f2c6897cd tree=064200a31cbddfe4 dump=a6fa309a4bc144db print=cbf29ce484222325
 suites/harness/main.ratio@2/3 tokens=d85ca2d73fbeb79e tree=c38204e730db220a dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 236, end: 242, line: 7, col: 5, end_line: 7, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `harnes`
+  parse P0001 Span { start: 236, end: 242, line: 7, col: 5, end_line: 7, end_col: 11 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `harnes`
 suites/judged/main.ratio tokens=ba6a8641e007b944 tree=080a816b1edae0d6 dump=9107d72189390643 print=e1f463e67d664048
 suites/judged/main.ratio@1/3 tokens=658f0202b3614e55 tree=acff033b67ab07f5 dump=a6fa309a4bc144db print=cbf29ce484222325
 suites/judged/main.ratio@2/3 tokens=759868f7c947825f tree=2be110c377d5be5c dump=eaad61173f521249 print=589ec36f0bf6c60f
@@ -3315,13 +3580,13 @@ syntax/close-angle-statement-end.ratio tokens=30a2cfbb38d5a7a4 tree=cae6b2e21540
 syntax/close-angle-statement-end.ratio@1/3 tokens=e6686a262976121b tree=793f13a8804f8ef7 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/close-angle-statement-end.ratio@2/3 tokens=f636f10371b67121 tree=16aa2d82c05545ac dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/closures.ratio tokens=3a0bdd8ad848a8cd tree=3d98db71f1865921 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 235, end: 238, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 282, end: 285, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 235, end: 238, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 282, end: 285, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/closures.ratio@1/3 tokens=8720f6842cdf29e5 tree=cd684ce02c7fbf15 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/closures.ratio@2/3 tokens=c876e5b170e9e2df tree=2182926953c9dca7 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/comments.ratio tokens=09388912bf88eb2d tree=a46dcc4c5a087194 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 114, end: 117, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 152, end: 155, line: 6, col: 1, end_line: 6, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 114, end: 117, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 152, end: 155, line: 6, col: 1, end_line: 6, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/comments.ratio@1/3 tokens=49e26a5c8a0cf4b9 tree=7362486cfa05d6a2 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/comments.ratio@2/3 tokens=639daccf8c57cd16 tree=ccec009515822718 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/comprehensions.ratio tokens=2dc53578c02c4ecc tree=90d3c65380d363fb dump=211ed4fc9f69d7d0 print=08fc7df6f3b90055
@@ -3330,24 +3595,24 @@ syntax/comprehensions.ratio@2/3 tokens=786d214b0e428a8e tree=c41a43f3983885db du
   lex L0014 Span { start: 319, end: 319, line: 6, col: 48, end_line: 6, end_col: 48 } `{` is never closed
   parse L0014 Span { start: 319, end: 319, line: 6, col: 48, end_line: 6, end_col: 48 } `{` is never closed
 syntax/contextual-words.ratio tokens=a8a0834cef5ef9ad tree=febd8b70cf165a78 dump=70073158fa66838b print=ac9d5a113a163134
-  parse P0001 Span { start: 164, end: 167, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 191, end: 194, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 164, end: 167, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 191, end: 194, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/contextual-words.ratio@1/3 tokens=3581ea6e270f5541 tree=ea3c64cf1b15b6aa dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/contextual-words.ratio@2/3 tokens=ba37247a93847ed1 tree=5438d3c500401cdd dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/continuation-lines.ratio tokens=33f478b882ef131d tree=6cac5e5cfcef40ec dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 285, end: 288, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 319, end: 322, line: 7, col: 1, end_line: 7, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 337, end: 340, line: 9, col: 1, end_line: 9, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 367, end: 370, line: 10, col: 1, end_line: 10, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 285, end: 288, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 319, end: 322, line: 7, col: 1, end_line: 7, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 337, end: 340, line: 9, col: 1, end_line: 9, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 367, end: 370, line: 10, col: 1, end_line: 10, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/continuation-lines.ratio@1/3 tokens=33556dff682cb013 tree=c6f6c2f194a3f134 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/continuation-lines.ratio@2/3 tokens=8c32e71c16f11b47 tree=05783dfa19802358 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/durations.ratio tokens=7fa130b6f192d084 tree=2a8b98b14770cad9 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 105, end: 106, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 105, end: 106, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/durations.ratio@1/3 tokens=cf5b73474dce18c7 tree=e9d6ee1142c5d8a0 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/durations.ratio@2/3 tokens=65ec6889dab41183 tree=d5778a07bb36f214 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/empty-strings.ratio tokens=2fd2b6e99c8206e6 tree=2e43b9b12169f641 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 90, end: 93, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 101, end: 104, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 90, end: 93, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 101, end: 104, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/empty-strings.ratio@1/3 tokens=fbc09a9a7729ee15 tree=ed4e99bf38ea98e7 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/empty-strings.ratio@2/3 tokens=fdadce69a544a2bb tree=197e50c513c6809f dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/enum-and-record-type.ratio tokens=0dcece421c9cd2de tree=d089b8c2ef40a8c0 dump=a8f6949f03f4f1d6 print=0c6314795390b0dc
@@ -3355,20 +3620,20 @@ syntax/enum-and-record-type.ratio@1/3 tokens=78f42ffc04f0d509 tree=5316857d722a9
 syntax/enum-and-record-type.ratio@2/3 tokens=5855f75af7f4d245 tree=47d417b5b3b5046c dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-bare-carriage-return-in-comment.ratio tokens=c40d9725624b2fec tree=12d8b53888ddc98c dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0004 Span { start: 40, end: 41, line: 2, col: 7, end_line: 2, end_col: 8 } a carriage return must be followed by a line feed
-  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `x`
+  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `x`
   parse L0004 Span { start: 40, end: 41, line: 2, col: 7, end_line: 2, end_col: 8 } a carriage return must be followed by a line feed
 syntax/err-bare-carriage-return-in-comment.ratio@1/3 tokens=8608ec49724cb59d tree=816499bda567d021 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-bare-carriage-return-in-comment.ratio@2/3 tokens=a61c9848f9fc31df tree=8b962df4f5078a77 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-bare-carriage-return.ratio tokens=f7d5e0f700486394 tree=5e8e0a7741af22a6 dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0004 Span { start: 35, end: 36, line: 2, col: 2, end_line: 2, end_col: 3 } a carriage return must be followed by a line feed
-  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `a`
+  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `a`
   parse L0004 Span { start: 35, end: 36, line: 2, col: 2, end_line: 2, end_col: 3 } a carriage return must be followed by a line feed
 syntax/err-bare-carriage-return.ratio@1/3 tokens=85bfe476bdca0c69 tree=8c0ef4a26aafac7d dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-bare-carriage-return.ratio@2/3 tokens=7bda20d3f2af8741 tree=a0c07c1df9e5c503 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-dollar-without-amount.ratio tokens=f1aa1a99b47593c2 tree=5e8e0a7741af22a6 dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } `$` must start an amount of money, such as `$0.50`
   parse L0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } `$` must start an amount of money, such as `$0.50`
-  parse P0001 Span { start: 36, end: 37, line: 2, col: 3, end_line: 2, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a number
+  parse P0001 Span { start: 36, end: 37, line: 2, col: 3, end_line: 2, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a number
 syntax/err-dollar-without-amount.ratio@1/3 tokens=85bfe476bdca0c69 tree=8c0ef4a26aafac7d dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-dollar-without-amount.ratio@2/3 tokens=7bda20d3f2af8741 tree=a0c07c1df9e5c503 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-duration-range-and-whole.ratio tokens=512b0a23340f7791 tree=d435d621f094d5f8 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -3380,7 +3645,7 @@ syntax/err-duration-range-and-whole.ratio@1/3 tokens=555a7a241f90affd tree=0f384
 syntax/err-duration-range-and-whole.ratio@2/3 tokens=72e0df5c62b73b3d tree=d0e7bfd3828560c2 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-format-spec.ratio tokens=44c2c2190c07e81c tree=ccb1023d9f9799f5 dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0016 Span { start: 39, end: 40, line: 2, col: 6, end_line: 2, end_col: 7 } a format spec cannot contain `{`
-  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a string
+  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a string
   parse L0016 Span { start: 39, end: 40, line: 2, col: 6, end_line: 2, end_col: 7 } a format spec cannot contain `{`
 syntax/err-format-spec.ratio@1/3 tokens=8608ec49724cb59d tree=816499bda567d021 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-format-spec.ratio@2/3 tokens=be53e73f1c0ec079 tree=c929632ea2282248 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -3389,37 +3654,37 @@ syntax/err-integer-out-of-range.ratio tokens=65a4e9e917710d85 tree=27790b3b9fdf8
   parse L0009 Span { start: 34, end: 53, line: 2, col: 1, end_line: 2, end_col: 20 } the integer literal is outside the range of a 64-bit signed integer
 syntax/err-integer-out-of-range.ratio@1/3 tokens=538ead1e06151dbd tree=7df0b704a9577819 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-integer-out-of-range.ratio@2/3 tokens=5ceb3aae4d7dd530 tree=d447778d104b27b9 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 34, end: 36, line: 2, col: 1, end_line: 2, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a number
+  parse P0001 Span { start: 34, end: 36, line: 2, col: 1, end_line: 2, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a number
 syntax/err-interpolation-too-deep.ratio tokens=19cd81ae0fd89134 tree=459d2c8b392fc7f3 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 71, end: 72, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a string
+  parse P0001 Span { start: 71, end: 72, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a string
 syntax/err-interpolation-too-deep.ratio@1/3 tokens=fedd2a90620c933d tree=d992da6ee7c0001f dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-interpolation-too-deep.ratio@2/3 tokens=6228704b72d7e565 tree=a6d80e3fc56065bd dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-invalid-escape.ratio tokens=89145dbd45c41d46 tree=1bc38f3b48f4fc22 dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0003 Span { start: 36, end: 38, line: 2, col: 3, end_line: 2, end_col: 5 } unknown escape `\q`
-  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a string
+  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a string
   parse L0003 Span { start: 36, end: 38, line: 2, col: 3, end_line: 2, end_col: 5 } unknown escape `\q`
 syntax/err-invalid-escape.ratio@1/3 tokens=216a7c083d849603 tree=f3565f9c0145890d dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-invalid-escape.ratio@2/3 tokens=fedd2a90620c933d tree=d992da6ee7c0001f dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-invalid-unicode-escape.ratio tokens=b24963f8906214f0 tree=4e2da1a0d0675678 dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0003 Span { start: 35, end: 45, line: 2, col: 2, end_line: 2, end_col: 12 } a unicode escape needs hex digits naming a scalar value, as in `\u{41}`
-  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a string
+  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a string
   parse L0003 Span { start: 35, end: 45, line: 2, col: 2, end_line: 2, end_col: 12 } a unicode escape needs hex digits naming a scalar value, as in `\u{41}`
 syntax/err-invalid-unicode-escape.ratio@1/3 tokens=50cdbc04267290e3 tree=96a0a1aedaf1abe1 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-invalid-unicode-escape.ratio@2/3 tokens=76a3431a4ef820af tree=13c51236467b5165 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-line-break-in-interpolation.ratio tokens=f005d05826c945aa tree=3844c77a486896be dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0006 Span { start: 37, end: 38, line: 2, col: 4, end_line: 3, end_col: 1 } an interpolation in a short string cannot contain a line break
-  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a string
+  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a string
   parse L0006 Span { start: 37, end: 38, line: 2, col: 4, end_line: 3, end_col: 1 } an interpolation in a short string cannot contain a line break
 syntax/err-line-break-in-interpolation.ratio@1/3 tokens=8608ec49724cb59d tree=816499bda567d021 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-line-break-in-interpolation.ratio@2/3 tokens=a61c9848f9fc31df tree=8b962df4f5078a77 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-lone-close-brace.ratio tokens=74983cb6695e6dd0 tree=9ca764c1b9c5afb9 dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0005 Span { start: 36, end: 37, line: 2, col: 3, end_line: 2, end_col: 4 } a lone `}` in a string; write `\}`
-  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a string
+  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a string
   parse L0005 Span { start: 36, end: 37, line: 2, col: 3, end_line: 2, end_col: 4 } a lone `}` in a string; write `\}`
 syntax/err-lone-close-brace.ratio@1/3 tokens=216a7c083d849603 tree=f3565f9c0145890d dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-lone-close-brace.ratio@2/3 tokens=7e00150457991d5f tree=5e56dbdc86a4a133 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-nesting-too-deep.ratio tokens=679134e4b7dd0f3a tree=70bf94a50099a99c dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 59, end: 60, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 59, end: 60, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/err-nesting-too-deep.ratio@1/3 tokens=242f2bc9d6106f6f tree=51dbf64b7afa73b3 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-nesting-too-deep.ratio@2/3 tokens=b2e946cb95445cb3 tree=a83ef49d227c0395 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-numeric-suffix.ratio tokens=399bf1e763bed37f tree=9ca764c1b9c5afb9 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -3433,7 +3698,7 @@ syntax/err-quantity-not-whole.ratio tokens=f5edfc147f2ec457 tree=34b907f43877190
 syntax/err-quantity-not-whole.ratio@1/3 tokens=8608ec49724cb59d tree=816499bda567d021 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-quantity-not-whole.ratio@2/3 tokens=a61c9848f9fc31df tree=8b962df4f5078a77 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-source-too-large.ratio tokens=6236ab566fcc7d8c tree=50e6fc44faacc2b8 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 64, end: 70, line: 3, col: 1, end_line: 3, end_col: 7 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `abcdef`
+  parse P0001 Span { start: 64, end: 70, line: 3, col: 1, end_line: 3, end_col: 7 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `abcdef`
 syntax/err-source-too-large.ratio@1/3 tokens=0ce2b8471e7856c5 tree=3cdc1a9e26c92287 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-source-too-large.ratio@2/3 tokens=a6076d59d2b58511 tree=4467a54a2c165191 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-too-many-errors.ratio tokens=69ba1fbfff18b35d tree=df5431f2d678044a dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -3450,7 +3715,7 @@ syntax/err-unbalanced-delimiter.ratio@1/3 tokens=85bfe476bdca0c69 tree=8c0ef4a26
 syntax/err-unbalanced-delimiter.ratio@2/3 tokens=92d5d013391c6f1f tree=657a4f77aee8404f dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-unexpected-character-column.ratio tokens=fdbb3512d3bb5812 tree=b3796b9e0743633e dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0001 Span { start: 43, end: 44, line: 2, col: 6, end_line: 2, end_col: 7 } unexpected character `~`
-  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found a string
+  parse P0001 Span { start: 34, end: 35, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found a string
   parse L0001 Span { start: 43, end: 44, line: 2, col: 6, end_line: 2, end_col: 7 } unexpected character `~`
 syntax/err-unexpected-character-column.ratio@1/3 tokens=50cdbc04267290e3 tree=96a0a1aedaf1abe1 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-unexpected-character-column.ratio@2/3 tokens=555a7a241f90affd tree=0f3842a62acfd6d5 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -3477,7 +3742,7 @@ syntax/err-unterminated-string.ratio tokens=78a17da0e0b1300e tree=e0b7ec104d299a
 syntax/err-unterminated-string.ratio@1/3 tokens=216a7c083d849603 tree=f3565f9c0145890d dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/err-unterminated-string.ratio@2/3 tokens=7e00150457991d5f tree=5e56dbdc86a4a133 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/floats.ratio tokens=8a61469e4812a9b8 tree=546d7a30d58f92b6 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 106, end: 107, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 106, end: 107, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/floats.ratio@1/3 tokens=40801062dfb71d3d tree=496761d05ec48eaf dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/floats.ratio@2/3 tokens=d4203668c26f91e9 tree=43f9d579806a031a dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/fn-heads-and-closure-arms.ratio tokens=9041d5815a01c43f tree=3f00a0658e482f32 dump=5aa4739e549c7b91 print=76877b5b521b8d80
@@ -3491,7 +3756,7 @@ syntax/fn-type-in-type-arguments.ratio tokens=ee9d211ccb9211ee tree=91db81e38319
 syntax/fn-type-in-type-arguments.ratio@1/3 tokens=0ac76a9c279c2651 tree=d29a07093b497447 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/fn-type-in-type-arguments.ratio@2/3 tokens=2df780be8854bb7d tree=215fc01f5a01f9a1 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/format-spec.ratio tokens=03cfa61ca98deb2d tree=643d8ae6b7a597d1 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 181, end: 184, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 181, end: 184, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/format-spec.ratio@1/3 tokens=465e60311687f7d3 tree=7c169114134d9b16 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/format-spec.ratio@2/3 tokens=7660c7fe685c4011 tree=e3e8e679f50e4a8c dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/harness-declaration.ratio tokens=7f10f7d3821e9ab8 tree=226654cce9e2ac77 dump=7e71291357e27719 print=5b5ce1104e9dccd4
@@ -3501,11 +3766,11 @@ syntax/import-lists.ratio tokens=2c1355f6fa21a69b tree=41a26bfcfe77295c dump=490
 syntax/import-lists.ratio@1/3 tokens=0ac76a9c279c2651 tree=d29a07093b497447 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/import-lists.ratio@2/3 tokens=2df780be8854bb7d tree=215fc01f5a01f9a1 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/integers.ratio tokens=52510eb8ee9de2d2 tree=d756e93494b468bf dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 81, end: 82, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 81, end: 82, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/integers.ratio@1/3 tokens=7266ee9473b25b2b tree=30174356e93150ff dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/integers.ratio@2/3 tokens=3581ea6e270f5541 tree=ea3c64cf1b15b6aa dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/keywords.ratio tokens=9db159825acbe74c tree=ce03c327c03358cc dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 326, end: 327, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 326, end: 327, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/keywords.ratio@1/3 tokens=8c5f7f21993ce9d3 tree=69dfa8e92391d39c dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/keywords.ratio@2/3 tokens=56289cff7af30ceb tree=a9420fc2b4c08f55 dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0014 Span { start: 326, end: 326, line: 3, col: 1, end_line: 3, end_col: 1 } `(` is never closed
@@ -3516,45 +3781,45 @@ syntax/later-stage-example.ratio@1/3 tokens=a55dd798892547aa tree=d99a9329b107e6
 syntax/later-stage-example.ratio@2/3 tokens=6d0a4ddbaabce416 tree=7b211ad915c8b9cc dump=ad5584cb581e4885 print=16edde159b7b8372
   parse P0001 Span { start: 48, end: 48, line: 4, col: 18, end_line: 4, end_col: 18 } expected a type, found the end of the file
 syntax/long-string-dedent.ratio tokens=3ebc0498b542fad8 tree=05fd8c81209458b0 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 112, end: 115, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 112, end: 115, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/long-string-dedent.ratio@1/3 tokens=49d678fcad54ead9 tree=a87fed15320dbdde dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/long-string-dedent.ratio@2/3 tokens=b389640a2bad2185 tree=a7c80493d0f29535 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/long-string-quotes.ratio tokens=a92a583303f4571b tree=920fc84dfd9e80aa dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 93, end: 96, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 93, end: 96, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/long-string-quotes.ratio@1/3 tokens=cf5b73474dce18c7 tree=e9d6ee1142c5d8a0 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/long-string-quotes.ratio@2/3 tokens=65ec6889dab41183 tree=d5778a07bb36f214 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/match-arms.ratio tokens=862546f4bbcf727b tree=db44787c648153f5 dump=fd684c4e712b56d1 print=00df392139f6efb2
 syntax/match-arms.ratio@1/3 tokens=4949b31fa04cb013 tree=36804c2f996eefda dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/match-arms.ratio@2/3 tokens=c5e4eb756ebf72f9 tree=05da287a61049bc5 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/members.ratio tokens=c971ec5ed68480a9 tree=bf12922ac2a8f370 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 159, end: 162, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 178, end: 181, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 195, end: 198, line: 5, col: 1, end_line: 5, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 159, end: 162, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 178, end: 181, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 195, end: 198, line: 5, col: 1, end_line: 5, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/members.ratio@1/3 tokens=6f6c90b9e6058c21 tree=4910658d6afa8c52 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/members.ratio@2/3 tokens=ee81b7b0ad4dcb8d tree=0c50f605c9a74998 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/meta-and-par.ratio tokens=bd244e30d8bb0841 tree=72aa30df8931b90d dump=00ed1dbd6907674a print=0e0370c6b1bb0705
-  parse P0001 Span { start: 169, end: 172, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 169, end: 172, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/meta-and-par.ratio@1/3 tokens=9fa4515b5bac3c11 tree=e731f97c56fca850 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/meta-and-par.ratio@2/3 tokens=bf20f87c6a476979 tree=b824077c910e65ae dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/money.ratio tokens=4ce6d0ca1970cb60 tree=cbfea8a3d630afeb dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 108, end: 109, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 108, end: 109, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/money.ratio@1/3 tokens=afb82ae9ae4607b1 tree=91df90a1849fbdfa dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/money.ratio@2/3 tokens=eaa455dad2441525 tree=a4c779343941f96d dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/multi-line-heads.ratio tokens=5f89cc6ccc9f754d tree=1e7f3b6a0d0727ed dump=2fa48b11b85c2ded print=fd7e6c1f764039e6
 syntax/multi-line-heads.ratio@1/3 tokens=9d3aa74954c0f375 tree=4c414d9c3b1fcbe7 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/multi-line-heads.ratio@2/3 tokens=ceb4eb3893ce0d57 tree=3847c9249907ba5c dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/nested-interpolation.ratio tokens=620321ff6f509af6 tree=070079f598ba3c9f dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 157, end: 160, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 157, end: 160, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/nested-interpolation.ratio@1/3 tokens=0a9d7002e72fba13 tree=c7c468458de24adc dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/nested-interpolation.ratio@2/3 tokens=33556dff682cb013 tree=c6f6c2f194a3f134 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/no-semicolons-in-delimiters.ratio tokens=fd6fe942e39bb465 tree=5f0eb046032ba8c8 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 171, end: 174, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 193, end: 196, line: 7, col: 1, end_line: 7, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 209, end: 212, line: 10, col: 1, end_line: 10, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 171, end: 174, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 193, end: 196, line: 7, col: 1, end_line: 7, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 209, end: 212, line: 10, col: 1, end_line: 10, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/no-semicolons-in-delimiters.ratio@1/3 tokens=5b4b07e4ee5cd36d tree=d8ea1f0fdb1ad79f dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/no-semicolons-in-delimiters.ratio@2/3 tokens=b7903f8930f7ed3b tree=22000dc7a1310027 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/operators.ratio tokens=558686d02330c40d tree=94cb006b2f7bc62a dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 314, end: 315, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 314, end: 315, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/operators.ratio@1/3 tokens=73da162d43eb6679 tree=3253c88cb1d1a304 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/operators.ratio@2/3 tokens=a1d575fd5937b5e1 tree=ae92d4e07ac97590 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/parse-attributes-and-docs.ratio tokens=0f136ec977cae678 tree=e75d2442adea26b2 dump=84b82d7046756e58 print=9433b066179c77ea
@@ -3587,7 +3852,7 @@ syntax/parse-collections.ratio@2/3 tokens=a903affa5e764274 tree=11e7294358618f82
   parse L0014 Span { start: 272, end: 272, line: 22, col: 33, end_line: 22, end_col: 33 } `{` is never closed
 syntax/parse-generic-enum.ratio tokens=169f5116d618e3d1 tree=cd9af5c80c604cae dump=3e84c49796c46f5b print=f874ff1750f05bd2
 syntax/parse-generic-enum.ratio@1/3 tokens=b42967f38ca43126 tree=66ee3342f29e0ed6 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 114, end: 115, line: 4, col: 1, end_line: 4, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `/`
+  parse P0001 Span { start: 114, end: 115, line: 4, col: 1, end_line: 4, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
 syntax/parse-generic-enum.ratio@2/3 tokens=e715dbfe31b44f05 tree=76a9d55245dc67df dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/parse-if.ratio tokens=ec73130c12b31a42 tree=5beba5b3dae0217e dump=4eb19c90e41fbef8 print=99bb58bc494c644f
 syntax/parse-if.ratio@1/3 tokens=15278fd8bc56bf15 tree=c9264d1eb7f15f83 dump=c417fc44ce0f9059 print=37d4c5637a31e397
@@ -3641,6 +3906,9 @@ syntax/parse-match.ratio@2/3 tokens=d25bf222c8a610d0 tree=5ca3130db5d985e1 dump=
   parse L0014 Span { start: 34, end: 34, line: 3, col: 14, end_line: 3, end_col: 14 } `{` is never closed
   parse L0014 Span { start: 398, end: 398, line: 17, col: 14, end_line: 17, end_col: 14 } `{` is never closed
   parse L0002 Span { start: 406, end: 406, line: 17, col: 22, end_line: 17, end_col: 22 } the string is not closed before the end of the line or of the source
+syntax/parse-obligations.ratio tokens=cb611d67c78e31d7 tree=43f52dbab707fd1c dump=7264addff714ec67 print=34348334e66b1f6b
+syntax/parse-obligations.ratio@1/3 tokens=40c92c5856077ad9 tree=9a147ab1634f32fc dump=a6fa309a4bc144db print=cbf29ce484222325
+syntax/parse-obligations.ratio@2/3 tokens=979a000942505b68 tree=c56bf67c3c5c63f9 dump=7ab4b34f5bc893ab print=6d416205ebfd3772
 syntax/parse-par-race-with-do.ratio tokens=11ccee3180bcc695 tree=4d100dbe8c12da52 dump=39a02894d5d0a86c print=0a3465ec04859cc2
 syntax/parse-par-race-with-do.ratio@1/3 tokens=20b5d0c069925e07 tree=4c38257a55c2cff1 dump=cca4e601cd6ef655 print=ccbd93a74ae5aa6d
   lex L0014 Span { start: 158, end: 158, line: 11, col: 33, end_line: 11, end_col: 33 } `(` is never closed
@@ -3756,9 +4024,13 @@ syntax/perr-not-a-place.ratio tokens=927c3f42f1c8711d tree=e441395f34822530 dump
   parse P0004 Span { start: 89, end: 93, line: 5, col: 3, end_line: 5, end_col: 7 } only a name, a field (`x.a`) or an element (`x[i]`) can be assigned
   parse P0004 Span { start: 100, end: 105, line: 6, col: 3, end_line: 6, end_col: 8 } only a name, a field (`x.a`) or an element (`x[i]`) can be assigned
 syntax/perr-not-a-place.ratio@1/3 tokens=12351f2e439c6894 tree=cdc60e627acba8e5 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 36, end: 37, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `/`
+  parse P0001 Span { start: 36, end: 37, line: 2, col: 1, end_line: 2, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
 syntax/perr-not-a-place.ratio@2/3 tokens=e28a4da0c97a9f1b tree=8fa866a68bc2d6f0 dump=845b4190a71b9054 print=500a3f8fbc6520d6
   parse P0001 Span { start: 75, end: 75, line: 4, col: 3, end_line: 4, end_col: 3 } expected a function name, found the end of the file
+syntax/perr-obligation-requires.ratio tokens=62499b08dfc5c499 tree=ff9c1f406ed58ccd dump=63bc1001fdda2e13 print=0ddb608e40e8a2e5
+  parse P0001 Span { start: 119, end: 124, line: 4, col: 31, end_line: 4, end_col: 36 } expected `requires` and the check after the effect kinds
+syntax/perr-obligation-requires.ratio@1/3 tokens=66a671b08459066f tree=06c69d2b208b5f43 dump=a6fa309a4bc144db print=cbf29ce484222325
+syntax/perr-obligation-requires.ratio@2/3 tokens=75120172fb7ea773 tree=1f1f84c5bcae180b dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/perr-placeholder-in-stage.ratio tokens=620b23524cf216d5 tree=82b9e09978ae4670 dump=8613838d054b8d29 print=a181b5e48217862a
   parse P0012 Span { start: 196, end: 197, line: 5, col: 29, end_line: 5, end_col: 30 } a bare `_` argument in a method stage has no call to make a closure of (the stage's object is the piped value): write a closure (`|a| …`)
 syntax/perr-placeholder-in-stage.ratio@1/3 tokens=c4163d4d8e0eb15d tree=863319888f50d740 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -3799,7 +4071,7 @@ syntax/perr-recovery-reports-each-once.ratio tokens=3ec242704d56bab4 tree=cc569b
   parse P0001 Span { start: 168, end: 169, line: 10, col: 19, end_line: 10, end_col: 20 } expected `,` or `)`, found a number
   parse P0005 Span { start: 203, end: 204, line: 13, col: 17, end_line: 13, end_col: 18 } comparisons do not chain: write `a < b and b < c`, or add parentheses
 syntax/perr-recovery-reports-each-once.ratio@1/3 tokens=7bbff6e670a9680e tree=33525451d259a1f9 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 75, end: 76, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `/`
+  parse P0001 Span { start: 75, end: 76, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
 syntax/perr-recovery-reports-each-once.ratio@2/3 tokens=c1e0b65d95249f92 tree=c0d4ceabd4732d66 dump=cf073129f43518b2 print=9a4c19c08bfb59f1
   parse P0001 Span { start: 140, end: 141, line: 6, col: 14, end_line: 6, end_col: 15 } expected `,` or `)`, found a number
   parse P0001 Span { start: 153, end: 153, line: 10, col: 4, end_line: 10, end_col: 4 } expected a function name, found the end of the file
@@ -3852,20 +4124,20 @@ syntax/propagate.ratio tokens=f58e4eb001a878bd tree=9f475f2cedc83aca dump=cb0de1
 syntax/propagate.ratio@1/3 tokens=492dcbcd3158f039 tree=af8d80f6fbe758dd dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/propagate.ratio@2/3 tokens=e6410864e5cf44b9 tree=bf4b442cf80462a9 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/quantities.ratio tokens=ea851bca5d66bed0 tree=8e14b58938958872 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 90, end: 91, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 90, end: 91, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/quantities.ratio@1/3 tokens=fbc09a9a7729ee15 tree=ed4e99bf38ea98e7 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/quantities.ratio@2/3 tokens=fdadce69a544a2bb tree=197e50c513c6809f dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/range-is-not-a-float.ratio tokens=3cd093b30c56938f tree=3eb3759e0f501ff7 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 87, end: 88, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `(`
+  parse P0001 Span { start: 87, end: 88, line: 3, col: 1, end_line: 3, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `(`
 syntax/range-is-not-a-float.ratio@1/3 tokens=4868189c5c645c5b tree=0760b48ead878286 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/range-is-not-a-float.ratio@2/3 tokens=6f6c90b9e6058c21 tree=4910658d6afa8c52 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/raw-strings.ratio tokens=02cc9d1a9e34fc85 tree=8ff445f75fb547fa dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 106, end: 109, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
-  parse P0001 Span { start: 131, end: 134, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 106, end: 109, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
+  parse P0001 Span { start: 131, end: 134, line: 4, col: 1, end_line: 4, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/raw-strings.ratio@1/3 tokens=ab712b58b06242eb tree=d53d2a67e1f03a7a dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/raw-strings.ratio@2/3 tokens=acd555ab3cb0f095 tree=6040c1aae46e776a dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/record-in-interpolation.ratio tokens=54d425a6f591984b tree=29db5e5414cad577 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 125, end: 128, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 125, end: 128, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/record-in-interpolation.ratio@1/3 tokens=7e235061b58e2b5f tree=e6da1e4d280ea536 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/record-in-interpolation.ratio@2/3 tokens=3cbf357afd1dbb45 tree=6ee888654d756c9d dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/rule-1-blocks-and-records.ratio tokens=dd6cfab08f581fbc tree=e11219c4204824fa dump=e1e702d1da7a7eea print=56cd43c4c215549a
@@ -3902,11 +4174,11 @@ syntax/semicolons-in-a-block.ratio tokens=86e4cf84322b00d5 tree=c78ee9d8048fac9d
 syntax/semicolons-in-a-block.ratio@1/3 tokens=2b6742bab15efef1 tree=ecb893964c19ae44 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/semicolons-in-a-block.ratio@2/3 tokens=17ca2f3ecfcf3a17 tree=6ad2731db902c198 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/string-escapes.ratio tokens=f4cbecaaf8275a04 tree=354028b458d131b5 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 83, end: 86, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 83, end: 86, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/string-escapes.ratio@1/3 tokens=f62641da8267c093 tree=817d196283bacd7c dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/string-escapes.ratio@2/3 tokens=3f52b2e8b12d8995 tree=a03572719cf48ebb dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/string-interpolation.ratio tokens=e146a7cdd463abd6 tree=d68285cde4963189 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 110, end: 113, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 110, end: 113, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/string-interpolation.ratio@1/3 tokens=9082f3854ea45ee1 tree=7540a76fb2304ff4 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/string-interpolation.ratio@2/3 tokens=83980d64a786e161 tree=995281dcab1759b2 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/variant-literals.ratio tokens=7ea69e456fef4bc5 tree=3c6a409d0cd21ed5 dump=616d3aedf54e4690 print=f6a95992e6238e60
@@ -3919,7 +4191,7 @@ syntax/with-at-line-start.ratio tokens=5cc0d20704798c6e tree=72cf0f14f3c5c11e du
 syntax/with-at-line-start.ratio@1/3 tokens=e02de84f12257577 tree=6caf5d3284d2c5e8 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/with-at-line-start.ratio@2/3 tokens=e9105347282ad49f tree=8eafbd6f0e84f153 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/with-call-override.ratio tokens=78a3713e2007743f tree=b67ee4f39835e4e5 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 108, end: 111, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `let`
+  parse P0001 Span { start: 108, end: 111, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
 syntax/with-call-override.ratio@1/3 tokens=6987a7994825988f tree=74e185b35b0114d8 dump=a6fa309a4bc144db print=cbf29ce484222325
 syntax/with-call-override.ratio@2/3 tokens=4949b31fa04cb013 tree=36804c2f996eefda dump=a6fa309a4bc144db print=cbf29ce484222325
 taint/err-authored-result.ratio tokens=9323183cd2a7959e tree=655ec0eddbe83138 dump=cbd8522a84ea0690 print=7b332733529e8231
@@ -4210,7 +4482,7 @@ taint/ok-schemas.ratio@1/3 tokens=7054a0810bb3006b tree=bdebabb217ab69b1 dump=b9
   lex L0014 Span { start: 296, end: 296, line: 10, col: 15, end_line: 10, end_col: 15 } `{` is never closed
   parse L0014 Span { start: 296, end: 296, line: 10, col: 15, end_line: 10, end_col: 15 } `{` is never closed
 taint/ok-schemas.ratio@2/3 tokens=92d44336f4a72143 tree=3a0f12774b4d822e dump=60d20c1ffde40ea2 print=c2f1bedf3ad472a8
-  parse P0001 Span { start: 611, end: 613, line: 24, col: 1, end_line: 24, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `st`
+  parse P0001 Span { start: 611, end: 613, line: 24, col: 1, end_line: 24, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `st`
 taint/ok-stated-evidence.ratio tokens=3f99e3bc213f75d2 tree=8e17f1944003fc0c dump=1d006089977ba834 print=ab951ea885f179dd
 taint/ok-stated-evidence.ratio@1/3 tokens=6f159e533a4fdb00 tree=d4594acaef5db2dd dump=fc8a4af45e2e2c9f print=bcff2112e04fe8f1
   lex L0014 Span { start: 2032, end: 2032, line: 55, col: 40, end_line: 55, end_col: 40 } `{` is never closed
@@ -4446,9 +4718,9 @@ tests/needs-lookup.ratio@2/3 tokens=a48093385188586c tree=da373b025ba82ea0 dump=
   parse L0002 Span { start: 1516, end: 1516, line: 28, col: 66, end_line: 28, end_col: 66 } the string is not closed before the end of the line or of the source
 tests/non-entry/lib.ratio tokens=dfb54e4fb9481028 tree=907aefc5e0fac3d2 dump=83b70ce5d557dfb4 print=6cc75d3ec06e7b24
 tests/non-entry/lib.ratio@1/3 tokens=e12b42115de9ecb7 tree=31ea1176a200804c dump=c5e5c34bcc3c6c31 print=c63ff670453a39d7
-  parse P0001 Span { start: 47, end: 48, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `p`
+  parse P0001 Span { start: 47, end: 48, line: 5, col: 1, end_line: 5, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `p`
 tests/non-entry/lib.ratio@2/3 tokens=ee4d3957ccc45165 tree=291e01dc62eb9711 dump=5bd06c99e83f8a34 print=a5aad73d749f7122
-  parse P0001 Span { start: 93, end: 96, line: 7, col: 1, end_line: 7, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `tes`
+  parse P0001 Span { start: 93, end: 96, line: 7, col: 1, end_line: 7, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `tes`
 tests/non-entry/main.ratio tokens=775f06e68522ef96 tree=2f529bf3d7af316b dump=1ced8bb6c85f8088 print=7207aa27f64d7b62
 tests/non-entry/main.ratio@1/3 tokens=1ec2a5824eb0610b tree=1ea40c5afe7c563e dump=a6fa309a4bc144db print=cbf29ce484222325
 tests/non-entry/main.ratio@2/3 tokens=267cf2ae6782b631 tree=12f8bb13fc3552d0 dump=633368f30682469b print=4249949ea29de41d
@@ -4481,7 +4753,7 @@ tests/script-in-branch.ratio@2/3 tokens=beda32b4eed81d4b tree=57ce744913e80330 d
 tests/script-in-const.ratio tokens=47592f9587f8759b tree=0e1044ef725c229c dump=a341fd5f0db6f7eb print=351e5120bb08900f
 tests/script-in-const.ratio@1/3 tokens=14efc15c165440a5 tree=83df713a45e1d2b8 dump=a6fa309a4bc144db print=cbf29ce484222325
 tests/script-in-const.ratio@2/3 tokens=c3a74d6d09bede37 tree=37a307a181a81261 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 155, end: 156, line: 6, col: 1, end_line: 6, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `c`
+  parse P0001 Span { start: 155, end: 156, line: 6, col: 1, end_line: 6, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `c`
 tests/secret-reply.ratio tokens=515d692a6680a658 tree=59cf939fd85332cb dump=13ab2ca54d591bc1 print=7fb780ba5a101dd1
 tests/secret-reply.ratio@1/3 tokens=f4761351ff2f4510 tree=95926c0a2fe13aa7 dump=ffeb537703114892 print=7f50856c81209b9e
   lex L0002 Span { start: 409, end: 409, line: 8, col: 6, end_line: 8, end_col: 6 } the string is not closed before the end of the line or of the source
@@ -4562,11 +4834,11 @@ tools/err-tool-config.ratio@2/3 tokens=ee916bd658651537 tree=07c3e787e81c5f91 du
 tools/err-tool-decl.ratio tokens=0934cb8ce1e238d5 tree=3f7e672355a81988 dump=6f3a597ec3fb3ebb print=87b7a0e61baba33c
 tools/err-tool-decl.ratio@1/3 tokens=ae7dc490850507a9 tree=fc27592c2d584cca dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-decl.ratio@2/3 tokens=0403ff0cbfc2feeb tree=fa9df821915c60cf dump=b2d896b2bcb4750c print=8d7585c2b5c996b4
-  parse P0001 Span { start: 546, end: 547, line: 17, col: 1, end_line: 17, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `p`
+  parse P0001 Span { start: 546, end: 547, line: 17, col: 1, end_line: 17, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `p`
 tools/err-tool-imported/lib.ratio tokens=7a07ecf038660622 tree=2e0e887424e34a1a dump=94dee5cfaf51f40a print=4b69a1cf7fc6ef92
 tools/err-tool-imported/lib.ratio@1/3 tokens=8601b2997b102155 tree=f0b09faa37d7c778 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-imported/lib.ratio@2/3 tokens=7514edfe82559bea tree=d176c092b4c1f823 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `tool`
+  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `tool`
 tools/err-tool-imported/main.ratio tokens=e268b4c6c3ba1c0c tree=0bdb8edf8f275de1 dump=7f7000381c1421e6 print=4f90c5e5e8a67988
 tools/err-tool-imported/main.ratio@1/3 tokens=42b8c20ee1b3fa2d tree=995d9fea53953809 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-imported/main.ratio@2/3 tokens=7087ff01cbb50bf9 tree=6ee8a0d9da741415 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -4575,9 +4847,9 @@ tools/err-tool-params.ratio@1/3 tokens=6d06fc1a7ac5981f tree=bbc441802faeca85 du
 tools/err-tool-params.ratio@2/3 tokens=5002cce07a0b0927 tree=394b3c8f683aae24 dump=d11d31a2633d1d55 print=6f75209e97e79078
 tools/err-tool-transitive/lib.ratio tokens=85388a330b22c2cd tree=26b376786c4d7500 dump=4c07c68373f77851 print=00d631d42938f249
 tools/err-tool-transitive/lib.ratio@1/3 tokens=cf87969cfc407ac2 tree=5237f25ef7b9894c dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 21, end: 24, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `imp`
+  parse P0001 Span { start: 21, end: 24, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `imp`
 tools/err-tool-transitive/lib.ratio@2/3 tokens=02f577372898e0c1 tree=747caef18cb0f79b dump=a0a51db29d98ca17 print=038534067ae9c4b8
-  parse P0001 Span { start: 47, end: 48, line: 5, col: 5, end_line: 5, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 47, end: 48, line: 5, col: 5, end_line: 5, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 tools/err-tool-transitive/main.ratio tokens=a41335e0ae0351c3 tree=68ec6789a60a707f dump=922b81ebadfa7e1b print=8b4350d11209680d
 tools/err-tool-transitive/main.ratio@1/3 tokens=63fc07c41a753aad tree=ed1c12872dfb25b0 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-transitive/main.ratio@2/3 tokens=f2b6b43a70c46118 tree=c5b4a38b97242925 dump=8ad6c455efdba254 print=c43c5e2e401f7bb7
@@ -4586,11 +4858,11 @@ tools/err-tool-transitive/main.ratio@2/3 tokens=f2b6b43a70c46118 tree=c5b4a38b97
 tools/err-tool-transitive/sub.ratio tokens=82a846a46764cc34 tree=d23af05f6a29efa6 dump=f0248d3e0dd4748a print=14cced69437b9a12
 tools/err-tool-transitive/sub.ratio@1/3 tokens=8601b2997b102155 tree=f0b09faa37d7c778 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-transitive/sub.ratio@2/3 tokens=3d7ba92959e1e3cd tree=d176c092b4c1f823 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `tool`
+  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `tool`
 tools/ok-tool-imported/lib.ratio tokens=7a07ecf038660622 tree=2e0e887424e34a1a dump=94dee5cfaf51f40a print=4b69a1cf7fc6ef92
 tools/ok-tool-imported/lib.ratio@1/3 tokens=8601b2997b102155 tree=f0b09faa37d7c778 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/ok-tool-imported/lib.ratio@2/3 tokens=7514edfe82559bea tree=d176c092b4c1f823 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `tool`
+  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `tool`
 tools/ok-tool-imported/main.ratio tokens=f121c92989fb7c13 tree=96f20accb2df53a8 dump=908dfd5e299b5524 print=07a124d7be90bba0
 tools/ok-tool-imported/main.ratio@1/3 tokens=c69b1344f1a4de1e tree=e266383f3e65cadd dump=885eb4d7384522c1 print=2b603c95996cf35e
   lex L0002 Span { start: 104, end: 104, line: 5, col: 8, end_line: 5, end_col: 8 } the string is not closed before the end of the line or of the source
@@ -4603,7 +4875,7 @@ tools/ok-tool-imported/main.ratio@2/3 tokens=1b20b288a429887e tree=93dc613b3781f
 tools/ok-tool-imported/other.ratio tokens=82a846a46764cc34 tree=d23af05f6a29efa6 dump=f0248d3e0dd4748a print=14cced69437b9a12
 tools/ok-tool-imported/other.ratio@1/3 tokens=8601b2997b102155 tree=f0b09faa37d7c778 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/ok-tool-imported/other.ratio@2/3 tokens=3d7ba92959e1e3cd tree=d176c092b4c1f823 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `tool`
+  parse P0001 Span { start: 38, end: 42, line: 4, col: 5, end_line: 4, end_col: 9 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `tool`
 tools/ok-tools.ratio tokens=fa5d31149c241605 tree=5ec02a821886bd2e dump=d3e4f63cf1e5ce7f print=a5b47591e48b09ea
 tools/ok-tools.ratio@1/3 tokens=79e59b7dc0165215 tree=48ca75659ffc683f dump=274c4dcda703e296 print=7c02dfe79af22a6c
 tools/ok-tools.ratio@2/3 tokens=e4208b93fd00962e tree=a99c17ec578d6077 dump=5e01cb4185e7bff8 print=5ae23cad213a703e
@@ -4622,7 +4894,7 @@ types/constants-scheduler.ratio@1/3 tokens=29e103281f0f2fd5 tree=edfcbc222ee462a
 types/constants-scheduler.ratio@2/3 tokens=cfd27ec615e8d0b1 tree=358d4ad667d2e121 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/constants.ratio tokens=ac70ae1cce7c3f93 tree=eda2ffb06ca292ba dump=f4d8febc90e0567b print=c8a7017af76a0800
 types/constants.ratio@1/3 tokens=d8a79b08b675b4ab tree=79e412d906d0808a dump=8760a11635f4217b print=2cde0ca839eeb44d
-  parse P0001 Span { start: 190, end: 194, line: 8, col: 1, end_line: 8, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `cons`
+  parse P0001 Span { start: 190, end: 194, line: 8, col: 1, end_line: 8, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `cons`
 types/constants.ratio@2/3 tokens=9a4455102d2ba75c tree=9cd6a0525c9abeb2 dump=8270b229eeb69c73 print=2f452db10a71d98f
   lex L0014 Span { start: 365, end: 365, line: 20, col: 9, end_line: 20, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 365, end: 365, line: 20, col: 9, end_line: 20, end_col: 9 } `(` is never closed
@@ -4745,7 +5017,7 @@ types/err-context-mode.ratio@2/3 tokens=3630a9f9588856b7 tree=35f6cd9c6112e1fa d
 types/err-duplicate.ratio tokens=abfc2aeb4272262c tree=e28d41625c67f515 dump=f3381a85c677413c print=a577e95161fab072
 types/err-duplicate.ratio@1/3 tokens=264256a6eb767c95 tree=8ab223f5a18e952c dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-duplicate.ratio@2/3 tokens=0eb480d6b0dbd4ed tree=ec0834fb15a4b932 dump=6aa1d2a70c81d72f print=3d478920a3a0892a
-  parse P0001 Span { start: 237, end: 238, line: 11, col: 1, end_line: 11, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `f`
+  parse P0001 Span { start: 237, end: 238, line: 11, col: 1, end_line: 11, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
 types/err-effect-in-constant.ratio tokens=aa6fcf58e4c3d8c0 tree=80d1cfec8f089102 dump=bfd64b7803837847 print=b4cb6e9e9b236b55
 types/err-effect-in-constant.ratio@1/3 tokens=92c796c01fa60719 tree=7f38b24c0748987f dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-effect-in-constant.ratio@2/3 tokens=0f62a32f25fe4a37 tree=faf058f73a535460 dump=95c6d08e4b2e697d print=a0a2d2aa4820f523
@@ -4782,7 +5054,7 @@ types/err-generic-laundering.ratio@2/3 tokens=1aacd6829a424f9e tree=034a0d3fd9e1
 types/err-harness-return.ratio tokens=8ce22a844361b645 tree=ebc1ccbe1317ac58 dump=1c1128eaaf4f74f1 print=7572edfa50959ca7
 types/err-harness-return.ratio@1/3 tokens=58529968f83b7db1 tree=c863923da012e5b3 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-harness-return.ratio@2/3 tokens=a182dbff7aac735f tree=0b29cbcab3cc3dd2 dump=a6fa309a4bc144db print=cbf29ce484222325
-  parse P0001 Span { start: 37, end: 42, line: 3, col: 1, end_line: 3, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `harne`
+  parse P0001 Span { start: 37, end: 42, line: 3, col: 1, end_line: 3, end_col: 6 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `harne`
 types/err-internal-builtin.ratio tokens=2c0360897ba7144a tree=45fe6d97644b1c6b dump=b22fddb02e3542bb print=5b99e5e0fc3e621d
 types/err-internal-builtin.ratio@1/3 tokens=671babcc9b925d71 tree=239cab08736fd011 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-internal-builtin.ratio@2/3 tokens=c3ca2b10d1252ecd tree=09730ba1dfb532bd dump=c6c4b73175d84fc7 print=54ef26fc04ad3379
@@ -5060,7 +5332,7 @@ types/err-sugar-jumps.ratio@2/3 tokens=8588309357eb19cd tree=27ff36571af1c730 du
 types/err-system-append.ratio tokens=d540afd6d1b3214e tree=0afc697a916ee9b3 dump=3c92f73920d51a5a print=dcaf12f4ac528cd6
 types/err-system-append.ratio@1/3 tokens=c8045e2454864c71 tree=04b0f54d0dc09cdf dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-system-append.ratio@2/3 tokens=f3fbea71fe33e968 tree=e62418b151fc4e16 dump=db036cef33459695 print=18d443be290f146f
-  parse P0001 Span { start: 1007, end: 1011, line: 20, col: 1, end_line: 20, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found `harn`
+  parse P0001 Span { start: 1007, end: 1011, line: 20, col: 1, end_line: 20, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `harn`
 types/err-tuple-arity.ratio tokens=f6a51784ec689cff tree=162a500e7baa559b dump=a3a41c1f11ebb130 print=f2d62d85e14af2d2
 types/err-tuple-arity.ratio@1/3 tokens=2d8bbb305398c52f tree=e92dc1da29813723 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-tuple-arity.ratio@2/3 tokens=c436481b9f8d33aa tree=fcfa12cdfcce5c2b dump=fcf683f82ef4ed71 print=18fc0367db8f19e6
@@ -5190,7 +5462,7 @@ types/imports/main.ratio@2/3 tokens=77db446c9e7cdf24 tree=21bb16d1d3c6ca64 dump=
   parse L0014 Span { start: 314, end: 314, line: 18, col: 26, end_line: 18, end_col: 26 } `{` is never closed
 types/imports/shapes.ratio tokens=c078f49670546810 tree=1a1fcc6c31858da2 dump=f6651aab72782cd4 print=bae56cd422b90b44
 types/imports/shapes.ratio@1/3 tokens=39ff0b22d9fde210 tree=b60d4a75aad102c6 dump=35330bfb3dade8df print=9d3c6ae68f5e00f1
-  parse P0001 Span { start: 95, end: 95, line: 5, col: 4, end_line: 5, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state` or `test`), found the end of the file
+  parse P0001 Span { start: 95, end: 95, line: 5, col: 4, end_line: 5, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found the end of the file
 types/imports/shapes.ratio@2/3 tokens=c4f532217b0b99d2 tree=8073bbcef6487aad dump=fecf7247b3a2e995 print=ccb2aa7214f71784
   lex L0014 Span { start: 178, end: 178, line: 9, col: 32, end_line: 9, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 178, end: 178, line: 9, col: 32, end_line: 9, end_col: 32 } `{` is never closed

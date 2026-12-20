@@ -1,4 +1,4 @@
-// expect: check-ok
+// expect: check-error C0062 at 23:11
 
 // Mutant of ok-dominance.ratio (the check deleted): the checker must reject it.
 // R6-dominance, positive cases: every effect site of an obligation's kinds is dominated by a
