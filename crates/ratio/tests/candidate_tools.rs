@@ -1,7 +1,7 @@
 //! R-HL/S3 candidate review and host boundaries.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ratio::behavioral_diff::Version;
 use ratio::candidate::{CandidateError, CandidateId, CandidateStatus, CandidateStore, HeldOutAggregates, Rationale};
@@ -140,12 +140,47 @@ fn s3_a_patch_rules_refuse_four_protected_changes() {
     }
 }
 
+struct PublishedHarness {
+    registry: MemoryRegistry,
+    program: Program,
+    summary: HarnessCheck,
+    prepared: Arc<ratio::Prepared>,
+}
+
+impl PublishedHarness {
+    fn new(source: &str) -> Self {
+        let registry = registry(source);
+        let (program, summary) = compile(&registry);
+        let prepared = ratio::prepare(&program).unwrap();
+        Self { registry, program, summary, prepared }
+    }
+
+    fn pin(&self) -> [u8; 32] {
+        self.prepared.closure_hash("user:app").unwrap()
+    }
+}
+
+// The embedder selects a published closure independently of the candidate store.
+struct HarnessSelection {
+    active_pin: Mutex<[u8; 32]>,
+    published: [PublishedHarness; 2],
+}
+
+impl HarnessSelection {
+    fn pin(&self) -> [u8; 32] {
+        *self.active_pin.lock().unwrap()
+    }
+
+    fn selected(&self) -> Option<&PublishedHarness> {
+        let pin = self.pin();
+        self.published.iter().find(|harness| harness.pin() == pin)
+    }
+}
+
 struct TestAuthority {
-    registry: Arc<MemoryRegistry>,
+    live: Arc<HarnessSelection>,
     builtin: MemoryRegistry,
     prepared: Arc<ratio::Prepared>,
-    base: Program,
-    summary: HarnessCheck,
     allowed_models: BTreeSet<String>,
 }
 
@@ -155,17 +190,18 @@ impl CandidateAuthority for TestAuthority {
         if &*frame.path != "turn" {
             return None;
         }
+        let selected = self.live.selected()?;
         let name = "user:app";
         Some(OperationContext {
             prepared: &self.prepared,
             base: Some(CheckedBase {
                 name,
-                version: Version { program: &self.base, package: 0, summary: &self.summary },
+                version: Version { program: &selected.program, package: 0, summary: &selected.summary },
             }),
             patch: Some(PatchContext {
                 name,
                 base_version: "1.0.0",
-                registry: self.registry.as_ref(),
+                registry: &selected.registry,
                 builtin: &self.builtin,
                 allowed_models: &self.allowed_models,
                 canary: &|_| true,
@@ -176,28 +212,41 @@ impl CandidateAuthority for TestAuthority {
 
 #[test]
 fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
-    let live = Arc::new(registry(BASE));
-    let (base, summary) = compile(&live);
-    let base_pin = base.packages[0].closure_hash;
+    let base = PublishedHarness::new(BASE);
+    let alternate = PublishedHarness::new(&BASE.replace("= 12", "= 23"));
+    let base_pin = base.pin();
+    let alternate_pin = alternate.pin();
+    let live = Arc::new(HarnessSelection {
+        active_pin: Mutex::new(base_pin),
+        published: [base, alternate],
+    });
     let (driver, _) = compile(&registry(include_str!("fixtures/candidate_driver.ratio")));
     let prepared = ratio::prepare(&driver).unwrap();
     let session = Arc::new(CandidateSession::new(TestAuthority {
-        registry: Arc::clone(&live),
+        live: Arc::clone(&live),
         builtin: MemoryRegistry::new(),
         prepared: Arc::clone(&prepared),
-        base,
-        summary,
         allowed_models: BTreeSet::new(),
     }));
     let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
     let dispatcher = Arc::clone(&session);
     host.operation_handler(move |frame, op| dispatcher.operate(frame, op));
 
+    let run_live = || {
+        let selected = live.selected().expect("active pin must select a published harness");
+        run_fixture(&selected.prepared, &host, "worker", vec![]).as_int().unwrap()
+    };
+    let base_value = run_live();
+    // A pin-only change must redirect execution without changing either published program.
+    *live.active_pin.lock().unwrap() = alternate_pin;
+    assert_ne!(live.pin(), base_pin);
+    assert_ne!(run_live(), base_value);
+    *live.active_pin.lock().unwrap() = base_pin;
+
     let run_and_check_live = |entry: &str, args: Vec<ratio::Value>| {
-        let result = run_candidate_driver(&prepared, &host, entry, args);
-        let (still_published, _) = compile(&live);
-        assert_eq!(still_published.packages[0].closure_hash, base_pin, "{entry}");
-        assert_eq!(published_value(&still_published, &host), 12, "{entry}");
+        let result = run_fixture(&prepared, &host, entry, args);
+        assert_eq!(live.pin(), base_pin, "{entry}");
+        assert_eq!(run_live(), base_value, "{entry}");
         result
     };
 
@@ -242,7 +291,7 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
     );
 }
 
-fn run_candidate_driver(
+fn run_fixture(
     prepared: &Arc<ratio::Prepared>,
     host: &Arc<ScriptedHost>,
     entry: &str,
