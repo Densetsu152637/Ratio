@@ -89,10 +89,23 @@ for the tape validation rules.
 For tape format, prefix verification, interrupted-call reconciliation and restart behavior,
 see [Decision R3: determinism and replay](../01-purpose-and-model.md#decision-r3-determinism-and-replay)
 and [streaming tape recording](../10-implementation.md#streaming-tape-recording). Replaying a
-completed tape reuses recorded workflow and report completions. An interrupted, unconfirmed
-call is different: the host reconciliation matcher covers plain `agents.spawn` and
-`agents.join` only ([delegation recovery rules](agents.md#recovering-interrupted-delegation-answers)).
-It does not establish outcomes for typed `agents.spawn_as` or `agents.join_as`, or for the
-portable `agents.delegate_report` fallback (`agents.delegate` followed by `model.extract`).
-This page makes no restart guarantee for an unresolved call on those paths. A sink failure or
-unknown task record also makes continuation unavailable.
+Complete replay uses recorded workflow and report completions. Prefix rejoin is narrower: the
+existing journal matcher covers plain `agents.spawn` and `agents.join` only
+([delegation recovery rules](agents.md#recovering-interrupted-delegation-answers)). It accepts
+evidence only when the host session and turn, full effect key, write-ahead sequence, operation
+and rebuilt request digest match, using a consistent journal view across candidates. A spawn
+answer must establish the task id; a join answer must be the original response with its labels.
+Current task status cannot substitute for that response.
+
+If a recorded or committed spawn establishes a task id and its join is provably unissued, the
+allowed rejoin is one join of that same task id; it does not start another agent. An issued join
+requires its original attested response. Without it, the call remains unknown and is refused;
+the matcher never uses `Reissue`. An issued spawn without an authenticated outcome is likewise
+unknown and must not be assumed absent or started again. Work the prefix proves unissued may be
+started once.
+
+The matcher does not cover typed `agents.spawn_as` or `agents.join_as`. In the portable
+`agents.delegate_report` fallback, an authenticated plain `agents.delegate` completion can be
+reused; an unissued `model.extract` may then run once without relaunching the agent. An issued
+plain delegation with no authenticated outcome, or an issued extraction without its recorded
+answer, remains unresolved. No restart guarantee is made for these cases.
