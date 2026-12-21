@@ -332,7 +332,7 @@ fn text_list(value: Option<&Constant>) -> Option<Vec<&str>> {
 }
 
 fn tools_within(old: Option<&Constant>, new: Option<&Constant>) -> bool {
-    let covered = |old, new| {
+    let covered = |old: Option<&Constant>, new: Option<&Constant>| {
         let Some(new) = patterns(new) else {
             return false;
         };
