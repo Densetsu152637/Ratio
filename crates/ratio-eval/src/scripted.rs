@@ -1364,7 +1364,7 @@ impl crate::host::ModelStream for ScriptedStream {
 impl ScriptedHost {
     fn scripted_stream(
         self: Arc<Self>,
-        frame: FrameCtx,
+        frame: &FrameCtx,
         cx: EffectCtx,
         req: ModelRequest,
         media: ModelMedia,
@@ -1375,7 +1375,7 @@ impl ScriptedHost {
         if failed.is_none()
             && req.secret
             && !self
-                .resolve_model(&frame, &req.model)
+                .resolve_model(frame, &req.model)
                 .is_ok_and(|c| c.location == Location::Local)
         {
             failed = Some(HostError::secrecy(
@@ -1561,7 +1561,7 @@ impl Host for ScriptedHost {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> Box<dyn crate::host::ModelStream> {
-        self.scripted_stream(frame, cx, req, ModelMedia::Text)
+        self.scripted_stream(&frame, cx, req, ModelMedia::Text)
     }
 
     fn stream_images(
@@ -1570,7 +1570,7 @@ impl Host for ScriptedHost {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> Box<dyn crate::host::ModelStream> {
-        self.scripted_stream(frame, cx, req, ModelMedia::Images)
+        self.scripted_stream(&frame, cx, req, ModelMedia::Images)
     }
 
     fn generate(
