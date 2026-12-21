@@ -50,6 +50,37 @@ fn begin_round_trips_canonical_fields_in_field_order() {
 }
 
 #[test]
+fn nonpath_refinement_keys_must_fit_visible_evidence() {
+    for prefix in ["key:", "symbol:"] {
+        let at_limit = format!("{prefix}{}", "a".repeat(128 - prefix.len()));
+        let over_limit = format!("{at_limit}a");
+        let field = spec("mode", &at_limit, Shape::Integer);
+        assert!(FieldSpec::check_key(&at_limit).is_ok());
+        assert_eq!(
+            begin_fields(&begin(std::slice::from_ref(&field))).unwrap(),
+            vec![field]
+        );
+        assert!(FieldSpec::check_key(&over_limit).is_err());
+        assert!(begin_fields(&begin(&[spec("mode", &over_limit, Shape::Integer)])).is_err());
+    }
+}
+
+#[test]
+fn canonical_path_keys_keep_the_path_evidence_limit() {
+    for length in [129, 256] {
+        let key = format!("path:src/{}", "a".repeat(length - "path:src/".len()));
+        let field = spec("mode", &key, Shape::Integer);
+        assert!(FieldSpec::check_key(&key).is_ok());
+        assert_eq!(
+            begin_fields(&begin(std::slice::from_ref(&field))).unwrap(),
+            vec![field]
+        );
+    }
+    let over_limit = format!("path:src/{}", "a".repeat(257 - "path:src/".len()));
+    assert!(FieldSpec::check_key(&over_limit).is_err());
+}
+
+#[test]
 fn begin_rejects_duplicate_targets_and_invalid_fields() {
     let good = spec("mode", "key:mode", Shape::Identifier);
     let invalid = [
