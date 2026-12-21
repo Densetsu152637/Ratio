@@ -8,8 +8,8 @@ use crate::host::{OpFamily, Operation};
 use crate::value::{Fault, Repr, Value};
 
 use super::{
-    Answer, Atom, Locked, MAX_CHOICES, MAX_FIELDS, MAX_PATH_BYTES, MAX_VISIBLE_IDS, Shape, Snapshot,
-    Untrusted, identifier, valid_id, valid_shape,
+    Answer, Atom, Locked, MAX_CHOICE_BYTES, MAX_CHOICES, MAX_FIELDS, MAX_PATH_BYTES,
+    MAX_VISIBLE_IDS, Shape, Snapshot, Untrusted, identifier, valid_id,
 };
 
 #[cfg(test)]
@@ -30,6 +30,66 @@ pub struct FieldSpec {
     pub key: String,
     /// The expected shape of the locked value.
     pub shape: Shape,
+}
+
+impl FieldSpec {
+    pub(crate) fn check_count(count: u64) -> Result<(), String> {
+        if (1..=MAX_FIELDS as u64).contains(&count) {
+            Ok(())
+        } else {
+            Err(format!(
+                "refinement requires 1 to {MAX_FIELDS} selected fields"
+            ))
+        }
+    }
+
+    pub(crate) fn check_name(name: &str) -> Result<(), String> {
+        if identifier(name) {
+            Ok(())
+        } else {
+            Err("invalid refinement field name".into())
+        }
+    }
+
+    pub(crate) fn check_choice_tags<'a>(
+        mut tags: impl ExactSizeIterator<Item = &'a str>,
+    ) -> Result<(), String> {
+        if !(2..=MAX_CHOICES).contains(&tags.len()) {
+            return Err(format!(
+                "a refinement decision requires 2 to {MAX_CHOICES} enum tags"
+            ));
+        }
+        let mut distinct = BTreeSet::new();
+        if tags.all(|tag| {
+            tag.len() <= MAX_CHOICE_BYTES
+                && identifier(tag)
+                && !tag.bytes().any(|byte| byte.is_ascii_uppercase())
+                && distinct.insert(tag)
+        }) {
+            Ok(())
+        } else {
+            Err("invalid or repeated refinement enum tag".into())
+        }
+    }
+
+    pub(crate) fn check_key(key: &str) -> Result<(), String> {
+        if canonical_key(key) {
+            Ok(())
+        } else {
+            Err("invalid refinement key".into())
+        }
+    }
+
+    pub(crate) fn check_order_and_unique_keys(fields: &[Self]) -> Result<(), String> {
+        if fields.windows(2).any(|w| w[0].field >= w[1].field) {
+            return Err("refinement fields must be unique and sorted".into());
+        }
+        let mut keys = BTreeSet::new();
+        if fields.iter().any(|field| !keys.insert(field.key.as_str())) {
+            return Err("repeated refinement key".into());
+        }
+        Ok(())
+    }
 }
 
 /// A begin receipt paired with a snapshot already attested by the host.
@@ -58,7 +118,6 @@ pub fn begin_fields(op: &Operation) -> Result<Vec<FieldSpec>, String> {
         return Err("refinement begin requires a fields argument".into());
     }
     let mut fields = Vec::<FieldSpec>::new();
-    let mut keys = BTreeSet::new();
     for row in read_list(value, 1, MAX_FIELDS)? {
         let row = read_list(&row, 3, 3)?;
         let [field, key, shape] = row.as_slice() else {
@@ -66,21 +125,14 @@ pub fn begin_fields(op: &Operation) -> Result<Vec<FieldSpec>, String> {
         };
         let field = read_field(field)?;
         let key = key.as_text().ok_or("refinement key must be text")?;
-        if !canonical_key(key) || !keys.insert(key.to_owned()) {
-            return Err("invalid or repeated refinement key".into());
-        }
-        if fields
-            .last()
-            .is_some_and(|prev| prev.field.as_str() >= field)
-        {
-            return Err("refinement fields must be unique and sorted".into());
-        }
+        FieldSpec::check_key(key)?;
         fields.push(FieldSpec {
             field: field.to_owned(),
             key: key.to_owned(),
             shape: read_shape(shape)?,
         });
     }
+    FieldSpec::check_order_and_unique_keys(&fields)?;
     Ok(fields)
 }
 
@@ -248,29 +300,32 @@ fn read_list(value: &Value, min: usize, max: usize) -> Result<Vec<Value>, String
 }
 
 fn read_field(value: &Value) -> Result<&str, String> {
-    value
-        .as_text()
-        .filter(|name| identifier(name))
-        .ok_or_else(|| "invalid refinement field name".into())
+    let name = value.as_text().ok_or("invalid refinement field name")?;
+    FieldSpec::check_name(name)?;
+    Ok(name)
 }
 
 fn read_shape(value: &Value) -> Result<Shape, String> {
     let shape = read_list(value, 1, 2)?;
-    let shape = match shape.as_slice() {
-        [tag] if tag.as_text() == Some("int") => Shape::Integer,
-        [tag] if tag.as_text() == Some("identifier") => Shape::Identifier,
-        [tag] if tag.as_text() == Some("path") => Shape::Path,
+    match shape.as_slice() {
+        [tag] if tag.as_text() == Some("int") => Ok(Shape::Integer),
+        [tag] if tag.as_text() == Some("identifier") => Ok(Shape::Identifier),
+        [tag] if tag.as_text() == Some("path") => Ok(Shape::Path),
         [tag, values] if tag.as_text() == Some("choice") => {
-            Shape::Choice(read_text_list(values, 2, MAX_CHOICES, |tag| {
-                identifier(tag) && !tag.bytes().any(|byte| byte.is_ascii_uppercase())
-            })?)
+            read_choice_tags(values).map(Shape::Choice)
         }
-        _ => return Err("invalid refinement shape".into()),
-    };
-    if !valid_shape(&shape) {
-        return Err("invalid refinement shape".into());
+        _ => Err("invalid refinement shape".into()),
     }
-    Ok(shape)
+}
+
+fn read_choice_tags(values: &Value) -> Result<Vec<String>, String> {
+    let values = read_list(values, 2, MAX_CHOICES)?;
+    let tags = values
+        .iter()
+        .map(|value| value.as_text().ok_or("refinement enum tags must be text"))
+        .collect::<Result<Vec<_>, _>>()?;
+    FieldSpec::check_choice_tags(tags.iter().copied())?;
+    Ok(tags.into_iter().map(str::to_owned).collect())
 }
 
 fn write_shape(shape: &Shape) -> Result<Value, Fault> {

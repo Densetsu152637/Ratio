@@ -26,6 +26,10 @@ fn refined(p: Prompt) -> {
 "#;
 
 fn context() -> Ctx {
+    context_with(|_| {})
+}
+
+fn context_with(edit: impl FnOnce(&mut ratio_ir::Program)) -> Ctx {
     let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
     let main = RelPath::parse("main.ratio").unwrap();
     let mut registry = MemoryRegistry::new();
@@ -35,7 +39,9 @@ fn context() -> Ctx {
         .load(&QualifiedName::parse("user:app").unwrap());
     let checked = ratio_check::check(&loaded);
     assert!(checked.is_clean(), "{:?}", checked.diagnostics);
-    let p = crate::prepare(&ratio_ir::lower(&loaded, &checked).unwrap()).unwrap();
+    let mut program = ratio_ir::lower(&loaded, &checked).unwrap();
+    edit(&mut program);
+    let p = crate::prepare(&program).unwrap();
     let base = type_index(&p, &["count", "extra", "mode", "note"], |ty| {
         matches!(p.types.get(ty as usize), Some(ratio_ir::Type::Int))
     });
@@ -100,6 +106,78 @@ fn cx<'a>(c: &'a Ctx, heap: &'a Heap, cancel: &'a CancelToken) -> Cx<'a> {
         steps_left: u64::MAX,
         work: 0,
         debit: 0,
+    }
+}
+
+#[test]
+fn oversized_choice_domains_are_refused_before_free_generation() {
+    let context = |count: usize| {
+        context_with(|program| {
+            let mode = program.enums.iter_mut().find(|e| e.name == "Mode").unwrap();
+            mode.variants = (0..count)
+                .map(|i| ratio_ir::VariantDef {
+                    name: format!("Case{i}"),
+                    payload: None,
+                })
+                .collect();
+        })
+    };
+    assert!(fields(&context(64)).is_ok());
+    let invalid = fields(&context(65)).unwrap_err();
+    assert!(invalid.message().unwrap().contains("2 to 64 enum tags"));
+
+    let long_tag = context_with(|program| {
+        let mode = program.enums.iter_mut().find(|e| e.name == "Mode").unwrap();
+        mode.variants[0].name = "a".repeat(129);
+    });
+    let invalid = fields(&long_tag).unwrap_err();
+    assert!(invalid.message().unwrap().contains("invalid or repeated refinement enum tag"));
+}
+
+#[test]
+fn selector_count_and_names_are_bounded_before_projection() {
+    let mut c = context();
+    let heap = Heap::unmetered();
+    let mut entries = (0..33).map(|i| {
+        let name = format!("field_{i:02}");
+        (Value::text(&name), selector(&c.p, &name))
+    });
+    c.args[2] = Some(Value::new_map(
+        Map::from_sorted(&heap, 33, &mut entries).unwrap(),
+    ));
+    let invalid = fields(&c).unwrap_err();
+    assert!(invalid.message().unwrap().contains("1 to 32 selected fields"));
+
+    let name = "a".repeat(129);
+    let mut entries = std::iter::once((Value::text(&name), selector(&c.p, "valid")));
+    c.args[2] = Some(Value::new_map(
+        Map::from_sorted(&heap, 1, &mut entries).unwrap(),
+    ));
+    let invalid = fields(&c).unwrap_err();
+    assert!(invalid.message().unwrap().contains("invalid refinement field name"));
+}
+
+#[test]
+fn preflight_refuses_incompatible_free_fields() {
+    for mutate_optional in [true, false] {
+        let mut c = context();
+        let p = std::sync::Arc::get_mut(&mut c.p).unwrap();
+        let base = &p.types[c.type_args[0] as usize];
+        let ratio_ir::Type::Record(base) = base else {
+            panic!("expected a base record");
+        };
+        let trusted_note = base.iter().find(|f| f.name == "note").unwrap().ty;
+        let projected = &mut p.types[c.type_args[1] as usize];
+        let ratio_ir::Type::Record(projected) = projected else {
+            panic!("expected a projected record");
+        };
+        let note = projected.iter_mut().find(|f| f.name == "note").unwrap();
+        if mutate_optional {
+            note.optional = true;
+        } else {
+            note.ty = trusted_note;
+        }
+        assert!(fields(&c).unwrap_err().message().unwrap().contains("base record"));
     }
 }
 

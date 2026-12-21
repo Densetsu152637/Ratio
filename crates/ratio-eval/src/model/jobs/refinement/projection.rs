@@ -22,12 +22,18 @@ mod tests;
 /// Binds each literal selector to its concrete field shape and canonical key.
 pub(super) fn fields(c: &Ctx) -> Result<Vec<FieldSpec>, RtError> {
     let base = record_type(c, 0)?;
-    let args = c.args.get(2).and_then(Option::as_ref);
-    let entries = args
-        .and_then(Value::entries)
-        .filter(|entries| !entries.is_empty())
-        .ok_or_else(|| invalid(c, "refine must be a nonempty map of selectors"))?;
-    let mut keys = BTreeSet::new();
+    let selectors = c
+        .args
+        .get(2)
+        .and_then(Option::as_ref)
+        .ok_or_else(|| invalid(c, "refine must be a map of selectors"))?;
+    let Repr::Map(map) = &selectors.repr else {
+        return Err(invalid(c, "refine must be a map of selectors"));
+    };
+    FieldSpec::check_count(map.len()).map_err(|error| invalid(c, &error))?;
+    let entries = selectors
+        .entries()
+        .ok_or_else(|| invalid(c, "refine must be a map of selectors"))?;
     let mut fields = Vec::with_capacity(entries.len());
     for (name, selector) in entries {
         if !(name.quick() | selector.quick()).is_empty() {
@@ -36,17 +42,16 @@ pub(super) fn fields(c: &Ctx) -> Result<Vec<FieldSpec>, RtError> {
         let name = name
             .as_text()
             .ok_or_else(|| invalid(c, "a refine field name must be text"))?;
+        FieldSpec::check_name(name).map_err(|error| invalid(c, &error))?;
         let field = base
             .iter()
             .find(|field| field.name == name && !field.optional)
             .ok_or_else(|| invalid(c, "refine must select a required record field"))?;
-        let spec = field_spec(c, field, &selector)?;
-        if !keys.insert(spec.key.clone()) {
-            return Err(invalid(c, "a key target can only appear once in refine"));
-        }
-        fields.push(spec);
+        fields.push(field_spec(c, field, &selector)?);
     }
-    fields.sort_by(|a, b| a.field.cmp(&b.field));
+    fields.sort_unstable_by(|a, b| a.field.cmp(&b.field));
+    FieldSpec::check_order_and_unique_keys(&fields).map_err(|error| invalid(c, &error))?;
+    check_projection(c, base, &fields)?;
     Ok(fields)
 }
 
@@ -151,8 +156,8 @@ fn field_spec(c: &Ctx, field: &FieldType, selector: &Value) -> Result<FieldSpec,
         return Err(invalid(c, "a refine selector requires KeyTarget.Key"));
     }
     let key = target_key(&c.p, &target).map_err(|message| invalid(c, &message))?;
-    let shape = field_shape(&c.p, variant, field.ty)
-        .ok_or_else(|| invalid(c, "a refinement selector does not match its field type"))?;
+    FieldSpec::check_key(&key).map_err(|error| invalid(c, &error))?;
+    let shape = field_shape(&c.p, variant, field.ty).map_err(|error| invalid(c, &error))?;
     Ok(FieldSpec {
         field: field.name.clone(),
         key,
@@ -175,18 +180,116 @@ fn prelude_payload<'a>(
     Some((&variant.name, &d.payload))
 }
 
-fn field_shape(p: &Prepared, variant: &str, ty: u32) -> Option<Shape> {
-    match (variant, p.types.get(ty as usize)?) {
-        ("Decision", Type::Int) => Some(Shape::Integer),
-        ("Decision", Type::Enum(e, _)) => {
-            let en = p.enums.get(*e as usize)?;
-            (en.unit_only && en.variants.len() >= 2).then(|| {
-                Shape::Choice(en.variants.iter().map(|v| v.json.to_string()).collect())
-            })
+fn field_shape(p: &Prepared, variant: &str, ty: u32) -> Result<Shape, String> {
+    const MISMATCH: &str = "a refinement selector does not match its field type";
+    match (variant, p.types.get(ty as usize)) {
+        ("Decision", Some(Type::Int)) => Ok(Shape::Integer),
+        ("Decision", Some(Type::Enum(e, _))) => {
+            let en = p
+                .enums
+                .get(*e as usize)
+                .filter(|en| en.unit_only)
+                .ok_or(MISMATCH)?;
+            FieldSpec::check_choice_tags(en.variants.iter().map(|v| v.json.as_ref()))?;
+            Ok(Shape::Choice(
+                en.variants.iter().map(|v| v.json.to_string()).collect(),
+            ))
         }
-        ("Identifier", Type::Str) => Some(Shape::Identifier),
-        ("Path", Type::Str) => Some(Shape::Path),
-        _ => None,
+        ("Identifier", Some(Type::Str)) => Ok(Shape::Identifier),
+        ("Path", Some(Type::Str)) => Ok(Shape::Path),
+        _ => Err(MISMATCH.into()),
+    }
+}
+
+fn check_projection(c: &Ctx, base: &[FieldType], fields: &[FieldSpec]) -> Result<(), RtError> {
+    let projected = record_type(c, 1)?;
+    let mut free = Vec::new();
+    let matches = pair_fields(base, projected, |from, to| {
+        if fields
+            .binary_search_by(|spec| spec.field.cmp(&from.name))
+            .is_ok()
+        {
+            return locked_inner(&c.p, to.ty) == Some(from.ty);
+        }
+        free.push((from.ty, to.ty));
+        true
+    });
+    if !matches || !check_free_types(&c.p, free) {
+        return Err(invalid(
+            c,
+            "the refinement result type does not match its base record",
+        ));
+    }
+    Ok(())
+}
+
+fn pair_fields(
+    base: &[FieldType],
+    projected: &[FieldType],
+    mut pair: impl FnMut(&FieldType, &FieldType) -> bool,
+) -> bool {
+    base.len() == projected.len()
+        && base
+            .iter()
+            .zip(projected)
+            .all(|(a, b)| a.name == b.name && a.optional == b.optional && pair(a, b))
+}
+
+fn check_free_types(p: &Prepared, mut pending: Vec<(u32, u32)>) -> bool {
+    let mut seen = BTreeSet::new();
+    while let Some((base, projected)) = pending.pop() {
+        if seen.insert((base, projected)) && !free_type_matches(p, base, projected, &mut pending) {
+            return false;
+        }
+    }
+    true
+}
+
+// Mirrors the checker's deep Untrusted mapping without rebuilding the prepared types.
+fn free_type_matches(
+    p: &Prepared,
+    base: u32,
+    projected: u32,
+    pending: &mut Vec<(u32, u32)>,
+) -> bool {
+    let (Some(from), Some(to)) = (
+        p.types.get(base as usize),
+        p.types.get(projected as usize),
+    ) else {
+        return false;
+    };
+    match (from, to) {
+        (Type::Str | Type::UserText | Type::Brief | Type::UntrustedStr, _) => {
+            matches!(to, Type::UntrustedStr)
+        }
+        (Type::TrustedPrompt, _) => matches!(to, Type::Prompt),
+        (Type::List(a), Type::List(b))
+        | (Type::Option(a), Type::Option(b))
+        | (Type::Secret(a), Type::Secret(b)) => {
+            pending.push((*a, *b));
+            true
+        }
+        (Type::Map(ak, av), Type::Map(bk, bv)) => {
+            pending.extend([(*ak, *bk), (*av, *bv)]);
+            true
+        }
+        (Type::Tuple(a), Type::Tuple(b)) if a.len() == b.len() => {
+            pending.extend(a.iter().copied().zip(b.iter().copied()));
+            true
+        }
+        (Type::Record(a), Type::Record(b)) => pair_fields(a, b, |a, b| {
+            pending.push((a.ty, b.ty));
+            true
+        }),
+        (Type::Enum(e, _), _) => p.enums.get(*e as usize).is_some_and(|en| {
+            if en.unit_only {
+                from == to
+            } else {
+                matches!(to, Type::Untrusted(original) if *original == base)
+            }
+        }),
+        (Type::Param(_) | Type::Error, _) => false,
+        _ => from == to,
     }
 }
 
@@ -230,7 +333,13 @@ fn locked_value(
         .map_err(|fault| cx.fault(fault, labels))
 }
 
-fn atom_value(cx: &Cx<'_>, c: &Ctx, ty: u32, atom: &Atom, labels: Labels) -> Result<Value, RtError> {
+fn atom_value(
+    cx: &Cx<'_>,
+    c: &Ctx,
+    ty: u32,
+    atom: &Atom,
+    labels: Labels,
+) -> Result<Value, RtError> {
     let value = match (cx.p.types.get(ty as usize), atom) {
         (Some(Type::Int), Atom::Integer(value)) => Ok(Value::int(*value)),
         (Some(Type::Str), Atom::Text(value)) => Value::new_text(cx.heap, value.clone()),
