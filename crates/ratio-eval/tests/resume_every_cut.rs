@@ -127,7 +127,10 @@ fn every_unfinished_prefix_resumes_and_the_joined_journal_replays() {
         .iter()
         .rposition(|line| line.starts_with("{\"e\":"))
         .expect("recorded reply");
-    assert!(cap < admit && admit < reply, "expected cuts during admission");
+    assert!(
+        cap < admit && admit < reply,
+        "expected cuts during admission"
+    );
     assert!(reply + 1 < unfinished.len(), "expected trailing events");
     let ids = |event, field| event_ids(unfinished.iter().map(String::as_str), event, field);
     let caps = ids("cap", "node");

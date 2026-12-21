@@ -141,9 +141,8 @@ fn assert_replay_error(program: &Prepared, finished: &Finished) {
 fn unreached_prefix_leaves_sink_and_host_untouched() {
     let (program, prefix) = fixture();
     let sequence = prefix.lines().filter_map(sequence).last().unwrap() + 1;
-    let unreachable = format!(
-        r#"{{"seq":{sequence},"ev":"issue","key":"turn/e999#0","b":"agents.spawn"}}"#,
-    );
+    let unreachable =
+        format!(r#"{{"seq":{sequence},"ev":"issue","key":"turn/e999#0","b":"agents.spawn"}}"#,);
     let host = scripted_host();
     let journal = Arc::new(Journal::default());
     let tape = stage(&format!("{prefix}\n{unreachable}"), &host, &journal);
@@ -202,7 +201,10 @@ fn successful_resume_activates_once_and_continues_sequence() {
     assert!(tape.live());
     let calls = host.seen();
     assert_eq!(calls.len(), 1, "only the tool after the cut runs live");
-    assert_eq!(ratio_eval::to_json_text(&program, &calls[0].args[0].1), "\"after\"");
+    assert_eq!(
+        ratio_eval::to_json_text(&program, &calls[0].args[0].1),
+        "\"after\""
+    );
     assert_eq!(host.events().len(), 1);
     assert!(Tape::switch_live(tape.as_ref()).is_err(), "activated twice");
 

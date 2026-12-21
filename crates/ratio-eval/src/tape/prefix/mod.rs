@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use super::{J, Loaded, RESUMES_TAPE_VERSIONS, RecordMode, ResumeError, TapeError, json, load, verify};
+use super::{
+    J, Loaded, RESUMES_TAPE_VERSIONS, RecordMode, ResumeError, TapeError, json, load, verify,
+};
 
 /// Selects whether the end-of-tape completeness checks apply.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,7 +42,10 @@ pub(super) fn load_prefix(
     let version = parsed_header
         .uint("tape")
         .ok_or_else(|| TapeError("a malformed tape version".into()))?;
-    if !RESUMES_TAPE_VERSIONS.iter().any(|&v| u64::from(v) == version) {
+    if !RESUMES_TAPE_VERSIONS
+        .iter()
+        .any(|&v| u64::from(v) == version)
+    {
         return Err(ResumeError::Unresumable(format!(
             "tape version {version} cannot be resumed"
         )));
@@ -70,9 +75,10 @@ pub(super) fn load_prefix(
         ));
     }
     if loaded.blobs.values().any(Option::is_none) {
-        return Err(
-            TapeError("a resumable prefix contains a redacted blob without its body".into()).into(),
-        );
+        return Err(TapeError(
+            "a resumable prefix contains a redacted blob without its body".into(),
+        )
+        .into());
     }
 
     let mut rooms = HashMap::new();

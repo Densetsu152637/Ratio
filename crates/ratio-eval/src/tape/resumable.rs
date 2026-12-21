@@ -89,9 +89,10 @@ impl<'a> Resumable<'a> {
             && let Some(reissued_at) = self.reissued_at.get(key)
             && self.calls.current_issue_sequence(key).is_none()
             && self.calls.admitted_since_wait(key) == 0
-            && !self.resolved.iter().any(|(resolved, _, at)| {
-                *resolved == key && at > reissued_at
-            })
+            && !self
+                .resolved
+                .iter()
+                .any(|(resolved, _, at)| *resolved == key && at > reissued_at)
         {
             return Err(format!(
                 "the reissued entry `{key}` has no new `admit` or `issue` before it"
