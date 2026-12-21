@@ -95,21 +95,52 @@ impl Scheduler {
         a: &Admit<'_>,
         call: &mut Call,
     ) -> Result<Vec<Reservation>, Blocked> {
-        // A cascade's node is opened by its first call: its recorded opening must be the
-        // one this program asks for.
+        let key = a.key.to_string();
+        if t.resuming() {
+            t.consume_prefix_admission(&key);
+        }
+        let answered = !t.resuming() || t.prefix_has_entry(&key);
+        let refused = t.resuming() && t.prefix_refused(&key);
+        let open = t.resuming() && t.prefix_is_open(&key);
+        // An absent opening belongs to a live admission after the barrier.
         if let Some(cap) = a.cap
             && cap.name().is_none()
+            && (answered || refused || open || t.cap(&key).is_some())
         {
             self.replay_open_cap(t, a, cap).map_err(Refusal)?;
         }
         let Some(n) = replayed_calls(call) else {
             return Ok(Vec::new());
         };
+        if !answered && !refused && !open {
+            return Ok(Vec::new());
+        }
+        if open && t.prefix_admitted_count(&key) as u64 > n {
+            return Err(Refusal(self.diverged(
+                a.id,
+                &format!("the tape admits too many reservations for `{key}`"),
+                Loc::default(),
+            )));
+        }
+        self.replay_holds(t, a, call, n, !answered && !refused)
+    }
+
+    fn replay_holds(
+        &self,
+        t: &dyn Tape,
+        a: &Admit<'_>,
+        call: &mut Call,
+        n: u64,
+        open: bool,
+    ) -> Result<Vec<Reservation>, Blocked> {
         // The replay holds what the recording held, and (`complete`) charges what it
         // charged, so its ledgers are the recording's at every point. A cascade's attempt
         // holds on its node (and so its ancestors), as recorded.
         let hold_on = a.cap.and_then(CapNode::node).unwrap_or(a.frame.node);
         (0..n).try_fold(Vec::new(), |mut held, i| {
+            if open && !t.prefix_held(&a.sub_key(i)) {
+                return Ok(held);
+            }
             match self.replay_hold(t, a, call, hold_on, i) {
                 Ok(r) => {
                     held.push(r);
@@ -117,7 +148,7 @@ impl Scheduler {
                 }
                 Err(fail) => {
                     // The calls admitted before it are given back, as recorded.
-                    self.give_back_replayed(a, &held);
+                    self.give_back_replayed(t, a, &held);
                     Err(Refusal(fail))
                 }
             }
@@ -221,10 +252,17 @@ impl Scheduler {
 
     /// Completes, charging nothing more than recorded, what a replay held before a later
     /// admission of the same call failed.
-    fn give_back_replayed(&self, a: &Admit<'_>, held: &[Reservation]) {
+    fn give_back_replayed(&self, t: &dyn Tape, a: &Admit<'_>, held: &[Reservation]) {
         for (j, r) in held.iter().enumerate() {
-            let charge = self.charged(&a.sub_key(j as u64), Amounts::default());
-            let _ = a.frame.ledgers.complete(r, charge);
+            let key = a.sub_key(j as u64);
+            let recorded = t.completed_named(&key);
+            let _ = a.frame.ledgers.complete(r, recorded.unwrap_or_default());
+            if t.resuming() && t.prefix_held(&key) {
+                t.record(Event::Complete {
+                    key,
+                    actual: Amounts::default().into(),
+                });
+            }
         }
     }
 
