@@ -7,24 +7,17 @@
 //! words (the trailing window counts, and windows may overlap). Fewer than `n` words never
 //! holds. The answer is over the whole text, wherever the repeats lie.
 //!
-//! A stream calls the guard after every delta with a text that extends the last one, so the
-//! guard keeps a [`Scan`] (its words numbered, a count per window) in the function value and a
-//! call walks only the bytes after the text it has already scanned (a word the text ends in is
-//! not yet complete and is walked again); a text that does not extend the scanned one starts the
-//! scan over. The state is derived from the texts the calls were given and checked against each
-//! call's text, so the answer is a pure function of `(n, k, so_far)`: replay, a reused guard and
-//! a cancelled call cannot change it. A call is charged for the bytes it walked, so a stream's
-//! total is linear in its length. Windows are found by a 122-bit fingerprint (two polynomial
-//! hashes modulo 2^61 - 1), which keeps a window of any `n` to constant work per word, and a
-//! fingerprint hit is confirmed by comparing the words, so the answer is exact even for text
-//! built to collide.
+//! A model stream owns its scan and appends each delta to the same text buffer. Its scan
+//! skips complete words already seen, and revisits only an unfinished word at the boundary.
+//! A direct call starts a fresh scan over the supplied text. Fingerprint hits are confirmed
+//! against word IDs so the result depends only on the text and the two parameters.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 use super::common::{Args, at, bad, fault};
 use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::RtError;
+use crate::heap::{Charge, Heap, HeapExhausted, cost};
 use crate::labels::Labels;
 use crate::machine::Cx;
 use crate::model::NativeKind;
@@ -64,32 +57,28 @@ pub(crate) fn loop_guard(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError>
     }
     Value::new_native(
         cx.heap,
-        NativeKind::LoopGuard(Arc::new(Mutex::new(Scan::new(
-            usize::try_from(params[0]).unwrap_or(usize::MAX),
-        )))),
-        vec![Value::int(params[0]), Value::int(params[1])],
+        NativeKind::LoopGuard {
+            n: usize::try_from(params[0]).unwrap_or(usize::MAX),
+            k: usize::try_from(params[1]).unwrap_or(usize::MAX),
+        },
+        Vec::new(),
     )
     .map_err(|f| fault(cx, f))
 }
 
-/// The task of a call of the guard: scan what is new, charge for it, then answer.
+/// A direct guard call scans the supplied text, charges for the scan, then answers.
 #[derive(Debug)]
 pub(crate) struct GuardTask {
-    scan: Arc<Mutex<Scan>>,
+    n: usize,
     k: usize,
     so_far: Value,
     held: bool,
 }
 
 impl GuardTask {
-    pub(crate) fn new(scan: &Arc<Mutex<Scan>>, captured: &[Value], args: &[Value]) -> Self {
-        let k = captured
-            .get(1)
-            .and_then(Value::as_int)
-            .and_then(|x| usize::try_from(x).ok())
-            .unwrap_or(usize::MAX);
+    pub(crate) fn new(n: usize, k: usize, args: &[Value]) -> Self {
         Self {
-            scan: Arc::clone(scan),
+            n,
             k,
             so_far: args.get(1).cloned().unwrap_or_default(),
             held: false,
@@ -105,15 +94,9 @@ impl Task for GuardTask {
                 let Some(text) = self.so_far.as_text() else {
                     return Err(bad(cx, "the loop guard needs the text so far", labels));
                 };
-                let mut scan = match self.scan.lock() {
-                    Ok(g) => g,
-                    Err(p) => {
-                        let mut g = p.into_inner();
-                        g.reset();
-                        g
-                    }
-                };
-                let (held, walked) = scan.decide(text, self.k);
+                let (held, walked) = Scan::new(self.n, self.k)
+                    .advance(cx.heap, text)
+                    .map_err(|_| fault(cx, crate::value::Fault::Heap))?;
                 self.held = held;
                 Ok(TaskStep::Charge(steps_for(walked as u64)))
             }
@@ -128,8 +111,11 @@ impl Task for GuardTask {
 #[derive(Debug)]
 pub(crate) struct Scan {
     n: usize,
-    /// The scanned text: through the whitespace after its last complete word.
-    prefix: String,
+    k: usize,
+    /// Byte offset of the first uncommitted word in the owning text buffer.
+    scanned: usize,
+    /// Holds charges for the word IDs, interned strings and window index.
+    charge: Charge,
     /// The words of the scanned text, numbered in order of first appearance.
     ids: Vec<u32>,
     words: HashMap<Box<str>, u32>,
@@ -142,7 +128,7 @@ pub(crate) struct Scan {
 }
 
 impl Scan {
-    pub(crate) fn new(n: usize) -> Self {
+    pub(crate) fn new(n: usize, k: usize) -> Self {
         let mut lead = (1_u64, 1_u64);
         let (mut e, mut b) = (n.saturating_sub(1), BASES);
         while e > 0 {
@@ -154,21 +140,15 @@ impl Scan {
         }
         Self {
             n,
-            prefix: String::new(),
+            k,
+            scanned: 0,
+            charge: Charge::none(),
             ids: Vec::new(),
             words: HashMap::new(),
             windows: HashMap::new(),
             print: (0, 0),
             lead,
         }
-    }
-
-    pub(crate) fn reset(&mut self) {
-        self.prefix.clear();
-        self.ids.clear();
-        self.words.clear();
-        self.windows.clear();
-        self.print = (0, 0);
     }
 
     /// The fingerprint after a word `id` follows the scanned words: the window moves on by one.
@@ -188,42 +168,49 @@ impl Scan {
         )
     }
 
-    fn push(&mut self, word: &str) {
-        let next = u32::try_from(self.words.len()).unwrap_or(u32::MAX);
-        let id = *self.words.entry(word.into()).or_insert(next);
+    fn push(&mut self, heap: &Heap, word: &str) -> Result<(), HeapExhausted> {
+        self.charge.grow(heap, cost::SLOT)?;
+        let id = match self.words.get(word) {
+            Some(&id) => id,
+            None => {
+                self.charge.grow(heap, cost::MAP_NODE + cost::STR + word.len() as u64)?;
+                let id = u32::try_from(self.words.len()).unwrap_or(u32::MAX);
+                self.words.insert(word.into(), id);
+                id
+            }
+        };
         self.print = self.rolled(id);
         self.ids.push(id);
         if self.ids.len() >= self.n {
+            self.charge.grow(heap, cost::SLOT)?;
+            if !self.windows.contains_key(&self.print) {
+                self.charge.grow(heap, cost::MAP_NODE)?;
+            }
             let start = u32::try_from(self.ids.len() - self.n).unwrap_or(u32::MAX);
             self.windows.entry(self.print).or_default().push(start);
         }
+        Ok(())
     }
 
-    /// Whether the last `n` words of `text` occur `k` times in it, and how many bytes of it
-    /// were walked to say so. Walks only the part past the text last scanned when `text`
-    /// extends it, and all of `text` otherwise.
-    pub(crate) fn decide(&mut self, text: &str, k: usize) -> (bool, usize) {
-        if self.n == 0 {
-            return (false, 0);
-        }
-        if !text.as_bytes().starts_with(self.prefix.as_bytes()) {
-            self.reset();
-        }
-        let start = self.prefix.len();
-        let rem = &text[start..];
-        let mut tail: Option<&str> = None;
-        let mut committed = 0;
-        for w in rem.split_whitespace() {
-            let end = w.as_ptr() as usize - rem.as_ptr() as usize + w.len();
-            match rem[end..].chars().next() {
-                Some(c) => {
-                    self.push(w);
-                    committed = end + c.len_utf8();
-                }
-                None => tail = Some(w),
+    /// Scans a suffix of the same append-only text buffer and returns the result and work.
+    /// Only the owning stream may reuse a scan across calls.
+    ///
+    /// Returns a heap error if the index cannot grow. A failed scan must be dropped.
+    pub(crate) fn advance(&mut self, heap: &Heap, text: &str) -> Result<(bool, usize), HeapExhausted> {
+        let rem = &text[self.scanned..];
+        let mut tail = None;
+        let mut committed = rem.len();
+        for word in rem.split_whitespace() {
+            let start = word.as_ptr() as usize - rem.as_ptr() as usize;
+            if start + word.len() == rem.len() {
+                tail = Some(word);
+                committed = start;
+            } else {
+                self.push(heap, word)?;
             }
         }
-        self.prefix.push_str(&rem[..committed]);
+        self.scanned += committed;
+        let k = self.k;
         let mut work = 0;
         let held = match tail {
             Some(w) if self.ids.len() + 1 >= self.n => {
@@ -239,9 +226,10 @@ impl Scan {
                     .map_or(&[][..], Vec::as_slice);
                 // The trailing window itself is one of the `k`; it is not among the scanned ones.
                 bucket.len() + 1 >= k && {
-                    let mut pat = self.ids[self.ids.len() + 1 - self.n..].to_vec();
-                    pat.push(id);
-                    self.confirm(bucket, &pat, k - 1, &mut work)
+                    let pat = &self.ids[self.ids.len() + 1 - self.n..];
+                    self.confirm(bucket, k - 1, &mut work, |words| {
+                        words.split_last() == Some((&id, pat))
+                    })
                 }
             }
             Some(_) => false,
@@ -249,25 +237,30 @@ impl Scan {
                 let bucket = self.windows.get(&self.print).map_or(&[][..], Vec::as_slice);
                 bucket.len() >= k && {
                     let pat = &self.ids[self.ids.len() - self.n..];
-                    self.confirm(bucket, pat, k, &mut work)
+                    self.confirm(bucket, k, &mut work, |words| words == pat)
                 }
             }
             None => false,
         };
-        (held, rem.len() + work)
+        Ok((held, rem.len().saturating_add(work)))
     }
 
-    /// Whether `need` of the windows starting at `bucket` (the ones with the fingerprint of
-    /// `pat`) hold exactly the words `pat`: a fingerprint hit is confirmed word by word, so
-    /// text built to collide cannot make the guard hold. The words compared are added to `work`
-    /// and charged like bytes walked. This runs when the fingerprints already say the guard
-    /// holds, which ends a stream, so it is not on the path of each call.
-    fn confirm(&self, bucket: &[u32], pat: &[u32], need: usize, work: &mut usize) -> bool {
+    /// Confirm fingerprint candidates exactly. Charge each candidate for the entire window.
+    fn confirm(
+        &self,
+        bucket: &[u32],
+        need: usize,
+        work: &mut usize,
+        matches: impl Fn(&[u32]) -> bool,
+    ) -> bool {
+        if need == 0 {
+            return true;
+        }
         let mut seen = 0;
         for &start in bucket {
             let start = start as usize;
-            *work += self.n;
-            if self.ids[start..start + self.n] == *pat {
+            *work = work.saturating_add(self.n);
+            if matches(&self.ids[start..start + self.n]) {
                 seen += 1;
                 if seen >= need {
                     return true;
@@ -280,11 +273,14 @@ impl Scan {
 
 #[cfg(test)]
 mod tests {
-    use super::Scan;
+    use super::{Heap, Scan};
 
     /// The detector on a whole text, from a fresh scan.
     fn repeats(text: &str, n: usize, k: usize) -> bool {
-        Scan::new(n).decide(text, k).0
+        Scan::new(n, k)
+            .advance(&Heap::unmetered(), text)
+            .unwrap()
+            .0
     }
 
     #[test]
@@ -320,31 +316,48 @@ mod tests {
     fn a_stream_in_pieces_answers_as_the_whole_text_does() {
         let text = "a b c d a b c d x a b c d a b c d a b c d ";
         for cut in [1_usize, 2, 3, 5, 7] {
-            let mut scan = Scan::new(3);
+            let mut scan = Scan::new(3, 4);
+            let heap = Heap::unmetered();
             let mut at = 0;
             while at < text.len() {
                 at = (at + cut).min(text.len());
-                let (held, _) = scan.decide(&text[..at], 4);
+                let (held, _) = scan.advance(&heap, &text[..at]).unwrap();
                 assert_eq!(held, repeats(&text[..at], 3, 4), "cut {cut} at {at}");
             }
         }
     }
 
     #[test]
-    fn a_text_that_does_not_extend_the_last_starts_over() {
-        let mut scan = Scan::new(1);
-        assert!(scan.decide("x x x", 3).0);
-        assert!(!scan.decide("y z", 2).0);
-        assert!(scan.decide("y y", 2).0);
-        assert!(!scan.decide("ab", 2).0, "a longer word is not its prefix");
-        assert!(!scan.decide("abc", 2).0);
+    fn a_scan_charges_live_heap_and_releases_it_on_drop() {
+        let heap = Heap::with_limit(1024);
+        let ledger = heap.ledger().unwrap();
+        let mut scan = Scan::new(1, 2);
+        assert!(scan.advance(&heap, "x x ").unwrap().0);
+        assert!(ledger.live() > 0);
+        drop(scan);
+        assert_eq!(ledger.live(), 0);
+        assert!(
+            Scan::new(1, 2)
+                .advance(&Heap::with_limit(1), "x ")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn whitespace_is_committed_even_without_a_word() {
+        let heap = Heap::unmetered();
+        let mut scan = Scan::new(2, 2);
+        assert_eq!(scan.advance(&heap, "  ").unwrap(), (false, 2));
+        assert_eq!(scan.advance(&heap, "  \t  ").unwrap(), (false, 3));
+        assert_eq!(scan.advance(&heap, "  \t  x").unwrap(), (false, 1));
     }
 
     #[test]
     fn a_call_walks_only_what_is_new() {
-        let mut scan = Scan::new(2);
+        let mut scan = Scan::new(2, 3);
+        let heap = Heap::unmetered();
         let text = "abc ".repeat(1000);
-        let (held, first) = scan.decide(&text, 3);
+        let (held, first) = scan.advance(&heap, &text).unwrap();
         assert!(
             held,
             "the repeated pair holds, so its windows are confirmed"
@@ -357,11 +370,11 @@ mod tests {
             "a fresh scan walks the whole text"
         );
         let longer = format!("{text}def ");
-        let (_, next) = scan.decide(&longer, 3);
+        let (_, next) = scan.advance(&heap, &longer).unwrap();
         assert_eq!(next, "def ".len());
-        let (_, tail) = scan.decide(&format!("{longer}gh"), 3);
+        let (_, tail) = scan.advance(&heap, &format!("{longer}gh")).unwrap();
         assert_eq!(tail, "gh".len());
-        let (_, again) = scan.decide(&format!("{longer}ghi "), 3);
+        let (_, again) = scan.advance(&heap, &format!("{longer}ghi ")).unwrap();
         assert_eq!(again, "ghi ".len(), "an unfinished word is walked again");
     }
 }

@@ -31,8 +31,8 @@ version 2.
 pure built-in whose result is a function for `model.stream`'s `until`. The loop guard adds no grammar, host, tape or IR change.
 
 - Chapter 06, *think*, *The loop detector*: the one definition of a text loop (words, windows, the
-  trailing n-gram holding `k` times anywhere in the text), evaluated incrementally per stream so a
-  stream's total charge is linear in its length; LOOP-GUARD (Imperium-AI #523) is a separate
+  trailing n-gram holding `k` times anywhere in the text), evaluated incrementally against the stream's own text buffer, with charges for scanned bytes
+  and exact window checks; LOOP-GUARD (Imperium-AI #523) is a separate
   tool-call rule.
 - **Compatibility.** Additive: `think.loop_guard` is a new name; no existing program changes.
 

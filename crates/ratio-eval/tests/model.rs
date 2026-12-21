@@ -2479,24 +2479,11 @@ fn loop_guard_is_charged_linearly_in_the_text() {
     assert_eq!(c - b, 2 * (b - a), "{a} {b} {c}");
 }
 
-/// The same stream with an `until` that never holds and does no scan: what `model.stream` itself
-/// charges (its own `so_far` charge is per call and grows with the text, see `stream.rs`).
-const UNGUARDED: &str = r#"
-fn main() -> Untrusted<Streamed> {
-  model.stream(prompt { instruct "Count." }, |d: Untrusted<Str>| session.stream(d),
-    until: |d: Untrusted<Str>, s: Untrusted<Str>| false, opts: { model: "m" })
-}
-"#;
-
-/// A long stream's total guard charge is linear in its length (not quadratic): each delta is
-/// charged for its own bytes, since the guard scans only what is new. Measured against the same
-/// stream with a trivial `until`, so `model.stream`'s own per-call charge cancels. The
-/// difference is signed (a native guard can cost less per call than the closure); that the guard
-/// costs something is asserted by `loop_guard_is_charged_linearly_in_the_text`.
+/// Total stream steps grow linearly for complete, nonrepeating word deltas.
 #[test]
 fn loop_guard_total_charge_over_a_stream_is_linear() {
-    let steps = |src: &str, deltas: usize| {
-        let p = support::prepared(src);
+    let steps = |deltas: usize| {
+        let p = support::prepared(GUARDED);
         let owned: Vec<String> = (0..deltas).map(|i| format!("{i:05} ")).collect();
         let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
         let h = host(&[]);
@@ -2505,11 +2492,21 @@ fn loop_guard_total_charge_over_a_stream_is_linear() {
         assert!(shown(&p, &f).contains("\"done\""), "no word repeats");
         f.steps
     };
-    // Signed: a native guard may cost less per call than the closure it is measured against.
-    let guard =
-        |deltas: usize| i128::from(steps(GUARDED, deltas)) - i128::from(steps(UNGUARDED, deltas));
-    let (a, b, c) = (guard(100), guard(200), guard(400));
+    let (a, b, c) = (steps(100), steps(200), steps(400));
+    assert!(a < b && b < c, "{a} {b} {c}");
     assert_eq!(c - b, 2 * (b - a), "{a} {b} {c}");
+}
+
+#[test]
+fn loop_guard_can_be_called_again_with_unrelated_text() {
+    let p = support::prepared(
+        r#"fn main() -> Bool {
+  let guard = think.loop_guard(1, 2)
+  guard("ignored", "x x ") && !guard("x ", "y ") && guard("", "y y")
+}"#,
+    );
+    let f = run(&p, "main", &host(&[]));
+    assert_eq!(shown(&p, &f), "true");
 }
 
 /// `n` and `k` are counts of at least one.

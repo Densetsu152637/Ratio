@@ -6,18 +6,21 @@
 //! the stream open between deltas and tapes it whole when it closes (`driver::stream`), so a
 //! replay delivers the same deltas and the callbacks run as they did.
 //!
-//! The text so far is rebuilt for each `until` call, charged for its length (a proposed
+//! For an ordinary `until` callback the text so far is rebuilt and charged for its length (a proposed
 //! erratum: chapter 06 asks for an O(1) prefix view of one shared buffer, which needs a text
-//! representation this interpreter does not have yet).
+//! representation this interpreter does not have yet). The native loop guard has its own
+//! scan of the stream buffer and avoids rebuilding the prefix.
 
 use std::sync::Arc;
 
 use super::ask::Ctx;
+use super::native::stream_guard;
+use super::think::Scan;
 use super::util::{self, arg, rec, unit};
 use super::{CallKind, Effect, ModelSpec};
 use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::{Kind, RtError, raise};
-use crate::heap::Heap;
+use crate::heap::{Charge, Heap};
 use crate::labels::Labels;
 use crate::machine::Cx;
 use crate::ops::steps_for;
@@ -43,9 +46,13 @@ pub(crate) fn start(c: Ctx, _heap: &Heap) -> Result<Box<dyn Task>, RtError> {
             c.loc,
         ));
     }
+    let until = arg(&c, "until").filter(|u| !u.is_none());
+    let guard = until.as_ref().and_then(stream_guard);
     Ok(Box::new(StreamTask {
         on_text: arg(&c, "on_text").unwrap_or_default(),
-        until: arg(&c, "until").filter(|u| !u.is_none()),
+        until,
+        guard,
+        text_charge: Charge::none(),
         c,
         rendered: Some(rendered),
         work,
@@ -68,6 +75,8 @@ enum St {
     SoFar,
     /// `until` runs.
     Until,
+    /// The native guard has scanned the stream buffer and is being charged.
+    Guard(bool),
     /// The cancellation is acknowledged with the end.
     Cancelling,
     Over,
@@ -78,6 +87,8 @@ struct StreamTask {
     c: Ctx,
     on_text: Value,
     until: Option<Value>,
+    guard: Option<Scan>,
+    text_charge: Charge,
     rendered: Option<crate::prompt::Rendered>,
     work: u64,
     labels: Labels,
@@ -100,6 +111,8 @@ impl StreamTask {
     fn done(&mut self, cx: &mut Cx<'_>, stopped: &str) -> Result<TaskStep, RtError> {
         self.st = St::Over;
         let fault = |f| util::fault(&self.c, f, self.labels);
+        self.guard = None;
+        self.text_charge.shrink_to(0);
         let text = Str::new(cx.heap, std::mem::take(&mut self.text)).map_err(fault)?;
         let r = rec(
             cx.heap,
@@ -112,12 +125,19 @@ impl StreamTask {
         Ok(TaskStep::Done(r.with_labels(self.labels)))
     }
 
-    fn after_on_text(&mut self) -> TaskStep {
+    fn after_on_text(&mut self, cx: &Cx<'_>) -> Result<TaskStep, RtError> {
+        if let Some(guard) = &mut self.guard {
+            let (stop, work) = guard
+                .advance(cx.heap, &self.text)
+                .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
+            self.st = St::Guard(stop);
+            return Ok(TaskStep::Charge(steps_for(work as u64)));
+        }
         if self.until.is_some() {
             self.st = St::SoFar;
-            return TaskStep::Charge(steps_for(self.text.len() as u64));
+            return Ok(TaskStep::Charge(steps_for(self.text.len() as u64)));
         }
-        self.control(CallKind::StreamNext, St::Item)
+        Ok(self.control(CallKind::StreamNext, St::Item))
     }
 
     /// The request is paid for: asks the host for the stream.
@@ -165,8 +185,7 @@ impl StreamTask {
             };
             return self.done(cx, stopped);
         };
-        self.text.push_str(d);
-        if self.text.len() > crate::value::MAX_STR_BYTES {
+        if self.text.len().saturating_add(d.len()) > crate::value::MAX_STR_BYTES {
             return Err(raise(
                 &self.c.p,
                 Kind::ModelFailed,
@@ -175,6 +194,12 @@ impl StreamTask {
                 self.c.loc,
             ));
         }
+        if self.guard.is_some() {
+            self.text_charge
+                .grow(cx.heap, d.len() as u64)
+                .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
+        }
+        self.text.push_str(d);
         let delta = Value::text(d).with_labels(self.labels);
         self.delta = delta.clone();
         self.st = St::OnText;
@@ -192,7 +217,11 @@ impl Task for StreamTask {
             }
             (St::Charged, Resume::Charged) => self.start_model(cx),
             (St::Item, Resume::Value(item)) => self.item(cx, &item),
-            (St::OnText, Resume::Value(_)) => Ok(self.after_on_text()),
+            (St::OnText, Resume::Value(_)) => self.after_on_text(cx),
+            (St::Guard(true), Resume::Charged) => {
+                Ok(self.control(CallKind::StreamCancel, St::Cancelling))
+            }
+            (St::Guard(false), Resume::Charged) => Ok(self.control(CallKind::StreamNext, St::Item)),
             (St::SoFar, Resume::Charged) => {
                 let so_far = Str::new(cx.heap, self.text.clone())
                     .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;

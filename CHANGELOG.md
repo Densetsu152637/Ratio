@@ -3,6 +3,12 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## Unreleased
+
+### Added
+
+- `think.loop_guard(n, k)` (R-RT/LOOPV, no host API change): a pure built-in that returns the function for `model.stream`'s `until` and holds when the trailing n-gram of the text so far has reached `k` occurrences; its one detector definition is in `spec/06-stdlib/think.md`.
+
 ## 0.8.0
 
 Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:
@@ -12,8 +18,6 @@ Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:
 - New public API: `Prepared::enum_value`, Ratio tools, `commitments`. `IR_VERSION` stays 2.
 
 Imperium, pinned at 0.7.0, needs a pin bump to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer `context.pending` (an empty list when nothing is pending).
-
-`think.loop_guard(n, k)` (R-RT/LOOPV, no host API change): a pure built-in that returns the function for `model.stream`'s `until` and holds when the trailing n-gram of the text so far has reached `k` occurrences; its one detector definition is in `spec/06-stdlib/think.md`.
 
 ### Added
 
