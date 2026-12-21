@@ -28,6 +28,29 @@ Call `EvaluationLab::evaluate` with the candidate. It checks the baseline and ca
 
 `Evidence::passes_capability_gate` is a narrow gate: canary evidence must pass, protected regions must be untouched, and the behavioral diff must not add tool or effect groups. It does not mean user approval, release acceptance, or promotion. Reviewers must assess the full evidence and conduct any required independent re-evaluation separately.
 
+## Harness integration
+
+To opt in to [`meta.evaluate(candidate)`](../spec/06-stdlib/meta.md#evaluation), retain an
+`EvaluationBinding` for the session. Construct it with the host's session ID, one positive
+candidate handle already authorized for the calling frame, the checked `LabCandidate`, and
+the loaded `EvaluationLab`. Dispatch only `meta.evaluate` from `Host::operate` to the binding
+after checking the frame and its scope against the host's own record. Pass the session ID
+from that record and the interpreter's `EffectKey`. The embedding host schedules the
+synchronous lab call and enforces cancellation and the effect deadline.
+
+Ratio receives `Untrusted<Str>` containing a JSON object under 1 KiB. It has numeric
+`held_out_cases` and `regressions` fields and two aggregate objects, `baseline` and
+`candidate`. Each aggregate contains `passed`, `steps`, `tokens`, `wall_micros`,
+`cost_microusd`, `pass_rate`, `wilson_lower`, and `wilson_upper`. The rates and interval
+bounds are rounded to six decimal places. Lab setup failures return a fixed error.
+
+For resume, look up the same binding from `Resolver::operation` and call `resolve` with
+the host's session ID, the effect key and the exact operation. An issued call with no
+matching result fails closed. After a process restart the binding's in-memory results
+are gone. A trusted host journal may supply the same result if it can verify the
+session, full effect key and candidate. Use the durable tape prefix to identify which
+calls issued before the crash.
+
 ## Replay and identity assumptions
 
 `EvaluationLab::replay_pair` replays both arms for a requested case from the tapes retained in that evidence. It requires matching suite hashes and baseline/candidate pins, a known case, both tapes, and the same expected case seed. Replay uses fresh scripted hosts, the same lab inputs and limits, and strict tape matching. It does not call the judge or canary adapters again; replay verifies the recorded execution path, not a new external service assessment. Replay wall time measures replay work.

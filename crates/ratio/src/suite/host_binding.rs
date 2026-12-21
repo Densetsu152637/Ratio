@@ -24,9 +24,7 @@ pub struct LabCandidate<'a> {
 
 /// Owns one loaded suite, its baseline, and its operator-supplied services.
 ///
-/// A native `meta.evaluate` binding can retain this value and pass only the selected checked
-/// candidate. Render full [`Evidence`] in trusted review code. Forward only
-/// [`Evidence::proposer_view`] to the proposer.
+/// Use [`super::EvaluationBinding`] to expose the bounded proposer projection to a harness.
 pub struct EvaluationLab<'base, S> {
     config: LabConfig,
     baseline: Version<'base>,

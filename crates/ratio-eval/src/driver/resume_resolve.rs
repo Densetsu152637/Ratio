@@ -249,9 +249,15 @@ impl Scheduler {
                 crate::labels::Labels::NONE,
             ),
             Call::Op(op) if &*op.builtin != "session.ask" => {
+                let resolution = resolver.operation(frame, &key, op);
+                // An issued evaluation might already have consumed the pinned suite. Only
+                // an unissued call may start it, or a matched journal answer may finish it.
+                if &*op.builtin == "meta.evaluate" && matches!(resolution, Resolution::Reissue) {
+                    return Recovery::Fail;
+                }
                 let labels = self.host.source_labels(frame, &op.builtin, &op.args);
                 decided(
-                    resolver.operation(frame, &key, op),
+                    resolution,
                     Recovery::Fail,
                     |value| value,
                     labels,

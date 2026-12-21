@@ -2199,6 +2199,8 @@ pub use recording_sink::TapeSink;
 #[derive(Default)]
 struct Recording {
     sink: Option<Arc<dyn TapeSink>>,
+    /// A durable sink was selected, even if recording has since lost it.
+    durable_issues: bool,
     /// The size limit was reached: recording stopped, and the tape refuses replay.
     truncated: bool,
     max_bytes: usize,
@@ -2277,6 +2279,7 @@ impl TapeHost {
             complete_resume: false,
             mode: Mode::Record(opts),
             rec: Mutex::new(Recording {
+                durable_issues: sink.is_some(),
                 sink,
                 full: opts.mode == RecordMode::Full,
                 max_bytes: opts.max_bytes,
@@ -2960,7 +2963,10 @@ impl Host for TapeHost {
             let args = crate::host::bridge::op_digest_args(&op);
             return match self.answer(&cx, &op.builtin, &args, extra) {
                 Some(r) => self.replayed(r),
-                None if self.lenient() => Arc::clone(&self.inner).operate(frame, cx, op),
+                // Evaluation may have run already, even if its result is unavailable here.
+                None if self.lenient() && &*op.builtin != "meta.evaluate" => {
+                    Arc::clone(&self.inner).operate(frame, cx, op)
+                }
                 None => not_recorded(&op.builtin),
             };
         }
@@ -2972,6 +2978,11 @@ impl Host for TapeHost {
         }
         if self.complete_resume {
             return not_recorded("a live user prompt in complete resume replay");
+        }
+        if &*op.builtin == "meta.evaluate" && !self.evaluation_issue_recorded(&cx.key) {
+            return Box::pin(async {
+                Err(HostError::unsupported("the evaluation could not be recorded before dispatch"))
+            });
         }
         Arc::clone(self.resolved_host()).operate(frame, cx, op)
     }

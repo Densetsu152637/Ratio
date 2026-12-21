@@ -205,6 +205,7 @@ jobs:
           patch="$output/ratio-snapshot.patch"
           : > "$patch"
           for path in \
+            conformance/builtins.txt \
             crates/ratio-syntax/tests/frontend_snapshot.txt \
             crates/ratio-ir/tests/lowering_snapshot.txt \
             crates/ratio-check/tests/diagnostics_snapshot.txt \

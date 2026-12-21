@@ -13,6 +13,7 @@ mod canary;
 mod grader;
 mod host_binding;
 mod legacy;
+mod operation;
 mod projection;
 mod replay;
 mod runner;
@@ -25,6 +26,7 @@ pub use canary::{
 pub use grader::{DeterministicGrader, JudgePrompt};
 pub use host_binding::{EvaluationLab, HostLabServices, JudgeRequest, LabCandidate};
 pub use legacy::*;
+pub use operation::EvaluationBinding;
 pub use projection::{
     CaseEvidence, CaseVisibility, PassRate, ProposerView, UserView, VariantAggregate,
     VariantEvidence,

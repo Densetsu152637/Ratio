@@ -1,6 +1,8 @@
 //! Streaming support for version 10 recordings.
 
-use super::{J, Recording, Tape, TapeError, TapeHost, lock};
+use crate::host::EffectKey;
+
+use super::{Event, J, Recording, Tape, TapeError, TapeHost, lock};
 
 /// Durable destination for a recording's lines.
 pub trait TapeSink: Send + Sync {
@@ -31,6 +33,20 @@ impl TapeHost {
             && recording.header.is_some()
             && !recording.truncated
             && recording.sink.is_some()
+    }
+
+    pub(super) fn evaluation_issue_recorded(&self, key: &EffectKey) -> bool {
+        let recording = lock(&self.rec);
+        // A failed append normally leaves an in-memory recorder. Dispatching here would
+        // let an older durable prefix mistake an already started evaluation for an unissued one.
+        !recording.durable_issues
+            || (recording.sink.is_some()
+                && !recording.truncated
+                && matches!(
+                    recording.events.last(),
+                    Some(Event::Issue { key: issued, builtin })
+                        if builtin == "meta.evaluate" && issued == &key.to_string()
+                ))
     }
 }
 

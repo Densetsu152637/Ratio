@@ -26,6 +26,21 @@
 | `meta.permissions` | `() -> PermissionView` | `{ mode, location, paths: [Str], extra_rules: [Rule], tools: [Str] }` for this frame | — | `engine` |
 | `meta.can` | `(tool: Str, arguments: Json = {}) -> Decision` | What the engine would decide for this call now, without running it: `run`, `ask` or `refuse`, with the reason (rule, mode, floor, profile, attenuation). Hooks and auto mode's classifier are not consulted, so `run` may still become `ask` or `blocked` at dispatch | — | `engine` |
 
+## Evaluation
+
+| Built-in | Signature | Semantics | Fails with | Needs |
+| --- | --- | --- | --- | --- |
+| `meta.evaluate` | `(candidate: Int) -> Untrusted<Str>` | Evaluate a positive candidate handle authorized by the host for this session. The host pins the suite, baseline, split and services. The answer is bounded JSON text containing only held-out aggregate counts, costs and scores | `Invalid` (malformed request or unavailable result), `Denied` (authorization or secrecy), `Unsupported` (host has no binding or cannot durably issue the call), `ToolFailed` (interrupted with no confirmed result) | `meta` |
+
+A call must supply exactly one candidate handle. A suite argument is invalid in either
+form, positional or named. The interpreter sends the request through `Host::operate` as
+`OpFamily::Meta` with only `candidate`. The host must check the calling frame against
+its own scope and authorize the handle for its own session before evaluating.
+
+Replay uses the recorded answer. Resume may run an unissued call once. For an issued
+call, resume may only recover the committed result for the exact session, effect key
+and candidate. Without that result it fails the call.
+
 ## The environment
 
 | Built-in | Signature | Semantics | Fails with | Needs |
