@@ -1,1 +1,212 @@
-meta {  name: "std:workflow",  version: "1.0.0",  description: "Settled workflow branches, per-item pipelines, and workflow progress events",}pub type AgentOpts = {  run: Str,  phase: Str,  label: Str,  profile: Str,  tier?: Tier,  access?: Access,  budget?: Budget,}pub fn agent_options(opts: AgentOpts) -> SpawnOpts {  {    agent: "doctrine:{opts.profile}",    tier: opts.tier,    access: opts.access ?? read,    budget: opts.budget,    title: opts.label,    tags: ["wf:{opts.run}", "phase:{opts.phase}", "label:{opts.label}"],  }}pub fn parallel<T>(fs: [fn() -> T], limit: Int = 4) -> [Result<T>] {  par_map_settled(fs, |f| f(), limit: limit)}pub fn pipeline<T>(items: [T], stages: [fn(T) -> T], limit: Int = 4) -> [Result<T>] {  par_map_settled(items, |item| list.fold(stages, item, |value, stage| stage(value)), limit: limit)}pub fn phase(run: Str, phase: Str) -> () {  session.emit("workflow", json.encode({ schema: "workflow.event/1", run, kind: "phase", phase }))}pub fn log(run: Str, message: Str) -> () {  session.emit("workflow", json.encode({ schema: "workflow.event/1", run, kind: "log", text: message }))}pub fn agent_started(opts: AgentOpts) -> () {  session.emit("workflow", json.encode({    schema: "workflow.event/1",    kind: "agent_started",    run: opts.run,    phase: opts.phase,    label: opts.label,    profile: opts.profile,  }))}pub fn agent_finished(opts: AgentOpts, status: Str) -> () {  session.emit("workflow", json.encode({    schema: "workflow.event/1",    kind: "agent_finished",    run: opts.run,    phase: opts.phase,    label: opts.label,    profile: opts.profile,    status,  }))}pub type RunOpts = {  budget?: Budget,  limit?: Int,  max_agents?: Int,}pub type Round<S> = { state: S, added: Int }pub fn run<T>(opts: RunOpts, body: fn() -> T) -> T {  let budget = opts.budget ?? {}  let wall = budget.wall ?? (meta.limits().budget.wall ?? 5m)  with {    budget: {      tokens: budget.tokens, cost: budget.cost, wall,      steps: budget.steps, model_calls: budget.model_calls, tool_calls: budget.tool_calls,    },    limits: { width: opts.limit ?? 4 },    max_agents: opts.max_agents ?? 16,  } {    body()  }}pub fn loop_until_dry<S>(  initial: S,  round: fn(Int, S) -> Round<S>,  max_rounds: Int = 3,  dry_after: Int = 1,) -> S {  if max_rounds < 1 or dry_after < 1 {    raise fail("Invalid", "max_rounds and dry_after must be positive")  }  var current = initial  var dry = 0  for index in 1..=max_rounds {    let next = round(index, current)    current = next.state    dry = if next.added == 0 { dry + 1 } else { 0 }    if dry >= dry_after {      return current    }  }  current}pub fn agent<T>(opts: AgentOpts, report: fn(SpawnOpts) -> T) -> T {  agent_started(opts)  let answer = try {    report(agent_options(opts))  } catch error {    agent_finished(opts, "failed")    raise error  }  agent_finished(opts, "done")  answer}pub type Disagreement<F> = { item: F, votes: [Bool] }pub type Verdict<F> = { item: F, accepted: Bool }pub type Ranked<C> = { item: C, score: Float }pub fn adversarial_verify<F>(  items: [F],  lenses: [fn([F]) -> [Bool]],  arbiter: fn([Disagreement<F>]) -> [Bool],  limit: Int = 4,) -> [Verdict<F>] {  if items.len() == 0 { return [] }  let votes = require_rows(par_map_settled(lenses, |lens| lens(items), limit: limit), items.len())  let records: [Disagreement<F>] = [    {item, votes: [row[i] for row in votes]} for (i, item) in list.enumerate(items)  ]  let split = [r for r in records if disagrees(r.votes)]  let resolved = if split.len() == 0 { [] } else { arbiter(split) }  if resolved.len() != split.len() {    raise fail("invalid-arbitration", "the arbiter must answer once per disagreement")  }  var verdicts: [Verdict<F>] = []  var next = 0  for record in records {    if disagrees(record.votes) {      verdicts = verdicts + [{item: record.item, accepted: resolved[next]}]      next = next + 1    } else {      verdicts = verdicts + [{item: record.item, accepted: record.votes[0]}]    }  }  verdicts}fn disagrees(votes: [Bool]) -> Bool {  list.any(votes, |vote| vote != votes[0])}pub fn judge_panel<C>(  candidates: [C],  judges: [fn([C]) -> [Float]],  limit: Int = 4,) -> [Ranked<C>] {  if candidates.len() == 0 { return [] }  let scores = require_rows(    par_map_settled(judges, |judge| judge(candidates), limit: limit), candidates.len(),  )  let ranked: [Ranked<C>] = [    {item, score: math.median([row[i] for row in scores]) ?? 0.0}    for (i, item) in list.enumerate(candidates)  ]  list.sort_by(ranked, |entry| entry.score, descending: true)}fn require_rows<T>(settled: [Result<[T]>], columns: Int) -> [[T]] {  if settled.len() == 0 {    raise fail("empty-panel", "the workflow requires at least one reviewer")  }  let rows = [either.or_raise(reply) for reply in settled]  if list.any(rows, |row| row.len() != columns) {    raise fail("incomplete-panel", "each reviewer must answer once per item")  }  rows}pub fn completeness_critic<F>(  coverage: [Str],  confirmed_titles: [Str],  critic: fn([Str], [Str]) -> [F],  lenses: [fn([F]) -> [Bool]],  arbiter: fn([Disagreement<F>]) -> [Bool],  limit: Int = 4,) -> [F] {  let findings = critic(coverage, confirmed_titles)  let verified = adversarial_verify(findings, lenses, arbiter, limit: limit)  [verdict.item for verdict in verified if verdict.accepted]}pub fn multi_modal_sweep<M, F>(  modes: [M],  sweep: fn(M) -> [F],  key: fn(F) -> Str,  limit: Int = 4,) -> [F] {  let settled = par_map_settled(modes, sweep, limit: limit)  let findings = list.flatten([either.or_raise(result) for result in settled])  list.unique_by(findings, key)}
+meta {
+  name: "std:workflow",
+  version: "1.0.0",
+  description: "Settled workflow branches, per-item pipelines, and workflow progress events",
+}
+
+pub type AgentOpts = {
+  run: Str,
+  phase: Str,
+  label: Str,
+  profile: Str,
+  tier?: Tier,
+  access?: Access,
+  budget?: Budget,
+}
+
+pub fn agent_options(opts: AgentOpts) -> SpawnOpts {
+  {
+    agent: "doctrine:{opts.profile}",
+    tier: opts.tier,
+    access: opts.access ?? read,
+    budget: opts.budget,
+    title: opts.label,
+    tags: ["wf:{opts.run}", "phase:{opts.phase}", "label:{opts.label}"],
+  }
+}
+
+pub fn parallel<T>(fs: [fn() -> T], limit: Int = 4) -> [Result<T>] {
+  par_map_settled(fs, |f| f(), limit: limit)
+}
+
+pub fn pipeline<T>(items: [T], stages: [fn(T) -> T], limit: Int = 4) -> [Result<T>] {
+  par_map_settled(items, |item| list.fold(stages, item, |value, stage| stage(value)), limit: limit)
+}
+
+pub fn phase(run: Str, phase: Str) -> () {
+  session.emit("workflow", json.encode({ schema: "workflow.event/1", run, kind: "phase", phase }))
+}
+
+pub fn log(run: Str, message: Str) -> () {
+  session.emit("workflow", json.encode({ schema: "workflow.event/1", run, kind: "log", text: message }))
+}
+
+pub fn agent_started(opts: AgentOpts) -> () {
+  session.emit("workflow", json.encode({
+    schema: "workflow.event/1",
+    kind: "agent_started",
+    run: opts.run,
+    phase: opts.phase,
+    label: opts.label,
+    profile: opts.profile,
+  }))
+}
+
+pub fn agent_finished(opts: AgentOpts, status: Str) -> () {
+  session.emit("workflow", json.encode({
+    schema: "workflow.event/1",
+    kind: "agent_finished",
+    run: opts.run,
+    phase: opts.phase,
+    label: opts.label,
+    profile: opts.profile,
+    status,
+  }))
+}
+
+
+pub type RunOpts = {
+  budget?: Budget,
+  limit?: Int,
+  max_agents?: Int,
+}
+
+pub type Round<S> = { state: S, added: Int }
+
+pub fn run<T>(opts: RunOpts, body: fn() -> T) -> T {
+  let budget = opts.budget ?? {}
+  let wall = budget.wall ?? (meta.limits().budget.wall ?? 5m)
+  with {
+    budget: {
+      tokens: budget.tokens, cost: budget.cost, wall,
+      steps: budget.steps, model_calls: budget.model_calls, tool_calls: budget.tool_calls,
+    },
+    limits: { width: opts.limit ?? 4 },
+    max_agents: opts.max_agents ?? 16,
+  } {
+    body()
+  }
+}
+
+pub fn loop_until_dry<S>(
+  initial: S,
+  round: fn(Int, S) -> Round<S>,
+  max_rounds: Int = 3,
+  dry_after: Int = 1,
+) -> S {
+  if max_rounds < 1 or dry_after < 1 {
+    raise fail("Invalid", "max_rounds and dry_after must be positive")
+  }
+  var current = initial
+  var dry = 0
+  for index in 1..=max_rounds {
+    let next = round(index, current)
+    current = next.state
+    dry = if next.added == 0 { dry + 1 } else { 0 }
+    if dry >= dry_after {
+      return current
+    }
+  }
+  current
+}
+
+
+pub fn agent<T>(opts: AgentOpts, report: fn(SpawnOpts) -> T) -> T {
+  agent_started(opts)
+  let answer = try {
+    report(agent_options(opts))
+  } catch error {
+    agent_finished(opts, "failed")
+    raise error
+  }
+  agent_finished(opts, "done")
+  answer
+}
+
+pub type Disagreement<F> = { item: F, votes: [Bool] }
+pub type Verdict<F> = { item: F, accepted: Bool }
+pub type Ranked<C> = { item: C, score: Float }
+
+pub fn adversarial_verify<F>(
+  items: [F],
+  lenses: [fn([F]) -> [Bool]],
+  arbiter: fn([Disagreement<F>]) -> [Bool],
+  limit: Int = 4,
+) -> [Verdict<F>] {
+  if items.len() == 0 { return [] }
+  let votes = require_rows(par_map_settled(lenses, |lens| lens(items), limit: limit), items.len())
+  let records: [Disagreement<F>] = [
+    {item, votes: [row[i] for row in votes]} for (i, item) in list.enumerate(items)
+  ]
+  let split = [r for r in records if disagrees(r.votes)]
+  let resolved = if split.len() == 0 { [] } else { arbiter(split) }
+  if resolved.len() != split.len() {
+    raise fail("invalid-arbitration", "the arbiter must answer once per disagreement")
+  }
+  var verdicts: [Verdict<F>] = []
+  var next = 0
+  for record in records {
+    if disagrees(record.votes) {
+      verdicts = verdicts + [{item: record.item, accepted: resolved[next]}]
+      next = next + 1
+    } else {
+      verdicts = verdicts + [{item: record.item, accepted: record.votes[0]}]
+    }
+  }
+  verdicts
+}
+
+fn disagrees(votes: [Bool]) -> Bool {
+  list.any(votes, |vote| vote != votes[0])
+}
+
+pub fn judge_panel<C>(
+  candidates: [C],
+  judges: [fn([C]) -> [Float]],
+  limit: Int = 4,
+) -> [Ranked<C>] {
+  if candidates.len() == 0 { return [] }
+  let scores = require_rows(
+    par_map_settled(judges, |judge| judge(candidates), limit: limit), candidates.len(),
+  )
+  let ranked: [Ranked<C>] = [
+    {item, score: math.median([row[i] for row in scores]) ?? 0.0}
+    for (i, item) in list.enumerate(candidates)
+  ]
+  list.sort_by(ranked, |entry| entry.score, descending: true)
+}
+
+fn require_rows<T>(settled: [Result<[T]>], columns: Int) -> [[T]] {
+  if settled.len() == 0 {
+    raise fail("empty-panel", "the workflow requires at least one reviewer")
+  }
+  let rows = [either.or_raise(reply) for reply in settled]
+  if list.any(rows, |row| row.len() != columns) {
+    raise fail("incomplete-panel", "each reviewer must answer once per item")
+  }
+  rows
+}
+
+pub fn completeness_critic<F>(
+  coverage: [Str],
+  confirmed_titles: [Str],
+  critic: fn([Str], [Str]) -> [F],
+  lenses: [fn([F]) -> [Bool]],
+  arbiter: fn([Disagreement<F>]) -> [Bool],
+  limit: Int = 4,
+) -> [F] {
+  let findings = critic(coverage, confirmed_titles)
+  let verified = adversarial_verify(findings, lenses, arbiter, limit: limit)
+  [verdict.item for verdict in verified if verdict.accepted]
+}
+
+pub fn multi_modal_sweep<M, F>(
+  modes: [M],
+  sweep: fn(M) -> [F],
+  key: fn(F) -> Str,
+  limit: Int = 4,
+) -> [F] {
+  let settled = par_map_settled(modes, sweep, limit: limit)
+  let findings = list.flatten([either.or_raise(result) for result in settled])
+  list.unique_by(findings, key)
+}
