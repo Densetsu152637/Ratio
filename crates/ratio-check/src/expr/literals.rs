@@ -89,6 +89,8 @@ impl Checker<'_> {
                         return target;
                     }
                     if target == TypeId::TOOL_NAME {
+                        let written = ratio_names::plain_text(s).unwrap_or_default();
+                        self.dialect_tool(b.origin(), &written, span);
                         self.table(b.module)
                             .coercions
                             .insert(Key::from(span), Coercion::ToolPattern);

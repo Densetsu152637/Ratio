@@ -837,6 +837,7 @@ the limits; `C0031`, `C0032`, `C0039`, `C0053` and `C0063` are warnings):
 | `C0062` | An effect site of an obligation's kinds that no gate of its check dominates (chapter 07), or a check written inside a `try` body |
 | `C0063` | Warning, in a package with an obligation or an invariant: a gate (a `return`, `raise`, `break` or `continue`, a `tools.refuse`, a watched effect) decided by a constant, by a closure that captures one, or by a model call (lint `obligation_guard`) |
 | `C0064` | A `canary` in a `meta` header that is not a plain, non-empty string (chapter 07); later also a package with an evolvable knob or a slot and no canary |
+| `C0065` | In a file whose `meta` header says `dialect: lite`, a built-in outside the Lite table (chapter 02, *Dialects*), however it is named (by path, as a method, in a pipe or as a value); or a `dialect` value that is neither `lite` nor `full` |
 
 The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
 Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker

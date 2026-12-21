@@ -1,0 +1,18 @@
+// expect: check-error C0065 at 12:14
+// expect: check-error C0065 at 13:15
+// expect: check-error C0065 at 14:16
+// expect: check-error C0065 at 15:14
+// expect: check-error C0065 at 16:3
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// Another conversation, the main one, the session and memory are out of reach: Lite admits
+// only the frame's own conversation (`context.current`, `context.append_user`).
+fn reach() -> Int {
+  let main = context.main()
+  let other = context.new()
+  let forked = context.fork(context.current())
+  let hits = memory.search("notes")
+  session.notify("done")
+  0
+}

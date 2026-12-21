@@ -155,6 +155,7 @@ impl Checker<'_> {
             if !self.tool_offer_here(origin, &n, span) {
                 return TypeId::ERROR;
             }
+            self.dialect_tool(origin, &n, span);
             n
         } else {
             if let Some(module) = self.imported_tool(origin, &id.name) {
@@ -171,6 +172,7 @@ impl Checker<'_> {
                 );
                 return TypeId::ERROR;
             }
+            self.dialect_tool(origin, &id.name, span);
             id.name.clone()
         };
         self.res(b, span, Res::Tool(name));
@@ -296,11 +298,14 @@ impl Checker<'_> {
         let name = item_name(&item.kind).map_or_else(String::new, |i| i.name.clone());
         match &item.kind {
             ItemKind::Const(_) => {
+                self.dialect_use(origin, r, span);
                 self.res(b, span, Res::Item(r));
                 if matches!(r.origin, Origin::Module(_)) {
                     b.log.consts.push((r, span));
                 }
-                self.const_type(r, span)
+                let ty = self.const_type(r, span);
+                self.dialect_import(origin, r, ty, span);
+                ty
             }
             ItemKind::Fn(_) | ItemKind::Harness(_) | ItemKind::Prompt(_) => {
                 self.fn_value(b, r, expected, span, &name)
@@ -414,6 +419,7 @@ impl Checker<'_> {
         if self.internal_builtin(b, r, span) {
             return TypeId::ERROR;
         }
+        self.dialect_use(origin, r, span);
         if let Some(why) = sig.traits.value_refusal(!sig.type_params.is_empty()) {
             // Every rule a built-in's attributes impose must hold for a value too;
             // these are enforced only where it is called, so it may only be called.
@@ -429,6 +435,7 @@ impl Checker<'_> {
             return TypeId::ERROR;
         }
         self.res(b, span, Res::Item(r));
+        self.dialect_import(origin, r, sig.ret, span);
         self.log_use(b, r, &sig, span, "referring to");
         let ty = self.sig_type(r, &sig, span);
         if sig.type_params.is_empty() {

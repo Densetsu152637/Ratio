@@ -1,0 +1,13 @@
+// expect: check-error C0065 at 9:15
+// expect: check-error C0065 at 10:13
+// expect: check-error C0065 at 11:15
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// Loading, listing and writing harnesses, and introspection of the frame, are not admitted.
+fn load() -> Int {
+  let frame = meta.frame()
+  let all = meta.harnesses()
+  let depth = meta.depth()
+  0
+}

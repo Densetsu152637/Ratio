@@ -1,0 +1,14 @@
+// expect: check-error C0065 at 10:11
+// expect: check-error C0065 at 11:11
+// expect: check-error C0065 at 12:11
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// A Lite file has no trust site: nothing converts untrusted text to trusted text or removes a
+// secrecy label (the same sites an authored package may not hold, chapter 07).
+fn promote(x: Untrusted<Str>, s: Secret<Str>) -> Int {
+  let a = trust(x, because: "checked")
+  let b = as_task(x, because: "the user said so")
+  let c = declassify(s, because: "public")
+  0
+}
