@@ -7,11 +7,25 @@ use ratio_ir::Loc;
 use super::Machine;
 use super::state::{HostRef, K, Mode, Opening, Signal};
 use crate::error::{Class as ErrClass, Kind, RtError, raise};
-use crate::frame::{FrameKind, Request, SeesItem, Settings};
+use crate::frame::{FrameKind, FrameOrigin, Request, SeesItem, Settings};
 use crate::host::FrameOutcome;
 use crate::labels::Labels;
 use crate::prepare::{NodeId, PKind, Prepared};
 use crate::value::Value;
+
+/// Configured frame and body, retained while a replay waits for its live phase.
+#[derive(Debug)]
+pub(super) struct FrameOpening {
+    kind: FrameKind,
+    config: (Request, Settings),
+    name: Arc<str>,
+    site: u32,
+    loc: Loc,
+    origin: FrameOrigin,
+    lite: bool,
+    body: NodeId,
+    inputs: [Option<Value>; 2],
+}
 
 impl Machine {
     // ---- frames (stage 10) ----
@@ -88,9 +102,54 @@ impl Machine {
         }
     }
 
-    /// Opens a frame of `kind` with `request`, then runs `body` in it; a refusal raises in
-    /// the caller's frame.
-    fn open_frame(
+    fn open_frame(&mut self, opening: FrameOpening) {
+        if self.resuming
+            && let Some(path) = self
+                .frames
+                .pending_path(opening.kind, &opening.name, opening.site)
+        {
+            self.mode = Mode::FrameOpen(path, Box::new(opening));
+            return;
+        }
+        self.finish_open_frame(opening);
+    }
+
+    pub(super) fn finish_open_frame(&mut self, opening: FrameOpening) {
+        let FrameOpening {
+            kind,
+            config,
+            name,
+            site,
+            loc,
+            origin,
+            lite,
+            body,
+            inputs,
+        } = opening;
+        if !self.admit_frame(kind, config, &name, site, loc, (origin, lite)) {
+            return;
+        }
+        if self.frame_refuses(
+            &inputs.each_ref().map(Option::as_ref),
+            true,
+            kind != FrameKind::Block,
+        ) {
+            self.close_top(FrameOutcome::Raised);
+            let what = if kind == FrameKind::Block {
+                "a secret setting or configuration value went"
+            } else {
+                "a secret argument, setting or configuration value went"
+            };
+            let e = self.sees_refusal(what);
+            self.fail(e);
+            return;
+        }
+        self.ctl.push(K::FrameClose);
+        self.mode = Mode::Eval(body);
+    }
+
+    /// Admits a frame of `kind` with `request`; a refusal raises in the caller's frame.
+    fn admit_frame(
         &mut self,
         kind: FrameKind,
         (request, settings): (Request, Settings),
@@ -272,25 +331,17 @@ impl Machine {
             },
             (_, origin) => origin,
         };
-        if !self.open_frame(
-            o.kind,
-            merged,
-            &f.name,
-            o.site,
-            o.loc,
-            (origin, p.is_lite_func(o.func)),
-        ) {
-            return;
-        }
-        // Every parameter (given or defaulted), every configuration value and the settings
-        // the frame inherited are what it receives: none may be a secret it may not see.
-        if self.frame_refuses(&[declared, o.overrides.as_ref()], true, true) {
-            self.close_top(FrameOutcome::Raised);
-            let e = self.sees_refusal("a secret argument, setting or configuration value went");
-            return self.fail(e);
-        }
-        self.ctl.push(K::FrameClose);
-        self.mode = Mode::Eval(f.body);
+        self.open_frame(FrameOpening {
+            kind: o.kind,
+            config: merged,
+            name: Arc::clone(&f.name),
+            site: o.site,
+            loc: o.loc,
+            origin,
+            lite: p.is_lite_func(o.func),
+            body: f.body,
+            inputs: [declared.cloned(), o.overrides.clone()],
+        });
     }
 
     /// Opens a `with` block's frame and runs its body.
@@ -310,21 +361,16 @@ impl Machine {
         let origin = crate::frame::FrameOrigin::Block {
             site: (hash, n.site),
         };
-        if self.open_frame(
-            FrameKind::Block,
+        self.open_frame(FrameOpening {
+            kind: FrameKind::Block,
             config,
-            &Arc::from("with"),
-            n.site,
-            n.loc,
-            (origin, p.is_lite_module(n.loc.module)),
-        ) {
-            if self.frame_refuses(&[Some(cfg)], true, false) {
-                self.close_top(FrameOutcome::Raised);
-                let e = self.sees_refusal("a secret setting or configuration value went");
-                return self.fail(e);
-            }
-            self.ctl.push(K::FrameClose);
-            self.mode = Mode::Eval(body);
-        }
+            name: Arc::from("with"),
+            site: n.site,
+            loc: n.loc,
+            origin,
+            lite: p.is_lite_module(n.loc.module),
+            body,
+            inputs: [Some(cfg.clone()), None],
+        });
     }
 }
