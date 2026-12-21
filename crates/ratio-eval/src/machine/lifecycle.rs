@@ -437,9 +437,13 @@ mod tests {
     use std::sync::Arc;
 
     use ratio_ir::Loc;
-    use ratio_names::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
+    use ratio_names::{
+        Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
+    };
 
-    use super::{BEGIN, CancelToken, Limits, Machine, Mode, Outcome, Resume, Suspend, VerifiedBegin};
+    use super::{
+        BEGIN, CancelToken, Limits, Machine, Mode, Outcome, Resume, Suspend, VerifiedBegin,
+    };
     use crate::builtins::{Class, Task, TaskStep};
     use crate::commitments::refinement::Snapshot;
     use crate::error::RtError;

@@ -115,7 +115,13 @@ fn commit_round_trips_mixed_branches_and_requires_replacement() {
         commit_answer(&commit("operation-1", &answer)).unwrap(),
         ("operation-1".into(), answer)
     );
-    assert!(commit_answer(&commit("operation-1", &Answer::from([("old".into(), kept)]))).is_err());
+    assert!(
+        commit_answer(&commit(
+            "operation-1",
+            &Answer::from([("old".into(), kept)])
+        ))
+        .is_err()
+    );
 }
 
 #[test]
