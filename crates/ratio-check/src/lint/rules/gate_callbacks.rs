@@ -6,7 +6,7 @@ use ratio_syntax::Span;
 use ratio_syntax::ast::{Expr, ExprKind, FieldInit, Lit};
 
 use crate::check::Checker;
-use crate::lint::{MAX_ROUNDS, MAX_WALKS_PER_ITEM, St, bare, span_key, stated};
+use crate::lint::{MAX_WALKS_PER_ITEM, St, bare, span_key, stated};
 use crate::stated::{Dep, Flow, Row};
 use crate::tables::{ItemRef, Key, LocalId, Res};
 use crate::types::Ty;
@@ -75,7 +75,6 @@ pub(in crate::lint) struct GateMemo {
     closures: HashMap<((usize, usize), GateInput), Flow>,
     declarations: HashMap<(ItemRef, GateInput), Flow>,
     start_visits: usize,
-    start_walks: usize,
     visits_left: usize,
     walks_left: usize,
     capture_bytes: usize,
@@ -88,7 +87,6 @@ impl Default for GateMemo {
             closures: HashMap::new(),
             declarations: HashMap::new(),
             start_visits: 0,
-            start_walks: 0,
             visits_left: MAX_GATE_VISITS,
             walks_left: MAX_WALKS_PER_ITEM,
             capture_bytes: MAX_GATE_CAPTURE_BYTES,
@@ -99,22 +97,24 @@ impl Default for GateMemo {
 impl GateMemo {
     fn start_gate(&mut self) {
         self.start_visits = GATE_START_VISITS;
-        self.start_walks = MAX_ROUNDS;
     }
 
     fn visit(&mut self) -> Option<()> {
-        spend(&mut self.start_visits, &mut self.visits_left)
+        let budget = if self.start_visits > 0 {
+            &mut self.start_visits
+        } else {
+            &mut self.visits_left
+        };
+        *budget = budget.checked_sub(1)?;
+        Some(())
     }
 
+    /// Scratch walks are shared by all gates in an item. The first ticket also pays
+    /// for constructing or copying the scratch state.
     fn walk(&mut self) -> Option<()> {
-        spend(&mut self.start_walks, &mut self.walks_left)
+        self.walks_left = self.walks_left.checked_sub(1)?;
+        Some(())
     }
-}
-
-fn spend(start: &mut usize, shared: &mut usize) -> Option<()> {
-    let budget = if *start > 0 { start } else { shared };
-    *budget = budget.checked_sub(1)?;
-    Some(())
 }
 
 impl Checker<'_> {
@@ -204,8 +204,7 @@ impl Checker<'_> {
         query: GateQuery,
         memo: &mut GateMemo,
     ) -> Option<Flow> {
-        let mut capture_bytes = MAX_GATE_CAPTURE_BYTES;
-        let value = self.gate_value(arg, 0, &mut capture_bytes);
+        let value = self.gate_value(arg, 0, &mut memo.capture_bytes);
         self.gate_result(st, &value, query, 0, memo)
     }
 
