@@ -1,6 +1,6 @@
 //! Exact consumption of verified prefix lines during resume replay.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{Event, Loaded, Res, event_fields, json};
 
@@ -10,6 +10,7 @@ pub(super) struct PrefixCursor {
     lines: HashMap<String, usize>,
     events: HashMap<(&'static str, String), Vec<(usize, usize)>>,
     progress: HashMap<String, u64>,
+    evidence_paths: BTreeSet<String>,
     pub(super) buffer: Vec<Event>,
     pub(super) frames: Vec<super::resume_runtime::ResumeFrame>,
     pub(super) started: Option<std::time::Instant>,
@@ -34,6 +35,7 @@ impl PrefixCursor {
                             .or_default()
                             .push((line, event_index));
                         cursor.pending.insert(line, format!("{event} {key}"));
+                        cursor.evidence_paths.insert(key.replace('|', "/"));
                     }
                     event_index += 1;
                 }
@@ -44,6 +46,9 @@ impl PrefixCursor {
                     let name = format!("{kind} {key}");
                     cursor.pending.insert(line, name.clone());
                     cursor.lines.insert(name, line);
+                    if kind != "blob" {
+                        cursor.evidence_paths.insert(key.replace('|', "/"));
+                    }
                     break;
                 }
             }
@@ -67,6 +72,17 @@ impl PrefixCursor {
 
     pub(super) fn first_unreached(&self) -> Option<String> {
         self.pending.first_key_value().map(|(_, name)| name.clone())
+    }
+
+    pub(super) fn has_branch(&self, path: &str) -> bool {
+        if self.evidence_paths.contains(path) {
+            return true;
+        }
+        let descendants = format!("{path}/");
+        self.evidence_paths
+            .range(descendants.clone()..)
+            .next()
+            .is_some_and(|key| key.starts_with(&descendants))
     }
 
     pub(super) fn progress(&self, branch: &str) -> u64 {
