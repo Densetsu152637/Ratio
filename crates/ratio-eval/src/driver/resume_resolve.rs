@@ -1,5 +1,6 @@
 //! Settles calls left open by the cut once the replay barrier has switched to live.
 
+use super::refinement;
 use super::resume_reissue::complete_interrupted_holds;
 use super::{DeferredSuspension, Scheduler, TaskId, model_floor, rated_value};
 use crate::frame::Reservation;
@@ -129,16 +130,7 @@ impl Scheduler {
             return Ok(());
         }
 
-        let issued = match admission_count(&call) {
-            0 => tape.prefix_open_issued(&key).is_some(),
-            needed => tape.prefix_admitted_count(&key) as u64 == needed,
-        };
-        let recovery = if issued {
-            let resolver = tape.resume_resolver().ok_or("resume has no resolver")?;
-            self.resolve_interrupted_call(resolver, &request, &call)
-        } else {
-            Recovery::Reissue
-        };
+        let recovery = self.recover_open_resume_call(tape, &key, &request, &call)?;
         let (how, result) = match recovery {
             Recovery::Reissue => {
                 let request = self
@@ -166,6 +158,32 @@ impl Scheduler {
         self.finish_interrupted_answer(tape, &request, reservations, &result)?;
         self.tasks[id].resume_wait = Some(DeferredSuspension::Answer(request, result));
         Ok(())
+    }
+
+    fn recover_open_resume_call(
+        &self,
+        tape: &dyn Tape,
+        key: &str,
+        request: &EffectRequest,
+        call: &Call,
+    ) -> Result<Recovery, String> {
+        if refinement::is_operation(&request.builtin)
+            || matches!(call, Call::Model(model) if refinement::locked(model))
+        {
+            // An open private call required an Issue or its single model admission.
+            // A reissue marker can hide that evidence for the current attempt, but
+            // cannot prove that the earlier attempt did not run.
+            return Ok(Recovery::Fail);
+        }
+        let issued = match admission_count(call) {
+            0 => tape.prefix_open_issued(key).is_some(),
+            needed => tape.prefix_admitted_count(key) as u64 == needed,
+        };
+        if !issued {
+            return Ok(Recovery::Reissue);
+        }
+        let resolver = tape.resume_resolver().ok_or("resume has no resolver")?;
+        Ok(self.resolve_interrupted_call(resolver, request, call))
     }
 
     fn finish_interrupted_answer(
