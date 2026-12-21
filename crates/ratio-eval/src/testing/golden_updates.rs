@@ -139,10 +139,14 @@ impl TestingHost {
 mod tests {
     use std::cell::Cell;
     use std::fs;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    use ratio_names::{
+        Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
+    };
 
     use super::*;
-    use crate::testing::{TestFiles, files};
+    use crate::testing::{TestFiles, TestOptions, TestReport, files, run};
 
     struct Scratch(PathBuf);
 
@@ -216,6 +220,69 @@ mod tests {
             fs::read_to_string(scratch.0.join("golden/repeated.txt")).unwrap(),
             "second"
         );
+    }
+
+    fn run_update_test(source: &str, folder: &Path) -> TestReport {
+        let name = "user:app";
+        let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+        let path = RelPath::parse("main.ratio").unwrap();
+        let mut registry = MemoryRegistry::new();
+        registry.set_entry(&package, path.clone());
+        registry.add_file(&package, path, source.as_bytes().to_vec());
+        let builtin = MemoryRegistry::new();
+        let loaded = Loader::new(&registry, &builtin).load(&QualifiedName::parse(name).unwrap());
+        assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
+        let checked = ratio_check::check(&loaded);
+        assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+        let program = ratio_ir::lower_tests(&loaded, &checked).expect("lower test overlay");
+        run(
+            &program,
+            name,
+            &TestOptions {
+                files: TestFiles::folder(folder),
+                update_golden: true,
+                ..TestOptions::default()
+            },
+        )
+        .expect("run update-golden test")
+    }
+
+    #[test]
+    fn runner_only_attempts_disk_writes_in_the_original_run() {
+        let folder = std::env::temp_dir().join(format!(
+            "ratio-runner-golden-writes-{}",
+            std::process::id()
+        ));
+        fs::create_dir(&folder).expect("create scratch directory");
+        let scratch = Scratch(folder);
+        let attempts = scratch.0.join(files::GOLDEN_WRITE_ATTEMPTS);
+        fs::write(&attempts, b"").expect("enable write observation");
+        let golden = scratch.0.join("golden");
+        fs::create_dir_all(golden.join("blocked.txt")).expect("block a golden target");
+
+        let report = run_update_test(
+            r#"
+test "updates goldens and catches a blocked file" {
+    assert(eval.golden("output", "first"))
+    let blocked = try { eval.golden("blocked", "payload"); false } catch e { e.kind is Invalid }
+    assert(blocked, "the directory target rejects the write")
+    assert(eval.golden("output", "final"))
+}
+"#,
+            &scratch.0,
+        );
+
+        assert_eq!((report.passed, report.failed), (1, 0), "{}", report.to_json());
+        assert_eq!(
+            fs::read_to_string(attempts).unwrap(),
+            "output\nblocked\noutput\n",
+            "the runner must attempt exactly the three original writes"
+        );
+        assert_eq!(
+            fs::read_to_string(golden.join("output.txt")).unwrap(),
+            "final"
+        );
+        assert!(golden.join("blocked.txt").is_dir());
     }
 
     #[test]
