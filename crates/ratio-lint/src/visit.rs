@@ -1,6 +1,6 @@
-//! One shared walk over the syntax tree. A node kind the walk does not know (a later slice's)
-//! falls into a wildcard arm and is visited without its children, so new syntax can never make
-//! a pass panic; the node-kind coverage test of stage L's last node makes it handle them.
+//! One shared walk over the syntax tree. An expression or pattern kind without a child handler
+//! still reaches its visitor hook. Prompt section dispatch is exhaustive so new section kinds
+//! require an explicit traversal decision.
 
 use ratio_syntax::ast::{
     Arg, Arm, Block, Catch, CompClauseKind, Condition, Else, Expr, ExprKind, FieldInit, Item,
@@ -440,8 +440,13 @@ fn walk_prompt<V: Visit + ?Sized>(v: &mut V, body: &PromptBody, d: usize) {
     }
 }
 
-fn walk_section<V: Visit + ?Sized>(v: &mut V, s: &Section, d: usize) {
-    match &s.kind {
+fn walk_section<V: Visit + ?Sized>(v: &mut V, section: &Section, d: usize) {
+    let Section {
+        kind,
+        priority,
+        span: _,
+    } = section;
+    match kind {
         SectionKind::System(e)
         | SectionKind::Instruct(e)
         | SectionKind::Task(e)
@@ -481,7 +486,7 @@ fn walk_section<V: Visit + ?Sized>(v: &mut V, s: &Section, d: usize) {
             walk_args(v, args, d);
         }
     }
-    if let Some(p) = &s.priority {
-        walk_expr(v, &p.value, d);
+    if let Some(priority) = priority {
+        walk_expr(v, &priority.value, d);
     }
 }
