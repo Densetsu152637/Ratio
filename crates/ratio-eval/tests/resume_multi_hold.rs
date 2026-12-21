@@ -9,15 +9,14 @@ use ratio_eval::frame::{Card, Location, Scope};
 use ratio_eval::host::{Host, ModelCard};
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::tape::{
-    RecordMode, RecordOptions, ReplayOptions, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
-    TapeSink,
+    RecordMode, RecordOptions, Resolver, ResumeOptions, Tape, TapeError, TapeHost, TapeSink,
 };
 use ratio_eval::{CancelToken, Limits, Outcome, Prepared};
 
 const KEY: [u8; 32] = [7; 32];
 const EMBED: &str = r#"
 fn main() -> [Vector] {
-  with { budget: { model_calls: 4 } } {
+  with { budget: { model_calls: 6 } } {
     let texts = list.map(list.range(0, 17), |i: Int| text.repeat("ab", i + 1))
     model.embed(texts)
   }
@@ -92,8 +91,106 @@ fn amounts<'a>(line: &'a str, field: &str) -> &'a str {
         .0
 }
 
+fn reservation_key(line: &str) -> &str {
+    line.split_once("\"key\":\"")
+        .and_then(|(_, tail)| tail.split_once('"'))
+        .expect("effect key")
+        .0
+}
+
+fn resume_from(inner: &Arc<ScriptedHost>, text: &str, journal: &Arc<Journal>) -> Arc<TapeHost> {
+    Arc::new(
+        TapeHost::resume(
+            Arc::clone(inner) as Arc<dyn Host>,
+            text,
+            ResumeOptions {
+                redaction_key: KEY,
+                mode: RecordMode::Default,
+                since_start: Duration::ZERO,
+                limit: None,
+                permute: None,
+            },
+            Arc::clone(journal) as Arc<dyn TapeSink>,
+            Arc::new(DefaultResolver),
+        )
+        .expect("valid tape"),
+    )
+}
+
+fn run_resume(program: &Arc<Prepared>, prefix: &[String], original: &str) -> Vec<String> {
+    let inner = host();
+    let journal = Arc::new(Journal(Mutex::new(prefix.to_vec())));
+    let resumed = resume_from(&inner, &prefix.join("\n"), &journal);
+    assert_eq!(evaluate(program, &inner, &resumed), original);
+    assert!(resumed.live());
+    assert!(resumed.divergence().is_none());
+    let joined = std::mem::take(&mut *journal.0.lock().expect("journal lock"));
+    assert_eq!(&joined[..prefix.len()], prefix);
+    joined
+}
+
+fn assert_epoch(
+    appended: &[String],
+    held: &[&str],
+    batch_admits: [&str; 2],
+    batch_completes: [&str; 2],
+) -> [usize; 2] {
+    let resumes = event_positions(appended, "resume");
+    let interruptions = event_positions(appended, "interrupted");
+    let admits = event_positions(appended, "admit");
+    let completes = event_positions(appended, "complete");
+    assert_eq!(resumes.len(), 1);
+    assert_eq!(interruptions.len(), 1);
+    assert_eq!(admits.len(), 2);
+    assert_eq!(completes.len(), held.len() + 2);
+    let interrupted = &appended[interruptions[0]];
+    assert!(interrupted.contains("\"how\":\"reissued\""));
+    assert_eq!(
+        reservation_key(interrupted),
+        reservation_key(batch_admits[0])
+    );
+    assert!(resumes[0] < interruptions[0] && interruptions[0] < completes[0]);
+    assert!(completes[held.len() - 1] < admits[0] && admits[1] < completes[held.len()]);
+
+    for (&index, &admit) in completes.iter().zip(held) {
+        let settled = &appended[index];
+        assert_eq!(reservation_key(settled), reservation_key(admit));
+        assert_eq!(amounts(settled, "actual"), amounts(admit, "held"));
+    }
+    for (&index, admit) in admits.iter().zip(batch_admits) {
+        let readmitted = &appended[index];
+        assert_eq!(reservation_key(readmitted), reservation_key(admit));
+        assert_eq!(amounts(readmitted, "held"), amounts(admit, "held"));
+    }
+    for (&index, complete) in completes[held.len()..].iter().zip(batch_completes) {
+        let settled = &appended[index];
+        assert_eq!(reservation_key(settled), reservation_key(complete));
+        assert_eq!(amounts(settled, "actual"), amounts(complete, "actual"));
+    }
+    [admits[0], admits[1]]
+}
+
+fn assert_complete_replay(program: &Arc<Prepared>, lines: &[String], original: &str) {
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.starts_with("{\"e\":"))
+            .count(),
+        1
+    );
+    let inner = host();
+    let journal = Arc::new(Journal::default());
+    let replay = resume_from(&inner, &lines.join("\n"), &journal);
+    assert!(replay.replaying());
+    assert!(!replay.resumable());
+    assert_eq!(evaluate(program, &inner, &replay), original);
+    assert!(replay.divergence().is_none());
+    assert!(!replay.live());
+    assert!(journal.0.lock().expect("journal lock").is_empty());
+}
+
 #[test]
-fn resumed_embedding_completes_each_held_batch_once_and_readmits_both() {
+fn resumed_embedding_settles_only_holds_from_each_cut_and_readmits_both() {
     let program = support::prepared(EMBED);
     let journal = Arc::new(Journal::default());
     let inner = host();
@@ -110,78 +207,40 @@ fn resumed_embedding_completes_each_held_batch_once_and_readmits_both() {
     assert_eq!(admits.len(), 2, "one reservation per batch");
     assert_eq!(completes.len(), 2);
     assert!(admits[1] < completes[0]);
+    let batch_admits = [lines[admits[0]].as_str(), lines[admits[1]].as_str()];
+    let batch_completes = [lines[completes[0]].as_str(), lines[completes[1]].as_str()];
+    assert_ne!(
+        reservation_key(batch_admits[0]),
+        reservation_key(batch_admits[1])
+    );
 
     for (held_index, &position) in admits.iter().enumerate() {
-        let held = held_index + 1;
         let prefix = &lines[..=position];
-        let inner = host();
-        let journal = Arc::new(Journal(Mutex::new(prefix.to_vec())));
-        let resume = Arc::new(
-            TapeHost::resume(
-                Arc::clone(&inner) as Arc<dyn Host>,
-                &prefix.join("\n"),
-                ResumeOptions {
-                    redaction_key: KEY,
-                    mode: RecordMode::Default,
-                    since_start: Duration::ZERO,
-                    limit: None,
-                    permute: None,
-                },
-                Arc::clone(&journal) as Arc<dyn TapeSink>,
-                Arc::new(DefaultResolver),
-            )
-            .unwrap_or_else(|error| panic!("{held} held: {error}")),
+        let joined = run_resume(&program, prefix, &original);
+        let appended = &joined[prefix.len()..];
+        let readmits = assert_epoch(
+            appended,
+            &batch_admits[..=held_index],
+            batch_admits,
+            batch_completes,
         );
-        assert_eq!(evaluate(&program, &inner, &resume), original, "{held} held");
-        assert!(resume.live(), "{held} held");
+        assert_complete_replay(&program, &joined, &original);
 
-        let joined = journal.0.lock().expect("journal lock");
-        let resumed = &joined[prefix.len()..];
-        let interrupts = event_positions(resumed, "interrupted");
-        let readmits = event_positions(resumed, "admit");
-        let charges = event_positions(resumed, "complete");
-        assert_eq!(interrupts.len(), 1, "{held} held");
-        assert!(resumed[interrupts[0]].contains("\"how\":\"reissued\""));
-        assert_eq!(readmits.len(), 2, "{held} held");
-        assert_eq!(charges.len(), held + 2, "{held} held");
-        assert!(interrupts[0] < charges[0] && charges[held - 1] < readmits[0]);
-        assert!(readmits[1] < charges[held]);
-        for (&charge, &admit) in charges[..held].iter().zip(&admits[..held]) {
-            assert_eq!(
-                amounts(&resumed[charge], "actual"),
-                amounts(&lines[admit], "held"),
-                "{held} held"
-            );
+        // Start the retry with both old holds settled. Cutting after its first admit must
+        // leave just that hold, even though the other batch appeared in the earlier epoch.
+        if held_index == 1 {
+            let retry_admits = readmits.map(|index| appended[index].as_str());
+            for (retry_index, position) in readmits.into_iter().enumerate() {
+                let recut = &joined[..=prefix.len() + position];
+                let recovered = run_resume(&program, recut, &original);
+                assert_epoch(
+                    &recovered[recut.len()..],
+                    &retry_admits[..=retry_index],
+                    batch_admits,
+                    batch_completes,
+                );
+                assert_complete_replay(&program, &recovered, &original);
+            }
         }
-        for (&charge, &complete) in charges[held..].iter().zip(&completes) {
-            assert_eq!(
-                amounts(&resumed[charge], "actual"),
-                amounts(&lines[complete], "actual"),
-                "{held} held"
-            );
-        }
-        assert_eq!(
-            joined
-                .iter()
-                .filter(|line| line.starts_with("{\"e\":"))
-                .count(),
-            1,
-            "{held} held"
-        );
-
-        let inner = host();
-        let replay = Arc::new(
-            TapeHost::replay(
-                Arc::clone(&inner) as Arc<dyn Host>,
-                &joined.join("\n"),
-                ReplayOptions {
-                    redaction_key: Some(KEY),
-                    ..ReplayOptions::default()
-                },
-            )
-            .unwrap_or_else(|error| panic!("joined tape with {held} held: {error}")),
-        );
-        assert_eq!(evaluate(&program, &inner, &replay), original, "{held} held");
-        assert!(replay.divergence().is_none(), "{held} held");
     }
 }
