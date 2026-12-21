@@ -18,10 +18,6 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
   existing program, IR hash, tape or host field changes; a thought's output stays model-derived
   for `C0039` and `C0053`, and obligations apply to it unchanged.
 
-- Typed tune declarations and closure-bound overlays (R-HL/S2). An evolvable tune needs a
-  package canary. Hosts can validate and pin overrides for integer, string, enum, and bounded
-  list values. The checker rejects invalid ranges, defaults, and protected uses (C0067).
-
 ## 0.8.0
 
 Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:
