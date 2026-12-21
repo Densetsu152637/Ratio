@@ -1694,6 +1694,13 @@ pub trait Tape: Send + Sync {
         None
     }
 
+    /// Whether the prefix contains work in this branch or its descendants.
+    /// The path uses the tape's frame and branch segments separated by `/`.
+    fn resume_has_branch(&self, path: &str) -> bool {
+        let _ = path;
+        true
+    }
+
     /// Durably joins an exhausted resume prefix to its continuation.
     ///
     /// # Errors
@@ -3302,6 +3309,12 @@ impl Tape for TapeHost {
     fn first_unreached(&self) -> Option<String> {
         let resume = self.resume.as_ref().filter(|_| self.resuming())?;
         lock(&resume.cursor).first_unreached()
+    }
+
+    fn resume_has_branch(&self, path: &str) -> bool {
+        self.resume
+            .as_ref()
+            .is_none_or(|resume| lock(&resume.cursor).has_branch(path))
     }
 
     fn switch_live(&self) -> Result<(), String> {

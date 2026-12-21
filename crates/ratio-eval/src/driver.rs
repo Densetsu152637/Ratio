@@ -315,7 +315,8 @@ struct Scheduler {
     host: Arc<Guard>,
     tasks: Tasks,
     /// Tasks waiting for a slot, by `(class, order)`: class 0 for a parked task resuming
-    /// (ahead of every other waiter), 1 for a branch to start; then program order.
+    /// (ahead of every other waiter), 1 for an eligible new branch, and 2 for a branch
+    /// without prefix evidence waiting for the live switch. Then program order.
     queue: BTreeMap<(u8, Vec<u32>), TaskId>,
     fence: Arc<Fence>,
     drains: Vec<Drain>,
@@ -923,6 +924,10 @@ impl Scheduler {
             return true;
         }
 
+        // Once live, branches without prefix evidence have normal new-branch priority.
+        let waiting = self.queue.split_off(&(2, Vec::new()));
+        self.queue
+            .extend(waiting.into_iter().map(|((_, order), id)| ((1, order), id)));
         self.apply_resume_decisions();
         if self.abort.is_some() {
             return true;
@@ -1243,7 +1248,12 @@ impl Scheduler {
     /// while slots are free.
     fn admit(&mut self) -> bool {
         let mut progressed = false;
-        let keys: Vec<(u8, Vec<u32>)> = self.queue.keys().cloned().collect();
+        let keys: Vec<_> = self
+            .queue
+            .keys()
+            .take_while(|(class, _)| *class < 2)
+            .cloned()
+            .collect();
         for key in keys {
             let Some(&id) = self.queue.get(&key) else {
                 continue;
@@ -1968,6 +1978,16 @@ impl Scheduler {
     /// Queues the next branches of task `p`'s construct, as many as may start.
     fn queue_next(&mut self, p: TaskId) {
         let inherited = self.deadline(p);
+        let tape = self.tape.clone().filter(|tape| tape.resuming());
+        let branch_prefix = tape.as_ref().map(|_| {
+            let machine = self.machine_of(p);
+            let branch = machine.branch_path();
+            if branch.is_empty() {
+                format!("{}/", machine.frame().path)
+            } else {
+                format!("{}/{branch}/", machine.frame().path)
+            }
+        });
         loop {
             let Some(f) = &mut self.tasks[p].fork else {
                 return;
@@ -2015,7 +2035,14 @@ impl Scheduler {
                 }
                 continue;
             }
-            self.queue.insert((1, order), id);
+            let has_prefix = tape
+                .as_ref()
+                .zip(branch_prefix.as_ref())
+                .is_none_or(|(tape, prefix)| {
+                    tape.resume_has_branch(&format!("{prefix}c{site}#{occ}.b{idx}"))
+                });
+            let class = if has_prefix { 1 } else { 2 };
+            self.queue.insert((class, order), id);
         }
     }
 
