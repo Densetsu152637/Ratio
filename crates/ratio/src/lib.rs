@@ -78,7 +78,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// reservation ([`frame::Ledgers`]), the frame context every effect carries
 /// ([`frame::FrameCtx`]), and evaluation in a host's session ([`evaluate_in`],
 /// [`frame::Session`]).
-pub use ratio_eval::{evaluate_in, frame};
+pub use ratio_eval::{evaluate_in, evaluate_with_overlay, frame};
 
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]
@@ -108,7 +108,7 @@ pub use ratio_eval::control::SessionStore;
 /// Rendering a `Prompt` value without a model call ([`prompt::render_prompt`]): the messages and
 /// text a host would send, by the interpreter's own framing rules, and the constant texts of a
 /// package ([`texts::constant_texts`]) a host prints and hashes as a harness's frozen prompts.
-pub use ratio_eval::prompt;
+pub use ratio_eval::{overlay, prompt};
 pub use ratio_eval::prompt::{Rendered, render_prompt};
 pub use ratio_ir::texts;
 pub use ratio_ir::texts::{ConstText, TextKind, constant_texts};
@@ -379,6 +379,7 @@ pub mod suite {
 /// Stage 21: authored harnesses (`meta.author`, `write_harness`, closure hashes) and a
 /// model's `run_harness` arguments decoded through the parameter schemas.
 pub mod authored;
+pub mod behavioral_diff;
 pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 
 /// The draft of the specification (`spec/` in this repository) this release implements.

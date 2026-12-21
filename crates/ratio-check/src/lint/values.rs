@@ -23,7 +23,12 @@ impl Checker<'_> {
                 {
                     st.fn_values.push((e.span, *r));
                 }
-                Flow::CLEAN
+                let evolvable = matches!(
+                    &self.item(*r).kind,
+                    ratio_syntax::ast::ItemKind::Const(decl)
+                        if decl.tune.as_ref().is_some_and(|tune| tune.evolvable)
+                );
+                Flow::derived(evolvable)
             }
             _ => Flow::CLEAN,
         }
