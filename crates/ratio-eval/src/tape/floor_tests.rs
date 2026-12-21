@@ -106,11 +106,8 @@ fn floor_refusal_preserves_literal_tildes_and_a_resumable_cut() {
     assert_eq!(open::base(KEY), KEY);
     assert_eq!(open::base(SECOND), KEY);
     let l = tape(vec![admit(), refuse()]);
-    assert!(
-        verify(&l, &mut HashMap::new(), Verification::Prefix)
-            .unwrap()
-            .is_empty()
-    );
+    let open_calls = verify(&l, &mut HashMap::new(), Verification::Prefix).unwrap();
+    assert_eq!(open_calls, Vec::<super::prefix::OpenCall>::new());
     let l = tape(vec![admit(), refuse(), complete(0)]);
     verify(&l, &mut HashMap::new(), Verification::Complete).unwrap();
 
