@@ -208,6 +208,9 @@ pub enum Suspend {
     /// reading, a wait); opaque to hosts, which run evaluations through
     /// [`crate::Evaluation`].
     Control(crate::control::ControlRequest),
+    /// A frame missing from the replay prefix. Once live, call
+    /// [`Machine::resume_frame_open`] and run the machine again.
+    FrameOpen(String),
     /// The evaluation ended.
     Done(Outcome),
 }

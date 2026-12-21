@@ -436,6 +436,21 @@ impl FrameStack {
             })
     }
 
+    /// A would-be frame path with no recorded room, computed without taking an occurrence.
+    pub(crate) fn pending_path(&self, kind: FrameKind, name: &str, site: u32) -> Option<String> {
+        let rooms = self.rooms.as_ref()?;
+        let parent = self.top();
+        let path = frame_path(
+            kind,
+            &parent.ctx.path,
+            parent,
+            name,
+            site,
+            parent.peek_occ(site),
+        );
+        (rooms.0)(&path).is_none().then_some(path)
+    }
+
     /// The room a frame opens with: the recording's, in a replay whose tape has it (if not, the
     /// host's check diverges on the frame anyway), else what the parent's ledgers have left.
     fn room_for(&self, kind: FrameKind, name: &Arc<str>, site: u32) -> Caps {
