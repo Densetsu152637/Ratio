@@ -521,10 +521,14 @@ impl Writer<'_> {
                     let _ = write!(self.out, " ({}", kind.name());
                     self.exprs(xs);
                     self.out.push(')');
-                    if matches!(kind, crate::SectionKind::System | crate::SectionKind::Instruct)
-                        && let Some(report) = &mut self.behavior
+                    if matches!(
+                        kind,
+                        crate::SectionKind::System | crate::SectionKind::Instruct
+                    ) && let Some(report) = &mut self.behavior
                     {
-                        report.instructions.push(self.out[start..].trim_start().to_owned());
+                        report
+                            .instructions
+                            .push(self.out[start..].trim_start().to_owned());
                     }
                 }
                 PromptPart::Format(t, _) => {

@@ -29,7 +29,12 @@ pub fn behavior_snapshot(program: &Program, package: usize) -> Option<BehaviorSn
         let mut snapshot = BehaviorSnapshot::default();
         for &module in &package.modules {
             let module = &program.modules[module as usize];
-            for item in module.items.iter().flatten().filter(|item| item.test.is_none()) {
+            for item in module
+                .items
+                .iter()
+                .flatten()
+                .filter(|item| item.test.is_none())
+            {
                 let mut writer = Writer::new(&names, &program.enums, &program.types, 0, max_depth);
                 writer.behavior = Some(ItemBehavior::default());
                 writer.item(&mut item.clone());
@@ -78,9 +83,10 @@ impl BehaviorSnapshot {
 impl Writer<'_> {
     pub(super) fn behavior_config(&mut self, config: &mut Expr) {
         let start = self.out.len();
-        let previous = self.behavior.as_mut().and_then(|behavior| {
-            behavior.config_depth.replace(self.depth + 1)
-        });
+        let previous = self
+            .behavior
+            .as_mut()
+            .and_then(|behavior| behavior.config_depth.replace(self.depth + 1));
         self.expr(config);
         if let Some(behavior) = &mut self.behavior {
             behavior.config_depth = previous;
@@ -97,8 +103,12 @@ impl Writer<'_> {
             && behavior.config_depth == Some(self.depth)
         {
             match name {
-                "system" => behavior.instructions.push(self.out[start..].trim_start().to_owned()),
-                "budget" | "thinking" => behavior.budgets.push(self.out[start..].trim_start().to_owned()),
+                "system" => behavior
+                    .instructions
+                    .push(self.out[start..].trim_start().to_owned()),
+                "budget" | "thinking" => behavior
+                    .budgets
+                    .push(self.out[start..].trim_start().to_owned()),
                 _ => {}
             }
         }
