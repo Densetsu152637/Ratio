@@ -84,13 +84,13 @@ fn events<'a>(tape: &'a str, kind: &str) -> impl Iterator<Item = &'a str> {
 #[test]
 fn an_open_sleep_counts_downtime_and_keeps_clock_readings_on_the_correct_side() {
     let program = support::prepared(
-        r#"
+        r"
 fn main() -> (Int, Int) {
   let first = time.now()
   time.sleep(60s)
   (first.micros, time.now().micros)
 }
-"#,
+",
     );
     let before = Arc::new(ScriptedHost::new("turn", Scope::session()));
     before.frozen_timer();
@@ -152,12 +152,12 @@ fn main() -> (Int, Int) {
 #[test]
 fn a_sleep_with_later_prefix_progress_is_not_waited_for_again() {
     let program = support::prepared(
-        r#"
+        r"
 fn main() -> Int {
   time.sleep(60s)
   time.now().micros
 }
-"#,
+",
     );
     let before = Arc::new(ScriptedHost::new("turn", Scope::session()));
     before.instant_timer();
@@ -197,11 +197,11 @@ fn main() -> Int {
 #[test]
 fn a_recorded_timeout_expires_at_the_switch_and_a_root_cap_refuses_preflight() {
     let program = support::prepared(
-        r#"
+        r"
 fn main() -> Int {
   timeout(30s, || { time.sleep(120s); 1 })
 }
-"#,
+",
     );
     let mut scope = Scope::session();
     scope.budget.wall = Some(90_000_000);
