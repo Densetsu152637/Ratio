@@ -80,7 +80,7 @@ impl Task for Branch {
                 };
                 Ok(TaskStep::Done(out.with_labels(self.lr)))
             }
-            Resume::Raised(_) | Resume::Charged => Err(task_out_of_order(cx)),
+            Resume::Raised(_) | Resume::Charged | Resume::RefinementBegan(_) => Err(task_out_of_order(cx)),
         }
     }
 }
@@ -238,7 +238,7 @@ impl Task for Traverse {
                 }
                 self.out.push(cx, inner)?;
             }
-            Resume::Raised(_) | Resume::Charged => return Err(task_out_of_order(cx)),
+            Resume::Raised(_) | Resume::Charged | Resume::RefinementBegan(_) => return Err(task_out_of_order(cx)),
         }
         if let Some(x) = self.walk.next() {
             return Ok(TaskStep::Call(self.walk.f.clone(), vec![x]));
