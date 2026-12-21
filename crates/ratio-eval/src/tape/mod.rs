@@ -4977,6 +4977,52 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// A floor batch's own provisional holds are recorded as ordinary admits immediately
+    /// before its refusal. Only discount a contiguous, canonical sequence of those holds,
+    /// whose amounts and frame have already been checked by `admit`.
+    fn floor_refusal(
+        &self,
+        i: usize,
+        key: &str,
+        frame: &str,
+        node: NodeId,
+        call: &ModelCall,
+    ) -> Option<crate::frame::Refused> {
+        if call.max_tokens != Some(1) || call.min_reply != crate::frame::MIN_REPLY_TOKENS {
+            return None;
+        }
+        let (base, suffix) = key.rsplit_once('~')?;
+        let count: u32 = suffix.parse().ok()?;
+        if count == 0 || base.contains('~') || count.to_string() != suffix {
+            return None;
+        }
+        let start = i.checked_sub(count as usize)?;
+        for (j, event) in self.l.events[start..i].iter().enumerate() {
+            let expected = if j == 0 {
+                base.to_owned()
+            } else {
+                format!("{base}~{j}")
+            };
+            let Event::Admit {
+                key,
+                frame: at,
+                model: Some(model),
+                ..
+            } = event
+            else {
+                return None;
+            };
+            if key != &expected
+                || at != frame
+                || model != call
+                || !self.held.contains_key(key.as_str())
+            {
+                return None;
+            }
+        }
+        self.ledgers.verify_floor_refusal(node, call, count)
+    }
+
     /// A refusal must have been one: the same admission is refused now, by the same budget, in
     /// the call's own frame, and (a cascade's) by the node the tape says, which is under that
     /// frame. `at` is the refused call's key, its frame and the budget that refused it.
@@ -5016,6 +5062,9 @@ impl<'a> Walk<'a> {
                     None
                 }
                 crate::frame::Admission::Refused(r) => Some(r),
+                crate::frame::Admission::Wait { .. } if cap.is_none() && !by_cap => {
+                    self.floor_refusal(i, key, frame, n, call)
+                }
                 crate::frame::Admission::Wait { .. } => None,
             },
         };
