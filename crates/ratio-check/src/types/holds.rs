@@ -181,7 +181,8 @@ impl Types {
 
     /// Whether this is the prelude's `Locked` enum, through an `Untrusted` wrapper too.
     pub(crate) fn is_locked(&self, t: TypeId) -> bool {
-        self.locked_enum.is_some_and(|id| self.as_enum(t) == Some(id))
+        self.locked_enum
+            .is_some_and(|id| self.as_enum(t) == Some(id))
     }
 
     /// Whether `t` is or contains a genuine `Locked`, including in enum payloads.
