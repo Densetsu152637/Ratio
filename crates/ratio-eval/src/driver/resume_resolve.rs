@@ -2,6 +2,7 @@
 
 use super::resume_reissue::complete_interrupted_holds;
 use super::{DeferredSuspension, Scheduler, TaskId, model_floor, rated_value};
+use crate::frame::Reservation;
 use crate::host::bridge::{self, Call};
 use crate::host::{CancelClass, Host, HostError, Labelled, ToolInvocation};
 use crate::machine::EffectRequest;
@@ -14,10 +15,56 @@ enum Recovery {
     Fail,
 }
 
+/// A recorded cancellation already delivered during prefix replay, with its holds still
+/// outstanding until the continuation can write to the tape.
+pub(super) struct CancelledOpen {
+    order: Vec<u32>,
+    request: EffectRequest,
+    reservations: Vec<(String, Reservation)>,
+}
+
 impl Scheduler {
+    /// Detach an open attempt at a cancellation point that the scheduler matched against
+    /// the prefix. The caller can then let the machine unwind and consume later events.
+    /// The attempt's holds remain outstanding until the switch is committed.
+    pub(super) fn detach_cancelled_resume_call(
+        &mut self,
+        id: TaskId,
+        _scope: u32,
+    ) -> Result<bool, String> {
+        if !self.resuming() {
+            return Ok(false);
+        }
+        let task = &mut self.tasks[id];
+        let Some(DeferredSuspension::OpenCall { request, .. }) = task.resume_wait.as_ref() else {
+            return Ok(false);
+        };
+        let tape = self.tape.as_ref().ok_or("resume has no tape")?;
+        tape.check_ended(&request.key())?;
+        let Some(DeferredSuspension::OpenCall {
+            request,
+            reservations,
+            ..
+        }) = task.resume_wait.take()
+        else {
+            return Err("the recorded cancellation lost its open call".to_owned());
+        };
+        self.resume_cancelled_open.push(CancelledOpen {
+            order: task.order.clone(),
+            request,
+            reservations,
+        });
+        Ok(true)
+    }
+
     /// Settle interrupted attempts before their continuations can acquire a slot.
     pub(super) fn resolve_parked_resume_calls(&mut self) -> Result<(), String> {
         let tape = self.tape.clone().ok_or("resume has no tape")?;
+        let mut cancelled = std::mem::take(&mut self.resume_cancelled_open);
+        cancelled.sort_by(|a, b| a.order.cmp(&b.order));
+        for call in cancelled {
+            self.finish_cancelled_open(&call.request, call.reservations)?;
+        }
         let mut pending: Vec<_> = self
             .tasks
             .iter()
@@ -46,15 +93,7 @@ impl Scheduler {
         let key = request.key().to_string();
         let cancelled = cancel_scope.or_else(|| tape.prefix_reparented(&key).then_some(0));
         if let Some(scope) = cancelled {
-            self.record(Event::Ended {
-                key,
-                outcome: "interrupted".to_owned(),
-                digest: None,
-            });
-            complete_interrupted_holds(&request.frame.ledgers, reservations, |event| {
-                self.record(event);
-            })
-            .map_err(|error| format!("cannot charge interrupted reservations: {error:?}"))?;
+            self.finish_cancelled_open(&request, reservations)?;
             if let Some(machine) = &mut self.tasks[id].machine {
                 machine.cancel_branch(scope);
             }
@@ -102,6 +141,22 @@ impl Scheduler {
         tape.answered(&request, &result)?;
         self.tasks[id].resume_wait = Some(DeferredSuspension::Answer(request, result));
         Ok(())
+    }
+
+    fn finish_cancelled_open(
+        &self,
+        request: &EffectRequest,
+        reservations: Vec<(String, Reservation)>,
+    ) -> Result<(), String> {
+        self.record(Event::Ended {
+            key: request.key().to_string(),
+            outcome: "interrupted".to_owned(),
+            digest: None,
+        });
+        complete_interrupted_holds(&request.frame.ledgers, reservations, |event| {
+            self.record(event);
+        })
+        .map_err(|error| format!("cannot charge interrupted reservations: {error:?}"))
     }
 
     fn resolve_interrupted_call(
