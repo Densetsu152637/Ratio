@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::resume_barrier::{BarrierDecision, DeferredOrder, ReplayProgress, ResumeBarrier};
+use super::resume_barrier::{DeferredOrder, ResumeBarrier};
 use super::{ErrClass, ForkKind, RtError, Scheduler, TaskId, Value};
 
 enum Decision {
@@ -125,11 +125,7 @@ impl Scheduler {
 
     /// Settle saved completions on the live paths before allowing their constructs to join.
     pub(super) fn apply_resume_decisions(&mut self) {
-        let BarrierDecision::Switch(decisions) = self
-            .resume_decisions
-            .barrier
-            .advance(ReplayProgress::PrefixConsumed)
-        else {
+        let Some(decisions) = self.resume_decisions.barrier.take_for_switch() else {
             return;
         };
         for decision in decisions {

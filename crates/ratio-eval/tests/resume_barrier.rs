@@ -1,7 +1,7 @@
 #[path = "../src/driver/resume_barrier.rs"]
 mod resume_barrier;
 
-use resume_barrier::{BarrierDecision, DeferredOrder, ReplayProgress, ResumeBarrier};
+use resume_barrier::{DeferredOrder, ResumeBarrier};
 
 #[test]
 fn deferrals_follow_prefix_then_construct_then_cancellation_order() {
@@ -42,8 +42,8 @@ fn deferrals_follow_prefix_then_construct_then_cancellation_order() {
                 barrier.defer(order.clone(), *item).unwrap();
             }
             assert_eq!(
-                barrier.advance(ReplayProgress::PrefixConsumed),
-                BarrierDecision::Switch(vec![
+                barrier.take_for_switch(),
+                Some(vec![
                     "early recorded",
                     "late recorded",
                     "first branch",
@@ -59,43 +59,23 @@ fn deferrals_follow_prefix_then_construct_then_cancellation_order() {
 }
 
 #[test]
-fn quiescence_with_unread_prefix_keeps_deferred_work_from_escaping() {
+fn deferred_work_is_released_once() {
     let mut barrier = ResumeBarrier::new();
     barrier
         .defer(DeferredOrder::Cancellation(vec![0]), "cancel")
         .unwrap();
 
+    assert_eq!(barrier.take_for_switch(), Some(vec!["cancel"]));
+    assert_eq!(barrier.take_for_switch(), None);
     assert_eq!(
-        barrier.advance(ReplayProgress::Runnable),
-        BarrierDecision::Replay
-    );
-    assert_eq!(
-        barrier.advance(ReplayProgress::Quiescent {
-            first_unreached: "frame 21",
-        }),
-        BarrierDecision::Diverged {
-            first_unreached: "frame 21",
-        }
-    );
-    assert_eq!(
-        barrier.advance(ReplayProgress::PrefixConsumed),
-        BarrierDecision::Finished
+        barrier.defer(DeferredOrder::Cancellation(vec![1]), "late"),
+        Err("late")
     );
 }
 
 #[test]
 fn empty_prefix_switches_once() {
-    let mut barrier = ResumeBarrier::new();
-    assert_eq!(
-        barrier.advance(ReplayProgress::PrefixConsumed),
-        BarrierDecision::Switch(Vec::new())
-    );
-    assert_eq!(
-        barrier.advance(ReplayProgress::PrefixConsumed),
-        BarrierDecision::Finished
-    );
-    assert_eq!(
-        barrier.defer(DeferredOrder::Cancellation(vec![0]), "cancel"),
-        Err("cancel")
-    );
+    let mut barrier = ResumeBarrier::<()>::new();
+    assert_eq!(barrier.take_for_switch(), Some(Vec::new()));
+    assert_eq!(barrier.take_for_switch(), None);
 }
