@@ -37,7 +37,7 @@ impl Visit for Markers<'_> {
 }
 
 #[test]
-fn visitor_mentions_every_node_kind() {
+fn visitor_reaches_every_prompt_section_kind() {
     // One section of every kind. The pool, each argument and each priority subtree have
     // distinct markers so losing any one of those paths changes the visited names.
     let source = r"prompt coverage() {
