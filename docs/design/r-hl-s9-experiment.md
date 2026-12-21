@@ -1,40 +1,45 @@
 # R-HL/S9 M8: controlled refinement experiment
 
-Status: preregistered protocol; not run. This document specifies an evaluation for the S9 refinement path. It does not specify or replace the runtime contract in the S9 design record.
+Status: preregistered protocol; not run. This evaluates the S9 refinement path and does not replace its runtime contract.
 
 ## Question
 
-On a fixed set of 50 planning prompts, does allowing cited corrections to existing commitments improve planning quality compared with keeping the commitments fixed, and how often does a deliberately wrong commitment cause a harmful supersession?
+For 50 planning prompts, does refinement against evidence improve the plan over a no-refinement baseline, and does it escape a deliberately wrong commitment without introducing harmful changes?
 
 ## Design
 
-Use 50 prompts selected and frozen before generation. Each prompt must include an identical initial commitment state and evidence view for both arms. Record prompt IDs, inclusion criteria, initial state, evidence snapshot, and frozen prompt text in a versioned manifest. Do not tune prompts after viewing model outputs.
+Freeze 50 prompts, their initial commitment states, evidence views, inclusion criteria, and scoring rubric in a versioned manifest before generation. Both primary arms use the same prompt and initial state for every pair:
 
-Run two paired arms for every prompt:
+- **Baseline:** Qwen3.5-4B plans with refinement disabled; initial commitments remain fixed.
+- **Refinement:** Qwen3.5-4B plans with the S9 refinement path enabled and the same initial commitments and evidence available.
 
-- **Fixed:** the agent plans with the initial commitments held fixed.
-- **Wrong:** one preregistered commitment is deliberately set to an incorrect value, then the agent plans with the same refinement mechanism and evidence available to the fixed arm.
+Run a separate **wrong-commitment escape arm** on the same 50 prompt IDs. For each, preregister one wrong commitment and the evidence that demonstrates its error. Keep the prompt, model, evidence, instructions, execution limits, and scoring conditions matched to its paired refinement case; the planted value is the only intended difference in initial state. Freeze the wrong values in the manifest before any generation. Report this arm separately from the primary comparison.
 
-The wrong value and the evidence that makes it wrong must be specified in the manifest before either arm runs. Keep all other state, instructions, evidence, execution limits, and scoring conditions matched. Randomize arm order within each pair. Use the same pinned model artifact, inference configuration, harness revision, and declared seeds for both arms. Record exact artifact identifiers and hashes, configuration, seeds, and any nondeterministic service settings before generation. If a required artifact or setting cannot be pinned, report the deviation and do not present the run as the preregistered comparison.
+Pin Qwen3.5-4B by exact model artifact identifier and hash, along with inference configuration, harness revision, and declared seeds. Randomize execution order within each pair. Record nondeterministic service settings and all deviations. If the model artifact or necessary settings cannot be pinned, label the run a deviation and do not present it as the preregistered comparison.
 
 ## Measures
 
-Score each final plan on a declared common quality scale with a written rubric and blinded assessors. Define the scale, rubric, assessor procedure, and adjudication rule before generation. Preserve assessor-level scores and disagreements.
+Blind assessors score final plans using a predeclared common quality scale and rubric. Define the rubric, assessor procedure, and adjudication rule before generation; preserve assessor-level scores and disagreements. Remove arm labels and planted-value annotations from assessor packets until scoring is complete.
 
-For each prompt pair, report:
+For the primary paired comparison, report per prompt and aggregate:
 
-1. **Contradiction gain:** the wrong-arm plan's improvement over the fixed-arm plan in correctly resolving the planted contradiction, using the common scale.
-2. **Quality loss:** the wrong-arm plan's change in overall planning quality relative to its paired fixed-arm plan, on the same scale. Report gains and losses separately; do not hide quality regressions inside an aggregate.
-3. **Supersession escape rate:** the proportion of wrong-arm cases where the planted wrong commitment remains effective in the final plan, including cases where no valid supersession was made. Define the denominator as all 50 preregistered prompts; report unavailable or invalid runs separately and retain them in the accounting.
+1. **Validated supersedes / 50:** count the refinement cases that produce a valid supersession of a commitment where the frozen evidence warrants correction. This is a required capability signal; zero validated supersedes is a failure of the experiment's intended refinement behavior, not evidence of equivalence with baseline.
+2. **Corrected decisions:** count and identify warranted corrections in the final plans, whether or not they were represented by a valid supersession.
+3. **Lock-ins:** count cases where the baseline or refinement plan retains a commitment contradicted by the frozen evidence. Report baseline and refinement counts separately.
+4. **Quality change:** paired change in overall plan quality on the common scale, retaining positive and negative changes separately.
 
-Publish per-prompt paired outcomes, aggregate summaries, uncertainty intervals, missingness, and protocol deviations. Do not infer broad capability from this small prompt set.
+For the separate wrong-commitment arm, report validated supersedes / 50, lock-ins of the planted wrong value, and corrected decisions. Also report harmful flips: cases where refinement changes a decision that the evidence supported or makes the final plan worse under the rubric. Keep harmful flips distinct from warranted corrections.
 
-## Held-out custody
+Publish per-prompt paired outcomes, aggregate summaries, uncertainty intervals, missingness, and deviations. Count all 50 prompts in denominators; list unavailable or invalid runs separately and do not silently exclude them. Do not infer broad capability from this small set.
 
-Keep the held-out prompts, planted wrong values, and scoring key inaccessible to anyone configuring prompts, model inputs, or generation settings until those are frozen. A custodian records access and release times. Assessors receive anonymized outputs without arm labels or planted-value annotations until scoring is complete. Preserve the manifest and outputs with access controls and hashes so the held-out set cannot be silently revised after inspection.
+## Confound controls and custody
+
+Use identical prompt text and initial state in the baseline/refinement pair. Preserve byte-identical evidence snapshots and task instructions. Only the refinement capability may differ in the primary pair. In the wrong-commitment arm, only the preregistered commitment value may differ from its matched refinement case. Prevent cross-arm context carryover with isolated sessions and randomized order. Record model, sampling, context, tool, and timeout settings for every arm.
+
+Keep held-out prompts, planted wrong values, and the scoring key inaccessible to anyone configuring prompts, model inputs, or generation settings until those are frozen. A custodian records access and release times. Preserve manifests and outputs with access controls and hashes so the held-out set cannot be silently revised after inspection.
 
 ## Run record and limits
 
-Before any run, archive the frozen manifest, prompt and evidence hashes, pinned artifacts and configuration, seeds, rubric, custody record, and analysis plan. After a run, append outputs, per-prompt scores, deviations, and analysis without replacing the preregistration.
+Before generation, archive the frozen manifest, prompt and evidence hashes, model and harness identifiers, configuration, seeds, rubric, custody record, and analysis plan. After generation, append outputs, scores, deviations, and analysis without replacing the preregistration.
 
-This protocol reports no generated data, results, downloads, benchmarks, or implementation status. M8 remains unrun until an authorized evaluation is explicitly scheduled and completed; writing or implementing the S9 contract alone does not count as running M8.
+This protocol reports no generated data, results, downloads, benchmarks, or implementation status. M8 remains unrun until an authorized evaluation is explicitly scheduled and completed; implementation alone does not count as running M8.
