@@ -137,7 +137,11 @@ impl Host for NoteHost {
         self.inner.resolve_model(frame, model)
     }
 
-    fn supports_images(&self, frame: &crate::frame::FrameCtx, model: &crate::host::ModelRef) -> bool {
+    fn supports_images(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        model: &crate::host::ModelRef,
+    ) -> bool {
         self.inner.supports_images(frame, model)
     }
 
@@ -289,8 +293,8 @@ mod tests {
     use super::NoteHost;
     use crate::frame::{Scope, stack::FrameStack};
     use crate::host::{
-        ChatRequest, ConvId, CountMethod, Countable, EffectCtx, EffectKey, Host, HostError, ModelRef,
-        ModelRequest, StreamItem,
+        ChatRequest, ConvId, CountMethod, Countable, EffectCtx, EffectKey, Host, HostError,
+        ModelRef, ModelRequest, StreamItem,
     };
     use crate::prompt::{Message, Part, Rendered, Role};
     use crate::scripted::ScriptedHost;
