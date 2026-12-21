@@ -100,6 +100,8 @@ effects/err-session-stream.ratio main.ratio C0066 7:3 `session.stream` makes an 
 effects/err-state-write.ratio main.ratio C0066 10:3 `state.set` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
 effects/err-state-write.ratio main.ratio C0066 15:3 `state.update` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
 lint/config/blocked-by-error.ratio main.ratio C0004 4:3 expected `Int` in the result, found `Str`
+lint/stated-gate/guard-dedupe.ratio main.ratio C0039 10:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+lint/stated-gate/guard-dedupe.ratio main.ratio C0053 26:16 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
 obligations/err-canary.ratio main.ratio C0064 7:50 `canary` names a suite with a plain, non-empty string
 obligations/err-dominance.ratio main.ratio C0062 18:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 26:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
