@@ -898,6 +898,7 @@ impl Value {
     pub fn weight(&self) -> u64 {
         match &self.repr {
             Repr::Str(s) | Repr::Tool(s) => s.chars().max(1),
+            Repr::Image(_) => IMAGE_TOKEN.len() as u64,
             Repr::Verified(_) => 1,
             Repr::Variant(_, _, name_len) => u64::from(*name_len).max(1),
             _ => self.meta().map_or(1, |m| m.weight),

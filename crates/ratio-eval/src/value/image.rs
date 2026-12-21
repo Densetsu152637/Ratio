@@ -14,7 +14,7 @@ const IMAGE_OVERHEAD: u64 = 192;
 
 pub(crate) const IMAGE_TOKEN: &str = "<image>";
 
-/// Immutable encoded image data and its metadata. The host supplies images; a Ratio program
+/// An immutable, untrusted image and its metadata. The host supplies images; a Ratio program
 /// can use one in an image section but cannot construct one or read its bytes.
 #[derive(Clone)]
 pub struct Image(Arc<ImageData>);
@@ -111,7 +111,11 @@ impl Value {
         let mime = match mime {
             "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
             "image/jpeg" if bytes.starts_with(b"\xff\xd8\xff") => "image/jpeg",
-            _ => return Err(Fault::Invalid("expected encoded PNG or JPEG bytes".to_owned())),
+            _ => {
+                return Err(Fault::Invalid(
+                    "expected encoded PNG or JPEG bytes".to_owned(),
+                ));
+            }
         };
         let charge = heap.alloc(IMAGE_OVERHEAD + bytes.len() as u64)?;
         let sha256 = ratio_check::hex(&ratio_check::sha256(&bytes));
