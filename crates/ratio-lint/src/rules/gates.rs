@@ -2,7 +2,7 @@
 
 use ratio_check::{ArgSource, Key};
 use ratio_syntax::Span;
-use ratio_syntax::ast::{BinaryOp, Expr, ExprKind, Lit};
+use ratio_syntax::ast::{BinaryOp, Expr, ExprKind, Lit, UnaryOp};
 
 use super::Input;
 
@@ -46,10 +46,13 @@ pub(super) fn gate(input: &Input<'_>, expr: &Expr) -> Option<Span> {
         "model.verify_example" | "think.check" => 1, // checks
         "think.refine" => 3, // stop
         "think.best_of" => {
-            // The runtime compares against good_enough only with early stopping enabled.
+            let count = argument(0)?;
             let early_stop = argument(4)?;
             let good_enough = argument(5)?;
-            if matches!(unparenthesized(early_stop), ExprKind::Lit(Lit::Bool(false)))
+            // A single sample exhausts the count before the runtime can compare its score.
+            // A smaller count is rejected before sampling.
+            if integer_literal(count).is_some_and(|n| n <= 1)
+                || matches!(unparenthesized(early_stop), ExprKind::Lit(Lit::Bool(false)))
                 || matches!(unparenthesized(good_enough), ExprKind::Lit(Lit::None))
             {
                 return None;
@@ -64,6 +67,20 @@ pub(super) fn gate(input: &Input<'_>, expr: &Expr) -> Option<Span> {
         .get(&Key::from(span))?
         .value
         .then_some(span)
+}
+
+fn integer_literal(expr: &Expr) -> Option<i64> {
+    match unparenthesized(expr) {
+        ExprKind::Lit(Lit::Int(n) | Lit::Quantity(n)) => Some(*n),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => match unparenthesized(operand) {
+            ExprKind::Lit(Lit::Int(n) | Lit::Quantity(n)) => n.checked_neg(),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn unparenthesized(mut expr: &Expr) -> &ExprKind {
