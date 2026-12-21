@@ -9,10 +9,10 @@ use ratio_eval::frame::{FrameCtx, Scope};
 use ratio_eval::host::{EffectKey, Host, ToolClass, ToolInvocation, ToolOutcome};
 use ratio_eval::scripted::{Behaviour, ScriptedHost};
 use ratio_eval::tape::{
-    RecordMode, RecordOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
-    TapeSink,
+    RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError,
+    TapeHost, TapeSink,
 };
-use ratio_eval::{CancelToken, Limits, Outcome, Prepared};
+use ratio_eval::{CancelToken, Limits, Outcome, Prepared, Value};
 
 const KEY: [u8; 32] = [7; 32];
 
@@ -298,5 +298,117 @@ fn main() -> Str {{
                 "{point}, seed {seed}: cancellation was recorded twice",
             );
         }
+    }
+}
+
+fn drain_host() -> Arc<ScriptedHost> {
+    let host = host();
+    host.tool(
+        "write_file",
+        ToolClass::drain(Duration::from_secs(60)),
+        Behaviour::After(Duration::from_millis(300), Value::unit()),
+    );
+    host
+}
+
+#[test]
+fn a_reparented_drain_keeps_its_charge_and_discarded_reply_across_ended() {
+    let program = support::prepared(
+        r#"
+harness inner() -> Str {
+  tools.write_file("/w/deep", "slow")
+  "loser"
+}
+harness outer() -> Str { inner() }
+fn main() -> Str { race { outer(); "winner" } }
+"#,
+    );
+    let original = drain_host();
+    let recording = recorded(&program, &original);
+    assert_eq!(original.seen().len(), 1);
+    let lines: Vec<_> = recording.lines().collect();
+    let ended = lines
+        .iter()
+        .position(|line| {
+            field(line, "ev") == Some("ended") && field(line, "outcome") == Some("drained")
+        })
+        .expect("recorded discarded reply");
+    let key = field(lines[ended], "key").expect("drain key");
+    let digest = field(lines[ended], "digest").expect("discarded reply digest");
+    let entry = ended - 1;
+    assert_eq!(field(lines[entry], "e"), Some(key));
+    assert!(lines[..entry].iter().any(|line| {
+        field(line, "ev") == Some("reparent") && field(line, "key") == Some(key)
+    }));
+    let complete = lines[..entry]
+        .iter()
+        .find(|line| {
+            field(line, "ev") == Some("complete") && field(line, "key") == Some(key)
+        })
+        .expect("recorded drain charge");
+    assert!(complete.contains("\"tool_calls\":1"), "{complete}");
+
+    for cut in [entry, ended] {
+        let prefix = lines[..=cut].join("\n");
+        let host = drain_host();
+        let sink = Arc::new(Appended::default());
+        let tape = Arc::new(
+            TapeHost::resume(
+                Arc::clone(&host) as Arc<dyn Host>,
+                &prefix,
+                ResumeOptions {
+                    redaction_key: KEY,
+                    mode: RecordMode::Full,
+                    since_start: Duration::ZERO,
+                    limit: None,
+                    permute: Some(1),
+                },
+                sink,
+                Arc::new(ReissueTool),
+            )
+            .expect("discarded reply prefix stages"),
+        );
+        evaluate(&program, &host, &tape);
+        assert!(tape.live(), "cut {cut}");
+        assert!(host.seen().is_empty(), "drain ran again for cut {cut}");
+        assert_eq!(tape.divergence(), None);
+        let joined = tape.tape();
+        assert!(joined.starts_with(&prefix));
+        assert_eq!(joined.lines().last(), recording.lines().last());
+        let events = |event| {
+            joined
+                .lines()
+                .filter(|line| field(line, "ev") == Some(event) && field(line, "key") == Some(key))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(events("complete"), [*complete], "cut {cut}");
+        let endings = events("ended");
+        assert_eq!(endings.len(), 1, "cut {cut}");
+        assert_eq!(field(endings[0], "outcome"), Some("drained"));
+        assert_eq!(field(endings[0], "digest"), Some(digest));
+        assert_eq!(
+            joined
+                .lines()
+                .filter(|line| field(line, "e") == Some(key))
+                .count(),
+            1,
+            "cut {cut}"
+        );
+
+        let replay_host = drain_host();
+        let replay = Arc::new(
+            TapeHost::replay(
+                Arc::clone(&replay_host) as Arc<dyn Host>,
+                &joined,
+                ReplayOptions {
+                    redaction_key: Some(KEY),
+                    ..ReplayOptions::default()
+                },
+            )
+            .expect("joined drain tape verifies"),
+        );
+        evaluate(&program, &replay_host, &replay);
+        assert_eq!(replay.divergence(), None);
+        assert!(replay_host.seen().is_empty());
     }
 }
