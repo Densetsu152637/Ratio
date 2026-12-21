@@ -1,6 +1,6 @@
 //! Conversion between model replies and their tape values.
 
-use super::super::{self as host, Labelled};
+use crate::host::{self, Labelled};
 use crate::value::Value;
 
 /// The value a model reply is given to the machine (and taped) as: its text, or, when it came
