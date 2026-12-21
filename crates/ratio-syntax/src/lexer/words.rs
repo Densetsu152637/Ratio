@@ -71,6 +71,11 @@ impl Lexer<'_> {
             Word::Contextual(Contextual::Meta) => self.add_pending(PendKind::Record),
             Word::Contextual(Contextual::Tool) => self.add_head(false, true),
             Word::Contextual(Contextual::Format) => self.format_section = true,
+            // `priority EXPR` ends the section's type: what follows is an expression, where
+            // `fn` starts a closure rather than a function type.
+            Word::Ident if self.format_section && text == "priority" && !member => {
+                self.format_section = false;
+            }
             Word::Contextual(_) | Word::Ident => {}
         }
     }

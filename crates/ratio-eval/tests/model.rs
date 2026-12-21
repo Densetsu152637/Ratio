@@ -2502,7 +2502,7 @@ fn loop_guard_can_be_called_again_with_unrelated_text() {
     let p = support::prepared(
         r#"fn main() -> Bool {
   let guard = think.loop_guard(1, 2)
-  guard("ignored", "x x ") && !guard("x ", "y ") && guard("", "y y")
+  guard("ignored", "x x ") and not guard("x ", "y ") and guard("", "y y")
 }"#,
     );
     let f = run(&p, "main", &host(&[]));
