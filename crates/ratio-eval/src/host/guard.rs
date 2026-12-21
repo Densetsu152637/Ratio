@@ -22,7 +22,8 @@ use std::time::Instant;
 use super::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
     FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, OpFamily, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+    ModelResponse, OpFamily, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation,
+    ToolOutcome,
 };
 use crate::frame::{FrameCtx, Location, check_within};
 use crate::labels::Labels;

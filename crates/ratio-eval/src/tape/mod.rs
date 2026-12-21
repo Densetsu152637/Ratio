@@ -2093,6 +2093,7 @@ pub struct ReplayOptions {
     /// it, a labelled request of a headless tape cannot be matched).
     pub redaction_key: Option<[u8; 32]>,
     /// Fall through to a live call on a request digest mismatch or a missing entry.
+    /// Evaluation calls always require a matching recorded result.
     pub lenient: bool,
     /// Resolve effects in an order permuted by this seed (each answer waits a pseudo-random
     /// number of polls), to show replay does not depend on resolution order.

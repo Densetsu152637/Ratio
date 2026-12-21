@@ -1,5 +1,9 @@
 use std::cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ratio_eval::host::{EffectKey, OpFamily, Operation};
+use ratio_eval::tape::Resolution;
 
 use crate::behavioral_diff::Version;
 use crate::checker::HarnessCheck;
@@ -12,9 +16,9 @@ use crate::{
 
 use super::{
     CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility,
-    DeterministicGrader, EvaluationLab, HostLabServices, InputKind, JudgePrompt, JudgeRequest,
-    LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay, LabServices, LabSpec,
-    LabVersions, Prediction, REQUIRED_CANARY_FIXTURES, ReplayError, SuiteHashes, evaluate,
+    DeterministicGrader, EvaluationBinding, EvaluationLab, HostLabServices, InputKind, JudgePrompt,
+    JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay, LabServices,
+    LabSpec, LabVersions, Prediction, REQUIRED_CANARY_FIXTURES, ReplayError, SuiteHashes, evaluate,
 };
 
 const TUNED: &str = r#"
@@ -315,4 +319,128 @@ fn host_binding_rejects_a_mismatched_split_pin() {
         HostLabServices::new(|_| panic!("loading never runs the canary")),
     );
     assert!(matches!(result, Err(LabError::Config)));
+}
+
+fn native_request(candidate: i64) -> Operation {
+    Operation {
+        family: OpFamily::Meta,
+        builtin: Arc::from("meta.evaluate"),
+        args: vec![(Arc::from("candidate"), crate::Value::int(candidate))],
+        rendered: Vec::new(),
+        secret: false,
+    }
+}
+
+fn assert_native_projection(text: &str) {
+    assert!(text.len() < 1024);
+    assert!(crate::Value::json_from_str(text, crate::Labels::NONE).is_ok());
+    assert!(text.contains("\"held_out_cases\":1"));
+    assert!(text.contains("\"baseline\":{\"passed\":0"));
+    assert!(text.contains("\"candidate\":{\"passed\":1"));
+    // Four top-level and eight fields per variant, with no string values.
+    assert_eq!(text.matches('"').count(), 40, "{text}");
+    for private in [
+        "held-out fixture",
+        "held-out input",
+        "visible fixture",
+        "private candidate reply",
+    ] {
+        assert!(!text.contains(private), "{text}");
+    }
+}
+
+#[test]
+fn native_binding_confines_the_result_and_reuses_only_its_exact_attempt() {
+    let (baseline, baseline_check) = checked(TUNED);
+    let (candidate, candidate_check) = checked("fn main() -> Str { \"private candidate reply\" }");
+    let mut visible = example("visible fixture", "visible input", "irrelevant output");
+    visible.visibility = CaseVisibility::Visible;
+    let config = spec(
+        InputKind::None,
+        vec![
+            example("held-out fixture", "held-out input", "private candidate reply"),
+            visible,
+        ],
+    );
+    let canary_calls = AtomicUsize::new(0);
+    let lab = EvaluationLab::load(
+        config.hashes,
+        Version {
+            program: &baseline,
+            package: 0,
+            summary: &baseline_check,
+        },
+        |_| Ok(config),
+        HostLabServices::new(|_| {
+            canary_calls.fetch_add(1, Ordering::Relaxed);
+            None
+        }),
+    )
+    .unwrap();
+    let candidate = LabCandidate {
+        checked: Version {
+            program: &candidate,
+            package: 0,
+            summary: &candidate_check,
+        },
+        overlay: None,
+        prediction: None,
+    };
+    let binding = EvaluationBinding::new("owner-session".to_owned(), 23, candidate, lab).unwrap();
+    let key = EffectKey {
+        frame: Arc::from("turn"),
+        branch: Arc::from(""),
+        site: ([4; 32], 15),
+        occurrence: 0,
+    };
+    let op = native_request(23);
+    let mut with_suite = op.clone();
+    with_suite.args.push((
+        Arc::from("suite"),
+        crate::Value::text("proposer-selected suite"),
+    ));
+    let mut missing = op.clone();
+    missing.args.clear();
+    for (session, bad) in [
+        ("another-session", native_request(23)),
+        ("owner-session", native_request(24)),
+        ("owner-session", native_request(0)),
+        ("owner-session", native_request(-1)),
+        ("owner-session", with_suite),
+        ("owner-session", missing),
+    ] {
+        assert!(binding.operate(session, &key, &bad).is_err());
+    }
+    assert_eq!(canary_calls.load(Ordering::Relaxed), 0);
+    assert!(matches!(
+        binding.resolve("owner-session", &key, &op),
+        Resolution::Unknown
+    ));
+
+    let result = binding.operate("owner-session", &key, &op).unwrap();
+    let text = result.as_text().expect("bounded text");
+    assert_native_projection(text);
+
+    let duplicate = binding.operate("owner-session", &key, &op).unwrap();
+    assert_eq!(duplicate.as_text(), Some(text));
+    assert!(matches!(
+        binding.resolve("owner-session", &key, &op),
+        Resolution::Answer(Ok(answer)) if answer.as_text() == Some(text)
+    ));
+    let other_key = EffectKey {
+        site: ([5; 32], 15),
+        ..key.clone()
+    };
+    assert_eq!(other_key.to_string(), key.to_string());
+    for (session, key, op) in [
+        ("another-session", &key, op.clone()),
+        ("owner-session", &other_key, op),
+        ("owner-session", &key, native_request(24)),
+    ] {
+        assert!(matches!(
+            binding.resolve(session, key, &op),
+            Resolution::Unknown
+        ));
+    }
+    assert_eq!(canary_calls.load(Ordering::Relaxed), 1);
 }
