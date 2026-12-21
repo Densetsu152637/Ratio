@@ -362,9 +362,14 @@ impl<'a> Resumable<'a> {
                 "`{key}` is open at the end: it was issued or admitted but has neither an answer nor an outcome"
             ));
         }
+        self.check_resolutions(true)
+    }
+
+    /// Checks every recorded resolution. A prefix can end before its answer is recorded.
+    pub(super) fn check_resolutions(&self, require_complete: bool) -> Result<(), String> {
         for (key, failed) in &self.resolved {
             let ok = match self.l.entries.get(*key) {
-                None => false,
+                None => !require_complete,
                 Some(_) if !failed => true,
                 Some(e) => interrupted_failure(self.l, e),
             };
