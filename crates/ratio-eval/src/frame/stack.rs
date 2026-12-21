@@ -529,6 +529,7 @@ impl FrameStack {
         };
         let path: Arc<str> = Arc::from(frame_path(kind, &parent_path, top, name, site, occ));
         let node = self.open_node(parent_node, &scope, &path).map_err(refuse)?;
+        self.ledgers.limit_agents(node, settings.max_agents);
         let settings = inherit_settings(kind, settings, &parent_settings);
         self.frames.push(Frame {
             ctx: FrameCtx {

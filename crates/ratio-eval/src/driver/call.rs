@@ -23,6 +23,8 @@ use crate::machine::{CancelToken, EffectRequest};
 use crate::tape::Event;
 use crate::value::Value;
 
+mod agents;
+
 /// A call after the guard's screen: it goes on, or is already settled without a host.
 enum Screened {
     Go(Call),
@@ -75,7 +77,7 @@ impl Scheduler {
                     )
                 });
             if !open && !discarded_answer {
-                self.deliver_closed_replay_call(id, &req);
+                self.deliver_cancelled_call(id, &req);
                 return;
             }
             discarded_answer
@@ -96,7 +98,7 @@ impl Scheduler {
         if discarded_answer {
             // The recorded digest uses the prepared request, including any derived
             // operation arguments. Validation leaves the discarded result on the tape.
-            self.deliver_closed_replay_call(id, &req);
+            self.deliver_cancelled_call(id, &req);
             return;
         }
         let call = bridge::classify(&req);
@@ -266,6 +268,10 @@ impl Scheduler {
                 return;
             }
         };
+        if let Err(error) = self.agent_admission(id, &key, &frame, &call, loc) {
+            self.withdraw_resume_reissue(&req);
+            return self.resume(id, Err(error));
+        }
         let cap = req.model.as_ref().and_then(|m| m.cap.clone());
         let admitted = self.admission(
             id,
@@ -615,6 +621,15 @@ impl Scheduler {
                     (Value::bool(b), Amounts::default())
                 })
             }),
+            Call::Op(o) if &*o.builtin == "agents.reports_available" && !self.replaying() => {
+                let supported = host.offers_typed_agent_reports();
+                Box::pin(async move {
+                    Answer {
+                        result: Ok(Value::bool(supported)),
+                        actual: Amounts::default(),
+                    }
+                })
+            }
             Call::Op(o) => {
                 // A compaction is charged the model call it was admitted for; the compactor's
                 // further calls (up to six) and its tokens are the host's, not reported to it.
