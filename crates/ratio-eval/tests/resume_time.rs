@@ -131,7 +131,7 @@ fn main() -> (Int, Int) {
     let live_clock = after.wall_clock().utc_micros - 1000;
     assert_eq!(
         ratio_eval::to_json_text(&program, &result),
-        format!("[{},{}]", first, live_clock)
+        format!("[{first},{live_clock}]")
     );
     assert_ne!(first, live_clock);
     let joined = resumed.tape();
