@@ -31,3 +31,9 @@ Only a locked request identified by `~refinement` uses the stricter response rec
 ## Scope and evidence
 
 The implementation path is represented by bridge commit `a0ae962`, task commit `c2acd3b`, and machine commit `5afe35b`. These establish digest binding and locked request construction, typed begin delivery to the model task, and one-shot machine resumption. They do not by themselves establish that every host, driver, tape, and integration gate is complete. The current gate requires the host API v9 operations, exact receipt checks, response validation on every success-to-tape path including drained cancellation, and replay refusal without fallback. Complete the R-27 cut and convergence fixtures before merge. M8 and live model evaluation remain held. No training or live-evaluation result is claimed here.
+
+## Interrupted private operations and resume
+
+Private `BEGIN`, locked model generation, and `COMMIT` are not safe to resolve by repeating the call after an issued or ambiguous interruption. The runtime returns a typed interrupted-refinement outcome and fails closed when it cannot prove that the private call was never issued. A call proven unissued may continue through the ordinary issue path, subject to the existing S9 gates.
+
+Resume may replay a completed journalled result only when authoritative host journal evidence exactly matches the original operation, effect key, request digest, frame, scope, and receipt binding. A locked generation result additionally requires its exact bound historical request digest and recorded finish. A missing, incomplete, or mismatched historical result is not success: cancellation cannot supply missing evidence or cause the write to be issued again. Settlement occurs once, and volatile in-flight model state is not restored. These rules describe runtime behavior and conformance coverage; they do not promise recovery of missing responses or claim live M8 evaluation.
