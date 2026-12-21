@@ -34,6 +34,7 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::driver::ReissueObserver;
 use crate::frame::{Card, FrameCtx, Location, Scope, Sees, SeesItem, Session};
 use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
@@ -1426,6 +1427,7 @@ fn evaluate(
     limits: Limits,
     host: &Arc<TestingHost>,
     tape: &Arc<TapeHost>,
+    observer: Option<ReissueObserver>,
 ) -> Result<crate::Finished, String> {
     let session = host.session();
     let eval = crate::evaluate_with(
@@ -1440,6 +1442,10 @@ fn evaluate(
     .map_err(|e| format!("the test could not start: {e:?}"))?
     .with_tape(Arc::clone(tape) as Arc<dyn Tape>)
     .for_tests();
+    let eval = match observer {
+        Some(observe) => eval.observe_reissues(observe),
+        None => eval,
+    };
     Ok(crate::block_on(eval))
 }
 
@@ -1503,7 +1509,7 @@ fn run_one(
         record_opts,
         Arc::clone(&journal) as Arc<dyn crate::tape::TapeSink>,
     ));
-    let finished = match evaluate(p, case.entry, opts.limits, &host, &tape) {
+    let finished = match evaluate(p, case.entry, opts.limits, &host, &tape, None) {
         Ok(f) => f,
         Err(m) => {
             fail(&mut result, TestOutcome::Error, "Invalid", m);
