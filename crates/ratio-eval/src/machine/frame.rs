@@ -282,6 +282,26 @@ impl Machine {
         ) {
             return;
         }
+        if self.frame().scope.sees.has(SeesItem::Attachments)
+            && let Some(turn) = &o.turn
+            && let Some((pat, _)) = f.params.first()
+        {
+            match self.matches(p, *pat, turn, o.loc) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.close_top(FrameOutcome::Raised);
+                    return self.invalid(
+                        "the turn does not match its parameter",
+                        turn.labels(),
+                        o.loc,
+                    );
+                }
+                Err(error) => {
+                    self.close_top(FrameOutcome::Raised);
+                    return self.fail(error);
+                }
+            }
+        }
         // Every parameter (given or defaulted), every configuration value and the settings
         // the frame inherited are what it receives: none may be a secret it may not see.
         if self.frame_refuses(&[declared, o.overrides.as_ref()], true, true) {

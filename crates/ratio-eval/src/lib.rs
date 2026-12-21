@@ -95,7 +95,7 @@ pub use pool::{
     Thresholds, Waiter,
 };
 pub use prepare::{Entry, LoadedPackage, LoadedProgram, PrepareError, Prepared, prepare};
-pub use value::{Fault, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
+pub use value::{Fault, Image, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
 
 /// Starts an evaluation of `entry` with `args`.
 ///
