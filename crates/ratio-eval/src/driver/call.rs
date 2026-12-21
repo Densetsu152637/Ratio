@@ -7,6 +7,7 @@ use std::task::{Context, Poll};
 use ratio_ir::Loc;
 
 use super::Blocked::{Refusal, Wait};
+use super::refinement;
 use super::{
     Answer, InFlight, Pending, Scheduler, State, TaskId, answer, embed_calls, embed_input,
     embeddings_value, is_compaction, model_ref, rated_value, requires_schema,
@@ -49,7 +50,7 @@ enum Counted {
 }
 
 /// What a model reply used: its tokens, cost and the one model call.
-fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
+pub(super) fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
     Amounts {
         tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
         cost: r.usage.cost,
@@ -61,10 +62,17 @@ fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
 impl Scheduler {
     pub(super) fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
-        if self.replay_due(id).is_some() {
-            // In replay a call cancelled at this point never starts. If it had started when
-            // recorded, its outcome is on the tape, verified against the entries when the
-            // tape was loaded; if it had not (it waited behind the fence), there is none.
+        if let Some(tape) = &self.tape
+            && self.replay_due(id).is_some()
+        {
+            // At this point replay skips the host future. A recorded private refinement
+            // success still needs the host's evidence when the branch discarded it.
+            if refinement::is_operation(&req.builtin)
+                && let Err(message) = tape.verify_cancelled_refinement(&req)
+            {
+                self.abort = Some(self.diverged(id, &message, req.loc));
+                return;
+            }
             self.deliver_replay(id);
             return;
         }
@@ -76,7 +84,10 @@ impl Scheduler {
         if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
-        if req.builtin.starts_with("commitments.") && !self.commitments_request(id, &mut req) {
+        if req.builtin.starts_with("commitments.")
+            && !refinement::is_operation(&req.builtin)
+            && !self.commitments_request(id, &mut req)
+        {
             return;
         }
         let call = bridge::classify(&req);
@@ -206,11 +217,20 @@ impl Scheduler {
             Screened::Go(call) => call,
             Screened::Done(r) => return self.answer_now(id, loc, r),
         };
+        let locked = match &call {
+            Call::Model(m) if refinement::locked(m) => {
+                if let Some(error) = self.locked_model_refusal(id, &req, m) {
+                    return self.resume(id, Err(error));
+                }
+                true
+            }
+            _ => false,
+        };
         if input.is_none() {
             if let Some(e) = self.decoding_refusal(id, &key, &frame, &call, loc) {
                 return self.resume(id, Err(e));
             }
-            if !self.replaying() {
+            if !locked && !self.replaying() {
                 self.warn_thinking_cap(&frame, &call, &key);
             }
         }
@@ -493,6 +513,11 @@ impl Scheduler {
             Call::Approve(a) => answer(host.approve(frame, ecx, a), |b| {
                 (Value::bool(b), Amounts::default())
             }),
+            Call::Op(o) if refinement::is_operation(&o.builtin) => {
+                answer(host.operate_refinement(frame, ecx, o), |v| {
+                    (v, Amounts::default())
+                })
+            }
             Call::Op(o) => {
                 // A compaction is charged the model call it was admitted for; the compactor's
                 // further calls (up to six) and its tokens are the host's, not reported to it.
@@ -519,6 +544,9 @@ impl Scheduler {
         ecx: EffectCtx,
         m: ModelRequest,
     ) -> HostFuture<Answer> {
+        if refinement::locked(&m) {
+            return refinement::locked_model_future(host.generate(frame, ecx, m));
+        }
         let rated = req.model.as_ref().is_some_and(|s| s.rated).then(|| {
             match self.host.resolve_model(&frame, &m.model) {
                 Ok(card) => card.name,
@@ -649,6 +677,9 @@ impl Scheduler {
             }
             Call::Op(mut o) => {
                 Guard::check_operation(&mut o)?;
+                if refinement::is_operation(&o.builtin) {
+                    refinement::check_capabilities(frame, &o)?;
+                }
                 Call::Op(o)
             }
             c => c,
