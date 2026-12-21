@@ -55,7 +55,7 @@ impl TapeHost {
         match &*op.builtin {
             BEGIN => {
                 let snapshot = self
-                    .inner
+                    .metadata_host()
                     .refinement_snapshot(frame, key, &op, receipt)
                     .map_err(|_| "unverified begin receipt")?;
                 verified(&op, receipt, snapshot)
@@ -63,7 +63,7 @@ impl TapeHost {
                     .map_err(|_| "mismatched begin snapshot")
             }
             COMMIT => self
-                .inner
+                .metadata_host()
                 .verify_refinement_commit(frame, key, &op, receipt)
                 .map_err(|_| "unverified commit receipt"),
             _ => Err("unknown private operation"),
