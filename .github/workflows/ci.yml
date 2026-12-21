@@ -183,12 +183,54 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       - shell: bash
+        id: rust-checks
         env:
           # Empty runs the whole workspace; on a pull request, the changed packages and their dependents.
           RATIO_RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
           RATIO_RUST_EVAL: ${{ needs.changes.outputs.rust_eval }}
           RATIO_RUST_CLI: ${{ needs.changes.outputs.rust_cli }}
-        run: bash scripts/check-rust.sh
+          RATIO_SNAPSHOT_DIR: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' && format('{0}/ratio-snapshots', runner.temp) || '' }}
+        run: |
+          if [ -n "$RATIO_SNAPSHOT_DIR" ]; then
+            mkdir -p -- "$RATIO_SNAPSHOT_DIR"
+          fi
+          bash scripts/check-rust.sh
+      - name: Build snapshot patch
+        id: snapshot-patch
+        if: ${{ failure() && !cancelled() && steps.rust-checks.outcome == 'failure' && runner.environment == 'github-hosted' && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          candidates="$RUNNER_TEMP/ratio-snapshots"
+          output="$(mktemp -d "$RUNNER_TEMP/ratio-snapshot-patch.XXXXXX")"
+          patch="$output/ratio-snapshot.patch"
+          : > "$patch"
+          for path in \
+            crates/ratio-syntax/tests/frontend_snapshot.txt \
+            crates/ratio-ir/tests/lowering_snapshot.txt \
+            crates/ratio-check/tests/diagnostics_snapshot.txt \
+            crates/ratio-check/tests/guard_snapshot.txt; do
+            candidate="$candidates/${path##*/}"
+            if [ ! -f "$candidate" ] || [ -L "$candidate" ]; then
+              continue
+            fi
+            git show "HEAD:$path" > "$output/baseline.txt"
+            result=0
+            LC_ALL=C diff -u --label "a/$path" --label "b/$path" \
+              "$output/baseline.txt" "$candidate" >> "$patch" || result=$?
+            if [ "$result" -gt 1 ]; then
+              exit "$result"
+            fi
+          done
+          if [ -s "$patch" ]; then
+            printf 'path=%s\n' "$patch" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload snapshot patch
+        if: ${{ failure() && !cancelled() && steps.snapshot-patch.outputs.path != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ratio-snapshot-patch-${{ github.run_attempt }}
+          path: ${{ steps.snapshot-patch.outputs.path }}
+          if-no-files-found: error
 
   # The conformance runner and the spec agreement checks, reported on their own.
   conformance:
