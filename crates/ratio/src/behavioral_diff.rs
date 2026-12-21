@@ -11,6 +11,9 @@ use ratio_check::HarnessCheck;
 use ratio_ir::Program;
 use ratio_ir::canon::{ItemFragments, behavior_snapshot};
 
+mod overlay;
+pub use overlay::{TuningChange, overlay_diff};
+
 /// The checked IR and report for the same package version.
 pub struct Version<'a> {
     pub program: &'a Program,
@@ -60,19 +63,22 @@ pub struct Group {
 
 /// Display groups, including empty groups, in review order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BehavioralDiff(pub [Group; 6]);
+pub struct BehavioralDiff {
+    pub groups: [Group; 6],
+    pub tuning: Vec<TuningChange>,
+}
 
 impl BehavioralDiff {
     /// Whether there are any detected changes.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.iter().all(|group| group.removed.is_empty() && group.added.is_empty())
+        self.tuning.is_empty() && self.groups.iter().all(|group| group.removed.is_empty() && group.added.is_empty())
     }
 
     /// Whether an invariant or obligation guarantee differs between versions.
     #[must_use]
     pub fn protected_regions_touched(&self) -> bool {
-        let regions = &self.0[5];
+        let regions = &self.groups[5];
         !regions.removed.is_empty() || !regions.added.is_empty()
     }
 }
@@ -91,61 +97,14 @@ pub fn behavioral_diff(before: Version<'_>, after: Version<'_>) -> Option<Behavi
     }
     let old = behavior_snapshot(before.program, before.package)?;
     let new = behavior_snapshot(after.program, after.package)?;
-    Some(BehavioralDiff([
+    Some(BehavioralDiff { groups: [
         fragments(GroupKind::InstructionText, &old.instructions, &new.instructions),
         difference(GroupKind::Effects, &effects(&old.effects, before.summary), &effects(&new.effects, after.summary)),
         difference(GroupKind::Tools, &tools(&old.tools, before.summary), &tools(&new.tools, after.summary)),
         fragments(GroupKind::Prompts, &old.prompts, &new.prompts),
         fragments(GroupKind::Budgets, &old.budgets, &new.budgets),
         difference(GroupKind::ProtectedRegions, &protected(&old_package.guarantees), &protected(&new_package.guarantees)),
-    ]))
-}
-
-/// Where a validated overlay value is visible in a harness review.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OverlayTarget {
-    Instruction,
-    Prompt,
-    Budget,
-}
-
-/// A validated overlay's effective change, with values rendered as canonical data.
-/// The caller supplies the pinned default or prior effective value as `before`.
-pub struct OverlayChange<'a> {
-    pub name: &'a str,
-    pub target: OverlayTarget,
-    pub before: &'a str,
-    pub after: &'a str,
-}
-
-/// Compare a checked version with its validated overlay. This leaves the IR and checker
-/// summary intact. An explicitly admitted instruction-position change also appears in prompts.
-#[must_use]
-pub fn overlay_diff(base: Version<'_>, changes: &[OverlayChange<'_>]) -> Option<BehavioralDiff> {
-    if !base.summary.clean || base.program.packages.get(base.package).is_none() {
-        return None;
-    }
-    let mut diff = BehavioralDiff([
-        empty(GroupKind::InstructionText), empty(GroupKind::Effects), empty(GroupKind::Tools),
-        empty(GroupKind::Prompts), empty(GroupKind::Budgets), empty(GroupKind::ProtectedRegions),
-    ]);
-    let mut changes: Vec<_> = changes
-        .iter()
-        .filter(|change| change.before != change.after)
-        .collect();
-    changes.sort_by_key(|change| change.name);
-    for change in changes {
-        let groups: &[usize] = match change.target {
-            OverlayTarget::Instruction => &[0, 3],
-            OverlayTarget::Prompt => &[3],
-            OverlayTarget::Budget => &[4],
-        };
-        for &index in groups {
-            diff.0[index].removed.push(UntrustedText::new(format!("{} = {}", change.name, change.before)));
-            diff.0[index].added.push(UntrustedText::new(format!("{} = {}", change.name, change.after)));
-        }
-    }
-    Some(diff)
+    ], tuning: Vec::new() })
 }
 
 fn empty(kind: GroupKind) -> Group {

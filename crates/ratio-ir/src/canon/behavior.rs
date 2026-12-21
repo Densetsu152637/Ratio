@@ -16,6 +16,7 @@ pub struct BehaviorSnapshot {
     pub budgets: ItemFragments,
     pub effects: BTreeSet<String>,
     pub tools: BTreeSet<String>,
+    pub prompt_refs: BTreeSet<crate::ItemId>,
 }
 
 /// Capture canonical fragments without changing the input IR or its hashes.
@@ -53,6 +54,8 @@ pub(super) struct ItemBehavior {
     pub effects: BTreeSet<String>,
     pub tools: BTreeSet<String>,
     pub config_depth: Option<usize>,
+    pub prompt_depth: usize,
+    pub prompt_refs: BTreeSet<crate::ItemId>,
 }
 
 impl BehaviorSnapshot {
@@ -68,6 +71,7 @@ impl BehaviorSnapshot {
         }
         self.effects.extend(item.effects);
         self.tools.extend(item.tools);
+        self.prompt_refs.extend(item.prompt_refs);
     }
 }
 

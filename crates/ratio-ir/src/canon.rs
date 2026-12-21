@@ -754,15 +754,24 @@ impl<'a> Writer<'a> {
     fn prompt_expr(&mut self, parts: &mut [PromptPart]) {
         let start = self.out.len();
         self.out.push_str("(prompt");
+        if let Some(report) = &mut self.behavior {
+            report.prompt_depth += 1;
+        }
         self.prompt(parts);
         self.out.push(')');
         if let Some(report) = &mut self.behavior {
+            report.prompt_depth -= 1;
             report.prompts.push(self.out[start..].to_owned());
         }
     }
 
     /// An item named by what it is: package, module path and item name.
     fn item_ref(&mut self, id: ItemId) {
+        if let Some(report) = &mut self.behavior
+            && report.prompt_depth != 0
+        {
+            report.prompt_refs.insert(id);
+        }
         let (pkg, path, items) = &self.names.modules[id.module as usize];
         let name = items
             .get(id.item as usize)

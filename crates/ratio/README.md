@@ -29,8 +29,19 @@ package check summaries. It returns six groups in display order, with changed sy
 instruction sections first. Prompt and other candidate-controlled text carries an untrusted tag
 for literal rendering. The report uses static fragments, so computed values are represented by
 their expressions. Rules for accepting a patch remain the responsibility of the promotion caller.
-For a validated tuning overlay, `overlay_diff` takes each changed knob's previous and proposed
-values and the placement established by the checked tuning schema.
+`overlay_diff` accepts an S2 overlay loaded against the checked version's exact closure. It
+reports overrides that differ from the declared defaults in `tuning`. Direct uses of those
+values in lowered prompt expressions also appear in the prompts group.
+
+```rust
+use ratio::behavioral_diff::{BehavioralDiff, Version, overlay_diff};
+use ratio::overlay::Overlay;
+
+fn review_overlay(base: Version<'_>, document: &str) -> Option<BehavioralDiff> {
+    let overlay = Overlay::load(base.program, document).ok()?;
+    overlay_diff(base, &overlay)
+}
+```
 
 ## Additional stages
 

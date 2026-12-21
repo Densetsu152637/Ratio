@@ -1,8 +1,9 @@
 //! Behavioral diff through the checked and lowered library path.
 
-use ratio::behavioral_diff::{GroupKind, OverlayChange, OverlayTarget, Version, behavioral_diff, overlay_diff};
+use ratio::behavioral_diff::{GroupKind, Version, behavioral_diff, overlay_diff};
 use ratio::checker::HarnessCheck;
 use ratio::ir::Program;
+use ratio::overlay::Overlay;
 
 const SOURCE: &str = r#"
 type Answer = { answer: Str }
@@ -63,13 +64,13 @@ fn checked_patch_reports_all_groups_in_review_order() {
         (GroupKind::Budgets, "(int 2000)"),
         (GroupKind::ProtectedRegions, "main.ratio::protected"),
     ];
-    for (group, (kind, added)) in diff.0.iter().zip(golden) {
+    for (group, (kind, added)) in diff.groups.iter().zip(golden) {
         assert_eq!(group.kind, kind);
         assert!(!group.removed.is_empty(), "{kind:?}");
         assert!(group.added.iter().any(|value| value.text.contains(added)), "{group:?}");
         assert!(group.removed.iter().chain(&group.added).all(|value| value.untrusted));
     }
-    assert!(diff.0[0].kind.flagged());
+    assert!(diff.groups[0].kind.flagged());
     assert!(diff.protected_regions_touched());
 }
 
@@ -79,21 +80,57 @@ fn review_ignores_whitespace() {
     let spaced = compile(&format!("\n {SOURCE}\n"));
     let diff = behavioral_diff(version(&base), version(&spaced)).unwrap();
     assert!(diff.is_empty());
-    assert_eq!(diff.0[0].kind, GroupKind::InstructionText);
+    assert_eq!(diff.groups[0].kind, GroupKind::InstructionText);
+}
+
+const TUNED: &str = r#"
+meta { canary: "suite" }
+tune(evolvable) STEPS: Int in -10..=60 = -2
+tune(evolvable) STYLE: Str in ["brief", "full"] = "brief"
+prompt request() {
+  instruct "Summarize the input."
+  data STYLE as "style"
+}
+"#;
+
+fn overlay(base: &(Program, HarnessCheck), values: &str) -> Overlay {
+    let version = version(base);
+    let package = &version.program.packages[version.package];
+    let document = format!(
+        r#"{{"package":"user:app","base_closure_hash":"{}","values":{values}}}"#,
+        package.closure_hash_hex(),
+    );
+    Overlay::load(version.program, &document).unwrap()
 }
 
 #[test]
-fn overlay_values_are_tagged_and_equal_overrides_are_empty() {
-    let base = compile(SOURCE);
-    let diff = overlay_diff(version(&base), &[
-        OverlayChange { name: "role", target: OverlayTarget::Instruction, before: "a", after: "b" },
-        OverlayChange { name: "notes", target: OverlayTarget::Prompt, before: "a", after: "c" },
-        OverlayChange { name: "tokens", target: OverlayTarget::Budget, before: "10", after: "10" },
-    ]).unwrap();
-    assert_eq!(diff.0[0].added[0].text, "role = b");
-    assert!(diff.0[0].added[0].untrusted);
-    assert_eq!(diff.0[3].added.len(), 2);
-    assert!(diff.0[3].added.iter().all(|value| value.untrusted));
-    assert!(diff.0[4].added.is_empty());
+fn overlay_review_reads_values_and_prompt_uses_from_the_checked_base() {
+    let base = compile(TUNED);
+    let checked_overlay = overlay(&base, r#"{"STEPS":17,"STYLE":"full"}"#);
+    let diff = overlay_diff(version(&base), &checked_overlay).unwrap();
+
+    assert_eq!(diff.groups[0].kind, GroupKind::InstructionText);
+    assert!(diff.groups[0].added.is_empty());
+    assert_eq!(diff.groups[3].added[0].text, r#"STYLE = "full""#);
+    assert!(diff.groups[3].added[0].untrusted);
+    assert!(diff.groups[4].added.is_empty());
     assert!(!diff.protected_regions_touched());
+
+    assert_eq!(diff.tuning.len(), 2);
+    assert_eq!(diff.tuning[0].name.text, "STEPS");
+    assert_eq!(diff.tuning[0].before.text, "-2");
+    assert_eq!(diff.tuning[0].after.text, "17");
+    for change in diff.tuning {
+        assert!(change.name.untrusted && change.before.untrusted && change.after.untrusted);
+    }
+}
+
+#[test]
+fn equal_values_give_an_empty_overlay_review_and_a_different_closure_is_rejected() {
+    let base = compile(TUNED);
+    let checked_overlay = overlay(&base, r#"{"STEPS":-2,"STYLE":"brief"}"#);
+    assert!(overlay_diff(version(&base), &checked_overlay).unwrap().is_empty());
+
+    let updated = compile(&TUNED.replace("Summarize", "Review"));
+    assert!(overlay_diff(version(&updated), &checked_overlay).is_none());
 }
