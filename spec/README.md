@@ -1,10 +1,17 @@
 # The Ratio specification
 
-Version: draft 0.53 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.54 (2026-12-21). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
+
+**Changes in draft 0.54.** R-HL/S9 adds private commitment-refinement host operations.
+`HOST_API_VERSION` is 9; `TAPE_VERSION` stays 10. A host defaults to denying refinement, routes
+the private operations through a dedicated method rather than generic `operate`, and may expose
+read-only snapshot and commit-verification hooks. A trusted implementation binds evidence to its
+host-owned turn, frame and exact effect, checks exact targets and performs an atomic journalled
+compare-and-set. This is an API and runtime contract; it records no model experiment or training.
 
 **Changes in draft 0.53.** The `commitments` primitive (R-HL/S8): shared findings, decisions and
 questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins (522 in all);
