@@ -4,6 +4,7 @@ use super::{KeySet, Record, Store};
 use crate::commitments::refinement::{
     Answer, Atom, Binding, Evidence, Locked, Origin, Shape, Trust, Untrusted, Visible,
 };
+use crate::commitments::{MAX_KEY_BYTES, TargetKind, derive_key};
 use crate::value::Value;
 
 const AUTHOR: &str = "planner";
@@ -262,4 +263,102 @@ fn invalid_second_replacement_leaves_first_untouched() {
     assert_eq!(store.status(&replacement.id).as_ref(), "proposed");
     assert_eq!(store.epoch("route"), 3);
     assert_eq!(store.epoch("budget"), 2);
+}
+
+#[test]
+fn rejects_a_choice_without_a_reachable_replacement() {
+    let all = &KeySet::All;
+    let mut store = Store::new();
+    let id = accepted(&mut store, "route", "trusted", Vec::new());
+    let visible = Visible::from([
+        (id.clone(), commitment(&store, "route", Trust::Trusted)),
+        (TOOL_ID.to_owned(), tool(1)),
+    ]);
+    let singleton = Binding {
+        shape: Shape::Choice(vec!["north".to_owned()]),
+        value: Atom::Text("north".to_owned()),
+        ..binding("route", &id)
+    };
+
+    assert!(
+        store
+            .snapshot(AUTHOR, std::slice::from_ref(&singleton), &visible, all, all)
+            .is_err()
+    );
+    let reachable = Binding {
+        shape: Shape::Choice(vec!["north".to_owned(), "south".to_owned()]),
+        ..singleton
+    };
+    assert!(
+        store
+            .snapshot(AUTHOR, &[reachable], &visible, all, all)
+            .is_ok()
+    );
+}
+
+#[test]
+fn accepts_an_s8_path_key_longer_than_an_evidence_id() {
+    let path = format!("{}Plan.md", "working-directory/".repeat(9));
+    let key = derive_key(TargetKind::Path, &path).expect("derive canonical S8 path key");
+    assert!((129..=MAX_KEY_BYTES).contains(&key.len()));
+
+    let mut store = Store::new();
+    let id = accepted(&mut store, &key, "trusted", Vec::new());
+    let visible = Visible::from([
+        (id.clone(), commitment(&store, &key, Trust::Trusted)),
+        (TOOL_ID.to_owned(), tool(1)),
+    ]);
+    let path_only = KeySet::of([Arc::from(key.as_str())]);
+    let snapshot = store
+        .snapshot(
+            AUTHOR,
+            &[binding("route", &id)],
+            &visible,
+            &path_only,
+            &path_only,
+        )
+        .expect("capture snapshot with a long canonical key");
+    let field = snapshot.fields().get("route").expect("locked route");
+    assert_eq!(field.target(), id.as_str());
+    assert_eq!(field.key(), key.as_str());
+}
+
+#[test]
+fn exhausted_second_epoch_rolls_back_the_staged_first_replacement() {
+    let all = &KeySet::All;
+    let mut store = Store::new();
+    let first = accepted(&mut store, "route", "trusted", Vec::new());
+    let second = accepted(&mut store, "budget", "trusted", Vec::new());
+    // Set the epoch boundary without appending i64::MAX journal records.
+    store.epochs.insert(Arc::from("budget"), i64::MAX);
+    let visible = Visible::from([
+        (first.clone(), commitment(&store, "route", Trust::Trusted)),
+        (second.clone(), commitment(&store, "budget", Trust::Trusted)),
+        (TOOL_ID.to_owned(), tool(1)),
+    ]);
+    let snapshot = store
+        .snapshot(
+            AUTHOR,
+            &[binding("first", &first), binding("second", &second)],
+            &visible,
+            all,
+            all,
+        )
+        .expect("capture snapshot");
+    let answer = Answer::from([
+        ("first".to_owned(), superseded(2, TOOL_ID)),
+        ("second".to_owned(), superseded(3, TOOL_ID)),
+    ]);
+    snapshot.validate_answer(&answer).expect("valid answer");
+    let before = store.journal().len();
+
+    let error = store
+        .commit_refinement(AUTHOR, &snapshot, &visible, &answer, all, all)
+        .expect_err("second replacement cannot raise its epoch");
+    assert_eq!(error, "refinement target epoch is exhausted");
+    assert_eq!(store.journal().len(), before);
+    assert_eq!(store.epoch("route"), 2);
+    assert_eq!(store.epoch("budget"), i64::MAX);
+    assert_eq!(store.status(&first).as_ref(), "accepted");
+    assert_eq!(store.status(&second).as_ref(), "accepted");
 }
