@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
+use ratio_eval::Value;
 use ratio_eval::commitments::KeySet;
 use ratio_eval::commitments::refinement::{
     Atom, Binding, Evidence, Locked, Origin, Shape, Snapshot, Trust, Untrusted, Visible,
 };
 use ratio_eval::commitments::store::{Record, Store};
-use ratio_eval::Value;
 
 const OWNER: &str = "planner";
 const ALL_KEYS: KeySet = KeySet::All;
@@ -152,8 +152,10 @@ fn commit_replaces_only_the_changed_decision_and_keeps_it_untrusted() {
         .commit_refinement(OWNER, &request, &visible, &answer, &ALL_KEYS, &ALL_KEYS)
         .expect("the owner can commit the current reply");
 
-    let [Record::Status { id, status, author }, Record::Entry(replacement)] =
-        &store.journal()[journal_len..]
+    let [
+        Record::Status { id, status, author },
+        Record::Entry(replacement),
+    ] = &store.journal()[journal_len..]
     else {
         panic!("a change appends one status and one replacement");
     };
