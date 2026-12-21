@@ -10,8 +10,8 @@ use ratio_eval::frame::Scope;
 use ratio_eval::host::{EffectKey, Host, ToolClass, ToolInvocation, ToolOutcome};
 use ratio_eval::scripted::{Behaviour, ScriptedHost, Seen};
 use ratio_eval::tape::{
-    RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape,
-    TapeError, TapeHost, TapeSink,
+    RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError,
+    TapeHost, TapeSink,
 };
 use ratio_eval::{CancelToken, Limits, Outcome, Prepared, Value};
 
@@ -168,11 +168,18 @@ fn resume(
         .expect("recorded cut verifies"),
     );
     assert!(!tape.live(), "the barrier is still closed");
-    assert_eq!(evaluate(prepared, name, &host, &tape), expected, "seed {seed}");
+    assert_eq!(
+        evaluate(prepared, name, &host, &tape),
+        expected,
+        "seed {seed}"
+    );
     assert!(tape.live(), "the scheduler crossed the barrier");
     let observed = journal.lines.lock().expect("continuation journal");
     assert_eq!(
-        observed.iter().filter(|line| event_is(line, "resume")).count(),
+        observed
+            .iter()
+            .filter(|line| event_is(line, "resume"))
+            .count(),
         1
     );
 
@@ -311,7 +318,11 @@ fn the_recorded_construct_decision_survives_permuted_replay() {
                         "{entry}, width {width}, cut {cut}, seed {seed}"
                     );
                     assert_eq!(
-                        joined.text.lines().filter(|line| event_is(line, event)).count(),
+                        joined
+                            .text
+                            .lines()
+                            .filter(|line| event_is(line, event))
+                            .count(),
                         1
                     );
                     compare_recordings(&mut reference, joined.text, seed);

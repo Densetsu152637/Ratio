@@ -150,7 +150,8 @@ impl<'a> OpenCalls<'a> {
     /// Actual issuance sequence of the current attempt, if it has been issued.
     pub(crate) fn current_issue_sequence(&self, key: &str) -> Option<u64> {
         let call = self.calls.get(base(key))?;
-        call.issue_sequence.filter(|sequence| *sequence > call.last_reissue_sequence)
+        call.issue_sequence
+            .filter(|sequence| *sequence > call.last_reissue_sequence)
     }
 
     /// Whether the call `key` names has its entry or its `ended` event: it can never be issued
