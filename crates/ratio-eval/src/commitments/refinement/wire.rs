@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::commitments::{CommitmentCaps, MAX_KEY_BYTES, TargetKind, derive_key};
+use crate::commitments::{CommitmentCaps, TargetKind, derive_key};
 use crate::host::{OpFamily, Operation};
 use crate::value::{Fault, Repr, Value};
 
 use super::{
     Answer, Atom, Locked, MAX_CHOICE_BYTES, MAX_CHOICES, MAX_FIELDS, MAX_PATH_BYTES,
-    MAX_VISIBLE_IDS, Shape, Snapshot, Untrusted, identifier, valid_id,
+    MAX_VISIBLE_IDS, Shape, Snapshot, Untrusted, identifier, valid_commitment_key, valid_id,
 };
 
 #[cfg(test)]
@@ -26,7 +26,7 @@ pub const COMMIT: &str = "commitments.refinement_commit";
 pub struct FieldSpec {
     /// The output field name.
     pub field: String,
-    /// The canonical commitment key derived from a KeyTarget.
+    /// The canonical commitment key derived from a KeyTarget and eligible as visible evidence.
     pub key: String,
     /// The expected shape of the locked value.
     pub shape: Shape,
@@ -279,7 +279,8 @@ fn check_operation(op: &Operation, builtin: &str) -> Result<(), String> {
 }
 
 fn canonical_key(key: &str) -> bool {
-    key.len() <= MAX_KEY_BYTES
+    // Every lock target must also be usable as visible commitment evidence.
+    valid_commitment_key(key)
         && [TargetKind::Key, TargetKind::Path, TargetKind::Symbol]
             .into_iter()
             .any(|kind| {
