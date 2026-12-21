@@ -345,8 +345,8 @@ mod tests {
         registry.set_entry(&package, main.clone());
         registry.add_file(&package, main, b"pub fn main() -> Int { 1 }".to_vec());
         let builtin = MemoryRegistry::new();
-        let loaded = Loader::new(&registry, &builtin)
-            .load(&QualifiedName::parse("user:app").unwrap());
+        let loaded =
+            Loader::new(&registry, &builtin).load(&QualifiedName::parse("user:app").unwrap());
         let checked = crate::check(&loaded);
         let program = crate::lower(&loaded, &checked).unwrap();
         crate::prepare(&program).unwrap()
@@ -385,7 +385,10 @@ mod tests {
                     (Arc::from("base_version"), Value::text("1.0.0")),
                     (Arc::from("ops"), Value::list(Vec::new()).unwrap()),
                     (Arc::from("hypothesis"), Value::text("latency will fall")),
-                    (Arc::from("predicted_effect"), Value::text("one fewer model call")),
+                    (
+                        Arc::from("predicted_effect"),
+                        Value::text("one fewer model call"),
+                    ),
                 ],
                 rendered: Vec::new(),
                 secret: false,

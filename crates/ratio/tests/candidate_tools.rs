@@ -4,9 +4,11 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use ratio::behavioral_diff::Version;
-use ratio::candidate::{CandidateError, CandidateId, CandidateStatus, CandidateStore, HeldOutAggregates, Rationale};
 use ratio::candidate::ops::{CheckedBase, OperationContext, PatchContext};
 use ratio::candidate::session::{CandidateAuthority, CandidateSession};
+use ratio::candidate::{
+    CandidateError, CandidateId, CandidateStatus, CandidateStore, HeldOutAggregates, Rationale,
+};
 use ratio::checker::HarnessCheck;
 use ratio::ir::Program;
 use ratio::{
@@ -50,7 +52,9 @@ fn published_value(program: &Program, host: &Arc<ScriptedHost>) -> i64 {
     )
     .unwrap();
     let outcome = block_on(run).outcome;
-    let Outcome::Returned(value) = outcome else { panic!("{outcome:?}") };
+    let Outcome::Returned(value) = outcome else {
+        panic!("{outcome:?}")
+    };
     value.as_int().unwrap()
 }
 
@@ -59,13 +63,19 @@ fn propose_overlay(
     program: &Program,
     summary: &HarnessCheck,
 ) -> ratio::candidate::CandidateId {
-    let version = Version { program, package: 0, summary };
+    let version = Version {
+        program,
+        package: 0,
+        summary,
+    };
     let document = format!(
         r#"{{"package":"user:app","base_closure_hash":"{}","values":{{"STEPS":17}}}}"#,
         program.packages[0].closure_hash_hex(),
     );
     let rationale = Rationale::new(HYPOTHESIS, PREDICTED).unwrap();
-    store.propose_overlay(version, &document, rationale).unwrap()
+    store
+        .propose_overlay(version, &document, rationale)
+        .unwrap()
 }
 
 #[test]
@@ -97,9 +107,20 @@ fn s3_c_candidate_status_returns_only_held_out_aggregates() {
     let (program, summary) = compile(&registry(BASE));
     let mut store = CandidateStore::default();
     let id = propose_overlay(&mut store, &program, &summary);
-    assert!(matches!(store.candidate_status(id), Some(CandidateStatus::Pending)));
+    assert!(matches!(
+        store.candidate_status(id),
+        Some(CandidateStatus::Pending)
+    ));
 
-    store.record_held_out(id, HeldOutAggregates { cases: 10, passing: 8 }).unwrap();
+    store
+        .record_held_out(
+            id,
+            HeldOutAggregates {
+                cases: 10,
+                passing: 8,
+            },
+        )
+        .unwrap();
     let Some(CandidateStatus::Evaluated(HeldOutAggregates { cases, passing })) =
         store.candidate_status(id)
     else {
@@ -121,7 +142,10 @@ fn s3_a_patch_rules_refuse_four_protected_changes() {
             "fn work",
             r#"fn work() -> Str { trust("proposed text", because: "candidate") }"#,
         ),
-        ("fn work", "import std:helper\nfn work() -> Str { \"published\" }"),
+        (
+            "fn work",
+            "import std:helper\nfn work() -> Str { \"published\" }",
+        ),
         (
             "harness worker",
             "harness worker() -> Int with { budget: { tokens: 100 } } { STEPS }",
@@ -130,12 +154,24 @@ fn s3_a_patch_rules_refuse_four_protected_changes() {
     ];
     for (at, replace) in proposals {
         let ops = [PatchOp { at, replace }];
-        let proposal = Proposal { name: "user:app", base_version: "1.0.0", ops: &ops };
+        let proposal = Proposal {
+            name: "user:app",
+            base_version: "1.0.0",
+            ops: &ops,
+        };
         let rationale = Rationale::new(HYPOTHESIS, PREDICTED).unwrap();
         let result = store.propose_patch(
-            &registry, &builtin, &proposal, &BTreeSet::new(), |_| true, rationale,
+            &registry,
+            &builtin,
+            &proposal,
+            &BTreeSet::new(),
+            |_| true,
+            rationale,
         );
-        assert!(matches!(result, Err(CandidateError::Patch(_))), "{at}: {result:?}");
+        assert!(
+            matches!(result, Err(CandidateError::Patch(_))),
+            "{at}: {result:?}"
+        );
         assert_eq!(compile(&registry).0.packages[0].closure_hash, base_pin);
     }
 }
@@ -152,7 +188,12 @@ impl PublishedHarness {
         let registry = registry(source);
         let (program, summary) = compile(&registry);
         let prepared = ratio::prepare(&program).unwrap();
-        Self { registry, program, summary, prepared }
+        Self {
+            registry,
+            program,
+            summary,
+            prepared,
+        }
     }
 
     fn pin(&self) -> [u8; 32] {
@@ -196,7 +237,11 @@ impl CandidateAuthority for TestAuthority {
             prepared: &self.prepared,
             base: Some(CheckedBase {
                 name,
-                version: Version { program: &selected.program, package: 0, summary: &selected.summary },
+                version: Version {
+                    program: &selected.program,
+                    package: 0,
+                    summary: &selected.summary,
+                },
             }),
             patch: Some(PatchContext {
                 name,
@@ -233,8 +278,12 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
     host.operation_handler(move |frame, op| dispatcher.operate(frame, op));
 
     let run_live = || {
-        let selected = live.selected().expect("active pin must select a published harness");
-        run_fixture(&selected.prepared, &host, "worker", vec![]).as_int().unwrap()
+        let selected = live
+            .selected()
+            .expect("active pin must select a published harness");
+        run_fixture(&selected.prepared, &host, "worker", vec![])
+            .as_int()
+            .unwrap()
     };
     let base_value = run_live();
     // A pin-only change must redirect execution without changing either published program.
@@ -255,28 +304,46 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
         ratio::interp::to_json_text(&prepared, &knobs),
         r#"{"knobs":[{"first":4,"kind":"int","last":60,"name":"STEPS"}],"truncated":false}"#,
     );
-    let overlay = run_and_check_live("propose_overlay", vec![]).as_int().unwrap();
+    let overlay = run_and_check_live("propose_overlay", vec![])
+        .as_int()
+        .unwrap();
     let tool = run_and_check_live("propose_tool", vec![]).as_int().unwrap();
-    let patch = run_and_check_live("propose_patch", vec![]).as_int().unwrap();
+    let patch = run_and_check_live("propose_patch", vec![])
+        .as_int()
+        .unwrap();
     let ids = [overlay, tool, patch];
     assert_eq!(ids.into_iter().collect::<BTreeSet<_>>().len(), 3);
     let pending = run_and_check_live("candidate_status", vec![ratio::Value::int(overlay)]);
-    assert_eq!(ratio::interp::to_json_text(&prepared, &pending), r#"{"status":"pending"}"#);
+    assert_eq!(
+        ratio::interp::to_json_text(&prepared, &pending),
+        r#"{"status":"pending"}"#
+    );
 
     for (id, field) in ids.into_iter().zip(["overlay", "tool", "patch"]) {
-        let stored = session.review(CandidateId(u64::try_from(id).unwrap())).unwrap().unwrap();
+        let stored = session
+            .review(CandidateId(u64::try_from(id).unwrap()))
+            .unwrap()
+            .unwrap();
         if field == "tool" {
             let mut rendered = String::new();
             ratio::candidate::render::write_candidate(&mut rendered, &stored).unwrap();
-            assert!(rendered.contains("ratio__candidate_tool__label"), "{rendered}");
+            assert!(
+                rendered.contains("ratio__candidate_tool__label"),
+                "{rendered}"
+            );
         } else {
             assert_plain_review(&stored);
         }
     }
-    session.record_held_out(
-        CandidateId(u64::try_from(overlay).unwrap()),
-        HeldOutAggregates { cases: 10, passing: 8 },
-    ).unwrap();
+    session
+        .record_held_out(
+            CandidateId(u64::try_from(overlay).unwrap()),
+            HeldOutAggregates {
+                cases: 10,
+                passing: 8,
+            },
+        )
+        .unwrap();
     let status = run_and_check_live("candidate_status", vec![ratio::Value::int(overlay)]);
     let json = ratio::interp::to_json_text(&prepared, &status);
     assert_eq!(json, r#"{"status":"evaluated","cases":10,"passing":8}"#);
@@ -309,9 +376,12 @@ fn run_fixture(
         CancelToken::new(),
         &host.session(),
         Arc::clone(host) as Arc<dyn ratio::host::Host>,
-    ).unwrap();
+    )
+    .unwrap();
     let outcome = block_on(run).outcome;
-    let Outcome::Returned(value) = outcome else { panic!("{outcome:?}") };
+    let Outcome::Returned(value) = outcome else {
+        panic!("{outcome:?}")
+    };
     value
 }
 

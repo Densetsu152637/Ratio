@@ -285,7 +285,8 @@ struct Record {
     created: bool,
 }
 
-type OperationHandler = dyn Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync;
+type OperationHandler =
+    dyn Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync;
 
 /// The host's state.
 #[derive(Default)]
@@ -613,7 +614,10 @@ impl ScriptedHost {
     /// Replacing it also releases the previous handler outside the lock.
     pub fn operation_handler(
         &self,
-        handler: impl Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync + 'static,
+        handler: impl Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>>
+        + Send
+        + Sync
+        + 'static,
     ) -> &Self {
         let handler: Arc<OperationHandler> = Arc::new(handler);
         let previous = lock(&self.st).operation_handler.replace(handler);
@@ -1808,7 +1812,10 @@ impl Host for ScriptedHost {
                     if let Some(answer) = handler.and_then(|handler| handler(&frame, &op)) {
                         return answer;
                     }
-                    Err(HostError::unsupported(format!("no scripted answer for `{}`", op.builtin)))
+                    Err(HostError::unsupported(format!(
+                        "no scripted answer for `{}`",
+                        op.builtin
+                    )))
                 }
             }
         })

@@ -2,9 +2,9 @@
 
 use std::sync::{Mutex, MutexGuard};
 
+use crate::Value;
 use crate::frame::FrameCtx;
 use crate::host::{HostError, Operation};
-use crate::Value;
 
 use super::ops::{OperationContext, arity, dispatch};
 use super::{Candidate, CandidateId, CandidateStore, HeldOutAggregates};
@@ -25,7 +25,10 @@ pub struct CandidateSession<A> {
 
 impl<A: CandidateAuthority> CandidateSession<A> {
     pub fn new(authority: A) -> Self {
-        Self { authority, store: Mutex::default() }
+        Self {
+            authority,
+            store: Mutex::default(),
+        }
     }
 
     /// Handle a candidate operation during evaluation. Other operations return
@@ -44,7 +47,10 @@ impl<A: CandidateAuthority> CandidateSession<A> {
                 message: "candidate session or authorized frame unavailable".into(),
             }));
         };
-        Some(self.store().and_then(|mut store| dispatch(&mut store, operation, &context)))
+        Some(
+            self.store()
+                .and_then(|mut store| dispatch(&mut store, operation, &context)),
+        )
     }
 
     /// Return an immutable snapshot for the trusted review surface.
@@ -53,10 +59,16 @@ impl<A: CandidateAuthority> CandidateSession<A> {
     }
 
     /// Attach aggregate counts from the trusted held-out evaluator.
-    pub fn record_held_out(&self, id: CandidateId, totals: HeldOutAggregates) -> Result<(), HostError> {
+    pub fn record_held_out(
+        &self,
+        id: CandidateId,
+        totals: HeldOutAggregates,
+    ) -> Result<(), HostError> {
         self.store()?
             .record_held_out(id, totals)
-            .map_err(|_| HostError::Invalid { message: "candidate evidence was refused".into() })
+            .map_err(|_| HostError::Invalid {
+                message: "candidate evidence was refused".into(),
+            })
     }
 
     fn store(&self) -> Result<MutexGuard<'_, CandidateStore>, HostError> {

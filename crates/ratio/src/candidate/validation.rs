@@ -19,18 +19,31 @@ pub struct Knob {
 }
 
 pub fn harness_knobs(base: Version<'_>) -> Result<Vec<Knob>, CandidateError> {
-    let package = base.program.packages.get(base.package).ok_or(CandidateError::InvalidTarget)?;
+    let package = base
+        .program
+        .packages
+        .get(base.package)
+        .ok_or(CandidateError::InvalidTarget)?;
     if !base.summary.clean {
         return Err(CandidateError::InvalidTarget);
     }
     let mut knobs = Vec::new();
     for &id in &package.modules {
-        let module = base.program.modules.get(id as usize).ok_or(CandidateError::InvalidTarget)?;
+        let module = base
+            .program
+            .modules
+            .get(id as usize)
+            .ok_or(CandidateError::InvalidTarget)?;
         for item in module.items.iter().flatten() {
-            if let ItemKind::Const { tune: Some(tune), .. } = &item.kind
+            if let ItemKind::Const {
+                tune: Some(tune), ..
+            } = &item.kind
                 && tune.evolvable
             {
-                knobs.push(Knob { name: item.name.clone(), range: tune.range.clone() });
+                knobs.push(Knob {
+                    name: item.name.clone(),
+                    range: tune.range.clone(),
+                });
             }
         }
     }
@@ -46,7 +59,8 @@ impl CandidateStore {
         source: &str,
         rationale: Rationale,
     ) -> Result<CandidateId, CandidateError> {
-        let package_name = crate::authored::validate(name, source).map_err(|_| CandidateError::InvalidTool)?;
+        let package_name =
+            crate::authored::validate(name, source).map_err(|_| CandidateError::InvalidTool)?;
         if source.len() > 2 * 1024 {
             return Err(CandidateError::InvalidTool);
         }
@@ -57,31 +71,44 @@ impl CandidateStore {
         registry.set_entry(&package, entry.clone());
         registry.add_file(&package, entry, source.as_bytes().to_vec());
         let checked = crate::authored::check_authored(
-            &registry, &crate::StdRegistry::embedded(), Area::Session, &package_name,
+            &registry,
+            &crate::StdRegistry::embedded(),
+            Area::Session,
+            &package_name,
         );
         let hash = checked.closure_hash.ok_or(CandidateError::InvalidTool)?;
         let offered = checked.program.as_ref().is_some_and(|program| {
-            program.modules.iter().filter(|module| module.package == checked.name).any(|module| {
-                module.items.iter().flatten().any(|item| {
-                    matches!(&item.kind, ItemKind::Harness { tool: Some(_), .. })
-                        && checked.offers.iter().any(|offer| {
-                            offer.module == module.path
-                                && offer.name == item.name
-                                && offer.runnable_by_models.is_ok()
-                        })
+            program
+                .modules
+                .iter()
+                .filter(|module| module.package == checked.name)
+                .any(|module| {
+                    module.items.iter().flatten().any(|item| {
+                        matches!(&item.kind, ItemKind::Harness { tool: Some(_), .. })
+                            && checked.offers.iter().any(|offer| {
+                                offer.module == module.path
+                                    && offer.name == item.name
+                                    && offer.runnable_by_models.is_ok()
+                            })
+                    })
                 })
-            })
         });
         if !offered {
             return Err(CandidateError::InvalidTool);
         }
         let diff = new_tool_review(&checked).ok_or(CandidateError::InvalidComparison)?;
-        Ok(self.insert(key, Candidate {
-            name: checked.name,
-            change: Change::Tool { source: source.to_owned(), closure_hash: hash },
-            rationale,
-            diff,
-        }))
+        Ok(self.insert(
+            key,
+            Candidate {
+                name: checked.name,
+                change: Change::Tool {
+                    source: source.to_owned(),
+                    closure_hash: hash,
+                },
+                rationale,
+                diff,
+            },
+        ))
     }
 
     /// Validate a source patch using R2 against a stable, host-provided registry snapshot.
@@ -98,38 +125,67 @@ impl CandidateStore {
         let qualified = QualifiedName::parse(proposal.name)
             .map_err(|_| CandidateError::Patch(trusted_patch::Refusal::WrongBase))?;
         let mut inspected_candidate = None;
-        let patch = trusted_patch::propose_patch(registry, builtin, proposal, allowed_models, |loaded| {
-            inspected_candidate = ReviewVersion::check(loaded);
-            inspected_candidate.is_some() && canary(loaded)
-        }).map_err(CandidateError::Patch)?;
+        let patch =
+            trusted_patch::propose_patch(registry, builtin, proposal, allowed_models, |loaded| {
+                inspected_candidate = ReviewVersion::check(loaded);
+                inspected_candidate.is_some() && canary(loaded)
+            })
+            .map_err(CandidateError::Patch)?;
         let base = Loader::new(registry, builtin).load(&qualified);
         let base = ReviewVersion::check(&base).ok_or(CandidateError::InvalidComparison)?;
         let candidate = inspected_candidate.ok_or(CandidateError::InvalidComparison)?;
-        let package = base.program.packages.get(base.package).ok_or(CandidateError::InvalidComparison)?;
+        let package = base
+            .program
+            .packages
+            .get(base.package)
+            .ok_or(CandidateError::InvalidComparison)?;
         let diff = behavioral_diff(base.version(), candidate.version())
             .filter(|diff| !diff.protected_regions_touched())
             .ok_or(CandidateError::InvalidComparison)?;
-        Ok(self.insert(key, Candidate {
-            name: package.name.clone(),
-            change: Change::Patch { source: patch.source, base_closure_hash: package.closure_hash },
-            rationale,
-            diff,
-        }))
+        Ok(self.insert(
+            key,
+            Candidate {
+                name: package.name.clone(),
+                change: Change::Patch {
+                    source: patch.source,
+                    base_closure_hash: package.closure_hash,
+                },
+                rationale,
+                diff,
+            },
+        ))
     }
 }
 
 /// Compare the new authored package against an empty package bearing its name.
 fn new_tool_review(checked: &crate::authored::AuthoredCheck) -> Option<BehavioralDiff> {
     let program = checked.program.as_ref()?;
-    let package = program.packages.iter().position(|package| package.name == checked.name)?;
+    let package = program
+        .packages
+        .iter()
+        .position(|package| package.name == checked.name)?;
     let mut empty_package = program.packages.get(package)?.clone();
     empty_package.modules.clear();
     empty_package.guarantees.clear();
-    let baseline = Program { packages: vec![empty_package], ..Program::default() };
-    let no_effects = HarnessCheck { clean: true, ..HarnessCheck::default() };
+    let baseline = Program {
+        packages: vec![empty_package],
+        ..Program::default()
+    };
+    let no_effects = HarnessCheck {
+        clean: true,
+        ..HarnessCheck::default()
+    };
     behavioral_diff(
-        Version { program: &baseline, package: 0, summary: &no_effects },
-        Version { program, package, summary: &checked.summary },
+        Version {
+            program: &baseline,
+            package: 0,
+            summary: &no_effects,
+        },
+        Version {
+            program,
+            package,
+            summary: &checked.summary,
+        },
     )
 }
 
@@ -145,11 +201,22 @@ impl ReviewVersion {
         let mut checked = crate::check(loaded);
         let summary = checked.harness_check(loaded);
         let program = crate::lower(loaded, &checked).ok()?;
-        let package = program.packages.iter().position(|package| package.name == name)?;
-        Some(Self { program, package, summary })
+        let package = program
+            .packages
+            .iter()
+            .position(|package| package.name == name)?;
+        Some(Self {
+            program,
+            package,
+            summary,
+        })
     }
 
     fn version(&self) -> Version<'_> {
-        Version { program: &self.program, package: self.package, summary: &self.summary }
+        Version {
+            program: &self.program,
+            package: self.package,
+            summary: &self.summary,
+        }
     }
 }

@@ -12,7 +12,12 @@ use crate::behavioral_diff::{BehavioralDiff, GroupKind, UntrustedText};
 /// Returns any error from the output writer.
 pub fn write_candidate(out: &mut impl Write, candidate: &Candidate) -> fmt::Result {
     let rationale = candidate.rationale();
-    write_review(out, candidate.diff(), rationale.hypothesis(), rationale.predicted_effect())
+    write_review(
+        out,
+        candidate.diff(),
+        rationale.hypothesis(),
+        rationale.predicted_effect(),
+    )
 }
 
 /// Write a candidate's machine-computed diff followed by its untrusted proposal text.

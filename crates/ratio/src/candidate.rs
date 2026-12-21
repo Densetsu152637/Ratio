@@ -63,7 +63,10 @@ impl Rationale {
             if value.trim().is_empty() || value.len() > MAX_RATIONALE_BYTES {
                 return Err(CandidateError::InvalidRationale);
             }
-            Ok(UntrustedText { untrusted: true, text: value.to_owned() })
+            Ok(UntrustedText {
+                untrusted: true,
+                text: value.to_owned(),
+            })
         }
         Ok(Self {
             hypothesis: text(hypothesis)?,
@@ -86,8 +89,14 @@ impl Rationale {
 #[derive(Clone, Debug)]
 pub enum Change {
     Overlay(Overlay),
-    Tool { source: String, closure_hash: [u8; 32] },
-    Patch { source: String, base_closure_hash: [u8; 32] },
+    Tool {
+        source: String,
+        closure_hash: [u8; 32],
+    },
+    Patch {
+        source: String,
+        base_closure_hash: [u8; 32],
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -133,16 +142,23 @@ impl CandidateStore {
         document: &str,
         rationale: Rationale,
     ) -> Result<CandidateId, CandidateError> {
-        let package = base.program.packages.get(base.package).ok_or(CandidateError::InvalidTarget)?;
+        let package = base
+            .program
+            .packages
+            .get(base.package)
+            .ok_or(CandidateError::InvalidTarget)?;
         let key = self.admit(&package.name)?;
         let overlay = Overlay::load(base.program, document).map_err(CandidateError::Overlay)?;
         let diff = overlay_diff(base, &overlay).ok_or(CandidateError::InvalidComparison)?;
-        Ok(self.insert(key, Candidate {
-            name: package.name.clone(),
-            change: Change::Overlay(overlay),
-            rationale,
-            diff,
-        }))
+        Ok(self.insert(
+            key,
+            Candidate {
+                name: package.name.clone(),
+                change: Change::Overlay(overlay),
+                rationale,
+                diff,
+            },
+        ))
     }
 
     #[must_use]
@@ -167,7 +183,10 @@ impl CandidateStore {
         {
             return Err(CandidateError::InvalidEvidence);
         }
-        let (_, status) = self.candidates.get_mut(&id).ok_or(CandidateError::UnknownCandidate)?;
+        let (_, status) = self
+            .candidates
+            .get_mut(&id)
+            .ok_or(CandidateError::UnknownCandidate)?;
         if *status != CandidateStatus::Pending {
             return Err(CandidateError::AlreadyEvaluated);
         }
@@ -186,7 +205,8 @@ impl CandidateStore {
     fn insert(&mut self, key: String, candidate: Candidate) -> CandidateId {
         let id = CandidateId(self.candidates.len() as u64 + 1);
         *self.counts.entry(key).or_default() += 1;
-        self.candidates.insert(id, (candidate, CandidateStatus::Pending));
+        self.candidates
+            .insert(id, (candidate, CandidateStatus::Pending));
         id
     }
 }
