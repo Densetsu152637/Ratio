@@ -509,8 +509,8 @@ impl Machine {
             return self.fail(e);
         }
         // A `model` or `think` built-in that asks a model runs as a task (stage 12).
-        let secrets = self.frames.top().ctx.scope.sees.has(SeesItem::Secrets);
-        let sampling = self.frames.top().ctx.settings.sampling.clone();
+        let frame = &self.frames.top().ctx;
+        let secrets = frame.scope.sees.has(SeesItem::Secrets);
         match crate::model::effect_task(
             &self.p,
             &self.heap,
@@ -520,7 +520,7 @@ impl Machine {
             node,
             n.site,
             secrets,
-            sampling.as_ref(),
+            Some(&frame.settings),
             loc,
         ) {
             Ok(Some(task)) => {

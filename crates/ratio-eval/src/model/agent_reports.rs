@@ -46,9 +46,14 @@ pub(crate) fn injected(builtin: &str, index: usize) -> Option<&'static str> {
     }
 }
 
-pub(super) fn start(c: Ctx, heap: &Heap) -> Result<Box<dyn Task>, RtError> {
+pub(super) fn start(
+    c: Ctx,
+    heap: &Heap,
+    frame_model: Option<&Value>,
+) -> Result<Box<dyn Task>, RtError> {
+    let portable = &*c.builtin == "agents.delegate_report";
     let labels = args_labels(&c.args);
-    if &*c.builtin == "agents.delegate_report" && !labels.is_empty() {
+    if portable && !labels.is_empty() {
         return Err(crate::error::raise(
             &c.p,
             crate::error::Kind::Denied("secrecy"),
@@ -74,6 +79,9 @@ pub(super) fn start(c: Ctx, heap: &Heap) -> Result<Box<dyn Task>, RtError> {
     let schema =
         crate::json::parse(heap, &schema, Labels::NONE).map_err(|e| fault(&c, e, labels))?;
     let repairs = util::int_in(&c, "repairs", 2, 0, MAX_REPAIRS)?;
+    let extraction_model = frame_model
+        .filter(|model| portable && crate::host::bridge::model_name(model).is_some())
+        .cloned();
     Ok(Box::new(ReportTask {
         c,
         ty,
@@ -81,6 +89,7 @@ pub(super) fn start(c: Ctx, heap: &Heap) -> Result<Box<dyn Task>, RtError> {
         work,
         labels,
         repairs,
+        extraction_model,
         attempt: 0,
         task: None,
         state: State::Start,
@@ -108,6 +117,7 @@ struct ReportTask {
     work: u64,
     labels: Labels,
     repairs: i64,
+    extraction_model: Option<Value>,
     attempt: i64,
     task: Option<Value>,
     state: State,
@@ -258,8 +268,12 @@ impl ReportTask {
             .field("report")
             .filter(|v| v.as_text().is_some())
             .ok_or_else(|| invalid(&self.c, "the task returned no plain report", self.labels))?;
-        let opts = util::rec(heap, vec![("repairs", Value::int(self.repairs))])
-            .map_err(|e| fault(&self.c, e, self.labels))?;
+        let mut options = vec![("repairs", Value::int(self.repairs))];
+        // Request digests include explicit options, so bind the inherited model here.
+        if let Some(model) = self.extraction_model.take() {
+            options.push(("model", model));
+        }
+        let opts = util::rec(heap, options).map_err(|e| fault(&self.c, e, self.labels))?;
         let task = super::effect_task(
             &self.c.p,
             heap,
