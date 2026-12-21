@@ -203,7 +203,7 @@ fn truncated_stream_stops_private_launch() {
     sink.assert_stopped_at(Append::Header);
     assert!(!tape.resumable());
     assert_eq!(host.private_attempts(), 0);
-    assert!(host.seen().is_empty());
+    assert_eq!(host.seen(), [] as [Seen; 0]);
     assert_eq!(host.store().journal().len(), initial);
     assert_launch_failed(&program, &finished);
 }
@@ -248,7 +248,7 @@ fn resumed_stream_rejects_a_fresh_begin_if_its_issue_cannot_be_stored() {
         .expect("the pre-BEGIN prefix stages"),
     );
     assert!(!tape.live());
-    assert!(tape.open_calls().is_empty());
+    assert_eq!(tape.open_calls(), [] as [String; 0]);
 
     let failed = run(&program, &host, &tape);
 
@@ -257,7 +257,7 @@ fn resumed_stream_rejects_a_fresh_begin_if_its_issue_cannot_be_stored() {
     sink.assert_stopped_at(Append::Begin);
     assert!(!tape.resumable());
     assert_eq!(host.private_attempts(), 0);
-    assert!(host.seen().is_empty());
+    assert_eq!(host.seen(), [] as [Seen; 0]);
     assert_eq!(host.store().journal().len(), initial);
     assert_launch_failed(&program, &failed);
 }

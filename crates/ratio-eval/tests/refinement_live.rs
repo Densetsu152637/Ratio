@@ -211,7 +211,9 @@ fn wrong_turn_cannot_reuse_a_success_receipt_even_with_the_same_path() {
         panic!("expected replay to attempt verification only: {unrelated_trace:?}");
     };
     assert_eq!(begin, verified);
-    assert!(unrelated.scripted.model_calls().is_empty());
+    let [] = unrelated.scripted.model_calls().as_slice() else {
+        panic!("the unrelated frame unexpectedly made a model call");
+    };
     assert_eq!(unrelated.store().journal().len(), initial);
 }
 
@@ -247,7 +249,7 @@ fn refinement_requires_authority_over_every_selected_key() {
 
     let error = assert_raised(&program, &finished, "Denied");
     assert_eq!(error.denied_by(&program).as_deref(), Some("attenuation"));
-    assert!(host.seen().is_empty());
+    assert_eq!(host.seen(), [] as [Seen; 0]);
     assert_eq!(host.store().journal().len(), initial);
 }
 

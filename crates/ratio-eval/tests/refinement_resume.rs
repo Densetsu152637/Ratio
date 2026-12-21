@@ -221,7 +221,7 @@ fn stage(host: &Arc<RefinementHost>, prefix: &str) -> (Arc<TapeHost>, Arc<Journa
         .expect("exact journal cut stages"),
     );
     assert!(!tape.live());
-    assert!(sink.0.lock().expect("journal lock").is_empty());
+    assert_eq!(*sink.0.lock().expect("journal lock"), [] as [String; 0]);
     (tape, sink)
 }
 
@@ -402,7 +402,7 @@ fn assert_rejected_prefix(
         "{error:?}"
     );
     assert!(!tape.live());
-    assert!(sink.0.lock().expect("journal lock").is_empty());
+    assert_eq!(*sink.0.lock().expect("journal lock"), [] as [String; 0]);
     assert_verification_only(&host.seen()[seen..]);
     assert_eq!(host.store().journal().len(), initial);
 }
