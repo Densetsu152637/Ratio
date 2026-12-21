@@ -65,12 +65,12 @@ fn lock() -> Locked {
 #[test]
 fn unrelated_prelude_variants_still_report_ambiguity() {
     let checked = check(
-        r#"
+        r"
 fn ambiguous() -> Bool {
   let denied = Denied { by: user }
   true
 }
-"#,
+",
     );
     assert_eq!(checked.diagnostics.len(), 1, "{:?}", checked.diagnostics);
     let diagnostic = &checked.diagnostics[0];
@@ -82,12 +82,12 @@ fn ambiguous() -> Bool {
 #[test]
 fn genuine_locked_variants_are_absent_from_context_free_lookup() {
     let checked = check(
-        r#"
+        r"
 fn forge() -> Bool {
   let forged = Kept { value: 1 }
   true
 }
-"#,
+",
     );
     assert_eq!(checked.diagnostics.len(), 1, "{:?}", checked.diagnostics);
     let diagnostic = &checked.diagnostics[0];
