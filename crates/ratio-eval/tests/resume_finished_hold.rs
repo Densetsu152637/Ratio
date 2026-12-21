@@ -65,7 +65,7 @@ fn host() -> Arc<ScriptedHost> {
         name: Arc::from("m"),
         location: Location::Local,
         card: Card {
-            max_output: Some(200),
+            max_output: Some(1024),
             window: Some(8000),
             local: true,
             ..Card::default()
@@ -122,8 +122,7 @@ fn main() -> Untrusted<Str> {
     let calls = original_host.model_calls();
     assert_eq!(calls.len(), 1);
     let original_max = calls[0].max_tokens.expect("budget-clipped maximum");
-    assert!(original_max < 512);
-    assert!(original_max >= 256);
+    assert!((256..512).contains(&original_max));
 
     let recorded = recording.tape();
     let prefix: Vec<_> = recorded
