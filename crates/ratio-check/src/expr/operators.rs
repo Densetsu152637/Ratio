@@ -105,6 +105,14 @@ impl Checker<'_> {
         TypeId::BOOL
     }
 
+    /// Tests compatibility for a comparison while preserving the harness flow flag.
+    fn can_compare(&mut self, left: TypeId, right: TypeId) -> bool {
+        let erased_before = std::mem::take(&mut self.types.erased_harness);
+        let joined = self.types.join(&mut self.memo, left, right);
+        self.types.erased_harness = erased_before;
+        joined.is_some()
+    }
+
     /// `l in r`: membership of a list, map, range or text.
     fn membership_expr(&mut self, b: &mut Body, lhs: &Expr, rhs: &Expr) -> TypeId {
         let r = self.expr(b, rhs, None);
@@ -119,7 +127,7 @@ impl Checker<'_> {
         };
         if let Some(want) = want {
             let l = self.expr(b, lhs, Some(want));
-            if self.join_at(b, lhs.span, l, want).is_none() {
+            if !self.can_compare(l, want) {
                 self.mismatch(b, lhs.span, l, want);
             }
         } else {
@@ -155,11 +163,7 @@ impl Checker<'_> {
             BinaryOp::Eq | BinaryOp::Ne => {
                 let l = self.expr(b, lhs, None);
                 let r = self.expr(b, rhs, Some(l));
-                // Comparison checks compatibility and produces only a Bool.
-                let erased_before = std::mem::take(&mut self.types.erased_harness);
-                let joined = self.types.join(&mut self.memo, l, r);
-                self.types.erased_harness = erased_before;
-                if joined.is_none() {
+                if !self.can_compare(l, r) {
                     let (l, r) = (self.types.display(l), self.types.display(r));
                     self.report(
                         b.origin(),

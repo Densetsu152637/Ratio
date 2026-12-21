@@ -670,6 +670,11 @@ fn one(s: Str) -> Int {
             "`{comparison}` must compare cleanly: {errs:?}"
         );
     }
+    let membership = format!(
+        "{head}fn go(h: harness(Str) -> Int, fs: [fn(Str) -> Int]) -> Bool {{ h in fs }}\n"
+    );
+    let errs = errors(&check(&membership));
+    assert!(errs.is_empty(), "membership must compare cleanly: {errs:?}");
 
     // The same joins of two functions are not harness flows.
     let ok = format!(
