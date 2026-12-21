@@ -291,10 +291,10 @@ mod tests {
     use std::sync::Arc;
 
     use super::NoteHost;
-    use crate::frame::{Scope, stack::FrameStack};
+    use crate::frame::{Card, Location, Scope, stack::FrameStack};
     use crate::host::{
         ChatRequest, ConvId, CountMethod, Countable, EffectCtx, EffectKey, Host, HostError,
-        ModelRef, ModelRequest, StreamItem,
+        ModelCard, ModelRef, ModelRequest, StreamItem,
     };
     use crate::prompt::{Message, Part, Rendered, Role};
     use crate::scripted::ScriptedHost;
@@ -324,6 +324,11 @@ mod tests {
         let host = Arc::new(NoteHost::new(Arc::clone(&inner) as Arc<dyn Host>));
         let frame = FrameStack::new(&inner.session(), 100).top().ctx.clone();
         let model = ModelRef(Arc::from("fixture"));
+        inner.card(ModelCard {
+            name: Arc::clone(&model.0),
+            location: Location::Local,
+            card: Card::default(),
+        });
         let rendered = image_prompt();
 
         let count = || {
