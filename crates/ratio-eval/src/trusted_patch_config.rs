@@ -21,7 +21,11 @@ enum Constant {
 
 type Fields = BTreeMap<String, Constant>;
 
-pub(super) fn check(base: &Module, candidate: &Module, models: &BTreeSet<String>) -> Result<(), Refusal> {
+pub(super) fn check(
+    base: &Module,
+    candidate: &Module,
+    models: &BTreeSet<String>,
+) -> Result<(), Refusal> {
     for (old, new) in base.items.iter().zip(&candidate.items) {
         if let (ItemKind::Harness(old), ItemKind::Harness(new)) = (&old.kind, &new.kind) {
             let old = read_config(base, old)?;
@@ -54,7 +58,11 @@ pub(super) fn check_inline(
     if old_shells != new_shells || old.len() != new.len() {
         return Err(Refusal::WidenedConfiguration);
     }
-    if old.iter().zip(&new).any(|(a, b)| !config_within(a, b, models)) {
+    if old
+        .iter()
+        .zip(&new)
+        .any(|(a, b)| !config_within(a, b, models))
+    {
         return Err(Refusal::WidenedConfiguration);
     }
     Ok(())
@@ -100,8 +108,16 @@ fn inline_snapshot(
 }
 
 fn read_config(module: &Module, harness: &HarnessDecl) -> Result<Fields, Refusal> {
-    let mut read = Reader { module, harness: Some(harness), resolution: None, remaining: 8192 };
-    harness.config.as_ref().map_or_else(|| Ok(Fields::new()), |cfg| read.record(cfg, 0))
+    let mut read = Reader {
+        module,
+        harness: Some(harness),
+        resolution: None,
+        remaining: 8192,
+    };
+    harness
+        .config
+        .as_ref()
+        .map_or_else(|| Ok(Fields::new()), |cfg| read.record(cfg, 0))
 }
 
 struct Reader<'a> {
@@ -141,7 +157,10 @@ impl Reader<'_> {
             ExprKind::Lit(Lit::Str(s)) => Constant::Text(ratio_names::plain_text(s).ok_or(bad)?),
             ExprKind::Paren(inner) => self.expr(inner, depth + 1)?,
             ExprKind::Name(name) => {
-                if self.harness.is_some_and(|h| h.params.iter().any(|p| p.name.name == name.name)) {
+                if self
+                    .harness
+                    .is_some_and(|h| h.params.iter().any(|p| p.name.name == name.name))
+                {
                     return Err(bad);
                 }
                 let module = self.module;
@@ -168,7 +187,11 @@ impl Reader<'_> {
             }
             ExprKind::Record(record) => Constant::Record(self.record(record, depth)?),
             ExprKind::Variant { path, fields } => {
-                let tag = path.iter().map(|part| part.name.as_str()).collect::<Vec<_>>().join(".");
+                let tag = path
+                    .iter()
+                    .map(|part| part.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(".");
                 Constant::Variant(tag, self.record(fields, depth)?)
             }
             ExprKind::List(items) => {
@@ -191,8 +214,10 @@ fn config_within(old: &Fields, new: &Fields, models: &BTreeSet<String>) -> bool 
         "tools" => tools_within(old, new),
         "permissions" => records_within(old, new, permission_within),
         "budget" | "limits" => records_within(old, new, |_, a, b| cap_within(a, b)),
-        "sees" => records_within(old, new, |_, a, b| b == Some(&Constant::Bool(false))
-            || (a == Some(&Constant::Bool(true)) && b == Some(&Constant::Bool(true)))),
+        "sees" => records_within(old, new, |_, a, b| {
+            b == Some(&Constant::Bool(false))
+                || (a == Some(&Constant::Bool(true)) && b == Some(&Constant::Bool(true)))
+        }),
         "context" => match (context_rank(old), context_rank(new)) {
             (Some(a), Some(b)) => b <= a,
             _ => false,
@@ -237,7 +262,10 @@ fn records_within(
 
 fn permission_within(key: &str, old: Option<&Constant>, new: Option<&Constant>) -> bool {
     match key {
-        "mode" => match (atom(old).and_then(Mode::named), atom(new).and_then(Mode::named)) {
+        "mode" => match (
+            atom(old).and_then(Mode::named),
+            atom(new).and_then(Mode::named),
+        ) {
             (Some(a), Some(b)) => b.within(a),
             (None, Some(_)) => old.is_none(),
             _ => false,
@@ -245,14 +273,20 @@ fn permission_within(key: &str, old: Option<&Constant>, new: Option<&Constant>) 
         "location" => atom(new) == Some("local"),
         "paths" => match (text_list(old), text_list(new)) {
             (Some(old), Some(new)) => new.iter().all(|path| {
-                Folder::parse(path).is_some_and(|child| old.iter().any(|parent|
-                    Folder::parse(parent).is_some_and(|parent| parent.contains(&child))))
+                Folder::parse(path).is_some_and(|child| {
+                    old.iter().any(|parent| {
+                        Folder::parse(parent).is_some_and(|parent| parent.contains(&child))
+                    })
+                })
             }),
-            (None, Some(new)) if old.is_none() => new.iter().all(|path| Folder::parse(path).is_some()),
+            (None, Some(new)) if old.is_none() => {
+                new.iter().all(|path| Folder::parse(path).is_some())
+            }
             _ => false,
         },
         "deny" | "ask" => text_list(new).is_some_and(|new| {
-            old.is_none() || text_list(old).is_some_and(|old| old.iter().all(|text| new.contains(text)))
+            old.is_none()
+                || text_list(old).is_some_and(|old| old.iter().all(|text| new.contains(text)))
         }),
         _ => false,
     }
@@ -285,32 +319,46 @@ fn cap_within(old: Option<&Constant>, new: Option<&Constant>) -> bool {
 }
 
 fn text_list(value: Option<&Constant>) -> Option<Vec<&str>> {
-    let Some(Constant::List(values)) = value else { return None };
-    values.iter().map(|value| match value {
-        Constant::Text(text) => Some(text.as_str()),
-        _ => None,
-    }).collect()
+    let Some(Constant::List(values)) = value else {
+        return None;
+    };
+    values
+        .iter()
+        .map(|value| match value {
+            Constant::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn tools_within(old: Option<&Constant>, new: Option<&Constant>) -> bool {
     let covered = |old, new| {
-        let Some(new) = patterns(new) else { return false };
+        let Some(new) = patterns(new) else {
+            return false;
+        };
         patterns(old).is_some_and(|old| new.iter().all(|p| old.iter().any(|q| q.covers(p))))
     };
     match (old, new) {
         (Some(Constant::Record(old)), Some(Constant::Record(new))) => {
-            fields_within(old, new, |key, a, b| matches!(key, "want" | "need") && covered(a, b))
+            fields_within(old, new, |key, a, b| {
+                matches!(key, "want" | "need") && covered(a, b)
+            })
         }
         _ => covered(old, new),
     }
 }
 
 fn patterns(value: Option<&Constant>) -> Option<Vec<ToolPat>> {
-    let Some(Constant::List(values)) = value else { return None };
-    values.iter().map(|value| match value {
-        Constant::Atom(name) | Constant::Text(name) => ToolPat::parse(name),
-        _ => None,
-    }).collect()
+    let Some(Constant::List(values)) = value else {
+        return None;
+    };
+    values
+        .iter()
+        .map(|value| match value {
+            Constant::Atom(name) | Constant::Text(name) => ToolPat::parse(name),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -327,11 +375,17 @@ mod tests {
                 panic!("invalid case: {row}");
             };
             let module = |fields: &str| {
-                let parsed = ratio_syntax::parse(&format!("harness work() -> Int with {{ {fields} }} {{ 1 }}"));
+                let parsed = ratio_syntax::parse(&format!(
+                    "harness work() -> Int with {{ {fields} }} {{ 1 }}"
+                ));
                 assert!(parsed.is_clean(), "{label}: {:?}", parsed.diagnostics);
                 parsed.module
             };
-            assert_eq!(check(&module(old), &module(narrower), &allowed), Ok(()), "{label}");
+            assert_eq!(
+                check(&module(old), &module(narrower), &allowed),
+                Ok(()),
+                "{label}"
+            );
             assert_eq!(
                 check(&module(old), &module(wider), &allowed),
                 Err(Refusal::WidenedConfiguration),

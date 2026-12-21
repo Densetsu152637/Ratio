@@ -22,7 +22,10 @@ fn replacement_is_rechecked_and_requires_canary() {
             &Proposal {
                 name: "user:app",
                 base_version: "1.0.0",
-                ops: &[PatchOp { at: "fn work", replace: replacement }],
+                ops: &[PatchOp {
+                    at: "fn work",
+                    replace: replacement,
+                }],
             },
             &BTreeSet::new(),
             |_| verdict,
@@ -34,10 +37,19 @@ fn replacement_is_rechecked_and_requires_canary() {
     let parsed = ratio_syntax::parse(&candidate.source);
     assert!(parsed.is_clean());
     assert_eq!(parsed.module.to_source(), candidate.source);
-    assert_eq!(candidate.instruction_warning(), Some("instruction text changed"));
+    assert_eq!(
+        candidate.instruction_warning(),
+        Some("instruction text changed")
+    );
     assert_eq!(run(valid, false).unwrap_err(), Refusal::Canary);
-    assert_eq!(run("fn work() -> Str { 5 }", true).unwrap_err(), Refusal::Check);
-    assert_eq!(run(&" ".repeat(MAX_PATCH_BYTES + 1), true).unwrap_err(), Refusal::TooLarge);
+    assert_eq!(
+        run("fn work() -> Str { 5 }", true).unwrap_err(),
+        Refusal::Check
+    );
+    assert_eq!(
+        run(&" ".repeat(MAX_PATCH_BYTES + 1), true).unwrap_err(),
+        Refusal::TooLarge
+    );
 }
 
 #[test]
@@ -70,7 +82,8 @@ fn work() -> Int { 1 }
         run(
             "fn prepare",
             "fn prepare(page: Untrusted<Str>) -> Untrusted<Str> { let prepared = page\n prepared }",
-        ).unwrap_err(),
+        )
+        .unwrap_err(),
         Refusal::TrustBoundary,
     );
 }
@@ -90,12 +103,18 @@ fn work() -> Int { with { budget: { tokens: CAP } } { 1 } }
             &Proposal {
                 name: "user:app",
                 base_version: "1.0.0",
-                ops: &[PatchOp { at: "const CAP", replace }],
+                ops: &[PatchOp {
+                    at: "const CAP",
+                    replace,
+                }],
             },
             &BTreeSet::new(),
             |_| true,
         )
     };
     assert!(run("const CAP = 60").is_ok());
-    assert_eq!(run("const CAP = 100").unwrap_err(), Refusal::WidenedConfiguration);
+    assert_eq!(
+        run("const CAP = 100").unwrap_err(),
+        Refusal::WidenedConfiguration
+    );
 }

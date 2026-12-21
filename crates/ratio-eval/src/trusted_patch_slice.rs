@@ -16,10 +16,13 @@ pub(super) fn check(
     candidate_check: &Checked,
 ) -> Result<(), Refusal> {
     let sites = |checked: &Checked| {
-        checked.trust_sites.iter().fold(BTreeMap::new(), |mut counts, site| {
-            *counts.entry((site.module, site.item)).or_insert(0usize) += 1;
-            counts
-        })
+        checked
+            .trust_sites
+            .iter()
+            .fold(BTreeMap::new(), |mut counts, site| {
+                *counts.entry((site.module, site.item)).or_insert(0usize) += 1;
+                counts
+            })
     };
     if sites(base_check) != sites(candidate_check) {
         return Err(Refusal::TrustBoundary);
@@ -27,32 +30,53 @@ pub(super) fn check(
     let entry = base.entry.ok_or(Refusal::Check)?;
     let before = base.module(entry).ok_or(Refusal::Check)?;
     let after = candidate.module(entry).ok_or(Refusal::Check)?;
-    let changed = before.ast.items.iter().zip(&after.ast.items).enumerate()
+    let changed = before
+        .ast
+        .items
+        .iter()
+        .zip(&after.ast.items)
+        .enumerate()
         .filter(|(_, (old, new))| item_source(old) != item_source(new))
         .map(|(index, _)| (entry, index))
         .collect::<BTreeSet<_>>();
     if changed.is_empty() || base_check.trust_sites.is_empty() {
         return Ok(());
     }
-    if reaches_edit(base, base_check, &changed)? || reaches_edit(candidate, candidate_check, &changed)? {
+    if reaches_edit(base, base_check, &changed)?
+        || reaches_edit(candidate, candidate_check, &changed)?
+    {
         return Err(Refusal::TrustBoundary);
     }
     Ok(())
 }
 
-fn reaches_edit(loaded: &Loaded, checked: &Checked, changed: &BTreeSet<Item>) -> Result<bool, Refusal> {
+fn reaches_edit(
+    loaded: &Loaded,
+    checked: &Checked,
+    changed: &BTreeSet<Item>,
+) -> Result<bool, Refusal> {
     let mut references = BTreeMap::<Item, Vec<Item>>::new();
-    let mut pending = checked.trust_sites.iter().map(|site| (site.module, site.item)).collect::<Vec<_>>();
+    let mut pending = checked
+        .trust_sites
+        .iter()
+        .map(|site| (site.module, site.item))
+        .collect::<Vec<_>>();
     for (index, module) in loaded.modules.iter().enumerate() {
         let id = ModuleId(index);
         let table = checked.table(id).ok_or(Refusal::Check)?;
         for item in 0..module.ast.items.len() {
-            if checked.summary(id, item).is_some_and(|summary| !summary.trust_sites.is_empty()) {
+            if checked
+                .summary(id, item)
+                .is_some_and(|summary| !summary.trust_sites.is_empty())
+            {
                 pending.push((id, item));
             }
         }
         let item_at = |start, end| {
-            let index = module.ast.items.partition_point(|item| item.span.start <= start);
+            let index = module
+                .ast
+                .items
+                .partition_point(|item| item.span.start <= start);
             let index = index.checked_sub(1)?;
             (end <= module.ast.items[index].span.end).then_some(index)
         };
@@ -60,13 +84,23 @@ fn reaches_edit(loaded: &Loaded, checked: &Checked, changed: &BTreeSet<Item>) ->
             Res::Item(item) => Some((key, *item)),
             _ => None,
         });
-        let calls = table.calls.iter().filter_map(|(key, call)| call.callee.map(|item| (key, item)));
+        let calls = table
+            .calls
+            .iter()
+            .filter_map(|(key, call)| call.callee.map(|item| (key, item)));
         for (key, reference) in resolved.chain(calls) {
-            let ItemRef { origin: Origin::Module(target), index } = reference else {
+            let ItemRef {
+                origin: Origin::Module(target),
+                index,
+            } = reference
+            else {
                 continue;
             };
             if let Some(source) = item_at(key.start, key.end) {
-                references.entry((id, source)).or_default().push((target, index));
+                references
+                    .entry((id, source))
+                    .or_default()
+                    .push((target, index));
             }
         }
     }

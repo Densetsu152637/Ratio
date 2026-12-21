@@ -44,7 +44,6 @@ mod error;
 pub mod fork;
 mod formal;
 pub mod frame;
-pub mod trusted_patch;
 mod heap;
 pub mod host;
 mod json;
@@ -72,6 +71,7 @@ mod stack;
 pub mod suite;
 pub mod tape;
 pub mod testing;
+pub mod trusted_patch;
 mod value;
 pub mod work;
 

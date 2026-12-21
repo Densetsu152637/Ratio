@@ -56,7 +56,8 @@ impl Candidate {
     /// The message a review surface displays when the patch may change instructions.
     #[must_use]
     pub fn instruction_warning(&self) -> Option<&'static str> {
-        self.instruction_text_changed.then_some("instruction text changed")
+        self.instruction_text_changed
+            .then_some("instruction text changed")
     }
 }
 
@@ -82,7 +83,10 @@ pub fn propose_patch(
         return Err(Refusal::WrongBase);
     }
     let base = Loader::new(registry, builtin).load(&name);
-    let entry = base.entry.and_then(|id| base.module(id)).ok_or(Refusal::WrongBase)?;
+    let entry = base
+        .entry
+        .and_then(|id| base.module(id))
+        .ok_or(Refusal::WrongBase)?;
     if version_of(&entry.ast).is_none_or(|v| v.to_string() != proposal.base_version) {
         return Err(Refusal::WrongBase);
     }
@@ -96,7 +100,12 @@ pub fn propose_patch(
 
     let patched = canonical_replacements(&entry.ast, proposal)?;
     let source = patched.to_source();
-    let overlay = Overlay { registry, package: &entry.package, path: &entry.path, source: &source };
+    let overlay = Overlay {
+        registry,
+        package: &entry.package,
+        path: &entry.path,
+        source: &source,
+    };
     let candidate = Loader::new(&overlay, builtin).load(&name);
     if !candidate.is_clean() || !same_dependencies(&base, &candidate) {
         return Err(Refusal::Check);
@@ -107,18 +116,29 @@ pub fn propose_patch(
     }
     slice::check(&base, &base_check, &candidate, &candidate_check)?;
     config::check(&entry.ast, &patched, allowed_models)?;
-    config::check_inline(&base, &base_check, &candidate, &candidate_check, allowed_models)?;
+    config::check_inline(
+        &base,
+        &base_check,
+        &candidate,
+        &candidate_check,
+        allowed_models,
+    )?;
     if !ratio_check::weakenings(
         &base_check.guarantees,
         &candidate_check.guarantees,
         &entry.package.to_string(),
-    ).is_empty() {
+    )
+    .is_empty()
+    {
         return Err(Refusal::ProtectedItem);
     }
     if !canary(&candidate) {
         return Err(Refusal::Canary);
     }
-    Ok(Candidate { source, instruction_text_changed: instruction_changed(&entry.ast, &patched) })
+    Ok(Candidate {
+        source,
+        instruction_text_changed: instruction_changed(&entry.ast, &patched),
+    })
 }
 
 fn words(source: &str) -> impl Iterator<Item = &str> {
@@ -126,29 +146,40 @@ fn words(source: &str) -> impl Iterator<Item = &str> {
 }
 
 fn item_source(item: &Item) -> String {
-    Module { meta: None, items: vec![item.clone()], span: item.span }.to_source()
+    Module {
+        meta: None,
+        items: vec![item.clone()],
+        span: item.span,
+    }
+    .to_source()
 }
 
 fn instruction_changed(base: &Module, candidate: &Module) -> bool {
     base.items.iter().zip(&candidate.items).any(|(old, new)| {
         let old = item_source(old);
         let new = item_source(new);
-        old != new && [&old, &new].into_iter().any(|item| {
-            item.contains('"')
-                || words(item).any(|word| matches!(word, "prompt" | "system" | "system_append"))
-        })
+        old != new
+            && [&old, &new].into_iter().any(|item| {
+                item.contains('"')
+                    || words(item).any(|word| matches!(word, "prompt" | "system" | "system_append"))
+            })
     })
 }
 
 fn same_dependencies(base: &Loaded, candidate: &Loaded) -> bool {
     base.entry == candidate.entry
         && base.modules.len() == candidate.modules.len()
-        && base.modules.iter().zip(&candidate.modules).enumerate().all(|(index, (old, new))| {
-            old.package == new.package
-                && old.path == new.path
-                && old.imports == new.imports
-                && (base.entry.is_some_and(|id| id.0 == index) || old.source == new.source)
-        })
+        && base
+            .modules
+            .iter()
+            .zip(&candidate.modules)
+            .enumerate()
+            .all(|(index, (old, new))| {
+                old.package == new.package
+                    && old.path == new.path
+                    && old.imports == new.imports
+                    && (base.entry.is_some_and(|id| id.0 == index) || old.source == new.source)
+            })
 }
 
 struct Overlay<'a> {
@@ -187,7 +218,9 @@ impl Proposal<'_> {
     fn check_size(&self) -> Result<(), Refusal> {
         let mut size = self.name.len().saturating_add(self.base_version.len());
         for op in self.ops {
-            size = size.saturating_add(op.at.len()).saturating_add(op.replace.len());
+            size = size
+                .saturating_add(op.at.len())
+                .saturating_add(op.replace.len());
             if size > MAX_PATCH_BYTES {
                 return Err(Refusal::TooLarge);
             }
@@ -216,7 +249,10 @@ fn canonical_replacements(base: &Module, proposal: &Proposal<'_>) -> Result<Modu
     let mut replaced = BTreeSet::new();
     for op in proposal.ops {
         let key = op.at.split_once(' ').ok_or(Refusal::InvalidItem)?;
-        let mut matching = candidate.items.iter_mut().filter(|item| item_key(item) == Some(key));
+        let mut matching = candidate
+            .items
+            .iter_mut()
+            .filter(|item| item_key(item) == Some(key));
         let original = matching.next().ok_or(Refusal::InvalidItem)?;
         if matching.next().is_some() || !replaced.insert(key) {
             return Err(Refusal::InvalidItem);
@@ -233,8 +269,12 @@ fn canonical_replacements(base: &Module, proposal: &Proposal<'_>) -> Result<Modu
         let mut attributes = replacement.clone();
         attributes.docs.clone_from(&original.docs);
         attributes.kind.clone_from(&original.kind);
-        if original.attrs.iter().any(|attr| attr.name.name == "invariant")
-            || item_source(original) != item_source(&attributes) {
+        if original
+            .attrs
+            .iter()
+            .any(|attr| attr.name.name == "invariant")
+            || item_source(original) != item_source(&attributes)
+        {
             return Err(Refusal::ProtectedItem);
         }
         *original = replacement;
