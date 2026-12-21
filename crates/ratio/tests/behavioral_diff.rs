@@ -39,7 +39,12 @@ fn compile(source: &str) -> (Program, HarnessCheck) {
 
 fn version(input: &(Program, HarnessCheck)) -> Version<'_> {
     Version {
-        package: input.0.packages.iter().position(|package| package.name == "user:app").unwrap(),
+        package: input
+            .0
+            .packages
+            .iter()
+            .position(|package| package.name == "user:app")
+            .unwrap(),
         program: &input.0,
         summary: &input.1,
     }
@@ -48,13 +53,15 @@ fn version(input: &(Program, HarnessCheck)) -> Version<'_> {
 #[test]
 fn checked_patch_reports_all_groups_in_review_order() {
     let base = compile(SOURCE);
-    let patched = compile(&SOURCE
-        .replace("First instruction", "Second instruction")
-        .replace("First note", "Second note")
-        .replace("read_file", "grep")
-        .replace("1000", "2000")
-        .replace("model.generate", "model.generate_as::<Answer>")
-        .replace("{ 11 }", "{ 12 }"));
+    let patched = compile(
+        &SOURCE
+            .replace("First instruction", "Second instruction")
+            .replace("First note", "Second note")
+            .replace("read_file", "grep")
+            .replace("1000", "2000")
+            .replace("model.generate", "model.generate_as::<Answer>")
+            .replace("{ 11 }", "{ 12 }"),
+    );
     let diff = behavioral_diff(version(&base), version(&patched)).unwrap();
     let golden = [
         (GroupKind::InstructionText, "Second instruction."),
@@ -67,8 +74,17 @@ fn checked_patch_reports_all_groups_in_review_order() {
     for (group, (kind, added)) in diff.groups.iter().zip(golden) {
         assert_eq!(group.kind, kind);
         assert!(!group.removed.is_empty(), "{kind:?}");
-        assert!(group.added.iter().any(|value| value.text.contains(added)), "{group:?}");
-        assert!(group.removed.iter().chain(&group.added).all(|value| value.untrusted));
+        assert!(
+            group.added.iter().any(|value| value.text.contains(added)),
+            "{group:?}"
+        );
+        assert!(
+            group
+                .removed
+                .iter()
+                .chain(&group.added)
+                .all(|value| value.untrusted)
+        );
     }
     assert!(diff.groups[0].kind.flagged());
     assert!(diff.protected_regions_touched());
@@ -90,8 +106,18 @@ fn review_reports_an_effect_change_without_other_edits() {
     let diff = behavioral_diff(version(&base), version(&patched)).unwrap();
     let effects = &diff.groups[1];
     assert_eq!(effects.kind, GroupKind::Effects);
-    assert!(effects.removed.iter().any(|value| value.text == "model.generate"));
-    assert!(effects.added.iter().any(|value| value.text == "model.generate_as"));
+    assert!(
+        effects
+            .removed
+            .iter()
+            .any(|value| value.text == "model.generate")
+    );
+    assert!(
+        effects
+            .added
+            .iter()
+            .any(|value| value.text == "model.generate_as")
+    );
     assert!(!diff.is_empty());
     assert!(!diff.protected_regions_touched());
 }
@@ -142,7 +168,11 @@ fn overlay_review_reads_values_and_prompt_uses_from_the_checked_base() {
 fn equal_values_give_an_empty_overlay_review_and_a_different_closure_is_rejected() {
     let base = compile(TUNED);
     let checked_overlay = overlay(&base, r#"{"STEPS":-2,"STYLE":"brief"}"#);
-    assert!(overlay_diff(version(&base), &checked_overlay).unwrap().is_empty());
+    assert!(
+        overlay_diff(version(&base), &checked_overlay)
+            .unwrap()
+            .is_empty()
+    );
 
     let updated = compile(&TUNED.replace("Summarize", "Review"));
     assert!(overlay_diff(version(&updated), &checked_overlay).is_none());
@@ -171,9 +201,17 @@ fn typed_overlay_review_compares_enum_and_ordered_list_defaults() {
         r#"{"METHOD":"thorough","ORDER":["thorough","quick"],"LABELS":["first","second"],"COUNTS":[2,3]}"#,
     );
     let diff = overlay_diff(version(&base), &changed).unwrap();
-    let values: Vec<_> = diff.tuning.iter().map(|change| {
-        (change.name.text.as_str(), change.before.text.as_str(), change.after.text.as_str())
-    }).collect();
+    let values: Vec<_> = diff
+        .tuning
+        .iter()
+        .map(|change| {
+            (
+                change.name.text.as_str(),
+                change.before.text.as_str(),
+                change.after.text.as_str(),
+            )
+        })
+        .collect();
     assert_eq!(values, [
         ("COUNTS", "[-1]", "[2, 3]"),
         ("LABELS", "[]", r#"["first", "second"]"#),

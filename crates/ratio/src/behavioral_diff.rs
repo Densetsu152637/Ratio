@@ -49,7 +49,10 @@ pub struct UntrustedText {
 
 impl UntrustedText {
     fn new(text: String) -> Self {
-        Self { untrusted: true, text }
+        Self {
+            untrusted: true,
+            text,
+        }
     }
 }
 
@@ -72,7 +75,11 @@ impl BehavioralDiff {
     /// Whether there are any detected changes.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.tuning.is_empty() && self.groups.iter().all(|group| group.removed.is_empty() && group.added.is_empty())
+        self.tuning.is_empty()
+            && self
+                .groups
+                .iter()
+                .all(|group| group.removed.is_empty() && group.added.is_empty())
     }
 
     /// Whether an invariant or obligation guarantee differs between versions.
@@ -97,25 +104,56 @@ pub fn behavioral_diff(before: Version<'_>, after: Version<'_>) -> Option<Behavi
     }
     let old = behavior_snapshot(before.program, before.package)?;
     let new = behavior_snapshot(after.program, after.package)?;
-    Some(BehavioralDiff { groups: [
-        fragments(GroupKind::InstructionText, &old.instructions, &new.instructions),
-        difference(GroupKind::Effects, &effects(&old.effects, before.summary), &effects(&new.effects, after.summary)),
-        difference(GroupKind::Tools, &tools(&old.tools, before.summary), &tools(&new.tools, after.summary)),
-        fragments(GroupKind::Prompts, &old.prompts, &new.prompts),
-        fragments(GroupKind::Budgets, &old.budgets, &new.budgets),
-        difference(GroupKind::ProtectedRegions, &protected(&old_package.guarantees), &protected(&new_package.guarantees)),
-    ], tuning: Vec::new() })
+    Some(BehavioralDiff {
+        groups: [
+            fragments(
+                GroupKind::InstructionText,
+                &old.instructions,
+                &new.instructions,
+            ),
+            difference(
+                GroupKind::Effects,
+                &effects(&old.effects, before.summary),
+                &effects(&new.effects, after.summary),
+            ),
+            difference(
+                GroupKind::Tools,
+                &tools(&old.tools, before.summary),
+                &tools(&new.tools, after.summary),
+            ),
+            fragments(GroupKind::Prompts, &old.prompts, &new.prompts),
+            fragments(GroupKind::Budgets, &old.budgets, &new.budgets),
+            difference(
+                GroupKind::ProtectedRegions,
+                &protected(&old_package.guarantees),
+                &protected(&new_package.guarantees),
+            ),
+        ],
+        tuning: Vec::new(),
+    })
 }
 
 fn empty(kind: GroupKind) -> Group {
-    Group { kind, removed: Vec::new(), added: Vec::new() }
+    Group {
+        kind,
+        removed: Vec::new(),
+        added: Vec::new(),
+    }
 }
 
 fn difference(kind: GroupKind, old: &BTreeSet<String>, new: &BTreeSet<String>) -> Group {
     Group {
         kind,
-        removed: old.difference(new).cloned().map(UntrustedText::new).collect(),
-        added: new.difference(old).cloned().map(UntrustedText::new).collect(),
+        removed: old
+            .difference(new)
+            .cloned()
+            .map(UntrustedText::new)
+            .collect(),
+        added: new
+            .difference(old)
+            .cloned()
+            .map(UntrustedText::new)
+            .collect(),
     }
 }
 
@@ -130,17 +168,29 @@ fn fragments(kind: GroupKind, old: &ItemFragments, new: &ItemFragments) -> Group
 fn changed_fragments(from: &ItemFragments, to: &ItemFragments) -> Vec<UntrustedText> {
     from.iter()
         .filter(|(key, values)| to.get(*key) != Some(*values))
-        .map(|((path, name), values)| UntrustedText::new(format!("{path}::{name}: {}", values.join("\n"))))
+        .map(|((path, name), values)| {
+            UntrustedText::new(format!("{path}::{name}: {}", values.join("\n")))
+        })
         .collect()
 }
 
 fn effects(ir: &BTreeSet<String>, summary: &HarnessCheck) -> BTreeSet<String> {
-    ir.iter().cloned().chain(summary.effects.names().into_iter().map(str::to_owned)).collect()
+    ir.iter()
+        .cloned()
+        .chain(summary.effects.names().into_iter().map(str::to_owned))
+        .collect()
 }
 
 fn tools(ir: &BTreeSet<String>, summary: &HarnessCheck) -> BTreeSet<String> {
-    ir.iter().chain(&summary.tools).cloned()
-        .chain(summary.harnesses.iter().filter_map(|harness| harness.tool.clone()))
+    ir.iter()
+        .chain(&summary.tools)
+        .cloned()
+        .chain(
+            summary
+                .harnesses
+                .iter()
+                .filter_map(|harness| harness.tool.clone()),
+        )
         .collect()
 }
 

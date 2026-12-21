@@ -83,8 +83,13 @@ fn compare_overlay(base: &str, path: &str) -> Result<BehavioralDiff, u8> {
         .map_err(|error| problem(ERRORS, path, &error.to_string()))?;
     let overlay = Overlay::load(&base.program, document)
         .map_err(|error| problem(ERRORS, path, &format!("invalid overlay ({error:?})")))?;
-    overlay_diff(base.version(), &overlay)
-        .ok_or_else(|| problem(ERRORS, path, "could not compare the overlay with the base package"))
+    overlay_diff(base.version(), &overlay).ok_or_else(|| {
+        problem(
+            ERRORS,
+            path,
+            "could not compare the overlay with the base package",
+        )
+    })
 }
 
 fn read_overlay(path: &str) -> io::Result<Vec<u8>> {
@@ -122,7 +127,11 @@ impl CheckedVersion {
         let mut checked = ratio::check(&loaded);
         let summary = checked.harness_check(&loaded);
         if !summary.clean {
-            return Err(problem(ERRORS, path, "package failed checking; see ratio check"));
+            return Err(problem(
+                ERRORS,
+                path,
+                "package failed checking; see ratio check",
+            ));
         }
         let name = loaded
             .entry
@@ -154,7 +163,11 @@ impl CheckedVersion {
 }
 
 fn problem(status: u8, path: &str, reason: &str) -> u8 {
-    eprintln!("ratio diff: {}: {}", render::clean(path), render::clean(reason));
+    eprintln!(
+        "ratio diff: {}: {}",
+        render::clean(path),
+        render::clean(reason)
+    );
     status
 }
 
@@ -175,12 +188,19 @@ fn json(report: &BehavioralDiff) -> String {
             group.kind.flagged(),
         )
     }).collect::<Vec<_>>().join(",");
-    let tuning = report.tuning.iter().map(|change| {
-        format!(
-            "{{\"name\":{},\"before\":{},\"after\":{}}}",
-            text_json(&change.name), text_json(&change.before), text_json(&change.after),
-        )
-    }).collect::<Vec<_>>().join(",");
+    let tuning = report
+        .tuning
+        .iter()
+        .map(|change| {
+            format!(
+                "{{\"name\":{},\"before\":{},\"after\":{}}}",
+                text_json(&change.name),
+                text_json(&change.before),
+                text_json(&change.after),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     format!(
         "{{\"groups\":[{groups}],\"tuning\":[{tuning}],\"empty\":{},\"protected_regions_touched\":{}}}",
         report.is_empty(),

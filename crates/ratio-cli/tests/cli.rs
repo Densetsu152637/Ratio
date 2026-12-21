@@ -61,7 +61,7 @@ prompt rules() {
     assert!(report.contains("Before."));
     assert!(report.contains("After."));
     assert!(report.contains(r#""empty":false,"protected_regions_touched":false"#));
-    fs::write(after, format!("\n{source}\n")).unwrap();
+    fs::write(&after, format!("\n{source}\n")).unwrap();
     let output = ratio(&args);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).contains(r#""empty":true"#));
@@ -134,8 +134,11 @@ fn diff_refuses_invalid_overlay_without_a_report() {
     let base = dir.join("app.ratio");
     let overlay = dir.join("overlay.json");
     fs::write(&base, "fn f() -> Int { 1 }").unwrap();
-    fs::write(&overlay, r#"{"package":"user:app","base_closure_hash":"stale","values":{}}"#)
-        .unwrap();
+    fs::write(
+        &overlay,
+        r#"{"package":"user:app","base_closure_hash":"stale","values":{}}"#,
+    )
+    .unwrap();
     let output = ratio(&[
         "diff",
         base.to_str().unwrap(),
@@ -144,7 +147,11 @@ fn diff_refuses_invalid_overlay_without_a_report() {
     ]);
     assert_eq!(output.status.code(), Some(1));
     assert!(stdout(&output).is_empty());
-    assert!(stderr(&output).contains("ClosureMismatch"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("ClosureMismatch"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 /// One diagnostic of `--json` output.
