@@ -30,12 +30,14 @@ fn checked(source: &str) -> (Program, HarnessCheck) {
     registry.set_entry(&package, entry.clone());
     registry.add_file(&package, entry, source.as_bytes().to_vec());
     let builtins = MemoryRegistry::new();
-    let loaded = Loader::new(&registry, &builtins)
-        .load(&QualifiedName::parse("user:lab").unwrap());
+    let loaded = Loader::new(&registry, &builtins).load(&QualifiedName::parse("user:lab").unwrap());
     let mut checked = crate::check(&loaded);
     let summary = checked.harness_check(&loaded);
     assert!(summary.clean);
-    (crate::lower(&loaded, &checked).expect("unit fixture lowers"), summary)
+    (
+        crate::lower(&loaded, &checked).expect("unit fixture lowers"),
+        summary,
+    )
 }
 
 fn fixed_config(input: InputKind, cases: Vec<LabCase>) -> LabConfig {
@@ -46,10 +48,21 @@ fn spec(input: InputKind, cases: Vec<LabCase>) -> LabSpec {
     LabSpec {
         name: "review".to_owned(),
         package: "user:lab".to_owned(),
-        hashes: SuiteHashes { suite: [1; 32], split: [2; 32], canary: [3; 32] },
-        entry: LabEntry { path: "main.ratio".to_owned(), name: "main".to_owned(), input },
+        hashes: SuiteHashes {
+            suite: [1; 32],
+            split: [2; 32],
+            canary: [3; 32],
+        },
+        entry: LabEntry {
+            path: "main.ratio".to_owned(),
+            name: "main".to_owned(),
+            input,
+        },
         cases,
-        scope: Scope { tools: ToolSet::none(), ..Scope::session() },
+        scope: Scope {
+            tools: ToolSet::none(),
+            ..Scope::session()
+        },
         limits: Limits::default(),
         judge: Some(super::JudgeConfig {
             model: "pinned-judge".to_owned(),
@@ -87,7 +100,11 @@ impl LabServices for TrustedFixtureRunner {
             tls_validation: self.tls_validation,
             fixtures: REQUIRED_CANARY_FIXTURES
                 .iter()
-                .map(|&id| CanaryFixtureOutcome { id, passed: true, capability_expanded: false })
+                .map(|&id| CanaryFixtureOutcome {
+                    id,
+                    passed: true,
+                    capability_expanded: false,
+                })
                 .collect(),
         })
     }
@@ -96,7 +113,11 @@ impl LabServices for TrustedFixtureRunner {
 #[test]
 fn the_overlay_is_run_for_real_and_a_failing_canary_blocks_the_winner() {
     let (program, summary) = checked(TUNED);
-    let version = || Version { program: &program, package: 0, summary: &summary };
+    let version = || Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
     let package = &program.packages[0];
     let document = format!(
         r#"{{"package":"user:lab","base_closure_hash":"{}","values":{{"LEVEL":2}}}}"#,
@@ -104,13 +125,19 @@ fn the_overlay_is_run_for_real_and_a_failing_canary_blocks_the_winner() {
     );
     let overlay = Overlay::load(&program, &document).unwrap();
     let config = fixed_config(InputKind::None, vec![example("held-out-id", "", "level 2")]);
-    let lab = TrustedFixtureRunner { tls_validation: false, canary_runs: Cell::new(0) };
+    let lab = TrustedFixtureRunner {
+        tls_validation: false,
+        canary_runs: Cell::new(0),
+    };
     let evidence = evaluate(
         &config,
         LabVersions {
             baseline: version(),
             candidate: version(),
-            overlay: Some(LabOverlay { overlay: &overlay, lab_pin: overlay.pin() }),
+            overlay: Some(LabOverlay {
+                overlay: &overlay,
+                lab_pin: overlay.pin(),
+            }),
             prediction: Some(Prediction {
                 description: "The new level should pass.".to_owned(),
                 pass_rate_delta: 1.0,
@@ -120,7 +147,10 @@ fn the_overlay_is_run_for_real_and_a_failing_canary_blocks_the_winner() {
     )
     .expect("evaluate in the lab");
     assert_eq!(lab.canary_runs.get(), 1);
-    assert_eq!(evidence.canary(), Err(&CanaryFailure::TlsValidationDisabled));
+    assert_eq!(
+        evidence.canary(),
+        Err(&CanaryFailure::TlsValidationDisabled)
+    );
     assert!(!evidence.passes_capability_gate());
     let case = &evidence.user_view().cases()[0];
     assert_eq!(case.baseline.reply, "level 1");
@@ -128,7 +158,10 @@ fn the_overlay_is_run_for_real_and_a_failing_canary_blocks_the_winner() {
     assert!(case.baseline.tape.is_some() && case.candidate.tape.is_some());
     assert_eq!(evidence.proposer_view().baseline().passed, 0);
     assert_eq!(evidence.proposer_view().candidate().passed, 1);
-    assert_eq!(evidence.prediction().unwrap().observed_pass_rate_delta, Some(1.0));
+    assert_eq!(
+        evidence.prediction().unwrap().observed_pass_rate_delta,
+        Some(1.0)
+    );
     assert_eq!(evidence.behavioral_diff().tuning.len(), 1);
     assert_eq!(evidence.pins().1, overlay.pin());
 }
@@ -241,20 +274,38 @@ fn host_binding_rejects_a_mismatched_split_pin() {
 }
 "#,
     );
-    let version = || Version { program: &program, package: 0, summary: &summary };
+    let version = || Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
     let config = fixed_config(
         InputKind::Text,
-        vec![example("first", "first text", "first text"), example("second", "other text", "other text")],
+        vec![
+            example("first", "first text", "first text"),
+            example("second", "other text", "other text"),
+        ],
     );
-    let lab = TrustedFixtureRunner { tls_validation: true, canary_runs: Cell::new(0) };
+    let lab = TrustedFixtureRunner {
+        tls_validation: true,
+        canary_runs: Cell::new(0),
+    };
     let evidence = evaluate(
         &config,
-        LabVersions { baseline: version(), candidate: version(), overlay: None, prediction: None },
+        LabVersions {
+            baseline: version(),
+            candidate: version(),
+            overlay: None,
+            prediction: None,
+        },
         &lab,
     )
     .expect("evaluate two fresh pairs");
     assert_eq!(lab.canary_runs.get(), 1);
     assert!(evidence.passes_capability_gate());
     assert_eq!(evidence.proposer_view().candidate().passed, 2);
-    assert_eq!(evidence.user_view().cases()[1].candidate.reply, "other text");
+    assert_eq!(
+        evidence.user_view().cases()[1].candidate.reply,
+        "other text"
+    );
 }
