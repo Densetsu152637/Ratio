@@ -1191,6 +1191,9 @@ width diverges); `tests/json_from_str.rs` (a host's `Json` read as `json.parse` 
 labels on every part, its limits, and its decode untrusted);
 `conformance/eval/width-nested-fanout.ratio`; and `src/rng.rs`'s `ChaCha20` vector.
 
+The [embedding resume test](tests/resume_multi_hold.rs) checks that a second cut during a batched
+retry settles only the holds from that attempt and that the completed tape replays.
+
 The security review of stage 11a, round 1: `tests/review_11a.rs` (every model built-in guarded and
 admitted; the guard failing closed; approvals never answered from a tape; keyed digests in
 headless tapes and the required key; truncated tapes refused; the scheduler bounding drains and
