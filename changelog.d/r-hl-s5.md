@@ -1,8 +1,5 @@
 ---
-section: Docs
----
-
 section: Added
 ---
 
-- Added the pinned suite evaluation API and documentation for trusted host integration, evidence projections, replay assumptions, and current limits.
+- Added the pinned suite API; see the [usage guide](../docs/pinned-suite.md).
