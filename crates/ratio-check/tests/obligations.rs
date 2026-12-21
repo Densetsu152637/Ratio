@@ -650,7 +650,10 @@ fn one(s: Str) -> Int {
             errs.iter().any(|e| e.contains("C0062")),
             "`{body}` must be refused as a harness flow: {errs:?}\n{source}"
         );
-        if let Some(list) = body.strip_suffix("[0]").filter(|list| list.starts_with('[')) {
+        if let Some(list) = body
+            .strip_suffix("[0]")
+            .filter(|list| list.starts_with('['))
+        {
             assert!(
                 checked.diagnostics.iter().any(|diag| {
                     diag.code == Code::ObligationUnmet
