@@ -10,8 +10,7 @@ use ratio_eval::host::{EffectKey, Host, ToolClass, ToolInvocation, ToolOutcome};
 use ratio_eval::scripted::{Behaviour, ScriptedHost};
 use ratio_eval::tape::{
     RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError,
-    TapeHost,
-    TapeSink,
+    TapeHost, TapeSink,
 };
 use ratio_eval::{CancelToken, Limits, Outcome, Prepared, Value};
 
@@ -81,7 +80,11 @@ fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 fn through_winner_steps(recording: &str, winner: usize) -> String {
     let mut lines = Vec::new();
     for line in recording.lines() {
-        assert_ne!(field(line, "ev"), Some("race_won"), "winner must have completed");
+        assert_ne!(
+            field(line, "ev"),
+            Some("race_won"),
+            "winner must have completed"
+        );
         lines.push(line);
         if field(line, "ev") == Some("steps")
             && field(line, "branch").is_some_and(|branch| branch.ends_with(&format!(".b{winner}")))
@@ -124,7 +127,10 @@ fn resume_cut(
     assert!(tape.live());
     assert_eq!(tape.divergence(), None);
     let events = sink.0.lock().unwrap().clone();
-    assert_eq!(events.first().and_then(|line| field(line, "ev")), Some("resume"));
+    assert_eq!(
+        events.first().and_then(|line| field(line, "ev")),
+        Some("resume")
+    );
     assert!(tape.tape().starts_with(prefix), "resume rewrote its prefix");
     (host, events, open_keys)
 }
@@ -137,7 +143,11 @@ fn resume(
 ) -> (Arc<ScriptedHost>, Vec<String>, Vec<String>) {
     let result = resume_cut(program, prefix, seed, open_count);
     assert_eq!(
-        result.1.iter().filter(|line| field(line, "ev") == Some("race_won")).count(),
+        result
+            .1
+            .iter()
+            .filter(|line| field(line, "ev") == Some("race_won"))
+            .count(),
         1,
     );
     result
@@ -167,7 +177,12 @@ fn main() -> Str {{
             assert!(host.asked().is_empty(), "{loser} escaped for seed {seed}");
             let outputs = host.events();
             assert_eq!(outputs.len(), 1, "{loser}, seed {seed}");
-            assert!(outputs[0].args.iter().any(|(_, value)| value.as_text() == Some("survived")));
+            assert!(
+                outputs[0]
+                    .args
+                    .iter()
+                    .any(|(_, value)| value.as_text() == Some("survived"))
+            );
             assert!(
                 events.iter().all(|line| field(line, "ev") != Some("issue")),
                 "{loser}, seed {seed}: {events:?}",
@@ -200,7 +215,10 @@ fn main() -> Str {
 
     for seed in 0..16 {
         let (host, events, keys) = resume(&program, &prefix, seed, 1);
-        assert!(host.seen().is_empty(), "cancelled call reissued for seed {seed}");
+        assert!(
+            host.seen().is_empty(),
+            "cancelled call reissued for seed {seed}"
+        );
         let outcomes: Vec<_> = events
             .iter()
             .filter(|line| field(line, "ev") == Some("ended"))
@@ -209,7 +227,10 @@ fn main() -> Str {
         assert_eq!(outcomes, [(Some(keys[0].as_str()), Some("interrupted"))]);
         assert!(events.iter().all(|line| field(line, "ev") != Some("issue")));
     }
-    assert!(!stale.answer(true, false), "an old approval callback was accepted");
+    assert!(
+        !stale.answer(true, false),
+        "an old approval callback was accepted"
+    );
 }
 
 fn child_skipped(line: &str, parent: &str) -> bool {
@@ -226,8 +247,15 @@ fn cut_before_child_skips(recording: &str, point: &str) -> (String, String) {
             continue;
         }
         let parent = field(line, "branch").expect("cancellation has a branch");
-        if lines[index + 1..].iter().any(|line| child_skipped(line, parent)) {
-            assert!(!lines[..index].iter().any(|line| child_skipped(line, parent)));
+        if lines[index + 1..]
+            .iter()
+            .any(|line| child_skipped(line, parent))
+        {
+            assert!(
+                !lines[..index]
+                    .iter()
+                    .any(|line| child_skipped(line, parent))
+            );
             return (lines[..=index].join("\n"), parent.to_owned());
         }
     }
@@ -277,7 +305,11 @@ fn main() -> Str {{
         let program = support::prepared(&source);
         let original = host();
         let recording = recorded(&program, &original);
-        assert_eq!(original.events().len(), 1, "{point}: missing recorded child emit");
+        assert_eq!(
+            original.events().len(),
+            1,
+            "{point}: missing recorded child emit"
+        );
         assert_eq!(original.seen().len(), 1, "{point}: a queued child ran");
         let (prefix, parent) = cut_before_child_skips(&recording, point);
 
@@ -290,11 +322,18 @@ fn main() -> Str {{
                     && field(line, "key") == Some(keys[0].as_str())
                     && field(line, "outcome") == Some("interrupted")
             }));
-            assert!(host.seen().is_empty(), "{point}, seed {seed}: child tool ran");
-            assert!(host.events().is_empty(), "{point}, seed {seed}: child emitted live");
+            assert!(
+                host.seen().is_empty(),
+                "{point}, seed {seed}: child tool ran"
+            );
+            assert!(
+                host.events().is_empty(),
+                "{point}, seed {seed}: child emitted live"
+            );
             assert!(
                 !joined.iter().any(|line| {
-                    field(line, "ev") == Some(point) && field(line, "branch") == Some(parent.as_str())
+                    field(line, "ev") == Some(point)
+                        && field(line, "branch") == Some(parent.as_str())
                 }),
                 "{point}, seed {seed}: cancellation was recorded twice",
             );
@@ -338,14 +377,14 @@ fn main() -> Str { race { outer(); "winner" } }
     let digest = field(lines[ended], "digest").expect("discarded reply digest");
     let entry = ended - 1;
     assert_eq!(field(lines[entry], "e"), Some(key));
-    assert!(lines[..entry].iter().any(|line| {
-        field(line, "ev") == Some("reparent") && field(line, "key") == Some(key)
-    }));
+    assert!(
+        lines[..entry].iter().any(|line| {
+            field(line, "ev") == Some("reparent") && field(line, "key") == Some(key)
+        })
+    );
     let complete = lines[..entry]
         .iter()
-        .find(|line| {
-            field(line, "ev") == Some("complete") && field(line, "key") == Some(key)
-        })
+        .find(|line| field(line, "ev") == Some("complete") && field(line, "key") == Some(key))
         .expect("recorded drain charge");
     assert!(complete.contains("\"tool_calls\":1"), "{complete}");
 
@@ -462,9 +501,11 @@ fn main() -> Str {
     assert!(second_host.operations().is_empty());
     assert!(second_host.model_calls().is_empty());
     assert!(second_host.events().is_empty());
-    assert!(second_append.iter().all(|line| {
-        !matches!(field(line, "ev"), Some("admit" | "issue" | "ended"))
-    }));
+    assert!(
+        second_append
+            .iter()
+            .all(|line| { !matches!(field(line, "ev"), Some("admit" | "issue" | "ended")) })
+    );
 
     let joined = format!("{second_prefix}\n{}", second_append.join("\n"));
     let completions: Vec<_> = joined
