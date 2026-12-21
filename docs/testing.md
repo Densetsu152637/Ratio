@@ -124,6 +124,22 @@ The recorded tape is replayed against a fresh testing host under a permuted comp
 the outcome, the step total and every recorded decision must agree, else the test fails as
 `nondeterministic` with the divergence.
 
+### Resume checks (S6 draft)
+
+The planned S6 runner extension samples unfinished tape prefixes from ordinary synthetic tests
+and the replay conformance cases, restores a fresh testing host from state captured at each cut,
+and checks that calls already started at that cut are not started again except where the resume
+policy explicitly permits reissue. It checks deterministic terminal results, verifies and replays
+joined tapes under permuted completion order, and probes a second resume from joined material.
+Short tapes are intended to sample each unfinished prefix; longer tapes use a deterministic
+bounded sample. These are in-process scripted checks: they do not restart a daemon or use real
+models, external tools, or production side effects.
+
+**Status:** this description is a draft pending S6 implementation and integration review. The
+automatic checks, actual sampling counts, covered line kinds, and pass/fail results are not yet
+verified on this revision. The existing replay test described above remains the current documented
+behavior until that review is complete. RH-16 daemon restart validation remains separate.
+
 ## `ratio eval`: scored suites
 
 ```sh
