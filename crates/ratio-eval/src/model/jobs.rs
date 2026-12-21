@@ -7,6 +7,7 @@ mod judge;
 mod many;
 mod rank;
 mod rated;
+mod refinement;
 mod reason;
 mod reply_json;
 mod request;
