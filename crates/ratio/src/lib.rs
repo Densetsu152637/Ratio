@@ -66,8 +66,8 @@ pub use ratio_ir::{IR_VERSION, LowerError, lower, lower_tests};
 /// evaluator of the pure language).
 pub use ratio_eval as interp;
 pub use ratio_eval::{
-    CancelToken, Evaluation, Finished, Labels, Limits, Outcome, Prepared, RtError, Value, block_on,
-    evaluate, prepare,
+    CancelToken, Evaluation, Finished, Image, Labels, Limits, Outcome, Prepared, RtError, Value,
+    block_on, evaluate, prepare,
 };
 
 /// This library's version (the `ratio-lang` package's), as `ratio --version` prints it.
@@ -112,6 +112,8 @@ pub use ratio_eval::prompt;
 pub use ratio_eval::prompt::{Rendered, render_prompt};
 pub use ratio_ir::texts;
 pub use ratio_ir::texts::{ConstText, TextKind, constant_texts};
+
+pub mod vision;
 
 /// Stage 23 (Ratio's part): the built-in packages `std:<name>` embedded from `std/`, and the
 /// registry a loader takes for them.

@@ -72,6 +72,7 @@ pub mod suite;
 pub mod tape;
 pub mod testing;
 mod value;
+pub mod vision;
 pub mod work;
 
 #[cfg(feature = "host-tests")]
