@@ -23,3 +23,19 @@ fn rank_one_sample(p: Prompt) -> Scored<Int> {
   think.best_of(1, || 1, early_stop: true, good_enough: 0.9,
     score: |candidate| review.confidence)
 }
+
+fn stop_on_counter_after_model_step(p: Prompt) -> Iterated<Float> {
+  let review = model.generate_as::<Review>(p)
+  think.until(0.0, step: |value| review.confidence,
+    stop: { max_rounds: 3, until: |round| round.round >= 2 })
+}
+
+fn stop_on_aliased_counter_with_model_score(p: Prompt) -> Iterated<Int> {
+  let review = model.generate_as::<Review>(p)
+  think.until(0, step: |count| count + 1,
+    stop: { max_rounds: 3, until: |round| {
+      let current = round
+      current.round >= 2
+    } },
+    score: |count| review.confidence)
+}
