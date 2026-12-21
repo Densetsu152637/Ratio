@@ -103,6 +103,7 @@ use std::time::{Duration, Instant};
 
 use json::J;
 use prefix::{OpenCall, Verification};
+use recording_sink::SinkState;
 
 use crate::frame::{
     Amounts, BudgetKind, Caps, Card, FrameCtx, Ledgers, ModelCall, NodeId, Prices, Structured,
@@ -1881,6 +1882,11 @@ pub trait Tape: Send + Sync {
     }
     /// Appends a scheduling event to the turn sequence (record mode).
     fn record(&self, ev: Event);
+    /// Whether a private host call may launch after recording its write-ahead event.
+    /// Streaming recorders must return false once the sink loses any part of the turn.
+    fn private_launch_available(&self) -> bool {
+        true
+    }
     /// An output-only effect (in `full` mode, a digest-only entry; in replay, checked).
     fn output(&self, ev: &RatioEvent);
     /// An input-bearing effect was answered (record mode: its entry; a drained call's
@@ -2207,7 +2213,7 @@ pub use recording_sink::TapeSink;
 
 #[derive(Default)]
 struct Recording {
-    sink: Option<Arc<dyn TapeSink>>,
+    sink: SinkState,
     /// The size limit was reached: recording stopped, and the tape refuses replay.
     truncated: bool,
     max_bytes: usize,
@@ -2267,20 +2273,16 @@ impl TapeHost {
     /// Records the turn `inner` answers.
     #[must_use]
     pub fn record(inner: Arc<dyn Host>, opts: RecordOptions) -> TapeHost {
-        Self::recording(inner, opts, None)
+        Self::recording(inner, opts, SinkState::InMemory)
     }
 
     /// Records a turn in memory while streaming its lines to a durable sink.
     #[must_use]
     pub fn record_to(inner: Arc<dyn Host>, opts: RecordOptions, sink: Arc<dyn TapeSink>) -> Self {
-        Self::recording(inner, opts, Some(sink))
+        Self::recording(inner, opts, SinkState::Streaming(sink))
     }
 
-    fn recording(
-        inner: Arc<dyn Host>,
-        opts: RecordOptions,
-        sink: Option<Arc<dyn TapeSink>>,
-    ) -> Self {
+    fn recording(inner: Arc<dyn Host>, opts: RecordOptions, sink: SinkState) -> Self {
         Self {
             inner,
             complete_resume: false,
@@ -3359,6 +3361,11 @@ impl TapeHost {
 }
 
 impl Tape for TapeHost {
+    fn private_launch_available(&self) -> bool {
+        let recording = lock(&self.rec);
+        matches!(recording.sink, SinkState::InMemory) || recording.stream_intact()
+    }
+
     fn replaying(&self) -> bool {
         self.loaded().is_some()
     }
@@ -3646,9 +3653,9 @@ impl Tape for TapeHost {
         ]);
         let mut r = lock(&self.rec);
         let header = header.text();
-        if r.header.replace(header.clone()).is_some() {
+        if r.header.replace(header.clone()).is_some() && matches!(r.sink, SinkState::Streaming(_)) {
             // One tape host writes one turn to its sink.
-            r.sink = None;
+            r.sink = SinkState::Lost;
         }
         r.publish(&header);
     }

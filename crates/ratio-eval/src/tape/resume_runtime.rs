@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::prefix::OpenCall;
+use super::recording_sink::SinkState;
 use super::{Event, Loaded, Tape, TapeHost, lock, open};
 use crate::{
     EffectRequest,
@@ -95,6 +96,7 @@ impl TapeHost {
             let sequence = first + index as u64;
             let line = event.to_j(sequence).text();
             if !Self::room(&mut recording, line.len().saturating_mul(2)) {
+                recording.sink = SinkState::Lost;
                 let error = "the tape has no room for the resume switch".to_owned();
                 self.diverge(error.clone());
                 return Err(error);
@@ -103,6 +105,7 @@ impl TapeHost {
         }
         for (_, line, _) in &batch {
             if let Err(error) = resume.sink.append(line) {
+                recording.sink = SinkState::Lost;
                 let message = format!("the resume switch could not be stored: {error}");
                 self.diverge(message.clone());
                 return Err(message);
@@ -113,7 +116,7 @@ impl TapeHost {
             recording.lines.push(line);
             recording.events.push(event);
         }
-        recording.sink = Some(resume.sink.clone());
+        recording.sink = SinkState::Streaming(resume.sink.clone());
         drop(recording);
         for frame in std::mem::take(&mut cursor.frames) {
             match frame {
