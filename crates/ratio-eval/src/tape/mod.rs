@@ -43,6 +43,7 @@
 //! {"seq":n,"ev":"sleep","branch":"<path>","effects":e,"steps":s,"us":t}   a sleep or backoff
 //! {"seq":n,"ev":"resume","us":t}                                 a resumed turn's join
 //! {"seq":n,"ev":"interrupted","key":"<key>","how":"answered"|"failed"|"reissued"}
+//! {"seq":n,"ev":"agent_refuse","key":"<key>","limiter":"<frame>"}
 //! {"seq":n,"ev":"honoured","key":"<key>"}                        a prefix approval honoured
 //! {"seq":n,"ev":"ended","key":"<key>","outcome":"interrupted"}  a cancelled open call
 //! ```
@@ -69,6 +70,7 @@
 //! its recorded labels and those the replaying host's source rules give it
 //! ([`Host::source_labels`]): replay can add labels, never remove them.
 
+mod agent_refusal;
 pub(crate) mod codec;
 pub(crate) mod json;
 pub(crate) mod open;
@@ -333,6 +335,7 @@ fn event_fields(ev: &Event) -> Vec<&str> {
             key, frame, kind, ..
         } => vec![key, frame, kind],
         Event::Issue { key, builtin } => vec![key, builtin],
+        Event::AgentRefuse { key, limiter } => vec![key, limiter],
         Event::Timer { branch, .. } | Event::Sleep { branch, .. } => vec![branch],
         Event::Interrupted { key, how } => vec![key, how],
         Event::Honoured { key } => vec![key],
@@ -713,6 +716,11 @@ pub enum Event {
         /// The cascade node `frame` names refused it itself (not an ancestor).
         by_cap: bool,
     },
+    /// A spawn refused before issue by the configured agent cap of a frame (version 10).
+    AgentRefuse {
+        key: String,
+        limiter: String,
+    },
     Complete {
         key: String,
         actual: AmountsRec,
@@ -917,6 +925,7 @@ impl Event {
     fn since_version_10(&self) -> bool {
         match self {
             Event::Issue { .. }
+            | Event::AgentRefuse { .. }
             | Event::Timer { .. }
             | Event::Sleep { .. }
             | Event::Resume { .. }
@@ -934,6 +943,7 @@ impl Event {
             Event::Cap { .. } => "cap",
             Event::Wait { .. } => "wait",
             Event::Refuse { .. } => "refuse",
+            Event::AgentRefuse { .. } => "agent_refuse",
             Event::Complete { .. } => "complete",
             Event::Steps { .. } => "steps",
             Event::CancelPoint { .. } => "cancel",
@@ -976,6 +986,7 @@ impl Event {
             }
             Event::Wait { .. }
             | Event::Refuse { .. }
+            | Event::AgentRefuse { .. }
             | Event::Complete { .. }
             | Event::Issue { .. }
             | Event::Honoured { .. }
@@ -1070,6 +1081,10 @@ impl Event {
                 if *by_cap {
                     put(m, "by", jstr("cap"));
                 }
+            }
+            Event::AgentRefuse { key, limiter } => {
+                put(m, "key", jstr(key));
+                put(m, "limiter", jstr(limiter));
             }
             Event::Complete { key, actual } => {
                 put(m, "key", jstr(key));
@@ -1322,6 +1337,10 @@ impl Event {
                     Some(J::Str(b)) if b == "cap" => true,
                     Some(_) => return Err(r.bad()),
                 },
+            },
+            "agent_refuse" => Event::AgentRefuse {
+                key: r.s("key")?,
+                limiter: r.s("limiter")?,
             },
             "complete" => Event::Complete {
                 key: r.s("key")?,
@@ -1912,6 +1931,14 @@ pub trait Tape: Send + Sync {
     fn replayed_agent_admission(&self, _key: &EffectKey) -> Option<bool> {
         None
     }
+    /// The opened frame that refused this spawn, if a refusal was recorded.
+    fn replayed_agent_refusal(&self, _key: &EffectKey) -> Option<&str> {
+        None
+    }
+    /// Checks and consumes a recorded spawn refusal. A marker may be consumed only once.
+    fn consume_agent_refusal(&self, _key: &EffectKey, _limiter: &str) -> bool {
+        false
+    }
     /// The recorded cancellation point of a branch (replay).
     fn cancel_point(&self, branch: &str) -> Option<(u64, u64)>;
     /// Where a branch's timeout scope fired (replay).
@@ -2161,6 +2188,7 @@ struct Loaded {
     /// The room each frame opens with in replay, by its path (see [`Tape::frame_room`]).
     rooms: HashMap<String, Caps>,
     issued_operations: HashSet<String>,
+    agent_refusals: HashMap<String, String>,
     portable_delegation_sites: HashSet<String>,
     cancels: HashMap<String, (u64, u64)>,
     timeouts: HashMap<(String, u32), (u64, u64)>,
@@ -2224,6 +2252,7 @@ struct ReplayState {
     diverged: Option<String>,
     rng: u64,
     outputs_seen: Vec<String>,
+    agent_refusals_seen: HashSet<String>,
     /// The usage each replayed stream was taped with, by its effect key: what the replay must
     /// charge it.
     stream_usage: std::collections::HashMap<String, crate::host::Usage>,
@@ -2329,8 +2358,7 @@ impl TapeHost {
             rep: Mutex::new(ReplayState {
                 diverged,
                 rng: opts.permute.unwrap_or(0) | 1,
-                outputs_seen: Vec::new(),
-                stream_usage: std::collections::HashMap::new(),
+                ..ReplayState::default()
             }),
             resume: None,
             program: Mutex::new(None),
@@ -3797,6 +3825,37 @@ impl Tape for TapeHost {
         (issued || !self.resuming()).then_some(issued)
     }
 
+    fn replayed_agent_refusal(&self, key: &EffectKey) -> Option<&str> {
+        self.loaded()?
+            .agent_refusals
+            .get(&key.to_string())
+            .map(String::as_str)
+    }
+
+    fn consume_agent_refusal(&self, key: &EffectKey, limiter: &str) -> bool {
+        let key = key.to_string();
+        let matches = self
+            .loaded()
+            .and_then(|loaded| loaded.agent_refusals.get(&key))
+            .map(String::as_str)
+            == Some(limiter);
+        let consumed = matches
+            && if self.resuming() {
+                self.consume_prefix_event(&Event::AgentRefuse {
+                    key: key.clone(),
+                    limiter: limiter.to_owned(),
+                })
+            } else {
+                lock(&self.rep).agent_refusals_seen.insert(key.clone())
+            };
+        if !consumed {
+            self.diverge(format!(
+                "the agent refusal at `{key}` is missing, differs, or was already consumed"
+            ));
+        }
+        consumed
+    }
+
     fn completed_named(&self, key: &str) -> Option<Amounts> {
         let l = self.loaded()?;
         let a = l.completed.get(key).copied();
@@ -4084,6 +4143,17 @@ impl Tape for TapeHost {
         };
         if let Some(d) = self.divergence() {
             return Err(d);
+        }
+        if !self.resuming() && !l.agent_refusals.is_empty() {
+            let replay = lock(&self.rep);
+            if let Some(key) = l
+                .agent_refusals
+                .keys()
+                .filter(|key| !replay.agent_refusals_seen.contains(*key))
+                .min()
+            {
+                return Err(format!("the agent refusal at `{key}` was not replayed"));
+            }
         }
         match &l.reply {
             None if self.resuming() => Err("the resumed turn ended before its live switch".into()),
@@ -4479,6 +4549,9 @@ fn index(l: &mut Loaded) {
                     l.portable_delegation_sites.insert(site.to_owned());
                 }
             }
+            Event::AgentRefuse { key, limiter } => {
+                l.agent_refusals.insert(key.clone(), limiter.clone());
+            }
             Event::Wait { .. }
             | Event::CacheLeave { .. }
             | Event::Timer { .. }
@@ -4813,6 +4886,9 @@ impl<'a> Walk<'a> {
                 model,
                 by_cap,
             } => self.refuse(i, (key, frame, which), model.as_ref(), *by_cap),
+            Event::AgentRefuse { key, limiter } => {
+                agent_refusal::check_ancestry(i, key, limiter, &self.l.root, &self.nodes)
+            }
             Event::Complete { key, actual } => self.complete(i, key, actual.0),
             Event::Ended {
                 key,
@@ -5275,6 +5351,7 @@ fn verify(
     if l.reply.as_deref().is_some_and(|r| r.starts_with("seq:")) {
         return Err("the turn sequence is not numbered in order".to_owned());
     }
+    agent_refusal::check_conflicts(l)?;
     check_streams(l)?;
     let mut walk = Walk::new(l, rooms);
     // The version 10 rules, and the entries in their places among the events.
