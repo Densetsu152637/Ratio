@@ -275,7 +275,28 @@ fn assert_interrupted(program: &Prepared, outcome: Outcome) {
     );
 }
 
-fn resume_issued(builtin: &str, committed: bool) {
+#[derive(Clone, Copy, Debug)]
+enum Evidence {
+    Committed,
+    Missing,
+    WrongTask,
+    WrongIssue,
+}
+
+impl Evidence {
+    fn journal_record(self, mut attempt: Attempt) -> Option<Attempt> {
+        match self {
+            Self::Committed => {}
+            Self::Missing => return None,
+            Self::WrongTask => attempt.task = "different-review".to_owned(),
+            Self::WrongIssue => attempt.issue += 1,
+        }
+        Some(attempt)
+    }
+}
+
+fn resume_issued(builtin: &str, evidence: Evidence) {
+    let committed = matches!(evidence, Evidence::Committed);
     let program = prepared();
     let source_log = Arc::new(IssueLog::default());
     let original = host(&program, source_log.clone());
@@ -317,7 +338,7 @@ fn resume_issued(builtin: &str, committed: bool) {
     let resumed_host = host(&program, continuation.clone());
     let resolver = Arc::new(RecoveryJournal {
         program: program.clone(),
-        answer: committed.then_some(source_attempt),
+        answer: evidence.journal_record(source_attempt),
         issued_at: source_issue,
         lookups: Mutex::default(),
     });
@@ -368,27 +389,38 @@ fn resume_issued(builtin: &str, committed: bool) {
     } else {
         assert!(
             live_ops.is_empty(),
-            "unexpected live operations: {live_ops:?}",
+            "unexpected live operations after {builtin} with {evidence:?}: {live_ops:?}",
         );
     }
 }
 
 #[test]
 fn issued_spawn_with_a_committed_answer_joins_the_original_task_once() {
-    resume_issued(SPAWN, true);
+    resume_issued(SPAWN, Evidence::Committed);
 }
 
 #[test]
 fn issued_spawn_without_a_committed_answer_stays_unknown() {
-    resume_issued(SPAWN, false);
+    resume_issued(SPAWN, Evidence::Missing);
 }
 
 #[test]
 fn issued_join_with_a_committed_answer_returns_the_original_report() {
-    resume_issued(JOIN, true);
+    resume_issued(JOIN, Evidence::Committed);
 }
 
 #[test]
 fn issued_join_without_a_committed_answer_stays_unknown() {
-    resume_issued(JOIN, false);
+    resume_issued(JOIN, Evidence::Missing);
+}
+
+#[test]
+fn same_key_journal_records_with_mismatched_identity_stay_unknown() {
+    for (builtin, evidence) in [
+        (SPAWN, Evidence::WrongIssue),
+        (JOIN, Evidence::WrongIssue),
+        (JOIN, Evidence::WrongTask),
+    ] {
+        resume_issued(builtin, evidence);
+    }
 }
