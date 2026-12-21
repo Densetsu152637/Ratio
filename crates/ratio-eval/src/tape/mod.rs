@@ -72,6 +72,7 @@
 pub(crate) mod codec;
 pub(crate) mod json;
 pub(crate) mod open;
+pub mod reconciliation;
 mod resumable;
 #[cfg(test)]
 mod variant_tests;
