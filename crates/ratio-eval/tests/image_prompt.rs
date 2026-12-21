@@ -67,7 +67,13 @@ fn run(
 }
 
 fn live(prepared: &Arc<Prepared>, args: [Value; 2], host: &Arc<ScriptedHost>) -> Finished {
-    run(prepared, args, host, Arc::clone(host) as Arc<dyn Host>, None)
+    run(
+        prepared,
+        args,
+        host,
+        Arc::clone(host) as Arc<dyn Host>,
+        None,
+    )
 }
 
 fn returned(prepared: &Prepared, finished: &Finished) -> String {
