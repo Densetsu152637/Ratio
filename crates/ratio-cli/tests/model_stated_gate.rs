@@ -119,8 +119,8 @@ fn callback_budget_source() -> String {
   think.check(1, [
 "#,
     );
-    // Reuse one check to exceed the callback-provenance budget with a small source file.
-    source.push_str(&"    clean,\n".repeat(4096));
+    // Exceed the 4,096 shared callback visits plus 32 extra visits without a large fixture.
+    source.push_str(&"    clean,\n".repeat(4_200));
     source.push_str("    clean\n  ])\n}\n");
     source
 }
