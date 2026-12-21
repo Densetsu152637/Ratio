@@ -75,11 +75,15 @@ rule when it helps decide the same gate.
   only when early stopping may take effect. An omitted `early_stop` or
   `good_enough`, literal `false` or `none` respectively, or a literal sample
   count of one or less rules it out. Other expressions may enable the gate.
+  In stopping callbacks, a direct read of `Round.round` is treated as computed,
+  including through a simple immutable alias of the round record. Nested
+  helpers may use a summary of the whole record, including the score.
 
-`W0903` means some lint checks for the file were incomplete. If the checker's
-gate-analysis budget runs out, lint skips `W0201` for that file and still runs
-independent lint checks. A general lint work limit can stop later checks
-while retaining findings already produced.
+`W0903` means some lint checks for the file were incomplete. When callback
+analysis exhausts its budget, lint omits `W0201` for unresolved callbacks and
+keeps findings from other callbacks and decision paths in the same file. A
+general lint work limit can stop later checks while retaining findings already
+produced.
 
 ## Refreshing the table
 
