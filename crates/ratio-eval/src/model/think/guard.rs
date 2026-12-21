@@ -109,7 +109,9 @@ impl Task for GuardTask {
             }
             Resume::Charged => Ok(TaskStep::Done(Value::bool(self.held).with_labels(labels))),
             Resume::Raised(e) => Err(e),
-            Resume::Value(_) => Err(bad(cx, "the loop guard resumed out of order", labels)),
+            Resume::Value(_) | Resume::RefinementBegan(_) => {
+                Err(bad(cx, "the loop guard resumed out of order", labels))
+            }
         }
     }
 }
