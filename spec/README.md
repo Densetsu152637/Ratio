@@ -41,6 +41,22 @@ the engine reads to cut every Lite frame's tools to the read tools.
 - Chapter 10: `C0065`, and the `conformance/dialect/` corpus.
 - **Compatibility.** Additive: no existing program changes unless it has a `dialect` header field.
 
+**Also in draft 0.52.** The static effect class `model` (R-RT/EFFECT, thought-language T1):
+an `effects: model` clause on a `fn` or a harness, checked statically. New checker code `C0066`;
+`effects` is contextual in a declaration head; no IR, tape, host or built-in change.
+
+- Chapter 02: `effects_clause` (`effects: IDENT`) after the return type of `fn_decl`,
+  `harness_decl` and `tool_decl`.
+- Chapter 03, *Effect classes*: the allow-list (the model calls of `model` and `think`, except
+  `think.clarify`, `think.formalise` and `model.loop`; the `control` reads `retry`, `cancelled`,
+  `budget_left` and `spent`; pure computation), reach through closures, helpers and harnesses,
+  no callable parameters and no harness values, the exposed class, and R-T5: a thought's output is
+  model-derived for `C0039` and `C0053` and every obligation applies to it unchanged. The sentence
+  "there is no effect annotation" is replaced.
+- Chapter 10: `C0066`.
+- **Compatibility.** Additive: `effects` stays a name everywhere but before a `:` in a declaration
+  head, and no existing program, IR hash or tape changes.
+
 **Changes in draft 0.51.** Obligations and invariants (R-HL/R6): an obligation check, not a
 verification. New checker codes `C0061` to `C0064` (`C0063` a warning, lint `obligation_guard`);
 the contextual keyword `obligation`; the attributes `@invariant` and `@exempt(check)`; the `meta`
