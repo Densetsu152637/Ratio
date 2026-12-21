@@ -2,5 +2,4 @@
 section: Added
 ---
 
-- An opt-in R6 checker pilot models write and edit gates as opaque tokens carrying their checked
-  arguments. The pilot has no executable lowering.
+- Add a test-only executable proof for opaque R6 write and edit argument checks. The opt-in pilot keeps production lowering closed.
