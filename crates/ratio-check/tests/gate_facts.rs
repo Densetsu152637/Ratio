@@ -112,3 +112,43 @@ fn accept_unconditionally(p: Prompt) -> Cascaded<Reply> {
         Stated::default()
     );
 }
+
+#[test]
+fn repeated_local_checks_use_the_provenance_of_each_call() {
+    let source = r#"
+type Reply = { score: Int }
+
+fn evaluate(p: Prompt) -> CheckReport {
+  let reply = model.generate_as::<Reply>(p)
+  let is_positive = |score: Int| score > 0
+  let positive: Check<Int> = { name: "positive local", run: is_positive }
+  let checks = [positive, positive, positive, positive, positive, positive, positive, positive]
+  let _ = think.check(1, checks)
+  let _ = think.check(reply.score, checks)
+  let _ = think.check(2, checks)
+  let _ = think.check(reply.score + 1, checks)
+  think.check(3, [{ name: "positive inline", run: |score| score > 0 }])
+}
+"#;
+
+    let checked = check(source);
+    let callbacks = &checked.tables[0].stated_callbacks;
+    let local_results: Vec<_> = source
+        .match_indices(", checks)")
+        .map(|(offset, _)| {
+            let start = offset + ", ".len();
+            let span = Key {
+                start,
+                end: start + "checks".len(),
+            };
+            callbacks
+                .get(&span)
+                .unwrap_or_else(|| panic!("missing local checks argument at {span:?}"))
+                .value
+        })
+        .collect();
+    assert_eq!(local_results, [false, true, false, true]);
+
+    let inline = key(source, r#"[{ name: "positive inline", run: |score| score > 0 }]"#);
+    assert_eq!(callbacks.get(&inline), Some(&Stated::default()));
+}
