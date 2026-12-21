@@ -101,7 +101,7 @@ pub(super) fn entry_origin(
         else {
             return None;
         };
-        (&*owner == package && &*key == expected).then_some(FrameOrigin::Entry {
+        (&*owner == package && *key == expected).then_some(FrameOrigin::Entry {
             package: owner,
             entry_hash,
             key,
