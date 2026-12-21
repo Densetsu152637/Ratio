@@ -14,13 +14,20 @@ use super::{
     ApprovalKind, ApprovalRequest, Countable, Labelled, ModelRef, ModelRequest, OpFamily,
     Operation, RatioEvent, ToolClass, ToolInvocation,
 };
+use crate::commitments::refinement::{BEGIN, COMMIT};
 use crate::frame::FrameCtx;
 use crate::machine::EffectRequest;
 use crate::value::Value;
 
 mod response;
 
-pub(crate) use response::{answer_mechanism, chat_tape_value, finish_name, response_value, value_response};
+pub(crate) use response::{
+    answer_mechanism, chat_tape_value, finish_name, locked_response_value, response_value,
+    value_response,
+};
+
+/// The internal model option binding a locked generation request to its snapshot.
+pub(crate) const REFINEMENT_OPTION: &str = "~refinement";
 
 /// What the checker's table says about a built-in.
 #[derive(Clone, Debug, Default)]
@@ -40,7 +47,7 @@ pub(crate) struct Traits {
 fn table() -> &'static HashMap<String, Traits> {
     static TABLE: OnceLock<HashMap<String, Traits>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        ratio_check::builtin_rules()
+        ratio_check::builtin_rules_with_internal()
             .into_iter()
             .map(|r| {
                 let t = Traits {
@@ -71,6 +78,12 @@ pub(crate) fn from_user(builtin: &str) -> bool {
 /// carries the call site's package as `package` (chapter 06; the host reads
 /// `[harness.settings."<package>"]`).
 fn injected(builtin: &str, index: usize) -> Option<Arc<str>> {
+    match (builtin, index) {
+        (BEGIN, 0) => return Some(Arc::from("fields")),
+        (COMMIT, 0) => return Some(Arc::from("receipt")),
+        (COMMIT, 1) => return Some(Arc::from("answer")),
+        _ => {}
+    }
     if crate::ratio_tools::answered_index(builtin) == Some(index) {
         // A dispatch's routed calls' results (R-HL/S1, `HOST_API_VERSION` 7).
         return Some(Arc::from("answered"));
@@ -358,6 +371,7 @@ fn operation_class(builtin: &str) -> ToolClass {
         | "commitments.propose"
         | "commitments.cas"
         | "commitments.supersede"
+        | COMMIT
         | "agents.merge"
         | "agents.worktree"
         | "session.update_plan"
@@ -485,6 +499,9 @@ fn op_call(req: &EffectRequest, builtin: Arc<str>, mut args: Vec<(Arc<str>, Valu
 pub(crate) fn classify(req: &EffectRequest) -> Call {
     let builtin = Arc::clone(&req.builtin);
     let b = &*builtin;
+    if matches!(b, BEGIN | COMMIT) {
+        return op_call(req, builtin, named_args(req));
+    }
     let Some(t) = traits(b) else {
         if output_only(b) {
             return event_call(req, builtin, named_args(req));
@@ -707,11 +724,23 @@ fn framed_call(
     spec: &crate::model::ModelSpec,
     builtin: Arc<str>,
     model: ModelRef,
-    args: Vec<(Arc<str>, Value)>,
+    mut args: Vec<(Arc<str>, Value)>,
 ) -> Call {
     use crate::model::CallKind;
+    let locked = spec.refinement_digest.is_some();
+    if locked && (spec.kind != CallKind::Generate || spec.schema.is_none()) {
+        return Call::Unknown(builtin);
+    }
+    if &*builtin == "model.generate_refined" {
+        // Selectors belong to the interpreter's commitment operations, not to either model call.
+        args.retain(|(name, _)| &**name != "refine");
+    }
     let max_tokens = max_tokens_of(&args);
-    let thinking_cap = thinking_cap_of(&req.frame, &args);
+    let thinking_cap = if locked {
+        Some(0)
+    } else {
+        thinking_cap_of(&req.frame, &args)
+    };
     let (dropped, mut options): (Vec<_>, Vec<_>) = args
         .into_iter()
         .partition(|(n, _)| FRAMED_INPUTS.contains(&&**n));
@@ -721,6 +750,12 @@ fn framed_call(
         .fold(crate::labels::Labels::NONE, |l, (_, v)| l | v.quick());
     if !inputs.is_empty() {
         options.push((Arc::from("~inputs"), Value::unit().with_labels(inputs)));
+    }
+    if let Some(digest) = spec.refinement_digest {
+        options.push((
+            Arc::from(REFINEMENT_OPTION),
+            Value::text(&crate::tape::hex(&digest)),
+        ));
     }
     let m = ModelRequest {
         builtin,
@@ -733,7 +768,7 @@ fn framed_call(
         temperature: spec.temperature,
         logprobs: spec.logprobs,
         raw: spec.raw,
-        require_schema: spec.require_schema,
+        require_schema: locked || spec.require_schema,
         secret: false,
         thinking_cap,
     };
@@ -742,5 +777,94 @@ fn framed_call(
         CallKind::Stream => Call::Stream(m),
         CallKind::StreamNext => Call::StreamNext,
         CallKind::StreamCancel => Call::StreamCancel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::stack::FrameStack;
+    use crate::frame::{Session, Settings};
+    use crate::host::CancelClass;
+    use crate::model::{CallKind, ModelSpec};
+
+    fn effect(builtin: &str, args: Vec<Option<Value>>) -> EffectRequest {
+        let frames = FrameStack::new(&Session::default(), 100);
+        EffectRequest {
+            builtin: Arc::from(builtin),
+            args,
+            site: ([0; 32], 0),
+            loc: ratio_ir::Loc::default(),
+            frame: frames.top().ctx.clone(),
+            branch: String::new(),
+            occurrence: 0,
+            in_defer: false,
+            model: None,
+            ratio_tools: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn refinement_operations_have_private_arguments_and_commit_drains() {
+        for (builtin, expected) in [(BEGIN, &["fields"][..]), (COMMIT, &["receipt", "answer"][..])] {
+            let req = effect(
+                builtin,
+                expected.iter().map(|_| Some(Value::unit())).collect(),
+            );
+            let Call::Op(op) = classify(&req) else {
+                panic!("expected a private commitment operation");
+            };
+            assert_eq!(op.family, OpFamily::Commitments);
+            assert_eq!(
+                op.args
+                    .iter()
+                    .map(|(name, _)| name.as_ref())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert!(op.rendered.is_empty());
+        }
+        assert_eq!(operation_class(BEGIN).class, CancelClass::Abort);
+        assert_eq!(operation_class(COMMIT).class, CancelClass::Drain);
+    }
+
+    #[test]
+    fn only_locked_generation_binds_snapshot_and_disables_thinking() {
+        let thinking = Value::record(vec![("budget_tokens", Value::int(51))]).unwrap();
+        let opts = Value::record(vec![("thinking", thinking.clone())]).unwrap();
+        let mut req = effect(
+            "model.generate_refined",
+            vec![None, Some(opts), Some(Value::text("private selector"))],
+        );
+        req.frame.settings = Arc::new(Settings {
+            thinking: Some(thinking),
+            ..Settings::default()
+        });
+        let mut spec = ModelSpec::control(CallKind::Generate);
+        spec.schema = Some(Arc::from("{}"));
+
+        req.model = Some(Arc::new(spec));
+        let Call::Model(free) = classify(&req) else {
+            panic!("expected the free model request");
+        };
+        assert!(arg(&free.options, "refine").is_none());
+        assert!(arg(&free.options, REFINEMENT_OPTION).is_none());
+        assert!(!free.require_schema);
+        assert_eq!(free.thinking_cap, Some(51));
+
+        Arc::get_mut(req.model.as_mut().unwrap())
+            .unwrap()
+            .refinement_digest = Some([0xab; 32]);
+        let Call::Model(locked) = classify(&req) else {
+            panic!("expected the locked model request");
+        };
+        assert!(arg(&locked.options, "refine").is_none());
+        assert!(locked.require_schema);
+        assert_eq!(locked.thinking_cap, Some(0));
+        let digest = model_digest_args(&locked);
+        assert_eq!(
+            arg(&digest, REFINEMENT_OPTION).and_then(Value::as_text),
+            Some("ab".repeat(32).as_str())
+        );
     }
 }

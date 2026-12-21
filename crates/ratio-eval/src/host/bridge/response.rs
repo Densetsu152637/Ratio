@@ -11,14 +11,44 @@ pub(crate) fn response_value(r: &host::ModelResponse) -> Value {
     let Some(m) = r.constrained else {
         return v;
     };
-    let mut fields = vec![("mechanism", Value::text(m.name()))];
+    Value::record(constrained_fields(&v, m)).unwrap_or(v)
+}
+
+/// The locked reply's tape record, with explicit evidence of normal completion and no tool calls.
+///
+/// # Errors
+///
+/// The reply did not finish normally, requested tool calls, did not enforce its schema, or
+/// could not be represented as a tape value.
+pub(crate) fn locked_response_value(r: &host::ModelResponse) -> Result<Value, host::HostError> {
+    if r.finish != host::Finish::Done || !r.tool_calls.is_empty() {
+        return Err(host::HostError::ModelFailed {
+            message: Labelled::new(
+                "locked generation did not finish normally without tool calls".to_owned(),
+                r.text.labels,
+            ),
+        });
+    }
+    let mechanism = r.constrained.ok_or_else(|| {
+        host::HostError::unsupported("locked generation requires an enforced schema")
+    })?;
+    let mut fields = constrained_fields(&tokens_value(r), mechanism);
+    fields.push(("~finish", Value::text(finish_name(r.finish))));
+    fields.push(("~tool_calls", Value::int(0)));
+    Value::record(fields).map_err(|_| host::HostError::Invalid {
+        message: "locked generation reply could not be recorded".to_owned(),
+    })
+}
+
+fn constrained_fields(v: &Value, mechanism: host::Mechanism) -> Vec<(&'static str, Value)> {
+    let mut fields = vec![("mechanism", Value::text(mechanism.name()))];
     if v.as_text().is_some() {
         fields.push(("text", v.clone()));
     } else {
         fields.push(("text", v.field("text").unwrap_or_default()));
         fields.push(("tokens", v.field("tokens").unwrap_or_default()));
     }
-    Value::record(fields).unwrap_or(v)
+    fields
 }
 
 /// The mechanism a taped or delivered model answer names (`None` when it names none).
@@ -228,5 +258,71 @@ pub(crate) fn value_response(v: &Value) -> host::ModelResponse {
         finish,
         constrained: answer_mechanism(v).ok().flatten(),
         tool_calls: taped_tool_calls(v),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::labels::Labels;
+
+    #[test]
+    fn locked_model_record_preserves_reply_and_explicit_completion_facts() {
+        let r = host::ModelResponse {
+            text: Labelled::new("{}".to_owned(), Labels::source(2)),
+            tokens: Some(vec![host::TokenLogprob {
+                token: "{}".to_owned(),
+                logprob: -1.0,
+                top: Vec::new(),
+            }]),
+            constrained: Some(host::Mechanism::Grammar),
+            ..host::ModelResponse::default()
+        };
+
+        let ordinary = response_value(&r);
+        assert!(ordinary.field("~finish").is_none());
+        assert!(ordinary.field("~tool_calls").is_none());
+
+        let locked = locked_response_value(&r).unwrap();
+        assert_eq!(
+            locked.field("~finish").as_ref().and_then(Value::as_text),
+            Some("stop")
+        );
+        assert_eq!(
+            locked.field("~tool_calls").as_ref().and_then(Value::as_int),
+            Some(0)
+        );
+        let restored = value_response(&locked);
+        assert_eq!(restored.constrained, r.constrained);
+        assert_eq!(restored.text.value, r.text.value);
+        assert_eq!(restored.text.labels, r.text.labels);
+        assert_eq!(restored.tokens, r.tokens);
+    }
+
+    #[test]
+    fn locked_model_records_reject_incomplete_or_unconstrained_replies() {
+        let mut r = host::ModelResponse {
+            constrained: Some(host::Mechanism::Native),
+            ..host::ModelResponse::default()
+        };
+        for finish in [
+            host::Finish::MaxTokens,
+            host::Finish::Cancelled,
+            host::Finish::ToolCalls,
+        ] {
+            r.finish = finish;
+            assert!(locked_response_value(&r).is_err());
+        }
+        r.finish = host::Finish::Done;
+        r.tool_calls.push(host::ToolCall::new(
+            "id",
+            "unexpected",
+            Labelled::new("{}".to_owned(), Labels::NONE),
+        ));
+        assert!(locked_response_value(&r).is_err());
+
+        r.tool_calls.clear();
+        r.constrained = None;
+        assert!(locked_response_value(&r).is_err());
     }
 }
