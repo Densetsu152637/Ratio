@@ -563,10 +563,14 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+#[cfg(not(feature = "r6-token-pilot"))]
+fn chapter_rules() -> Vec<ratio_check::BuiltinRules> {
+    ratio_check::builtin_rules()
+}
+
 #[cfg(feature = "r6-token-pilot")]
-fn audit_pilot_attributes(
-    mut rules: Vec<ratio_check::BuiltinRules>,
-) -> Vec<ratio_check::BuiltinRules> {
+fn chapter_rules() -> Vec<ratio_check::BuiltinRules> {
+    let mut rules = ratio_check::builtin_rules();
     let expected = [
         ("r6_token.check_write", "pure", "", ""),
         ("r6_token.check_edit", "pure", "", ""),
@@ -594,9 +598,7 @@ fn audit_pilot_attributes(
 #[test]
 fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
     let spec = chapter();
-    let rules = ratio_check::builtin_rules();
-    #[cfg(feature = "r6-token-pilot")]
-    let rules = audit_pilot_attributes(rules);
+    let rules = chapter_rules();
     let mut problems = Vec::new();
     let mut local = BTreeSet::new();
     let mut sinks = BTreeSet::new();
