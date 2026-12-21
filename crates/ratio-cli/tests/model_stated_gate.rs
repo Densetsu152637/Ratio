@@ -1,0 +1,96 @@
+//! Exercise the model-stated gate lint through the CLI's level and suppression controls.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command};
+
+const SOURCE: &str = r#"type Reply = { confidence: Float }
+
+fn open_gate(p: Prompt) -> Cascaded<Reply> {
+  model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+    accept: |r| r.value.confidence >= 0.8)
+}
+
+@allow(model_stated_gate)
+fn reviewed_gate(p: Prompt) -> Cascaded<Reply> {
+  model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+    accept: |r| r.value.confidence >= 0.8)
+}
+
+@allow(model_guard)
+fn reviewed_guard(p: Prompt) -> Cascaded<Reply> {
+  model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+    accept: |r| r.value.confidence >= 0.8)
+}
+
+@allow(model_stated_gate, model_guard)
+fn no_gate() -> Int {
+  1
+}
+"#;
+
+struct Package(PathBuf);
+
+impl Drop for Package {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.0.join("main.ratio"));
+        let _ = fs::remove_file(self.0.join("ratio-lint.json"));
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+#[test]
+fn gate_levels_respect_cli_config_and_item_allows() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("model-stated-gate-{}", process::id()));
+    fs::create_dir(&dir).expect("create lint package directory");
+    let package = Package(dir);
+    fs::write(package.0.join("main.ratio"), SOURCE).expect("write lint fixture");
+    fs::write(
+        package.0.join("ratio-lint.json"),
+        r#"{"levels":{"model_stated_gate":"deny"}}"#,
+    )
+    .expect("write lint configuration");
+
+    // Package levels apply to the open gate. CLI levels also apply to both reviewed gates.
+    for (args, exit, level, expected_lines) in [
+        (&["--no-config"][..], 0, "warn", &[5][..]),
+        (&[][..], 1, "deny", &[5][..]),
+        (&["--warn", "W0201"][..], 0, "warn", &[5, 11, 17][..]),
+        (&["--allow", "model_stated_gate"][..], 0, "allow", &[][..]),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ratio"))
+            .current_dir(&package.0)
+            .args(["lint", "--json"])
+            .args(args)
+            .arg(".")
+            .output()
+            .expect("the ratio binary runs");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(exit), "{args:?}: {stdout}{stderr}");
+        assert!(stderr.is_empty(), "{args:?}: {stderr}");
+
+        let gates: Vec<_> = stdout
+            .lines()
+            .filter(|line| line.contains(r#""code":"W0201""#))
+            .collect();
+        assert_eq!(gates.len(), expected_lines.len(), "{args:?}: {stdout}");
+        for (gate, line) in gates.iter().zip(expected_lines) {
+            assert!(gate.contains(&format!("\"line\":{line},")), "{args:?}: {gate}");
+            assert!(gate.contains(&format!("\"level\":\"{level}\"")), "{args:?}: {gate}");
+        }
+
+        let unused: Vec<_> = stdout
+            .lines()
+            .filter(|line| line.contains(r#""code":"W0901""#))
+            .collect();
+        assert_eq!(unused.len(), 1, "{args:?}: {stdout}");
+        assert!(unused[0].contains(r#""line":20,"#), "{args:?}: {unused:?}");
+        assert!(unused[0].contains(r#""level":"warn""#), "{args:?}: {unused:?}");
+        assert!(
+            unused[0].contains("`@allow(model_stated_gate)` silenced nothing here"),
+            "{args:?}: {unused:?}"
+        );
+    }
+}
