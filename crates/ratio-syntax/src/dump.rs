@@ -333,8 +333,17 @@ impl Dump {
             d.names(&decl.type_params);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
+            d.effects(decl.effects.as_ref());
             d.body(&decl.body, decl.where_.as_ref());
         });
+    }
+
+    /// `(effects CLASS)` for an item with an effect class (R-RT/EFFECT); nothing for one
+    /// without, so the dumps of programs that write none are unchanged.
+    fn effects(&mut self, class: Option<&Ident>) {
+        if let Some(class) = class {
+            self.node("effects", |d| d.name(class));
+        }
     }
 
     /// An item's body: its block, or `(where BLOCK WHERE-BLOCK)` when it has a `where`.
@@ -353,6 +362,7 @@ impl Dump {
             d.name(&decl.name);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
+            d.effects(decl.effects.as_ref());
             d.opt(decl.config.as_ref(), Self::record);
             d.body(&decl.body, decl.where_.as_ref());
         });

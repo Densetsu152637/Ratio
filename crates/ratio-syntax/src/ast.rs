@@ -155,7 +155,7 @@ pub struct ConstDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TuneDecl {
     pub evolvable: bool,
-    pub range: Expr,
+    pub range: Box<Expr>,
 }
 
 /// A function declaration: its type parameters, parameters, return type and body.
@@ -165,6 +165,9 @@ pub struct FnDecl {
     pub type_params: Vec<Ident>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
+    /// The static effect class after the return type, `effects: model` (R-RT/EFFECT): the
+    /// class's name as written; the checker refuses any name but `model`.
+    pub effects: Option<Ident>,
     pub body: Block,
     /// `where { let … }` after the body: `let` statements only.
     pub where_: Option<Block>,
@@ -176,6 +179,9 @@ pub struct HarnessDecl {
     pub name: Ident,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
+    /// The static effect class after the return type, `effects: model` (R-RT/EFFECT), as for
+    /// a function.
+    pub effects: Option<Ident>,
     /// The configuration record after `with`.
     pub config: Option<RecordLit>,
     pub body: Block,

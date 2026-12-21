@@ -3,6 +3,25 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## Unreleased
+
+### Added
+
+- The static effect class `model` (R-RT/EFFECT, spec draft 0.52): `fn f(…) -> T effects: model`
+  and `harness h(…) -> T effects: model with { … }`. The checker allows such a body, and
+  everything it uses, only the model calls of `model` and `think` (not `think.clarify`,
+  `think.formalise` or `model.loop`), the engine reads `retry`, `cancelled`, `budget_left` and
+  `spent`, and pure computation; it refuses every other effect (`session.stream`,
+  `memory.remember`, `state` writes, `think.clarify` and `agents.spawn` among them), a parameter
+  that holds a function or a harness, a harness value call and any class but `model` (`C0066`).
+  `Checked::effect_class` exposes each `fn`'s and harness's class (`EffectClass`). Additive: no
+  existing program, IR hash, tape or host field changes; a thought's output stays model-derived
+  for `C0039` and `C0053`, and obligations apply to it unchanged.
+
+- Typed tune declarations and closure-bound overlays (R-HL/S2). An evolvable tune needs a
+  package canary. Hosts can validate and pin overrides for integer, string, enum, and bounded
+  list values. The checker rejects invalid ranges, defaults, and protected uses (C0067).
+
 ## 0.8.0
 
 Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:

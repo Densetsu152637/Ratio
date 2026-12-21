@@ -161,6 +161,11 @@ pub fn evaluate_with(
 ///
 /// The host must obtain the exact approved pin from its native approval flow before creating
 /// an approved overlay.
+///
+/// # Errors
+///
+/// As [`evaluate_with`]. Also returns an error if the overlay does not match the
+/// entry closure or its values exceed the execution heap limit.
 #[allow(
     clippy::too_many_arguments,
     reason = "matches evaluate_with plus the selected overlay"

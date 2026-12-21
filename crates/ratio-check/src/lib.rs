@@ -29,6 +29,7 @@ mod call;
 mod check;
 mod diag;
 pub mod dialect;
+mod effect_class;
 mod effects;
 mod exhaust;
 mod expr;
@@ -51,6 +52,7 @@ mod types;
 pub use analysis::{Effects, Load, MAX_SITE_WORK, Summary, TrustSite};
 pub use builtins::{SETTING_KEY_MAX, SETTING_VALUE_MAX, TrustKind, is_setting_key};
 pub use diag::{Code, Diagnostic};
+pub use effect_class::EffectClass;
 pub use lint::MAX_ROUNDS;
 pub use obligation::{
     Guarantee, GuaranteeKind, NON_DECIDING, Verdict, Weakening, assumed_changes, weakenings,
@@ -108,6 +110,9 @@ pub struct Checked {
     /// opt-out or a canary.
     pub verdicts: Vec<Verdict>,
     summaries: HashMap<(ModuleId, usize), Summary>,
+    /// The static effect class of each `fn` and harness of the checked modules (chapter 03,
+    /// "Effect classes").
+    effect_classes: HashMap<(ModuleId, usize), EffectClass>,
     std_names: Vec<&'static str>,
     /// The name each built-in source gives each of its items, by [`Origin::Std`] index and item
     /// index (`None` for items that define no name).
@@ -135,6 +140,17 @@ impl Checked {
     #[must_use]
     pub fn summary(&self, module: ModuleId, index: usize) -> Option<&Summary> {
         self.summaries.get(&(module, index))
+    }
+
+    /// The static effect class of item `index` of module `module` (chapter 03, "Effect
+    /// classes"; R-RT/EFFECT): [`EffectClass::Model`] for a `fn` or harness declared
+    /// `effects: model` whose body the check found within the class, [`EffectClass::Any`] for
+    /// every other `fn` and harness (one with no class, or whose class was refused), and `None`
+    /// for other items and for modules not checked. A gate that needs a model-only thought
+    /// (`tune`, chapter 07) tests for `Some(EffectClass::Model)` on a clean check.
+    #[must_use]
+    pub fn effect_class(&self, module: ModuleId, index: usize) -> Option<EffectClass> {
+        self.effect_classes.get(&(module, index)).copied()
     }
 
     /// The JSON Schema of `t` (chapter 03, "Types are schemas").
@@ -259,6 +275,7 @@ fn check_budgeted(
     checker.signatures();
     checker.bodies();
     checker.effects();
+    checker.effect_classes();
     checker.finish_tables();
     let results = checker.analyse();
     checker.authored_rules(&results);
@@ -295,6 +312,7 @@ fn check_budgeted(
         guarantees: checker.guarantees,
         verdicts: checker.verdicts,
         summaries: results.summaries,
+        effect_classes: checker.effect_classes,
         std_names: std.iter().map(|m| m.name).collect(),
         std_items: std
             .iter()
@@ -397,6 +415,7 @@ pub fn check(loaded: &Loaded) -> Checked {
         guarantees: Vec::new(),
         verdicts: Vec::new(),
         summaries: HashMap::new(),
+        effect_classes: HashMap::new(),
         std_names: Vec::new(),
         std_items: Vec::new(),
         internal: Vec::new(),

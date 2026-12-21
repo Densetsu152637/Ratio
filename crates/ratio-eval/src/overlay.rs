@@ -85,6 +85,10 @@ pub struct ApprovedOverlay(Overlay);
 
 impl ApprovedOverlay {
     /// Match a loaded overlay against the host's previously approved identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ApprovalRequired` when the overlay's pin differs from `approved`.
     pub fn new(overlay: Overlay, approved: Pin) -> Result<Self, OverlayError> {
         if overlay.pin() != approved {
             return Err(OverlayError::ApprovalRequired);
@@ -129,6 +133,11 @@ pub enum Rebase {
 
 impl Overlay {
     /// Validate strict JSON against the named closure's compiled tune declarations.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the document is oversized or malformed, the package or closure
+    /// does not match, or a value violates its tune declaration.
     pub fn load(program: &Program, document: &str) -> Result<Self, OverlayError> {
         if document.len() > MAX_OVERLAY_BYTES {
             return Err(OverlayError::TooLarge);
@@ -173,6 +182,7 @@ impl Overlay {
     }
 
     /// Compare against another closure without changing the pinned overlay.
+    #[must_use]
     pub fn rebase(&self, program: &Program) -> Rebase {
         let validated = find_package(program, &self.package).and_then(|package| {
             validate(program, package, &self.values)?;
@@ -186,16 +196,19 @@ impl Overlay {
     }
 
     /// The package whose entry can use this overlay.
+    #[must_use]
     pub fn package(&self) -> &str {
         &self.package
     }
 
     /// The exact pair to use for approval.
+    #[must_use]
     pub fn pin(&self) -> Pin {
         self.pin
     }
 
     /// Validated data, keyed by package-local tune name.
+    #[must_use]
     pub fn values(&self) -> &BTreeMap<String, TuneValue> {
         &self.values
     }

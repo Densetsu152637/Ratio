@@ -462,6 +462,7 @@ impl Printer {
         self.type_params(&decl.type_params);
         self.params(&decl.params);
         self.ret_type(decl.ret.as_ref());
+        self.effects_clause(decl.effects.as_ref());
         self.w(" ");
         self.block(&decl.body);
         self.where_block(decl.where_.as_ref());
@@ -472,6 +473,7 @@ impl Printer {
         self.ident(&decl.name);
         self.params(&decl.params);
         self.ret_type(decl.ret.as_ref());
+        self.effects_clause(decl.effects.as_ref());
         if let Some(config) = &decl.config {
             self.w(" with ");
             self.record(config);
@@ -511,6 +513,14 @@ impl Printer {
         });
         self.ident(&decl.check);
         self.args(&decl.args);
+    }
+
+    /// ` effects: class` after a `fn`'s or a harness's return type (R-RT/EFFECT).
+    fn effects_clause(&mut self, class: Option<&Ident>) {
+        if let Some(class) = class {
+            self.w(" effects: ");
+            self.ident(class);
+        }
     }
 
     /// ` where { let … }` after an item's body.

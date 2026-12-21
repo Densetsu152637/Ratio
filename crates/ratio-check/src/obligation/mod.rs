@@ -177,7 +177,7 @@ impl Checker<'_> {
         let mut pending = invariants.to_vec();
         pending.extend(obs.iter().filter_map(|ob| match ob.check.origin {
             Origin::Module(module) => Some((module, ob.check.index)),
-            _ => None,
+            Origin::Std(_) => None,
         }));
         let mut seen = std::collections::HashSet::new();
         while let Some((module, index)) = pending.pop() {
