@@ -188,7 +188,7 @@ fn labels_reject_bad_fields_regions_and_repeated_features() {
         valid.replace(r#""x":0"#, r#""x":0.0"#),
         valid.replace(r#""x":0"#, r#""x":0,"x":1"#),
         valid.replace(r#""x":0"#, r#""x":0,"z":1"#),
-        valid.replace("dark", r#"dark\u202e"#),
+        valid.replace("dark", r"dark\u202e"),
         observation_body(image.sha256(), &format!("{DARK},{DARK}")),
     ];
     for body in cases {
