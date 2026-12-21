@@ -17,10 +17,7 @@ Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/RE
   `Checked::effect_class` exposes each `fn`'s and harness's class (`EffectClass`). Additive: no
   existing program, IR hash, tape or host field changes; a thought's output stays model-derived
   for `C0039` and `C0053`, and obligations apply to it unchanged.
-
-- Typed tune declarations and closure-bound overlays (R-HL/S2). An evolvable tune needs a
-  package canary. Hosts can validate and pin overrides for integer, string, enum, and bounded
-  list values. The checker rejects invalid ranges, defaults, and protected uses (C0067).
+- `think.loop_guard(n, k)` (R-RT/LOOPV, no host API change): a pure built-in that returns the function for `model.stream`'s `until` and holds when the trailing n-gram of the text so far has reached `k` occurrences; its one detector definition is in `spec/06-stdlib/think.md`.
 
 ## 0.8.0
 

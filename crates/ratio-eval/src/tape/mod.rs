@@ -72,9 +72,21 @@
 pub(crate) mod codec;
 pub(crate) mod json;
 pub(crate) mod open;
+mod prefix;
+mod prefix_cursor;
+pub mod reconciliation;
+mod recording_sink;
+mod resolver;
 mod resumable;
+mod resume;
+#[allow(dead_code)] // Scheduler timing queries and deadline release are wired in S4.
+pub(crate) mod resume_clock;
+mod resume_runtime;
 #[cfg(test)]
 mod variant_tests;
+
+pub use resolver::{ApprovalResolution, InterruptedAnswer, Resolution, Resolver};
+pub use resume::{ResumeError, ResumeOptions};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -82,9 +94,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use json::J;
+use prefix::{OpenCall, Verification};
 
 use crate::frame::{
     Amounts, BudgetKind, Caps, Card, FrameCtx, Ledgers, ModelCall, NodeId, Prices, Structured,
@@ -1670,6 +1683,190 @@ fn model_from(j: &J) -> Result<ModelCall, String> {
 pub trait Tape: Send + Sync {
     /// Whether this is a replay.
     fn replaying(&self) -> bool;
+
+    /// Whether this is an active prefix replay.
+    fn resuming(&self) -> bool {
+        false
+    }
+
+    /// Describes the earliest unconsumed prefix line.
+    fn first_unreached(&self) -> Option<String> {
+        None
+    }
+
+    /// Whether the unconsumed prefix contains work in this branch or its descendants.
+    /// The path accepts tape labels and frame and branch segments separated by `/`.
+    fn resume_has_branch(&self, path: &str) -> bool {
+        let _ = path;
+        true
+    }
+
+    /// Durably joins an exhausted resume prefix to its continuation.
+    ///
+    /// # Errors
+    /// Returns an error if the switch is unavailable or cannot be stored.
+    fn switch_live(&self) -> Result<(), String> {
+        Err("this tape is not a resume".into())
+    }
+
+    /// Original turn age at replay start.
+    fn elapsed_before(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    /// Consumes a matching event at its actual replay point.
+    fn consume_prefix_event(&self, event: &Event) -> bool {
+        let _ = event;
+        false
+    }
+
+    /// Returns the recorded step total's sequence without consuming it.
+    fn resume_steps_sequence(&self, branch: &str) -> Option<u64> {
+        let _ = branch;
+        None
+    }
+
+    /// Consumes a recorded scope entry and returns its start time.
+    fn timer_entered(&self, branch: &str, scope: u32) -> Option<Duration> {
+        let _ = (branch, scope);
+        None
+    }
+
+    /// Consumes a recorded sleep entry and returns its start time.
+    fn sleep_started(&self, branch: &str, point: (u64, u64)) -> Option<Duration> {
+        let _ = (branch, point);
+        None
+    }
+
+    /// Whether a recorded sleep is followed by branch progress.
+    fn sleep_followed_by_progress(&self, branch: &str, point: (u64, u64)) -> bool {
+        let _ = (branch, point);
+        false
+    }
+
+    /// Consumes one recorded fold delivery.
+    fn consume_prefix_fold(&self, construct: &str, index: u32) -> bool {
+        let _ = (construct, index);
+        false
+    }
+
+    /// Consumes the recorded admission stage of a reached call.
+    fn consume_prefix_admission(&self, key: &str) {
+        let _ = key;
+    }
+
+    /// Whether this call has a recorded answer.
+    fn prefix_has_entry(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// Whether this call was open at the cut.
+    fn prefix_is_open(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// Returns the latest write-ahead sequence of an open call.
+    fn prefix_open_issued(&self, key: &str) -> Option<u64> {
+        let _ = key;
+        None
+    }
+
+    /// Returns the open call's admission count since its last wait.
+    fn prefix_admitted_count(&self, key: &str) -> usize {
+        let _ = key;
+        0
+    }
+
+    /// Whether the latest attempt was refused.
+    fn prefix_refused(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// Whether this reservation still holds its recorded admission.
+    fn prefix_held(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// Supplies the resolution policy for a verified resumed turn.
+    fn resume_resolver(&self) -> Option<&dyn Resolver> {
+        None
+    }
+
+    /// Returns earlier completed reservations, optionally including the latest per key.
+    fn replayed_charges(&self, key: &str, include_latest: bool) -> Vec<(String, Amounts)> {
+        let _ = (key, include_latest);
+        Vec::new()
+    }
+
+    /// Whether a verified interruption failed this call before its entry was stored.
+    fn prefix_interruption_failed(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// Whether the open call was reparented while draining on the prefix.
+    fn prefix_reparented(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// Peeks at a call's recorded terminal outcome without consuming it.
+    fn prefix_end_outcome(&self, key: &str) -> Option<String> {
+        let _ = key;
+        None
+    }
+
+    /// Whether the prefix contains the answer of a drained, discarded call.
+    fn prefix_has_discarded_answer(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// Consumes a verified drained result without delivering it to the program.
+    /// Returns its terminal event when the prefix stops just before that event.
+    ///
+    /// # Errors
+    /// Returns an error if the tape has no drained result or the request does not match.
+    fn consume_prefix_discarded_answer(
+        &self,
+        req: &EffectRequest,
+    ) -> Result<Option<Event>, String> {
+        Err(format!(
+            "the tape has no drained answer for `{}`",
+            req.key()
+        ))
+    }
+
+    /// Peeks at the latest admission's completion without consuming it.
+    fn prefix_completed(&self, key: &str) -> Option<Amounts> {
+        let _ = key;
+        None
+    }
+
+    /// Returns a previously recorded approval only with resolver attestation.
+    fn honour(&self, frame: &FrameCtx, req: &EffectRequest) -> Option<bool> {
+        let _ = (frame, req);
+        None
+    }
+
+    /// Consumes a matching full-mode output. False lets the scheduler hold the output.
+    ///
+    /// # Errors
+    /// Returns an error if the output differs from a recorded output.
+    fn resume_output(&self, event: &RatioEvent) -> Result<bool, String> {
+        let _ = event;
+        Ok(false)
+    }
+
+    /// Returns a counter for lines consumed along a branch.
+    fn resume_progress(&self, branch: &str) -> u64 {
+        let _ = branch;
+        0
+    }
     /// The turn starts, with its seed and the session's frame.
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx);
     /// The turn's exact selected tune overlay, if any.
@@ -1956,10 +2153,12 @@ struct Loaded {
     entry_at: HashMap<String, usize>,
     blobs: HashMap<String, Option<String>>,
     events: Vec<Event>,
+    /// The parsed sequence number of each event.
+    event_sequences: Vec<u64>,
     admissions: HashMap<String, Decision>,
-    /// What each admission held and each completion charged, by key: what a replay holds and
-    /// charges on its own ledgers.
+    /// What the latest admission held, by reservation key.
     held: HashMap<String, Amounts>,
+    /// What that admission charged, if it completed.
     completed: HashMap<String, Amounts>,
     /// The frame (or cascade node) each admission and refusal names, by key.
     admitted_in: HashMap<String, String>,
@@ -1995,8 +2194,11 @@ struct Loaded {
     cards: HashMap<String, Card>,
 }
 
-#[derive(Debug, Default)]
+pub use recording_sink::TapeSink;
+
+#[derive(Default)]
 struct Recording {
+    sink: Option<Arc<dyn TapeSink>>,
     /// The size limit was reached: recording stopped, and the tape refuses replay.
     truncated: bool,
     max_bytes: usize,
@@ -2005,6 +2207,7 @@ struct Recording {
     bytes: usize,
     full: bool,
     blobs: BTreeMap<String, Option<String>>,
+    prefix_lines: usize,
     events: Vec<Event>,
     header: Option<String>,
     end: Option<String>,
@@ -2028,9 +2231,11 @@ enum Mode {
 /// A host that records its turn to a tape, or replays one (see the module documentation).
 pub struct TapeHost {
     inner: Arc<dyn Host>,
+    complete_resume: bool,
     mode: Mode,
     rec: Mutex<Recording>,
     rep: Mutex<ReplayState>,
+    resume: Option<resume::PendingResume>,
     /// The program the turn runs ([`Tape::program`]): how enum values are written and read.
     program: Mutex<Option<Arc<Prepared>>>,
 }
@@ -2053,15 +2258,32 @@ impl TapeHost {
     /// Records the turn `inner` answers.
     #[must_use]
     pub fn record(inner: Arc<dyn Host>, opts: RecordOptions) -> TapeHost {
-        TapeHost {
+        Self::recording(inner, opts, None)
+    }
+
+    /// Records a turn in memory while streaming its lines to a durable sink.
+    #[must_use]
+    pub fn record_to(inner: Arc<dyn Host>, opts: RecordOptions, sink: Arc<dyn TapeSink>) -> Self {
+        Self::recording(inner, opts, Some(sink))
+    }
+
+    fn recording(
+        inner: Arc<dyn Host>,
+        opts: RecordOptions,
+        sink: Option<Arc<dyn TapeSink>>,
+    ) -> Self {
+        Self {
             inner,
+            complete_resume: false,
             mode: Mode::Record(opts),
             rec: Mutex::new(Recording {
+                sink,
                 full: opts.mode == RecordMode::Full,
                 max_bytes: opts.max_bytes,
                 ..Recording::default()
             }),
             rep: Mutex::new(ReplayState::default()),
+            resume: None,
             program: Mutex::new(None),
         }
     }
@@ -2081,10 +2303,21 @@ impl TapeHost {
     ) -> Result<TapeHost, TapeError> {
         let mut loaded = load(text).map_err(TapeError)?;
         let mut rooms = HashMap::new();
-        let diverged = verify(&loaded, &mut rooms).err();
+        let diverged = verify(&loaded, &mut rooms, Verification::Complete).err();
         loaded.rooms = rooms;
-        Ok(TapeHost {
+        Ok(Self::replay_loaded(inner, loaded, opts, diverged, false))
+    }
+
+    fn replay_loaded(
+        inner: Arc<dyn Host>,
+        loaded: Loaded,
+        opts: ReplayOptions,
+        diverged: Option<String>,
+        complete_resume: bool,
+    ) -> Self {
+        Self {
             inner,
+            complete_resume,
             mode: Mode::Replay(Box::new(loaded), opts),
             rec: Mutex::new(Recording::default()),
             rep: Mutex::new(ReplayState {
@@ -2093,8 +2326,9 @@ impl TapeHost {
                 outputs_seen: Vec::new(),
                 stream_usage: std::collections::HashMap::new(),
             }),
+            resume: None,
             program: Mutex::new(None),
-        })
+        }
     }
 
     /// The program the turn runs, once the evaluation named it.
@@ -2103,6 +2337,9 @@ impl TapeHost {
     }
 
     fn loaded(&self) -> Option<&Loaded> {
+        if self.live() {
+            return None;
+        }
         match &self.mode {
             Mode::Replay(l, _) => Some(l),
             Mode::Record(_) => None,
@@ -2113,6 +2350,33 @@ impl TapeHost {
     #[must_use]
     pub fn tape(&self) -> String {
         let r = lock(&self.rec);
+        if let Some(resume) = &self.resume {
+            if !self.live() {
+                return resume.prefix_text.clone();
+            }
+            if r.truncated {
+                let mut out = r.header.clone().unwrap_or_default();
+                out.push_str("\n{\"truncated\":true}\n");
+                return out;
+            }
+            let mut out = resume.prefix_text.clone();
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            if let Mode::Replay(loaded, _) = &self.mode {
+                for (name, data) in &r.blobs {
+                    if !loaded.blobs.contains_key(name) {
+                        out.push_str(&recording_sink::blob_line(name, data.as_deref()));
+                        out.push('\n');
+                    }
+                }
+            }
+            for line in r.lines.iter().chain(&r.end) {
+                out.push_str(line);
+                out.push('\n');
+            }
+            return out;
+        }
         let mut out = String::new();
         if let Some(h) = &r.header {
             out.push_str(h);
@@ -2124,17 +2388,7 @@ impl TapeHost {
             return out;
         }
         for (name, data) in &r.blobs {
-            let j = match data {
-                Some(d) => J::Obj(vec![
-                    ("blob".to_owned(), J::Str(name.clone())),
-                    ("data".to_owned(), J::Str(d.clone())),
-                ]),
-                None => J::Obj(vec![
-                    ("blob".to_owned(), J::Str(name.clone())),
-                    ("redacted".to_owned(), J::Bool(true)),
-                ]),
-            };
-            out.push_str(&j.text());
+            out.push_str(&recording_sink::blob_line(name, data.as_deref()));
             out.push('\n');
         }
         for l in &r.lines {
@@ -2152,13 +2406,19 @@ impl TapeHost {
     /// re-emits for the live view (replay mode), rendered one event per line.
     #[must_use]
     pub fn events(&self) -> Vec<String> {
-        match self.loaded() {
-            Some(l) => l.events.iter().map(ToString::to_string).collect(),
-            None => lock(&self.rec)
-                .events
+        if let Some(l) = self.loaded() {
+            l.events.iter().map(ToString::to_string).collect()
+        } else {
+            let recording = lock(&self.rec);
+            let prefix: &[Event] = match &self.mode {
+                Mode::Replay(loaded, _) => &loaded.events,
+                Mode::Record(_) => &[],
+            };
+            prefix
                 .iter()
+                .chain(&recording.events)
                 .map(ToString::to_string)
-                .collect(),
+                .collect()
         }
     }
 
@@ -2192,7 +2452,7 @@ impl TapeHost {
             if !TapeHost::room(&mut r, name.len()) {
                 return false;
             }
-            r.blobs.insert(name.clone(), None);
+            r.store_blob(&name, None);
             name
         } else if text.len() > BLOB_THRESHOLD {
             let name = blake3(text.as_bytes()).hex();
@@ -2201,7 +2461,7 @@ impl TapeHost {
                 if !TapeHost::room(&mut r, name.len() + text.len()) {
                     return false;
                 }
-                r.blobs.insert(name.clone(), Some(text));
+                r.store_blob(&name, Some(text));
             }
             name
         } else {
@@ -2218,7 +2478,7 @@ impl TapeHost {
     fn room(r: &mut Recording, n: usize) -> bool {
         if r.truncated
             || r.bytes.saturating_add(n) > r.max_bytes
-            || r.lines.len() + r.blobs.len() >= MAX_TAPE_LINES
+            || r.prefix_lines + r.lines.len() + r.blobs.len() >= MAX_TAPE_LINES
         {
             r.truncated = true;
             return false;
@@ -2232,6 +2492,7 @@ impl TapeHost {
         if !TapeHost::room(&mut r, line.len()) {
             return false;
         }
+        r.publish(&line);
         r.lines.push(line);
         true
     }
@@ -2362,7 +2623,7 @@ impl TapeHost {
 
     /// The pseudo-random number of polls an answer waits for (permuted replay).
     fn delay(&self) -> u32 {
-        if !matches!(&self.mode, Mode::Replay(_, o) if o.permute.is_some()) {
+        if !self.replaying() || !matches!(&self.mode, Mode::Replay(_, o) if o.permute.is_some()) {
             return 0;
         }
         let mut r = lock(&self.rep);
@@ -2452,7 +2713,7 @@ impl Host for TapeHost {
                 None => not_recorded(&req.builtin),
             };
         }
-        Arc::clone(&self.inner).generate(frame, cx, req)
+        Arc::clone(self.resolved_host()).generate(frame, cx, req)
     }
 
     fn stream(
@@ -2462,7 +2723,7 @@ impl Host for TapeHost {
         req: ModelRequest,
     ) -> Box<dyn crate::host::ModelStream> {
         if !self.replaying() {
-            return Arc::clone(&self.inner).stream(frame, cx, req);
+            return Arc::clone(self.resolved_host()).stream(frame, cx, req);
         }
         let args = crate::host::bridge::model_digest_args(&req);
         let taped = match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
@@ -2510,7 +2771,7 @@ impl Host for TapeHost {
                 None => not_recorded("model.embed"),
             };
         }
-        Arc::clone(&self.inner).embed(frame, cx, texts, model)
+        Arc::clone(self.resolved_host()).embed(frame, cx, texts, model)
     }
 
     fn count_tokens(
@@ -2523,7 +2784,7 @@ impl Host for TapeHost {
         if !self.replaying() {
             // Recorded: a program's count as its `count` entry (by the scheduler, like every
             // input-bearing effect); admission's own never (its input is on `admit`).
-            return Arc::clone(&self.inner).count_tokens(frame, cx, model, what);
+            return Arc::clone(self.resolved_host()).count_tokens(frame, cx, model, what);
         }
         // In replay admission takes its recorded input and never counts: a count without an
         // effect reaching the tape is a divergence.
@@ -2555,7 +2816,7 @@ impl Host for TapeHost {
     }
 
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
-        self.inner.resolve_model(frame, model)
+        self.metadata_host().resolve_model(frame, model)
     }
 
     fn call_tool(
@@ -2565,42 +2826,44 @@ impl Host for TapeHost {
         call: ToolInvocation,
     ) -> HostFuture<Result<ToolOutcome, HostError>> {
         if self.replaying() {
-            let extra = self.inner.source_labels(&frame, &call.builtin, &call.args);
+            let extra = self
+                .metadata_host()
+                .source_labels(&frame, &call.builtin, &call.args);
             return match self.answer(&cx, &call.builtin, &call.args, extra) {
                 Some(r) => self.replayed(r.map(|value| ToolOutcome { value })),
                 None if self.lenient() => Arc::clone(&self.inner).call_tool(frame, cx, call),
                 None => not_recorded(&call.builtin),
             };
         }
-        Arc::clone(&self.inner).call_tool(frame, cx, call)
+        Arc::clone(self.resolved_host()).call_tool(frame, cx, call)
     }
 
     fn offers_ratio_tools(&self) -> bool {
-        self.inner.offers_ratio_tools()
+        self.metadata_host().offers_ratio_tools()
     }
 
     fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
-        self.inner.tool_class(frame, tool)
+        self.metadata_host().tool_class(frame, tool)
     }
 
     fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool {
-        self.inner.is_secret_path(frame, path)
+        self.metadata_host().is_secret_path(frame, path)
     }
 
     fn source_labels(&self, frame: &FrameCtx, builtin: &str, args: &[(Arc<str>, Value)]) -> Labels {
-        self.inner.source_labels(frame, builtin, args)
+        self.metadata_host().source_labels(frame, builtin, args)
     }
 
     fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<Labels, HostError> {
-        self.inner.conversation_labels(frame, conv)
+        self.metadata_host().conversation_labels(frame, conv)
     }
 
     fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError> {
-        self.inner.conversation(frame, which)
+        self.metadata_host().conversation(frame, which)
     }
 
     fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError> {
-        self.inner.conversation_digest(frame, conv)
+        self.metadata_host().conversation_digest(frame, conv)
     }
 
     fn chat(
@@ -2621,7 +2884,7 @@ impl Host for TapeHost {
                 None => not_recorded(&req.builtin),
             };
         }
-        Arc::clone(&self.inner).chat(frame, cx, conv, req)
+        Arc::clone(self.resolved_host()).chat(frame, cx, conv, req)
     }
 
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
@@ -2630,7 +2893,9 @@ impl Host for TapeHost {
         let system = child.main_system.as_ref().map(SystemRec::of);
         match self.loaded() {
             Some(l) => match l.frames.get(&*child.path) {
-                Some((c, w, sys)) if *c == caps && *w == width && *sys == system => {}
+                Some((c, w, sys)) if *c == caps && *w == width && *sys == system => {
+                    self.consume("frame", &child.path, |_| true);
+                }
                 Some((c, w, sys)) if *c == caps && *w == width => self.diverge(format!(
                     "the frame `{}` set another main-conversation system prompt than on the tape \
                      ({} where the tape has {})",
@@ -2652,11 +2917,31 @@ impl Host for TapeHost {
                 system,
             }),
         }
-        self.inner.open_frame(parent, child)
+        if let Some(resume) = self.resume.as_ref().filter(|_| self.resuming()) {
+            lock(&resume.cursor)
+                .frames
+                .push(resume_runtime::ResumeFrame::Open(
+                    parent.clone(),
+                    child.clone(),
+                ));
+            return Ok(());
+        }
+        if self.complete_resume {
+            return Ok(());
+        }
+        self.resolved_host().open_frame(parent, child)
     }
 
     fn close_frame(&self, frame: &FrameCtx, outcome: FrameOutcome) {
-        self.inner.close_frame(frame, outcome);
+        if let Some(resume) = self.resume.as_ref().filter(|_| self.resuming()) {
+            lock(&resume.cursor)
+                .frames
+                .push(resume_runtime::ResumeFrame::Close(frame.clone(), outcome));
+            return;
+        }
+        if !self.complete_resume {
+            self.resolved_host().close_frame(frame, outcome);
+        }
     }
 
     fn operate(
@@ -2669,7 +2954,9 @@ impl Host for TapeHost {
         // tape could forge trusted user text. A replay asks live, under its own session's
         // rules (unattended, the host's recommendations).
         if self.replaying() && !crate::host::bridge::from_user(&op.builtin) {
-            let extra = self.inner.source_labels(&frame, &op.builtin, &op.args);
+            let extra = self
+                .metadata_host()
+                .source_labels(&frame, &op.builtin, &op.args);
             let args = crate::host::bridge::op_digest_args(&op);
             return match self.answer(&cx, &op.builtin, &args, extra) {
                 Some(r) => self.replayed(r),
@@ -2677,7 +2964,16 @@ impl Host for TapeHost {
                 None => not_recorded(&op.builtin),
             };
         }
-        Arc::clone(&self.inner).operate(frame, cx, op)
+        if self.resuming() {
+            if self.divergence().is_some() || !self.prefix_has_entry(&cx.key.to_string()) {
+                return not_recorded(&op.builtin);
+            }
+            return Arc::clone(self.metadata_host()).operate(frame, cx, op);
+        }
+        if self.complete_resume {
+            return not_recorded("a live user prompt in complete resume replay");
+        }
+        Arc::clone(self.resolved_host()).operate(frame, cx, op)
     }
 
     fn approve(
@@ -2689,26 +2985,35 @@ impl Host for TapeHost {
         // Never answered from the tape, recording or replaying: a user's decision is asked
         // live, under the running session's own rules (refused when unattended), so a tape
         // can never approve anything, least of all a declassification.
-        Arc::clone(&self.inner).approve(frame, cx, req)
+        if self.resuming() {
+            if self.divergence().is_some() || !self.prefix_has_entry(&cx.key.to_string()) {
+                return not_recorded("an approval");
+            }
+            return Arc::clone(self.metadata_host()).approve(frame, cx, req);
+        }
+        if self.complete_resume {
+            return not_recorded("a live approval in complete resume replay");
+        }
+        Arc::clone(self.resolved_host()).approve(frame, cx, req)
     }
 
     fn now(&self) -> Instant {
-        self.inner.now()
+        self.metadata_host().now()
     }
 
     fn wall_clock(&self) -> crate::host::WallClock {
-        self.inner.wall_clock()
+        self.metadata_host().wall_clock()
     }
 
     fn seed(&self) -> [u8; 32] {
         match self.loaded() {
             Some(l) => l.seed,
-            None => self.inner.seed(),
+            None => self.resolved_host().seed(),
         }
     }
 
     fn timer(&self, at: Instant) -> HostFuture<()> {
-        self.inner.timer(at)
+        self.resolved_host().timer(at)
     }
 
     fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
@@ -2716,7 +3021,7 @@ impl Host for TapeHost {
         if self.replaying() {
             return Ok(());
         }
-        self.inner.emit(frame, event)
+        self.resolved_host().emit(frame, event)
     }
 }
 
@@ -2979,6 +3284,18 @@ impl TapeHost {
     }
 
     fn options(&self) -> RecordOptions {
+        if let Some(resume) = &self.resume {
+            return RecordOptions {
+                mode: resume.options.mode,
+                headless: false,
+                redaction_key: resume.options.redaction_key,
+                max_bytes: resume
+                    .options
+                    .limit
+                    .unwrap_or(MAX_TAPE_BYTES)
+                    .min(MAX_TAPE_BYTES),
+            };
+        }
         match &self.mode {
             Mode::Record(o) => *o,
             Mode::Replay(..) => RecordOptions {
@@ -2993,7 +3310,232 @@ impl TapeHost {
 
 impl Tape for TapeHost {
     fn replaying(&self) -> bool {
-        matches!(self.mode, Mode::Replay(..))
+        self.loaded().is_some()
+    }
+
+    fn resuming(&self) -> bool {
+        self.resume.is_some() && !self.live()
+    }
+
+    fn first_unreached(&self) -> Option<String> {
+        let resume = self.resume.as_ref().filter(|_| self.resuming())?;
+        lock(&resume.cursor).first_unreached()
+    }
+
+    fn resume_has_branch(&self, path: &str) -> bool {
+        self.resume
+            .as_ref()
+            .is_none_or(|resume| lock(&resume.cursor).has_branch(path))
+    }
+
+    fn switch_live(&self) -> Result<(), String> {
+        self.switch_resume()
+    }
+
+    fn elapsed_before(&self) -> Duration {
+        self.resume_elapsed_before()
+    }
+
+    fn consume_prefix_event(&self, event: &Event) -> bool {
+        let expected = event.to_j(0).text();
+        let name = event.name();
+        let key = prefix_cursor::event_key(event);
+        let same = |candidate: &Event| candidate.to_j(0).text() == expected;
+        let consumed = self.consume(name, key, same);
+        if consumed && matches!(event, Event::Issue { .. }) {
+            self.consume_all(name, key, same);
+        }
+        consumed
+    }
+
+    fn resume_steps_sequence(&self, branch: &str) -> Option<u64> {
+        let resume = self.resume.as_ref()?;
+        lock(&resume.cursor).sequence(self.loaded()?, "steps", branch)
+    }
+
+    fn timer_entered(&self, branch: &str, scope: u32) -> Option<Duration> {
+        let resume = self.resume.as_ref().filter(|_| self.resuming())?;
+        let time = resume.clock.timer_entered(branch, scope)?;
+        self.consume(
+            "timer",
+            branch,
+            |ev| matches!(ev, Event::Timer { scope: id, .. } if *id == scope),
+        );
+        Some(time)
+    }
+
+    fn sleep_started(&self, branch: &str, point: (u64, u64)) -> Option<Duration> {
+        let resume = self.resume.as_ref().filter(|_| self.resuming())?;
+        let time = resume.clock.sleep_started(branch, point)?;
+        self.consume(
+            "sleep",
+            branch,
+            |ev| matches!(ev, Event::Sleep { effects, steps, .. } if (*effects, *steps) == point),
+        );
+        Some(time)
+    }
+
+    fn sleep_followed_by_progress(&self, branch: &str, point: (u64, u64)) -> bool {
+        self.resume
+            .as_ref()
+            .filter(|_| self.resuming())
+            .is_some_and(|resume| resume.clock.sleep_followed_by_progress(branch, point))
+    }
+
+    fn consume_prefix_fold(&self, construct: &str, index: u32) -> bool {
+        self.consume_prefix_event(&Event::FoldDeliver {
+            construct: construct.to_owned(),
+            index,
+        })
+    }
+
+    fn consume_prefix_admission(&self, key: &str) {
+        self.consume_admission(key);
+    }
+
+    fn prefix_has_entry(&self, key: &str) -> bool {
+        self.resuming()
+            && self
+                .loaded()
+                .is_some_and(|loaded| loaded.entries.contains_key(key))
+    }
+
+    fn prefix_is_open(&self, key: &str) -> bool {
+        self.resuming() && self.resume_open(key).is_some()
+    }
+
+    fn prefix_open_issued(&self, key: &str) -> Option<u64> {
+        self.resume_open(key)?.issue_sequence
+    }
+
+    fn prefix_admitted_count(&self, key: &str) -> usize {
+        self.resume_open(key)
+            .map_or(0, |call| call.admitted_since_wait)
+    }
+
+    fn prefix_refused(&self, key: &str) -> bool {
+        self.resuming()
+            && self.loaded().is_some_and(|loaded| {
+                loaded
+                    .events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match event {
+                        Event::Refuse { key: named, .. } if open::base(named) == key => Some(true),
+                        Event::Wait { key: named } | Event::Admit { key: named, .. }
+                            if open::base(named) == key =>
+                        {
+                            Some(false)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false)
+            })
+    }
+
+    fn prefix_held(&self, key: &str) -> bool {
+        self.resuming()
+            && self.loaded().is_some_and(|loaded| {
+                loaded
+                    .events
+                    .iter()
+                    .rev()
+                    .find_map(|event| match event {
+                        Event::Admit { key: named, .. } if named == key => Some(true),
+                        Event::Complete { key: named, .. } if named == key => Some(false),
+                        _ => None,
+                    })
+                    .unwrap_or(false)
+            })
+    }
+
+    fn honour(&self, frame: &FrameCtx, req: &EffectRequest) -> Option<bool> {
+        self.honour_resume(frame, req)
+    }
+
+    fn resume_resolver(&self) -> Option<&dyn Resolver> {
+        self.resume.as_ref().and_then(|resume| {
+            (self.live() || !lock(&resume.cursor).attempted).then_some(resume.resolver.as_ref())
+        })
+    }
+
+    fn replayed_charges(&self, key: &str, include_latest: bool) -> Vec<(String, Amounts)> {
+        self.prior_charges(key, include_latest)
+    }
+
+    fn prefix_interruption_failed(&self, key: &str) -> bool {
+        let Mode::Replay(loaded, _) = &self.mode else {
+            return false;
+        };
+        self.resume.is_some()
+            && !loaded.entries.contains_key(key)
+            && loaded.events.iter().rev().find_map(|event| match event {
+                Event::Interrupted { key: named, how } if named == key => Some(how == "failed"),
+                _ => None,
+            }) == Some(true)
+    }
+
+    fn prefix_reparented(&self, key: &str) -> bool {
+        self.resume_open(key).is_some_and(|call| call.reparented)
+    }
+
+    fn prefix_end_outcome(&self, key: &str) -> Option<String> {
+        if !self.resuming() {
+            return None;
+        }
+        self.loaded()?
+            .ended
+            .get(key)
+            .map(|(outcome, _)| outcome.clone())
+    }
+
+    fn consume_prefix_discarded_answer(
+        &self,
+        req: &EffectRequest,
+    ) -> Result<Option<Event>, String> {
+        self.consume_discarded_answer(req)
+    }
+
+    fn prefix_has_discarded_answer(&self, key: &str) -> bool {
+        self.resuming()
+            && self
+                .loaded()
+                .is_some_and(|loaded| loaded.has_discarded_answer(key))
+    }
+
+    fn prefix_completed(&self, key: &str) -> Option<Amounts> {
+        if !self.resuming() {
+            return None;
+        }
+        self.loaded()?.completed.get(key).copied()
+    }
+
+    fn resume_output(&self, event: &RatioEvent) -> Result<bool, String> {
+        let Some((resume, loaded)) = self.resume.as_ref().zip(self.loaded()) else {
+            return Ok(false);
+        };
+        let key = event.key.to_string();
+        let Some(expected) = loaded.outputs.get(&key) else {
+            return Ok(false);
+        };
+        let actual = self.digest(
+            &codec::request_text(&event.builtin, &event.args),
+            event.secret,
+        );
+        if &actual != expected {
+            return Err(format!(
+                "the output effect at `{key}` differs from the tape"
+            ));
+        }
+        lock(&resume.cursor).consume_line("out", &key);
+        lock(&self.rep).outputs_seen.push(key);
+        Ok(true)
+    }
+
+    fn resume_progress(&self, branch: &str) -> u64 {
+        self.resume
+            .as_ref()
+            .map_or(0, |resume| lock(&resume.cursor).progress(branch))
     }
 
     fn program(&self, program: &Arc<Prepared>) {
@@ -3030,6 +3572,14 @@ impl Tape for TapeHost {
                     l.root_width, root.scope.width
                 ));
             }
+            if let Some(resume) = &self.resume
+                && self.divergence().is_none()
+            {
+                let mut cursor = lock(&resume.cursor);
+                if cursor.started.replace(Instant::now()).is_some() {
+                    self.diverge("the resumed tape already had a turn start".into());
+                }
+            }
             return;
         }
         let o = self.options();
@@ -3063,10 +3613,31 @@ impl Tape for TapeHost {
             fields.push(("overlay_hash".to_owned(), J::Str(hex(&hash))));
             fields.push(("overlay_base".to_owned(), J::Str(hex(&pin.closure_hash))));
         }
-        lock(&self.rec).header = Some(J::Obj(fields).text());
+        let mut r = lock(&self.rec);
+        let header = J::Obj(fields).text();
+        if r.header.replace(header.clone()).is_some() {
+            // One tape host writes one turn to its sink.
+            r.sink = None;
+        }
+        r.publish(&header);
     }
 
     fn record(&self, ev: Event) {
+        if let Some(resume) = self.resume.as_ref().filter(|_| self.resuming()) {
+            if !self.consume_prefix_event(&ev)
+                && matches!(
+                    ev,
+                    Event::Steps { .. }
+                        | Event::Timer { .. }
+                        | Event::Complete { .. }
+                        | Event::Honoured { .. }
+                        | Event::Ended { .. }
+                )
+            {
+                lock(&resume.cursor).buffer.push(ev);
+            }
+            return;
+        }
         if self.replaying() {
             return;
         }
@@ -3080,6 +3651,7 @@ impl Tape for TapeHost {
         if !TapeHost::room(&mut r, line.len().saturating_mul(2)) {
             return;
         }
+        r.publish(&line);
         r.lines.push(line);
         r.events.push(ev);
     }
@@ -3117,6 +3689,9 @@ impl Tape for TapeHost {
         result: &Result<Value, HostError>,
     ) -> Result<(), String> {
         if self.replaying() {
+            if self.resuming() {
+                self.check_resume_answer(req, result)?;
+            }
             return match lock(&self.rep).diverged.clone() {
                 Some(d) => Err(d),
                 None => Ok(()),
@@ -3167,7 +3742,23 @@ impl Tape for TapeHost {
     }
 
     fn admission_named(&self, key: &str) -> Option<Decision> {
-        self.loaded()?.admissions.get(key).copied()
+        let loaded = self.loaded()?;
+        if self.resuming()
+            && loaded.events.iter().rev().find_map(|event| match event {
+                Event::Admit { key: recorded, .. } | Event::Refuse { key: recorded, .. }
+                    if recorded == key =>
+                {
+                    Some(true)
+                }
+                Event::Wait { key: recorded } if open::base(recorded) == open::base(key) => {
+                    Some(false)
+                }
+                _ => None,
+            }) == Some(false)
+        {
+            return None;
+        }
+        loaded.admissions.get(key).copied()
     }
 
     fn admitted_in(&self, key: &str) -> Option<String> {
@@ -3185,7 +3776,12 @@ impl Tape for TapeHost {
     fn completed_named(&self, key: &str) -> Option<Amounts> {
         let l = self.loaded()?;
         let a = l.completed.get(key).copied();
-        if a.is_none() {
+        if let Some(amounts) = a {
+            self.consume("complete", key, |event| {
+                matches!(event,
+                Event::Complete { actual, .. } if actual.0 == amounts)
+            });
+        } else if !self.resuming() {
             self.diverge(format!("the tape has no completion for `{key}`"));
         }
         a
@@ -3224,10 +3820,14 @@ impl Tape for TapeHost {
             return Ok(());
         };
         match l.steps.get(branch) {
-            Some(&s) if s == steps => Ok(()),
+            Some(&s) if s == steps => {
+                self.consume("steps", branch, |_| true);
+                Ok(())
+            }
             Some(&s) => Err(format!(
                 "the branch `{branch}` took {steps} steps; the tape says {s}"
             )),
+            None if self.resuming() => Ok(()),
             None => Err(format!(
                 "the tape has no step total for the branch `{branch}`"
             )),
@@ -3240,6 +3840,10 @@ impl Tape for TapeHost {
         };
         let k = key.to_string();
         if l.ended.contains_key(&k) || l.reparented.contains(&k) {
+            self.consume("ended", &k, |_| true);
+            self.consume_all("reparent", &k, |_| true);
+            Ok(())
+        } else if self.resuming() {
             Ok(())
         } else {
             Err(format!(
@@ -3283,15 +3887,24 @@ impl Tape for TapeHost {
     }
 
     fn cache_decision(&self, at: &str) -> Option<CacheDecision> {
-        self.loaded()?.cache_decisions.get(at).cloned()
+        let value = self.loaded()?.cache_decisions.get(at).cloned()?;
+        self.consume("cache_miss", at, |_| true);
+        self.consume("cache_wait", at, |_| true);
+        self.consume("cache_hit", at, |_| true);
+        self.consume("cache_cycle", at, |_| true);
+        Some(value)
     }
 
     fn cache_outcome(&self, at: &str) -> Option<String> {
-        self.loaded()?.cache_outcomes.get(at).cloned()
+        let value = self.loaded()?.cache_outcomes.get(at).cloned()?;
+        self.consume("cache_done", at, |_| true);
+        Some(value)
     }
 
     fn cache_promotion(&self, from: &str) -> Option<String> {
-        self.loaded()?.cache_promotions.get(from).cloned()
+        let value = self.loaded()?.cache_promotions.get(from).cloned()?;
+        self.consume("cache_promote", &value, |_| true);
+        Some(value)
     }
 
     fn cache_value(&self, at: &str, text: &str, labels: Labels) {
@@ -3346,23 +3959,33 @@ impl Tape for TapeHost {
     }
 
     fn clock(&self, key: &str) -> Option<(i64, i32)> {
-        self.loaded()?.clocks.get(key).copied()
+        let value = self.loaded()?.clocks.get(key).copied()?;
+        self.consume("clock", key, |_| true);
+        Some(value)
     }
 
     fn reading(&self, key: &str) -> Option<Caps> {
-        self.loaded()?.readings.get(key).copied()
+        let value = self.loaded()?.readings.get(key).copied()?;
+        self.consume("reading", key, |_| true);
+        Some(value)
     }
 
     fn fit(&self, key: &str) -> Option<FitRec> {
-        self.loaded()?.fits.get(key).cloned()
+        let value = self.loaded()?.fits.get(key).cloned()?;
+        self.consume("fit", key, |_| true);
+        Some(value)
     }
 
     fn select(&self, key: &str) -> Option<SelectRec> {
-        self.loaded()?.selects.get(key).cloned()
+        let value = self.loaded()?.selects.get(key).cloned()?;
+        self.consume("select", key, |_| true);
+        Some(value)
     }
 
     fn cap(&self, node: &str) -> Option<(String, Caps)> {
-        self.loaded()?.caps.get(node).cloned()
+        let cap = self.loaded()?.caps.get(node).cloned()?;
+        self.consume("cap", node, |_| true);
+        Some(cap)
     }
 
     fn cap_refused(&self, key: &str) -> bool {
@@ -3412,7 +4035,9 @@ impl Tape for TapeHost {
     }
 
     fn state_read(&self, package: &str) -> Option<String> {
-        self.loaded()?.states.get(package).cloned()
+        let value = self.loaded()?.states.get(package).cloned()?;
+        self.consume("state", package, |_| true);
+        Some(value)
     }
 
     fn turn_end(&self, outcome: &Outcome, program: &Prepared) -> Result<(), String> {
@@ -3427,13 +4052,17 @@ impl Tape for TapeHost {
         let digest = self.digest(&text, labelled);
         let Some(l) = self.loaded() else {
             let j = J::Obj(vec![("end".to_owned(), J::Str(digest))]);
-            lock(&self.rec).end = Some(j.text());
+            let mut r = lock(&self.rec);
+            let line = j.text();
+            r.publish(&line);
+            r.end = Some(line);
             return Ok(());
         };
         if let Some(d) = self.divergence() {
             return Err(d);
         }
         match &l.reply {
+            None if self.resuming() => Err("the resumed turn ended before its live switch".into()),
             Some(r) if *r == digest => Ok(()),
             Some(_) => Err("the turn's reply differs from the tape's (reply digest)".to_owned()),
             None => Err("the tape has no reply digest".to_owned()),
@@ -3641,6 +4270,7 @@ fn load_event(l: &mut Loaded, n: usize, j: &J) -> Result<Lines, String> {
             l.version
         ));
     }
+    l.event_sequences.push(seq);
     if seq != l.events.len() as u64 + 1 {
         // Numbered in order, from 1, without gaps: checked again by `verify`.
         l.events.push(ev);
@@ -3706,6 +4336,9 @@ fn load(text: &str) -> Result<Loaded, String> {
     let first = lines.next().ok_or("empty")?;
     let mut l = load_header(first)?;
     for (n, line) in lines.enumerate() {
+        if l.reply.is_some() {
+            return Err(format!("line {}: tape data follows its end", n + 2));
+        }
         if load_line(&mut l, n, line)? == Lines::Stop {
             return Ok(l);
         }
@@ -3869,6 +4502,7 @@ fn index_ledger(l: &mut Loaded, ev: &Event) {
             l.admissions.insert(key.clone(), Decision::Admit(*max));
             l.admitted_in.insert(key.clone(), frame.clone());
             l.held.insert(key.clone(), held.0);
+            l.completed.remove(key);
         }
         Event::Complete { key, actual } => {
             l.completed.insert(key.clone(), actual.0);
@@ -4618,7 +5252,11 @@ fn check_calls_closed(
 /// branches' step totals stay within the turn's limit; and every cancellation outcome agrees
 /// with the entries (a drained call has its discarded response and its digest; a call that
 /// never ran has neither). Each frame's room at its event goes to `rooms`.
-fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
+fn verify(
+    l: &Loaded,
+    rooms: &mut HashMap<String, Caps>,
+    mode: Verification,
+) -> Result<Vec<OpenCall>, String> {
     if l.reply.as_deref().is_some_and(|r| r.starts_with("seq:")) {
         return Err("the turn sequence is not numbered in order".to_owned());
     }
@@ -4636,14 +5274,39 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
         }
         v10.check(i, ev, &walk.nodes, &walk.held)?;
         walk.step(i, ev)?;
-        v10.apply(ev);
+        v10.apply(ev, l.event_sequences[i]);
     }
     for (_, key) in entries {
         v10.entry(key)?;
     }
-    walk.caches.end()?;
+    if mode == Verification::Complete {
+        walk.caches.end()?;
+        check_step_totals(l)?;
+        check_calls_closed(l, &v10, &walk.held)?;
+        return Ok(Vec::new());
+    }
+
     check_step_totals(l)?;
-    check_calls_closed(l, &v10, &walk.held)
+    v10.check_resolutions(false)?;
+    let calls = v10.calls();
+    let mut keys = calls.open();
+    keys.extend(
+        l.reparented
+            .iter()
+            .filter(|key| !l.ended.contains_key(*key) && !l.entries.contains_key(*key))
+            .map(String::as_str),
+    );
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(keys
+        .into_iter()
+        .map(|key| OpenCall {
+            key: key.to_owned(),
+            admitted_since_wait: calls.admitted_since_wait(key),
+            issue_sequence: calls.current_issue_sequence(key),
+            reparented: l.reparented.contains(key),
+        })
+        .collect())
 }
 
 #[cfg(test)]

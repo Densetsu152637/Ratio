@@ -72,6 +72,7 @@ mod stack;
 pub mod suite;
 pub mod tape;
 pub mod testing;
+pub mod trusted_patch;
 mod value;
 pub mod work;
 
