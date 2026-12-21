@@ -90,6 +90,35 @@ fn chat_preserves_roles_and_order_with_inline_payloads() {
 }
 
 #[test]
+fn chat_keeps_all_text_user_requests_in_legacy_string_shape() {
+    let rendered = Rendered {
+        system: vec![text("system", "Answer from the supplied context.")],
+        messages: vec![
+            Message {
+                role: Role::Assistant,
+                parts: vec![text("context", "Ready.")],
+            },
+            Message {
+                role: Role::User,
+                parts: vec![
+                    text("instruct", "What changed?"),
+                    text("context", "Compare the two descriptions."),
+                ],
+            },
+        ],
+    };
+
+    assert_eq!(
+        openai_chat_messages(&rendered).unwrap(),
+        concat!(
+            r#"[{"role":"system","content":"Answer from the supplied context."},"#,
+            r#"{"role":"assistant","content":"Ready."},"#,
+            r#"{"role":"user","content":"What changed?\n\nCompare the two descriptions."}]"#,
+        ),
+    );
+}
+
+#[test]
 fn chat_refuses_images_outside_user_content_or_over_server_limit() {
     let part = attachment(png());
     let invalid_role = Rendered {
