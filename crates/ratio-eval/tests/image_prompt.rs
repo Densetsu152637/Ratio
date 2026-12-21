@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use ratio_eval::frame::{Card, Location, Scope};
 use ratio_eval::host::{Host, ModelCard};
+use ratio_eval::prompt::{Role, render_prompt};
 use ratio_eval::scripted::{ImageCallPart, ScriptedHost};
 use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio_eval::{CancelToken, Finished, Labels, Limits, Outcome, Prepared, Value};
@@ -154,6 +155,52 @@ fn generate_as_preserves_prompt_order_and_returns_a_typed_region() {
     assert!(host.model_calls().is_empty());
     assert_no_pixels(&format!("{calls:?}"));
     assert_no_pixels(&format!("{:?}", host.events()));
+}
+
+#[test]
+fn fitting_truncates_text_without_changing_image_identity_order_or_labels() {
+    let prepared = support::prepared(
+        r#"
+fn main(left: Image, right: Image) -> Prompt {
+  let p = prompt {
+    instruct "Inspect the left image."
+    image left
+    task "Now inspect the right image."
+    image right
+    data text.repeat("a line of notes\n", 128) as "notes"
+    instruct "Return the visible region labels."
+  }
+  model.fit(p, 240, model: "m", truncate: true).fitted
+}
+"#,
+    );
+    let host = scripted(OBSERVATION);
+    host.enable_images();
+    let [left, right] = pixels::images();
+    let ids = [&left, &right]
+        .map(|value| value.as_image().expect("fixture image").sha256().to_owned());
+
+    let finished = live(&prepared, [left.with_labels(support::SECRET), right], &host);
+    let Outcome::Returned(fitted) = &finished.outcome else {
+        panic!("expected the fitted prompt, raised {}", raised(&prepared, &finished));
+    };
+    let rendered = render_prompt(&prepared, fitted).expect("render the fitted prompt");
+    assert!(!rendered.system.iter().any(|part| part.image.is_some()));
+    let [message] = rendered.messages.as_slice() else {
+        panic!("expected a single user message");
+    };
+    assert_eq!(message.role, Role::User);
+    let [before, left, between, right, notes, after] = message.parts.as_slice() else {
+        panic!("expected two images interleaved with four text parts");
+    };
+    assert_eq!([before.text.as_str(), between.text.as_str(), after.text.as_str()], CUES);
+    assert!(notes.text.contains("characters omitted by model.fit]"));
+    for (part, id) in [(left, &ids[0]), (right, &ids[1])] {
+        let image = part.image.as_ref().expect("fitted image");
+        assert_eq!(image.sha256(), id);
+        assert!(!part.trusted);
+        assert!(part.labels.contains(support::SECRET));
+    }
 }
 
 #[test]
