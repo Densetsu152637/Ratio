@@ -16,7 +16,7 @@ impl Scheduler {
         reservations: Vec<(String, Reservation)>,
     ) -> Result<EffectRequest, RtError> {
         let key = request.key().to_string();
-        if self.resuming() || self.replaying() {
+        if self.tape.is_none() || self.resuming() || self.replaying() {
             return Err(self.diverged(
                 id,
                 &format!("cannot reissue interrupted effect `{key}` before switching live"),

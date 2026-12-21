@@ -6,8 +6,8 @@ use std::task::{Context, Poll};
 
 use ratio_ir::Loc;
 
-use super::admission::AdmittedReservations;
 use super::Blocked::{Refusal, Wait};
+use super::admission::AdmittedReservations;
 use super::{
     Answer, InFlight, Pending, Scheduler, State, TaskId, answer, embed_calls, embed_input,
     embeddings_value, is_compaction, model_ref, rated_value, requires_schema,
@@ -315,10 +315,11 @@ impl Scheduler {
     ) {
         let tape = self.tape.as_ref().expect("an open prefix call has a tape");
         let key = req.key();
-        if tape.prefix_open_issued(&key.to_string()).is_some()
-            && !crate::tape::issue_event(&key, &call)
-                .is_some_and(|event| tape.consume_prefix_event(&event))
-        {
+        // An earlier attempt may have an Issue even when the current one never reached
+        // the host (the cut fell between recording Reissue and the fresh Issue).
+        let matched_issue = crate::tape::issue_event(&key, &call)
+            .is_some_and(|event| tape.consume_prefix_event(&event));
+        if !matched_issue && tape.prefix_open_issued(&key.to_string()).is_some() {
             for (_, reservation) in reservations {
                 let _ = req.frame.ledgers.cancel(&reservation);
             }
