@@ -103,16 +103,19 @@ fn main() -> (Int, Int) {
     assert_eq!(events(&prefix, "sleep").count(), 1);
     drop(original);
 
+    let short_after = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    short_after.frozen_timer();
+    let short = resume(&short_after, &prefix, Duration::from_secs(30)).unwrap();
+    let mut still_sleeping = start(&program, &short_after, &short);
+    assert!(poll(&mut still_sleeping).is_pending());
+    assert!(short.live());
+    drop(still_sleeping);
+
     let after = Arc::new(ScriptedHost::new("turn", Scope::session()));
     after.frozen_timer();
     for _ in 0..4 {
         let _ = after.wall_clock();
     }
-    let short = resume(&after, &prefix, Duration::from_secs(30)).unwrap();
-    let mut still_sleeping = start(&program, &after, &short);
-    assert!(poll(&mut still_sleeping).is_pending());
-    assert!(short.live());
-    drop(still_sleeping);
 
     let downtime = Duration::from_secs(90);
     let before_resume = Instant::now();
@@ -124,10 +127,13 @@ fn main() -> (Int, Int) {
     let Outcome::Returned(result) = finished.outcome else {
         panic!("the continuation did not return");
     };
+    let first = baseline + 1000;
+    let live_clock = after.wall_clock().utc_micros - 1000;
     assert_eq!(
         ratio_eval::to_json_text(&program, &result),
-        format!("[{},{}]", baseline + 1000, baseline + 4000)
+        format!("[{},{}]", first, live_clock)
     );
+    assert_ne!(first, live_clock);
     let joined = resumed.tape();
     assert_eq!(events(&joined, "sleep").count(), 1, "{joined}");
     let mut markers = events(&joined, "resume");
