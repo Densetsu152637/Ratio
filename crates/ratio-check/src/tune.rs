@@ -95,6 +95,14 @@ fn text_range(expr: &Expr, default: &Expr) -> Option<Range> {
     choices.contains(&text(default)?).then_some(Range::Text(choices))
 }
 
+fn reserved_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "permissions" | "rules" | "mode" | "modes" | "paths" | "location" | "tools" |
+        "imports" | "effects"
+    )
+}
+
 impl Checker<'_> {
     pub(crate) fn check_tunes(&mut self, modules: &[ModuleId], has_canary: bool) {
         let mut names = BTreeSet::new();
@@ -103,6 +111,9 @@ impl Checker<'_> {
                 let ItemKind::Const(decl) = &item.kind else { continue };
                 let Some(marker) = &decl.tune else { continue };
                 let origin = Origin::Module(module);
+                if reserved_name(&decl.name.name) {
+                    self.report(origin, Code::Tune, item.span, "a tune cannot name a policy field".to_owned());
+                }
                 if !names.insert(decl.name.name.clone()) {
                     self.report(origin, Code::Tune, item.span, "duplicate package tune name".to_owned());
                 }

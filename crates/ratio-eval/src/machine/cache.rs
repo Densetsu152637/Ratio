@@ -62,7 +62,8 @@ impl Machine {
         let type_digest = type_digest.unwrap_or([0; 32]);
         let package = self.namespace_of(loc);
         let frame = Arc::clone(&self.frames.top().ctx.path);
-        let digest_key = cache_key(kind, &package, &frame, text, &type_digest);
+        let overlay_hash = self.overlay_pin.and_then(|pin| pin.overlay_hash);
+        let digest_key = cache_key(kind, &package, &frame, text, &type_digest, overlay_hash.as_ref());
         let at = self.at(node);
         Ok(Lookup {
             kind,
@@ -338,6 +339,7 @@ fn cache_key(
     frame: &str,
     text: &str,
     type_digest: &[u8; 32],
+    overlay_hash: Option<&[u8; 32]>,
 ) -> [u8; 32] {
     let mut input = Vec::with_capacity(text.len() + 128);
     for part in [
@@ -357,6 +359,10 @@ fn cache_key(
     ] {
         input.extend_from_slice(&(part.len() as u64).to_le_bytes());
         input.extend_from_slice(part);
+    }
+    if let Some(overlay_hash) = overlay_hash {
+        input.extend_from_slice(&32u64.to_le_bytes());
+        input.extend_from_slice(overlay_hash);
     }
     crate::builtins::blake3::hash(&input)
 }

@@ -21,5 +21,6 @@ Evolvable string tunables have the static type `Untrusted<Str>` at use sites. Th
 rendered as prompt data. The checker follows declaration references into invariant and obligation checks and refuses
 known tune-dependent configurations, deciding guards and refusal or audited trust paths.
 Tapes record the closure and overlay hashes and replay checks them
-against the selected overlay. The Aedile and Consul conversions and H2 grid experiment
+against the selected overlay. Overlay cache lookups include its hash, so an approved overlay
+cannot reuse a result cached under a different pin. The Aedile and Consul conversions and H2 grid experiment
 are pending.
