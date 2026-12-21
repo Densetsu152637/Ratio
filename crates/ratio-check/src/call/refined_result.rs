@@ -76,7 +76,7 @@ impl Checker<'_> {
                     format!("refinement field `{name}` cannot hold a secret"),
                 ));
             }
-            check_shape(&self.types, field.ty, name, kind)?;
+            check_shape(&self.types, field.ty, name, *kind)?;
             projected[index].ty = self.types.enum_type(locked, vec![field.ty]);
             if let Some(meta) = &mut metadata {
                 meta[index] = FieldMeta::default();
@@ -101,7 +101,7 @@ fn check_shape(
     types: &Types,
     ty: TypeId,
     name: &str,
-    kind: &RefineKind,
+    kind: RefineKind,
 ) -> Result<(), (Code, String)> {
     let (valid, expected) = match kind {
         RefineKind::Decision => (
