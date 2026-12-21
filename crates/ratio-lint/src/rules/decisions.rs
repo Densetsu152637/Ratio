@@ -12,6 +12,9 @@ use ratio_syntax::ast::{
 use super::{Input, MAX_WORK};
 use crate::visit::{self, Visit};
 
+mod block_flow;
+use block_flow::BlockFlow;
+
 /// Finds stated field values in returned records and stated conditions that choose
 /// distinct acceptance outcomes. A scorer's direct read of its `RunRecord.ok` is also a gate.
 pub(super) fn decisions(input: &Input<'_>, item: &Item, work: &mut u64) -> Vec<Span> {
@@ -74,16 +77,6 @@ struct Decisions<'input, 'module, 'budget> {
     loop_regions: HashMap<Key, Option<Key>>,
     loops: Vec<(Span, Option<Key>)>,
     spans: Vec<Span>,
-}
-
-// Separate the choice of reaching the current statement from the choice of
-// reaching its later siblings. A return or break inside a statement can affect the latter.
-struct BlockFlow {
-    span: Span,
-    alternate: bool,
-    later_alternate: bool,
-    reaches_statement: bool,
-    statement_diverges: bool,
 }
 
 const FIELDS: [&str; 4] = ["ok", "pass", "passed", "accepted"];
@@ -225,9 +218,7 @@ impl Decisions<'_, '_, '_> {
     }
 
     fn reachable(&self) -> bool {
-        self.blocks
-            .last()
-            .is_none_or(|block| block.reaches_statement)
+        self.blocks.last().is_none_or(BlockFlow::reachable)
     }
 
     fn select_fallthrough(&mut self, boundary: Option<Span>) {
@@ -235,9 +226,7 @@ impl Decisions<'_, '_, '_> {
             if boundary.is_some_and(|scope| !contains(scope, block.span)) || !charge(self.work, 1) {
                 break;
             }
-            if block.reaches_statement && !block.statement_diverges {
-                block.later_alternate = true;
-            }
+            block.select_fallthrough();
         }
     }
 
@@ -582,13 +571,8 @@ impl Visit for Decisions<'_, '_, '_> {
         self.enter_region(block.span);
         let alternate = self.begins_alternate();
         let reachable = self.reachable();
-        self.blocks.push(BlockFlow {
-            span: block.span,
-            alternate,
-            later_alternate: alternate,
-            reaches_statement: reachable,
-            statement_diverges: false,
-        });
+        let flow = BlockFlow::new(block.span, alternate, reachable);
+        self.blocks.push(flow);
         if charge(self.work, 1) && reachable {
             self.early_decision(block);
         }
@@ -614,12 +598,9 @@ impl Visit for Decisions<'_, '_, '_> {
             .and_then(|expr| self.table.type_at(expr.span))
             .is_some_and(|ty| matches!(self.input.checked.types.get(ty), Ty::Never));
         if let Some(block) = self.blocks.last_mut() {
-            block.reaches_statement &= !block.statement_diverges;
-            if !block.reaches_statement {
+            if !block.begin_statement(diverges) {
                 return;
             }
-            block.alternate = block.later_alternate;
-            block.statement_diverges = diverges;
             if block.alternate
                 && let Some(expr) = expr
             {
