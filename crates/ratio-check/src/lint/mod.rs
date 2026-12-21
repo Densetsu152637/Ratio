@@ -141,6 +141,8 @@ struct St<'r> {
     model_guard_spans: HashSet<Key>,
     /// Scrutinees exempted by the stated choice rule in the reporting walk.
     exempt_choices: HashSet<Key>,
+    /// Implicit stated selections reached during the reporting walk.
+    stated_selections: HashSet<Key>,
     changed: bool,
     /// Whether this walk reports (the last one).
     collect: bool,
@@ -192,12 +194,13 @@ struct St<'r> {
     seen: HashMap<Key, Flow>,
     /// Gate callback results observed in the reporting walk.
     stated_callbacks: HashMap<Key, Stated>,
+    gate_budget_exhausted: bool,
     /// Immutable local callback bindings, observed in the reporting walk.
     gate_bindings: HashMap<LocalId, rules::gate_callbacks::GateValue>,
     /// Bounded specializations for the side table, isolated from checker diagnostics.
     gate_memo: rules::gate_callbacks::GateMemo,
-    /// A specialized stopping callback's round counter, before joining its score.
-    gate_round_counter: Option<(LocalId, Flow)>,
+    /// Locals that hold the stopping callback's round record, including immutable aliases.
+    gate_round_records: HashSet<LocalId>,
     /// Stated guard dependencies at each closure's definition in the reporting walk.
     gate_definition_choices: HashMap<(usize, usize), Dep>,
     /// Locals bound directly from `think.formalise`, `think.answer_from` or another
@@ -240,6 +243,7 @@ impl<'r> St<'r> {
             guards: Vec::new(),
             model_guard_spans: HashSet::new(),
             exempt_choices: HashSet::new(),
+            stated_selections: HashSet::new(),
             changed: false,
             collect: false,
             warnings: Vec::new(),
@@ -266,9 +270,10 @@ impl<'r> St<'r> {
             cb_params: HashMap::new(),
             seen: HashMap::new(),
             stated_callbacks: HashMap::new(),
+            gate_budget_exhausted: false,
             gate_bindings: HashMap::new(),
             gate_memo: rules::gate_callbacks::GateMemo::default(),
-            gate_round_counter: None,
+            gate_round_records: HashSet::new(),
             gate_definition_choices: HashMap::new(),
             exempt: HashMap::new(),
             reassigned: HashSet::new(),
@@ -291,6 +296,13 @@ impl<'r> St<'r> {
                 .flatten(),
         );
         self.record_propagation_guards();
+    }
+
+    /// Exposes choices already tracked by stated flow without changing the flow itself.
+    fn record_selection(&mut self, span: Span, choice: Dep) {
+        if self.collect && choice.is_stated() {
+            self.stated_selections.insert(Key::from(span));
+        }
     }
 
     /// The enclosing conditions' stated bits, joined.
@@ -516,7 +528,9 @@ impl Checker<'_> {
                 .map(|(k, _)| (module.0, *k)),
         );
         exposed.stated_callbacks.extend(st.stated_callbacks);
+        exposed.gate_budget_exhausted |= st.gate_budget_exhausted;
         exposed.exempt_choices.extend(st.exempt_choices);
+        exposed.stated_selections.extend(st.stated_selections);
         exposed.seen.extend(
             st.seen
                 .into_iter()
@@ -535,8 +549,10 @@ impl Checker<'_> {
                     .map(|(key, flow)| (key, stated(flow))),
             );
             table.stated_callbacks.extend(exposed.stated_callbacks);
+            table.gate_budget_exhausted = exposed.gate_budget_exhausted;
             table.model_guard_spans.extend(exposed.model_guard_spans);
             table.exempt_choices.extend(exposed.exempt_choices);
+            table.stated_selections.extend(exposed.stated_selections);
         }
     }
 
@@ -701,8 +717,10 @@ struct WalkCx<'r> {
 struct Exposed {
     seen: Vec<(Key, Flow)>,
     stated_callbacks: HashMap<Key, Stated>,
+    gate_budget_exhausted: bool,
     model_guard_spans: HashSet<Key>,
     exempt_choices: HashSet<Key>,
+    stated_selections: HashSet<Key>,
 }
 
 fn stated(flow: Flow) -> Stated {

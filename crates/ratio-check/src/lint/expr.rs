@@ -26,8 +26,8 @@ impl Checker<'_> {
             ExprKind::Placeholder | ExprKind::Name(_) => self.name_flow(st, e, true),
             ExprKind::Paren(x) => self.ex(st, x),
             ExprKind::Raise(x) => self.ex_raise(st, x),
-            ExprKind::Return(x) => self.ex_return(st, x.as_deref()),
-            ExprKind::Break(x) => self.ex_break(st, x.as_deref()),
+            ExprKind::Return(x) => self.ex_return(st, e.span, x.as_deref()),
+            ExprKind::Break(x) => self.ex_break(st, e.span, x.as_deref()),
             // Every part is walked (for its effects), so no short circuit.
             ExprKind::Tuple(xs) => self.siblings(st, xs.iter()),
             ExprKind::Par(xs) | ExprKind::Race(xs) => self.ex_all(st, xs.iter()),
@@ -66,7 +66,7 @@ impl Checker<'_> {
             } => self.ex_for(st, pattern, iter, body),
             ExprKind::While { cond, body } => self.ex_while(st, cond, body),
             ExprKind::Repeat { count, body } => self.ex_repeat(st, count, body),
-            ExprKind::Try { body, catch } => self.ex_try(st, body, catch),
+            ExprKind::Try { body, catch } => self.ex_try(st, e.span, body, catch),
             ExprKind::WithTimeout {
                 duration,
                 body,
@@ -117,12 +117,13 @@ impl Checker<'_> {
     }
 
     /// `return x`: the value counts into the function's returned flow, under the guards.
-    fn ex_return(&self, st: &mut St<'_>, x: Option<&Expr>) -> Flow {
+    fn ex_return(&self, st: &mut St<'_>, span: Span, x: Option<&Expr>) -> Flow {
         let d = match x {
             Some(x) => self.ex(st, x),
             None => Flow::CLEAN,
         };
         let by = st.sguard();
+        st.record_selection(span, by);
         if let Some(top) = st.returned.last_mut() {
             top.d |= d.d;
             top.s |= d.s | by;
@@ -131,12 +132,13 @@ impl Checker<'_> {
         d
     }
     /// `break x`: the value counts into the loop's break flow, under the guards.
-    fn ex_break(&self, st: &mut St<'_>, x: Option<&Expr>) -> Flow {
+    fn ex_break(&self, st: &mut St<'_>, span: Span, x: Option<&Expr>) -> Flow {
         let d = match x {
             Some(x) => self.ex(st, x),
             None => Flow::CLEAN,
         };
         let by = st.sguard();
+        st.record_selection(span, by);
         if let Some(top) = st.breaks.last_mut() {
             *top |= Flow {
                 d: false,
@@ -276,7 +278,7 @@ impl Checker<'_> {
     }
     /// `try` and its `catch`: whether the body raised is the choice between the body's value and
     /// the catch's.
-    fn ex_try(&self, st: &mut St<'_>, body: &ast::Block, catch: &Catch) -> Flow {
+    fn ex_try(&self, st: &mut St<'_>, span: Span, body: &ast::Block, catch: &Catch) -> Flow {
         st.raised.push(Dep::NONE);
         st.acc.push(Effects::NONE);
         let d = self.lint_block(st, body);
@@ -329,6 +331,7 @@ impl Checker<'_> {
         } else {
             Dep::NONE
         };
+        st.record_selection(span, choice);
         Flow {
             d: d.d || c.d,
             s: d.s | c.s | choice,
@@ -481,7 +484,10 @@ impl Checker<'_> {
                 st.add_local(l, f.s, f.q);
             }
         }
+        let first_propagation = st.propagation_sites.len();
         self.closure_body(st, e, |this, st| this.lint_block(st, body));
+        // A function's body does not contribute source keys to the surrounding expression.
+        st.propagation_sites.truncate(first_propagation);
         Flow::CLEAN
     }
 
