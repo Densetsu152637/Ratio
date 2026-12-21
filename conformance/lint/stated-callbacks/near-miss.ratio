@@ -13,3 +13,13 @@ fn rank_without_early_stop(p: Prompt) -> Scored<Int> {
   think.best_of(3, || 1, early_stop: (false), good_enough: 0.9,
     score: |candidate| review.confidence)
 }
+
+fn stop_on_clean_sample() -> Scored<Float> {
+  think.best_of(3, || 1.0, |x| x, early_stop: true, good_enough: 0.9)
+}
+
+fn rank_one_sample(p: Prompt) -> Scored<Int> {
+  let review = model.generate_as::<Review>(p)
+  think.best_of(1, || 1, early_stop: true, good_enough: 0.9,
+    score: |candidate| review.confidence)
+}
