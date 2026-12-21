@@ -96,11 +96,9 @@ mod tests {
         let remaining = ledgers.admit_tool(root).unwrap();
 
         let mut events = Vec::new();
-        complete_interrupted_holds(
-            &ledgers,
-            vec![("call~1".to_owned(), remaining)],
-            |event| events.push(event),
-        )
+        complete_interrupted_holds(&ledgers, vec![("call~1".to_owned(), remaining)], |event| {
+            events.push(event)
+        })
         .unwrap();
 
         assert_eq!(ledgers.held(), 0);

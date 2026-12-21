@@ -12,7 +12,10 @@ enum Decision {
         was_cancelled: bool,
         before_cut: bool,
     },
-    CancelChildren { parent: TaskId, before_cut: bool },
+    CancelChildren {
+        parent: TaskId,
+        before_cut: bool,
+    },
 }
 
 pub(super) struct ResumeDecisions {
@@ -71,7 +74,12 @@ impl Scheduler {
             was_cancelled,
             before_cut: sequence.is_some(),
         };
-        if self.resume_decisions.barrier.defer(order, decision).is_err() {
+        if self
+            .resume_decisions
+            .barrier
+            .defer(order, decision)
+            .is_err()
+        {
             return false;
         }
         fork.set_result(index, result.clone());
@@ -88,7 +96,9 @@ impl Scheduler {
         let Some(fork) = &task.fork else {
             return true;
         };
-        if recorded_join(tape.as_ref(), fork) || self.resume_decisions.cancellations.contains(&parent) {
+        if recorded_join(tape.as_ref(), fork)
+            || self.resume_decisions.cancellations.contains(&parent)
+        {
             return true;
         }
         let order = DeferredOrder::Cancellation(task.order.clone());
@@ -96,7 +106,12 @@ impl Scheduler {
             parent,
             before_cut: task.cancelled && task.replay_cancel.is_some(),
         };
-        if self.resume_decisions.barrier.defer(order, decision).is_err() {
+        if self
+            .resume_decisions
+            .barrier
+            .defer(order, decision)
+            .is_err()
+        {
             return false;
         }
         self.resume_decisions.cancellations.insert(parent);
@@ -119,7 +134,12 @@ impl Scheduler {
         };
         for decision in decisions {
             let (parent, before_cut) = match decision {
-                Decision::Complete { parent, index, was_cancelled, before_cut } => {
+                Decision::Complete {
+                    parent,
+                    index,
+                    was_cancelled,
+                    before_cut,
+                } => {
                     if !self.settle_resume_completion(parent, index, was_cancelled) {
                         continue;
                     }
@@ -157,7 +177,12 @@ impl Scheduler {
         }
     }
 
-    fn settle_resume_completion(&mut self, parent: TaskId, index: u32, was_cancelled: bool) -> bool {
+    fn settle_resume_completion(
+        &mut self,
+        parent: TaskId,
+        index: u32,
+        was_cancelled: bool,
+    ) -> bool {
         let Some(fork) = &mut self.tasks[parent].fork else {
             return false;
         };
