@@ -153,13 +153,6 @@ impl<'a> OpenCalls<'a> {
     /// admitted after its last `wait` event (all of them, without one). Among open calls, the
     /// replay, which knows how many the call needs, tells an issued call (all admitted) from
     /// one never issued (fewer).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "R-27 S4 and S5: the resumed run's replay classes its open calls with it"
-        )
-    )]
     pub(crate) fn admitted_since_wait(&self, key: &str) -> usize {
         self.calls.get(base(key)).map_or(0, |c| c.since_wait.len())
     }

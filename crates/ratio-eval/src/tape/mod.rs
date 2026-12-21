@@ -72,6 +72,8 @@
 pub(crate) mod codec;
 pub(crate) mod json;
 pub(crate) mod open;
+#[cfg_attr(not(test), allow(dead_code))] // Loaded by the resume constructor in a later slice.
+mod prefix;
 pub mod reconciliation;
 mod recording_sink;
 mod resumable;
@@ -87,6 +89,7 @@ use std::task::{Context, Poll};
 use std::time::Instant;
 
 use json::J;
+use prefix::{OpenCall, Verification};
 
 use crate::frame::{
     Amounts, BudgetKind, Caps, Card, FrameCtx, Ledgers, ModelCall, NodeId, Prices, Structured,
@@ -2092,7 +2095,7 @@ impl TapeHost {
     ) -> Result<TapeHost, TapeError> {
         let mut loaded = load(text).map_err(TapeError)?;
         let mut rooms = HashMap::new();
-        let diverged = verify(&loaded, &mut rooms).err();
+        let diverged = verify(&loaded, &mut rooms, Verification::Complete).err();
         loaded.rooms = rooms;
         Ok(TapeHost {
             inner,
@@ -4596,7 +4599,11 @@ fn check_calls_closed(
 /// branches' step totals stay within the turn's limit; and every cancellation outcome agrees
 /// with the entries (a drained call has its discarded response and its digest; a call that
 /// never ran has neither). Each frame's room at its event goes to `rooms`.
-fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
+fn verify(
+    l: &Loaded,
+    rooms: &mut HashMap<String, Caps>,
+    mode: Verification,
+) -> Result<Vec<OpenCall>, String> {
     if l.reply.as_deref().is_some_and(|r| r.starts_with("seq:")) {
         return Err("the turn sequence is not numbered in order".to_owned());
     }
@@ -4619,9 +4626,34 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
     for (_, key) in entries {
         v10.entry(key)?;
     }
-    walk.caches.end()?;
+    if mode == Verification::Complete {
+        walk.caches.end()?;
+        check_step_totals(l)?;
+        check_calls_closed(l, &v10, &walk.held)?;
+        return Ok(Vec::new());
+    }
+
     check_step_totals(l)?;
-    check_calls_closed(l, &v10, &walk.held)
+    v10.check_resolutions(false)?;
+    let calls = v10.calls();
+    let mut keys = calls.open();
+    keys.extend(
+        l.reparented
+            .iter()
+            .filter(|key| !l.ended.contains_key(*key))
+            .map(String::as_str),
+    );
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(keys
+        .into_iter()
+        .map(|key| OpenCall {
+            key: key.to_owned(),
+            admitted_since_wait: calls.admitted_since_wait(key),
+            issue_sequence: calls.latest_issue_sequence(key),
+            reparented: l.reparented.contains(key),
+        })
+        .collect())
 }
 
 #[cfg(test)]
