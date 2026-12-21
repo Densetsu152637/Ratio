@@ -563,10 +563,40 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+#[cfg(feature = "r6-token-pilot")]
+fn audit_pilot_attributes(
+    mut rules: Vec<ratio_check::BuiltinRules>,
+) -> Vec<ratio_check::BuiltinRules> {
+    let expected = [
+        ("r6_token.check_write", "pure", "", ""),
+        ("r6_token.check_edit", "pure", "", ""),
+        ("r6_token.write", "effect", "write", "write secrecy_sink"),
+        ("r6_token.edit", "effect", "write", "write secrecy_sink"),
+    ];
+    for (name, attr, effect, effect_kinds) in expected {
+        let index = rules
+            .iter()
+            .position(|rule| rule.name == name)
+            .unwrap_or_else(|| panic!("{name}: no checker signature"));
+        let rule = rules.remove(index);
+        assert_eq!(rule.attrs, [attr], "{name}: pilot attributes");
+        assert_eq!(rule.effects.join(" "), effect, "{name}: declared effects");
+        assert_eq!(
+            rule.effect_kinds.join(" "),
+            effect_kinds,
+            "{name}: checker effect kinds"
+        );
+        assert!(rule.tools.is_empty(), "{name}: unexpected tool attributes");
+    }
+    rules
+}
+
 #[test]
 fn the_tables_attributes_are_chapter_06s_and_the_reviewed_lists() {
     let spec = chapter();
     let rules = ratio_check::builtin_rules();
+    #[cfg(feature = "r6-token-pilot")]
+    let rules = audit_pilot_attributes(rules);
     let mut problems = Vec::new();
     let mut local = BTreeSet::new();
     let mut sinks = BTreeSet::new();
