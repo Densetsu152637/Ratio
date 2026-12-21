@@ -248,7 +248,7 @@ impl Scheduler {
                     Loc::default(),
                 )
             };
-            let reservation = ledgers.hold(hold_on, actual, None).ok_or_else(&error)?;
+            let reservation = ledgers.hold(hold_on, actual, None).ok_or_else(error)?;
             ledgers
                 .complete(&reservation, actual)
                 .map_err(|_| error())?;
@@ -312,7 +312,7 @@ impl Scheduler {
                 }
                 Err(fail) => {
                     // The calls admitted before it are given back, as recorded.
-                    self.give_back_replayed(t, a, &held);
+                    Self::give_back_replayed(t, a, &held);
                     Err(Refusal(fail))
                 }
             }
@@ -431,7 +431,7 @@ impl Scheduler {
 
     /// Completes, charging nothing more than recorded, what a replay held before a later
     /// admission of the same call failed.
-    fn give_back_replayed(&self, t: &dyn Tape, a: &Admit<'_>, held: &[Reservation]) {
+    fn give_back_replayed(t: &dyn Tape, a: &Admit<'_>, held: &[Reservation]) {
         for (j, r) in held.iter().enumerate() {
             let key = a.sub_key(j as u64);
             let missing = t.resuming() && t.prefix_held(&key);
