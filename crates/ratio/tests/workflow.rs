@@ -66,7 +66,7 @@ fn coverage() -> [Str] {
   }, [votes_a, votes_b], arbitrate)
 }
 fn modes() -> [Str] {
-  workflow.multi_modal_sweep(["docs", "tests"], |mode| {
+  workflow.multi_modal_sweep(["documentation", "tests"], |mode| {
     workflow.log("run", mode)
     [mode, "shared"]
   }, |finding| finding)
@@ -284,7 +284,7 @@ fn sweep_calls_each_mode_once_and_deduplicates_by_key() {
     let findings = run(&p, "modes", &host);
     assert_eq!(
         ratio::interp::to_json_text(&p, &findings),
-        r#"["docs","shared","tests"]"#
+        r#"["documentation","shared","tests"]"#
     );
     let events = event_payloads(&p, &host);
     assert_eq!(events.len(), 2);
