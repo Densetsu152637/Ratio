@@ -137,7 +137,7 @@ impl Machine {
             .into_iter()
             .map(Option::unwrap_or_default)
             .collect();
-        let task = crate::model::native_task(n, args);
+        let task = crate::model::native_task(n, &args);
         self.ctl.push(K::Task {
             task,
             class: Class::Const,

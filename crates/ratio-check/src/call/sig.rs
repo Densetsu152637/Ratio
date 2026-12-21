@@ -415,7 +415,7 @@ impl Checker<'_> {
                 self.table_of(b.module).res.get(&Key::from(value.span)),
                 Some(Res::Item(_))
             );
-            if !is_closure(value) && !named {
+            if !is_closure(value) && !named && !self.is_loop_guard_call(b, value) {
                 self.report(
                     b.origin(),
                     Code::EffectfulCallback,
@@ -427,6 +427,19 @@ impl Checker<'_> {
         }
         b.branch -= u32::from(in_branch);
         got
+    }
+
+    /// Whether `value` is a call of `think.loop_guard`, a pure built-in whose function has no
+    /// effects to check (R-RT/LOOPV).
+    fn is_loop_guard_call(&self, b: &Body, value: &Expr) -> bool {
+        let ExprKind::Call { callee, .. } = &value.kind else {
+            return false;
+        };
+        let Some(Res::Item(r)) = self.table_of(b.module).res.get(&Key::from(callee.span)) else {
+            return false;
+        };
+        matches!(r.origin, Origin::Std(s) if self.std[s].name == "think")
+            && item_name(&self.item(*r).kind).is_some_and(|i| i.name == "loop_guard")
     }
 
     /// `C0010`: the parameters without a default that no argument fills.

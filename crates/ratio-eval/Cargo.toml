@@ -15,8 +15,6 @@ host-tests = []
 [dependencies]
 ratio-ir = { path = "../ratio-ir", version = "0.8.0" }
 ratio-check = { path = "../ratio-check", version = "0.8.0" }
-
-[dev-dependencies]
 ratio-syntax.workspace = true
 ratio-names.workspace = true
 
