@@ -173,6 +173,7 @@ fn record_fixture(
 fn written_turn(program: &Arc<Prepared>) -> (Arc<RefinementHost>, Vec<String>, [Boundary; 3]) {
     let host = RefinementHost::new(program, scope(), CITATION);
     let lines = record_fixture(program, &host, REPLACE, REPLACED);
+    assert_eq!(host.private_attempts(), 2);
     let seen = host.seen();
     let [
         Seen::Begin(begin),
@@ -197,6 +198,7 @@ fn begin_only(program: &Arc<Prepared>, revision: u64) -> Arc<RefinementHost> {
     host.scripted.reply(KEEP, Labels::NONE);
     let (finished, _) = refinement::record(program, ENTRY, &host);
     assert_returned(program, &finished, KEPT);
+    assert_eq!(host.private_attempts(), 1);
     host
 }
 
@@ -266,16 +268,18 @@ fn before_issue_each_stage_runs_once_and_uses_the_normal_private_path() {
         Seen::Commit(commit.key.clone()),
     ];
     let cuts = [
-        (&begin, RefinementHost::new(&program, scope(), CITATION)),
-        (&locked, begin_only(&program, 1)),
-        (&commit, begin_only(&program, 1)),
+        (&begin, RefinementHost::new(&program, scope(), CITATION), 2),
+        (&locked, begin_only(&program, 1), 1),
+        (&commit, begin_only(&program, 1), 1),
     ];
-    for (index, (boundary, host)) in cuts.into_iter().enumerate() {
+    for (index, (boundary, host, expected_attempts)) in cuts.into_iter().enumerate() {
         host.scripted.reply(REPLACE, Labels::NONE);
         let seen = host.seen().len();
         let initial = host.store().journal().len();
+        let attempts = host.private_attempts();
         let (finished, _) = resume_prefix(&program, &host, &lines[..boundary.issue], None);
         assert_returned(&program, &finished, REPLACED);
+        assert_eq!(host.private_attempts(), attempts + expected_attempts);
         let events = host.seen();
         let issued: Vec<_> = events[seen..]
             .iter()
@@ -301,9 +305,11 @@ fn issued_effects_fail_closed_and_the_error_replays() {
         };
         let seen = host.seen().len();
         let initial = host.store().journal().len();
+        let attempts = host.private_attempts();
         let prefix = &lines[..=boundary.issue];
         let (finished, appended) = resume_prefix(&program, &host, prefix, Some(&boundary.key));
         assert_interrupted(&program, &finished, boundary);
+        assert_eq!(host.private_attempts(), attempts);
         let failure: Vec<_> = appended
             .lines()
             .filter(|line| has_event(line, "interrupted", &boundary.key.to_string()))
@@ -324,6 +330,7 @@ fn issued_effects_fail_closed_and_the_error_replays() {
             },
         );
         assert_interrupted(&program, &played, boundary);
+        assert_eq!(host.private_attempts(), attempts);
         assert_eq!(tape.divergence(), None);
         assert_verification_only(&host.seen()[seen..]);
         assert_eq!(host.store().journal().len(), initial);
@@ -337,8 +344,10 @@ fn completed_commit_resumes_only_with_its_authoritative_receipt() {
     let prefix = &lines[..=commit.entry];
     let seen = original.seen().len();
     let initial = original.store().journal().len();
+    let attempts = original.private_attempts();
     let (finished, _) = resume_prefix(&program, &original, prefix, None);
     assert_returned(&program, &finished, REPLACED);
+    assert_eq!(original.private_attempts(), attempts);
     let trace = original.seen();
     assert!(trace[seen..].contains(&Seen::VerifyBegin(begin.key)));
     assert!(trace[seen..].contains(&Seen::VerifyCommit(commit.key)));
@@ -382,12 +391,14 @@ fn assert_rejected_prefix(
 ) {
     let initial = host.store().journal().len();
     let seen = host.seen().len();
+    let attempts = host.private_attempts();
     let (tape, sink) = stage(host, &prefix.join("\n"));
     let finished = run(program, host, &tape);
     let Outcome::Raised(error) = finished.outcome else {
         panic!("a mismatched result must fail before the staged switch");
     };
     assert_eq!(error.kind(program), "Replay", "{error:?}");
+    assert_eq!(host.private_attempts(), attempts);
     assert!(
         tape.divergence().is_some_and(|why| why.contains(reason)),
         "{error:?}"
