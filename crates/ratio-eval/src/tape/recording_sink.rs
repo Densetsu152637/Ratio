@@ -1,6 +1,6 @@
 //! Streaming support for version 10 recordings.
 
-use super::{J, Mode, Recording, TapeError, TapeHost, lock};
+use super::{J, Recording, Tape, TapeError, TapeHost, lock};
 
 /// Durable destination for a recording's lines.
 pub trait TapeSink: Send + Sync {
@@ -22,9 +22,10 @@ impl TapeHost {
     /// header, and the recording is neither headless nor truncated.
     #[must_use]
     pub fn resumable(&self) -> bool {
-        let Mode::Record(options) = &self.mode else {
+        if self.replaying() {
             return false;
-        };
+        }
+        let options = self.options();
         let recording = lock(&self.rec);
         !options.headless
             && recording.header.is_some()

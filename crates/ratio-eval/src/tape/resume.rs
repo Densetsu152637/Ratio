@@ -1,10 +1,12 @@
 //! Verify a staged resume before the scheduler can activate it.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::prefix::{OpenCall, VerifiedPrefix, load_prefix};
+use super::prefix_cursor::PrefixCursor;
 use super::resume_clock::ResumeClock;
 use super::{
     MAX_TAPE_BYTES, Mode, RecordMode, Recording, ReplayOptions, ReplayState, Resolver, TapeError,
@@ -69,22 +71,18 @@ impl From<TapeError> for ResumeError {
 pub(super) struct PendingResume {
     pub(super) prefix_text: String,
     pub(super) open_calls: Vec<OpenCall>,
-    // The S4 scheduler takes ownership of these values upon activation.
-    #[allow(dead_code)]
+    pub(super) cursor: Mutex<PrefixCursor>,
+    pub(super) live: AtomicBool,
     pub(super) clock: ResumeClock,
-    #[allow(dead_code)]
     pub(super) options: ResumeOptions,
-    #[allow(dead_code)]
     pub(super) sink: Arc<dyn TapeSink>,
-    #[allow(dead_code)]
     pub(super) resolver: Arc<dyn Resolver>,
-    #[allow(dead_code)]
     pub(super) inner: Arc<dyn Host>,
 }
 
 impl TapeHost {
     /// Verifies a resume prefix and prepares its continuation without invoking the host,
-    /// resolver or tape sink. Resume execution remains gated until the S4 scheduler.
+    /// resolver or tape sink. The scheduler must consume the prefix before switching live.
     ///
     /// # Errors
     ///
@@ -114,6 +112,7 @@ impl TapeHost {
             header,
         } = load_prefix(prefix, opts.mode)?;
         let clock = ResumeClock::from_prefix(&loaded.events, opts.since_start);
+        let cursor = PrefixCursor::new(prefix, &loaded);
         let origin = clock.elapsed_before();
         if let Some(wall) = loaded.root_caps.wall.map(Duration::from_micros)
             && origin >= wall
@@ -125,6 +124,10 @@ impl TapeHost {
         let recording = Recording {
             seq: last_sequence + 1,
             bytes: prefix.len(),
+            prefix_lines: prefix
+                .lines()
+                .count()
+                .saturating_sub(1 + loaded.blobs.len()),
             full: opts.mode == RecordMode::Full,
             max_bytes,
             header: Some(header),
@@ -142,14 +145,14 @@ impl TapeHost {
             mode: Mode::Replay(Box::new(loaded), replay),
             rec: Mutex::new(recording),
             rep: Mutex::new(ReplayState {
-                diverged: Some(
-                    "resume execution is unavailable before scheduler activation".into(),
-                ),
+                diverged: None,
                 rng: opts.permute.unwrap_or(0) | 1,
                 ..ReplayState::default()
             }),
             resume: Some(PendingResume {
                 prefix_text: prefix.to_owned(),
+                cursor: Mutex::new(cursor),
+                live: AtomicBool::new(false),
                 open_calls,
                 clock,
                 options: opts,
@@ -176,7 +179,8 @@ impl TapeHost {
     /// Reports whether a resumed turn has passed the replay barrier.
     #[must_use]
     pub fn live(&self) -> bool {
-        // S3 stages a prefix. Only the S4 scheduler can switch it to live.
-        false
+        self.resume
+            .as_ref()
+            .is_some_and(|resume| resume.live.load(Ordering::Acquire))
     }
 }
