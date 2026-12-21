@@ -130,10 +130,10 @@ For each passing case, `ratio test` journals the recording and snapshots the tes
 header, which is cut one, and after every unfinished tape line through ordinal eight, then after
 powers-of-two line ordinals. The terminal end line is not a cut. It resumes every sampled prefix
 with a fresh testing host restored from that cut's fixture state and typed effect history. The
-probe checks allowed
-reissues against recorded start markers, uses only cut-local completed scripted prompt answers,
-and keeps pending prompts live. It checks that resumed fixture scripts, expectations, golden
-updates, and the terminal reply digest match the recording.
+probe accepts a repeated start only when the scheduler reports a permitted reissue for the
+same typed effect and the continuation records the matching marker. It restores only scripted
+prompt answers completed by the cut and keeps pending prompts live. It checks that resumed
+fixture scripts, expectations, golden updates, and the terminal reply digest match the recording.
 
 The joined tape is replayed under a deterministic permutation with divergence checked before and
 after evaluation. For the first sampled prefix, the runner also samples the first new checkpoint
