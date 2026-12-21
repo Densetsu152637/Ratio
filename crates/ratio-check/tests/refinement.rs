@@ -223,6 +223,23 @@ fn f(p: Prompt) -> () {
 }
 
 #[test]
+fn distinct_fields_cannot_share_a_key_target() {
+    assert_codes(
+        r#"
+type Reply = { mode: Int, path: Str }
+fn f(p: Prompt) -> () {
+  let ignored = model.generate_as::<Reply>(p, refine: {
+    mode: RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } },
+    path: RefineTarget.Path { target: KeyTarget.Key { name: "mode" } }
+  })
+  ()
+}
+"#,
+        &[Code::Arguments],
+    );
+}
+
+#[test]
 fn forged_selector_is_refused_with_arguments_diagnostic() {
     assert_codes(
         r#"
