@@ -400,9 +400,9 @@ block. Omitted fields inherit the caller's authority. A request for an unavailab
 tool, a cloud model under a local-only caller or an unavailable `sees` capability raises
 `Denied { by: attenuation }`.
 
-The caller limits the run's budget and width. Ancestor limits still count every agent start.
-The run receives the intersection of the requested and inherited folders. A plan-mode frame
-cannot start an agent with write access.
+The caller limits the run's budget and width. Direct agent starts count against the run's
+cap and each enclosing cap. The run receives the intersection of the requested and inherited
+folders. A plan-mode frame cannot start an agent with write access.
 
 The host must enforce the effective tools, rules, mode, folders, location and visibility when
 starting an agent and collecting its report. Ratio refuses secret-labelled briefs before
