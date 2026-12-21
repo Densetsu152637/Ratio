@@ -175,7 +175,7 @@ fn every_unfinished_prefix_resumes_and_the_joined_journal_replays() {
         assert_eq!(ids("cap", "node"), caps, "cut {cut}");
         assert_eq!(ids("frame", "path"), frames, "cut {cut}");
         let inner = host();
-        let replay = Arc::new(
+        let replayed_host = Arc::new(
             TapeHost::replay(
                 Arc::clone(&inner) as Arc<dyn Host>,
                 &joined.join("\n"),
@@ -186,8 +186,8 @@ fn every_unfinished_prefix_resumes_and_the_joined_journal_replays() {
             )
             .unwrap_or_else(|error| panic!("joined tape for cut {cut}: {error}")),
         );
-        assert_eq!(run(&program, &inner, &replay), original, "cut {cut}");
-        assert!(replay.divergence().is_none(), "cut {cut}");
+        assert_eq!(run(&program, &inner, &replayed_host), original, "cut {cut}");
+        assert!(replayed_host.divergence().is_none(), "cut {cut}");
         assert!(inner.model_calls().is_empty(), "cut {cut}");
     }
 }
