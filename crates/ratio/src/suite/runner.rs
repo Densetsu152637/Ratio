@@ -107,16 +107,16 @@ pub(super) fn entry_origin(
     })
 }
 
-struct Target {
-    prepared: Arc<Prepared>,
-    entry: Entry,
+pub(super) struct Target {
+    pub(super) prepared: Arc<Prepared>,
+    pub(super) entry: Entry,
     origin: Option<FrameOrigin>,
-    pin: Pin,
-    overlay: Option<ApprovedOverlay>,
+    pub(super) pin: Pin,
+    pub(super) overlay: Option<ApprovedOverlay>,
 }
 
 impl Target {
-    fn checked(
+    pub(super) fn checked(
         version: &Version<'_>,
         expected_package: &str,
         entry: &LabEntry,
@@ -246,7 +246,7 @@ fn measured_prediction(claim: Prediction, review: &UserView) -> PredictionOutcom
     }
 }
 
-fn fresh_host(
+pub(super) fn fresh_host(
     target: &Target,
     scope: &Scope,
     case: &LabCase,
@@ -302,10 +302,7 @@ fn evaluate_arm(
         args,
         target.overlay.as_ref(),
         lab.limits,
-        &Session {
-            scope: lab.scope.clone(),
-            root: Arc::from("turn"),
-        },
+        &lab_session(&lab.scope),
         Arc::clone(&tape),
     )?;
     let (reply, mut failure) = reply(&target.prepared, lab.entry.input, result.outcome);
@@ -339,7 +336,18 @@ fn evaluate_arm(
     })
 }
 
-fn input(prepared: &Prepared, kind: InputKind, case: &LabCase) -> Result<Vec<Value>, LabError> {
+pub(super) fn lab_session(scope: &Scope) -> Session {
+    Session {
+        scope: scope.clone(),
+        root: Arc::from("turn"),
+    }
+}
+
+pub(super) fn input(
+    prepared: &Prepared,
+    kind: InputKind,
+    case: &LabCase,
+) -> Result<Vec<Value>, LabError> {
     let record = match kind {
         InputKind::None => return Ok(Vec::new()),
         InputKind::Text => return Ok(vec![Value::text(&case.text)]),

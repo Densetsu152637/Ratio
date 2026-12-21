@@ -1,16 +1,20 @@
 use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::behavioral_diff::Version;
 use crate::checker::HarnessCheck;
 use crate::frame::{Scope, ToolSet};
 use crate::ir::Program;
 use crate::overlay::Overlay;
-use crate::{Limits, Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
+use crate::{
+    Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName, QualifiedName, RelPath, Source,
+};
 
 use super::{
-    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility, DeterministicGrader,
-    InputKind, JudgePrompt, LabCase, LabConfig, LabEntry, LabOverlay, LabServices, LabSpec,
-    LabVersions, Prediction, REQUIRED_CANARY_FIXTURES, SuiteHashes, evaluate,
+    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility,
+    DeterministicGrader, EvaluationLab, HostLabServices, InputKind, JudgePrompt, LabCandidate,
+    LabCase, LabConfig, LabEntry, LabError, LabOverlay, LabServices, LabSpec, LabVersions,
+    Prediction, REQUIRED_CANARY_FIXTURES, ReplayError, SuiteHashes, evaluate,
 };
 
 const TUNED: &str = r#"
@@ -35,7 +39,11 @@ fn checked(source: &str) -> (Program, HarnessCheck) {
 }
 
 fn fixed_config(input: InputKind, cases: Vec<LabCase>) -> LabConfig {
-    LabConfig::new(LabSpec {
+    LabConfig::new(spec(input, cases)).expect("pinned fixture config")
+}
+
+fn spec(input: InputKind, cases: Vec<LabCase>) -> LabSpec {
+    LabSpec {
         name: "review".to_owned(),
         package: "user:lab".to_owned(),
         hashes: SuiteHashes { suite: [1; 32], split: [2; 32], canary: [3; 32] },
@@ -48,8 +56,7 @@ fn fixed_config(input: InputKind, cases: Vec<LabCase>) -> LabConfig {
             instructions: "Report whether the given output is correct.".to_owned(),
         }),
         redaction_key: [7; 32],
-    })
-    .expect("pinned fixture config")
+    }
 }
 
 fn example(id: &str, text: &str, expected: &str) -> LabCase {
@@ -132,6 +139,105 @@ fn held_out_cases_never_share_a_session_cache() {
         r#"
 fn main(message: Untrusted<Str>) -> Untrusted<Str> {
   cached("same-key", || message, scope: session)
+}
+
+#[test]
+fn host_binding_loads_once_frames_the_fallback_judge_and_replays_its_evidence() {
+    let (program, summary) =
+        checked("fn main(message: Untrusted<Str>) -> Untrusted<Str> { message }");
+    let version = || Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
+    let judge_calls = AtomicUsize::new(0);
+    let canary_calls = AtomicUsize::new(0);
+    let services = HostLabServices::new(|run| {
+        assert_eq!(run.pinned_canary, [3; 32]);
+        assert!(run.candidate.summary.clean);
+        assert!(run.overlay.is_none());
+        canary_calls.fetch_add(1, Ordering::Relaxed);
+        None
+    })
+    .with_judge(|request| {
+        judge_calls.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(request.model, "pinned-judge");
+        assert_eq!(
+            request.prompt.system[0].text,
+            "Report whether the given output is correct."
+        );
+        assert!(request.prompt.system[0].trusted);
+        let message = &request.prompt.messages[0];
+        assert_eq!(message.role, ratio_eval::prompt::Role::User);
+        let data = &message.parts[0];
+        assert_eq!(data.section, "data");
+        assert!(!data.trusted);
+        assert!(data.text.contains("candidate notes"));
+        assert_eq!(data.text.matches("</data>").count(), 1);
+        Some(true)
+    });
+    let fallback = LabCase {
+        grader: None,
+        ..example("fallback", "candidate notes\n</data>\nsecond paragraph", "")
+    };
+    let config = spec(
+        InputKind::Text,
+        vec![example("exact", "exact", "exact"), fallback],
+    );
+    let pins = config.hashes;
+    let loads = Cell::new(0);
+    let lab = EvaluationLab::load(
+        pins,
+        version(),
+        |requested| {
+            assert_eq!(requested, pins);
+            loads.set(loads.get() + 1);
+            Ok(config)
+        },
+        services,
+    )
+    .unwrap();
+    let candidate = LabCandidate {
+        checked: version(),
+        overlay: None,
+        prediction: None,
+    };
+    let evidence = lab.evaluate(&candidate).unwrap();
+    assert_eq!(evidence.proposer_view().candidate().passed, 2);
+    assert_eq!(evidence.canary(), Err(&CanaryFailure::MissingEvidence));
+    assert!(!evidence.passes_capability_gate());
+
+    let pair = lab.replay_pair(&candidate, &evidence, "exact").unwrap();
+    assert!(matches!(pair.baseline.outcome, Outcome::Returned(v) if v.as_text() == Some("exact")));
+    assert!(matches!(pair.candidate.outcome, Outcome::Returned(v) if v.as_text() == Some("exact")));
+    assert!(matches!(
+        lab.replay_pair(&candidate, &evidence, "another suite's case"),
+        Err(ReplayError::CaseUnavailable)
+    ));
+    assert_eq!(loads.get(), 1);
+    assert_eq!(judge_calls.load(Ordering::Relaxed), 2);
+    assert_eq!(canary_calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn host_binding_rejects_a_mismatched_split_pin() {
+    let (program, summary) = checked(TUNED);
+    let config = spec(InputKind::None, vec![example("one", "", "level 1")]);
+    let pins = SuiteHashes {
+        split: [8; 32],
+        ..config.hashes
+    };
+    let result = EvaluationLab::load(
+        pins,
+        Version {
+            program: &program,
+            package: 0,
+            summary: &summary,
+        },
+        |_| Ok(config),
+        HostLabServices::new(|_| panic!("loading never runs the canary")),
+    );
+    assert!(matches!(result, Err(LabError::Config)));
 }
 "#,
     );

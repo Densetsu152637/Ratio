@@ -9,8 +9,12 @@ use crate::tape::{ReplayOptions, Tape, TapeError};
 use crate::test::{TestFiles, TestingHost};
 use crate::{Host, Limits, Outcome, TapeHost, Value, prepare};
 
-use super::runner::{approved_overlay, entry_origin, review_diff, run_target};
-use super::{LabError, LabOverlay, LabVersions, RunMeasurement};
+use super::runner::{
+    Target, approved_overlay, entry_origin, fresh_host, input, lab_session, review_diff, run_target,
+};
+use super::{
+    Evidence, LabCase, LabConfig, LabError, LabOverlay, LabSpec, LabVersions, RunMeasurement,
+};
 
 /// A checked package version and its own evaluator-owned tape for this case.
 pub struct ReplayArm<'a> {
@@ -60,7 +64,11 @@ pub enum ReplayError {
     Review,
     /// The lab session grants attended permissions.
     Attended,
-    /// The tapes were recorded with different seeds.
+    /// The evidence is from another suite or version pair.
+    EvidenceMismatch,
+    /// The lab has no case or complete pair of tapes with the requested ID.
+    CaseUnavailable,
+    /// The tapes were recorded with different seeds or a seed other than the pinned case's.
     SeedMismatch,
     /// An arm could not prepare the specified entry.
     Entry,
@@ -75,7 +83,13 @@ impl fmt::Display for ReplayError {
         match self {
             Self::Review => f.write_str("the versions do not form a reviewable pair"),
             Self::Attended => f.write_str("paired replay requires an unattended lab session"),
-            Self::SeedMismatch => f.write_str("the paired tapes have different seeds"),
+            Self::EvidenceMismatch => {
+                f.write_str("the evidence does not match the pinned lab and versions")
+            }
+            Self::CaseUnavailable => {
+                f.write_str("the requested case has no complete pair of lab tapes")
+            }
+            Self::SeedMismatch => f.write_str("the paired tapes do not match the expected seed"),
             Self::Entry => f.write_str("the paired replay entry could not be prepared"),
             Self::Tape(error) => fmt::Display::fmt(error, f),
             Self::Lab(error) => fmt::Display::fmt(error, f),
@@ -120,10 +134,89 @@ pub fn replay_pair(
         return Err(ReplayError::SeedMismatch);
     }
     Ok(ReplayPair {
-        baseline: baseline.run(inputs, None)?,
-        candidate: candidate.run(inputs, approved.as_ref())?,
+        baseline: baseline.run(inputs.args.to_vec(), inputs.limits, inputs.session, None)?,
+        candidate: candidate.run(
+            inputs.args.to_vec(),
+            inputs.limits,
+            inputs.session,
+            approved.as_ref(),
+        )?,
         behavioral_diff,
     })
+}
+
+pub(super) fn replay_recorded(
+    config: &LabConfig,
+    versions: &LabVersions<'_>,
+    evidence: &Evidence,
+    case_id: &str,
+) -> Result<ReplayPair, ReplayError> {
+    let lab = &config.0;
+    if evidence.hashes() != lab.hashes {
+        return Err(ReplayError::EvidenceMismatch);
+    }
+    let baseline = Target::checked(&versions.baseline, &lab.package, &lab.entry, None)
+        .map_err(ReplayError::Lab)?;
+    let candidate = Target::checked(
+        &versions.candidate,
+        &lab.package,
+        &lab.entry,
+        versions.overlay,
+    )
+    .map_err(ReplayError::Lab)?;
+    if evidence.pins() != (baseline.pin, candidate.pin) {
+        return Err(ReplayError::EvidenceMismatch);
+    }
+    let case = lab
+        .cases
+        .iter()
+        .find(|case| case.id == case_id)
+        .ok_or(ReplayError::CaseUnavailable)?;
+    let recorded = evidence
+        .user_view()
+        .cases()
+        .iter()
+        .find(|recorded| recorded.id == case.id)
+        .ok_or(ReplayError::CaseUnavailable)?;
+    let (baseline_tape, candidate_tape) = recorded
+        .baseline
+        .tape
+        .as_deref()
+        .zip(recorded.candidate.tape.as_deref())
+        .ok_or(ReplayError::CaseUnavailable)?;
+    let behavioral_diff = review_diff(versions).map_err(ReplayError::Lab)?;
+    let seed = ratio_eval::suite::run_seed(&lab.name, &case.id, 0);
+    Ok(ReplayPair {
+        baseline: replay_recorded_arm(lab, &baseline, case, seed, baseline_tape)?,
+        candidate: replay_recorded_arm(lab, &candidate, case, seed, candidate_tape)?,
+        behavioral_diff,
+    })
+}
+
+fn replay_recorded_arm(
+    lab: &LabSpec,
+    target: &Target,
+    case: &LabCase,
+    seed: [u8; 32],
+    text: &str,
+) -> Result<RunMeasurement, ReplayError> {
+    let host = fresh_host(target, &lab.scope, case, seed).map_err(ReplayError::Lab)?;
+    let tape = strict_tape(host, text, lab.redaction_key).map_err(ReplayError::Tape)?;
+    if tape.seed() != seed {
+        return Err(ReplayError::SeedMismatch);
+    }
+    let args = input(&target.prepared, lab.entry.input, case).map_err(ReplayError::Lab)?;
+    PreparedReplay {
+        prepared: Arc::clone(&target.prepared),
+        entry: target.entry,
+        tape,
+    }
+    .run(
+        args,
+        lab.limits,
+        &lab_session(&lab.scope),
+        target.overlay.as_ref(),
+    )
 }
 
 struct PreparedReplay {
@@ -171,16 +264,18 @@ impl PreparedReplay {
 
     fn run(
         self,
-        inputs: &ReplayInputs<'_>,
+        args: Vec<Value>,
+        limits: Limits,
+        session: &Session,
         overlay: Option<&crate::overlay::ApprovedOverlay>,
     ) -> Result<RunMeasurement, ReplayError> {
         let measurement = run_target(
             &self.prepared,
             self.entry,
-            inputs.args.to_vec(),
+            args,
             overlay,
-            inputs.limits,
-            inputs.session,
+            limits,
+            session,
             Arc::clone(&self.tape),
         );
         if let Some(message) = self.tape.divergence() {

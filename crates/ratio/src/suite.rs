@@ -11,6 +11,7 @@ use crate::{Limits, ScriptedHost};
 
 mod canary;
 mod grader;
+mod host_binding;
 mod legacy;
 mod projection;
 mod replay;
@@ -22,6 +23,7 @@ pub use canary::{
     CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, REQUIRED_CANARY_FIXTURES, check_canary,
 };
 pub use grader::{DeterministicGrader, JudgePrompt};
+pub use host_binding::{EvaluationLab, HostLabServices, JudgeRequest, LabCandidate};
 pub use legacy::*;
 pub use projection::{
     CaseEvidence, CaseVisibility, PassRate, ProposerView, UserView, VariantAggregate, VariantEvidence,
@@ -137,6 +139,7 @@ pub struct LabOverlay<'a> {
 }
 
 /// A proposal's literal-text prediction and the change it claims for held-out pass rate.
+#[derive(Clone)]
 pub struct Prediction {
     pub description: String,
     pub pass_rate_delta: f64,
