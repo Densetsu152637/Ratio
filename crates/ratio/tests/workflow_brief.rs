@@ -59,7 +59,10 @@ fn workflow_agent_refuses_a_labelled_brief_before_host_dispatch() {
     let program = prepared();
     let brief = Value::text(BRIEF).with_labels(Labels::source(0));
     let (outcome, host) = review(&program, brief);
-    assert!(host.operations().is_empty(), "the host received an operation");
+    assert!(
+        host.operations().is_empty(),
+        "the host received an operation"
+    );
 
     let Outcome::Raised(error) = outcome else {
         panic!("the labelled brief must raise Denied");
@@ -80,7 +83,10 @@ fn workflow_agent_accepts_the_same_brief_without_a_label() {
 
     let operations = host.operations();
     let [spawn, join] = operations.as_slice() else {
-        panic!("expected a spawn and join, got {} operations", operations.len());
+        panic!(
+            "expected a spawn and join, got {} operations",
+            operations.len()
+        );
     };
     assert_eq!(&*spawn.builtin, "agents.spawn_as");
     assert_eq!(&*join.builtin, "agents.join_as");

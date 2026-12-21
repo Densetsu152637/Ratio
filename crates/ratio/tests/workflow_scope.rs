@@ -287,7 +287,9 @@ fn assert_run_scope(scope: &Scope, context: &str) {
         ToolSet::of(["spawn_agent", "await_tasks"].map(|tool| ToolPat::parse(tool).unwrap()));
     let expected_paths =
         Paths::Within([Folder::parse("/work/docs").unwrap()].into_iter().collect());
-    let expected_sees = Sees::ALL.without(SeesItem::Agents).without(SeesItem::Secrets);
+    let expected_sees = Sees::ALL
+        .without(SeesItem::Agents)
+        .without(SeesItem::Secrets);
     assert_eq!(scope.tools, expected_tools, "{context}");
     assert_eq!(scope.paths, expected_paths, "{context}");
     assert_eq!(scope.mode, Mode::Plan, "{context}");
@@ -318,12 +320,7 @@ fn assert_effect_scopes(case: &Case, host: &ScriptedHost) {
         case.entry
     );
     let events = host.events();
-    assert_eq!(
-        effect_count("session.emit"),
-        events.len(),
-        "{}",
-        case.entry
-    );
+    assert_eq!(effect_count("session.emit"), events.len(), "{}", case.entry);
     for event in events {
         assert_eq!(&*event.key.frame, run.path.as_str(), "{}", case.entry);
     }
