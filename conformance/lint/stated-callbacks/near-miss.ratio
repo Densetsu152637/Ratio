@@ -1,0 +1,15 @@
+// expect: lint-ok
+// near-miss: W0201
+
+type Review = { approved: Bool, confidence: Float }
+
+fn ignore_model_vote(p: Prompt) -> CheckReport {
+  let review = model.generate_as::<Review>(p)
+  review |> think.check(checks: [{ name: "always pass", run: |candidate| true }])
+}
+
+fn rank_without_early_stop(p: Prompt) -> Scored<Int> {
+  let review = model.generate_as::<Review>(p)
+  think.best_of(3, || 1, early_stop: (false), good_enough: 0.9,
+    score: |candidate| review.confidence)
+}
