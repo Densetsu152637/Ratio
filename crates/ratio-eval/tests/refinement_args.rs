@@ -45,7 +45,7 @@ pub harness door(value: Locked) -> Int { 1 }
     );
     let entry = p.find("main.ratio", "door").expect("a harness");
     assert_eq!(offerable(&p, entry), Ok(()));
-    let arguments = r#"{"value":"Open"}"#;
+    let arguments = r#"{"value":"open"}"#;
     let values = decode_arguments(&p, entry, arguments, Labels::NONE, 1024 * 1024)
         .expect("the user enum decodes");
     assert_eq!(values.len(), 1);
