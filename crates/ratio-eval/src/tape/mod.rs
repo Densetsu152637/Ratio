@@ -73,6 +73,7 @@ pub(crate) mod codec;
 pub(crate) mod json;
 pub(crate) mod open;
 pub mod reconciliation;
+mod recording_sink;
 mod resumable;
 #[cfg(test)]
 mod variant_tests;
@@ -1987,8 +1988,11 @@ struct Loaded {
     cards: HashMap<String, Card>,
 }
 
-#[derive(Debug, Default)]
+pub use recording_sink::TapeSink;
+
+#[derive(Default)]
 struct Recording {
+    sink: Option<Arc<dyn TapeSink>>,
     /// The size limit was reached: recording stopped, and the tape refuses replay.
     truncated: bool,
     max_bytes: usize,
@@ -2045,10 +2049,25 @@ impl TapeHost {
     /// Records the turn `inner` answers.
     #[must_use]
     pub fn record(inner: Arc<dyn Host>, opts: RecordOptions) -> TapeHost {
-        TapeHost {
+        Self::recording(inner, opts, None)
+    }
+
+    /// Records a turn in memory while streaming its lines to a durable sink.
+    #[must_use]
+    pub fn record_to(inner: Arc<dyn Host>, opts: RecordOptions, sink: Arc<dyn TapeSink>) -> Self {
+        Self::recording(inner, opts, Some(sink))
+    }
+
+    fn recording(
+        inner: Arc<dyn Host>,
+        opts: RecordOptions,
+        sink: Option<Arc<dyn TapeSink>>,
+    ) -> Self {
+        Self {
             inner,
             mode: Mode::Record(opts),
             rec: Mutex::new(Recording {
+                sink,
                 full: opts.mode == RecordMode::Full,
                 max_bytes: opts.max_bytes,
                 ..Recording::default()
@@ -2116,17 +2135,7 @@ impl TapeHost {
             return out;
         }
         for (name, data) in &r.blobs {
-            let j = match data {
-                Some(d) => J::Obj(vec![
-                    ("blob".to_owned(), J::Str(name.clone())),
-                    ("data".to_owned(), J::Str(d.clone())),
-                ]),
-                None => J::Obj(vec![
-                    ("blob".to_owned(), J::Str(name.clone())),
-                    ("redacted".to_owned(), J::Bool(true)),
-                ]),
-            };
-            out.push_str(&j.text());
+            out.push_str(&recording_sink::blob_line(name, data.as_deref()));
             out.push('\n');
         }
         for l in &r.lines {
@@ -2184,7 +2193,7 @@ impl TapeHost {
             if !TapeHost::room(&mut r, name.len()) {
                 return false;
             }
-            r.blobs.insert(name.clone(), None);
+            r.store_blob(&name, None);
             name
         } else if text.len() > BLOB_THRESHOLD {
             let name = blake3(text.as_bytes()).hex();
@@ -2193,7 +2202,7 @@ impl TapeHost {
                 if !TapeHost::room(&mut r, name.len() + text.len()) {
                     return false;
                 }
-                r.blobs.insert(name.clone(), Some(text));
+                r.store_blob(&name, Some(text));
             }
             name
         } else {
@@ -2224,6 +2233,7 @@ impl TapeHost {
         if !TapeHost::room(&mut r, line.len()) {
             return false;
         }
+        r.publish(&line);
         r.lines.push(line);
         true
     }
@@ -3036,7 +3046,13 @@ impl Tape for TapeHost {
             ("caps".to_owned(), caps_j(&root.scope.budget)),
             ("width".to_owned(), J::Int(i64::from(root.scope.width))),
         ]);
-        lock(&self.rec).header = Some(header.text());
+        let mut r = lock(&self.rec);
+        let header = header.text();
+        if r.header.replace(header.clone()).is_some() {
+            // One tape host writes one turn to its sink.
+            r.sink = None;
+        }
+        r.publish(&header);
     }
 
     fn record(&self, ev: Event) {
@@ -3053,6 +3069,7 @@ impl Tape for TapeHost {
         if !TapeHost::room(&mut r, line.len().saturating_mul(2)) {
             return;
         }
+        r.publish(&line);
         r.lines.push(line);
         r.events.push(ev);
     }
@@ -3400,7 +3417,10 @@ impl Tape for TapeHost {
         let digest = self.digest(&text, labelled);
         let Some(l) = self.loaded() else {
             let j = J::Obj(vec![("end".to_owned(), J::Str(digest))]);
-            lock(&self.rec).end = Some(j.text());
+            let mut r = lock(&self.rec);
+            let line = j.text();
+            r.publish(&line);
+            r.end = Some(line);
             return Ok(());
         };
         if let Some(d) = self.divergence() {

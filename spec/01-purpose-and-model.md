@@ -183,6 +183,14 @@ and replay compares it, so a divergence in an output-only effect is caught at th
 input-bearing effect or at the end of the turn. A tape recorded with `--ratio-tape-mode full`
 also holds a digest-only entry for each output-only effect, which replay checks where it happens.
 
+**Streaming a recording.** A host using `TapeHost::record_to` supplies a `TapeSink`. Ratio
+sends the header first, then lines in recording order, with each blob sent before its first
+reference. A sink acknowledges each line synchronously after it can survive process restart.
+The scheduler supplies an admission or issue line before starting the associated host call.
+If the sink rejects a line or recording reaches its size limit, Ratio sends no more lines to
+that sink and the turn continues. `TapeHost::resumable()` reports whether a sink has accepted
+the header and all streamed lines so far and the recording is neither headless nor truncated.
+
 **The turn sequence.** In record mode the tape host gives every **scheduling event** of a turn one
 number from a single turn-global sequence, in the order the events happen:
 
