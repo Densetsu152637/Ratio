@@ -1,10 +1,16 @@
 //! The checked result of commitment-locked generation.
 
+use std::collections::HashSet;
+
 use crate::check::Checker;
 use crate::diag::Code;
-use crate::types::{FieldMeta, Ty, TypeId, Types, field_index};
+use crate::schema::snake_case;
+use crate::types::{EnumDef, FieldMeta, Ty, TypeId, Types, field_index};
 
-use super::refinement::RefineKind;
+use super::refinement::{RefineKind, wire_label};
+
+// The private begin wire supports up to this many serialized enum tags.
+const MAX_CHOICES: usize = 64;
 
 impl Checker<'_> {
     /// Validates the selected fields and replaces them with the prelude's nominal
@@ -101,13 +107,10 @@ fn check_shape(
         RefineKind::Decision => (
             match types.get(ty) {
                 Ty::Int => true,
-                Ty::Enum(id, _) => {
-                    let def = types.enum_def(*id);
-                    def.unit_only() && def.variants.len() >= 2
-                }
+                Ty::Enum(id, _) => valid_decision_enum(types.enum_def(*id)),
                 _ => false,
             },
-            "an `Int` or a unit enum with at least two variants",
+            "an `Int` or a unit enum with 2 to 64 distinct snake_case tags of at most 128 bytes",
         ),
         RefineKind::Path | RefineKind::Identifier => (ty == TypeId::STR, "`Str`"),
     };
@@ -119,4 +122,15 @@ fn check_shape(
             format!("refinement field `{name}` must be {expected}"),
         ))
     }
+}
+
+fn valid_decision_enum(def: &EnumDef) -> bool {
+    if !def.unit_only() || !(2..=MAX_CHOICES).contains(&def.variants.len()) {
+        return false;
+    }
+    let mut tags = HashSet::new();
+    def.variants.iter().all(|variant| {
+        let tag = snake_case(&variant.name);
+        wire_label(&tag) && !tag.bytes().any(|byte| byte.is_ascii_uppercase()) && tags.insert(tag)
+    })
 }

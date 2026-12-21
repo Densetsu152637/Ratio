@@ -75,6 +75,95 @@ fn direct_and_piped_calls_accept_mixed_records_and_preserve_unselected_fields() 
 }
 
 #[test]
+fn refinement_limits_selected_fields_to_thirty_two() {
+    let fields: Vec<_> = (0..33).map(|index| format!("field_{index}")).collect();
+    let source = |selected: usize| {
+        let record = fields
+            .iter()
+            .map(|field| format!("{field}: Int"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let selectors = fields[..selected]
+            .iter()
+            .map(|field| {
+                format!(
+                    "{field}: RefineTarget.Decision {{ \
+                     target: KeyTarget.Key {{ name: \"{field}\" }} }}"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "type Reply = {{ {record} }}\nfn f(p: Prompt) -> () {{\n\
+             let ignored = model.generate_as::<Reply>(p, refine: {{ {selectors} }})\n()\n}}"
+        )
+    };
+
+    assert_clean(&source(32));
+    assert_codes(&source(33), &[Code::Arguments]);
+}
+
+#[test]
+fn refinement_limits_selected_field_labels_to_128_bytes() {
+    let source = |field: &str| {
+        format!(
+            r#"
+type Reply = {{ {field}: Int }}
+fn f(p: Prompt) -> () {{
+  let ignored = model.generate_as::<Reply>(p, refine: {{
+    {field}: RefineTarget.Decision {{ target: KeyTarget.Key {{ name: "count" }} }}
+  }})
+  ()
+}}
+"#
+        )
+    };
+
+    assert_clean(&source(&"a".repeat(128)));
+    assert_codes(&source(&"a".repeat(129)), &[Code::Arguments]);
+}
+
+fn decision_enum_source(variants: &str) -> String {
+    format!(
+        r#"
+enum Mode {{ {variants} }}
+type Reply = {{ mode: Mode }}
+fn f(p: Prompt) -> () {{
+  let ignored = model.generate_as::<Reply>(p, refine: {{
+    mode: RefineTarget.Decision {{ target: KeyTarget.Key {{ name: "mode" }} }}
+  }})
+  ()
+}}
+"#
+    )
+}
+
+#[test]
+fn refinement_limits_decision_enum_to_sixty_four_choices() {
+    let variants: Vec<_> = (0..65).map(|index| format!("Choice{index}")).collect();
+
+    assert_clean(&decision_enum_source(&variants[..64].join(", ")));
+    assert_codes(
+        &decision_enum_source(&variants.join(", ")),
+        &[Code::Mismatch],
+    );
+}
+
+#[test]
+fn refinement_checks_the_serialized_enum_tags() {
+    // Converting the variant to snake_case adds one byte.
+    let valid = format!("{}Path, Other", "a".repeat(123));
+    let too_long = format!("{}Path, Other", "a".repeat(124));
+
+    assert_clean(&decision_enum_source(&valid));
+    assert_codes(&decision_enum_source(&too_long), &[Code::Mismatch]);
+    assert_codes(
+        &decision_enum_source("FastPath, Fast_Path"),
+        &[Code::Mismatch],
+    );
+}
+
+#[test]
 fn unselected_fields_remain_untrusted_and_keep_secret_labels() {
     assert_codes(
         r#"

@@ -25,6 +25,10 @@ pub(super) enum RefineKind {
 /// The model builtin reserved for compiler-generated refined calls.
 pub(super) const HIDDEN_REFINEMENT: &str = "generate_refined";
 
+// Match the private begin/commit wire limits without a dependency on the evaluator.
+const MAX_SELECTED_FIELDS: usize = 32;
+const MAX_LABEL_BYTES: usize = 128;
+
 impl Checker<'_> {
     /// Select the hidden builtin only for a direct call of the resolved standard declaration.
     pub(super) fn dispatch_refinement(
@@ -110,6 +114,9 @@ impl Checker<'_> {
         if record.fields.is_empty() {
             return Err((arg.span, "`refine` must select at least one field"));
         }
+        if record.fields.len() > MAX_SELECTED_FIELDS {
+            return Err((arg.span, "`refine` can select at most 32 fields"));
+        }
         let mut names = HashSet::new();
         let mut targets = HashSet::new();
         let mut selected = Vec::with_capacity(record.fields.len());
@@ -117,6 +124,12 @@ impl Checker<'_> {
             let FieldInit::Field { name, value } = entry else {
                 return Err((arg.span, "`refine` requires explicit named field selectors"));
             };
+            if !wire_label(&name.name) {
+                return Err((
+                    name.span,
+                    "a refinement field must be an ASCII identifier of at most 128 bytes",
+                ));
+            }
             if !names.insert(name.name.as_str()) {
                 return Err((name.span, "a field can only appear once in `refine`"));
             }
@@ -177,6 +190,15 @@ impl Checker<'_> {
         self.report(b.origin(), code, span, message.to_owned());
         TypeId::ERROR
     }
+}
+
+pub(super) fn wire_label(label: &str) -> bool {
+    let mut bytes = label.bytes();
+    label.len() <= MAX_LABEL_BYTES
+        && bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 fn only_field<'e>(payload: &'e RecordLit, field: &str) -> Option<&'e Expr> {
