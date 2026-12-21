@@ -7,7 +7,9 @@ import re
 import subprocess
 from pathlib import Path
 
-RELEASE_BRANCH = re.compile(r"release/[0-9]+\.[0-9]+\.[0-9]+")
+VERSION_FIELD = r"(?:0|[1-9][0-9]*)"
+RELEASE_BRANCH = re.compile(r"release/" + r"\.".join([VERSION_FIELD] * 3))
+TRAIN_PREFIXES = ("release/", "train/")
 SHA = re.compile(r"[0-9a-f]{40}")
 FULL_LABELS = {"security", "security-boundary", "full-ci", "release", "version-bump"}
 FULL_PREFIXES = (
@@ -16,6 +18,10 @@ FULL_PREFIXES = (
 FULL_FILES = {
     ".gitattributes", "clippy.toml", "deny.toml",
     "rust-toolchain.toml", "rustfmt.toml",
+}
+SENSITIVE_FILES = {
+    "crates/ratio-eval/src/frame/scope.rs",
+    "crates/ratio-eval/src/labels.rs",
 }
 SENSITIVE_PATH = re.compile(
     r"(^|[/_.-])(security|sandbox|auth|authorization|permission[s]?|approval[s]?|"
@@ -26,7 +32,7 @@ SENSITIVE_PATH = re.compile(
 def requires_full(head: str, labels: set[str]) -> bool:
     """Whether PR metadata requires the full suite regardless of its diff."""
     return (
-        head.startswith(("release/", "train/", "security/"))
+        head.startswith((*TRAIN_PREFIXES, "security/"))
         or bool(FULL_LABELS.intersection(labels))
         or any(label.startswith(("security:", "security-")) for label in labels)
     )
@@ -46,7 +52,8 @@ def eligible_paths(paths: list[str]) -> bool:
 def sensitive(path: str) -> bool:
     """Whether the file participates in a known security boundary."""
     return (
-        path.startswith(("crates/ratio-check/src/obligation/", "crates/ratio-eval/src/host/"))
+        path in SENSITIVE_FILES
+        or path.startswith(("crates/ratio-check/src/obligation/", "crates/ratio-eval/src/host/"))
         or SENSITIVE_PATH.search(path.lower()) is not None
     )
 
@@ -65,6 +72,9 @@ def classify(event_name: str, event_path: Path) -> str:
     base_ref, head_ref = pr["base"]["ref"], pr["head"]["ref"]
     if not base_ref or not head_ref or requires_full(head_ref, labels):
         return "full"
+    is_release_train = RELEASE_BRANCH.fullmatch(base_ref) is not None
+    if base_ref.startswith(TRAIN_PREFIXES) and not is_release_train:
+        return "full"
     if head_ref == "experimental" and base_ref == "main":
         return "full"
     base, head = pr["base"]["sha"], pr["head"]["sha"]
@@ -77,7 +87,7 @@ def classify(event_name: str, event_path: Path) -> str:
     paths = [os.fsdecode(path) for path in diff.split(b"\0") if path]
     if not paths or any(sensitive(path) or release_metadata(path) for path in paths):
         return "full"
-    if RELEASE_BRANCH.fullmatch(base_ref):
+    if is_release_train:
         if head_ref in {"main", "experimental"} or not eligible_paths(paths):
             return "full"
         return "quick"

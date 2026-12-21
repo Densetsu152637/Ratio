@@ -38,9 +38,11 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, and pushes 
 ### Release-train CI
 
 Ordinary pull requests into `release/X.Y.Z` run `quick` on hosted Linux alongside docs, license
-and workflow checks. The base branch selects the node lane. Node branches can use any of Ratio's
-usual prefixes. The `changes` job prints the chosen scope and uses the PR base commit's copy of
-`scripts/ci/train-scope.py`, with full CI when that policy or the diff cannot be read.
+and workflow checks. Name the next train for its target version, such as `release/0.8.1`, and
+create it from a commit that includes the CI policy. Other `release/*` and `train/*` PR targets
+run full CI. Node head branches can use any of Ratio's usual prefixes. The `changes` job prints
+the chosen scope and uses the PR base commit's copy of `scripts/ci/train-scope.py`, with full CI
+when that policy or the diff cannot be read.
 
 Use `security` or `full-ci` when a node changes a security boundary. The policy also requires
 full CI for recognized boundary paths, integrated branch heads, version or changelog metadata,

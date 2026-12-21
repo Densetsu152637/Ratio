@@ -38,9 +38,21 @@ class TrainScopeTests(unittest.TestCase):
         for head in ("codex/node", "node/task", "feat/node", "fix/node"):
             with self.subTest(head=head):
                 self.assertEqual(self.route(head=head), "quick")
+        self.assertEqual(self.route(base="release/0.8.1"), "quick")
+
+    def test_noncanonical_train_targets(self):
+        for base in (
+            "release/candidate",
+            "release/0.8.1-bump",
+            "release/v0.8.1",
+            "release/0.08.1",
+            "train/next",
+        ):
+            with self.subTest(base=base):
+                self.assertEqual(self.route(base=base), "full")
 
     def test_integration_branch_and_push(self):
-        for base in ("main", "experimental", "release/candidate", "release/0.7.1-bump"):
+        for base in ("main", "experimental"):
             with self.subTest(base=base):
                 self.assertEqual(self.route(base=base), "existing")
         for event in ("push", "merge_group"):
@@ -59,6 +71,15 @@ class TrainScopeTests(unittest.TestCase):
         for label in ("Security", "security: guard", "security-boundary", "full-ci"):
             with self.subTest(label=label):
                 self.assertEqual(self.route(labels=[label]), "full")
+
+    def test_evaluator_boundary_paths(self):
+        for paths in (
+            b"crates/ratio-eval/src/frame/scope.rs\0",
+            b"crates/ratio-eval/src/labels.rs\0",
+        ):
+            for base in ("release/0.8.1", "experimental"):
+                with self.subTest(base=base, paths=paths):
+                    self.assertEqual(self.route(base=base, paths=paths), "full")
 
     def test_protected_and_ambiguous_diffs(self):
         for paths in (
