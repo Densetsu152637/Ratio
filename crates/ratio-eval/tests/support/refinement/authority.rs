@@ -53,7 +53,7 @@ pub(super) struct Journal {
 }
 
 impl Journal {
-    pub(super) fn new(citation: &str) -> Self {
+    pub(super) fn new(citation: &str, revision: u64) -> Self {
         let mut store = Store::new();
         let root_accepted = [
             seed_decision(&mut store, COUNT, "4"),
@@ -67,7 +67,7 @@ impl Journal {
             tools: Visible::from([(
                 citation.to_owned(),
                 Evidence {
-                    origin: Origin::Tool { revision: 1 },
+                    origin: Origin::Tool { revision },
                     trust: Trust::Trusted,
                 },
             )]),

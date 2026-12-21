@@ -60,11 +60,20 @@ pub struct RefinementHost {
 
 impl RefinementHost {
     pub fn new(program: &Prepared, scope: Scope, citation: &str) -> Arc<Self> {
+        Self::with_tool_revision(program, scope, citation, 1)
+    }
+
+    pub fn with_tool_revision(
+        program: &Prepared,
+        scope: Scope,
+        citation: &str,
+        revision: u64,
+    ) -> Arc<Self> {
         Self::with_journal(
             program,
             scope,
             1,
-            Arc::new(Mutex::new(Journal::new(citation))),
+            Arc::new(Mutex::new(Journal::new(citation, revision))),
         )
     }
 
@@ -394,7 +403,11 @@ pub fn start(
     .with_tape(Arc::clone(tape) as Arc<dyn Tape>)
 }
 
-pub fn record(program: &Arc<Prepared>, name: &str, host: &Arc<RefinementHost>) -> (Finished, String) {
+pub fn record(
+    program: &Arc<Prepared>,
+    name: &str,
+    host: &Arc<RefinementHost>,
+) -> (Finished, String) {
     let tape = Arc::new(TapeHost::record(
         Arc::clone(host) as Arc<dyn Host>,
         RecordOptions::new([7; 32]).expect("a key"),
