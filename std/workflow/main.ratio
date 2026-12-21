@@ -69,6 +69,9 @@ pub type RunOpts = {
   budget?: Budget,
   limit?: Int,
   max_agents?: Int,
+  tools?: ToolSet,
+  permissions?: PermissionRequest,
+  sees?: Sees,
 }
 
 pub type Round<S> = { state: S, added: Int }
@@ -83,6 +86,9 @@ pub fn run<T>(opts: RunOpts, body: fn() -> T) -> T {
     },
     limits: { width: opts.limit ?? 4 },
     max_agents: opts.max_agents ?? 16,
+    tools: opts.tools,
+    permissions: opts.permissions,
+    sees: opts.sees,
   } {
     body()
   }
