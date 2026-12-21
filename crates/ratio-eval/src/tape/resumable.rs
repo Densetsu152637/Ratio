@@ -239,7 +239,7 @@ impl<'a> Resumable<'a> {
     }
 
     /// Takes event `ev` after `verify` applied it.
-    pub(super) fn apply(&mut self, ev: &'a Event) {
+    pub(super) fn apply(&mut self, ev: &'a Event, sequence: u64) {
         match ev {
             Event::Admit { key, .. } => {
                 self.holding
@@ -254,7 +254,7 @@ impl<'a> Resumable<'a> {
             }
             _ => {}
         }
-        self.calls.event(ev);
+        self.calls.event(ev, sequence);
     }
 
     fn clock(&mut self, i: usize, us: u64) -> Result<(), String> {

@@ -1946,6 +1946,8 @@ struct Loaded {
     entry_at: HashMap<String, usize>,
     blobs: HashMap<String, Option<String>>,
     events: Vec<Event>,
+    /// The parsed sequence number of each event.
+    event_sequences: Vec<u64>,
     admissions: HashMap<String, Decision>,
     /// What each admission held and each completion charged, by key: what a replay holds and
     /// charges on its own ledgers.
@@ -3596,6 +3598,7 @@ fn load_event(l: &mut Loaded, n: usize, j: &J) -> Result<Lines, String> {
             l.version
         ));
     }
+    l.event_sequences.push(seq);
     if seq != l.events.len() as u64 + 1 {
         // Numbered in order, from 1, without gaps: checked again by `verify`.
         l.events.push(ev);
@@ -4591,7 +4594,7 @@ fn verify(l: &Loaded, rooms: &mut HashMap<String, Caps>) -> Result<(), String> {
         }
         v10.check(i, ev, &walk.nodes, &walk.held)?;
         walk.step(i, ev)?;
-        v10.apply(ev);
+        v10.apply(ev, l.event_sequences[i]);
     }
     for (_, key) in entries {
         v10.entry(key)?;
