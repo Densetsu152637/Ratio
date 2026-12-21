@@ -12,7 +12,7 @@
 //! - a **constant**: literals, `const` items and locals bound to constants, through records,
 //!   lists, maps (fields, indexes, pure built-ins of constants) and operators;
 //! - a **closure that captures a constant** (conservatively, any constant its body names);
-//! - a **model call** (the prompt text is the check), when the analysis also finds the
+//! - a **model or agent result** (the model-facing instructions are the check), when the analysis also finds the
 //!   condition derived; the author covers it with an effect-kind obligation. A gate that calls an
 //!   obligation's own check is not reported: the check's region is protected.
 //!
@@ -37,11 +37,11 @@ fn bare(mut e: &Expr) -> &Expr {
     e
 }
 
-/// What the lint found in one item: each gate's span, and whether a model call decides it.
+/// What the lint found in one item: each gate's span, and whether a model or agent result decides it.
 pub(super) struct Found {
     pub(super) warnings: Vec<(Span, String)>,
-    /// Gates decided by a model call (for the verdict's `assumed` list).
-    pub(super) model_gates: Vec<Span>,
+    /// Gates decided by a model or agent result (for the verdict's `assumed` list).
+    pub(super) result_gates: Vec<Span>,
 }
 
 /// The state of the lint over one item.
@@ -54,7 +54,7 @@ struct Lint<'c, 'a> {
     deciders: &'c [usize],
     constants: HashSet<LocalId>,
     capturing: HashSet<LocalId>,
-    models: HashSet<LocalId>,
+    external_results: HashSet<LocalId>,
     found: Found,
 }
 
@@ -115,10 +115,10 @@ impl Checker<'_> {
             deciders,
             constants: HashSet::new(),
             capturing: HashSet::new(),
-            models: HashSet::new(),
+            external_results: HashSet::new(),
             found: Found {
                 warnings: Vec::new(),
-                model_gates: Vec::new(),
+                result_gates: Vec::new(),
             },
         };
         match &item.kind {
@@ -166,8 +166,8 @@ impl Lint<'_, '_> {
                         {
                             self.capturing.insert(l);
                         }
-                        if self.model(value) {
-                            self.models.insert(l);
+                        if self.has_external_result(value) {
+                            self.external_results.insert(l);
                         }
                     }
                 }
@@ -213,11 +213,11 @@ impl Lint<'_, '_> {
                  change the constant without touching a protected region"
                     .to_owned(),
             ));
-        } else if self.model(c) && self.derived(c) {
-            self.found.model_gates.push(c.span);
+        } else if self.has_external_result(c) && self.derived(c) {
+            self.found.result_gates.push(c.span);
             self.found.warnings.push((
                 c.span,
-                "a model call decides this gate: the prompt text is the check, which no static \
+                "a model or agent result decides this gate: the instructions are the check, which no static \
                  rule can read; cover the effects it guards with an effect-kind obligation"
                     .to_owned(),
             ));
@@ -333,18 +333,18 @@ impl Lint<'_, '_> {
         found
     }
 
-    /// Whether `e` holds a model call, directly or through a local bound to one.
-    fn model(&self, e: &Expr) -> bool {
+    /// Whether `e` holds a model or agent result, directly or through a local.
+    fn has_external_result(&self, e: &Expr) -> bool {
         let mut found = false;
         visit(e, &mut |x| match &x.kind {
             ExprKind::Call { callee, .. } => {
                 if let Some(Res::Item(r)) = self.res(callee) {
-                    found |= self.makes_model_call(*r);
+                    found |= self.reads_external_result(*r);
                 }
             }
             ExprKind::Name(_) => {
                 if let Some(Res::Local(l)) = self.res(x) {
-                    found |= self.models.contains(l);
+                    found |= self.external_results.contains(l);
                 }
             }
             _ => {}
@@ -352,16 +352,15 @@ impl Lint<'_, '_> {
         found
     }
 
-    fn makes_model_call(&self, r: ItemRef) -> bool {
+    fn reads_external_result(&self, r: ItemRef) -> bool {
         match r.origin {
             Origin::Std(_) => {
-                matches!(self.ck.sig(r), ItemSig::Fn(sig) if sig.traits.effects.intersects(Effects::MODEL))
+                matches!(self.ck.sig(r), ItemSig::Fn(sig) if sig.traits.effects.intersects(Effects::MODEL.union(Effects::DELEGATE)))
             }
-            Origin::Module(m) => self
-                .results
-                .summaries
-                .get(&(m, r.index))
-                .is_some_and(|s| s.effects.intersects(Effects::MODEL)),
+            Origin::Module(m) => self.results.summaries.get(&(m, r.index)).is_some_and(|s| {
+                s.effects
+                    .intersects(Effects::MODEL.union(Effects::DELEGATE))
+            }),
         }
     }
 

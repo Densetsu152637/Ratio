@@ -525,7 +525,7 @@ impl Checker<'_> {
             let pname = self.types.param_def(*p).name.clone();
             if traits.schema.contains(&pname) {
                 self.require_schema(b, t, span, &format!("`{name}`'s type argument `{pname}`"));
-                if matches!(callee.std_name.as_ref(), Some(("agents", name)) if matches!(name.as_str(), "spawn_as" | "join_as" | "delegate_as"))
+                if matches!(callee.std_name.as_ref(), Some(("agents", name)) if matches!(name.as_str(), "spawn_as" | "join_as" | "delegate_as" | "delegate_report"))
                     && self.types.secret_inside(t)
                 {
                     self.report(
