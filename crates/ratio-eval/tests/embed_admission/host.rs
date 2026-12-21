@@ -8,8 +8,8 @@ use ratio_eval::frame::{Card, FrameCtx, Location};
 use ratio_eval::host::{
     ApprovalRequest, CancelOutcome, ChatRequest, ConvId, ConvSelector, CountMethod, Countable,
     Digest, EffectCtx, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
-    ModelRequest, ModelResponse, NoHost, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation,
-    ToolOutcome, Usage,
+    ModelRequest, ModelResponse, NoHost, Operation, RatioEvent, TokenCount, ToolClass,
+    ToolInvocation, ToolOutcome, Usage,
 };
 use ratio_eval::{Labels, Value};
 
