@@ -42,6 +42,9 @@ use crate::host::{
 use crate::labels::Labels;
 use crate::value::Value;
 
+#[cfg(test)]
+mod operation_handler_tests;
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -607,11 +610,14 @@ impl ScriptedHost {
 
     /// Set a live fallback for operations without a queued or built-in scripted answer.
     /// The handler runs outside the scripted host's state lock.
+    /// Replacing it also releases the previous handler outside the lock.
     pub fn operation_handler(
         &self,
         handler: impl Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync + 'static,
     ) -> &Self {
-        lock(&self.st).operation_handler = Some(Arc::new(handler));
+        let handler: Arc<OperationHandler> = Arc::new(handler);
+        let previous = lock(&self.st).operation_handler.replace(handler);
+        drop(previous);
         self
     }
 
