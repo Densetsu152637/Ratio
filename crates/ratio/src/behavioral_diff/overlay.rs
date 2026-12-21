@@ -38,9 +38,16 @@ pub fn overlay_diff(base: Version<'_>, overlay: &Overlay) -> Option<BehavioralDi
         }
         let before = display_value(&default);
         let after = display_value(proposed);
-        if snapshot.prompt_refs.contains(&ratio_ir::ItemId { module, item }) {
-            prompts.removed.push(UntrustedText::new(format!("{name} = {before}")));
-            prompts.added.push(UntrustedText::new(format!("{name} = {after}")));
+        if snapshot
+            .prompt_refs
+            .contains(&ratio_ir::ItemId { module, item })
+        {
+            prompts
+                .removed
+                .push(UntrustedText::new(format!("{name} = {before}")));
+            prompts
+                .added
+                .push(UntrustedText::new(format!("{name} = {after}")));
         }
         tuning.push(TuningChange {
             name: UntrustedText::new(name.clone()),
@@ -62,15 +69,25 @@ pub fn overlay_diff(base: Version<'_>, overlay: &Overlay) -> Option<BehavioralDi
 }
 
 fn tune_default(base: &Version<'_>, name: &str) -> Option<(u32, u32, TuneValue)> {
-    let Program { packages, modules, .. } = base.program;
+    let Program {
+        packages, modules, ..
+    } = base.program;
     for &module in &packages.get(base.package)?.modules {
         for (index, item) in modules.get(module as usize)?.items.iter().enumerate() {
             let Some(item) = item else { continue };
             if item.name == name
-                && let ItemKind::Const { value, tune: Some(tune), .. } = &item.kind
+                && let ItemKind::Const {
+                    value,
+                    tune: Some(tune),
+                    ..
+                } = &item.kind
                 && tune.evolvable
             {
-                return Some((module, u32::try_from(index).ok()?, literal(base.program, value)?));
+                return Some((
+                    module,
+                    u32::try_from(index).ok()?,
+                    literal(base.program, value)?,
+                ));
             }
         }
     }
@@ -82,7 +99,9 @@ fn literal(program: &Program, expr: &Expr) -> Option<TuneValue> {
         return items
             .iter()
             .map(|item| {
-                let ListItem::One(value) = item else { return None };
+                let ListItem::One(value) = item else {
+                    return None;
+                };
                 scalar(program, value)
             })
             .collect::<Option<Vec<_>>>()
@@ -102,8 +121,16 @@ fn scalar(program: &Program, expr: &Expr) -> Option<Literal> {
             ExprKind::Lit(Lit::Int(value)) => value.checked_neg().map(Literal::Int),
             _ => None,
         },
-        ExprKind::Variant { enum_, index, payload: None } => {
-            let variant = program.enums.get(*enum_ as usize)?.variants.get(*index as usize)?;
+        ExprKind::Variant {
+            enum_,
+            index,
+            payload: None,
+        } => {
+            let variant = program
+                .enums
+                .get(*enum_ as usize)?
+                .variants
+                .get(*index as usize)?;
             Some(Literal::Text(snake_case(&variant.name)))
         }
         _ => None,
