@@ -14,9 +14,9 @@ slot verify: protocol Verifier = default_verify
 fn main() -> Untrusted<Str> { verify("input") }
 "#;
 
-const CANDIDATE: &str = r#"
+const CANDIDATE: &str = r"
 pub harness verify(input: Untrusted<Str>) -> Untrusted<Str> { input }
-"#;
+";
 
 fn register(registry: &mut MemoryRegistry, source: Source, name: &str, text: &str) {
     let id = PackageId::new(source, PackageName::parse(name).unwrap());
@@ -28,10 +28,10 @@ fn register(registry: &mut MemoryRegistry, source: Source, name: &str, text: &st
 #[test]
 fn selecting_an_authored_slot_rejects_an_unrelated_model_tool() {
     let candidate_with_tool = format!(
-        r#"{CANDIDATE}
+        r"{CANDIDATE}
 /// Echo the provided text.
 pub tool extra(input: Untrusted<Str>) -> Untrusted<Str> {{ input }}
-"#
+"
     );
     for (candidate, adds_tool) in [(CANDIDATE, false), (candidate_with_tool.as_str(), true)] {
         let mut packages = MemoryRegistry::new();
