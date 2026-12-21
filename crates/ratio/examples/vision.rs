@@ -133,9 +133,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     match ratio::block_on(evaluation).outcome {
         Outcome::Returned(reply) => {
-            println!("Ratio reply: {}", ratio::to_json_text(&prepared, &reply));
+            println!(
+                "Ratio reply: {}",
+                ratio::interp::to_json_text(&prepared, &reply)
+            );
         }
-        Outcome::Raised(error) => return Err(io::Error::other(error.message().to_owned()).into()),
+        Outcome::Raised(error) => {
+            let message = error
+                .message()
+                .unwrap_or_else(|| error.kind(&prepared));
+            return Err(io::Error::other(message).into());
+        }
     }
     let calls = host.image_model_calls();
     println!("Scripted image-aware model calls: {}.", calls.len());
@@ -228,7 +236,7 @@ fn prepare() -> Result<(Arc<ratio::Prepared>, ratio::interp::Entry), Box<dyn Err
         );
     }
     let program = ratio::lower(&loaded, &checked)?;
-    let prepared = Arc::new(ratio::prepare(&program)?);
+    let prepared = ratio::prepare(&program)?;
     let entry = prepared
         .find("main.ratio", "inspect")
         .ok_or_else(|| io::Error::other("Ratio entry was not prepared"))?;
