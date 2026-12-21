@@ -1,12 +1,5 @@
 //! Deterministic handoff of scheduler work deferred during prefix replay.
 
-/// The scheduler's ability to continue matching the prefix.
-pub(super) enum ReplayProgress<'a> {
-    PrefixConsumed,
-    Runnable,
-    Quiescent { first_unreached: &'a str },
-}
-
 /// Orders pre-cut completions, post-cut completions, and skipped cancellations.
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum DeferredOrder {
@@ -15,17 +8,7 @@ pub(super) enum DeferredOrder {
     Cancellation(Vec<u32>),
 }
 
-/// The outcome of advancing the replay barrier.
-#[derive(Debug, PartialEq, Eq)]
-#[must_use]
-pub(super) enum BarrierDecision<'a, Work> {
-    Replay,
-    Switch(Vec<Work>),
-    Diverged { first_unreached: &'a str },
-    Finished,
-}
-
-/// Holds deferred work until the prefix is consumed or replay diverges.
+/// Holds deferred work until the scheduler commits to the switch.
 pub(super) struct ResumeBarrier<Work> {
     deferred: Option<Vec<(DeferredOrder, Work)>>,
 }
@@ -50,30 +33,11 @@ impl<Work> ResumeBarrier<Work> {
         Ok(())
     }
 
-    /// Releases work once, in switch order, or drops it on divergence.
-    ///
-    /// Report quiescence only after exhausting work that could consume the
-    /// prefix. Apply the returned work on the live scheduler paths before
-    /// resolving interrupted calls or releasing parked effects.
-    pub(super) fn advance<'a>(
-        &mut self,
-        progress: ReplayProgress<'a>,
-    ) -> BarrierDecision<'a, Work> {
-        let Some(deferred) = &mut self.deferred else {
-            return BarrierDecision::Finished;
-        };
-        match progress {
-            ReplayProgress::Runnable => BarrierDecision::Replay,
-            ReplayProgress::Quiescent { first_unreached } => {
-                self.deferred = None;
-                BarrierDecision::Diverged { first_unreached }
-            }
-            ReplayProgress::PrefixConsumed => {
-                let mut ready = std::mem::take(deferred);
-                self.deferred = None;
-                ready.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-                BarrierDecision::Switch(ready.into_iter().map(|(_, work)| work).collect())
-            }
-        }
+    /// Releases deferred work once in switch order, after the scheduler verifies
+    /// the prefix is exhausted and switches the tape to live.
+    pub(super) fn take_for_switch(&mut self) -> Option<Vec<Work>> {
+        let mut ready = self.deferred.take()?;
+        ready.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        Some(ready.into_iter().map(|(_, work)| work).collect())
     }
 }
