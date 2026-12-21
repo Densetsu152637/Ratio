@@ -110,6 +110,7 @@ The matcher does not cover typed `agents.spawn_as` or `agents.join_as`. In the p
 `agents.delegate_report` fallback, a recorded plain `agents.delegate` completion in a verified
 prefix can be reused without relaunching that agent. `model.extract` follows ordinary
 model-call recovery; if issued without a recorded answer, its recovery result may be `Unknown`
-and reissued by that path. Only an issued agent delegation without authenticated journal
-evidence remains unresolved under this matcher. These rejoin and no-duplicate statements
-describe this journal policy only, not a general runtime guarantee.
+and reissued by that path. An issued `agents.delegate` without a recorded answer is outside
+the plain spawn/join matcher; this portable fallback example makes no reattachment guarantee.
+These rejoin and no-duplicate statements describe this journal policy only, not a general
+runtime guarantee.
