@@ -1,6 +1,6 @@
 //! Isolated callback walks with call-specific gate inputs.
 
-use ratio_syntax::ast::{Expr, ExprKind, FnDecl, ItemKind};
+use ratio_syntax::ast::{Expr, ExprKind, ItemKind};
 
 use crate::check::Checker;
 use crate::lint::{MAX_ROUNDS, St};
@@ -36,6 +36,7 @@ impl Checker<'_> {
             return Some(*known);
         }
         let body = body?;
+        memo.walk()?;
         let mut scratch = gate_state(st, key);
         scratch.cb_known.insert(key);
         scratch.cb_params.insert(key, vec![param]);
@@ -44,27 +45,12 @@ impl Checker<'_> {
         {
             scratch.gate_round_records.insert(local);
         }
-        let flow = self.walk_gate_closure(&mut scratch, body, key, memo)?;
+        let flow = settle_gate(&mut scratch, memo, |scratch| {
+            self.ex(scratch, body);
+            Self::cb_closure_result(scratch, key)
+        })?;
         memo.closures.insert(cache_key, flow);
         Some(flow)
-    }
-
-    fn walk_gate_closure(
-        &self,
-        scratch: &mut St<'_>,
-        body: &Expr,
-        key: (usize, usize),
-        memo: &mut GateMemo,
-    ) -> Option<Flow> {
-        for _ in 0..MAX_ROUNDS {
-            memo.walk()?;
-            scratch.changed_s = false;
-            self.ex(scratch, body);
-            if !scratch.changed_s {
-                return Some(Self::cb_closure_result(scratch, key));
-            }
-        }
-        None
     }
 
     /// Gives a named stopping function the same field-sensitive round input as a closure.
@@ -93,6 +79,8 @@ impl Checker<'_> {
         if declaration.span.end.saturating_sub(declaration.span.start) > MAX_GATE_CAPTURE_BYTES {
             return None;
         }
+        let (s, q) = input.param?;
+        memo.walk()?;
         let mut scratch = St::new(
             module,
             st.results,
@@ -101,31 +89,16 @@ impl Checker<'_> {
             st.global.packages[module.0],
         );
         let local = self.pattern_local(&scratch, param.name.span)?;
-        let (s, q) = input.param?;
         scratch.add_local(local, s, q);
         scratch.gate_round_records.insert(local);
-        let flow = self.walk_gate_declaration(&mut scratch, decl, memo)?;
+        let flow = settle_gate(&mut scratch, memo, |scratch| {
+            scratch.returned.push(Flow::CLEAN);
+            let body = self.lint_body(scratch, &decl.body, decl.where_.as_ref());
+            let ret = scratch.returned.pop().unwrap_or(Flow::ALL);
+            body | ret
+        })?;
         memo.declarations.insert(cache_key, flow);
         Some(flow)
-    }
-
-    fn walk_gate_declaration(
-        &self,
-        st: &mut St<'_>,
-        decl: &FnDecl,
-        memo: &mut GateMemo,
-    ) -> Option<Flow> {
-        for _ in 0..MAX_ROUNDS {
-            memo.walk()?;
-            st.changed_s = false;
-            st.returned.push(Flow::CLEAN);
-            let body = self.lint_body(st, &decl.body, decl.where_.as_ref());
-            let ret = st.returned.pop().unwrap_or(Flow::ALL);
-            if !st.changed_s {
-                return Some(body | ret);
-            }
-        }
-        None
     }
 
     fn round_param(&self, st: &St<'_>, body: &Expr) -> Option<LocalId> {
@@ -137,6 +110,25 @@ impl Checker<'_> {
         };
         self.pattern_local(st, span)
     }
+}
+
+/// The first walk was charged before constructing scratch state.
+fn settle_gate(
+    scratch: &mut St<'_>,
+    memo: &mut GateMemo,
+    mut walk: impl FnMut(&mut St<'_>) -> Flow,
+) -> Option<Flow> {
+    for round in 0..MAX_ROUNDS {
+        if round != 0 {
+            memo.walk()?;
+        }
+        scratch.changed_s = false;
+        let flow = walk(scratch);
+        if !scratch.changed_s {
+            return Some(flow);
+        }
+    }
+    None
 }
 
 fn gate_state<'a>(parent: &St<'a>, (start, end): (usize, usize)) -> St<'a> {
