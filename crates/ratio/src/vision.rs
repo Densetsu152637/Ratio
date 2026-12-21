@@ -9,8 +9,8 @@ use std::future::Future;
 use crate::Image;
 
 pub use ratio_eval::vision::{
-    Feature, IMAGE_LABELS_PATH, MAX_IMAGE_LABELS_RESPONSE_BYTES, Observation, PixelBox, VisionError,
-    image_labels_request, openai_chat_messages, parse_image_labels,
+    Feature, IMAGE_LABELS_PATH, MAX_IMAGE_LABELS_RESPONSE_BYTES, Observation, PixelBox,
+    VisionError, image_labels_request, openai_chat_messages, parse_image_labels,
 };
 
 /// An image-labeling operation failed in the caller's transport or protocol validation.
