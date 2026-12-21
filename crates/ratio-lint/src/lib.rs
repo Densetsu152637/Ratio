@@ -8,7 +8,7 @@
 //! - [`registry`] has every rule (code, name, default level, documentation).
 //! - [`Config`] reads `ratio-lint.json`; [`Options`] adds command-line overrides.
 //! - A rule is silenced by `@allow(lint_name)` on the enclosing item; an `@allow` argument that
-//!   silenced nothing is `W0901`.
+//!   silenced nothing is `W0901`. `@allow(model_guard)` also silences `model_stated_gate`.
 //! - A finding may carry a [`Fix`]; [`fix::apply`] applies fixes to text in memory.
 //!
 //! The walk is linear in the tree, has a work budget (`W0903` when spent) and a cap of
@@ -159,7 +159,11 @@ fn lint_module(
         let allowed = raw
             .item
             .and_then(|i| allows.get(i))
-            .is_some_and(|item_allows| item_allows.iter().any(|(name, _, _, _)| name == rule.name));
+            .is_some_and(|item_allows| {
+                item_allows.iter().any(|(name, _, _, _)| {
+                    name == rule.name || (rule.code == "W0201" && name == "model_guard")
+                })
+            });
         if allowed && let Some(i) = raw.item {
             used.insert((i, rule.name));
         }
