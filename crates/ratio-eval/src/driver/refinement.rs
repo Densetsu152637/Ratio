@@ -6,7 +6,9 @@ use crate::commitments::refinement::{self, BEGIN, COMMIT, VerifiedBegin};
 use crate::error::RtError;
 use crate::frame::{Amounts, FrameCtx};
 use crate::host::bridge::{self, Call};
-use crate::host::{DeniedBy, EffectCtx, Guard, Host, HostError, HostFuture, ModelRequest, Operation};
+use crate::host::{
+    DeniedBy, EffectCtx, Guard, Host, HostError, HostFuture, ModelRequest, Operation,
+};
 use crate::machine::EffectRequest;
 use crate::value::Value;
 
@@ -294,7 +296,10 @@ mod tests {
         let answer = block_on(locked_model_future(&guard, frame, cx, request));
         assert!(matches!(
             answer.result,
-            Err(HostError::Denied { by: DeniedBy::Secrecy, .. })
+            Err(HostError::Denied {
+                by: DeniedBy::Secrecy,
+                ..
+            })
         ));
         assert_eq!(answer.actual.model_calls, 0);
         assert!(inner.model_calls().is_empty());

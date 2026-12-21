@@ -117,7 +117,9 @@ impl TapeHost {
         };
         let verified = match call {
             Call::Op(op) => self.verify_refinement_answer(&req.frame, &key, op, &value),
-            Call::Model(model) if model.schema.is_some() && locked_response_record(&value) => Ok(()),
+            Call::Model(model) if model.schema.is_some() && locked_response_record(&value) => {
+                Ok(())
+            }
             _ => Err("invalid locked reply"),
         };
         verified.map_err(|reason| format!("the cancelled refinement effect at `{key}`: {reason}"))
