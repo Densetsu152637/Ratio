@@ -4,7 +4,7 @@
 //! a resumed turn's loading and its replay use it too, so the three never disagree.
 //!
 //! A call, named by its base key (its `key~i` reservations included), is **open** when it has
-//! neither an entry nor an `ended` event, and either
+//! neither an entry nor a terminal event (`ended` or `agent_refuse`), and either
 //!
 //! - an `issue` event, or
 //! - an `admit` event after which the tape holds no `refuse` and no `wait` of the key.
@@ -40,8 +40,7 @@ struct Call<'a> {
     wait: u64,
     /// The distinct reservations admitted since its last `wait` event.
     since_wait: HashSet<&'a str>,
-    answered: bool,
-    ended: bool,
+    finished: bool,
     /// The resume count when this state last changed, and whether the call was open at that
     /// resume (so the state at the last `resume` is known without a copy of every key).
     epoch: u32,
@@ -50,8 +49,7 @@ struct Call<'a> {
 
 impl Call<'_> {
     fn open(&self) -> bool {
-        !self.answered
-            && !self.ended
+        !self.finished
             && (self.issue_sequence.is_some()
                 || (self.admit > 0 && self.admit > self.refuse.max(self.wait)))
     }
@@ -105,7 +103,9 @@ impl<'a> OpenCalls<'a> {
                 call.last_reissue_sequence = sequence;
                 call.since_wait.clear();
             }
-            Event::Ended { key, .. } => self.touch(key).ended = true,
+            Event::Ended { key, .. } | Event::AgentRefuse { key, .. } => {
+                self.touch(key).finished = true;
+            }
             Event::Resume { .. } => self.resumes += 1,
             _ => {}
         }
@@ -113,7 +113,7 @@ impl<'a> OpenCalls<'a> {
 
     /// Takes an entry of the tape (an answer for `key`).
     pub(crate) fn entry(&mut self, key: &'a str) {
-        self.touch(key).answered = true;
+        self.touch(key).finished = true;
     }
 
     /// Whether the call `key` names was open at the last `resume` (never, before one).
@@ -154,12 +154,9 @@ impl<'a> OpenCalls<'a> {
             .filter(|sequence| *sequence > call.last_reissue_sequence)
     }
 
-    /// Whether the call `key` names has its entry or its `ended` event: it can never be issued
-    /// again.
+    /// Whether `key` has an entry, an `ended` outcome or a terminal `agent_refuse`.
     pub(crate) fn finished(&self, key: &str) -> bool {
-        self.calls
-            .get(base(key))
-            .is_some_and(|c| c.answered || c.ended)
+        self.calls.get(base(key)).is_some_and(|c| c.finished)
     }
 
     /// How many distinct reservations of the call `key` names (`key`, `key~1`, …) were
