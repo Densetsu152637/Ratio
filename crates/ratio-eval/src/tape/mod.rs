@@ -80,7 +80,7 @@ mod resolver;
 mod resumable;
 mod resume;
 #[allow(dead_code)] // Scheduler timing queries and deadline release are wired in S4.
-mod resume_clock;
+pub(crate) mod resume_clock;
 mod resume_runtime;
 #[cfg(test)]
 mod variant_tests;
@@ -94,7 +94,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use json::J;
 use prefix::{OpenCall, Verification};
