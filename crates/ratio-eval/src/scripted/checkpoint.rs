@@ -18,7 +18,7 @@ pub(crate) struct ScriptCheckpoint(Arc<FixtureState>);
 #[allow(clippy::struct_excessive_bools, reason = "independent host controls")]
 struct FixtureState {
     tools: HashMap<String, ToolSpec>,
-    replies: VecDeque<Arc<Scripted>>,
+    replies: Arc<VecDeque<Arc<Scripted>>>,
     script_failures: Vec<String>,
     cards: HashMap<String, ModelCard>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
@@ -58,7 +58,7 @@ impl ScriptedHost {
         let state = lock(&self.st);
         ScriptCheckpoint(Arc::new(FixtureState {
             tools: state.tools.clone(),
-            replies: state.replies.clone(),
+            replies: Arc::clone(&state.replies),
             script_failures: state.script_failures.clone(),
             cards: state.cards.clone(),
             ops: state.ops.clone(),
@@ -139,6 +139,27 @@ mod tests {
             summary: Labelled::plain("synthetic approval".to_owned()),
             detail: None,
         }
+    }
+
+    #[test]
+    fn unchanged_reply_queues_are_shared_across_checkpoints() {
+        let original = ScriptedHost::new("turn", Scope::session());
+        original.reply("before cut", Labels::NONE);
+
+        let first = original.checkpoint();
+        let second = original.checkpoint();
+        assert!(Arc::ptr_eq(&first.0.replies, &second.0.replies));
+
+        original.reply("after cut", Labels::NONE);
+        let third = original.checkpoint();
+        assert!(!Arc::ptr_eq(&first.0.replies, &third.0.replies));
+        assert!(Arc::ptr_eq(&first.0.replies[0], &third.0.replies[0]));
+        assert_eq!(original.unconsumed_replies(), 2);
+
+        let resumed = ScriptedHost::new("turn", Scope::session());
+        resumed.restore_checkpoint(&first);
+        assert!(Arc::ptr_eq(&first.0.replies, &lock(&resumed.st).replies));
+        assert_eq!(resumed.unconsumed_replies(), 1);
     }
 
     #[test]
