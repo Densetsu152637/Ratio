@@ -1,0 +1,57 @@
+fn fanout() -> [[Int]] {
+  par_map([0, 1, 2], |row: Int| par_map([0, 1, 2], |column: Int| {
+    let _ = tools.read_file("cell-{row}-{column}")
+    row * 10 + column
+  }))
+}
+
+fn read_chain(name: Str, count: Int) -> Str {
+  for i in 1..=count {
+    let _ = tools.read_file("{name}-{i}")
+  }
+  name
+}
+
+fn race_case() -> Str {
+  let winner = race([
+    || read_chain("winner", 1),
+    || read_chain("loser-a", 7),
+    || read_chain("loser-b", 7),
+  ])
+  let _ = tools.read_file("after-decision")
+  winner
+}
+
+fn failure() -> Str {
+  let _ = tools.read_file("failure")
+  raise fail("expected", "the first branch fails")
+}
+
+fn fail_case() -> Bool {
+  let caught = try {
+    let _ = par { failure(); read_chain("loser-a", 7); read_chain("loser-b", 7) }
+    false
+  } catch error {
+    match error.kind {
+      User { tag } => tag == "expected",
+      _ => false,
+    }
+  }
+  let _ = tools.read_file("after-decision")
+  caught
+}
+
+fn fold_case() -> Int {
+  let folded = par_fold(
+    [1, 2, 3],
+    |index: Int| {
+      let _ = read_chain("fold-{index}", if index == 1 { 1 } else { 7 })
+      index
+    },
+    init: 0,
+    step: |acc: Int, index: Int, result: Result<Int>| Fold.Stop { acc: either.or_raise(result) },
+    order: completion,
+  )
+  let _ = tools.read_file("after-decision")
+  folded.value
+}
