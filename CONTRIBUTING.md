@@ -51,6 +51,13 @@ decision. The train's aggregate PR runs the full workspace suite on Linux, Windo
 plus conformance and MSRV, as do pushes to the train branch and `main`. The release tag
 workflow still requires successful CI on `main` for the tagged commit.
 
+### Snapshot failures
+
+When the full Rust checks on hosted Linux fail because a frontend, lowering, diagnostics or
+guard snapshot changed, the run publishes a `ratio-snapshot-patch-<attempt>` artifact. Review the
+patch from the failed run against that revision before applying it. Snapshot mismatches still
+fail CI, and the check writes candidate output to temporary storage for comparison.
+
 ### Experimental CI
 
 **One OS leg suffices on an ordinary pull request into `experimental`.** The experimental line iterates
