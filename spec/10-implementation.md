@@ -230,6 +230,18 @@ arguments. The guard refuses (`Invalid`) any request that would still hand a hos
 value, in an argument or anywhere in the data of one. A request digest covers a rendered prompt
 by its canonical text.
 
+### Streaming tape recording
+
+`TapeHost::record_to` sends each line to a `TapeSink` as the evaluation records it. The sink
+must accept complete lines durably and in order. A host gets the header first, write-ahead
+lines before host effects and blobs before entries that name them. A failed append stops
+streaming while the in-memory record continues. The host must record that failure so it
+can rule out resuming from the incomplete journal after a restart. `resumable()` is true
+only while an intact, non-headless prefix is available from that sink.
+
+`tape::verify_prefix` validates a version-10 journal cut with the same per-line checks as
+whole replay and lists the effects whose answers or final outcomes have yet to be recorded.
+
 ### Typed agent report operations (host API version 9)
 
 Hosts opt in with `offers_typed_agent_reports()`. The engine uses the same permissions and
@@ -245,6 +257,12 @@ mode, sees and budget. The engine intersects a profile and spawn options with th
   `violations` to the submitting agent as validation feedback before awaiting the next
   submission. Match the task to the schema from its spawn and enforce its repair limit.
   A repair request must never spawn another task.
+
+`agents.reports_available` exposes the host capability and records the decision for replay.
+The portable `agents.delegate_report` form uses typed delegation when available. For an
+unavailable typed host, it uses `agents.delegate` with the same spawn options and passes the
+successful plain report to `model.extract` as untrusted input. The fallback's model request
+is subject to the same frame, including its location and model-call budget.
 
 The interpreter decodes every submission using the report type's refinements and raises
 `SchemaMismatch` when the last allowed submission is invalid. It withholds feedback on
