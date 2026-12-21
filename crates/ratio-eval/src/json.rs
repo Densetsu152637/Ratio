@@ -103,6 +103,8 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
         Repr::Image(_) => quote(crate::value::IMAGE_TOKEN, out),
         // The digest is keyed per process: never written (`text.show`, interpolation).
         Repr::Verified(_) => quote(crate::value::VERIFIED_TOKEN, out),
+        #[cfg(all(test, feature = "r6-token-pilot"))]
+        Repr::CheckedArgs(_) => quote(crate::value::CHECKED_ARGUMENTS_DISPLAY, out),
     }
 }
 

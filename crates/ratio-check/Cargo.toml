@@ -8,6 +8,9 @@ repository.workspace = true
 publish = false
 description = "Ratio's type checker (stages 4 and 5): types, subtyping, exhaustiveness, constants, taint, secrecy, schemas and type digests"
 
+[features]
+r6-token-pilot = []
+
 [dependencies]
 ratio-syntax.workspace = true
 ratio-names.workspace = true
