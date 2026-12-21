@@ -389,7 +389,11 @@ impl Scheduler {
                     *at = now.checked_add(duration).unwrap_or(now);
                 }
                 if timer.is_none() {
-                    *timer = Some(self.host.timer(*at));
+                    *timer = Some(if *at <= now {
+                        Box::pin(std::future::ready(()))
+                    } else {
+                        self.host.timer(*at)
+                    });
                 }
             }
         }
