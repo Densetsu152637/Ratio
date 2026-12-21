@@ -97,7 +97,7 @@ fn ended_check_consumes_every_reparent_for_the_effect() {
     let ir = ratio_ir::IR_VERSION;
     let seed = "0".repeat(64);
     let header =
-        format!(r#"{{"tape":10,"ir":{ir},"mode":"default","headless":false,"seed":"{seed}"}}"#,);
+        format!(r#"{{"tape":10,"ir":{ir},"mode":"default","headless":false,"seed":"{seed}"}}"#);
     let mut tape = TapeHost::resume(
         Arc::new(NoHost),
         &header,
@@ -167,7 +167,9 @@ fn a_fresh_vouch_after_a_second_cut_keeps_one_honour_marker() {
         }
     }
     assert_eq!(text.matches(r#""ev":"honoured""#).count(), 1);
-    text.push_str(&format!("\n{{\"end\":\"{seed}\"}}"));
+    text.push_str("\n{\"end\":\"");
+    text.push_str(&seed);
+    text.push_str("\"}");
     let loaded = crate::tape::load(&text).unwrap();
     assert!(
         crate::tape::verify(
@@ -263,7 +265,7 @@ fn discarded_drain_requires_original_request_and_consumes_the_entry() {
     assert_eq!(resumed.first_unreached(), None);
 
     let pending = load(&before_terminal);
-    assert!(pending.open_calls().is_empty());
+    assert_eq!(pending.open_calls(), [] as [String; 0]);
     assert!(pending.prefix_has_discarded_answer(KEY));
     assert!(pending.prefix_end_outcome(KEY).is_none());
     pending.check_ended(&req.key()).unwrap();
@@ -277,6 +279,10 @@ fn discarded_drain_requires_original_request_and_consumes_the_entry() {
         if key == KEY && outcome == "drained" && recorded == &digest)
     );
 
+    assert_completed_tape(before_terminal, terminal);
+}
+
+fn assert_completed_tape(before_terminal: &str, terminal: Event) {
     let completed = format!(
         "{before_terminal}{}\n{{\"end\":\"{}\"}}\n",
         terminal.to_j(3).text(),
