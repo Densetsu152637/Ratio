@@ -859,7 +859,7 @@ as retired and silent, so its code stays reserved and produces no findings.
 | `W0203` | `unpinned_import` | info | A `plugin:` or `user:` import with no version range |
 | `W0901` | `unused_suppression` | warn | An `@allow(lint)` argument that silenced nothing; not reported in a file whose work budget ran out |
 | `W0902` | `too_many_findings` | info | The per-file finding cap was reached; later findings are dropped |
-| `W0903` | `budget_spent` | warn | The per-file work budget ran out; the rest of the file was not linted |
+| `W0903` | `budget_spent` | warn | Some lint checks for the file were incomplete |
 
 Registered later in stage L, and not yet in this table: `W0104`, `W0106` and `W0108`.
 
@@ -945,17 +945,21 @@ imports).
 **Model-stated acceptance gates (`model_stated_gate`, `W0201`).** Warn when a value whose
 provenance says a model stated it decides an acceptance gate. Recognize only direct resolved calls
 to `model.cascade`, `think.check`, `model.verify_example`, `think.refine`, `think.until` and
-`think.best_of`, including the equivalent pipe form. The gate argument is respectively the accept
-result, `Check.run` result, `Stop.until` result, or score compared with `good_enough`. Also
-recognize a directly returned verdict record from a function, harness or entry when it has a
-`Bool` field named `ok`, `pass`, `passed` or `accepted`, including `RunRecord.ok` in a suite scorer.
-For control flow, recognize only conditions that choose between accept, retry or escalate variants
-of the same enum. This lint does not perform arbitrary symbolic execution. Model-stated provenance
-is independent of `Derived`/`Untrusted` flow. Computed-only and non-stated values are silent, but a
-model-authored mixed tiebreaker can still warn. `@allow(model_stated_gate)` and
-`@allow(model_guard)` on the enclosing item silence this rule. Deduplicate an identical `C0039` or
-`C0053` guard span, and emit the same `W0201` site only once per module. Distinct sites remain
-separate findings.
+`think.best_of`, including their equivalent pipe forms. The gate argument is respectively the
+accept result, `Check.run` result, `Stop.until` result, or the actual score callback result compared
+with `good_enough`. For `think.best_of`, the sample count and other named counters are not that
+score. Also recognize a returned verdict record from a function or harness when it has a `Bool`
+field named `ok`, `pass`, `passed` or `accepted`. The lint follows local record aliases and spreads
+it can trace. A public suite scorer's direct read of its `RunRecord.ok` parameter is also a gate.
+For control flow, recognize a stated condition or selector that chooses between variants of the
+same resolved enum. The recognized outcomes are accept or accepted, and retry or escalate. The lint
+does not perform arbitrary symbolic execution. If provenance analysis of a gate callback exhausts
+its budget, W0201 omits findings it cannot establish. Independent W0201 findings already
+established remain. Model-stated provenance is independent of `Derived`/`Untrusted` flow.
+Computed-only and non-stated values are silent, but a model-authored mixed tiebreaker can still
+warn. `@allow(model_stated_gate)` and `@allow(model_guard)` on the enclosing item silence this rule.
+Deduplicate an identical `C0039` or `C0053` guard span, and emit the same W0201 site only once per
+module. Distinct sites remain separate findings.
 
 **Names and levels.** Each rule has a code in the `W` series and a snake_case lint name, which is
 the key in configuration and the argument of `@allow`. A rule is at one level: `allow` (off),
@@ -1018,7 +1022,7 @@ Exit status: 0 when there is no check error, no `deny` finding and the warnings 
 abandoned; 2 for a usage error, a bad configuration, an unreadable path or an unknown name given to
 `--explain`.
 
-**Limits.** Lint is linear in the syntax tree. Each file has a work budget (`W0903` when spent, never a panic), a cap of 1000 findings (`W0902`), and the configuration is capped at 64 KiB.
+**Limits.** Lint is linear in the syntax tree. Each file has a work budget (`W0903` when spent, never a panic), a cap of 1000 findings (`W0902`), and the configuration is capped at 64 KiB. When callback provenance analysis exhausts its budget, the affected gate's W0201 result is unknown and omitted. Findings already established for independent gates remain in the output.
 
 **Conformance.** `conformance/lint/<group>/` holds one-file packages and folders as `types/`
 does. A file's header lists its findings: `// expect: lint-ok`, `// expect: lint W0004 at 7:13`
