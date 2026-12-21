@@ -136,10 +136,13 @@ impl Machine {
             return Err(StartError::OverlayMismatch);
         }
         for (name, value) in overlay.values() {
-            let index = self.p.tunes.get(&(package.to_string(), name.clone()))
+            let (index, ty) = self.p.tunes.get(&(package.to_string(), name.clone()))
                 .ok_or(StartError::OverlayMismatch)?;
             self.consts[*index as usize] = Some(
-                value.to_runtime_value(&self.heap).map_err(|_| StartError::OverlayTooLarge)?,
+                value.to_runtime_value(&self.heap, &self.p, *ty).map_err(|fault| match fault {
+                    crate::Fault::Invalid(_) => StartError::OverlayMismatch,
+                    _ => StartError::OverlayTooLarge,
+                })?,
             );
         }
         self.overlay_pin = Some(overlay.pin());

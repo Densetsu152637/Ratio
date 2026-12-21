@@ -221,3 +221,97 @@ fn main() -> Str {{ meta.setting("style") ?? "fallback" }}
         Outcome::Returned(value) if value.as_text() == Some("host value"),
     ));
 }
+
+const CHOICES: &str = r#"
+meta { canary: "suite" }
+enum Method { quick, thorough, independent }
+tune(evolvable) METHOD: Method in [quick, thorough] = quick
+tune(evolvable) ORDER: [Method] in [[quick], [quick, thorough], [thorough, quick]] = [quick]
+tune(evolvable) LABELS: [Str] in [[], ["first", "second"]] = []
+tune(evolvable) COUNTS: [Int] in [[1, 2], [3]] = [3]
+fn main() -> (Method, [Method]) { (METHOD, ORDER) }
+"#;
+
+#[test]
+fn enum_and_list_overlays_validate_and_preserve_sequence_order() {
+    let ir = program(CHOICES);
+    let values = r#"{"ORDER":["quick","thorough"],"METHOD":"thorough","LABELS":["first","second"],"COUNTS":[1,2]}"#;
+    let overlay = Overlay::load(&ir, &document(&ir, values)).unwrap();
+    let reordered_keys = r#"{"METHOD":"thorough","LABELS":["first","second"],"COUNTS":[1,2],"ORDER":["quick","thorough"]}"#;
+    let reordered_keys = Overlay::load(&ir, &document(&ir, reordered_keys)).unwrap();
+    assert_eq!(overlay.pin(), reordered_keys.pin());
+
+    let reversed = r#"{"ORDER":["thorough","quick"],"METHOD":"thorough","LABELS":["first","second"],"COUNTS":[1,2]}"#;
+    let reversed = Overlay::load(&ir, &document(&ir, reversed)).unwrap();
+    assert_ne!(overlay.pin(), reversed.pin());
+
+    for invalid in [
+        r#"{"METHOD":"independent"}"#,
+        r#"{"METHOD":{"thorough":null}}"#,
+        r#"{"ORDER":["quick","quick"]}"#,
+        r#"{"ORDER":[["quick"]]}"#,
+        r#"{"LABELS":["second","first"]}"#,
+        r#"{"COUNTS":[1,"2"]}"#,
+        r#"{"COUNTS":[1,2,3]}"#,
+    ] {
+        assert!(matches!(
+            Overlay::load(&ir, &document(&ir, invalid)),
+            Err(OverlayError::OutsideRange(_)),
+        ));
+    }
+
+    let narrowed = program(&CHOICES.replace(", [quick, thorough]", ""));
+    assert_eq!(overlay.rebase(&narrowed), Rebase::Dropped(OverlayError::OutsideRange("ORDER".to_owned())));
+    let equivalent = program(&CHOICES.replace("[quick, thorough] = quick", "[thorough, quick] = quick"));
+    assert_eq!(overlay.rebase(&equivalent), Rebase::Unchanged);
+    let changed = program(&CHOICES.replace("[quick, thorough] = quick", "[quick, thorough] = thorough"));
+    assert_eq!(overlay.rebase(&changed), Rebase::NeedsReevaluation);
+    assert_eq!(overlay.pin().closure_hash, ir.packages[0].closure_hash);
+}
+
+#[test]
+fn enum_and_list_values_are_materialized_as_the_declared_types() {
+    let ir = program(CHOICES);
+    let prepared = ratio::interp::prepare(&ir).unwrap();
+    let overlay = Overlay::load(
+        &ir,
+        &document(&ir, r#"{"METHOD":"thorough","ORDER":["thorough","quick"]}"#),
+    ).unwrap();
+    let pin = overlay.pin();
+    let approved = ApprovedOverlay::new(overlay, pin).unwrap();
+    let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
+    let finished = block_on(start_overlay(&prepared, "main", host, &approved));
+    let Outcome::Returned(value) = finished.outcome else { panic!("{finished:?}") };
+    assert_eq!(
+        ratio::interp::to_json_text(&prepared, &value),
+        r#"["thorough",["thorough","quick"]]"#,
+    );
+}
+
+#[test]
+fn complex_ranges_reject_invalid_defaults_and_payload_variants() {
+    for source in [
+        "enum Mode { quick, detailed }\ntune PICK: Mode in [quick] = detailed",
+        "enum Mode { quick, detailed { notes: Str } }\ntune PICK: Mode in [quick] = quick",
+        "tune PICK: [Int] in [[1], [2]] = [1, 2]",
+        "tune PICK: [Str] in [[\"first\"]] = [\"other\"]",
+    ] {
+        let checked = ratio::check(&load(source));
+        assert!(checked.diagnostics.iter().any(|d| d.code == ratio::checker::Code::Tune));
+    }
+}
+
+#[test]
+fn explicit_list_alternatives_and_array_values_have_size_bounds() {
+    let oversized = format!("[{}]", vec!["1"; 65].join(","));
+    let source = format!("tune PICK: [Int] in [{oversized}] = {oversized}");
+    let checked = ratio::check(&load(&source));
+    assert!(checked.diagnostics.iter().any(|d| d.code == ratio::checker::Code::Tune));
+
+    let ir = program(CHOICES);
+    let values = format!(r#"{{"COUNTS":{oversized}}}"#);
+    assert_eq!(
+        Overlay::load(&ir, &document(&ir, &values)).unwrap_err(),
+        OverlayError::OutsideRange("COUNTS".to_owned()),
+    );
+}

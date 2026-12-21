@@ -310,9 +310,14 @@ impl<'a> Writer<'a> {
                 self.out.push_str(" prompt ");
                 self.func(f);
             }
-            ItemKind::Const { value, slots, tune } => {
+            ItemKind::Const { value, slots, tune, tune_type } => {
                 if let Some(tune) = tune {
-                    let _ = write!(self.out, " (tune {})", quote(&tune.canonical()));
+                    let _ = write!(self.out, " (tune {}", quote(&tune.canonical()));
+                    if let Some(ty) = tune_type {
+                        self.out.push(' ');
+                        self.ty(*ty);
+                    }
+                    self.out.push(')');
                 }
                 let _ = write!(self.out, " const (slots {slots}) ");
                 self.expr(value);

@@ -54,8 +54,8 @@ pub struct Prepared {
     pub(super) root: Option<String>,
     /// Each package's `state` item, by package name.
     pub(crate) states: HashMap<Arc<str>, u32>,
-    /// The package and name of every evolvable tune and its constant cache slot.
-    pub(crate) tunes: HashMap<(String, String), u32>,
+    /// The cache slot and optional runtime type of an evolvable tune, by package and name.
+    pub(crate) tunes: HashMap<(String, String), (u32, Option<u32>)>,
     /// Type digests already computed, by type index (`crate::control::digest`).
     pub(crate) digests: std::sync::Mutex<HashMap<u32, Option<[u8; 32]>>>,
     /// The calls that may update a local's own value in place, by call node.
