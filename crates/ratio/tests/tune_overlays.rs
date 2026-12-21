@@ -115,15 +115,23 @@ fn promoted(answer: Untrusted<Str>) -> Str? {
 #[test]
 fn an_obligation_check_cannot_read_an_evolvable_tune() {
     let body = r#"
-obligation before(write_file) requires check_path(file)
+obligation before(write_file) requires check_path(file, change)
 
 fn minimum_steps() -> Int { STEPS }
 
-fn check_path(file: Str) -> Bool {
-    not text.is_empty(file) and minimum_steps() > 4
+fn check_path(file: Str, change: Str) -> Bool {
+    not text.is_empty(file) and not text.is_empty(change) and minimum_steps() > 4
 }
 "#;
     let checked = ratio::check(&load(&format!("{SOURCE}{body}")));
+    assert!(
+        checked
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != ratio::checker::Code::ObligationDecl),
+        "the obligation declaration must be valid: {:?}",
+        checked.diagnostics,
+    );
     assert!(
         checked.diagnostics.iter().any(|diagnostic| {
             diagnostic.code == ratio::checker::Code::Tune
