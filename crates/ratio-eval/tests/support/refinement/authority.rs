@@ -102,7 +102,11 @@ impl Journal {
         caps: &CommitmentCaps,
         fields: &[FieldSpec],
     ) -> Result<(Vec<Binding>, Visible), HostError> {
-        let rows = self.store.read(&caps.reads).elements().expect("journal rows");
+        let rows = self
+            .store
+            .read(&caps.reads)
+            .elements()
+            .expect("journal rows");
         let mut visible = self.tools.clone();
         let mut bindings = Vec::new();
         for field in fields {
@@ -170,7 +174,14 @@ impl Journal {
         current.retain(|_, evidence| matches!(evidence.origin, Origin::Commitment { .. }));
         current.extend(self.tools.clone());
         self.store
-            .commit_refinement(AUTHOR, &snapshot, &current, &answer, &caps.reads, &caps.writes)
+            .commit_refinement(
+                AUTHOR,
+                &snapshot,
+                &current,
+                &answer,
+                &caps.reads,
+                &caps.writes,
+            )
             .map_err(invalid)?;
         let journal = start..self.store.journal().len();
         Ok(self.record(

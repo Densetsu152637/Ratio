@@ -283,7 +283,9 @@ impl Host for RefinementHost {
         self.scripted.close_frame(frame, outcome);
         let mut frames = self.frames.lock().expect("frames lock");
         if let Some(stack) = frames.get_mut(&frame.path)
-            && stack.last().is_some_and(|(origin, _)| *origin == frame.origin)
+            && stack
+                .last()
+                .is_some_and(|(origin, _)| *origin == frame.origin)
             && frame.origin != FrameOrigin::Session
         {
             stack.pop();
