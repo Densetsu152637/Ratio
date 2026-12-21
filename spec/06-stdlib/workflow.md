@@ -86,31 +86,32 @@ in a version 10 tape. Replay returns the recorded scoped agent-budget refusal wi
 an operation; see [Decision R3: determinism and replay](../01-purpose-and-model.md#decision-r3-determinism-and-replay)
 for the tape validation rules.
 
-For tape format, prefix verification, interrupted-call reconciliation and restart behavior,
-see [Decision R3: determinism and replay](../01-purpose-and-model.md#decision-r3-determinism-and-replay)
-and [streaming tape recording](../10-implementation.md#streaming-tape-recording). Replaying a
-Complete replay uses recorded workflow and report completions. Prefix rejoin is narrower: the
-existing journal matcher covers plain `agents.spawn` and `agents.join` only
-([delegation recovery rules](agents.md#recovering-interrupted-delegation-answers)). It accepts
-evidence only when the host session and turn, full effect key, write-ahead sequence, operation
-and rebuilt request digest match, using a consistent journal view across candidates. A spawn
-answer must establish the task id; a join answer must be the original response with its labels.
-Current task status cannot substitute for that response.
+For the tape format and recovery rules, see [Decision R3](../01-purpose-and-model.md#decision-r3-determinism-and-replay)
+and [streaming tape recording](../10-implementation.md#streaming-tape-recording).
 
-Within this journal policy, if a recorded or committed spawn establishes a task id and its
-join is provably unissued, the permitted rejoin is one join of that same task id; it does not
-start another agent. An issued join requires its original attested response. Without it, the
-call remains unknown and is refused; the matcher never uses `Reissue`. An issued spawn without
-an authenticated outcome is likewise unknown and must not be assumed absent or started again.
-An intact, verified prefix with durable recording may prove a spawn unissued and permit one
-start under this policy. If the sink failed, absence of an `issue` alone does not prove the
-spawn was unissued, and continuation is unavailable.
+A complete replay reuses the recorded reports. During a restart, Ratio reconstructs the
+pipeline and loop state. The journal policy in the workflow examples determines which
+effects can run again.
 
-The matcher does not cover typed `agents.spawn_as` or `agents.join_as`. In the portable
-`agents.delegate_report` fallback, a recorded plain `agents.delegate` completion in a verified
-prefix can be reused without relaunching that agent. `model.extract` follows ordinary
-model-call recovery; if issued without a recorded answer, its recovery result may be `Unknown`
-and reissued by that path. An issued `agents.delegate` without a recorded answer is outside
-the plain spawn/join matcher; this portable fallback example makes no reattachment guarantee.
-These rejoin and no-duplicate statements describe this journal policy only, not a general
-runtime guarantee.
+| Evidence at the interruption | Action under this policy |
+| --- | --- |
+| A finished task has a recorded report | Return the recorded report with its original labels. |
+| A recorded or confirmed spawn identifies a task and its join was never issued | Join that same task once. |
+| A spawn or join was issued and the journal confirms its outcome | Return the original task ID or join response. |
+| An issued spawn or join lacks a confirmed outcome | Leave it unresolved. A task's current status cannot establish the original reply. |
+| An intact durable prefix proves a spawn was never issued | Start the task once. |
+
+If the recording sink failed, a missing `issue` entry cannot establish that a spawn was
+never issued. Stop recovery in that case.
+
+The [plain delegation matcher](agents.md#recovering-interrupted-delegation-answers) covers
+`agents.spawn` and `agents.join`. It requires a consistent journal view with matching
+session, turn, full effect key, issue sequence, operation and request digest. The typed
+examples use the host's `Resolver::operation` to check the original `agents.spawn_as` and
+`agents.join_as` attempts. They never authorize a fresh attempt for an unresolved agent call.
+
+In the portable `agents.delegate_report` example, a verified prefix contains the plain
+`agents.delegate` answer. Extraction can then proceed without starting another agent.
+An interrupted extraction follows ordinary model-call recovery, which may reissue the
+model request. An issued `agents.delegate` without a recorded reply falls outside the
+plain matcher and this example offers no reattachment guarantee.
