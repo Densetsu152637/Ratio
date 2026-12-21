@@ -58,7 +58,10 @@ fn turn(message: &str, image: Value) -> Value {
     Value::record(vec![
         ("message", Value::text(message)),
         ("payloads", Value::list(Vec::new()).expect("empty payloads")),
-        ("attachments", Value::list(vec![attachment]).expect("attachments")),
+        (
+            "attachments",
+            Value::list(vec![attachment]).expect("attachments"),
+        ),
         ("index", Value::int(0)),
         ("resumed", Value::bool(false)),
     ])
@@ -149,7 +152,8 @@ fn typed_repair_keeps_the_caption_and_image_in_order() {
     let prepared = support::prepared(LABEL);
     let host = scripted(Scope::session(), Location::Local);
     host.enable_images();
-    host.reply(MALFORMED, Labels::NONE).reply(REGION, Labels::NONE);
+    host.reply(MALFORMED, Labels::NONE)
+        .reply(REGION, Labels::NONE);
     let [_, image] = pixels::images();
     let sha256 = image.as_image().expect("fixture image").sha256().to_owned();
     let finished = run(&prepared, &host, turn("Inspect the screenshot", image));
@@ -211,7 +215,10 @@ fn an_image_capable_host_cannot_send_a_secret_attachment_to_a_cloud_model() {
     let finished = run(
         &prepared,
         &host,
-        turn("Inspect the screenshot", image.with_labels(Labels::source(0))),
+        turn(
+            "Inspect the screenshot",
+            image.with_labels(Labels::source(0)),
+        ),
     );
 
     let Outcome::Raised(error) = finished.outcome else {

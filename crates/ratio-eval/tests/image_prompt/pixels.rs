@@ -6,9 +6,8 @@ const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
 // Two one-pixel grayscale PNGs differing only in the sample and its checksums.
 pub(super) fn images() -> [Value; 2] {
-    [0, 255].map(|shade| {
-        Value::image(&Heap::unmetered(), MIME, 1, 1, png(shade)).expect("valid PNG")
-    })
+    [0, 255]
+        .map(|shade| Value::image(&Heap::unmetered(), MIME, 1, 1, png(shade)).expect("valid PNG"))
 }
 
 fn png(shade: u8) -> Vec<u8> {
