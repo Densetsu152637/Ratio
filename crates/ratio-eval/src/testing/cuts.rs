@@ -9,6 +9,7 @@ use crate::tape::{RecordMode, ReplayOptions, ResumeOptions, Tape, TapeHost, Tape
 use crate::{Finished, Outcome, Prepared};
 
 use super::checkpoint::Checkpoint;
+use super::golden_updates::GoldenOutcomes;
 use super::journal::{Cut, Journal};
 use super::ledger::{History, Reissues};
 use super::{Case, Host, Ran, TAPE_KEY, TestOptions, TestingHost, evaluate, ran, test_scope};
@@ -19,6 +20,7 @@ pub(super) struct Probes<'a> {
     pub(super) options: &'a TestOptions,
     pub(super) root: &'a str,
     pub(super) seed: [u8; 32],
+    pub(super) updates: GoldenOutcomes,
 }
 
 impl Probes<'_> {
@@ -108,6 +110,7 @@ impl Probes<'_> {
     fn resume(&self, cut: &Cut, digest: &str, permute: u64) -> Result<Arc<Journal>, String> {
         let mut host = self.fresh_host();
         host.restore_checkpoint(&cut.checkpoint);
+        host.restore_golden_updates(&self.updates)?;
         let fresh = Arc::new(host);
         let journal = Arc::new(Journal::new(&fresh, cut.prefix()));
         let tape = Arc::new(
@@ -148,6 +151,9 @@ impl Probes<'_> {
             || !matches!(finished.outcome, Outcome::Returned(_))
         {
             return Err("its restart did not complete without divergence".to_owned());
+        }
+        if !fresh.golden_updates_verified() {
+            return Err("its golden updates differed from the recording".to_owned());
         }
         self.check_suffix(&fresh, &journal, cut, digest, &reissues)?;
         Ok(journal)

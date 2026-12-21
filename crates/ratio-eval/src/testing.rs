@@ -1565,6 +1565,7 @@ fn run_one(
             options: opts,
             root: &root,
             seed,
+            updates: host.recorded_golden_updates(),
         };
         if let Err(why) = probes.check(&text, &journal, &host.checkpoint(), &recorded) {
             fail(&mut result, TestOutcome::Failed, "nondeterministic", why);
