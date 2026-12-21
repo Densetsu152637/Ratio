@@ -173,7 +173,8 @@ impl Scan {
         let id = match self.words.get(word) {
             Some(&id) => id,
             None => {
-                self.charge.grow(heap, cost::MAP_NODE + cost::STR + word.len() as u64)?;
+                self.charge
+                    .grow(heap, cost::MAP_NODE + cost::STR + word.len() as u64)?;
                 let id = u32::try_from(self.words.len()).unwrap_or(u32::MAX);
                 self.words.insert(word.into(), id);
                 id
@@ -196,7 +197,11 @@ impl Scan {
     /// Only the owning stream may reuse a scan across calls.
     ///
     /// Returns a heap error if the index cannot grow. A failed scan must be dropped.
-    pub(crate) fn advance(&mut self, heap: &Heap, text: &str) -> Result<(bool, usize), HeapExhausted> {
+    pub(crate) fn advance(
+        &mut self,
+        heap: &Heap,
+        text: &str,
+    ) -> Result<(bool, usize), HeapExhausted> {
         let rem = &text[self.scanned..];
         let mut tail = None;
         let mut committed = rem.len();
@@ -277,10 +282,7 @@ mod tests {
 
     /// The detector on a whole text, from a fresh scan.
     fn repeats(text: &str, n: usize, k: usize) -> bool {
-        Scan::new(n, k)
-            .advance(&Heap::unmetered(), text)
-            .unwrap()
-            .0
+        Scan::new(n, k).advance(&Heap::unmetered(), text).unwrap().0
     }
 
     #[test]
@@ -336,11 +338,7 @@ mod tests {
         assert!(ledger.live() > 0);
         drop(scan);
         assert_eq!(ledger.live(), 0);
-        assert!(
-            Scan::new(1, 2)
-                .advance(&Heap::with_limit(1), "x ")
-                .is_err()
-        );
+        assert!(Scan::new(1, 2).advance(&Heap::with_limit(1), "x ").is_err());
     }
 
     #[test]
