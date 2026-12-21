@@ -53,6 +53,7 @@ pub enum Range {
 
 impl Tune {
     /// Read the authored range against the constant's checked type.
+    #[must_use]
     pub fn from_decl(decl: &ConstDecl, types: &Types, ty: TypeId) -> Option<Self> {
         let marker = decl.tune.as_ref()?;
         let range = match types.get(ty) {
@@ -71,6 +72,7 @@ impl Tune {
     }
 
     /// Canonical contract for inclusion in the closure hash.
+    #[must_use]
     pub fn canonical(&self) -> String {
         let range = match &self.range {
             Range::Int { first, last } => format!("Int {first}..={last}"),
@@ -147,8 +149,8 @@ fn text_range(expr: &Expr, default: &Expr) -> Option<Range> {
 
 fn variant(expr: &Expr, def: &EnumDef) -> Option<String> {
     let name = match &expr.kind {
-        ExprKind::Name(name) => &name.name,
-        ExprKind::Member {
+        ExprKind::Name(name)
+        | ExprKind::Member {
             name,
             optional: false,
             ..
