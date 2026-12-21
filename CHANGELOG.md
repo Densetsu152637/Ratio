@@ -3,6 +3,10 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## Unreleased
+
+- Added regression coverage for replaying a host's `Unsupported` response to a commitment operation and enforcing commitment scope when the host declines commitment operations.
+
 ## 0.8.0
 
 Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:

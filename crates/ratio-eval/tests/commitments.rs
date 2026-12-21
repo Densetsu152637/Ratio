@@ -367,8 +367,10 @@ fn commitment_scope_is_checked_when_the_host_declines_commitments() {
         &p,
         &support::with_timeout(move || ratio_eval::block_on(eval)),
     );
-    assert!(out.starts_with("raise Denied"), "{out}");
-    assert!(out.contains("commitments"), "{out}");
+    assert_eq!(
+        out,
+        "raise Denied the caller may not write the commitment key `*`"
+    );
 }
 
 #[test]
