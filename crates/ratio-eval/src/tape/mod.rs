@@ -84,6 +84,8 @@ pub(crate) mod resume_clock;
 mod resume_runtime;
 #[cfg(test)]
 mod variant_tests;
+#[cfg(test)]
+mod workflow_tests;
 
 pub use resolver::{ApprovalResolution, InterruptedAnswer, Resolution, Resolver};
 pub use resume::{ResumeError, ResumeOptions};
@@ -2531,6 +2533,15 @@ impl TapeHost {
         }
     }
 
+    fn required_answer_missing<T: Send + 'static>(
+        &self,
+        key: &EffectKey,
+        builtin: &str,
+    ) -> HostFuture<Result<T, HostError>> {
+        self.diverge(format!("no matching recorded answer for `{builtin}` at `{key}`"));
+        not_recorded(builtin)
+    }
+
     /// A replayed answer: from the entry for `cx.key`, after checking the request digest.
     fn answer(
         &self,
@@ -2718,7 +2729,7 @@ impl Host for TapeHost {
                 None if self.lenient() && !portable_extract => {
                     Arc::clone(&self.inner).generate(frame, cx, req)
                 }
-                None => not_recorded(&req.builtin),
+                None => self.required_answer_missing(&cx.key, &req.builtin),
             };
         }
         Arc::clone(self.resolved_host()).generate(frame, cx, req)
@@ -2847,7 +2858,7 @@ impl Host for TapeHost {
     }
 
     fn offers_typed_agent_reports(&self) -> bool {
-        self.inner.offers_typed_agent_reports()
+        self.metadata_host().offers_typed_agent_reports()
     }
 
     fn offers_ratio_tools(&self) -> bool {
@@ -2983,7 +2994,7 @@ impl Host for TapeHost {
                 {
                     Arc::clone(&self.inner).operate(frame, cx, op)
                 }
-                None => not_recorded(&op.builtin),
+                None => self.required_answer_missing(&cx.key, &op.builtin),
             };
         }
         if self.resuming() {
