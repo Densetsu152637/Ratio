@@ -17,9 +17,11 @@ mod kinds;
 mod nodes;
 mod pattern;
 mod preparer;
+mod slots;
 mod program;
 
 pub use build::prepare;
+pub use slots::SlotSelectionError;
 pub use error::PrepareError;
 pub(crate) use fast::FastOp;
 pub(crate) use inplace::{InPlace, InPlaceOp};

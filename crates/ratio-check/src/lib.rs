@@ -256,6 +256,7 @@ fn check_budgeted(
     checker.lower_aliases();
     checker.types.compute_variance();
     checker.signatures();
+    checker.slots();
     checker.bodies();
     checker.effects();
     checker.finish_tables();

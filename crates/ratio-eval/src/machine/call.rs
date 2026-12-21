@@ -154,6 +154,9 @@ impl Machine {
                     let func = *func;
                     self.enter(p, func, args, &[], loc);
                 }
+                Some(PItemKind::Slot { selected, .. }) => {
+                    self.enter_slot(p, *selected, args, loc);
+                }
                 _ => self.invalid("this item is not a function", Labels::NONE, loc),
             },
             Repr::Closure(c) => {
@@ -167,6 +170,16 @@ impl Machine {
             }
             _ => self.invalid("this value is not a function", f.labels, loc),
         }
+    }
+
+    /// Enters the selected harness's ordinary child frame. The checker already types
+    /// its result as untrusted; the evaluator's text representation is shared.
+    pub(super) fn enter_slot(&mut self, p: &Prepared, selected: u32, args: CallArgs, loc: Loc) {
+        let Some(PItemKind::Func(func)) = p.items.get(selected as usize).map(|item| &item.kind)
+        else {
+            return self.invalid("a delegation slot has no selected harness", Labels::NONE, loc);
+        };
+        self.enter(p, *func, args, &[], loc);
     }
 
     pub(super) fn call_builtin(

@@ -225,6 +225,8 @@ codes! {
     /// a `dialect` value that is neither `lite` nor `full` (R-HL/S10A, chapter 02,
     /// "Dialects").
     Dialect => "C0065",
+    /// An invalid delegation slot or protocol contract (R-HL/R3).
+    Slot => "C0066",
 }
 
 impl Code {

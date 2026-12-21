@@ -27,6 +27,7 @@ use crate::tables::{ItemRef, Key, ModuleTable, Origin};
 use crate::types::{EnumId, ParamId, TypeId, Types};
 
 mod declare;
+mod slots;
 mod lower;
 mod names;
 
@@ -111,6 +112,8 @@ pub(crate) fn item_name(kind: &ItemKind) -> Option<&Ident> {
         ItemKind::Enum(d) => Some(&d.name),
         ItemKind::Const(d) => Some(&d.name),
         ItemKind::Fn(d) => Some(&d.name),
+        ItemKind::Protocol(d) => Some(&d.name),
+        ItemKind::Slot(d) => Some(&d.name),
         ItemKind::Harness(d) => Some(&d.name),
         ItemKind::Prompt(d) => Some(&d.name),
         ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {
