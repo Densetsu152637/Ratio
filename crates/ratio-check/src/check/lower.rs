@@ -194,9 +194,11 @@ impl Checker<'_> {
         let handle = match self.types.get(args) {
             Ty::Tuple(items) => match items.as_ref() {
                 [TypeId::UNTRUSTED_STR, TypeId::UNTRUSTED_STR] => Handle::CheckedWrite,
-                [TypeId::UNTRUSTED_STR, TypeId::UNTRUSTED_STR, TypeId::UNTRUSTED_STR] => {
-                    Handle::CheckedEdit
-                }
+                [
+                    TypeId::UNTRUSTED_STR,
+                    TypeId::UNTRUSTED_STR,
+                    TypeId::UNTRUSTED_STR,
+                ] => Handle::CheckedEdit,
                 _ => return self.invalid_pilot_args(origin, span),
             },
             _ => return self.invalid_pilot_args(origin, span),

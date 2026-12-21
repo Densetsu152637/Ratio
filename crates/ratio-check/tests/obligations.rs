@@ -674,7 +674,10 @@ fn checked_token_requires_the_matching_proof_type_and_no_replacement_operand() {
     ] {
         let checked = check(source);
         assert!(
-            checked.diagnostics.iter().any(|finding| finding.code == code),
+            checked
+                .diagnostics
+                .iter()
+                .any(|finding| finding.code == code),
             "{source}: {:?}",
             checked.diagnostics,
         );
