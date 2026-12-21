@@ -17,7 +17,7 @@ use crate::frame::{Amounts, FrameCtx, Reservation};
 use crate::host::bridge::{self, Call};
 use crate::host::{
     CancelClass, ChatRequest, ConvId, Countable, EffectCtx, EffectKey, Guard, Host, HostError,
-    HostFuture, MAX_DRAIN, ModelRequest, ToolClass,
+    HostFuture, MAX_DRAIN, ModelRequest, ToolClass, Usage,
 };
 use crate::machine::{CancelToken, EffectRequest};
 use crate::tape::Event;
@@ -50,10 +50,10 @@ enum Counted {
 }
 
 /// What a model reply used: its tokens, cost and the one model call.
-pub(super) fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
+pub(super) fn usage_charge(usage: Usage) -> Amounts {
     Amounts {
-        tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
-        cost: r.usage.cost,
+        tokens: usage.input_tokens.saturating_add(usage.output_tokens),
+        cost: usage.cost,
         model_calls: 1,
         ..Amounts::default()
     }
@@ -65,9 +65,13 @@ impl Scheduler {
         if let Some(tape) = &self.tape
             && self.replay_due(id).is_some()
         {
-            // At this point replay skips the host future. A recorded private refinement
-            // success still needs the host's evidence when the branch discarded it.
-            if refinement::is_operation(&req.builtin)
+            // At this point replay skips the host future, so it checks recorded private
+            // operations and locked model replies before delivering the cancellation.
+            let locked = req
+                .model
+                .as_ref()
+                .is_some_and(|model| model.refinement_digest.is_some());
+            if (locked || refinement::is_operation(&req.builtin))
                 && let Err(message) = tape.verify_cancelled_refinement(&req)
             {
                 self.abort = Some(self.diverged(id, &message, req.loc));
@@ -545,7 +549,7 @@ impl Scheduler {
         m: ModelRequest,
     ) -> HostFuture<Answer> {
         if refinement::locked(&m) {
-            return refinement::locked_model_future(host.generate(frame, ecx, m));
+            return refinement::locked_model_future(&host, frame, ecx, m);
         }
         let rated = req.model.as_ref().is_some_and(|s| s.rated).then(|| {
             match self.host.resolve_model(&frame, &m.model) {
@@ -568,7 +572,7 @@ impl Scheduler {
                 }
                 v = rated_value(v, &r, model);
             }
-            (v, usage_charge(&r))
+            (v, usage_charge(r.usage))
         })
     }
 
@@ -596,7 +600,7 @@ impl Scheduler {
             } else {
                 Value::text(&r.text.value).with_labels(r.text.labels)
             };
-            (v, usage_charge(&r))
+            (v, usage_charge(r.usage))
         })
     }
 
