@@ -279,10 +279,10 @@ fn discarded_drain_requires_original_request_and_consumes_the_entry() {
         if key == KEY && outcome == "drained" && recorded == &digest)
     );
 
-    assert_completed_tape(before_terminal, terminal);
+    assert_completed_tape(&before_terminal, &terminal);
 }
 
-fn assert_completed_tape(before_terminal: &str, terminal: Event) {
+fn assert_completed_tape(before_terminal: &str, terminal: &Event) {
     let completed = format!(
         "{before_terminal}{}\n{{\"end\":\"{}\"}}\n",
         terminal.to_j(3).text(),
