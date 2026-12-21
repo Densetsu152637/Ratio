@@ -232,7 +232,7 @@ codes! {
     /// R-RT/EFFECT).
     EffectClass => "C0066",
     /// An invalid delegation slot or protocol contract (R-HL/R3).
-    Slot => "C0067",
+    Slot => "C0068",
 }
 
 impl Code {
