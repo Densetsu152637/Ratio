@@ -32,7 +32,8 @@ The host attaches a `CandidateSession` to each evaluation session and routes can
 
 ## Conformance cases
 
-- `S3-a-patch-rules`: malformed, stale, or widening patch proposals are refused by R2 and do not create candidates.
-- `S3-b-untrusted-render`: rationale is clearly marked untrusted and rendered literally after the computed diff.
-- `S3-c-aggregates-only`: candidate status exposes aggregate counts and no held-out case detail.
-- Every proposal path leaves registry entries, active pins, and live harnesses unchanged.
+- `S3-a-patch-rules` maps to `candidate_tools::s3_a_patch_rules_refuse_four_protected_changes` in `crates/ratio/tests/candidate_tools.rs`. It uses `fixtures/candidate_base.ratio` and checks four protected-region replacements return `CandidateError::Patch` while the compiled base closure hash stays the same. This test does not cover malformed syntax, stale bases, or widening generally.
+- `S3-b-untrusted-render` maps to both `candidate_render::s3_b_untrusted_render` in `crates/ratio/tests/candidate_render.rs` and `candidate_tools::s3_b_untrusted_render_preserves_literal_text_and_leaves_published_pin_alone` in `crates/ratio/tests/candidate_tools.rs`. The renderer test checks exact output: the diff precedes rationale; markup remains literal; control and bidi characters are escaped. The candidate test uses `fixtures/candidate_base.ratio` and checks both rationale fields are flagged untrusted, their literal text follows the diff, and the published closure hash and observed harness result remain unchanged.
+- `S3-c-aggregates-only` maps to `candidate_tools::s3_c_candidate_status_returns_only_held_out_aggregates` in `crates/ratio/tests/candidate_tools.rs`. It checks `pending`, then records `(cases: 10, passing: 8)` and checks exactly those two aggregate values are returned. The scripted-host test `every_s3_tool_is_candidate_only_through_the_scripted_host` additionally uses `fixtures/candidate_driver.ratio` to exercise all five meta tools and assert pending/evaluated JSON projections and unchanged published state.
+
+These are test mappings and assertion scopes, not claims that the tests were run. The tests exercise selected properties; the requirements above remain normative beyond those assertions. In particular, the scripted-host test does not establish that every possible proposal path leaves all registry entries or active pins unchanged.
