@@ -171,6 +171,7 @@ mod tests {
     use crate::commitments::refinement::{Atom, Locked, Untrusted, commit_args};
     use crate::frame::{FrameKind, FrameOrigin, Ledgers, Scope, Settings};
     use crate::host::{Host, NoHost};
+    use crate::machine::CancelToken;
     use crate::model::{CallKind, ModelSpec};
     use crate::tape::{Entry, Loaded, ReplayOptions, Tape, blake3, codec};
 
@@ -239,7 +240,7 @@ mod tests {
         };
         let cx = EffectCtx {
             key: req.key(),
-            cancel: Default::default(),
+            cancel: CancelToken::default(),
             deadline: None,
         };
         let mut future = Arc::clone(&tape).operate_refinement(req.frame, cx, op);

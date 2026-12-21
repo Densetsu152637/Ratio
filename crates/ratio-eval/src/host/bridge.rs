@@ -825,7 +825,9 @@ mod tests {
                     .collect::<Vec<_>>(),
                 expected
             );
-            assert!(op.rendered.is_empty());
+            let [] = op.rendered.as_slice() else {
+                panic!("private commitment operation unexpectedly rendered prompt arguments");
+            };
         }
         assert_eq!(operation_class(BEGIN).class, CancelClass::Abort);
         assert_eq!(operation_class(COMMIT).class, CancelClass::Drain);

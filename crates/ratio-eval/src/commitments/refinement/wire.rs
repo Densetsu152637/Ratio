@@ -26,7 +26,7 @@ pub const COMMIT: &str = "commitments.refinement_commit";
 pub struct FieldSpec {
     /// The output field name.
     pub field: String,
-    /// The canonical commitment key derived from a KeyTarget and eligible as visible evidence.
+    /// The canonical commitment key derived from a `KeyTarget` and eligible as visible evidence.
     pub key: String,
     /// The expected shape of the locked value.
     pub shape: Shape,
