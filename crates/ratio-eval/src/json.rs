@@ -100,6 +100,7 @@ pub(crate) fn write(p: &Prepared, v: &Value, out: &mut String) {
             quote("<fn>", out);
         }
         Repr::Prompt(_) => quote("<prompt>", out),
+        Repr::Image(_) => quote(crate::value::IMAGE_TOKEN, out),
         // The digest is keyed per process: never written (`text.show`, interpolation).
         Repr::Verified(_) => quote(crate::value::VERIFIED_TOKEN, out),
     }

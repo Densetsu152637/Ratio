@@ -24,6 +24,10 @@ use crate::labels::Labels;
 use crate::plist::List;
 use crate::pmap::Map;
 
+mod image;
+pub use image::Image;
+pub(crate) use image::IMAGE_TOKEN;
+
 /// How deeply values may nest (lists of lists, records of records, closures capturing
 /// closures). Deeper values are refused with `Invalid`, so walking, comparing and dropping a
 /// value always fits a small stack (the parser's nesting limit is 256 too).
@@ -417,6 +421,7 @@ pub(crate) enum Repr {
     /// A function the interpreter made ([`NativeData`]).
     Native(Arc<NativeData>),
     Json(Arc<JsonData>),
+    Image(Image),
     Prompt(Arc<PromptData>),
     /// A tool name.
     Tool(Str),
@@ -1201,6 +1206,7 @@ impl Value {
             | Repr::Memo(_)
             | Repr::Native(_) => "function",
             Repr::Json(_) => "Json",
+            Repr::Image(_) => "Image",
             Repr::Prompt(_) => "Prompt",
             Repr::Tool(_) => "ToolName",
             Repr::Verified(_) => "Verified",
