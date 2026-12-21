@@ -150,7 +150,7 @@ shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package has
   nothing is pending) for a loop that reaches a reply without calls. A version 9 reader refuses a
   version 10 tape. A program that called `model.loop` and caught its `Unsupported` now runs the
   loop, so a tape recorded of it by an earlier release diverges on replay. Imperium (pinned at
-  ratio-lang 0.7.0) needs a pin bump to 0.7.1 for `model.loop`.
+  ratio-lang 0.7.0) needs a pin bump to 0.8.0 for `model.loop`.
 - Chapter 01, *The turn sequence*: the write-ahead `issue` event before every input-bearing call
   that has no admission (operations, `session.ask` included; approvals and `declassify`; a
   program's count), the `timer` and `sleep` events, and the lines a resumed turn writes

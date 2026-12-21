@@ -11,7 +11,7 @@ description = "Ratio's linter (stage L): the W diagnostic series, configuration,
 [dependencies]
 ratio-syntax.workspace = true
 ratio-names.workspace = true
-ratio-check = { path = "../ratio-check", version = "0.7.1" }
+ratio-check = { path = "../ratio-check", version = "0.8.0" }
 
 [lints]
 workspace = true
