@@ -119,7 +119,7 @@ mod tests {
         assert!(!held);
         // All logical words must be visited, even though nearly every candidate
         // has a long common prefix with the trailing pattern.
-        assert!(work >= n + ids.len() + 1);
+        assert!(work > n + ids.len());
         assert!(work <= 3 * n + 2 * (ids.len() + 1));
     }
 
