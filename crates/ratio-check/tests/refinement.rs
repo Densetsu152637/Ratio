@@ -43,8 +43,7 @@ fn assert_codes(source: &str, expected: &[Code]) {
         .map(|diagnostic| diagnostic.code)
         .collect();
     assert_eq!(
-        actual,
-        expected,
+        actual, expected,
         "unexpected diagnostics: {:?}",
         checked.diagnostics
     );
