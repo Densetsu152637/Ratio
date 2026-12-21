@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::commitments::store::Store;
-use crate::host::{ModelCard, TokenLogprob, Usage};
+use crate::host::{ModelCard, TokenLogprob, Usage, WallClock};
 use crate::labels::Labels;
 use crate::value::Value;
 
@@ -45,6 +45,14 @@ struct FixtureState {
 }
 
 impl ScriptedHost {
+    /// Reads the fixture clock for resume bookkeeping without consuming the next sample.
+    pub(crate) fn peek_wall_clock(&self) -> WallClock {
+        WallClock {
+            utc_micros: self.wall.load(Ordering::SeqCst),
+            offset_minutes: 0,
+        }
+    }
+
     /// Captures scripted inputs and their progress at the current tape cut.
     pub(crate) fn checkpoint(&self) -> ScriptCheckpoint {
         let state = lock(&self.st);
@@ -162,6 +170,7 @@ mod tests {
         let labels = resumed.conversation_labels(&frame.top().ctx, ConvId(1));
         assert_eq!(labels.unwrap(), Labels::source(0));
         assert!(second_wall > first_wall);
+        assert_eq!(resumed.peek_wall_clock().utc_micros, second_wall);
         assert_eq!(resumed.wall_clock().utc_micros, second_wall);
     }
 
