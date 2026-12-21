@@ -162,7 +162,14 @@ labelled conversation counted through `operate` (`model.count_tokens` of a conve
 refuses every count of a secret for a hosted model, admission's included (an embedding's texts
 are counted before the embedding is checked), and `model.count_tokens` of a labelled
 conversation for a hosted model, as it would a model call of it (`Denied { by: secrecy }`), so a
-count carries a secret no further than a model call could. A host keeps its counts
+count carries a secret no further than a model call could; a conversation count whose `x` is not
+a conversation id is `Invalid`. **The guard decides on the identity the host uses.** A model
+request's labels include those of the frame settings the host builds it from (`model`,
+`effort`, `thinking`, `sampling`, `system`, `system_append`), and a labelled request reaches a
+model only when the selector the host reads (`opts.model`, else the frame's `model`) names
+exactly the request's model and its card is `local`: a selector the guard cannot bind to one
+model (`ModelRef.session`, `inherit`, `Routed`) counts as hosted. A chat's `conv` option, when
+given, must name the conversation the call carries (`Invalid` otherwise). A host keeps its counts
 deterministic per text and model (a contract test: equal input, equal count), since
 `model.fit` (chapter 05, *Fitting a prompt*) decides from them, one `count` entry per unit, and
 replay checks the decision it recomputes against the tape's `fit` event. `conversation_digest` returns the head of a conversation's chained
@@ -212,7 +219,9 @@ the calls' order: a result whose id no call has, two results for one call, and a
 without one, are refused (`Invalid`). A reply's calls must have non-empty, distinct ids, JSON
 arguments and number at most 1,024 (`MAX_TOOL_CALLS`), else the call fails (`ModelFailed`); the
 guard refuses (`ModelFailed`) a reply with tool calls to a request that offers no tools (every
-`ModelRequest`, and a `ChatRequest` whose `tools` is the empty set). The calls' ids, names and
+`ModelRequest`, and a `ChatRequest` whose `tools` is the empty set), and a reply to a
+`ChatRequest` that names its `tools` when a call names a tool neither that set nor its
+`ratio_tools` offers: only a request with no `tools` offers the frame's whole scope. The calls' ids, names and
 arguments carry the reply's labels and the arguments' own. A host's own value for those
 built-ins (not a typed answer) is passed on as before.
 
