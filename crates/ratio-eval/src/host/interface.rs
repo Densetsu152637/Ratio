@@ -164,6 +164,12 @@ pub trait Host: Send + Sync + 'static {
         false
     }
 
+    /// Handles `agents.spawn_as` and `agents.join_as` with the report schema and repair limit
+    /// described in chapter 10. Hosts that wrap another forward its capability.
+    fn offers_typed_agent_reports(&self) -> bool {
+        false
+    }
+
     /// Whether `path` matches `ratio.secret_paths` (a write of secret content to such a path
     /// is not a sink, chapter 03).
     fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool;

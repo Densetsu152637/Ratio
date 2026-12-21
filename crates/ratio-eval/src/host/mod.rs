@@ -81,7 +81,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 8);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 9);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -150,7 +150,13 @@ use crate::value::Value;
 /// takes the author from its own record of the frame, and answers entries as records of text
 /// ([`crate::commitments::store`] is the reference). No earlier request changes, so every
 /// earlier tape replays.
-pub const HOST_API_VERSION: u32 = 8;
+///
+/// Version 9 adds opt-in typed agent reports ([`Host::offers_typed_agent_reports`]) and ordered
+/// image attachments in [`Part`](crate::prompt::Part). An image-aware host advertises
+/// [`Host::supports_images`] for the selected model and accepts attachments through
+/// [`Host::generate_images`], [`Host::stream_images`], [`Host::chat_images`] and
+/// [`Host::count_image_tokens`]. The tape format is unchanged.
+pub const HOST_API_VERSION: u32 = 9;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.

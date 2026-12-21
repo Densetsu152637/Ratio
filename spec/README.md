@@ -6,6 +6,10 @@ taint, the IR and core interpreter, the `text` and `re` built-ins with the offlo
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
+**Unreleased.** Host API version 9 adds ordered image attachments (chapter 05) and opt-in typed
+agent reports (chapters 06 and 10). The report operations add three built-ins for a total of 525.
+The tape format stays at version 10 and the IR at version 2.
+
 **Changes in draft 0.53.** The `commitments` primitive (R-HL/S8): shared findings, decisions and
 questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins (522 in all);
 no new checker code (`C0058` covers a stated key target); `TAPE_VERSION` stays 10 and the IR

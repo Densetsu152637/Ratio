@@ -509,6 +509,18 @@ impl Machine {
             self.drive_task(p, Resume::Start);
             return;
         }
+        if &**name == "agents.delegate_as"
+            && !self.frames.top().ctx.scope.tools.allows("await_tasks")
+        {
+            let e = raise(
+                p,
+                Kind::Denied("attenuation"),
+                "this frame lacks `await_tasks`",
+                Labels::NONE,
+                loc,
+            );
+            return self.fail(e);
+        }
         // A `model` or `think` built-in that asks a model runs as a task (stage 12).
         let secrets = self.frames.top().ctx.scope.sees.has(SeesItem::Secrets);
         let sampling = self.frames.top().ctx.settings.sampling.clone();

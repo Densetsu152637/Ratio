@@ -123,6 +123,11 @@ Host API 6 (R-TC) carries the hard thinking cap: `ModelRequest::thinking_cap` an
 backend can enforce one); a backend that cannot gets a once-per-site `log.warn`. `HOST_API_VERSION`
 6; `TAPE_VERSION` stays 10 (a version 10 tape is unchanged by the cap). Spec draft 0.49.
 
+Host API 9 adds opt-in typed agent reports and ordered image attachments. A host advertises
+`offers_typed_agent_reports` for report operations and `supports_images` for each model
+that accepts images through the image-specific generation, stream, chat and exact count
+methods. The facade exports `ratio::Image` for hosts working with the typed attachments.
+
 Host API 8 (R-HL/S8) carries the `commitments` operations: `OpFamily::Commitments`, a frame's
 commitment keys (`Scope::commitments`, checked by `check_within`), and requests carrying the keys
 the interpreter derived; a host's store keeps chapter 06's rules (append-only, one owner per

@@ -66,8 +66,8 @@ pub use ratio_ir::{IR_VERSION, LowerError, lower, lower_tests};
 /// evaluator of the pure language).
 pub use ratio_eval as interp;
 pub use ratio_eval::{
-    CancelToken, Evaluation, Finished, Labels, Limits, Outcome, Prepared, RtError, Value, block_on,
-    evaluate, prepare,
+    CancelToken, Evaluation, Finished, Image, Labels, Limits, Outcome, Prepared, RtError, Value,
+    block_on, evaluate, prepare,
 };
 
 /// This library's version (the `ratio-lang` package's), as `ratio --version` prints it.
@@ -83,8 +83,9 @@ pub use ratio_eval::{evaluate_in, frame};
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
-/// `const _: () = assert!(ratio::HOST_API_VERSION == 8);`; version 5 carries a model's tool
-/// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations).
+/// `const _: () = assert!(ratio::HOST_API_VERSION == 9);`). Version 9 adds opt-in typed
+/// agent reports and ordered image attachments. Version 8 added `commitments`, version 7
+/// Ratio tools and version 5 model tool calls and typed results.
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).

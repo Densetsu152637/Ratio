@@ -71,6 +71,9 @@ fn injected(builtin: &str, index: usize) -> Option<Arc<str>> {
         // A dispatch's routed calls' results (R-HL/S1, `HOST_API_VERSION` 7).
         return Some(Arc::from("answered"));
     }
+    if let Some(name) = crate::model::agent_reports::injected(builtin, index) {
+        return Some(Arc::from(name));
+    }
     if let Some(name) = crate::commitments::injected(builtin, index) {
         // The keys, writable keys, taint and enum names the interpreter adds (R-HL/S8).
         return Some(Arc::from(name));

@@ -85,6 +85,12 @@ pub struct LoadedProgram {
 }
 
 impl Prepared {
+    pub(crate) fn needs_typed_agent_reports(&self) -> bool {
+        self.nodes.iter().any(|node| {
+            matches!(&node.kind, PKind::Effect { name, .. } if crate::model::agent_reports::uses_reports(name))
+        })
+    }
+
     /// The origin of a harness frame entering function `func`: its package, the package's IR
     /// hash and its key (`<module path>::<name>`).
     pub(crate) fn harness_origin(&self, func: u32) -> crate::frame::FrameOrigin {
