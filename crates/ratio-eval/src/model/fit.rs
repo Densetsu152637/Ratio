@@ -833,7 +833,7 @@ impl Task for Fit {
             Resume::Start => Ev::Start,
             Resume::Charged => Ev::Charged,
             Resume::Value(v) => Ev::Value(v),
-            Resume::Raised(e) => return Err(self.raise(e)),
+            Resume::Raised(e) => return Err(self.raise(e)),`r`n            Resume::RefinementBegan(_) => {`r`n                return Err(self.invalid("a refinement begin resumed an unrelated task"));`r`n            }
         };
         loop {
             match self.step(cx, ev)? {
