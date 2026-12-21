@@ -217,7 +217,8 @@ fn prepare() -> Result<(Arc<ratio::Prepared>, ratio::interp::Entry), Box<dyn Err
         ratio::Source::User,
         ratio::names::PackageName::parse("vision_demo")?,
     );
-    let main = ratio::RelPath::parse("main.ratio")?;
+    let main = ratio::RelPath::parse("main.ratio")
+        .map_err(|error| io::Error::other(format!("invalid Ratio entry path: {error}")))?;
     let mut registry = ratio::MemoryRegistry::new();
     registry.set_entry(&package, main.clone());
     registry.add_file(&package, main, PROGRAM.as_bytes().to_vec());
