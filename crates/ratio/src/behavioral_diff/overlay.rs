@@ -1,8 +1,9 @@
 //! Review a validated S2 overlay against the defaults of its exact checked closure.
 
+use ratio_check::{snake_case, tune::Literal};
 use ratio_eval::overlay::{Overlay, TuneValue};
 use ratio_ir::canon::{behavior_snapshot, quote};
-use ratio_ir::{Expr, ExprKind, ItemKind, Lit, Program, UnOp};
+use ratio_ir::{Expr, ExprKind, ItemKind, ListItem, Lit, Program, UnOp};
 
 use super::{BehavioralDiff, GroupKind, UntrustedText, Version, empty};
 
@@ -69,21 +70,42 @@ fn tune_default(base: &Version<'_>, name: &str) -> Option<(u32, u32, TuneValue)>
                 && let ItemKind::Const { value, tune: Some(tune), .. } = &item.kind
                 && tune.evolvable
             {
-                return Some((module, u32::try_from(index).ok()?, literal(value)?));
+                return Some((module, u32::try_from(index).ok()?, literal(base.program, value)?));
             }
         }
     }
     None
 }
 
-fn literal(expr: &Expr) -> Option<TuneValue> {
+fn literal(program: &Program, expr: &Expr) -> Option<TuneValue> {
+    if let ExprKind::List(items) = &expr.kind {
+        return items
+            .iter()
+            .map(|item| {
+                let ListItem::One(value) = item else { return None };
+                scalar(program, value)
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(TuneValue::List);
+    }
+    match scalar(program, expr)? {
+        Literal::Int(value) => Some(TuneValue::Int(value)),
+        Literal::Text(value) => Some(TuneValue::Text(value)),
+    }
+}
+
+fn scalar(program: &Program, expr: &Expr) -> Option<Literal> {
     match &expr.kind {
-        ExprKind::Lit(Lit::Int(value)) => Some(TuneValue::Int(*value)),
-        ExprKind::Lit(Lit::Str(value)) => Some(TuneValue::Text(value.clone())),
+        ExprKind::Lit(Lit::Int(value)) => Some(Literal::Int(*value)),
+        ExprKind::Lit(Lit::Str(value)) => Some(Literal::Text(value.clone())),
         ExprKind::Unary(UnOp::Neg, operand) => match operand.kind {
-            ExprKind::Lit(Lit::Int(value)) => value.checked_neg().map(TuneValue::Int),
+            ExprKind::Lit(Lit::Int(value)) => value.checked_neg().map(Literal::Int),
             _ => None,
         },
+        ExprKind::Variant { enum_, index, payload: None } => {
+            let variant = program.enums.get(*enum_ as usize)?.variants.get(*index as usize)?;
+            Some(Literal::Text(snake_case(&variant.name)))
+        }
         _ => None,
     }
 }
@@ -92,5 +114,15 @@ fn display_value(value: &TuneValue) -> String {
     match value {
         TuneValue::Int(value) => value.to_string(),
         TuneValue::Text(value) => quote(value),
+        TuneValue::List(items) => {
+            let items = items
+                .iter()
+                .map(|item| match item {
+                    Literal::Int(value) => value.to_string(),
+                    Literal::Text(value) => quote(value),
+                })
+                .collect::<Vec<_>>();
+            format!("[{}]", items.join(", "))
+        }
     }
 }

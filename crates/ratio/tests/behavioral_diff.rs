@@ -134,3 +134,37 @@ fn equal_values_give_an_empty_overlay_review_and_a_different_closure_is_rejected
     let updated = compile(&TUNED.replace("Summarize", "Review"));
     assert!(overlay_diff(version(&updated), &checked_overlay).is_none());
 }
+
+const TYPED_TUNES: &str = r#"
+meta { canary: "suite" }
+enum Method { quick, thorough }
+tune(evolvable) METHOD: Method in [quick, thorough] = quick
+tune(evolvable) ORDER: [Method] in [[quick, thorough], [thorough, quick]] = [quick, thorough]
+tune(evolvable) LABELS: [Str] in [[], ["first", "second"]] = []
+tune(evolvable) COUNTS: [Int] in [[-1], [2, 3]] = [-1]
+"#;
+
+#[test]
+fn typed_overlay_review_compares_enum_and_ordered_list_defaults() {
+    let base = compile(TYPED_TUNES);
+    let defaults = overlay(
+        &base,
+        r#"{"METHOD":"quick","ORDER":["quick","thorough"],"LABELS":[],"COUNTS":[-1]}"#,
+    );
+    assert!(overlay_diff(version(&base), &defaults).unwrap().is_empty());
+
+    let changed = overlay(
+        &base,
+        r#"{"METHOD":"thorough","ORDER":["thorough","quick"],"LABELS":["first","second"],"COUNTS":[2,3]}"#,
+    );
+    let diff = overlay_diff(version(&base), &changed).unwrap();
+    let values: Vec<_> = diff.tuning.iter().map(|change| {
+        (change.name.text.as_str(), change.before.text.as_str(), change.after.text.as_str())
+    }).collect();
+    assert_eq!(values, [
+        ("COUNTS", "[-1]", "[2, 3]"),
+        ("LABELS", "[]", r#"["first", "second"]"#),
+        ("METHOD", r#""quick""#, r#""thorough""#),
+        ("ORDER", r#"["quick", "thorough"]"#, r#"["thorough", "quick"]"#),
+    ]);
+}
