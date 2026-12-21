@@ -47,7 +47,8 @@ use crate::fork::{Fence, ForkInfo, ForkKind, Joined, TimeoutScope};
 use crate::frame::{Amounts, BudgetKind, FrameCtx, Ledgers, NodeId, Reservation};
 use crate::host::bridge::{self, Call};
 use crate::host::{
-    CancelClass, CancelOutcome, EffectKey, Guard, Host, HostError, HostFuture, RatioEvent, ToolClass,
+    CancelClass, CancelOutcome, EffectKey, Guard, Host, HostError, HostFuture, RatioEvent,
+    ToolClass,
 };
 use crate::machine::{CancelToken, EffectRequest, Machine, Outcome, Suspend};
 use crate::tape::{Event, Tape};
@@ -715,7 +716,8 @@ impl Scheduler {
             if self.abort.is_some() && self.finish() {
                 continue;
             }
-            if self.resuming() && self.resume_state_reads_pending()
+            if self.resuming()
+                && self.resume_state_reads_pending()
                 && let Some(key) = self.tape.as_ref().and_then(|tape| tape.first_unreached())
             {
                 let message = format!("the resume prefix is missing startup state before {key}");
@@ -871,7 +873,10 @@ impl Scheduler {
 
     fn release_resume_parked(&mut self, id: TaskId) -> bool {
         if !matches!(self.tasks[id].state, State::ResumeWait)
-            || matches!(self.tasks[id].resume_wait, Some(DeferredSuspension::OpenCall { .. }))
+            || matches!(
+                self.tasks[id].resume_wait,
+                Some(DeferredSuspension::OpenCall { .. })
+            )
         {
             return false;
         }
@@ -941,7 +946,9 @@ impl Scheduler {
         }
         self.activate_resume_timers();
         for id in 0..self.tasks.len() {
-            let inherited = self.tasks[id].parent.and_then(|parent| self.deadline(parent));
+            let inherited = self.tasks[id]
+                .parent
+                .and_then(|parent| self.deadline(parent));
             self.tasks[id].inherited = inherited;
         }
         for held in std::mem::take(&mut self.resume_outputs) {
@@ -1345,7 +1352,10 @@ impl Scheduler {
             let resuming = self.resuming();
             if resuming
                 && !self.resume_inflight()
-                && self.tape.as_ref().is_some_and(|tape| tape.first_unreached().is_none())
+                && self
+                    .tape
+                    .as_ref()
+                    .is_some_and(|tape| tape.first_unreached().is_none())
             {
                 break;
             }
@@ -1548,14 +1558,10 @@ impl Scheduler {
         let t = &self.tasks[id];
         let own = t.scopes.iter().map(|(_, at, _)| *at).min();
         let wall = t.machine.as_ref().and_then(|m| {
-            m.frame()
-                .scope
-                .budget
-                .wall
-                .map(|us| {
-                    let remaining = Duration::from_micros(us).saturating_sub(self.elapsed_before);
-                    self.started.checked_add(remaining).unwrap_or(self.started)
-                })
+            m.frame().scope.budget.wall.map(|us| {
+                let remaining = Duration::from_micros(us).saturating_sub(self.elapsed_before);
+                self.started.checked_add(remaining).unwrap_or(self.started)
+            })
         });
         [own, t.inherited, wall].into_iter().flatten().min()
     }
@@ -1645,9 +1651,18 @@ impl Scheduler {
         let branch = self.tasks[id].label.to_string();
         let (effects, steps) = self.point(id);
         let event = if scope == 0 {
-            Event::CancelPoint { branch, effects, steps }
+            Event::CancelPoint {
+                branch,
+                effects,
+                steps,
+            }
         } else {
-            Event::TimeoutFired { branch, scope, effects, steps }
+            Event::TimeoutFired {
+                branch,
+                scope,
+                effects,
+                steps,
+            }
         };
         self.record(event);
     }
@@ -1802,14 +1817,12 @@ impl Scheduler {
             Ok(v) if returns_tool_result(&req.builtin) => self.tool_answer(id, req, v),
             // A commitments answer was taped as the host gave it: the program gets its
             // `Commitment`s, those outside the frame's read keys dropped (R-HL/S8).
-            Ok(v) if req.builtin.starts_with("commitments.") => {
-                crate::commitments::program_value(
-                    self.machine_of(id).prepared(),
-                    &req.frame.scope.commitments,
-                    &req.builtin,
-                    &v,
-                )
-            }
+            Ok(v) if req.builtin.starts_with("commitments.") => crate::commitments::program_value(
+                self.machine_of(id).prepared(),
+                &req.frame.scope.commitments,
+                &req.builtin,
+                &v,
+            ),
             other => other,
         };
         let r = result.map_err(|e| self.rt(id, e, req.loc));
@@ -2077,7 +2090,10 @@ impl Scheduler {
         let branch = self.tasks[id].label.to_string();
         if !self.replaying()
             || self.resuming()
-                && self.tape.as_ref().is_some_and(|tape| tape.step_total(&branch).is_none())
+                && self
+                    .tape
+                    .as_ref()
+                    .is_some_and(|tape| tape.step_total(&branch).is_none())
         {
             self.record(Event::Steps { branch, steps });
             return;
@@ -2359,9 +2375,7 @@ impl Scheduler {
                 self.requeue_resume(id, Resumption::Cache(crate::control::CacheAnswer::Fail(e)));
             }
             State::Idle => self.tasks[id].state = State::Idle,
-            State::Ready | State::Pool(_)
-            | State::Fenced(_)
-            | State::Sleep(_) => {
+            State::Ready | State::Pool(_) | State::Fenced(_) | State::Sleep(_) => {
                 if let Some(m) = &mut self.tasks[id].machine {
                     m.cancel_branch(0);
                 }
@@ -2649,9 +2663,7 @@ impl Scheduler {
                 self.queue.insert((0, order), id);
             }
             State::Idle => self.tasks[id].state = State::Idle,
-            State::Ready | State::Pool(_)
-            | State::Fenced(_)
-            | State::Sleep(_) => {
+            State::Ready | State::Pool(_) | State::Fenced(_) | State::Sleep(_) => {
                 if let Some(m) = &mut self.tasks[id].machine {
                     m.cancel_branch(scope.id);
                 }
