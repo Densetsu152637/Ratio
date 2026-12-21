@@ -142,3 +142,39 @@ fn ended_check_consumes_every_reparent_for_the_effect() {
     tape.check_ended(&effect).unwrap();
     assert_eq!(tape.first_unreached(), None);
 }
+
+#[test]
+fn a_fresh_vouch_after_a_second_cut_keeps_one_honour_marker() {
+    let ir = ratio_ir::IR_VERSION;
+    let seed = "0".repeat(64);
+    let mut text = format!(
+        r#"{{"tape":10,"ir":{ir},"mode":"default","headless":false,"seed":"{seed}"}}
+{{"seq":1,"ev":"issue","key":"{KEY}","b":"session.request_approval"}}
+{{"e":"{KEY}","q":"digest","v":["b",true]}}"#,
+    );
+    for (marker, us) in [(2, 1), (4, 2)] {
+        let prefix = crate::tape::prefix::load_prefix(&text, RecordMode::Default).unwrap();
+        let mut cursor = PrefixCursor::new(&text, &prefix.loaded);
+        cursor.record_honour(&prefix.loaded, KEY.to_owned());
+        cursor.consume_event(&prefix.loaded, "issue", KEY, |_| true);
+        cursor.consume_entry(&prefix.loaded, KEY);
+        assert_eq!(cursor.first_unreached(), None);
+        text.push('\n');
+        text.push_str(&Event::Resume { us }.to_j(marker).text());
+        for (offset, event) in cursor.buffer.into_iter().enumerate() {
+            text.push('\n');
+            text.push_str(&event.to_j(marker + offset as u64 + 1).text());
+        }
+    }
+    assert_eq!(text.matches(r#""ev":"honoured""#).count(), 1);
+    text.push_str(&format!("\n{{\"end\":\"{seed}\"}}"));
+    let loaded = crate::tape::load(&text).unwrap();
+    assert!(
+        crate::tape::verify(
+            &loaded,
+            &mut std::collections::HashMap::new(),
+            crate::tape::prefix::Verification::Complete,
+        )
+        .is_ok()
+    );
+}

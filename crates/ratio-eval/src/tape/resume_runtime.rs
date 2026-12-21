@@ -262,9 +262,7 @@ impl TapeHost {
         ) {
             return None;
         }
-        lock(&resume.cursor)
-            .buffer
-            .push(Event::Honoured { key: named });
+        lock(&resume.cursor).record_honour(loaded, named);
         Some(answer)
     }
 
