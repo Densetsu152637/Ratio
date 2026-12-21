@@ -20,9 +20,11 @@ enum Attempt {
 /// Opt-in native `meta.evaluate` binding for one session and one authorized candidate.
 ///
 /// The host supplies its own authenticated session identity after checking the calling
-/// frame and its scope. Keep this binding for that session and use it for both operation
-/// dispatch and recovery. If the binding is lost, issued calls require an independently
-/// verified journal answer to recover.
+/// frame and its scope. Keep this binding for that session and use it for dispatch and recovery.
+/// Its attempt records live in memory. During resume, dispatch only calls the durable tape
+/// prefix shows as unissued. If the prefix records an issue without an answer and the original
+/// binding is gone, recovery requires the original answer from an independently verified
+/// durable host journal. Otherwise resume fails the call.
 pub struct EvaluationBinding<'base, 'candidate, S> {
     session: String,
     candidate_id: i64,
@@ -63,6 +65,8 @@ impl<'base, 'candidate, S: LabServices> EvaluationBinding<'base, 'candidate, S> 
     /// The first call for this effect key runs synchronously. A duplicate gets the stored
     /// result or fails closed while a call is still in progress. A host is responsible
     /// for scheduling the job and enforcing the effect's deadline and cancellation.
+    /// On resume, call this only when the durable tape prefix shows that the operation
+    /// was unissued.
     ///
     /// # Errors
     ///
@@ -99,7 +103,8 @@ impl<'base, 'candidate, S: LabServices> EvaluationBinding<'base, 'candidate, S> 
 
     /// Return the original result for this exact authorized operation, if retained.
     ///
-    /// Use from `Resolver::operation`. An unknown or unfinished attempt has no answer.
+    /// Use from `Resolver::operation`. This returns `Resolution::Unknown` for unfinished or
+    /// missing attempts, including any previous attempts after a fresh binding is installed.
     #[must_use]
     pub fn resolve(&self, session: &str, key: &EffectKey, op: &Operation) -> Resolution<Value> {
         if self.authorize(session, op).is_err() {

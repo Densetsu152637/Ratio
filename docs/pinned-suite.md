@@ -44,12 +44,15 @@ Ratio receives `Untrusted<Str>` containing a JSON object under 1 KiB. It has num
 `cost_microusd`, `pass_rate`, `wilson_lower`, and `wilson_upper`. The rates and interval
 bounds are rounded to six decimal places. Lab setup failures return a fixed error.
 
-For resume, look up the same binding from `Resolver::operation` and call `resolve` with
-the host's session ID, the effect key and the exact operation. An issued call with no
-matching result fails closed. After a process restart the binding's in-memory results
-are gone. A trusted host journal may supply the same result if it can verify the
-session, full effect key and candidate. Use the durable tape prefix to identify which
-calls issued before the crash.
+Use the durable tape prefix to identify which calls issued before the crash. Dispatch only
+unissued calls. Replay takes a completed answer from the tape. For an issued call with no
+answer on the tape, call `resolve` via `Resolver::operation` with the host's session ID, full
+effect key and exact operation. The result is available only while the original binding
+retains it in memory. A fresh binding returns `Resolution::Unknown` for that call.
+
+After the original binding is lost, the host can recover an issued call without a tape answer
+only by independently verifying the original answer in a durable journal against the session,
+full effect key and candidate. Without that evidence, resume fails the call.
 
 ## Replay and identity assumptions
 

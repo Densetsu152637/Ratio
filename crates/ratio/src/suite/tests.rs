@@ -444,3 +444,54 @@ fn native_binding_confines_the_result_and_reuses_only_its_exact_attempt() {
     }
     assert_eq!(canary_calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn a_fresh_binding_has_no_answer_for_an_earlier_issue() {
+    let (program, summary) = checked(TUNED);
+    let version = Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
+    let canary_calls = AtomicUsize::new(0);
+    let bind = || {
+        let config = spec(InputKind::None, vec![example("held-out", "", "level 1")]);
+        let lab = EvaluationLab::load(
+            config.hashes,
+            version,
+            |_| Ok(config),
+            HostLabServices::new(|_| {
+                canary_calls.fetch_add(1, Ordering::Relaxed);
+                None
+            }),
+        )
+        .unwrap();
+        let candidate = LabCandidate {
+            checked: version,
+            overlay: None,
+            prediction: None,
+        };
+        EvaluationBinding::new("owner-session".to_owned(), 23, candidate, lab).unwrap()
+    };
+    let key = EffectKey {
+        frame: Arc::from("turn"),
+        branch: Arc::from(""),
+        site: ([7; 32], 16),
+        occurrence: 0,
+    };
+    let op = native_request(23);
+    let original = bind();
+    original.operate("owner-session", &key, &op).unwrap();
+    assert!(matches!(
+        original.resolve("owner-session", &key, &op),
+        Resolution::Answer(Ok(_))
+    ));
+    drop(original);
+
+    let fresh = bind();
+    assert!(matches!(
+        fresh.resolve("owner-session", &key, &op),
+        Resolution::Unknown
+    ));
+    assert_eq!(canary_calls.load(Ordering::Relaxed), 1);
+}

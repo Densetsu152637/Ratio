@@ -135,6 +135,12 @@ fn resume(
         .expect("valid prefix"),
     );
     let outcome = run(program, &host, &tape, 23);
+    let issues = tape
+        .events()
+        .iter()
+        .filter(|event| event.contains(r#""ev":"issue""#))
+        .count();
+    assert_eq!(issues, 1, "evaluation must have exactly one issue");
     (
         outcome,
         host.ops_seen().len(),

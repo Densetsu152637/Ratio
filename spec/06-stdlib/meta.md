@@ -37,9 +37,11 @@ form, positional or named. The interpreter sends the request through `Host::oper
 `OpFamily::Meta` with only `candidate`. The host must check the calling frame against
 its own scope and authorize the handle for its own session before evaluating.
 
-Replay uses the recorded answer. Resume may run an unissued call once. For an issued
-call, resume may only recover the committed result for the exact session, effect key
-and candidate. Without that result it fails the call.
+Replay uses the recorded answer. Resume may dispatch an unissued call once. For an
+issued call without a tape answer, recovery requires the original result for the exact
+session, effect key and candidate. If the host loses the binding that retained the
+result, an independently verified answer from a durable host journal is required.
+Without that answer, resume fails the call.
 
 ## The environment
 
