@@ -155,7 +155,7 @@ pub struct ConstDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TuneDecl {
     pub evolvable: bool,
-    pub range: Expr,
+    pub range: Box<Expr>,
 }
 
 /// A function declaration: its type parameters, parameters, return type and body.

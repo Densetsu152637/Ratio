@@ -353,7 +353,10 @@ impl Parser {
             name,
             ty,
             value,
-            tune: Some(TuneDecl { evolvable, range }),
+            tune: Some(TuneDecl {
+                evolvable,
+                range: Box::new(range),
+            }),
         }
     }
 
