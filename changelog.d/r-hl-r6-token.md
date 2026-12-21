@@ -2,4 +2,4 @@
 section: Added
 ---
 
-- Add a test-only executable proof for opaque R6 write and edit argument checks. The opt-in pilot keeps production lowering closed.
+An opt-in R6 checker pilot provides a test-only executable proof for write and edit argument checks. Production lowering remains closed.
