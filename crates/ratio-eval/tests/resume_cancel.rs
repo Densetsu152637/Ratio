@@ -9,7 +9,8 @@ use ratio_eval::frame::{FrameCtx, Scope};
 use ratio_eval::host::{EffectKey, Host, ToolClass, ToolInvocation, ToolOutcome};
 use ratio_eval::scripted::{Behaviour, ScriptedHost};
 use ratio_eval::tape::{
-    RecordMode, RecordOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
+    RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError,
+    TapeHost,
     TapeSink,
 };
 use ratio_eval::{CancelToken, Limits, Outcome, Prepared};
@@ -299,4 +300,77 @@ fn main() -> Str {{
             );
         }
     }
+}
+
+fn debit<'a>(line: &'a str, name: &str) -> &'a str {
+    line.split_once(&format!("\"{name}\":{{"))
+        .and_then(|(_, after)| after.split_once('}'))
+        .map(|(contents, _)| contents)
+        .expect("debit object")
+}
+
+#[test]
+fn second_resume_completes_a_cancelled_hold_after_its_ended_cut() {
+    let program = support::prepared(
+        r#"
+fn main() -> Str {
+  race { { tools.read_file("cancelled"); "loser" }; "winner" }
+}
+"#,
+    );
+    let original = recorded(&program, &host());
+    let first_prefix = through_winner_steps(&original, 1);
+    let (first_host, first_append, keys) = resume(&program, &first_prefix, 0, 1);
+    assert!(first_host.seen().is_empty());
+
+    let key = keys[0].as_str();
+    let ended = first_append
+        .iter()
+        .position(|line| {
+            field(line, "ev") == Some("ended")
+                && field(line, "key") == Some(key)
+                && field(line, "outcome") == Some("interrupted")
+        })
+        .expect("interrupted cancellation marker");
+    let owed = &first_append[ended + 1];
+    assert_eq!(field(owed, "ev"), Some("complete"));
+    assert_eq!(field(owed, "key"), Some(key));
+    let held = first_prefix
+        .lines()
+        .find(|line| field(line, "ev") == Some("admit") && field(line, "key") == Some(key))
+        .expect("original admission");
+    let expected = debit(held, "held");
+    assert!(expected.contains("\"tool_calls\":1"), "{held}");
+    assert_eq!(debit(owed, "actual"), expected);
+
+    let second_prefix = format!("{first_prefix}\n{}", first_append[..=ended].join("\n"));
+    let (second_host, second_append, _) = resume_cut(&program, &second_prefix, 0, 0);
+    assert!(second_host.seen().is_empty());
+    assert!(second_host.asked().is_empty());
+    assert!(second_host.operations().is_empty());
+    assert!(second_host.model_calls().is_empty());
+    assert!(second_host.events().is_empty());
+    assert!(second_append.iter().all(|line| {
+        !matches!(field(line, "ev"), Some("admit" | "issue" | "ended"))
+    }));
+
+    let joined = format!("{second_prefix}\n{}", second_append.join("\n"));
+    let completions: Vec<_> = joined
+        .lines()
+        .filter(|line| field(line, "ev") == Some("complete"))
+        .collect();
+    assert_eq!(completions.len(), 1, "{joined}");
+    assert_eq!(field(completions[0], "key"), Some(key));
+    assert_eq!(debit(completions[0], "actual"), expected);
+    let replay_host = host();
+    let replay = TapeHost::replay(
+        Arc::clone(&replay_host) as Arc<dyn Host>,
+        &joined,
+        ReplayOptions {
+            redaction_key: Some(KEY),
+            ..ReplayOptions::default()
+        },
+    )
+    .expect("joined tape loads for complete verification");
+    assert_eq!(replay.divergence(), None, "{joined}");
 }
