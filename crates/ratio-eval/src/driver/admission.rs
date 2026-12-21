@@ -6,6 +6,7 @@ use std::sync::Arc;
 use ratio_ir::Loc;
 
 use super::Blocked::{self, Refusal, Wait};
+use super::resume_reissue::complete_interrupted_holds;
 use super::{
     Scheduler, TaskId, embed_calls, is_compaction, model_floor, model_max_tokens, model_ref,
     sub_key,
@@ -139,30 +140,43 @@ impl Scheduler {
         if open {
             self.replay_open_holds(t, a, call, n)
                 .map(AdmittedReservations::Interrupted)
+                .map_err(Refusal)
         } else {
             self.replay_holds(t, a, call, n)
                 .map(AdmittedReservations::Ready)
         }
     }
 
-    /// A resumed cancellation can reach a call whose terminal outcome is already
-    /// recorded. Restore its charges without admitting or launching it again.
-    pub(super) fn replay_closed_cancelled_admission(
+    /// Unwinds a recorded cancellation after accounting for an already closed call.
+    pub(super) fn deliver_closed_replay_call(&mut self, id: TaskId, request: &EffectRequest) {
+        if let Err(error) = self.replay_closed_cancelled_admission(id, request) {
+            self.resume(id, Err(error));
+            return;
+        }
+        self.deliver_replay(id);
+    }
+
+    fn replay_closed_cancelled_admission(
         &self,
         id: TaskId,
         request: &EffectRequest,
-        call: &Call,
     ) -> Result<(), RtError> {
         let Some(tape) = self.tape.as_ref().filter(|tape| tape.resuming()) else {
             return Ok(());
         };
         let key = request.key();
         let name = key.to_string();
+        let outcome = tape.prefix_end_outcome(&name);
         if tape.prefix_has_entry(&name) {
-            return Ok(());
+            if outcome.as_deref() != Some("drained") {
+                return Ok(());
+            }
+            tape.consume_prefix_discarded_answer(request)
+                .map_err(|message| self.diverged(id, &message, request.loc))?;
         }
+        let mut call = crate::host::bridge::classify(request);
         tape.consume_prefix_admission(&name);
-        if let Some(event) = crate::tape::issue_event(&key, call) {
+        if let Some(event) = crate::tape::issue_event(&key, &call) {
             tape.consume_prefix_event(&event);
         }
         tape.check_ended(&key)
@@ -184,7 +198,26 @@ impl Scheduler {
         {
             self.replay_open_cap(tape.as_ref(), &admission, cap)?;
         }
-        self.replay_earlier_charges(tape.as_ref(), &admission, true)
+        self.replay_earlier_charges(tape.as_ref(), &admission, true)?;
+        if outcome.as_deref() == Some("interrupted")
+            && let Some(count) = replayed_calls(&call)
+        {
+            // Ended was durable before this cut, but some or all of its completions
+            // may have been lost. Settle only those still owed in the switch buffer.
+            let reservations =
+                self.replay_open_holds(tape.as_ref(), &admission, &mut call, count)?;
+            complete_interrupted_holds(&request.frame.ledgers, reservations, |event| {
+                self.record(event);
+            })
+            .map_err(|error| {
+                self.diverged(
+                    id,
+                    &format!("cannot complete the tape's interrupted effect `{name}`: {error:?}"),
+                    request.loc,
+                )
+            })?;
+        }
+        Ok(())
     }
 
     fn replay_earlier_charges(
@@ -223,7 +256,7 @@ impl Scheduler {
         a: &Admit<'_>,
         call: &mut Call,
         n: u64,
-    ) -> Result<Vec<(String, Reservation)>, Blocked> {
+    ) -> Result<Vec<(String, Reservation)>, RtError> {
         let hold_on = a.cap.and_then(CapNode::node).unwrap_or(a.frame.node);
         let mut held = Vec::new();
         for index in 0..n {
@@ -247,7 +280,7 @@ impl Scheduler {
                     for (_, reservation) in held {
                         let _ = a.frame.ledgers.cancel(&reservation);
                     }
-                    return Err(Refusal(error));
+                    return Err(error);
                 }
             }
         }
