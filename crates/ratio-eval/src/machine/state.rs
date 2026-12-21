@@ -404,6 +404,10 @@ pub(super) enum Mode {
     Fork(ForkInfo),
     /// A stage 11b request for the scheduler.
     Control(crate::control::ControlReq),
+    /// A frame awaiting the resume barrier.
+    FrameOpen(String, Box<super::frame::FrameOpening>),
+    /// A frame released by the scheduler after the barrier.
+    OpenFrame(Box<super::frame::FrameOpening>),
     /// A simple callback evaluated directly continues ([`K::Fast`]).
     Fast,
     Done,

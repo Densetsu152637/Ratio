@@ -135,6 +135,7 @@ table! {
     "think.tree_search", Const, A(s_none), NONE, Imp::Task(crate::model::tree_search);
     "think.beam_search", Const, A(s_none), NONE, Imp::Task(crate::model::beam_search);
     "think.mcts", Const, A(s_none), NONE, Imp::Task(crate::model::mcts);
+    "think.loop_guard", Const, A(s_none), NONE, Imp::Pure(crate::model::loop_guard);
     "think.uncertainty", Linear, A(s_weight_first), NONE, Imp::Pure(crate::model::uncertainty);
     "re.is_match", Product, R(regex::s_is_match), REGEX, Imp::Pure(regex::is_match);
     "re.find", Product, R(regex::s_find), REGEX, Imp::Pure(regex::find);

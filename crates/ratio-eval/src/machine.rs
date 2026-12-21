@@ -97,6 +97,7 @@ pub struct Machine {
     bases: Vec<usize>,
     base: usize,
     mode: Mode,
+    resuming: bool,
     consts: Vec<Option<Value>>,
     pub(crate) overlay_pin: Option<crate::overlay::Pin>,
     prompts: Vec<Vec<Section>>,
