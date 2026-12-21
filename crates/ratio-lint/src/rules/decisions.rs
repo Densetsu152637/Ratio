@@ -9,51 +9,102 @@ use ratio_syntax::ast::{
     PatternKind, RecordLit, StmtKind, TypeKind, UnaryOp,
 };
 
-use super::Input;
+use super::{Input, MAX_WORK};
 use crate::visit::{self, Visit};
 
-/// Finds stated field values in returned record literals and stated conditions that choose
+/// Finds stated field values in returned records and stated conditions that choose
 /// distinct acceptance outcomes. A scorer's direct read of its `RunRecord.ok` is also a gate.
-pub(super) fn decisions(input: &Input<'_>, item: &Item) -> Vec<Span> {
+pub(super) fn decisions(input: &Input<'_>, item: &Item, work: &mut u64) -> Vec<Span> {
+    if *work > MAX_WORK {
+        return Vec::new();
+    }
     let Some(table) = input.table else {
         return Vec::new();
     };
-    let body = match &item.kind {
-        ItemKind::Fn(decl) => &decl.body,
-        ItemKind::Harness(decl) => &decl.body,
+    let (body, bindings) = match &item.kind {
+        ItemKind::Fn(decl) => (&decl.body, decl.where_.as_ref()),
+        ItemKind::Harness(decl) => (&decl.body, decl.where_.as_ref()),
         _ => return Vec::new(),
     };
     let mut scan = Decisions {
         input,
         table,
         scorer_run: scorer_run(table, item),
-        results: HashMap::new(),
+        work,
+        returned: Vec::new(),
+        sources: HashMap::new(),
+        initializers: HashMap::new(),
+        early_sites: HashMap::new(),
+        callables: Vec::new(),
         guarded_regions: HashSet::new(),
         guards: Vec::new(),
         loop_regions: HashMap::new(),
         loops: Vec::new(),
         spans: Vec::new(),
     };
-    scan.block_result(body, false);
+    scan.returned.extend(
+        tail(body).map(|expr| (Link::new(expr, false), FIELD_BITS | EARLY_DECISION)),
+    );
+    if let Some(bindings) = bindings {
+        visit::walk_block(&mut scan, bindings, 0);
+    }
     visit::walk_block(&mut scan, body, 0);
+    scan.trace_returns();
+    if *scan.work > MAX_WORK {
+        return Vec::new();
+    }
     scan.spans
 }
 
-struct Decisions<'input, 'module> {
+struct Decisions<'input, 'module, 'budget> {
     input: &'input Input<'module>,
     table: &'module ModuleTable,
     scorer_run: Option<LocalId>,
-    // Mark an expression only if its value flows to the item's output. The bit is a
-    // stated choice of which value to return, independent of the field expression's flow.
-    results: HashMap<Key, bool>,
+    work: &'budget mut u64,
+    returned: Vec<(Link, u8)>,
+    // Graph edges record where each returned record could have come from, without
+    // treating other local records as verdicts.
+    sources: HashMap<Key, Source>,
+    initializers: HashMap<LocalId, Key>,
+    early_sites: HashMap<Key, Span>,
+    callables: Vec<Span>,
     guarded_regions: HashSet<Key>,
     guards: Vec<Span>,
-    loop_regions: HashMap<Key, Option<bool>>,
-    loops: Vec<(Span, Option<bool>)>,
+    loop_regions: HashMap<Key, Option<Key>>,
+    loops: Vec<(Span, Option<Key>)>,
     spans: Vec<Span>,
 }
 
-impl Decisions<'_, '_> {
+const FIELDS: [&str; 4] = ["ok", "pass", "passed", "accepted"];
+const EARLY_DECISION: u8 = 1 << FIELDS.len();
+const FIELD_BITS: u8 = EARLY_DECISION - 1;
+
+#[derive(Clone, Copy)]
+struct Link {
+    target: Key,
+    chosen: bool,
+}
+
+impl Link {
+    fn new(expr: &Expr, chosen: bool) -> Self {
+        Self {
+            target: Key::from(expr.span),
+            chosen,
+        }
+    }
+}
+
+enum Source {
+    Paths(Vec<Link>),
+    Local(LocalId),
+    Literal {
+        fields: [Option<Span>; FIELDS.len()],
+        written: u8,
+        spread: Option<Key>,
+    },
+}
+
+impl Decisions<'_, '_, '_> {
     fn stated(&self, span: Span) -> bool {
         self.table
             .stated
@@ -68,9 +119,12 @@ impl Decisions<'_, '_> {
     }
 
     // The checker records the operands of these condition forms individually.
-    fn stated_condition(&self, condition: &Expr) -> bool {
+    fn stated_condition(&mut self, condition: &Expr) -> bool {
         let mut pending = vec![condition];
         while let Some(expr) = pending.pop() {
+            if !charge(self.work, 1) {
+                return false;
+            }
             if self.stated(expr.span) {
                 return true;
             }
@@ -94,25 +148,31 @@ impl Decisions<'_, '_> {
         false
     }
 
-    fn record(&mut self, record: &RecordLit, chosen: bool) {
-        for field in &record.fields {
-            let (name, span) = match field {
-                FieldInit::Field { name, value } => (name.name.as_str(), value.span),
-                FieldInit::Shorthand(name) => (name.name.as_str(), name.span),
-                FieldInit::Spread(_) => continue,
-            };
-            if matches!(name, "ok" | "pass" | "passed" | "accepted")
-                && self.bool_at(span)
-                && (chosen || self.stated(span))
-            {
-                self.spans.push(span);
+    fn record_source(&mut self, record: &RecordLit) -> Source {
+        let mut fields = [None; FIELDS.len()];
+        let mut written = 0;
+        let mut spread = None;
+        if charge(self.work, record.fields.len() as u64) {
+            for field in &record.fields {
+                let (name, span) = match field {
+                    FieldInit::Field { name, value } => (name.name.as_str(), value.span),
+                    FieldInit::Shorthand(name) => (name.name.as_str(), name.span),
+                    FieldInit::Spread(base) => {
+                        spread = Some(Key::from(base.span));
+                        continue;
+                    }
+                };
+                if let Some(index) = FIELDS.iter().position(|&field| field == name) {
+                    // Explicit fields override spread fields in either source order.
+                    written |= 1 << index;
+                    fields[index] = self.bool_at(span).then_some(span);
+                }
             }
         }
-    }
-
-    fn block_result(&mut self, block: &Block, chosen: bool) {
-        if let Some(tail) = tail(block) {
-            self.results.insert(Key::from(tail.span), chosen);
+        Source::Literal {
+            fields,
+            written,
+            spread,
         }
     }
 
@@ -123,6 +183,13 @@ impl Decisions<'_, '_> {
     }
 
     fn enter_region(&mut self, span: Span) {
+        while self
+            .callables
+            .last()
+            .is_some_and(|&body| !contains(body, span))
+        {
+            self.callables.pop();
+        }
         while self
             .guards
             .last()
@@ -141,25 +208,31 @@ impl Decisions<'_, '_> {
         }
     }
 
-    fn if_expr(
-        &mut self,
-        cond: &Condition,
-        then: &Block,
-        other: Option<&Else>,
-        result: Option<bool>,
-    ) {
+    fn branch_condition(&mut self, cond: &Condition) -> Option<Span> {
         let expr = match cond {
             Condition::Expr(expr) => expr,
-            Condition::Let { value, .. } => value,
+            Condition::Let { value, .. } if !self.exempt_choice(value) => value,
+            Condition::Let { .. } => return None,
         };
-        let stated = self.stated_condition(expr);
+        self.stated_condition(expr).then_some(expr.span)
+    }
+
+    fn exempt_choice(&self, expr: &Expr) -> bool {
+        self.table.exempt_choices.contains(&Key::from(expr.span))
+    }
+
+    fn if_expr(&mut self, cond: &Condition, then: &Block, other: Option<&Else>) -> Source {
+        let condition = self.branch_condition(cond);
+        let stated = condition.is_some();
         let other_value = match other {
             Some(Else::Block(block)) => tail(block),
             Some(Else::If(expr)) => Some(expr),
             None => None,
         };
-        if stated && self.opposite(tail(then), other_value) {
-            self.spans.push(expr.span);
+        if let Some(span) = condition
+            && self.opposite(tail(then), other_value)
+        {
+            self.spans.push(span);
         }
         self.guard_region(then.span, stated);
         if let Some(other) = other {
@@ -169,18 +242,25 @@ impl Decisions<'_, '_> {
             };
             self.guard_region(span, stated);
         }
-        if let Some(chosen) = result {
-            let then_value = tail(then);
-            let selects =
-                stated && then_value.is_none_or(yields) && other_value.is_none_or(yields);
-            for value in then_value.into_iter().chain(other_value) {
-                self.results.insert(Key::from(value.span), chosen || selects);
-            }
-        }
+        let then_value = tail(then);
+        let selects =
+            stated && then_value.is_none_or(yields) && other_value.is_none_or(yields);
+        Source::Paths(
+            then_value
+                .into_iter()
+                .chain(other_value)
+                .map(|value| Link::new(value, selects))
+                .collect(),
+        )
     }
 
-    fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm], result: Option<bool>) {
-        let selects_arm = arms.len() > 1 && self.stated(scrutinee.span);
+    fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm]) -> Source {
+        if !charge(self.work, arms.len() as u64) {
+            return Source::Paths(Vec::new());
+        }
+        let selects_arm =
+            arms.len() > 1 && self.stated(scrutinee.span) && !self.exempt_choice(scrutinee);
+        let mut paths = Vec::with_capacity(arms.len());
         let mut first_outcome = None;
         let mut opposite_outcomes = false;
         let multiple_values = arms.iter().filter(|arm| yields(&arm.body)).take(2).count() == 2;
@@ -195,12 +275,7 @@ impl Decisions<'_, '_> {
                 .is_some_and(|guard| self.stated_condition(guard));
             let selects = selects_arm || stated_guard;
             self.guard_region(arm.body.span, selects);
-            if let Some(chosen) = result {
-                self.results.insert(
-                    Key::from(arm.body.span),
-                    chosen || (multiple_values && selects),
-                );
-            }
+            paths.push(Link::new(&arm.body, multiple_values && selects));
         }
         if selects_arm && opposite_outcomes {
             self.spans.push(scrutinee.span);
@@ -220,9 +295,10 @@ impl Decisions<'_, '_> {
         {
             self.spans.push(guard.span);
         }
+        Source::Paths(paths)
     }
 
-    fn opposite(&self, left: Option<&Expr>, right: Option<&Expr>) -> bool {
+    fn opposite(&mut self, left: Option<&Expr>, right: Option<&Expr>) -> bool {
         match (self.outcome(left), self.outcome(right)) {
             (Some((left_enum, left_outcome)), Some((right_enum, right_outcome))) => {
                 left_enum == right_enum && left_outcome != right_outcome
@@ -234,8 +310,11 @@ impl Decisions<'_, '_> {
     // Unit and payload constructors both resolve to variants. Require the alternatives
     // to be variants of the same enum. Calls and ordinary Boolean alternatives have no
     // semantics here based on their names alone.
-    fn outcome(&self, mut expr: Option<&Expr>) -> Option<(EnumId, Outcome)> {
+    fn outcome(&mut self, mut expr: Option<&Expr>) -> Option<(EnumId, Outcome)> {
         while let Some(value) = expr {
+            if !charge(self.work, 1) {
+                return None;
+            }
             match &value.kind {
                 ExprKind::Paren(inner)
                 | ExprKind::Return(Some(inner))
@@ -269,68 +348,237 @@ impl Decisions<'_, '_> {
         }
     }
 
-    fn result_expr(&mut self, expr: &Expr, result: Option<bool>) {
-        let Some(chosen) = result else {
+    fn early_decision(&mut self, block: &Block) {
+        let [.., early, last] = block.stmts.as_slice() else {
             return;
         };
-        match &expr.kind {
-            ExprKind::Record(record) => self.record(record, chosen),
-            ExprKind::Paren(inner) => {
-                self.results.insert(Key::from(inner.span), chosen);
+        let (StmtKind::Expr(early), StmtKind::Expr(alternative)) = (&early.kind, &last.kind)
+        else {
+            return;
+        };
+        let ExprKind::If {
+            cond,
+            then,
+            else_: None,
+        } = &bare(early).kind
+        else {
+            return;
+        };
+        if let Some(returned) = tail(then).and_then(explicit_return)
+            && self.opposite(Some(returned), Some(alternative))
+            && let Some(span) = self.branch_condition(cond)
+        {
+            self.early_sites.insert(Key::from(alternative.span), span);
+        }
+    }
+
+    fn trace_returns(&mut self) {
+        if *self.work > MAX_WORK {
+            return;
+        }
+        let mut visited = HashMap::<(Key, bool), u8>::new();
+        let mut pending = std::mem::take(&mut self.returned);
+        while let Some((link, demand)) = pending.pop() {
+            if !charge(self.work, 1) {
+                return;
             }
+            // Each field and choice bit traverses a shared origin at most once.
+            let seen = visited.entry((link.target, link.chosen)).or_default();
+            let needed = demand & !*seen;
+            if needed == 0 {
+                continue;
+            }
+            *seen |= needed;
+            if needed & EARLY_DECISION != 0
+                && let Some(span) = self.early_sites.get(&link.target)
+            {
+                self.spans.push(*span);
+            }
+            self.trace_source(link, needed, &mut pending);
+        }
+    }
+
+    fn trace_source(&mut self, link: Link, needed: u8, pending: &mut Vec<(Link, u8)>) {
+        match self.sources.get(&link.target) {
+            Some(Source::Paths(paths)) if charge(self.work, paths.len() as u64) => {
+                pending.extend(paths.iter().map(|&path| {
+                    let chosen = link.chosen || path.chosen;
+                    (Link { chosen, ..path }, needed)
+                }));
+            }
+            Some(Source::Local(local)) => {
+                if let Some(&target) = self.initializers.get(local) {
+                    pending.push((Link { target, ..link }, needed));
+                }
+            }
+            Some(Source::Literal {
+                fields,
+                written,
+                spread,
+            }) => {
+                for (index, field) in fields.iter().enumerate() {
+                    if needed & (1 << index) != 0
+                        && let Some(span) = *field
+                        && (link.chosen || self.stated(span))
+                    {
+                        self.spans.push(span);
+                    }
+                }
+                let inherited = needed & FIELD_BITS & !*written;
+                if inherited != 0
+                    && let Some(target) = *spread
+                {
+                    pending.push((Link { target, ..link }, inherited));
+                }
+            }
+            Some(Source::Paths(_)) | None => {}
+        }
+    }
+
+    fn own_region(&self, span: Span) -> bool {
+        self.callables.last().is_none_or(|&callable| {
+            contains(callable, span) && callable != span
+        })
+    }
+
+    fn guarded_return(&self) -> bool {
+        self.guards
+            .last()
+            .is_some_and(|&guard| self.own_region(guard))
+    }
+
+    fn source(&mut self, expr: &Expr) -> Option<Source> {
+        let source = match &expr.kind {
+            ExprKind::Record(record) => self.record_source(record),
+            ExprKind::Name(_) => {
+                let Res::Local(local) = self.table.res.get(&Key::from(expr.span))? else {
+                    return None;
+                };
+                Source::Local(*local)
+            }
+            ExprKind::Paren(inner) => Source::Paths(vec![Link::new(inner, false)]),
             ExprKind::Block(block) | ExprKind::Do(block) | ExprKind::With { body: block, .. } => {
-                self.block_result(block, chosen);
+                Source::Paths(
+                    tail(block)
+                        .into_iter()
+                        .map(|value| Link::new(value, false))
+                        .collect(),
+                )
             }
-            _ => {}
+            ExprKind::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref()),
+            ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms),
+            _ => return None,
+        };
+        Some(source)
+    }
+
+    fn break_value(&mut self, value: &Expr) {
+        if let Some(&(body, Some(target))) = self.loops.last()
+            && self.own_region(body)
+        {
+            let edge = Link::new(value, self.guarded_return());
+            if let Some(Source::Paths(paths)) = self.sources.get_mut(&target) {
+                paths.push(edge);
+            }
         }
     }
 }
 
-impl Visit for Decisions<'_, '_> {
+impl Visit for Decisions<'_, '_, '_> {
     fn block(&mut self, block: &Block) {
         self.enter_region(block.span);
+        if charge(self.work, 1) {
+            self.early_decision(block);
+        }
+    }
+
+    fn stmt(&mut self, stmt: &ratio_syntax::ast::Stmt) {
+        if !charge(self.work, 1) {
+            return;
+        }
+        if let StmtKind::Let { pattern, value, .. } = &stmt.kind
+            && matches!(&pattern.kind, PatternKind::Name(_))
+            && let Some(&PatRes::Bind(local)) = self.table.patterns.get(&Key::from(pattern.span))
+        {
+            self.initializers.insert(local, Key::from(value.span));
+        }
     }
 
     fn expr(&mut self, expr: &Expr) -> bool {
+        if !charge(self.work, 1) {
+            return false;
+        }
         self.enter_region(expr.span);
-        let result = self.results.remove(&Key::from(expr.span));
+        let key = Key::from(expr.span);
+        if let Some(source) = self.source(expr) {
+            self.sources.insert(key, source);
+            return true;
+        }
         match &expr.kind {
-            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } | ExprKind::Implicit { .. } => {
-                return false;
+            // Nested callables have their own branch decisions. Their output is separate
+            // from the enclosing harness or named function's verdict.
+            ExprKind::Closure { body, .. } => {
+                self.callables.push(expr.span);
+                self.returned.push((Link::new(body, false), EARLY_DECISION));
             }
-            ExprKind::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), result),
-            ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, result),
+            ExprKind::FnExpr { body, .. } => {
+                self.callables.push(expr.span);
+                self.returned
+                    .extend(tail(body).map(|value| (Link::new(value, false), EARLY_DECISION)));
+            }
+            ExprKind::Implicit { .. } => return false,
             ExprKind::Member { object, name, .. } if name.name == "ok" => {
                 self.read_scorer_ok(expr, object);
             }
             ExprKind::Return(Some(value)) => {
-                self.results
-                    .insert(Key::from(value.span), !self.guards.is_empty());
+                let chosen = self.guarded_return();
+                let needed = if self.callables.is_empty() {
+                    FIELD_BITS | EARLY_DECISION
+                } else {
+                    EARLY_DECISION
+                };
+                self.returned.push((Link::new(value, chosen), needed));
             }
-            ExprKind::Break(Some(value)) => {
-                if let Some((_, Some(chosen))) = self.loops.last() {
-                    self.results
-                        .insert(Key::from(value.span), *chosen || !self.guards.is_empty());
-                }
-            }
+            ExprKind::Break(Some(value)) => self.break_value(value),
             ExprKind::Loop(body) => {
-                self.loop_regions.insert(Key::from(body.span), result);
+                self.loop_regions.insert(Key::from(body.span), Some(key));
+                self.sources.insert(key, Source::Paths(Vec::new()));
             }
             ExprKind::For { body, .. }
             | ExprKind::While { body, .. }
             | ExprKind::Repeat { body, .. } => {
                 self.loop_regions.insert(Key::from(body.span), None);
             }
-            _ => self.result_expr(expr, result),
+            _ => {}
         }
         true
     }
+
+    fn too_deep(&mut self) {
+        *self.work = MAX_WORK + 1;
+    }
+}
+
+fn charge(work: &mut u64, units: u64) -> bool {
+    *work = work.saturating_add(units).min(MAX_WORK + 1);
+    *work <= MAX_WORK
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     Accept,
     RetryOrEscalate,
+}
+
+fn explicit_return(mut expr: &Expr) -> Option<&Expr> {
+    loop {
+        match &expr.kind {
+            ExprKind::Paren(inner) => expr = inner,
+            ExprKind::Block(block) | ExprKind::Do(block) => expr = tail(block)?,
+            ExprKind::Return(Some(value)) => return Some(value),
+            _ => return None,
+        }
+    }
 }
 
 fn bare(mut expr: &Expr) -> &Expr {
