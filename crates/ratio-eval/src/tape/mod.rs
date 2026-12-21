@@ -1905,6 +1905,11 @@ pub trait Tape: Send + Sync {
     /// opens with its recorded budgets whatever order the replay resolved its siblings in;
     /// `steps` and `wall`, which the turn sequence does not carry, are the tape's caps.
     fn frame_room(&self, path: &str) -> Option<Caps>;
+    /// The recorded outcome of spawn admission, when the tape carries issue lines.
+    /// An interrupted prefix can establish admission once an issue is present.
+    fn replayed_agent_admission(&self, _key: &EffectKey) -> Option<bool> {
+        None
+    }
     /// The recorded cancellation point of a branch (replay).
     fn cancel_point(&self, branch: &str) -> Option<(u64, u64)>;
     /// Where a branch's timeout scope fired (replay).
@@ -2153,6 +2158,8 @@ struct Loaded {
     admitted_in: HashMap<String, String>,
     /// The room each frame opens with in replay, by its path (see [`Tape::frame_room`]).
     rooms: HashMap<String, Caps>,
+    issued_operations: HashSet<String>,
+    portable_delegation_sites: HashSet<String>,
     cancels: HashMap<String, (u64, u64)>,
     timeouts: HashMap<(String, u32), (u64, u64)>,
     skipped: HashSet<(String, u32)>,
@@ -2181,6 +2188,14 @@ struct Loaded {
     cap_refusals: HashSet<String>,
     /// The model card each model admission recorded, by key (slice D).
     cards: HashMap<String, Card>,
+}
+
+impl Loaded {
+    fn portable_delegation_site(&self, key: &EffectKey) -> bool {
+        key.to_string()
+            .rsplit_once('#')
+            .is_some_and(|(site, _)| self.portable_delegation_sites.contains(site))
+    }
 }
 
 pub use recording_sink::TapeSink;
@@ -2691,14 +2706,18 @@ impl Host for TapeHost {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
-        if self.replaying() {
+        if let Some(loaded) = self.loaded() {
             let args = crate::host::bridge::model_digest_args(&req);
+            let portable_extract =
+                &*req.builtin == "model.extract" && loaded.portable_delegation_site(&cx.key);
             return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
                 Some(r) => {
                     let r = r.and_then(|v| self.checked_mechanism(&cx, req.schema.is_some(), v));
                     self.replayed(r.map(|v| rated_response(&v)))
                 }
-                None if self.lenient() => Arc::clone(&self.inner).generate(frame, cx, req),
+                None if self.lenient() && !portable_extract => {
+                    Arc::clone(&self.inner).generate(frame, cx, req)
+                }
                 None => not_recorded(&req.builtin),
             };
         }
@@ -2946,15 +2965,21 @@ impl Host for TapeHost {
         // The person's answers (`@user`: `session.ask`) are never taken from a tape: a crafted
         // tape could forge trusted user text. A replay asks live, under its own session's
         // rules (unattended, the host's recommendations).
-        if self.replaying() && !crate::host::bridge::from_user(&op.builtin) {
+        if let Some(loaded) = self.loaded()
+            && !crate::host::bridge::from_user(&op.builtin)
+        {
             let extra = self
                 .metadata_host()
                 .source_labels(&frame, &op.builtin, &op.args);
             let args = crate::host::bridge::op_digest_args(&op);
+            let portable_plain =
+                &*op.builtin == "agents.delegate" && loaded.portable_delegation_site(&cx.key);
             return match self.answer(&cx, &op.builtin, &args, extra) {
                 Some(r) => self.replayed(r),
                 None if self.lenient()
-                    && !crate::model::agent_reports::uses_reports(&op.builtin) =>
+                    && !crate::model::agent_reports::uses_reports(&op.builtin)
+                    && &*op.builtin != "agents.reports_available"
+                    && !portable_plain =>
                 {
                     Arc::clone(&self.inner).operate(frame, cx, op)
                 }
@@ -3751,6 +3776,16 @@ impl Tape for TapeHost {
         self.loaded()?.rooms.get(path).copied()
     }
 
+    fn replayed_agent_admission(&self, key: &EffectKey) -> Option<bool> {
+        let loaded = self.loaded()?;
+        if loaded.version < 10 {
+            return None;
+        }
+        let issued = loaded.issued_operations.contains(&key.to_string());
+        // An interrupted prefix can cut before issue, leaving this decision to the scheduler.
+        (issued || !self.resuming()).then_some(issued)
+    }
+
     fn completed_named(&self, key: &str) -> Option<Amounts> {
         let l = self.loaded()?;
         let a = l.completed.get(key).copied();
@@ -4425,9 +4460,16 @@ fn index(l: &mut Loaded) {
             | Event::Fit { .. }
             | Event::Select { .. }
             | Event::StateRead { .. } => index_record(l, ev),
+            Event::Issue { key, builtin } => {
+                l.issued_operations.insert(key.clone());
+                if builtin == "agents.reports_available"
+                    && let Some((site, _)) = key.rsplit_once('#')
+                {
+                    l.portable_delegation_sites.insert(site.to_owned());
+                }
+            }
             Event::Wait { .. }
             | Event::CacheLeave { .. }
-            | Event::Issue { .. }
             | Event::Timer { .. }
             | Event::Sleep { .. }
             | Event::Resume { .. }
