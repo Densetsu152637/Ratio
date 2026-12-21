@@ -143,9 +143,9 @@ fn assert_replay_error(program: &Prepared, finished: &Finished) {
 #[test]
 fn unreached_prefix_leaves_sink_and_host_untouched() {
     let (program, prefix) = fixture();
-    let sequence = prefix.lines().filter_map(sequence).last().unwrap() + 1;
+    let sequence = prefix.lines().filter_map(sequence).next_back().unwrap() + 1;
     let unreachable =
-        format!(r#"{{"seq":{sequence},"ev":"issue","key":"turn/e999#0","b":"agents.spawn"}}"#,);
+        format!(r#"{{"seq":{sequence},"ev":"issue","key":"turn/e999#0","b":"agents.spawn"}}"#);
     let host = scripted_host();
     let journal = Arc::new(Journal::default());
     let tape = stage(&format!("{prefix}\n{unreachable}"), &host, &journal);
@@ -161,7 +161,7 @@ fn unreached_prefix_leaves_sink_and_host_untouched() {
 #[test]
 fn failed_activation_append_retires_the_resume_without_live_effects() {
     let (program, prefix) = fixture();
-    let last_prefix_sequence = prefix.lines().filter_map(sequence).last().unwrap();
+    let last_prefix_sequence = prefix.lines().filter_map(sequence).next_back().unwrap();
     for fail_at in [0, 1] {
         let host = scripted_host();
         let journal = Arc::new(Journal {
