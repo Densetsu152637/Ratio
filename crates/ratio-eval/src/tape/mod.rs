@@ -3730,7 +3730,7 @@ impl Tape for TapeHost {
         let k = key.to_string();
         if l.ended.contains_key(&k) || l.reparented.contains(&k) {
             self.consume("ended", &k, |_| true);
-            self.consume("reparent", &k, |_| true);
+            self.consume_all("reparent", &k, |_| true);
             Ok(())
         } else if self.resuming() {
             Ok(())

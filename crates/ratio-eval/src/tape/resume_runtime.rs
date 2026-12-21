@@ -207,31 +207,15 @@ impl TapeHost {
         let Some(loaded) = self.loaded() else {
             return Vec::new();
         };
-        let mut later_admission = std::collections::HashSet::new();
-        let mut charges = Vec::new();
-        for (index, event) in loaded.events.iter().enumerate().rev() {
-            match event {
-                Event::Admit { key: named, .. } if open::base(named) == key => {
-                    later_admission.insert(named);
-                }
-                Event::Complete { key: named, actual }
-                    if open::base(named) == key
-                        && (include_latest || later_admission.contains(named)) =>
-                {
-                    charges.push((index, named, actual.0));
-                }
-                _ => {}
-            }
-        }
+        let charges = historical_charges(&loaded.events, key, include_latest);
         let mut cursor = self.resume.as_ref().map(|resume| lock(&resume.cursor));
         charges
             .into_iter()
-            .rev()
             .map(|(index, named, actual)| {
                 if let Some(cursor) = &mut cursor {
                     cursor.consume_index("complete", named, index);
                 }
-                (named.clone(), actual)
+                (named.to_owned(), actual)
             })
             .collect()
     }
@@ -298,3 +282,41 @@ impl TapeHost {
         }
     }
 }
+
+fn historical_charges<'a>(
+    events: &'a [Event],
+    key: &str,
+    include_latest: bool,
+) -> Vec<(usize, &'a str, crate::frame::Amounts)> {
+    let mut later_admission = std::collections::HashSet::new();
+    let mut completions = std::collections::HashMap::new();
+    let mut before_reissue = false;
+    let mut charges = Vec::new();
+    for (index, event) in events.iter().enumerate().rev() {
+        match event {
+            Event::Interrupted { key: named, how } if named == key && how == "reissued" => {
+                before_reissue = true;
+            }
+            Event::Complete { key: named, actual } if open::base(named) == key => {
+                completions.insert(named.as_str(), (index, actual.0));
+            }
+            Event::Admit { key: named, .. } if open::base(named) == key => {
+                let earlier_admission = !later_admission.insert(named.as_str());
+                // An interrupted hold can be settled after the reissue marker. Use its
+                // matching Admit's position to identify the attempt that incurred the charge.
+                if let Some((index, actual)) = completions.remove(named.as_str())
+                    && (include_latest || before_reissue || earlier_admission)
+                {
+                    charges.push((index, named.as_str(), actual));
+                }
+            }
+            _ => {}
+        }
+    }
+    charges.sort_unstable_by_key(|(index, _, _)| *index);
+    charges
+}
+
+#[cfg(test)]
+#[path = "resume_runtime_tests.rs"]
+mod tests;
