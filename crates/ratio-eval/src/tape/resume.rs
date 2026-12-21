@@ -1,16 +1,17 @@
 //! Verify a staged resume before the scheduler can activate it.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::prefix::{OpenCall, VerifiedPrefix, load_prefix};
+use super::prefix::{OpenCall, Verification, VerifiedPrefix, load_prefix};
 use super::prefix_cursor::PrefixCursor;
 use super::resume_clock::ResumeClock;
 use super::{
-    MAX_TAPE_BYTES, Mode, RecordMode, Recording, ReplayOptions, ReplayState, Resolver, TapeError,
-    TapeHost, TapeSink,
+    MAX_EVENT_LINE, MAX_TAPE_BYTES, Mode, RecordMode, Recording, ReplayOptions, ReplayState,
+    Resolver, TapeError, TapeHost, TapeSink, json, load, verify,
 };
 use crate::host::{Host, NoHost};
 
@@ -94,6 +95,17 @@ impl TapeHost {
         sink: Arc<dyn TapeSink>,
         resolver: Arc<dyn Resolver>,
     ) -> Result<Self, ResumeError> {
+        if prefix.len() <= MAX_TAPE_BYTES
+            && prefix
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .filter(|line| line.len() <= MAX_EVENT_LINE)
+                .and_then(|line| json::parse(line).ok())
+                .is_some_and(|line| line.str("end").is_some())
+        {
+            return Self::replay_complete_resume(inner, prefix, opts);
+        }
         if opts.redaction_key == [0; 32] {
             return Err(ResumeError::Unresumable(
                 "the redaction key is all zero".into(),
@@ -111,7 +123,8 @@ impl TapeHost {
             last_sequence,
             header,
         } = load_prefix(prefix, opts.mode)?;
-        let clock = ResumeClock::from_prefix(&loaded.events, opts.since_start);
+        let mut clock = ResumeClock::from_prefix(&loaded.events, opts.since_start);
+        clock.note_entry_progress(&loaded);
         let cursor = PrefixCursor::new(prefix, &loaded);
         let origin = clock.elapsed_before();
         if let Some(wall) = loaded.root_caps.wall.map(Duration::from_micros)
@@ -142,6 +155,7 @@ impl TapeHost {
         Ok(Self {
             // Calls made before the evaluator checks divergence cannot reach the supplied host.
             inner: Arc::new(NoHost),
+            complete_resume: false,
             mode: Mode::Replay(Box::new(loaded), replay),
             rec: Mutex::new(recording),
             rep: Mutex::new(ReplayState {
@@ -162,6 +176,26 @@ impl TapeHost {
             }),
             program: Mutex::new(None),
         })
+    }
+
+    fn replay_complete_resume(
+        inner: Arc<dyn Host>,
+        text: &str,
+        opts: ResumeOptions,
+    ) -> Result<Self, ResumeError> {
+        let mut loaded = load(text).map_err(TapeError)?;
+        let mut rooms = HashMap::new();
+        verify(&loaded, &mut rooms, Verification::Complete).map_err(TapeError)?;
+        if loaded.reply.is_none() {
+            return Err(TapeError("a complete tape has no reply digest".into()).into());
+        }
+        loaded.rooms = rooms;
+        let replay = ReplayOptions {
+            redaction_key: (opts.redaction_key != [0; 32]).then_some(opts.redaction_key),
+            lenient: false,
+            permute: opts.permute,
+        };
+        Ok(Self::replay_loaded(inner, loaded, replay, None, true))
     }
 
     /// Returns the keys left open at the cut, sorted, for a staged resume.

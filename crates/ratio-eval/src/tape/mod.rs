@@ -1789,6 +1789,12 @@ pub trait Tape: Send + Sync {
         None
     }
 
+    /// Returns earlier completed reservations, optionally including the latest per key.
+    fn replayed_charges(&self, key: &str, include_latest: bool) -> Vec<(String, Amounts)> {
+        let _ = (key, include_latest);
+        Vec::new()
+    }
+
     /// Whether the open call was reparented while draining on the prefix.
     fn prefix_reparented(&self, key: &str) -> bool {
         let _ = key;
@@ -2174,6 +2180,7 @@ enum Mode {
 /// A host that records its turn to a tape, or replays one (see the module documentation).
 pub struct TapeHost {
     inner: Arc<dyn Host>,
+    complete_resume: bool,
     mode: Mode,
     rec: Mutex<Recording>,
     rep: Mutex<ReplayState>,
@@ -2216,6 +2223,7 @@ impl TapeHost {
     ) -> Self {
         Self {
             inner,
+            complete_resume: false,
             mode: Mode::Record(opts),
             rec: Mutex::new(Recording {
                 sink,
@@ -2246,8 +2254,19 @@ impl TapeHost {
         let mut rooms = HashMap::new();
         let diverged = verify(&loaded, &mut rooms, Verification::Complete).err();
         loaded.rooms = rooms;
-        Ok(TapeHost {
+        Ok(Self::replay_loaded(inner, loaded, opts, diverged, false))
+    }
+
+    fn replay_loaded(
+        inner: Arc<dyn Host>,
+        loaded: Loaded,
+        opts: ReplayOptions,
+        diverged: Option<String>,
+        complete_resume: bool,
+    ) -> Self {
+        Self {
             inner,
+            complete_resume,
             mode: Mode::Replay(Box::new(loaded), opts),
             rec: Mutex::new(Recording::default()),
             rep: Mutex::new(ReplayState {
@@ -2258,7 +2277,7 @@ impl TapeHost {
             }),
             resume: None,
             program: Mutex::new(None),
-        })
+        }
     }
 
     /// The program the turn runs, once the evaluation named it.
@@ -2857,6 +2876,9 @@ impl Host for TapeHost {
                 ));
             return Ok(());
         }
+        if self.complete_resume {
+            return Ok(());
+        }
         self.resolved_host().open_frame(parent, child)
     }
 
@@ -2867,7 +2889,9 @@ impl Host for TapeHost {
                 .push(resume_runtime::ResumeFrame::Close(frame.clone(), outcome));
             return;
         }
-        self.resolved_host().close_frame(frame, outcome);
+        if !self.complete_resume {
+            self.resolved_host().close_frame(frame, outcome);
+        }
     }
 
     fn operate(
@@ -2896,6 +2920,9 @@ impl Host for TapeHost {
             }
             return Arc::clone(self.metadata_host()).operate(frame, cx, op);
         }
+        if self.complete_resume {
+            return not_recorded("a live user prompt in complete resume replay");
+        }
         Arc::clone(self.resolved_host()).operate(frame, cx, op)
     }
 
@@ -2913,6 +2940,9 @@ impl Host for TapeHost {
                 return not_recorded("an approval");
             }
             return Arc::clone(self.metadata_host()).approve(frame, cx, req);
+        }
+        if self.complete_resume {
+            return not_recorded("a live approval in complete resume replay");
         }
         Arc::clone(self.resolved_host()).approve(frame, cx, req)
     }
@@ -3252,9 +3282,14 @@ impl Tape for TapeHost {
 
     fn consume_prefix_event(&self, event: &Event) -> bool {
         let expected = event.to_j(0).text();
-        self.consume(event.name(), prefix_cursor::event_key(event), |candidate| {
-            candidate.to_j(0).text() == expected
-        })
+        let name = event.name();
+        let key = prefix_cursor::event_key(event);
+        let same = |candidate: &Event| candidate.to_j(0).text() == expected;
+        let consumed = self.consume(name, key, same);
+        if consumed && matches!(event, Event::Issue { .. }) {
+            self.consume_all(name, key, same);
+        }
+        consumed
     }
 
     fn resume_steps_sequence(&self, branch: &str) -> Option<u64> {
@@ -3310,7 +3345,7 @@ impl Tape for TapeHost {
     }
 
     fn prefix_is_open(&self, key: &str) -> bool {
-        self.resume_open(key).is_some()
+        self.resuming() && self.resume_open(key).is_some()
     }
 
     fn prefix_open_issued(&self, key: &str) -> Option<u64> {
@@ -3366,6 +3401,10 @@ impl Tape for TapeHost {
         self.resume.as_ref().and_then(|resume| {
             (self.live() || !lock(&resume.cursor).attempted).then_some(resume.resolver.as_ref())
         })
+    }
+
+    fn replayed_charges(&self, key: &str, include_latest: bool) -> Vec<(String, Amounts)> {
+        self.prior_charges(key, include_latest)
     }
 
     fn prefix_reparented(&self, key: &str) -> bool {
@@ -4170,6 +4209,9 @@ fn load(text: &str) -> Result<Loaded, String> {
     let first = lines.next().ok_or("empty")?;
     let mut l = load_header(first)?;
     for (n, line) in lines.enumerate() {
+        if l.reply.is_some() {
+            return Err(format!("line {}: tape data follows its end", n + 2));
+        }
         if load_line(&mut l, n, line)? == Lines::Stop {
             return Ok(l);
         }
@@ -5133,7 +5175,7 @@ fn verify(
         .map(|key| OpenCall {
             key: key.to_owned(),
             admitted_since_wait: calls.admitted_since_wait(key),
-            issue_sequence: calls.latest_issue_sequence(key),
+            issue_sequence: calls.current_issue_sequence(key),
             reparented: l.reparented.contains(key),
         })
         .collect())

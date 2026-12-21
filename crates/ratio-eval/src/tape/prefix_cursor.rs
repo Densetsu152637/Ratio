@@ -87,7 +87,7 @@ impl PrefixCursor {
             && self.pending.remove(&line).is_some()
             && kind != "blob"
         {
-            self.advance(branch_for_key(key));
+            self.advance(&branch_for_key(key));
         }
     }
 
@@ -107,8 +107,19 @@ impl PrefixCursor {
             return false;
         };
         self.pending.remove(&line);
-        self.advance(branch_for_key(key));
+        self.advance(&branch_for_key(key));
         true
+    }
+
+    pub(super) fn consume_index(&mut self, kind: &'static str, key: &str, index: usize) {
+        if let Some((line, _)) = self
+            .events
+            .get(&(kind, key.to_owned()))
+            .and_then(|items| items.iter().find(|(_, found)| *found == index))
+            && self.pending.remove(line).is_some()
+        {
+            self.advance(&branch_for_key(key));
+        }
     }
 
     pub(super) fn sequence(&self, loaded: &Loaded, kind: &'static str, key: &str) -> Option<u64> {
@@ -132,9 +143,28 @@ fn blob_for(result: &Res) -> Option<&str> {
     }
 }
 
-fn branch_for_key(key: &str) -> &str {
-    match key.rsplit_once('/') {
-        Some((branch, site)) if site.starts_with('e') && site.contains('#') => branch,
-        _ => key,
+pub(super) fn branch_for_key(key: &str) -> std::borrow::Cow<'_, str> {
+    let Some((path, site)) = key.rsplit_once('/') else {
+        return key.into();
+    };
+    if !site.starts_with('e') || !site.contains('#') {
+        return key.into();
+    }
+    let mut boundary = path.len();
+    while let Some((parent, segment)) = path[..boundary].rsplit_once('/') {
+        if segment.starts_with('c')
+            && segment
+                .split_once('#')
+                .is_some_and(|(_, tail)| tail.contains(".b") || tail.ends_with(".fold"))
+        {
+            boundary = parent.len();
+        } else {
+            break;
+        }
+    }
+    if boundary == path.len() {
+        path.into()
+    } else {
+        format!("{}|{}", &path[..boundary], &path[boundary + 1..]).into()
     }
 }

@@ -199,10 +199,46 @@ impl TapeHost {
         Ok(())
     }
 
+    pub(super) fn prior_charges(
+        &self,
+        key: &str,
+        include_latest: bool,
+    ) -> Vec<(String, crate::frame::Amounts)> {
+        let Some(loaded) = self.loaded() else {
+            return Vec::new();
+        };
+        let mut later_admission = std::collections::HashSet::new();
+        let mut charges = Vec::new();
+        for (index, event) in loaded.events.iter().enumerate().rev() {
+            match event {
+                Event::Admit { key: named, .. } if open::base(named) == key => {
+                    later_admission.insert(named);
+                }
+                Event::Complete { key: named, actual }
+                    if open::base(named) == key
+                        && (include_latest || later_admission.contains(named)) =>
+                {
+                    charges.push((index, named, actual.0));
+                }
+                _ => {}
+            }
+        }
+        let mut cursor = self.resume.as_ref().map(|resume| lock(&resume.cursor));
+        charges
+            .into_iter()
+            .rev()
+            .map(|(index, named, actual)| {
+                if let Some(cursor) = &mut cursor {
+                    cursor.consume_index("complete", named, index);
+                }
+                (named.clone(), actual)
+            })
+            .collect()
+    }
+
     pub(super) fn resume_open(&self, key: &str) -> Option<&OpenCall> {
         self.resume
-            .as_ref()
-            .filter(|_| self.resuming())?
+            .as_ref()?
             .open_calls
             .iter()
             .find(|call| call.key == key)
