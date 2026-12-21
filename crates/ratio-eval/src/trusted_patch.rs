@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use ratio_check::report::ChangeNotice;
 use ratio_names::{
     Loaded, Loader, Lookup, PackageId, QualifiedName, Registry, RegistryError, RelPath, Source,
     version_of,
@@ -53,11 +54,18 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// The checker notices in review order, with instruction text changes first.
+    pub fn check_summary(&self) -> impl Iterator<Item = ChangeNotice> {
+        self.instruction_text_changed
+            .then_some(ChangeNotice::InstructionTextChanged)
+            .into_iter()
+    }
+
     /// The message a review surface displays when the patch may change instructions.
     #[must_use]
     pub fn instruction_warning(&self) -> Option<&'static str> {
         self.instruction_text_changed
-            .then_some("instruction text changed")
+            .then_some(ChangeNotice::InstructionTextChanged.message())
     }
 }
 

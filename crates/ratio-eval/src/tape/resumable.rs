@@ -39,8 +39,8 @@ pub(super) struct Resumable<'a> {
     /// The index of the last `resume` event.
     last_resume: Option<usize>,
     honoured: HashSet<&'a str>,
-    /// Calls resolved `answered` or `failed` (`true`), which need their entry.
-    resolved: Vec<(&'a str, bool)>,
+    /// Calls resolved `answered` or `failed` (`true`) and their resume ordinal.
+    resolved: Vec<(&'a str, bool, u32)>,
 }
 
 fn err(i: usize, m: impl std::fmt::Display) -> String {
@@ -82,6 +82,20 @@ impl<'a> Resumable<'a> {
             return Err(format!(
                 "the entry `{key}` has no `admit` or `issue` before it: it was recorded without \
                  its write-ahead line"
+            ));
+        }
+        if self.v10
+            && !cache
+            && let Some(reissued_at) = self.reissued_at.get(key)
+            && self.calls.current_issue_sequence(key).is_none()
+            && self.calls.admitted_since_wait(key) == 0
+            && !self
+                .resolved
+                .iter()
+                .any(|(resolved, _, at)| *resolved == key && at > reissued_at)
+        {
+            return Err(format!(
+                "the reissued entry `{key}` has no new `admit` or `issue` before it"
             ));
         }
         if self.owing.get(key).is_some_and(|n| *n > 0) {
@@ -226,7 +240,7 @@ impl<'a> Resumable<'a> {
                             self.reissue.insert(key);
                         }
                     }
-                    failed => self.resolved.push((key, failed == "failed")),
+                    failed => self.resolved.push((key, failed == "failed", resumes)),
                 }
             }
             Event::Ended { key, outcome, .. } if outcome == "interrupted" => {
@@ -239,7 +253,7 @@ impl<'a> Resumable<'a> {
     }
 
     /// Takes event `ev` after `verify` applied it.
-    pub(super) fn apply(&mut self, ev: &'a Event) {
+    pub(super) fn apply(&mut self, ev: &'a Event, sequence: u64) {
         match ev {
             Event::Admit { key, .. } => {
                 self.holding
@@ -254,7 +268,7 @@ impl<'a> Resumable<'a> {
             }
             _ => {}
         }
-        self.calls.event(ev);
+        self.calls.event(ev, sequence);
     }
 
     fn clock(&mut self, i: usize, us: u64) -> Result<(), String> {
@@ -362,9 +376,14 @@ impl<'a> Resumable<'a> {
                 "`{key}` is open at the end: it was issued or admitted but has neither an answer nor an outcome"
             ));
         }
-        for (key, failed) in &self.resolved {
+        self.check_resolutions(true)
+    }
+
+    /// Checks every recorded resolution. A prefix can end before its answer is recorded.
+    pub(super) fn check_resolutions(&self, require_complete: bool) -> Result<(), String> {
+        for (key, failed, _) in &self.resolved {
             let ok = match self.l.entries.get(*key) {
-                None => false,
+                None => !require_complete,
                 Some(_) if !failed => true,
                 Some(e) => interrupted_failure(self.l, e),
             };
