@@ -525,6 +525,8 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
 @effect(delegate) @tool(spawn_agent) @secrecy_sink @schema(T) fn spawn_as<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Task<T> {}
 @effect(delegate) @tool(await_tasks) @secrecy_sink @schema(T) fn join_as<T>(task: Task<T>, timeout: Duration? = none) -> Untrusted<T> {}
 @effect(delegate) @tool(spawn_agent) @tool(await_tasks) @secrecy_sink @schema(T) fn delegate_as<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T> {}
+@effect(delegate) @effect(model) @tool(spawn_agent) @tool(await_tasks) @secrecy_sink @schema(T) fn delegate_report<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T> {}
+@local fn reports_available() -> Bool {}
 @effect(delegate) @tool(steer_agent) @secrecy_sink fn steer(task: Task<Report>, text: Untrusted<Str>) -> () {}
 @effect(delegate) @tool(queue_agent) @secrecy_sink fn queue(task: Task<Report>, text: Untrusted<Str>) -> () {}
 @effect(delegate) @tool(ask_agent) @secrecy_sink fn ask(agent: Str, question: Untrusted<Str>, timeout: Duration = 300s) -> Untrusted<Str> {}

@@ -308,9 +308,9 @@ impl Checker<'_> {
                     continue;
                 }
                 let f = self.guard_lint(results, m, item, &checks, &deciders);
-                for span in &f.model_gates {
+                for span in &f.result_gates {
                     verdict.assumed.push(format!(
-                        "a gate decided by a model call at {}:{}:{}",
+                        "a gate decided by a model or agent result at {}:{}:{}",
                         self.module(m).path,
                         span.line,
                         span.col
