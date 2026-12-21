@@ -43,8 +43,8 @@ struct Admitted {
 enum Counted {
     /// The input tokens (none for a call that is not counted, or counted by the recording).
     Known(Option<u64>),
-    /// The count failed; the branch has been resumed with the error.
-    Failed,
+    /// The tokenizer failed before the call could be admitted.
+    Failed(HostError),
     /// The host has not counted yet.
     Pending(HostFuture<Result<crate::host::TokenCount, HostError>>),
 }
@@ -70,6 +70,13 @@ impl Scheduler {
             // In replay a call cancelled at this point never starts. If it had started when
             // recorded, its outcome is on the tape, verified against the entries when the
             // tape was loaded; if it had not (it waited behind the fence), there is none.
+            if self.resuming()
+                && let Err(error) =
+                    self.replay_closed_cancelled_admission(id, &req, &bridge::classify(&req))
+            {
+                self.resume(id, Err(error));
+                return;
+            }
             self.deliver_replay(id);
             return;
         }
@@ -219,19 +226,26 @@ impl Scheduler {
         let input_bearing = call.input_bearing();
         let mut call = match self.screen(id, &frame, call) {
             Screened::Go(call) => call,
-            Screened::Done(r) => return self.answer_now(id, loc, r),
+            Screened::Done(r) => {
+                self.withdraw_resume_reissue(&req);
+                return self.answer_now(id, loc, r);
+            }
         };
         if input.is_none() {
             if let Some(e) = self.decoding_refusal(id, &key, &frame, &call, loc) {
+                self.withdraw_resume_reissue(&req);
                 return self.resume(id, Err(e));
             }
             if !self.replaying() {
                 self.warn_thinking_cap(&frame, &call, &key);
             }
         }
-        let input = match self.count_input(id, cx, &frame, &call, loc, input) {
+        let input = match self.count_input(cx, &frame, &call, input) {
             Counted::Known(input) => input,
-            Counted::Failed => return,
+            Counted::Failed(error) => {
+                self.withdraw_resume_reissue(&req);
+                return self.answer_now(id, loc, Err(error));
+            }
             Counted::Pending(count) => {
                 self.tasks[id].state = State::Waiting(Box::new(Pending {
                     req,
@@ -261,7 +275,10 @@ impl Scheduler {
             Err(Wait(epoch)) => {
                 return self.wait_for_admission(id, req, call, class, cx, (epoch, input));
             }
-            Err(Refusal(e)) => return self.resume(id, Err(e)),
+            Err(Refusal(e)) => {
+                self.finish_refused_reissue(&req, &e, id);
+                return self.resume(id, Err(e));
+            }
         };
         let admitted = Admitted {
             key,
@@ -330,12 +347,7 @@ impl Scheduler {
         let cancellation = self.replay_due(id);
         self.park_open_for_resume(id, req, call, reservations);
         if let Some(scope) = cancellation {
-            self.consume_resume_cancellation(id, scope);
-            if scope == 0 {
-                self.tasks[id].cancelled = true;
-                self.cancel_children(id);
-            }
-            self.cancel_resume_suspension(id, scope);
+            self.recover_reached_resume_cancellation(id, scope);
         }
     }
 
@@ -366,6 +378,9 @@ impl Scheduler {
             && let Some(ev) = crate::tape::issue_event(&a.key, &a.call)
         {
             self.record(ev);
+        }
+        if !self.reissuing.is_empty() {
+            self.reissuing.remove(&a.key.to_string());
         }
         let token = CancelToken::new();
         let ecx = EffectCtx {
@@ -485,12 +500,10 @@ impl Scheduler {
     /// replay takes the recorded admission instead. Admission's own count has no effect
     /// context: it is the call's, never recorded (slice D).
     fn count_input(
-        &mut self,
-        id: TaskId,
+        &self,
         cx: &mut Context<'_>,
         frame: &FrameCtx,
         call: &Call,
-        loc: Loc,
         input: Option<u64>,
     ) -> Counted {
         let what = match (call, input) {
@@ -508,10 +521,7 @@ impl Scheduler {
             Arc::clone(&self.host).count_tokens(frame.clone(), None, model_ref(call), what);
         match count.as_mut().poll(cx) {
             Poll::Ready(Ok(n)) => Counted::Known(Some(n.tokens)),
-            Poll::Ready(Err(e)) => {
-                self.answer_now(id, loc, Err(e));
-                Counted::Failed
-            }
+            Poll::Ready(Err(e)) => Counted::Failed(e),
             Poll::Pending => Counted::Pending(count),
         }
     }

@@ -39,6 +39,27 @@ impl Scheduler {
         })?;
         Ok(request)
     }
+
+    /// An ordinary budget refusal already closes a reservation-backed call on the tape.
+    /// Other prelaunch failures have no refusal line, so withdraw the pending retry.
+    pub(super) fn finish_refused_reissue(
+        &mut self,
+        request: &EffectRequest,
+        error: &RtError,
+        id: TaskId,
+    ) {
+        if self.reissuing.is_empty() {
+            return;
+        }
+        let key = request.key().to_string();
+        if self.reissuing.contains(&key) {
+            if error.kind(self.machine_of(id).prepared()) == "Budget" {
+                self.reissuing.remove(&key);
+            } else {
+                self.withdraw_resume_reissue(request);
+            }
+        }
+    }
 }
 
 /// Releases just the outstanding holds, which retain their own subkeys even if an

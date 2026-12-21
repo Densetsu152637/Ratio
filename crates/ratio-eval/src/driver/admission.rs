@@ -16,6 +16,7 @@ use crate::frame::{
 };
 use crate::host::bridge::Call;
 use crate::host::{EffectKey, Host};
+use crate::machine::EffectRequest;
 use crate::model::CapNode;
 use crate::tape::{Decision, Event, Tape};
 
@@ -123,7 +124,8 @@ impl Scheduler {
                 AdmittedReservations::Ready(Vec::new())
             });
         };
-        self.replay_earlier_charges(t, a, open || (!answered && !refused))?;
+        self.replay_earlier_charges(t, a, open || (!answered && !refused))
+            .map_err(Refusal)?;
         if !answered && !refused && !open {
             return Ok(AdmittedReservations::Ready(Vec::new()));
         }
@@ -138,8 +140,51 @@ impl Scheduler {
             self.replay_open_holds(t, a, call, n)
                 .map(AdmittedReservations::Interrupted)
         } else {
-            self.replay_holds(t, a, call, n).map(AdmittedReservations::Ready)
+            self.replay_holds(t, a, call, n)
+                .map(AdmittedReservations::Ready)
         }
+    }
+
+    /// A resumed cancellation can reach a call whose terminal outcome is already
+    /// recorded. Restore its charges without admitting or launching it again.
+    pub(super) fn replay_closed_cancelled_admission(
+        &self,
+        id: TaskId,
+        request: &EffectRequest,
+        call: &Call,
+    ) -> Result<(), RtError> {
+        let Some(tape) = self.tape.as_ref().filter(|tape| tape.resuming()) else {
+            return Ok(());
+        };
+        let key = request.key();
+        let name = key.to_string();
+        if tape.prefix_has_entry(&name) {
+            return Ok(());
+        }
+        tape.consume_prefix_admission(&name);
+        if let Some(event) = crate::tape::issue_event(&key, call) {
+            tape.consume_prefix_event(&event);
+        }
+        tape.check_ended(&key)
+            .map_err(|message| self.diverged(id, &message, request.loc))?;
+        let cap = request
+            .model
+            .as_ref()
+            .and_then(|spec| spec.cap.as_deref())
+            .filter(|_| matches!(call, Call::Model(_)));
+        let admission = Admit {
+            id,
+            key: &key,
+            frame: &request.frame,
+            cap,
+        };
+        if let Some(cap) = cap
+            && cap.name().is_none()
+            && tape.cap(&name).is_some()
+        {
+            self.replay_open_cap(tape.as_ref(), &admission, cap)?;
+        }
+        self.replay_earlier_charges(tape.as_ref(), &admission, true)
     }
 
     fn replay_earlier_charges(
@@ -147,7 +192,7 @@ impl Scheduler {
         tape: &dyn Tape,
         admission: &Admit<'_>,
         include_latest: bool,
-    ) -> Result<(), Blocked> {
+    ) -> Result<(), RtError> {
         let hold_on = admission
             .cap
             .and_then(CapNode::node)
@@ -158,11 +203,11 @@ impl Scheduler {
                 continue;
             }
             let error = || {
-                Refusal(self.diverged(
+                self.diverged(
                     admission.id,
                     &format!("the tape's completed reservation of `{key}` cannot be charged"),
                     Loc::default(),
-                ))
+                )
             };
             let reservation = ledgers.hold(hold_on, actual, None).ok_or_else(&error)?;
             ledgers
@@ -337,9 +382,16 @@ impl Scheduler {
     fn give_back_replayed(&self, t: &dyn Tape, a: &Admit<'_>, held: &[Reservation]) {
         for (j, r) in held.iter().enumerate() {
             let key = a.sub_key(j as u64);
-            let recorded = t.completed_named(&key);
-            let _ = a.frame.ledgers.complete(r, recorded.unwrap_or_default());
-            if t.resuming() && t.prefix_held(&key) {
+            let missing = t.resuming() && t.prefix_held(&key);
+            let charge = if missing {
+                // A more recent admission can have no give-back yet even though the
+                // same subkey has a completion from the lost attempt.
+                Amounts::default()
+            } else {
+                t.completed_named(&key).unwrap_or_default()
+            };
+            let _ = a.frame.ledgers.complete(r, charge);
+            if missing {
                 t.record(Event::Complete {
                     key,
                     actual: Amounts::default().into(),
