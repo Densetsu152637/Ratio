@@ -136,7 +136,9 @@ impl<'a> OpenCalls<'a> {
 
     /// The latest actual write-ahead sequence for the call, if it has an issue event.
     pub(crate) fn latest_issue_sequence(&self, key: &str) -> Option<u64> {
-        self.calls.get(base(key)).and_then(|call| call.issue_sequence)
+        self.calls
+            .get(base(key))
+            .and_then(|call| call.issue_sequence)
     }
 
     /// Whether the call `key` names has its entry or its `ended` event: it can never be issued

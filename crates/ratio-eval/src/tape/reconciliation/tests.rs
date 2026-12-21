@@ -111,3 +111,41 @@ fn an_answer_is_bound_to_the_entire_attempt() {
         assert!(reconcile(&mismatch, &records).is_none());
     }
 }
+
+#[test]
+fn reissued_attempt_ignores_evidence_for_the_original_issue_sequence() {
+    use crate::tape::{Event, open::OpenCalls};
+
+    let key = key();
+    let original = attempt(&key, DelegationOperation::Spawn);
+    let issue = Event::Issue {
+        key: key.to_string(),
+        builtin: "agents.spawn".to_owned(),
+    };
+    let resume = Event::Resume { us: 0 };
+    let mut calls = OpenCalls::default();
+    calls.event(&issue, original.issued_at);
+    calls.event(&resume, 18);
+    calls.event(&issue, 21);
+
+    let latest_sequence = calls.latest_issue_sequence(&key.to_string()).unwrap();
+    assert_eq!(latest_sequence, 21);
+    let latest = Attempt {
+        issued_at: latest_sequence,
+        ..original.clone()
+    };
+    let records = [
+        Record {
+            attempt: original,
+            answer: Some(Err(HostError::Timeout {
+                message: "original timed out".into(),
+            })),
+        },
+        Record {
+            attempt: latest.clone(),
+            answer: Some(Ok(Value::int(7))),
+        },
+    ];
+    assert!(reconcile(&latest, &records[..1]).is_none());
+    assert!(matches!(reconcile(&latest, &records), Some(Ok(_))));
+}

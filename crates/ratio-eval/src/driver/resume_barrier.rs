@@ -55,7 +55,10 @@ impl<Work> ResumeBarrier<Work> {
     /// Report quiescence only after exhausting work that could consume the
     /// prefix. Apply the returned work on the live scheduler paths before
     /// resolving interrupted calls or releasing parked effects.
-    pub(super) fn advance<'a>(&mut self, progress: ReplayProgress<'a>) -> BarrierDecision<'a, Work> {
+    pub(super) fn advance<'a>(
+        &mut self,
+        progress: ReplayProgress<'a>,
+    ) -> BarrierDecision<'a, Work> {
         let Some(deferred) = &mut self.deferred else {
             return BarrierDecision::Finished;
         };
