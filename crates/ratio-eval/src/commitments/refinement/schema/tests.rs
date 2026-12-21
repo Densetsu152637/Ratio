@@ -122,7 +122,11 @@ fn identifier_and_path_schemas_use_distinct_string_constraints() {
         fields: [
             (
                 "identifier".to_owned(),
-                field("identifier", Shape::Identifier, Atom::Text("src".to_owned())),
+                field(
+                    "identifier",
+                    Shape::Identifier,
+                    Atom::Text("src".to_owned()),
+                ),
             ),
             (
                 "path".to_owned(),
