@@ -4,10 +4,10 @@ Version: draft 0.53 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 1
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
-and `ratio check`) are built in this repository.
+and `ratio check`) are built in this repository. This draft lists 526 built-ins.
 
 **Changes in draft 0.53.** The `commitments` primitive (R-HL/S8): shared findings, decisions and
-questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins (523 in all);
+questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins;
 no new checker code (`C0058` covers a stated key target); `TAPE_VERSION` stays 10 and the IR
 version 2.
 
