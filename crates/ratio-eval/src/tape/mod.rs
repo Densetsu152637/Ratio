@@ -1694,8 +1694,8 @@ pub trait Tape: Send + Sync {
         None
     }
 
-    /// Whether the prefix contains work in this branch or its descendants.
-    /// The path uses the tape's frame and branch segments separated by `/`.
+    /// Whether the unconsumed prefix contains work in this branch or its descendants.
+    /// The path accepts tape labels and frame and branch segments separated by `/`.
     fn resume_has_branch(&self, path: &str) -> bool {
         let _ = path;
         true
