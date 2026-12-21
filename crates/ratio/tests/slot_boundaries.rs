@@ -61,7 +61,10 @@ pub tool extra(input: Untrusted<Str>) -> Untrusted<Str> {{ input }}
             ratio::names::Limits::default(),
         );
         if adds_tool {
-            assert!(matches!(admitted, Err(SlotAdmissionError::AdditionalModelTools)));
+            assert!(matches!(
+                admitted,
+                Err(SlotAdmissionError::AdditionalModelTools)
+            ));
         } else {
             assert!(admitted.is_ok());
         }
