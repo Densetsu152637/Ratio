@@ -74,7 +74,7 @@ fn a_slot_result_cannot_be_returned_as_trusted_text() {
         checked
             .diagnostics
             .iter()
-            .any(|d| d.code == ratio_check::Code::Mismatch),
+            .any(|d| d.code == ratio_check::Code::Untrusted),
         "{:?}",
         checked.diagnostics
     );
@@ -83,9 +83,10 @@ fn a_slot_result_cannot_be_returned_as_trusted_text() {
 fn authored_candidate_program() -> Arc<Prepared> {
     let mut registry = MemoryRegistry::new();
     let path = RelPath::parse("main.ratio").unwrap();
-    let root = SOURCE.replace(
-        "protocol Verifier",
-        "import user:alternate as candidate\nprotocol Verifier",
+    let root = SOURCE.replacen(
+        "\nprotocol Verifier",
+        "\nimport user:alternate as candidate\nprotocol Verifier",
+        1,
     );
     let authored = r#"
 pub harness authored_verify(input: Str) -> Str with { context: fresh } {
