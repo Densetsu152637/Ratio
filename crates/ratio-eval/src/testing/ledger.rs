@@ -1,9 +1,10 @@
 //! Host starts and committed answers for in-process synthetic restart probes.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::frame::FrameCtx;
+use crate::host::bridge::Call;
 use crate::host::{
     ChatRequest, ConvId, EffectKey, HostError, ModelRequest, ModelResponse, Operation,
     ToolInvocation, ToolOutcome,
@@ -30,6 +31,28 @@ pub(super) enum Kind {
 impl Kind {
     fn allows_policy_reissue(self) -> bool {
         matches!(self, Self::Model | Self::Embed | Self::Count | Self::Stream)
+    }
+}
+
+/// Full typed identities from the scheduler's reissue decisions for one restart.
+#[derive(Default)]
+pub(super) struct Reissues(Mutex<BTreeMap<Kind, BTreeSet<EffectKey>>>);
+
+impl Reissues {
+    /// Records only the call classes for which a repeated start can be accepted.
+    pub(super) fn record(&self, key: EffectKey, call: &Call) {
+        let kind = match call {
+            Call::Model(_) => Kind::Model,
+            Call::Embed(..) => Kind::Embed,
+            Call::Count(..) => Kind::Count,
+            Call::Stream(_) => Kind::Stream,
+            _ => return,
+        };
+        self.insert(kind, key);
+    }
+
+    fn insert(&self, kind: Kind, key: EffectKey) {
+        lock(&self.0).entry(kind).or_default().insert(key);
     }
 }
 
@@ -158,23 +181,17 @@ impl History {
     pub(super) fn verify_resume(
         &self,
         after: &History,
-        reissued: &HashSet<String>,
+        reissues: &Reissues,
+        markers: &HashSet<String>,
     ) -> Result<(), String> {
-        let mut matches = HashMap::new();
-        if !reissued.is_empty() {
-            for key in after.0.values().flat_map(BTreeMap::keys) {
-                let name = key.to_string();
-                if reissued.contains(&name) {
-                    *matches.entry(name).or_insert(0usize) += 1;
-                }
-            }
-        }
+        let observed = lock(&reissues.0);
         self.verify_starts(after, |key, kind, inherited| {
-            // The policy comes from the interrupted-call dispatch in resume_resolve.rs.
-            // A model with an existing answer is resolved from its journal instead.
+            // A committed model answer comes from its journal. The textual marker
+            // checks serialization after the full identity has been established.
             kind.allows_policy_reissue()
                 && inherited.answer.is_none()
-                && matches.get(&key.to_string()) == Some(&1)
+                && observed.get(&kind).is_some_and(|keys| keys.contains(key))
+                && markers.contains(&key.to_string())
         })
     }
 
@@ -250,7 +267,12 @@ impl Resolver for History {
         })
     }
 
-    fn generate(&self, _: &FrameCtx, key: &EffectKey, _: &ModelRequest) -> Resolution<ModelResponse> {
+    fn generate(
+        &self,
+        _: &FrameCtx,
+        key: &EffectKey,
+        _: &ModelRequest,
+    ) -> Resolution<ModelResponse> {
         self.resolve(key, Kind::Model, model_answer)
     }
 
@@ -366,12 +388,39 @@ mod tests {
 
         let after = resumed.snapshot();
         let marker = HashSet::from([first.to_string()]);
-        assert!(cut.verify_resume(&after, &HashSet::new()).is_err());
-        assert!(cut.verify_resume(&after, &marker).is_ok());
-        assert!(after.verify_resume(&after, &HashSet::new()).is_ok());
+        let reissues = Reissues::default();
+        assert!(cut.verify_resume(&after, &reissues, &marker).is_err());
 
-        resumed.start(&key(2), Kind::Embed);
-        assert!(cut.verify_resume(&resumed.snapshot(), &marker).is_err());
+        reissues.record(first, &Call::Embed(Vec::new(), None));
+        assert!(cut.verify_resume(&after, &reissues, &HashSet::new()).is_err());
+        assert!(cut.verify_resume(&after, &reissues, &marker).is_ok());
+        assert!(
+            after
+                .verify_resume(&after, &Reissues::default(), &HashSet::new())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn denies_repeated_start_when_the_marker_names_an_unstarted_collision() {
+        let started = key(1);
+        let unstarted = key(2);
+        assert_eq!(started.to_string(), unstarted.to_string());
+        let host = Attempts::default();
+        host.start(&started, Kind::Embed);
+        let cut = host.snapshot();
+
+        // The scheduler reissued the other call, which was refused before its host start.
+        let markers = HashSet::from([unstarted.to_string()]);
+        let reissues = Reissues::default();
+        reissues.record(unstarted, &Call::Embed(Vec::new(), None));
+        host.start(&started, Kind::Embed);
+
+        assert_eq!(
+            cut.verify_resume(&host.snapshot(), &reissues, &markers)
+                .unwrap_err(),
+            "repeated Embed host invocation"
+        );
     }
 
     #[test]
@@ -383,7 +432,9 @@ mod tests {
         host.start(&key, Kind::Operation);
         let marker = HashSet::from([key.to_string()]);
 
-        assert!(cut.verify_resume(&host.snapshot(), &marker).is_err());
+        let reissues = Reissues::default();
+        reissues.insert(Kind::Operation, key);
+        assert!(cut.verify_resume(&host.snapshot(), &reissues, &marker).is_err());
     }
 
     #[test]

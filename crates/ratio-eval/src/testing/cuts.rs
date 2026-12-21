@@ -10,7 +10,7 @@ use crate::{Finished, Outcome, Prepared};
 
 use super::checkpoint::Checkpoint;
 use super::journal::{Cut, Journal};
-use super::ledger::History;
+use super::ledger::{History, Reissues};
 use super::{Case, Host, Ran, TAPE_KEY, TestOptions, TestingHost, evaluate, ran, test_scope};
 
 pub(super) struct Probes<'a> {
@@ -126,12 +126,15 @@ impl Probes<'_> {
         if tape.live() || tape.divergence().is_some() {
             return Err("its prefix did not stage a restart".to_owned());
         }
+        let reissues = Arc::new(Reissues::default());
+        let observe = Arc::clone(&reissues);
         let finished = evaluate(
             self.program,
             self.case.entry,
             self.options.limits,
             &fresh,
             &tape,
+            Some(Box::new(move |key, call| observe.record(key, call))),
         )
         .map_err(|_| "could not evaluate its restart")?;
         if fresh.missing_prompt() {
@@ -143,7 +146,7 @@ impl Probes<'_> {
         {
             return Err("its restart did not complete without divergence".to_owned());
         }
-        self.check_suffix(&fresh, &journal, cut, digest)?;
+        self.check_suffix(&fresh, &journal, cut, digest, &reissues)?;
         Ok(journal)
     }
 
@@ -153,12 +156,13 @@ impl Probes<'_> {
         journal: &Journal,
         cut: &Cut,
         digest: &str,
+        reissues: &Reissues,
     ) -> Result<(), String> {
         journal
             .check()
             .map_err(|_| "its continuation journal is incomplete")?;
         let joined = journal.text();
-        let reissued = reissued_keys(&joined, cut.prefix())?;
+        let markers = reissue_markers(&joined, cut.prefix())?;
         if end_digest(&joined).as_deref() != Some(digest) {
             return Err("its terminal reply digest differs from the recording".to_owned());
         }
@@ -177,7 +181,7 @@ impl Probes<'_> {
         }
         cut.checkpoint
             .attempts
-            .verify_resume(&finished_state.attempts, &reissued)
+            .verify_resume(&finished_state.attempts, reissues, &markers)
     }
 
     fn replay(&self, text: &str, prompts: &History) -> Result<Finished, &'static str> {
@@ -205,6 +209,7 @@ impl Probes<'_> {
             self.options.limits,
             &fresh,
             &tape,
+            None,
         )
         .map_err(|_| "could not evaluate the replay")?;
         if tape.divergence().is_some() {
@@ -237,7 +242,7 @@ fn end_digest(text: &str) -> Option<String> {
     end.str("end").map(str::to_owned)
 }
 
-fn reissued_keys(joined: &str, prefix: &str) -> Result<HashSet<String>, &'static str> {
+fn reissue_markers(joined: &str, prefix: &str) -> Result<HashSet<String>, &'static str> {
     let mut suffix = joined
         .strip_prefix(prefix)
         .ok_or("its continuation did not preserve the prefix")?
