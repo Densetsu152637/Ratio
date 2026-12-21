@@ -250,7 +250,11 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
         result
     };
 
-    let _ = run_and_check_live("harness_knobs", vec![]);
+    let knobs = run_and_check_live("harness_knobs", vec![]);
+    assert_eq!(
+        ratio::interp::to_json_text(&prepared, &knobs),
+        r#"{"knobs":[{"first":4,"kind":"int","last":60,"name":"STEPS"}],"truncated":false}"#,
+    );
     let overlay = run_and_check_live("propose_overlay", vec![]).as_int().unwrap();
     let tool = run_and_check_live("propose_tool", vec![]).as_int().unwrap();
     let patch = run_and_check_live("propose_patch", vec![]).as_int().unwrap();
