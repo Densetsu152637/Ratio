@@ -122,8 +122,12 @@ fn a_two_batch_embed_retries_only_after_the_competing_flight_completes() {
     assert!(evaluation.as_mut().poll(&mut context).is_pending());
     let pending = tape.tape();
     let pending_events = admission_events(&pending);
-    let [("admit", generation), ("admit", embed), ("complete", given_back), ("wait", waiting)] =
-        pending_events.as_slice()
+    let [
+        ("admit", generation),
+        ("admit", embed),
+        ("complete", given_back),
+        ("wait", waiting),
+    ] = pending_events.as_slice()
     else {
         panic!("expected a first-batch give-back and one wait, got {pending_events:?}");
     };
@@ -230,8 +234,12 @@ fn cancelling_a_waiting_embed_releases_the_competing_flight_and_closes_the_tape(
     assert!(evaluation.as_mut().poll(&mut context).is_pending());
     let pending = tape.tape();
     let mut expected = admission_events(&pending);
-    let [("admit", generation), ("admit", embed), ("complete", rollback), ("wait", waiting)] =
-        expected.as_slice()
+    let [
+        ("admit", generation),
+        ("admit", embed),
+        ("complete", rollback),
+        ("wait", waiting),
+    ] = expected.as_slice()
     else {
         panic!("expected a partial give-back and parked embedding, got {expected:?}");
     };

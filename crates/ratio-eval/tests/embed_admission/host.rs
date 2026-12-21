@@ -58,7 +58,11 @@ impl Host for AdmissionHost {
         assert_eq!(request.max_tokens, Some(50));
         self.flights.fetch_add(1, Ordering::Relaxed);
         let release = Waker::from(Arc::clone(&self.releases));
-        assert!(frame.ledgers.register_waker(frame.ledgers.releases(), &release));
+        assert!(
+            frame
+                .ledgers
+                .register_waker(frame.ledgers.releases(), &release)
+        );
         Box::pin(poll_fn(move |context| {
             effect.cancel.register(context.waker());
             if effect.cancel.is_cancelled() {

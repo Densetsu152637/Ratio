@@ -41,8 +41,10 @@ impl Ledgers {
                         Admission::Refused(r) => FloorBlocked::Refused(r),
                         Admission::Admitted(_) => unreachable!("a decision holds no reservation"),
                     };
-                    let provisional =
-                        checked.into_iter().map(|(_, held, max)| (held, max)).collect();
+                    let provisional = checked
+                        .into_iter()
+                        .map(|(_, held, max)| (held, max))
+                        .collect();
                     return Err(FloorFailure {
                         provisional,
                         blocked,
@@ -159,10 +161,7 @@ mod tests {
             },
             1,
         );
-        let foreign = ModelCall {
-            input: 20,
-            ..FLOOR
-        };
+        let foreign = ModelCall { input: 20, ..FLOOR };
         let Admission::Admitted(external) = ledgers.admit_model(root, &foreign) else {
             panic!("the competing call should fit");
         };
