@@ -1,0 +1,170 @@
+//! Exact consumption of verified prefix lines during resume replay.
+
+use std::collections::{BTreeMap, HashMap};
+
+use super::{Event, Loaded, Res, event_fields, json};
+
+#[derive(Default)]
+pub(super) struct PrefixCursor {
+    pending: BTreeMap<usize, String>,
+    lines: HashMap<String, usize>,
+    events: HashMap<(&'static str, String), Vec<(usize, usize)>>,
+    progress: HashMap<String, u64>,
+    pub(super) buffer: Vec<Event>,
+    pub(super) frames: Vec<super::resume_runtime::ResumeFrame>,
+    pub(super) started: Option<std::time::Instant>,
+    pub(super) attempted: bool,
+}
+
+impl PrefixCursor {
+    pub(super) fn new(text: &str, loaded: &Loaded) -> Self {
+        let mut cursor = Self::default();
+        let mut event_index = 0;
+        for (line, raw) in text.lines().enumerate() {
+            let Ok(value) = json::parse(raw) else {
+                continue;
+            };
+            if let Some(event) = value.str("ev") {
+                if let Some(ev) = loaded.events.get(event_index) {
+                    if !matches!(ev, Event::Resume { .. }) {
+                        let key = event_key(ev);
+                        cursor
+                            .events
+                            .entry((ev.name(), key.to_owned()))
+                            .or_default()
+                            .push((line, event_index));
+                        cursor.pending.insert(line, format!("{event} {key}"));
+                    }
+                    event_index += 1;
+                }
+                continue;
+            }
+            for kind in ["e", "out", "blob"] {
+                if let Some(key) = value.str(kind) {
+                    let name = format!("{kind} {key}");
+                    cursor.pending.insert(line, name.clone());
+                    cursor.lines.insert(name, line);
+                    break;
+                }
+            }
+        }
+        // A streaming prefix may end after a blob but before its first reference.
+        // Such a blob has no execution event and is already verified at load.
+        let referenced: std::collections::HashSet<_> = loaded
+            .entries
+            .values()
+            .filter_map(|entry| blob_for(&entry.res))
+            .collect();
+        for key in loaded
+            .blobs
+            .keys()
+            .filter(|key| !referenced.contains(key.as_str()))
+        {
+            cursor.consume_line("blob", key);
+        }
+        cursor
+    }
+
+    pub(super) fn first_unreached(&self) -> Option<String> {
+        self.pending.first_key_value().map(|(_, name)| name.clone())
+    }
+
+    pub(super) fn progress(&self, branch: &str) -> u64 {
+        self.progress.get(branch).copied().unwrap_or_default()
+    }
+
+    pub(super) fn consume_entry(&mut self, loaded: &Loaded, key: &str) {
+        if let Some(entry) = loaded.entries.get(key) {
+            self.consume_line("e", key);
+            if let Some(blob) = blob_for(&entry.res) {
+                self.consume_line("blob", blob);
+            }
+        }
+    }
+
+    pub(super) fn consume_line(&mut self, kind: &str, key: &str) {
+        if let Some(&line) = self.lines.get(&format!("{kind} {key}"))
+            && self.pending.remove(&line).is_some()
+            && kind != "blob"
+        {
+            self.advance(&branch_for_key(key));
+        }
+    }
+
+    pub(super) fn consume_event(
+        &mut self,
+        loaded: &Loaded,
+        kind: &'static str,
+        key: &str,
+        predicate: impl Fn(&Event) -> bool,
+    ) -> bool {
+        let Some(line) = self.events.get(&(kind, key.to_owned())).and_then(|items| {
+            items.iter().find_map(|(line, index)| {
+                (self.pending.contains_key(line) && predicate(&loaded.events[*index]))
+                    .then_some(line)
+            })
+        }) else {
+            return false;
+        };
+        self.pending.remove(&line);
+        self.advance(&branch_for_key(key));
+        true
+    }
+
+    pub(super) fn consume_index(&mut self, kind: &'static str, key: &str, index: usize) {
+        if let Some((line, _)) = self
+            .events
+            .get(&(kind, key.to_owned()))
+            .and_then(|items| items.iter().find(|(_, found)| *found == index))
+            && self.pending.remove(line).is_some()
+        {
+            self.advance(&branch_for_key(key));
+        }
+    }
+
+    pub(super) fn sequence(&self, loaded: &Loaded, kind: &'static str, key: &str) -> Option<u64> {
+        let &(_, index) = self.events.get(&(kind, key.to_owned()))?.first()?;
+        loaded.event_sequences.get(index).copied()
+    }
+
+    fn advance(&mut self, branch: &str) {
+        *self.progress.entry(branch.to_owned()).or_default() += 1;
+    }
+}
+
+pub(super) fn event_key(event: &Event) -> &str {
+    event_fields(event).first().copied().unwrap_or_default()
+}
+
+fn blob_for(result: &Res) -> Option<&str> {
+    match result {
+        Res::Blob { name, .. } | Res::ErrorBlob { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+pub(super) fn branch_for_key(key: &str) -> std::borrow::Cow<'_, str> {
+    let Some((path, site)) = key.rsplit_once('/') else {
+        return key.into();
+    };
+    if !site.starts_with('e') || !site.contains('#') {
+        return key.into();
+    }
+    let mut boundary = path.len();
+    while let Some((parent, segment)) = path[..boundary].rsplit_once('/') {
+        if segment.starts_with('c')
+            && segment
+                .split_once('#')
+                .is_some_and(|(_, tail)| tail.contains(".b") || tail.ends_with(".fold"))
+        {
+            boundary = parent.len();
+        } else {
+            break;
+        }
+    }
+    if boundary == path.len() {
+        path.into()
+    } else {
+        format!("{}|{}", &path[..boundary], &path[boundary + 1..]).into()
+    }
+}

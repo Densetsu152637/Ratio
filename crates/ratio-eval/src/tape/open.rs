@@ -33,6 +33,7 @@ pub(crate) fn base(key: &str) -> &str {
 struct Call<'a> {
     /// The actual tape sequence of the latest write-ahead event.
     issue_sequence: Option<u64>,
+    last_reissue_sequence: u64,
     /// The ordinal of its last `admit`, `refuse` and `wait` event (0: none).
     admit: u64,
     refuse: u64,
@@ -99,6 +100,11 @@ impl<'a> OpenCalls<'a> {
                 c.wait = n;
                 c.since_wait.clear();
             }
+            Event::Interrupted { key, how } if how == "reissued" => {
+                let call = self.touch(key);
+                call.last_reissue_sequence = sequence;
+                call.since_wait.clear();
+            }
             Event::Ended { key, .. } => self.touch(key).ended = true,
             Event::Resume { .. } => self.resumes += 1,
             _ => {}
@@ -139,6 +145,12 @@ impl<'a> OpenCalls<'a> {
         self.calls
             .get(base(key))
             .and_then(|call| call.issue_sequence)
+    }
+
+    /// Actual issuance sequence of the current attempt, if it has been issued.
+    pub(crate) fn current_issue_sequence(&self, key: &str) -> Option<u64> {
+        let call = self.calls.get(base(key))?;
+        call.issue_sequence.filter(|sequence| *sequence > call.last_reissue_sequence)
     }
 
     /// Whether the call `key` names has its entry or its `ended` event: it can never be issued
@@ -370,7 +382,10 @@ mod tests {
 
         calls.event(&resume, 12);
         calls.event(&reissued, 13);
+        assert_eq!(calls.current_issue_sequence(K), None);
+        assert_eq!(calls.latest_issue_sequence(K), Some(11));
         calls.event(&second, 14);
+        assert_eq!(calls.current_issue_sequence(K), Some(14));
         assert_eq!(calls.latest_issue_sequence(K), Some(14));
         assert!(calls.open_at_resume(K));
 

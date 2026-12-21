@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use ratio_eval::host::NoHost;
 use ratio_eval::tape::{
-    RecordMode, Resolver, ResumeError, ResumeOptions, TapeError, TapeHost, TapeSink,
+    RecordMode, Resolver, ResumeError, ResumeOptions, Tape, TapeError, TapeHost, TapeSink,
 };
 
 struct UnusedSink;
@@ -56,6 +56,9 @@ fn stages_a_verified_prefix_without_activating_it() {
     assert_eq!(host.open_calls(), ["turn/e1#0"]);
     assert_eq!(host.tape(), text);
     assert!(!host.live());
+    assert!(host.resuming());
+    assert_eq!(host.first_unreached().as_deref(), Some("issue turn/e1#0"));
+    assert!(host.switch_live().is_err());
 }
 
 #[test]
@@ -102,10 +105,7 @@ fn classifies_bad_options_and_corrupt_prefixes_separately() {
         limit: Some(text.len() - 1),
         ..opts()
     };
-    assert!(matches!(
-        load(&text, max),
-        Err(ResumeError::Unresumable(_))
-    ));
+    assert!(matches!(load(&text, max), Err(ResumeError::Unresumable(_))));
     let corrupt = r#"{"seq":4,"ev":"issue","key":"turn/e1#0","b":"agents.spawn"}"#;
     assert!(matches!(
         load(&prefix(10, &[corrupt]), opts()),

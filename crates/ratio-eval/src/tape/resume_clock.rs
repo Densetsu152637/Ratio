@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use super::Event;
+use super::{Event, Loaded, prefix_cursor::branch_for_key};
 
 #[derive(Debug)]
 struct SleepStart {
@@ -67,6 +67,34 @@ impl ResumeClock {
             clock.elapsed_before = clock.elapsed_before.max(Duration::from_micros(us));
         }
         clock
+    }
+
+    pub(super) fn note_entry_progress(&mut self, loaded: &Loaded) {
+        let mut latest = HashMap::new();
+        for (key, &index) in &loaded.entry_at {
+            latest
+                .entry(branch_for_key(key))
+                .and_modify(|seen: &mut usize| *seen = (*seen).max(index))
+                .or_insert(index);
+        }
+        for (index, event) in loaded.events.iter().enumerate() {
+            if let Event::Sleep {
+                branch,
+                effects,
+                steps,
+                ..
+            } = event
+                && latest
+                    .get(branch.as_str())
+                    .is_some_and(|later| *later > index)
+                && let Some(mark) = self
+                    .sleeps
+                    .get_mut(branch)
+                    .and_then(|sleeps| sleeps.get_mut(&(*effects, *steps)))
+            {
+                mark.followed_by_progress = true;
+            }
+        }
     }
 
     pub(crate) fn elapsed_before(&self) -> Duration {
