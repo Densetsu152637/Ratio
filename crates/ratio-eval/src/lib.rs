@@ -54,6 +54,7 @@ pub mod model;
 #[cfg(test)]
 mod offload_tests;
 mod ops;
+pub mod overlay;
 mod plist;
 mod pmap;
 mod pool;

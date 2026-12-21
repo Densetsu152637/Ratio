@@ -46,6 +46,7 @@ mod stated;
 mod tables;
 mod tools;
 mod types;
+pub mod tune;
 
 pub use analysis::{Effects, Load, MAX_SITE_WORK, Summary, TrustSite};
 pub use builtins::{SETTING_KEY_MAX, SETTING_VALUE_MAX, TrustKind, is_setting_key};

@@ -140,7 +140,8 @@ impl Lowerer<'_> {
             ast::ItemKind::Prompt(d) => (d.name.name.clone(), self.prompt_item(d)?),
             ast::ItemKind::Const(d) => {
                 let (value, slots) = self.value_item(&d.value)?;
-                (d.name.name.clone(), ItemKind::Const { value, slots })
+                let tune = ratio_check::tune::Tune::from_decl(d);
+                (d.name.name.clone(), ItemKind::Const { value, slots, tune })
             }
             ast::ItemKind::State(d) => {
                 let (value, slots) = self.value_item(&d.value)?;

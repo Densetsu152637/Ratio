@@ -241,7 +241,7 @@ impl Preparer<'_> {
             ir::ItemKind::Prompt(f) => {
                 PItemKind::Func(self.func(f, FuncKind::Prompt, Arc::clone(&name)))
             }
-            ir::ItemKind::Const { value, slots } => PItemKind::Const {
+            ir::ItemKind::Const { value, slots, .. } => PItemKind::Const {
                 node: self.expr(value),
                 slots: *slots,
             },

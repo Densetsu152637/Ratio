@@ -438,11 +438,19 @@ impl Printer {
     }
 
     fn const_decl(&mut self, decl: &ConstDecl) {
-        self.w("const ");
+        match &decl.tune {
+            Some(tune) if tune.evolvable => self.w("tune(evolvable) "),
+            Some(_) => self.w("tune "),
+            None => self.w("const "),
+        }
         self.ident(&decl.name);
         if let Some(ty) = &decl.ty {
             self.w(": ");
             self.ty(ty);
+        }
+        if let Some(tune) = &decl.tune {
+            self.w(" in ");
+            self.expr(&tune.range);
         }
         self.w(" = ");
         self.expr(&decl.value);
