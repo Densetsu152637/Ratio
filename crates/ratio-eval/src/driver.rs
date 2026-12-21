@@ -2101,12 +2101,12 @@ impl Scheduler {
                 }
                 continue;
             }
-            let has_prefix = tape
-                .as_ref()
-                .zip(branch_prefix.as_ref())
-                .is_none_or(|(tape, prefix)| {
-                    tape.resume_has_branch(&format!("{prefix}c{site}#{occ}.b{idx}"))
-                });
+            let has_prefix =
+                tape.as_ref()
+                    .zip(branch_prefix.as_ref())
+                    .is_none_or(|(tape, prefix)| {
+                        tape.resume_has_branch(&format!("{prefix}c{site}#{occ}.b{idx}"))
+                    });
             let class = if has_prefix { 1 } else { 2 };
             self.queue.insert((class, order), id);
         }
