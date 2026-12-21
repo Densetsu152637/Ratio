@@ -131,7 +131,10 @@ impl RefinementHost {
     }
 
     /// Counts private begin and commit invocations, including futures never polled.
-    #[allow(dead_code, reason = "not every integration target asserts dispatch attempts")]
+    #[allow(
+        dead_code,
+        reason = "not every integration target asserts dispatch attempts"
+    )]
     pub fn private_attempts(&self) -> usize {
         self.private_attempts.load(Ordering::Relaxed)
     }

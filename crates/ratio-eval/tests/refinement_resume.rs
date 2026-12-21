@@ -283,9 +283,7 @@ fn before_issue_each_stage_runs_once_and_uses_the_normal_private_path() {
         let events = host.seen();
         let issued: Vec<_> = events[seen..]
             .iter()
-            .filter(|event| {
-                matches!(event, Seen::Begin(_) | Seen::Locked(_) | Seen::Commit(_))
-            })
+            .filter(|event| matches!(event, Seen::Begin(_) | Seen::Locked(_) | Seen::Commit(_)))
             .cloned()
             .collect();
         assert_eq!(issued, calls[index..]);

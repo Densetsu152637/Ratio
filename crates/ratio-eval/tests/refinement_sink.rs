@@ -2,7 +2,10 @@
 
 mod support;
 
-#[allow(dead_code, reason = "this fixture uses a subset of the shared test helpers")]
+#[allow(
+    dead_code,
+    reason = "this fixture uses a subset of the shared test helpers"
+)]
 #[path = "support/refinement.rs"]
 mod refinement;
 

@@ -3,7 +3,10 @@
 mod support;
 
 #[path = "support/refinement.rs"]
-#[allow(dead_code, reason = "this target uses only the relevant refinement helpers")]
+#[allow(
+    dead_code,
+    reason = "this target uses only the relevant refinement helpers"
+)]
 mod refinement;
 
 #[path = "refinement_cancel_resume/pending_commit.rs"]
@@ -111,8 +114,12 @@ fn record_cancelled_commit(program: &Arc<Prepared>) -> Recorded {
     );
 
     let trace = host.seen();
-    let [Seen::Begin(_), Seen::VerifyBegin(_), Seen::Locked(_), Seen::Commit(commit)] =
-        trace.as_slice()
+    let [
+        Seen::Begin(_),
+        Seen::VerifyBegin(_),
+        Seen::Locked(_),
+        Seen::Commit(commit),
+    ] = trace.as_slice()
     else {
         panic!("expected a durable COMMIT with its receipt still pending: {trace:?}");
     };
@@ -152,7 +159,10 @@ impl Recorded {
         assert_eq!(field(ended, "outcome"), Some("drained"));
         assert!(field(ended, "digest").is_some(), "{ended}");
         assert_eq!(lines[receipt + 1], ended);
-        [lines[..=receipt].join("\n"), lines[..=receipt + 1].join("\n")]
+        [
+            lines[..=receipt].join("\n"),
+            lines[..=receipt + 1].join("\n"),
+        ]
     }
 }
 

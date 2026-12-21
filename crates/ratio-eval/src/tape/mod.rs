@@ -3015,7 +3015,8 @@ impl Host for TapeHost {
         op: &Operation,
         receipt: &Value,
     ) -> Result<Arc<crate::commitments::refinement::Snapshot>, HostError> {
-        self.metadata_host().refinement_snapshot(frame, key, op, receipt)
+        self.metadata_host()
+            .refinement_snapshot(frame, key, op, receipt)
     }
 
     fn verify_refinement_commit(
@@ -3025,7 +3026,8 @@ impl Host for TapeHost {
         op: &Operation,
         receipt: &Value,
     ) -> Result<(), HostError> {
-        self.metadata_host().verify_refinement_commit(frame, key, op, receipt)
+        self.metadata_host()
+            .verify_refinement_commit(frame, key, op, receipt)
     }
 
     fn approve(
