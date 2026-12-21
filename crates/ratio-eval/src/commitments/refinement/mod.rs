@@ -12,6 +12,8 @@ mod types_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::{MAX_KEY_BYTES, TargetKind, derive_key};
+
 const MAX_FIELDS: usize = 32;
 const MAX_VISIBLE_IDS: usize = 256;
 const MAX_ID_BYTES: usize = 128;
@@ -34,7 +36,7 @@ pub enum Atom {
 pub enum Shape {
     /// A signed 64-bit integer.
     Integer,
-    /// One member of an explicit domain.
+    /// One member of an explicit domain with at least one alternative.
     Choice(Vec<String>),
     /// An ASCII identifier.
     Identifier,
@@ -226,7 +228,7 @@ pub(crate) fn validate_inputs(bindings: &[Binding], visible: &Visible) -> Result
             return Err("ineligible refinement evidence".to_owned());
         }
         if let Origin::Commitment { key, epoch } = &evidence.origin
-            && (!valid_id(key) || *epoch < 0)
+            && (!valid_commitment_key(key) || *epoch < 0)
         {
             return Err("invalid refinement evidence origin".to_owned());
         }
@@ -247,6 +249,19 @@ pub(crate) fn accepts(shape: &Shape, value: &Atom) -> bool {
 
 fn valid_id(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_ID_BYTES && !text.chars().any(char::is_control)
+}
+
+fn valid_commitment_key(key: &str) -> bool {
+    if key.len() <= MAX_ID_BYTES {
+        return valid_id(key);
+    }
+    if key.len() > MAX_KEY_BYTES {
+        return false;
+    }
+    let Some(path) = key.strip_prefix(TargetKind::Path.prefix()) else {
+        return false;
+    };
+    derive_key(TargetKind::Path, path).is_ok_and(|derived| derived == key)
 }
 
 fn identifier(text: &str) -> bool {
@@ -274,7 +289,7 @@ fn valid_shape(shape: &Shape) -> bool {
     let Shape::Choice(choices) = shape else {
         return true;
     };
-    if !(1..=MAX_CHOICES).contains(&choices.len()) {
+    if !(2..=MAX_CHOICES).contains(&choices.len()) {
         return false;
     }
     let mut distinct = BTreeSet::new();
