@@ -1,13 +1,13 @@
 //! Isolated callback walks with call-specific gate inputs.
 
-use ratio_syntax::ast::{Expr, ExprKind};
+use ratio_syntax::ast::{Expr, ExprKind, FnDecl, ItemKind};
 
 use crate::check::Checker;
 use crate::lint::{MAX_ROUNDS, St};
 use crate::stated::Flow;
-use crate::tables::LocalId;
+use crate::tables::{ItemRef, LocalId, Origin};
 
-use super::{GateInput, GateMemo};
+use super::{GateInput, GateMemo, MAX_GATE_CAPTURE_BYTES};
 
 impl Checker<'_> {
     /// Inline callbacks normally already have their actual parameters. For a closure reached
@@ -35,7 +35,7 @@ impl Checker<'_> {
         if let Some(known) = memo.closures.get(&cache_key) {
             return Some(*known);
         }
-        let body = body.filter(|_| memo.walks_left > 0)?;
+        let body = body?;
         let mut scratch = gate_state(st, key);
         scratch.cb_known.insert(key);
         scratch.cb_params.insert(key, vec![param]);
@@ -44,7 +44,7 @@ impl Checker<'_> {
         {
             scratch.gate_round_records.insert(local);
         }
-        let flow = self.walk_gate_closure(&mut scratch, body, key, &mut memo.walks_left)?;
+        let flow = self.walk_gate_closure(&mut scratch, body, key, memo)?;
         memo.closures.insert(cache_key, flow);
         Some(flow)
     }
@@ -54,17 +54,75 @@ impl Checker<'_> {
         scratch: &mut St<'_>,
         body: &Expr,
         key: (usize, usize),
-        walks_left: &mut usize,
+        memo: &mut GateMemo,
     ) -> Option<Flow> {
         for _ in 0..MAX_ROUNDS {
-            if *walks_left == 0 {
-                break;
-            }
-            *walks_left -= 1;
+            memo.walk()?;
             scratch.changed_s = false;
             self.ex(scratch, body);
             if !scratch.changed_s {
                 return Some(Self::cb_closure_result(scratch, key));
+            }
+        }
+        None
+    }
+
+    /// Gives a named stopping function the same field-sensitive round input as a closure.
+    pub(super) fn gate_declared_result(
+        &self,
+        st: &St<'_>,
+        item: ItemRef,
+        input: GateInput,
+        ordinary: Flow,
+        memo: &mut GateMemo,
+    ) -> Option<Flow> {
+        let Origin::Module(module) = item.origin else {
+            return Some(ordinary);
+        };
+        let declaration = self.item(item);
+        let ItemKind::Fn(decl) = &declaration.kind else {
+            return Some(ordinary);
+        };
+        let [param] = decl.params.as_slice() else {
+            return Some(ordinary);
+        };
+        let cache_key = (item, input);
+        if let Some(known) = memo.declarations.get(&cache_key) {
+            return Some(*known);
+        }
+        if declaration.span.end.saturating_sub(declaration.span.start) > MAX_GATE_CAPTURE_BYTES {
+            return None;
+        }
+        let mut scratch = St::new(
+            module,
+            st.results,
+            st.module_bindings,
+            st.global,
+            st.global.packages[module.0],
+        );
+        let local = self.pattern_local(&scratch, param.name.span)?;
+        let (s, q) = input.param?;
+        scratch.add_local(local, s, q);
+        scratch.gate_round_records.insert(local);
+        let flow = self.walk_gate_declaration(&mut scratch, decl, memo)?;
+        memo.declarations.insert(cache_key, flow);
+        Some(flow)
+    }
+
+    fn walk_gate_declaration(
+        &self,
+        st: &mut St<'_>,
+        decl: &FnDecl,
+        memo: &mut GateMemo,
+    ) -> Option<Flow> {
+        for _ in 0..MAX_ROUNDS {
+            memo.walk()?;
+            st.changed_s = false;
+            st.returned.push(Flow::CLEAN);
+            let body = self.lint_body(st, &decl.body, decl.where_.as_ref());
+            let ret = st.returned.pop().unwrap_or(Flow::ALL);
+            if !st.changed_s {
+                return Some(body | ret);
             }
         }
         None
@@ -85,7 +143,7 @@ fn gate_state<'a>(parent: &St<'a>, (start, end): (usize, usize)) -> St<'a> {
     let mut scratch = St::new(
         parent.module,
         parent.results,
-        parent.binds,
+        parent.module_bindings,
         parent.global,
         parent.package,
     );

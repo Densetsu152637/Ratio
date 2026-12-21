@@ -473,6 +473,7 @@ impl Checker<'_> {
         params: &[ast::Param],
         body: &ast::Block,
     ) -> Flow {
+        let propagation = st.begin_propagation();
         for p in params {
             if let Some(d) = &p.default {
                 self.ex(st, d);
@@ -484,10 +485,8 @@ impl Checker<'_> {
                 st.add_local(l, f.s, f.q);
             }
         }
-        let first_propagation = st.propagation_sites.len();
         self.closure_body(st, e, |this, st| this.lint_block(st, body));
-        // A function's body does not contribute source keys to the surrounding expression.
-        st.propagation_sites.truncate(first_propagation);
+        st.discard_propagation(propagation);
         Flow::CLEAN
     }
 

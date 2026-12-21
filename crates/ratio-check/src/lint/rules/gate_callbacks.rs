@@ -6,9 +6,9 @@ use ratio_syntax::Span;
 use ratio_syntax::ast::{Expr, ExprKind, FieldInit, Lit};
 
 use crate::check::Checker;
-use crate::lint::{MAX_WALKS_PER_ITEM, St, bare, span_key, stated};
+use crate::lint::{MAX_ROUNDS, MAX_WALKS_PER_ITEM, St, bare, span_key, stated};
 use crate::stated::{Dep, Flow, Row};
-use crate::tables::{Key, LocalId, Res};
+use crate::tables::{ItemRef, Key, LocalId, Res};
 use crate::types::Ty;
 
 use super::Call;
@@ -19,6 +19,8 @@ type Bits = (Dep, Dep);
 
 /// Additional work in one reporting walk. Exhaustion leaves the gate's result unknown.
 const MAX_GATE_VISITS: usize = 4_096;
+/// A fixed allowance per gate keeps a large gate from blocking later simple findings.
+const GATE_START_VISITS: usize = 32;
 const MAX_GATE_CAPTURE_BYTES: usize = 128 * 1024;
 
 /// The callback positions of a gate argument. Immutable locals keep this shape so we can
@@ -71,6 +73,9 @@ struct GateQuery {
 pub(in crate::lint) struct GateMemo {
     bindings: HashMap<(LocalId, GateQuery), Flow>,
     closures: HashMap<((usize, usize), GateInput), Flow>,
+    declarations: HashMap<(ItemRef, GateInput), Flow>,
+    start_visits: usize,
+    start_walks: usize,
     visits_left: usize,
     walks_left: usize,
     capture_bytes: usize,
@@ -81,11 +86,35 @@ impl Default for GateMemo {
         Self {
             bindings: HashMap::new(),
             closures: HashMap::new(),
+            declarations: HashMap::new(),
+            start_visits: 0,
+            start_walks: 0,
             visits_left: MAX_GATE_VISITS,
             walks_left: MAX_WALKS_PER_ITEM,
             capture_bytes: MAX_GATE_CAPTURE_BYTES,
         }
     }
+}
+
+impl GateMemo {
+    fn start_gate(&mut self) {
+        self.start_visits = GATE_START_VISITS;
+        self.start_walks = MAX_ROUNDS;
+    }
+
+    fn visit(&mut self) -> Option<()> {
+        spend(&mut self.start_visits, &mut self.visits_left)
+    }
+
+    fn walk(&mut self) -> Option<()> {
+        spend(&mut self.start_walks, &mut self.walks_left)
+    }
+}
+
+fn spend(start: &mut usize, shared: &mut usize) -> Option<()> {
+    let budget = if *start > 0 { start } else { shared };
+    *budget = budget.checked_sub(1)?;
+    Some(())
 }
 
 impl Checker<'_> {
@@ -109,6 +138,7 @@ impl Checker<'_> {
             return;
         };
         let mut memo = std::mem::take(&mut st.gate_memo);
+        memo.start_gate();
         let flow = if st.unsettled {
             None
         } else {
@@ -174,10 +204,8 @@ impl Checker<'_> {
         query: GateQuery,
         memo: &mut GateMemo,
     ) -> Option<Flow> {
-        if memo.visits_left == 0 {
-            return None;
-        }
-        let value = self.gate_value(arg, 0, &mut memo.capture_bytes);
+        let mut capture_bytes = MAX_GATE_CAPTURE_BYTES;
+        let value = self.gate_value(arg, 0, &mut capture_bytes);
         self.gate_result(st, &value, query, 0, memo)
     }
 
@@ -264,10 +292,10 @@ impl Checker<'_> {
         depth: usize,
         memo: &mut GateMemo,
     ) -> Option<Flow> {
-        if depth >= self.max_depth || memo.visits_left == 0 {
+        if depth >= self.max_depth {
             return None;
         }
-        memo.visits_left -= 1;
+        memo.visit()?;
         match value {
             GateValue::Absent => Some(Flow::CLEAN),
             GateValue::Closure { key, body } => {
@@ -314,8 +342,23 @@ impl Checker<'_> {
             memo.bindings.insert(key, flow);
             Some(flow)
         } else {
-            let params = query.input.param.as_ref().map(std::slice::from_ref);
-            Some(self.cb_named_result(st, span, params))
+            let input = query.input;
+            let params = input.param.as_ref().map(std::slice::from_ref);
+            let ordinary = self.cb_named_result(st, span, params);
+            if input.clean_counter
+                && !ordinary.choice().is_empty()
+                && let Some(Res::Item(item)) = self.table_of(st.module).res.get(&Key::from(span))
+            {
+                let clean_param = [(Dep::NONE, Dep::NONE)];
+                if self.cb_named_result(st, span, Some(&clean_param)).s.is_stated() {
+                    // The whole-record summary already proves a source other than the score.
+                    Some(ordinary)
+                } else {
+                    self.gate_declared_result(st, *item, input, ordinary, memo)
+                }
+            } else {
+                Some(ordinary)
+            }
         }
     }
 }
