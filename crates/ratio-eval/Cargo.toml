@@ -9,6 +9,8 @@ publish = false
 description = "Ratio's core interpreter (stage 6): the prepared form, values with secrecy labels, and the evaluator of the pure language"
 
 [features]
+# Opt-in end-to-end test-only checked-token prototype.
+r6-token-pilot = ["ratio-ir/r6-token-pilot", "ratio-check/r6-token-pilot"]
 # The host contract suite (`ratio_eval::host_tests`), for hosts in other crates to run.
 host-tests = []
 
