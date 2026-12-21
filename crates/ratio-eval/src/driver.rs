@@ -44,10 +44,10 @@ use ratio_ir::Loc;
 
 use crate::error::{Class as ErrClass, RtError};
 use crate::fork::{Fence, ForkInfo, ForkKind, Joined, TimeoutScope};
-use crate::frame::{Amounts, BudgetKind, Ledgers, NodeId, Reservation};
+use crate::frame::{Amounts, BudgetKind, FrameCtx, Ledgers, NodeId, Reservation};
 use crate::host::bridge::{self, Call};
 use crate::host::{
-    CancelClass, CancelOutcome, EffectKey, Guard, Host, HostError, HostFuture, ToolClass,
+    CancelClass, CancelOutcome, EffectKey, Guard, Host, HostError, HostFuture, RatioEvent, ToolClass,
 };
 use crate::machine::{CancelToken, EffectRequest, Machine, Outcome, Suspend};
 use crate::tape::{Event, Tape};
@@ -56,6 +56,11 @@ use crate::value::Value;
 mod admission;
 mod call;
 mod control;
+mod resume_approval;
+mod resume_barrier;
+mod resume_decisions;
+mod resume_reissue;
+mod resume_resolve;
 mod stream;
 mod tasks;
 
@@ -141,6 +146,8 @@ enum State {
     Pool(crate::pool::Waiter),
     /// A frame close the fence holds.
     Fenced(NodeId),
+    /// Waiting without width at the replay barrier.
+    ResumeWait,
     /// Waiting for its construct's branches.
     Parked,
     Done(Outcome),
@@ -216,7 +223,29 @@ impl ForkRun {
     }
 }
 
+enum DeferredSuspension {
+    Dispatch(Suspend),
+    Call(EffectRequest),
+    Reissue(EffectRequest),
+    Answer(EffectRequest, Result<Value, HostError>),
+    OpenCall {
+        request: EffectRequest,
+        call: Call,
+        reservations: Vec<(String, Reservation)>,
+        cancel_scope: Option<u32>,
+    },
+}
+
+struct HeldOutput {
+    task: TaskId,
+    task_count: usize,
+    frame: FrameCtx,
+    event: RatioEvent,
+}
+
 struct Task {
+    resume_wait: Option<DeferredSuspension>,
+    resume_new_scopes: HashSet<u32>,
     machine: Option<Machine>,
     parent: Option<TaskId>,
     index: u32,
@@ -253,6 +282,8 @@ struct Task {
 impl Task {
     fn new(machine: Option<Machine>, parent: Option<TaskId>, index: u32, node: NodeId) -> Task {
         Task {
+            resume_wait: None,
+            resume_new_scopes: HashSet::new(),
             machine,
             parent,
             index,
@@ -289,6 +320,9 @@ struct Scheduler {
     tape: Option<Arc<dyn Tape>>,
     finished: Option<Finished>,
     started: Instant,
+    elapsed_before: Duration,
+    resume_decisions: resume_decisions::ResumeDecisions,
+    resume_outputs: Vec<HeldOutput>,
     /// The latest time recorded on the tape (`timer`, `sleep`), in microseconds since
     /// `started`.
     tape_us: u64,
@@ -369,6 +403,9 @@ impl Evaluation {
                 tape: None,
                 finished: None,
                 started,
+                elapsed_before: Duration::ZERO,
+                resume_decisions: resume_decisions::ResumeDecisions::default(),
+                resume_outputs: Vec::new(),
                 tape_us: 0,
                 yields: 0,
                 abort: None,
@@ -424,6 +461,7 @@ impl Evaluation {
                 t.frame_room(path)
             })));
         }
+        self.s.elapsed_before = tape.elapsed_before();
         self.s.tape = Some(tape);
         self.reshare();
         self
@@ -651,7 +689,11 @@ impl Scheduler {
             }
             if self.cancel.is_cancelled() && !self.cancel_seen {
                 self.cancel_seen = true;
-                self.cancel_task(0);
+                if self.resuming() {
+                    self.abort = Some(self.cancelled_error(0));
+                } else {
+                    self.cancel_task(0);
+                }
             }
             self.cancel.register(cx.waker());
             if self.abort.is_none()
@@ -659,10 +701,27 @@ impl Scheduler {
             {
                 self.abort = Some(self.fault(0, &msg));
             }
+            if self.abort.is_some() && self.finish() {
+                continue;
+            }
+            self.try_resume_switch();
+            if self.abort.is_some() && self.finish() {
+                continue;
+            }
+            if self.resuming() && self.resume_state_reads_pending()
+                && let Some(key) = self.tape.as_ref().and_then(|tape| tape.first_unreached())
+            {
+                let message = format!("the resume prefix is missing startup state before {key}");
+                self.abort = Some(self.diverged(0, &message, Loc::default()));
+                continue;
+            }
             let mut progressed = self.poll_waits(cx);
             progressed |= self.admit();
             let (ran, yielded) = self.run_ready(cx);
             progressed |= ran;
+            if self.try_resume_switch() {
+                continue;
+            }
             if self.finish() {
                 continue;
             }
@@ -672,6 +731,17 @@ impl Scheduler {
                 return Poll::Pending;
             }
             if !progressed {
+                if self.resuming()
+                    && self.resume_quiescent()
+                    && let Some(key) = self.tape.as_ref().and_then(|tape| tape.first_unreached())
+                {
+                    if self.release_resume_sleeps() {
+                        continue;
+                    }
+                    let message = format!("the resume prefix stalled before reaching {key}");
+                    self.abort = Some(self.diverged(0, &message, Loc::default()));
+                    continue;
+                }
                 if self.stalled() {
                     let e = if self.replaying() {
                         self.fault(
@@ -750,13 +820,224 @@ impl Scheduler {
         e
     }
 
+    fn resuming(&self) -> bool {
+        self.tape.as_ref().is_some_and(|tape| tape.resuming())
+    }
+
+    fn park_for_resume(&mut self, id: TaskId, suspension: Suspend) {
+        self.park_resume_wait(id, DeferredSuspension::Dispatch(suspension));
+    }
+
+    fn park_call_for_resume(&mut self, id: TaskId, request: EffectRequest) {
+        self.park_resume_wait(id, DeferredSuspension::Call(request));
+    }
+
+    fn park_open_for_resume(
+        &mut self,
+        id: TaskId,
+        request: EffectRequest,
+        call: Call,
+        reservations: Vec<(String, Reservation)>,
+    ) {
+        let cancels = &self.tasks[id];
+        let cancel_scope = if cancels.cancelled {
+            Some(0)
+        } else {
+            cancels.scope_cancel
+        };
+        self.park_resume_wait(
+            id,
+            DeferredSuspension::OpenCall {
+                request,
+                call,
+                reservations,
+                cancel_scope,
+            },
+        );
+    }
+
+    fn park_resume_wait(&mut self, id: TaskId, suspension: DeferredSuspension) {
+        self.release_slot(id);
+        self.tasks[id].resume_wait = Some(suspension);
+        self.tasks[id].state = State::ResumeWait;
+    }
+
+    fn release_resume_parked(&mut self, id: TaskId) -> bool {
+        if !matches!(self.tasks[id].state, State::ResumeWait)
+            || matches!(self.tasks[id].resume_wait, Some(DeferredSuspension::OpenCall { .. }))
+        {
+            return false;
+        }
+        self.tasks[id].state = State::NeedSlot(None);
+        self.queue.insert((0, self.tasks[id].order.clone()), id);
+        true
+    }
+
+    /// Switch only after the tape is exhausted and replay answers already in flight settle.
+    fn try_resume_switch(&mut self) -> bool {
+        let Some(tape) = self.tape.clone().filter(|tape| tape.resuming()) else {
+            return false;
+        };
+        if self.abort.is_some()
+            || tape.divergence().is_some()
+            || tape.first_unreached().is_some()
+            || self.resume_inflight()
+        {
+            return false;
+        }
+        if let Err(message) = tape.switch_live() {
+            self.abort = Some(self.diverged(0, &message, Loc::default()));
+            return true;
+        }
+
+        if tape.resuming() || tape.replaying() {
+            self.abort = Some(self.diverged(
+                0,
+                "the tape stayed in replay after switching",
+                Loc::default(),
+            ));
+            return true;
+        }
+
+        self.apply_resume_decisions();
+        if self.abort.is_some() {
+            return true;
+        }
+        if let Err(message) = self.resolve_parked_resume_calls() {
+            self.abort = Some(self.diverged(0, &message, Loc::default()));
+            return true;
+        }
+        self.deliver_resume_answers();
+        if self.abort.is_some() {
+            return true;
+        }
+        self.activate_resume_caches();
+        if self.abort.is_some() {
+            return true;
+        }
+        for id in 0..self.tasks.len() {
+            if matches!(self.tasks[id].state, State::Parked) {
+                self.maybe_join(id);
+            }
+        }
+        self.activate_resume_timers();
+        for id in 0..self.tasks.len() {
+            let inherited = self.tasks[id].parent.and_then(|parent| self.deadline(parent));
+            self.tasks[id].inherited = inherited;
+        }
+        for held in std::mem::take(&mut self.resume_outputs) {
+            tape.output(&held.event);
+            if let Err(error) = self.host.emit(&held.frame, held.event) {
+                self.abort = Some(self.rt(held.task, error, Loc::default()));
+                return true;
+            }
+        }
+        for id in 0..self.tasks.len() {
+            self.release_resume_parked(id);
+        }
+        true
+    }
+
+    /// Apply recovered results at the switch. Setting a machine's result does
+    /// not run the machine; the task still waits to regain width.
+    fn deliver_resume_answers(&mut self) {
+        for id in 0..self.tasks.len() {
+            match self.tasks[id].resume_wait.take() {
+                Some(DeferredSuspension::Answer(request, result)) => {
+                    self.finish_effect_answer(id, &request, result);
+                    self.tasks[id].state = State::ResumeWait;
+                }
+                Some(wait @ DeferredSuspension::OpenCall { .. }) => {
+                    self.tasks[id].resume_wait = Some(wait);
+                    self.abort = Some(self.diverged(
+                        id,
+                        "an interrupted call was left unresolved at the switch",
+                        Loc::default(),
+                    ));
+                    return;
+                }
+                wait => self.tasks[id].resume_wait = wait,
+            }
+        }
+    }
+
+    /// Admissions and ready slices have already been tried. Only an actual
+    /// outstanding operation can wake the replay without releasing a parked sleep.
+    fn resume_quiescent(&self) -> bool {
+        !self.resume_inflight()
+            && !self.tasks.iter().any(|task| {
+                matches!(task.state, State::Pool(_) | State::Sleep(_))
+                    || task.scopes.iter().any(|(_, _, timer)| timer.is_some())
+            })
+    }
+
+    fn resume_inflight(&self) -> bool {
+        !self.drains.is_empty()
+            || !self.abandoned.is_empty()
+            || self.tasks.iter().any(|task| {
+                matches!(
+                    task.state,
+                    State::Effect(_) | State::Streaming | State::Waiting(_)
+                )
+            })
+    }
+
+    fn hold_resume_output(
+        &mut self,
+        id: TaskId,
+        frame: &FrameCtx,
+        event: RatioEvent,
+    ) -> Result<(), HostError> {
+        let tape = self.tape.as_ref().expect("resume has a tape");
+        match tape.resume_output(&event) {
+            Ok(true) => {}
+            Ok(false) => self.resume_outputs.push(HeldOutput {
+                task: id,
+                task_count: self.tasks.len(),
+                frame: frame.clone(),
+                event,
+            }),
+            Err(message) => {
+                self.abort = Some(self.diverged(id, &message, Loc::default()));
+                return Err(HostError::Invalid { message });
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_cancelled_resume_outputs(&mut self, already_cancelled: &HashSet<TaskId>) {
+        self.resume_outputs.retain(|held| {
+            !self.tasks[held.task].cancelled || already_cancelled.contains(&held.task)
+        });
+    }
+
+    fn drop_earlier_resume_outputs(&mut self, id: TaskId, previous: usize) {
+        let tasks = &self.tasks;
+        let mut index = 0;
+        self.resume_outputs.retain(|held| {
+            let prior = index < previous;
+            index += 1;
+            if !prior {
+                return true;
+            }
+            let mut branch = id;
+            while branch >= held.task_count {
+                let Some(parent) = tasks[branch].parent else {
+                    break;
+                };
+                branch = parent;
+            }
+            held.task != branch
+        });
+    }
+
     fn replaying(&self) -> bool {
         self.tape.as_ref().is_some_and(|t| t.replaying())
     }
 
     fn record(&self, ev: Event) {
         if let Some(t) = &self.tape
-            && !t.replaying()
+            && (t.resuming() || !t.replaying())
         {
             t.record(ev);
         }
@@ -768,7 +1049,12 @@ impl Scheduler {
         let mut progressed = self.poll_abandoned(cx);
         progressed |= self.poll_drains(cx);
         for id in 0..self.tasks.len() {
+            let progress = self.resume_progress(id);
+            let held = self.resume_outputs.len();
             progressed |= self.poll_task(id, cx);
+            if self.resume_progress(id) != progress {
+                self.drop_earlier_resume_outputs(id, held);
+            }
         }
         progressed
     }
@@ -1036,10 +1322,51 @@ impl Scheduler {
             if !matches!(self.tasks[id].state, State::Ready) {
                 continue;
             }
+            let resuming = self.resuming();
+            if resuming
+                && !self.resume_inflight()
+                && self.tape.as_ref().is_some_and(|tape| tape.first_unreached().is_none())
+            {
+                break;
+            }
+
+            ran = true;
+            match self.tasks[id].resume_wait.take() {
+                Some(DeferredSuspension::Call(request) | DeferredSuspension::Reissue(request)) => {
+                    self.restart_parked_call(id, request, cx);
+                    continue;
+                }
+                Some(DeferredSuspension::Answer(request, result)) => {
+                    self.finish_effect_answer(id, &request, result);
+                    continue;
+                }
+                Some(DeferredSuspension::Dispatch(Suspend::FrameOpen(_))) if !resuming => {
+                    if let Some(machine) = self.tasks[id].machine.as_mut() {
+                        machine.set_resuming(false);
+                        machine.resume_frame_open();
+                    }
+                }
+                Some(DeferredSuspension::Dispatch(suspension)) => {
+                    yielded |= self.dispatch(id, suspension, cx);
+                    continue;
+                }
+                Some(wait @ DeferredSuspension::OpenCall { .. }) => {
+                    self.park_resume_wait(id, wait);
+                    self.abort = Some(self.diverged(
+                        id,
+                        "an interrupted call was queued before resolution",
+                        Loc::default(),
+                    ));
+                    break;
+                }
+                None => {}
+            }
             let Some(mut m) = self.tasks[id].machine.take() else {
                 continue;
             };
-            ran = true;
+            let progress = self.resume_progress(id);
+            let held = self.resume_outputs.len();
+            m.set_resuming(resuming);
             let s = m.run();
             self.tasks[id].machine = Some(m);
             self.sync_scopes(id);
@@ -1048,8 +1375,18 @@ impl Scheduler {
                 continue;
             }
             yielded |= self.dispatch(id, s, cx);
+            if self.resume_progress(id) != progress {
+                self.drop_earlier_resume_outputs(id, held);
+            }
         }
         (ran, yielded)
+    }
+
+    fn resume_progress(&self, id: TaskId) -> u64 {
+        self.tape
+            .as_ref()
+            .filter(|tape| tape.resuming())
+            .map_or(0, |tape| tape.resume_progress(&self.tasks[id].label))
     }
 
     /// An open stream's branch may only run its callbacks (which stream and log) and ask
@@ -1068,7 +1405,7 @@ impl Scheduler {
             Suspend::Yield | Suspend::Wait(_) | Suspend::Branches(_) | Suspend::Control(_) => true,
             Suspend::Effect(req) => stream::allowed_while_open(&bridge::classify(req)),
             Suspend::Done(_) => !open,
-            Suspend::Fence(_) => false,
+            Suspend::Fence(_) | Suspend::FrameOpen(_) => false,
         };
         if keep {
             return false;
@@ -1099,6 +1436,7 @@ impl Scheduler {
                 return true;
             }
             Suspend::Effect(req) => self.effect(id, req, cx),
+            open @ Suspend::FrameOpen(_) => self.park_for_resume(id, open),
             Suspend::Wait(w) => {
                 if self.replay_due(id).is_some() {
                     self.deliver_replay(id);
@@ -1125,8 +1463,11 @@ impl Scheduler {
         };
         let live = m.timeouts();
         let replaying = self.replaying();
+        let resume_tape = self.tape.clone().filter(|tape| tape.resuming());
         let now = self.host.now();
         let t = &mut self.tasks[id];
+        t.resume_new_scopes
+            .retain(|id| live.iter().any(|scope| scope.id == *id));
         t.scopes
             .retain(|(s, _, _)| live.iter().any(|l| l.id == s.id));
         let mut entered = Vec::new();
@@ -1135,21 +1476,33 @@ impl Scheduler {
                 continue;
             }
             let d = Duration::from_micros(u64::try_from(s.micros).unwrap_or(0));
-            let at = now + d;
+            let recorded = resume_tape
+                .as_ref()
+                .and_then(|tape| tape.timer_entered(&t.label, s.id));
+            let at = if let Some(start) = recorded {
+                self.started
+                    .checked_add(start.saturating_add(d).saturating_sub(self.elapsed_before))
+                    .unwrap_or(self.started)
+            } else {
+                if resume_tape.is_some() {
+                    t.resume_new_scopes.insert(s.id);
+                }
+                now.checked_add(d).unwrap_or(now)
+            };
             // Replay ignores deadlines: a timeout fires where the tape says.
             let timer = (!replaying).then(|| self.host.timer(at));
-            entered.push(s.id);
+            entered.push((s.id, recorded));
             t.scopes.push((s, at, timer));
         }
         // Each scope entered, with when (version 10): a resumed turn measures it from there.
-        if !entered.is_empty() && !replaying {
+        if !entered.is_empty() && (!replaying || resume_tape.is_some()) {
             let branch = self.tasks[id].label.to_string();
             let us = self.tape_us(now);
-            for scope in entered {
+            for (scope, recorded) in entered {
                 self.record(Event::Timer {
                     branch: branch.clone(),
                     scope,
-                    us,
+                    us: recorded.map_or(us, |at| u64::try_from(at.as_micros()).unwrap_or(u64::MAX)),
                 });
             }
         }
@@ -1158,8 +1511,10 @@ impl Scheduler {
     /// The time `now` as the tape records it: microseconds since the turn started, never
     /// before a time recorded earlier (a host's clock is not trusted to be monotonic).
     pub(super) fn tape_us(&mut self, now: Instant) -> u64 {
-        let us = u64::try_from(now.saturating_duration_since(self.started).as_micros())
-            .unwrap_or(u64::MAX);
+        let elapsed = self
+            .elapsed_before
+            .saturating_add(now.saturating_duration_since(self.started));
+        let us = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
         self.tape_us = self.tape_us.max(us);
         self.tape_us
     }
@@ -1172,7 +1527,10 @@ impl Scheduler {
                 .scope
                 .budget
                 .wall
-                .map(|us| self.started + Duration::from_micros(us))
+                .map(|us| {
+                    let remaining = Duration::from_micros(us).saturating_sub(self.elapsed_before);
+                    self.started.checked_add(remaining).unwrap_or(self.started)
+                })
         });
         [own, t.inherited, wall].into_iter().flatten().min()
     }
@@ -1202,10 +1560,12 @@ impl Scheduler {
     /// Delivers a recorded cancellation (replay): the task is at a suspension, its effect (if
     /// any) not started.
     fn deliver_replay(&mut self, id: TaskId) {
-        if self.replay_due(id).is_some() {
+        let due = self.replay_due(id);
+        if let Some(scope) = due {
+            self.consume_resume_cancellation(id, scope);
             self.abandon_stream(id);
         }
-        match self.replay_due(id) {
+        match due {
             Some(0) => {
                 self.tasks[id].cancelled = true;
                 self.tasks[id].state = State::Ready;
@@ -1224,6 +1584,20 @@ impl Scheduler {
             }
             None => {}
         }
+    }
+
+    fn consume_resume_cancellation(&self, id: TaskId, scope: u32) {
+        if !self.resuming() {
+            return;
+        }
+        let branch = self.tasks[id].label.to_string();
+        let (effects, steps) = self.point(id);
+        let event = if scope == 0 {
+            Event::CancelPoint { branch, effects, steps }
+        } else {
+            Event::TimeoutFired { branch, scope, effects, steps }
+        };
+        self.record(event);
     }
 
     // ---- effects: see `call` ----
@@ -1346,10 +1720,19 @@ impl Scheduler {
             self.abort = Some(self.diverged(id, &msg, loc));
             return;
         }
+        self.finish_effect_answer(id, &f.req, result);
+    }
+
+    fn finish_effect_answer(
+        &mut self,
+        id: TaskId,
+        req: &EffectRequest,
+        result: Result<Value, HostError>,
+    ) {
         // A plain `model.chat` was taped as the host's reply facts: the program gets the
         // `ModelReply` built from them.
         let result = match result {
-            Ok(v) if &*f.req.builtin == "model.chat" => {
+            Ok(v) if &*req.builtin == "model.chat" => {
                 let reply = bridge::value_response(&v);
                 let model = v
                     .field("model")
@@ -1357,27 +1740,27 @@ impl Scheduler {
                     .unwrap_or_default();
                 crate::ratio_tools::note_repeats(
                     self.machine_of(id).shared(),
-                    &f.req,
+                    req,
                     &reply.tool_calls,
                 );
                 crate::model::chat_reply_value(self.machine_of(id).prepared(), &reply, &model)
             }
             // A typed tool answer (`HOST_API_VERSION` 5) was taped as the host gave it: the
             // program gets its `ToolResult`s, paired with the calls by id.
-            Ok(v) if returns_tool_result(&f.req.builtin) => self.tool_answer(id, &f.req, v),
+            Ok(v) if returns_tool_result(&req.builtin) => self.tool_answer(id, req, v),
             // A commitments answer was taped as the host gave it: the program gets its
             // `Commitment`s, those outside the frame's read keys dropped (R-HL/S8).
-            Ok(v) if f.req.builtin.starts_with("commitments.") => {
+            Ok(v) if req.builtin.starts_with("commitments.") => {
                 crate::commitments::program_value(
                     self.machine_of(id).prepared(),
-                    &f.req.frame.scope.commitments,
-                    &f.req.builtin,
+                    &req.frame.scope.commitments,
+                    &req.builtin,
                     &v,
                 )
             }
             other => other,
         };
-        let r = result.map_err(|e| self.rt(id, e, loc));
+        let r = result.map_err(|e| self.rt(id, e, req.loc));
         self.resume(id, r);
     }
 
@@ -1463,7 +1846,11 @@ impl Scheduler {
         // A timeout recorded at the point it parked fires once the construct ends; so does
         // the task's own cancellation recorded while it was parked (its branches are cancelled
         // at their own recorded points, and it is cancelled when it resumes, as recorded).
-        match self.replay_due(id) {
+        let due = self.replay_due(id);
+        if let Some(scope) = due {
+            self.consume_resume_cancellation(id, scope);
+        }
+        match due {
             Some(0) => self.tasks[id].cancelled = true,
             Some(scope) => {
                 self.tasks[id].scopes.retain(|(s, _, _)| s.id != scope);
@@ -1524,9 +1911,16 @@ impl Scheduler {
                 .as_ref()
                 .filter(|t| t.replaying())
                 .is_some_and(|t| t.skipped(&f.id, idx));
+            let skipped_event = skipped.then(|| Event::Skipped {
+                construct: f.id.to_string(),
+                index: idx,
+            });
             let (site, occ, node) = (f.info.site, f.info.occurrence, f.info.frame.node);
             if !skipped {
                 f.live += 1;
+            }
+            if let Some(event) = skipped_event {
+                self.record(event);
             }
             let mut order = self.tasks[p].order.clone();
             order.extend([site, occ, idx]);
@@ -1569,6 +1963,7 @@ impl Scheduler {
             self.tasks[id].state = State::Done(outcome);
             return;
         };
+        let sequence = self.resume_completion_sequence(id);
         self.record_steps(id, steps);
         // Its frames are closed and its values are in the outcome: free the machine.
         self.tasks[id].machine = None;
@@ -1586,6 +1981,12 @@ impl Scheduler {
             Outcome::Returned(v) => Ok(v),
             Outcome::Raised(e) => Err(e),
         };
+        if self.defer_resume_completion(p, index, &r, was_cancelled, sequence) {
+            return;
+        }
+        let Some(f) = &mut self.tasks[p].fork else {
+            return;
+        };
         let fold = matches!(f.info.kind, ForkKind::Fold { .. });
         let mut cancel_rest = f.settle(index, &r, was_cancelled, replaying);
         if fold {
@@ -1595,9 +1996,6 @@ impl Scheduler {
             f.set_result(index, r);
         }
         if cancel_rest {
-            if let Some(f) = &mut self.tasks[p].fork {
-                f.closed = true;
-            }
             self.cancel_children(p);
         } else {
             self.queue_next(p);
@@ -1621,10 +2019,14 @@ impl Scheduler {
 
     /// Records the steps a branch took (checked against the tape in replay).
     fn record_steps(&mut self, id: TaskId, steps: u64) {
-        self.record(Event::Steps {
-            branch: self.tasks[id].label.to_string(),
-            steps,
-        });
+        let branch = self.tasks[id].label.to_string();
+        if !self.replaying()
+            || self.resuming()
+                && self.tape.as_ref().is_some_and(|tape| tape.step_total(&branch).is_none())
+        {
+            self.record(Event::Steps { branch, steps });
+            return;
+        }
         if let Some(t) = self.tape.as_ref().filter(|t| t.replaying())
             && let Err(msg) = t.check_steps(&self.tasks[id].label, steps)
         {
@@ -1633,6 +2035,9 @@ impl Scheduler {
     }
 
     fn cancel_children(&mut self, p: TaskId) {
+        if self.defer_resume_cancellation(p) {
+            return;
+        }
         let kids: Vec<TaskId> = self.tasks[p]
             .fork
             .as_mut()
@@ -1672,6 +2077,9 @@ impl Scheduler {
 
     /// When every started branch of `p`'s construct has ended, answers it.
     fn maybe_join(&mut self, p: TaskId) {
+        if self.has_resume_decisions(p) {
+            return;
+        }
         let Some(f) = &self.tasks[p].fork else {
             return;
         };
@@ -1867,13 +2275,21 @@ impl Scheduler {
                     m.cancel_branch(0);
                 }
             }
+            State::ResumeWait => {
+                self.cancel_resume_suspension(id, 0);
+                self.tasks[id].state = State::ResumeWait;
+                self.release_resume_parked(id);
+            }
             State::Parked => {
                 self.tasks[id].state = State::Parked;
                 self.cancel_children(id);
                 self.maybe_join(id);
             }
             // A parked task whose construct is done: it is cancelled when it resumes.
-            State::NeedSlot(j) => self.tasks[id].state = State::NeedSlot(j),
+            State::NeedSlot(j) => {
+                self.cancel_resume_suspension(id, 0);
+                self.tasks[id].state = State::NeedSlot(j);
+            }
             State::Done(o) => self.tasks[id].state = State::Done(o),
             // A waiter's cancellation ends only its wait; it unwinds once it has a slot.
             State::CacheWait => {
@@ -1892,6 +2308,37 @@ impl Scheduler {
                 }
             }
         }
+    }
+
+    fn cancel_resume_suspension(&mut self, id: TaskId, scope: u32) -> bool {
+        if let Some(DeferredSuspension::OpenCall { cancel_scope, .. }) =
+            self.tasks[id].resume_wait.as_mut()
+        {
+            // A branch cancellation supersedes any narrower scope. Keep the call and its
+            // reservations until the switch records its interrupted outcome.
+            if cancel_scope.is_none() || scope == 0 {
+                *cancel_scope = Some(scope);
+            }
+            return true;
+        }
+        let Some(wait) = self.tasks[id].resume_wait.take() else {
+            return false;
+        };
+        if let DeferredSuspension::Reissue(request) = wait {
+            // The preceding attempt was charged at the switch. This fresh attempt
+            // never reached admission or issuance.
+            self.record(Event::Ended {
+                key: request.key().to_string(),
+                outcome: "withdrawn".to_owned(),
+                digest: None,
+            });
+        }
+        if let Some(machine) = self.tasks[id].machine.as_mut() {
+            machine.set_resuming(false);
+            machine.resume_frame_open();
+            machine.cancel_branch(scope);
+        }
+        true
     }
 
     /// A branch cancelled before it started ends without running.
@@ -2095,6 +2542,11 @@ impl Scheduler {
                     m.cancel_branch(scope.id);
                 }
             }
+            State::ResumeWait => {
+                self.cancel_resume_suspension(id, scope.id);
+                self.tasks[id].state = State::ResumeWait;
+                self.release_resume_parked(id);
+            }
             State::Parked => {
                 self.tasks[id].state = State::Parked;
                 self.tasks[id].scope_cancel = Some(scope.id);
@@ -2103,7 +2555,9 @@ impl Scheduler {
             }
             State::NeedSlot(j) => {
                 self.tasks[id].state = State::NeedSlot(j);
-                self.tasks[id].scope_cancel = Some(scope.id);
+                if !self.cancel_resume_suspension(id, scope.id) {
+                    self.tasks[id].scope_cancel = Some(scope.id);
+                }
             }
             State::Done(o) => self.tasks[id].state = State::Done(o),
             State::CacheWait => {
@@ -2137,6 +2591,9 @@ impl Scheduler {
             // A divergence ends everything at once.
             self.finished = Some(self.finished_with(Outcome::Raised(e)));
             return true;
+        }
+        if self.resuming() {
+            return false;
         }
         let State::Done(o) = &self.tasks[0].state else {
             return false;
