@@ -163,6 +163,7 @@ struct Rules<'r, 'a> {
     depth: usize,
     work: u64,
     spent: bool,
+    gate_budget_exhausted: bool,
     seen_reasons: HashSet<String>,
     seen_model_stated_gates: HashSet<Key>,
 }
@@ -925,7 +926,7 @@ impl Visit for Rules<'_, '_> {
             return false;
         }
         self.expr_rules(e);
-        if let Some(span) = gates::gate(self.input, e) {
+        if !self.gate_budget_exhausted && let Some(span) = gates::gate(self.input, e) {
             self.model_stated_gate(span);
         }
         true
@@ -970,6 +971,7 @@ pub(crate) fn run(input: &Input<'_>) -> (Vec<Raw>, bool) {
         depth: 0,
         work: 0,
         spent: false,
+        gate_budget_exhausted: input.table.is_some_and(|table| table.gate_budget_exhausted),
         seen_reasons: HashSet::new(),
         seen_model_stated_gates: HashSet::new(),
     };
@@ -980,6 +982,9 @@ pub(crate) fn run(input: &Input<'_>) -> (Vec<Raw>, bool) {
         visit::walk_item(&mut rules, item);
         if rules.spent {
             break;
+        }
+        if rules.gate_budget_exhausted {
+            continue;
         }
         for span in decisions::decisions(input, item, &mut rules.work) {
             rules.model_stated_gate(span);
@@ -995,5 +1000,5 @@ pub(crate) fn run(input: &Input<'_>) -> (Vec<Raw>, bool) {
     }
     let mut out = rules.out;
     out.sort_by_key(|r| (r.span.start, r.span.end, r.code));
-    (out, rules.spent)
+    (out, rules.spent || rules.gate_budget_exhausted)
 }

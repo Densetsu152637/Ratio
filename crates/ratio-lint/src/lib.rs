@@ -251,7 +251,7 @@ fn notes(findings: &mut Vec<Finding>, spent: bool, span: Span, options: &Options
     if spent {
         notes.push((
             "W0903",
-            "the work budget ran out: the rest of this file was not linted",
+            "the work budget ran out: some lint checks were incomplete",
         ));
     }
     for (code, message) in notes {

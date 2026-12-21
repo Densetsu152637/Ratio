@@ -274,6 +274,6 @@ rules! {
      ""),
     ("W0903", "budget_spent", Warn, Syntax, None, None, "none",
      "the per-file work budget ran out",
-     "The rest of the file was not linted.",
+     "Some lint checks for the file were incomplete.",
      ""),
 }
