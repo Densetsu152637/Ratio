@@ -500,25 +500,12 @@ impl Machine {
         }
         // A dispatch of calls that include Ratio tools (R-HL/S1) runs as a routing task.
         if let Some(task) = self.route_task(name, &args, n.site) {
-            self.ctl.push(K::Task {
-                task,
-                class: Class::Const,
-                n: 0,
-                loc,
-            });
-            self.drive_task(p, Resume::Start);
-            return;
+            self.park_task(task, Class::Const, 0, loc);
+            return self.drive_task(p, Resume::Start);
         }
-        if &**name == "agents.delegate_as"
-            && !self.frames.top().ctx.scope.tools.allows("await_tasks")
+        if let Err(e) =
+            crate::model::agent_reports::check_delegate(p, &self.frames.top().ctx, name, loc)
         {
-            let e = raise(
-                p,
-                Kind::Denied("attenuation"),
-                "this frame lacks `await_tasks`",
-                Labels::NONE,
-                loc,
-            );
             return self.fail(e);
         }
         // A `model` or `think` built-in that asks a model runs as a task (stage 12).
@@ -537,14 +524,8 @@ impl Machine {
             loc,
         ) {
             Ok(Some(task)) => {
-                self.ctl.push(K::Task {
-                    task,
-                    class: Class::Const,
-                    n: 0,
-                    loc,
-                });
-                self.drive_task(p, Resume::Start);
-                return;
+                self.park_task(task, Class::Const, 0, loc);
+                return self.drive_task(p, Resume::Start);
             }
             Ok(None) => {}
             // The rendering a refused call did is paid for: at least its arguments'

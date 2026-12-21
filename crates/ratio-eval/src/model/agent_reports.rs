@@ -154,8 +154,8 @@ impl ReportTask {
         .map_err(|e| fault(&self.c, e, self.labels))
     }
 
-    fn decode(&mut self, cx: &Cx<'_>, report: Value) -> Result<TaskStep, RtError> {
-        let result = crate::json::decode(cx.p, cx.heap, &report, self.ty)
+    fn decode(&mut self, cx: &Cx<'_>, report: &Value) -> Result<TaskStep, RtError> {
+        let result = crate::json::decode(cx.p, cx.heap, report, self.ty)
             .map_err(|e| fault(&self.c, e, self.labels))?;
         let errors = match result {
             Ok(value) => return Ok(TaskStep::Done(value.with_labels(self.labels))),
@@ -186,7 +186,7 @@ impl Task for ReportTask {
                 self.state = State::Decode(report);
                 Ok(TaskStep::Charge(crate::ops::steps_for(work)))
             }
-            (State::Decode(report), Resume::Charged) => self.decode(cx, report),
+            (State::Decode(report), Resume::Charged) => self.decode(cx, &report),
             _ => Err(invalid(
                 &self.c,
                 "typed report resumed out of order",
@@ -194,6 +194,25 @@ impl Task for ReportTask {
             )),
         }
     }
+}
+
+/// Delegation needs permission to collect the report before starting its agent.
+pub(crate) fn check_delegate(
+    p: &crate::prepare::Prepared,
+    frame: &crate::frame::FrameCtx,
+    builtin: &str,
+    loc: ratio_ir::Loc,
+) -> Result<(), RtError> {
+    if builtin == "agents.delegate_as" && !frame.scope.tools.allows("await_tasks") {
+        return Err(crate::error::raise(
+            p,
+            crate::error::Kind::Denied("attenuation"),
+            "this frame lacks `await_tasks`",
+            Labels::NONE,
+            loc,
+        ));
+    }
+    Ok(())
 }
 
 /// The host must apply the complete decision over the supplied frame. Check the tool set,
