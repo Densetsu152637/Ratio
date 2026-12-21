@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::{Loaded, Prepared, interp, ir, names};
 
 /// One explicit user selection of a separately loaded authored candidate.
+#[derive(Clone, Copy)]
 pub struct AuthoredSlot<'a> {
     /// Slot module path and declaration name in the user package.
     pub slot: (&'a str, &'a str),
