@@ -76,9 +76,12 @@ pub(crate) mod open;
 mod prefix;
 pub mod reconciliation;
 mod recording_sink;
+mod resolver;
 mod resumable;
 #[cfg(test)]
 mod variant_tests;
+
+pub use resolver::{ApprovalResolution, InterruptedAnswer, Resolution, Resolver};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
