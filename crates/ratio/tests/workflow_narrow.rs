@@ -49,7 +49,7 @@ fn caps_below() -> EffectiveCaps { caps(2) }
 type Review = { title: Str }
 
 fn writer(mode: PermissionMode) -> Untrusted<Review> {
-  workflow.run({permissions: {mode}}, || workflow.agent({
+  workflow.run({permissions: {mode: mode}}, || workflow.agent({
     run: "run", phase: "review", label: "writer", profile: "critic", access: write,
   }, |opts| agents.delegate_as::<Review>("review the draft", opts: opts)))
 }
