@@ -1,5 +1,6 @@
 //! The walk of record fields, prompts and match arms.
 
+use ratio_syntax::Span;
 use ratio_syntax::ast::{self, Expr, ExprKind, FieldInit, PatternKind};
 
 use crate::analysis::Effects;
@@ -7,7 +8,7 @@ use crate::check::Checker;
 use crate::stated::{Dep, Flow};
 use crate::tables::{Key, PatRes, Res};
 
-use super::{St, diverges};
+use super::{Guard, St, diverges};
 
 impl Checker<'_> {
     pub(super) fn fields(&self, st: &mut St<'_>, fields: &[FieldInit]) -> Flow {
@@ -71,7 +72,7 @@ impl Checker<'_> {
         else_: Option<&ast::PromptBody>,
     ) -> Flow {
         let (gd, gm, gf) = self.cond(st, cond);
-        let inner = Self::guarded(st, (gd, gm), |st| {
+        let inner = Self::guarded(st, Guard::when((gd, gm), cond.span), |st| {
             Self::sguarded(st, gf.choice(), |st| {
                 let a = self.prompt(st, then);
                 match else_ {
@@ -170,7 +171,7 @@ impl Checker<'_> {
     pub(super) fn arms(
         &self,
         st: &mut St<'_>,
-        scrutinee: Flow,
+        (scrutinee, subject): (Flow, Option<Span>),
         (choice, bind): (Dep, Dep),
         arms: &[ast::Arm],
     ) -> Flow {
@@ -188,7 +189,15 @@ impl Checker<'_> {
             };
             let by = choice | guard.map_or(Dep::NONE, |(_, _, f)| f.choice());
             let v = Self::sguarded(st, by, |st| match pushed {
-                Some(g) => Self::guarded(st, g, |st| self.ex(st, &arm.body)),
+                Some((derived, model_only)) => {
+                    let guard = Guard {
+                        derived,
+                        model_only,
+                        subject: if catch_all { None } else { subject.map(Key::from) },
+                        condition: arm.guard.as_ref().map(|g| Key::from(g.span)),
+                    };
+                    Self::guarded(st, guard, |st| self.ex(st, &arm.body))
+                }
                 None => self.ex(st, &arm.body),
             });
             d |= if diverges(&arm.body) {
