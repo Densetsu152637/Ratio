@@ -112,9 +112,7 @@ fn gate_levels_respect_cli_config_and_item_allows() {
     }
 }
 
-#[test]
-fn gate_callback_budget_exhaustion_is_reported_once() {
-    let package = Package::new("model-stated-gate-budget");
+fn callback_budget_source() -> String {
     let mut source = String::from(
         r#"fn check_many() -> CheckReport {
   let clean: Check<Int> = { name: "passes", run: |n: Int| n > 0 }
@@ -124,7 +122,14 @@ fn gate_callback_budget_exhaustion_is_reported_once() {
     // Reuse one check to exceed the callback-provenance budget with a small source file.
     source.push_str(&"    clean,\n".repeat(4096));
     source.push_str("    clean\n  ])\n}\n");
-    fs::write(package.0.join("main.ratio"), source).expect("write lint budget fixture");
+    source
+}
+
+#[test]
+fn gate_callback_budget_exhaustion_is_reported_once() {
+    let package = Package::new("model-stated-gate-budget");
+    fs::write(package.0.join("main.ratio"), callback_budget_source())
+        .expect("write lint budget fixture");
 
     let output = package.lint(&["--deny", "model_stated_gate"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -132,6 +137,48 @@ fn gate_callback_budget_exhaustion_is_reported_once() {
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
     assert!(stderr.is_empty(), "{stderr}");
     assert!(!stdout.contains(r#""code":"W0201""#), "{stdout}");
+    let budget_diagnostics = stdout.matches(r#""code":"W0903""#).count();
+    assert_eq!(budget_diagnostics, 1, "{stdout}");
+}
+
+#[test]
+fn independent_stated_gate_still_fails_when_callback_budget_runs_out() {
+    let package = Package::new("model-stated-gate-budget-with-decision");
+    let mut source = callback_budget_source();
+    source.push_str(
+        r#"
+type Reply = { pass: Bool }
+enum Attempt { Accept, Retry }
+
+fn choose(p: Prompt) -> Attempt {
+  let r = model.generate_as::<Reply>(p)
+  if r.pass { Attempt.Accept } else { Attempt.Retry }
+}
+"#,
+    );
+    let decision_line = source
+        .lines()
+        .position(|line| line.trim_start().starts_with("if r.pass"))
+        .expect("locate the independent decision")
+        + 1;
+    fs::write(package.0.join("main.ratio"), source).expect("write mixed lint budget fixture");
+
+    let output = package.lint(&["--deny", "model_stated_gate"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+
+    let gates: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.contains(r#""code":"W0201""#))
+        .collect();
+    assert_eq!(gates.len(), 1, "{stdout}");
+    assert!(gates[0].contains(r#""level":"deny""#), "{stdout}");
+    assert!(
+        gates[0].contains(&format!("\"line\":{decision_line},")),
+        "{stdout}"
+    );
     let budget_diagnostics = stdout.matches(r#""code":"W0903""#).count();
     assert_eq!(budget_diagnostics, 1, "{stdout}");
 }
