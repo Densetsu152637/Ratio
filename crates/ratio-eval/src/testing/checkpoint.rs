@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use super::{
     Attempts, DeclaredTools, EffectKey, History, Kind, Record, TestingHost, ToolQueues, invalid, lock,
 };
-use crate::host::HostError;
+use crate::host::{Host, HostError, WallClock};
 use crate::scripted::ScriptCheckpoint;
 
 #[derive(Clone)]
@@ -16,6 +16,20 @@ pub(super) struct Checkpoint {
     tools: ToolFixtures,
     fixture_bytes: u64,
     update_golden: bool,
+    wall_reads: u64,
+    after_cache_done: u64,
+}
+
+impl Checkpoint {
+    // A successful cache_done is appended before the driver updates the cache. Keep
+    // only those wall reads with this cut, omitting the next event's own sample.
+    pub(super) fn finish_cache_done(&mut self, wall_reads: u64, next_reads_wall: bool) -> Option<()> {
+        self.after_cache_done = wall_reads
+            .checked_sub(self.wall_reads)?
+            .checked_sub(u64::from(next_reads_wall))
+            .filter(|&reads| reads <= 2)?;
+        Some(())
+    }
 }
 
 /// Share tool queues with the recorder until a declaration or call changes them.
@@ -48,6 +62,8 @@ impl TestingHost {
             tools,
             fixture_bytes: self.fixture_bytes.load(Ordering::SeqCst),
             update_golden: self.update_golden || self.simulated_goldens.is_some(),
+            wall_reads: self.fixture_wall_reads(),
+            after_cache_done: self.after_cache_done.load(Ordering::Relaxed),
         }
     }
 
@@ -64,6 +80,10 @@ impl TestingHost {
         self.simulated_goldens = checkpoint
             .update_golden
             .then(|| Mutex::new(std::collections::HashMap::new()));
+        self.wall_reads
+            .store(checkpoint.wall_reads, Ordering::Relaxed);
+        self.after_cache_done
+            .store(checkpoint.after_cache_done, Ordering::Relaxed);
         self.audit = Some(Arc::new(Attempts::from_history(&checkpoint.attempts)));
         self.restore_prompts(&checkpoint.attempts);
     }
@@ -79,6 +99,33 @@ impl TestingHost {
         if self.replaying_prefix.swap(false, Ordering::AcqRel) {
             self.cache_reactivation.store(true, Ordering::Release);
         }
+    }
+
+    pub(super) fn fixture_wall_reads(&self) -> u64 {
+        self.wall_reads.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn fixture_wall_clock(&self) -> WallClock {
+        if self.replaying_prefix.load(Ordering::Acquire) {
+            // The tape supplies language clock answers. Cache reconstruction may also
+            // consult the host, but the fixture's clock is already at the cut.
+            return self.inner.peek_wall_clock();
+        }
+        if self.cache_reactivation.swap(false, Ordering::AcqRel) {
+            // The activation sample itself is bookkeeping. An immediate cache_done
+            // cut still owes the live record's post-event reads. Their last
+            // sample is the base for the restored cache expiration.
+            let reads = self.after_cache_done.swap(0, Ordering::Relaxed);
+            let mut reading = self.inner.peek_wall_clock();
+            for _ in 0..reads {
+                reading = self.inner.wall_clock();
+            }
+            self.wall_reads.fetch_add(reads, Ordering::Relaxed);
+            return reading;
+        }
+        let reading = self.inner.wall_clock();
+        self.wall_reads.fetch_add(1, Ordering::Relaxed);
+        reading
     }
 
     pub(super) fn prefix_prompts(&self) -> Option<&History> {

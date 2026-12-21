@@ -72,6 +72,8 @@ fn invalid(message: impl Into<String>) -> HostError {
 // ---- the testing host ----
 
 mod checkpoint;
+#[cfg(test)]
+mod clock_tests;
 mod ledger;
 
 use ledger::{Attempts, History, Kind};
@@ -138,6 +140,8 @@ pub struct TestingHost {
     prompt_history: Option<History>,
     replaying_prefix: AtomicBool,
     cache_reactivation: AtomicBool,
+    wall_reads: AtomicU64,
+    after_cache_done: AtomicU64,
     missing_prompt: AtomicBool,
     rec: Mutex<Record>,
     model_calls: AtomicU64,
@@ -188,6 +192,8 @@ impl TestingHost {
             prompt_history: None,
             replaying_prefix: AtomicBool::new(false),
             cache_reactivation: AtomicBool::new(false),
+            wall_reads: AtomicU64::new(0),
+            after_cache_done: AtomicU64::new(0),
             missing_prompt: AtomicBool::new(false),
             rec: Mutex::new(Record::default()),
             model_calls: AtomicU64::new(0),
@@ -1099,13 +1105,7 @@ impl Host for TestingHost {
     }
 
     fn wall_clock(&self) -> crate::host::WallClock {
-        // The scheduler reads the wall once to rebase restored cache expirations before
-        // releasing the suffix. That housekeeping read leaves the next fixture reading intact.
-        if self.cache_reactivation.swap(false, Ordering::AcqRel) {
-            self.inner.peek_wall_clock()
-        } else {
-            self.inner.wall_clock()
-        }
+        self.fixture_wall_clock()
     }
 
     fn seed(&self) -> [u8; 32] {
