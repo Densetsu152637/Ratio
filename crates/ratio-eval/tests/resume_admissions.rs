@@ -33,7 +33,7 @@ fn main() -> Int {
 }
 "#;
 
-const REFUSAL: &str = r#"
+const REFUSAL: &str = r"
 fn main() -> Int {
   with { budget: { tool_calls: 1 } } {
     let conv = context.current()
@@ -42,7 +42,7 @@ fn main() -> Int {
     42
   }
 }
-"#;
+";
 
 #[derive(Default)]
 struct Journal(Mutex<Vec<String>>);

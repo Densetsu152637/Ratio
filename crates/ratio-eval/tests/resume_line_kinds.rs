@@ -67,11 +67,11 @@ fn main() -> Str {
 }
 "#;
 
-const TIMEOUT: &str = r#"
+const TIMEOUT: &str = r"
 fn main() -> Int {
   with timeout 30s { time.sleep(120s); 1 } else { 2 }
 }
-"#;
+";
 
 // T8 admission cases (cap, refuse, wait) have dedicated joined/admission tests.
 // cache_wait, cache_promote and cache_leave need producer/waiter fixtures.
