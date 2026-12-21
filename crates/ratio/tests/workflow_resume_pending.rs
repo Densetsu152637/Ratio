@@ -4,8 +4,8 @@ use std::time::Duration;
 use ratio::frame::{FrameCtx, Scope};
 use ratio::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
-    FrameOutcome, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest, ModelResponse,
-    Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+    FrameOutcome, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
+    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
 };
 use ratio::tape::{RecordMode, RecordOptions, Tape, TapeError};
 use ratio::{
@@ -194,16 +194,14 @@ impl Resolver for RecoveryJournal {
 impl RecoveryJournal {
     fn same_arguments(&self, original: &Operation, rebuilt: &Operation) -> bool {
         original.args.len() == rebuilt.args.len()
-            && original
-                .args
-                .iter()
-                .zip(&rebuilt.args)
-                .all(|((original_name, original_value), (rebuilt_name, rebuilt_value))| {
+            && original.args.iter().zip(&rebuilt.args).all(
+                |((original_name, original_value), (rebuilt_name, rebuilt_value))| {
                     original_name == rebuilt_name
                         && original_value.labels() == rebuilt_value.labels()
                         && ratio::interp::to_json_text(&self.program, original_value)
                             == ratio::interp::to_json_text(&self.program, rebuilt_value)
-                })
+                },
+            )
     }
 }
 
@@ -269,7 +267,10 @@ fn assert_interrupted(program: &Prepared, outcome: Outcome) {
     };
     assert_eq!(error.kind(program), "ToolFailed");
     assert!(
-        error.message().unwrap().contains("before its outcome was known"),
+        error
+            .message()
+            .unwrap()
+            .contains("before its outcome was known"),
         "{:?}",
         error.message()
     );

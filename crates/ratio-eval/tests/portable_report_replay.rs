@@ -187,7 +187,10 @@ fn portable_resume_extracts_a_recorded_plain_report_without_relaunching() {
     assert_report_count(run(&program, &resumed, &resume, ORIGINAL_MODEL), 3);
     assert!(resume.live());
     assert_eq!(resume.divergence(), None);
-    assert!(resumed.operations().is_empty(), "delegate must not relaunch");
+    assert!(
+        resumed.operations().is_empty(),
+        "delegate must not relaunch"
+    );
     let calls = resumed.model_calls();
     assert_eq!(calls.len(), 1, "unissued extraction runs once");
     assert_eq!(&*calls[0].builtin, "model.extract");
