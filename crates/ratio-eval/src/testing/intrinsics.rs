@@ -352,9 +352,7 @@ impl Host for TestingHost {
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
         let question = crate::host::bridge::from_user(&op.builtin);
-        if question
-            && let Some(history) = self.prefix_prompts()
-        {
+        if question && let Some(history) = self.prefix_prompts() {
             let answer = history
                 .prompt_question(&cx.key)
                 .unwrap_or_else(|| self.unchecked_prompt());

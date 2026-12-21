@@ -392,7 +392,10 @@ mod tests {
         assert!(cut.verify_resume(&after, &reissues, &marker).is_err());
 
         reissues.record(first, &Call::Embed(Vec::new(), None));
-        assert!(cut.verify_resume(&after, &reissues, &HashSet::new()).is_err());
+        assert!(
+            cut.verify_resume(&after, &reissues, &HashSet::new())
+                .is_err()
+        );
         assert!(cut.verify_resume(&after, &reissues, &marker).is_ok());
         assert!(
             after
@@ -434,7 +437,10 @@ mod tests {
 
         let reissues = Reissues::default();
         reissues.insert(Kind::Operation, key);
-        assert!(cut.verify_resume(&host.snapshot(), &reissues, &marker).is_err());
+        assert!(
+            cut.verify_resume(&host.snapshot(), &reissues, &marker)
+                .is_err()
+        );
     }
 
     #[test]

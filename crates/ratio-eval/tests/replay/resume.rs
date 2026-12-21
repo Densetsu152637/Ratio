@@ -362,7 +362,13 @@ impl Case<'_> {
         let marker = appended.first().expect("the continuation starts");
         assert!(marker.text.contains(r#""ev":"resume""#), "{}", self.name);
         assert!(marker.history.tools.keys().eq(history.tools.keys()));
-        assert!(marker.history.operations.keys().eq(history.operations.keys()));
+        assert!(
+            marker
+                .history
+                .operations
+                .keys()
+                .eq(history.operations.keys())
+        );
         assert_eq!(
             appended.last().expect("joined end").text,
             end,
@@ -413,7 +419,10 @@ fn conformance_resume_files() {
     let mut corpus: Vec<_> = std::fs::read_dir(&dir)
         .expect("the replay corpus")
         .map(|entry| entry.expect("a corpus entry").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "ratio"))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "ratio")
+        })
         .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
         .collect();
     corpus.sort();

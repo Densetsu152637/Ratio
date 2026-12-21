@@ -181,7 +181,9 @@ impl Probes<'_> {
             || report.expectations.iter().any(|(_, ok)| !ok)
             || (self.options.strict_script && fresh.unconsumed() > 0)
         {
-            return Err("its resumed fixtures, script, golden or expectation checks failed".to_owned());
+            return Err(
+                "its resumed fixtures, script, golden or expectation checks failed".to_owned(),
+            );
         }
         let finished_state = fresh.checkpoint();
         let replayed = self.replay(&joined, &finished_state.attempts)?;

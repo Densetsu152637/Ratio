@@ -99,7 +99,12 @@ impl GoldenUpdates {
                 next,
                 recorded,
                 mismatch,
-            } => !mismatch && recorded.as_ref().is_some_and(|updates| *next == updates.len()),
+            } => {
+                !mismatch
+                    && recorded
+                        .as_ref()
+                        .is_some_and(|updates| *next == updates.len())
+            }
         }
     }
 }
@@ -187,10 +192,14 @@ mod tests {
             .unwrap();
         let first_cut = original.cursor();
         let failure = original
-            .apply(&key(1), "blocked", "payload", || write("blocked", "payload"))
+            .apply(&key(1), "blocked", "payload", || {
+                write("blocked", "payload")
+            })
             .unwrap_err();
         original
-            .apply(&key(2), "repeated", "second", || write("repeated", "second"))
+            .apply(&key(2), "repeated", "second", || {
+                write("repeated", "second")
+            })
             .unwrap();
         let GoldenUpdates::Recording(updates) = original else {
             unreachable!();
@@ -201,7 +210,9 @@ mod tests {
         let mut first_probe = GoldenUpdates::probe(first_cut);
         first_probe.attach(&updates).unwrap();
         let replayed = first_probe
-            .apply(&key(1), "blocked", "payload", || write("blocked", "payload"))
+            .apply(&key(1), "blocked", "payload", || {
+                write("blocked", "payload")
+            })
             .unwrap_err();
         let (HostError::Invalid { message: original }, HostError::Invalid { message: replay }) =
             (failure, replayed)
@@ -212,7 +223,9 @@ mod tests {
         let mut second_probe = GoldenUpdates::probe(first_probe.cursor());
         second_probe.attach(&updates).unwrap();
         second_probe
-            .apply(&key(2), "repeated", "second", || write("repeated", "second"))
+            .apply(&key(2), "repeated", "second", || {
+                write("repeated", "second")
+            })
             .unwrap();
         assert!(second_probe.verified());
         assert_eq!(writes.get(), 3);
@@ -249,10 +262,8 @@ mod tests {
 
     #[test]
     fn runner_only_attempts_disk_writes_in_the_original_run() {
-        let folder = std::env::temp_dir().join(format!(
-            "ratio-runner-golden-writes-{}",
-            std::process::id()
-        ));
+        let folder =
+            std::env::temp_dir().join(format!("ratio-runner-golden-writes-{}", std::process::id()));
         fs::create_dir(&folder).expect("create scratch directory");
         let scratch = Scratch(folder);
         let attempts = scratch.0.join(files::GOLDEN_WRITE_ATTEMPTS);
@@ -272,7 +283,12 @@ test "updates goldens and catches a blocked file" {
             &scratch.0,
         );
 
-        assert_eq!((report.passed, report.failed), (1, 0), "{}", report.to_json());
+        assert_eq!(
+            (report.passed, report.failed),
+            (1, 0),
+            "{}",
+            report.to_json()
+        );
         assert_eq!(
             fs::read_to_string(attempts).unwrap(),
             "output\nblocked\noutput\n",

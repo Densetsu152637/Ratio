@@ -7,7 +7,8 @@ use ratio_eval::frame::{Card, FrameCtx, Location, Scope};
 use ratio_eval::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
     FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome, Usage,
+    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+    Usage,
 };
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::{Labels, Value};

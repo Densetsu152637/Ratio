@@ -92,7 +92,10 @@ impl Host for CacheHost {
         call: ToolInvocation,
     ) -> HostFuture<Result<ToolOutcome, HostError>> {
         assert_eq!(&*call.tool, "read_file");
-        self.starts.lock().expect("tool starts").push(cx.key.clone());
+        self.starts
+            .lock()
+            .expect("tool starts")
+            .push(cx.key.clone());
         Arc::clone(&self.scripted).call_tool(frame, cx, call)
     }
 

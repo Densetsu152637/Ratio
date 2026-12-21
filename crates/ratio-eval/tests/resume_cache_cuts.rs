@@ -240,7 +240,10 @@ fn verify_join(
 ) {
     assert_cache_events(joined);
     assert_eq!(
-        joined.iter().filter(|line| is_event(line, "resume")).count(),
+        joined
+            .iter()
+            .filter(|line| is_event(line, "resume"))
+            .count(),
         markers
     );
     let end = joined.last().expect("joined terminal line");
@@ -275,7 +278,10 @@ fn a_wait_can_resume_and_the_appended_promotion_can_resume_again() {
     verify_join(&program, &recorded, &joined, 1, 17);
 
     let promotion = cut_after_last(&joined, "cache_promote");
-    assert!(promotion > wait + 1, "second cut includes new cache material");
+    assert!(
+        promotion > wait + 1,
+        "second cut includes new cache material"
+    );
     let again = resume(&program, &joined[..promotion], 17);
     verify_join(&program, &recorded, &again, 2, 3);
 }

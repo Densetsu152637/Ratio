@@ -1,15 +1,15 @@
 //! T8 F1 and G1: crash again during a retry from a joined journal.
 
-mod support;
 #[path = "resume_reissue/fixture.rs"]
 mod fixture;
+mod support;
 
 use std::sync::{Arc, Mutex};
 
+use ratio_eval::Value;
 use ratio_eval::frame::FrameCtx;
 use ratio_eval::host::{EffectKey, Operation};
 use ratio_eval::tape::{Resolution, Resolver};
-use ratio_eval::Value;
 
 use fixture::{Phase, entries, events, field, record, replay, resume};
 
@@ -173,16 +173,14 @@ fn reservation_tokens(lines: &[String], event: &str, key: &str) -> Vec<u64> {
                 .split_once(&amount_field)
                 .expect("reservation amounts");
             let (amounts, _) = tail.split_once('}').expect("end of reservation amounts");
-            amounts
-                .split_once("\"tokens\":")
-                .map_or(0, |(_, tokens)| {
-                    tokens
-                        .split(',')
-                        .next()
-                        .unwrap()
-                        .parse()
-                        .expect("token amount")
-                })
+            amounts.split_once("\"tokens\":").map_or(0, |(_, tokens)| {
+                tokens
+                    .split(',')
+                    .next()
+                    .unwrap()
+                    .parse()
+                    .expect("token amount")
+            })
         })
         .collect()
 }
@@ -208,7 +206,10 @@ fn twice_interrupted_operation_has_three_issues_and_one_answer() {
         policy.clone(),
         "\"done\"",
     );
-    assert_eq!(joined.operations.as_slice(), std::slice::from_ref(operation));
+    assert_eq!(
+        joined.operations.as_slice(),
+        std::slice::from_ref(operation)
+    );
     replay(&program, &joined.lines, "\"done\"");
 
     let [_, second_issue] = events(&joined.lines, "issue", &key)[..] else {

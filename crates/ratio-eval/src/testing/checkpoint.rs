@@ -27,7 +27,11 @@ pub(super) struct Checkpoint {
 impl Checkpoint {
     // A successful cache_done is appended before the driver updates the cache. Keep
     // only those wall reads with this cut, omitting the next event's own sample.
-    pub(super) fn finish_cache_done(&mut self, wall_reads: u64, next_reads_wall: bool) -> Option<()> {
+    pub(super) fn finish_cache_done(
+        &mut self,
+        wall_reads: u64,
+        next_reads_wall: bool,
+    ) -> Option<()> {
         self.after_cache_done = wall_reads
             .checked_sub(self.wall_reads)?
             .checked_sub(u64::from(next_reads_wall))

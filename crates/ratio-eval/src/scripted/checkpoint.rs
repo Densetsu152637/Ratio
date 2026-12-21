@@ -112,7 +112,8 @@ impl ScriptedHost {
         self.rogue.store(snapshot.rogue, Ordering::SeqCst);
         self.frozen.store(snapshot.frozen, Ordering::SeqCst);
         self.instant.store(snapshot.instant, Ordering::SeqCst);
-        self.count_fails.store(snapshot.count_fails, Ordering::SeqCst);
+        self.count_fails
+            .store(snapshot.count_fails, Ordering::SeqCst);
         self.lax_decoding
             .store(snapshot.lax_decoding, Ordering::SeqCst);
         self.strict.store(snapshot.strict, Ordering::SeqCst);

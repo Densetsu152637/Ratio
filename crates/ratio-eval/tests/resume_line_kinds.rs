@@ -19,8 +19,8 @@ use ratio_eval::host::{
 };
 use ratio_eval::scripted::{Behaviour, ScriptedHost};
 use ratio_eval::tape::{
-    RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape,
-    TapeError, TapeHost, TapeSink,
+    RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError,
+    TapeHost, TapeSink,
 };
 use ratio_eval::{CancelToken, Evaluation, Labels, Limits, Outcome, Prepared, Value};
 
@@ -448,7 +448,11 @@ impl Fixture {
 
         let joined = journal.lines();
         let cut = prefix.len();
-        assert_eq!(text(&joined[..cut]), text(prefix), "preserved journal prefix");
+        assert_eq!(
+            text(&joined[..cut]),
+            text(prefix),
+            "preserved journal prefix"
+        );
         assert_eq!(event(&joined[cut].text), Some("resume"));
         assert!(tape.resumable(), "sink accepted the continuation");
         assert_started_once(recorded_starts, &host);
@@ -473,7 +477,11 @@ impl Fixture {
         self.run(&host, &replay);
         assert!(host.starts().is_empty(), "replay started a live tool");
         assert!(host.inner.events().is_empty(), "replay emitted live output");
-        assert_eq!(host.inner.count_calls(), 0, "replay consulted the tokenizer");
+        assert_eq!(
+            host.inner.count_calls(),
+            0,
+            "replay consulted the tokenizer"
+        );
     }
 }
 
@@ -536,8 +544,14 @@ fn sequential_non_entry_lines_bridge_to_live_execution() {
     assert!(further_cut > cut + 1);
     let (resumed_again, live_again) = fixture.resume(&joined[..further_cut], SEEDS[1]);
     assert_eq!(live.starts().len(), 1, "the suffix starts its read");
-    assert!(live_again.starts().is_empty(), "second resume reissued a read");
-    assert!(live_again.inner.events().is_empty(), "second resume repeated output");
+    assert!(
+        live_again.starts().is_empty(),
+        "second resume reissued a read"
+    );
+    assert!(
+        live_again.inner.events().is_empty(),
+        "second resume repeated output"
+    );
     assert_eq!(checkpoints(&resumed_again, "resume").len(), 2);
     assert_eq!(
         resumed_again.last().unwrap().text,

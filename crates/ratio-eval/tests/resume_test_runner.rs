@@ -99,7 +99,12 @@ test "rewrite one golden" {
             ..TestOptions::default()
         },
     );
-    assert_eq!((report.passed, report.failed), (1, 0), "{}", report.to_json());
+    assert_eq!(
+        (report.passed, report.failed),
+        (1, 0),
+        "{}",
+        report.to_json()
+    );
     let golden = dir.0.join("golden");
     assert_eq!(
         fs::read_to_string(golden.join("output.txt")).unwrap(),

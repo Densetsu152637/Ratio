@@ -1406,10 +1406,13 @@ impl ScriptedHost {
     pub(crate) fn approval_answer(&self, request: ApprovalRequest) -> Result<bool, HostError> {
         let mut state = lock(&self.st);
         state.asked.push(request);
-        state.approvals.pop_front().ok_or_else(|| HostError::Denied {
-            by: DeniedBy::Unattended,
-            message: "no scripted approval".to_owned(),
-        })
+        state
+            .approvals
+            .pop_front()
+            .ok_or_else(|| HostError::Denied {
+                by: DeniedBy::Unattended,
+                message: "no scripted approval".to_owned(),
+            })
     }
 }
 

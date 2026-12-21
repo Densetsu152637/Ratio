@@ -142,10 +142,18 @@ impl Fixture {
         assert_eq!(evaluate(&self.program, &host, &tape), self.result);
         assert!(tape.live(), "cut must cross the barrier, seed {seed}");
         assert_eq!(tape.divergence(), None);
-        assert_eq!(host.starts().as_slice(), expected_starts, "host starts, seed {seed}");
+        assert_eq!(
+            host.starts().as_slice(),
+            expected_starts,
+            "host starts, seed {seed}"
+        );
 
         let joined = journal.0.lock().expect("journal lock").clone();
-        assert_eq!(&joined[..prefix.len()], prefix, "prefix must survive intact");
+        assert_eq!(
+            &joined[..prefix.len()],
+            prefix,
+            "prefix must survive intact"
+        );
         assert!(
             event(&joined[prefix.len()], "resume"),
             "missing resume marker"
@@ -298,7 +306,9 @@ fn part_way_tool_refusal_keeps_its_decision_on_both_sides_of_the_giveback() {
         .and_then(|(_, tail)| tail.split_once('"'))
         .expect("refusal key")
         .0;
-    let key = subkey.strip_suffix("~1").expect("second reservation refused");
+    let key = subkey
+        .strip_suffix("~1")
+        .expect("second reservation refused");
     assert!(keyed(&fixture.lines[refusal - 1], "admit", key));
     assert!(keyed(&fixture.lines[refusal + 1], "complete", key));
     assert!(fixture.lines[refusal + 1].contains(r#""actual":{}"#));
