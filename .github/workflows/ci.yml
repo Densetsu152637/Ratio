@@ -190,6 +190,10 @@ jobs:
           RATIO_RUST_CLI: ${{ needs.changes.outputs.rust_cli }}
         run: bash scripts/check-rust.sh
 
+      - name: R6 token pilot fixtures
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        run: cargo test --locked -p ratio-check --features r6-token-pilot --test obligations checked_token_
+
   # The conformance runner and the spec agreement checks, reported on their own.
   conformance:
     needs: changes

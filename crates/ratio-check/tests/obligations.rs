@@ -644,6 +644,12 @@ fn checked_token_requires_the_matching_proof_type_and_no_replacement_operand() {
             Code::Mismatch,
         ),
         (
+            "fn replace(file: Untrusted<Str>, body: Untrusted<Str>) -> () {
+               let _ = r6_token.write((file, body))
+             }",
+            Code::Mismatch,
+        ),
+        (
             "fn replace(file: Str, body: Str) -> () {
                let _ = r6_token.write(r6_token.check_write(file, body))
              }",
