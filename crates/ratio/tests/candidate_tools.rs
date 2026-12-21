@@ -10,6 +10,7 @@ use ratio::candidate::{
     CandidateError, CandidateId, CandidateStatus, CandidateStore, HeldOutAggregates, Rationale,
 };
 use ratio::checker::HarnessCheck;
+use ratio::frame::FrameOrigin;
 use ratio::ir::Program;
 use ratio::{
     CancelToken, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName, QualifiedName,
@@ -32,6 +33,16 @@ fn registry(source: &str) -> MemoryRegistry {
 fn compile(registry: &MemoryRegistry) -> (Program, HarnessCheck) {
     let loaded = Loader::new(registry, &MemoryRegistry::new())
         .load(&QualifiedName::parse("user:app").unwrap());
+    assert!(
+        loaded.is_clean(),
+        "load: {:?}, syntax: {:?}",
+        loaded.diagnostics,
+        loaded
+            .modules
+            .iter()
+            .map(|module| &module.syntax)
+            .collect::<Vec<_>>()
+    );
     let mut checked = ratio::check(&loaded);
     let summary = checked.harness_check(&loaded);
     assert!(summary.clean, "{:?}", checked.diagnostics);
@@ -40,22 +51,9 @@ fn compile(registry: &MemoryRegistry) -> (Program, HarnessCheck) {
 
 fn published_value(program: &Program, host: &Arc<ScriptedHost>) -> i64 {
     let prepared = ratio::prepare(program).unwrap();
-    let entry = prepared.find("main.ratio", "worker").unwrap();
-    let run = ratio::evaluate_with(
-        prepared,
-        entry,
-        Vec::new(),
-        Limits::default(),
-        CancelToken::new(),
-        &host.session(),
-        Arc::clone(host) as Arc<dyn ratio::host::Host>,
-    )
-    .unwrap();
-    let outcome = block_on(run).outcome;
-    let Outcome::Returned(value) = outcome else {
-        panic!("{outcome:?}")
-    };
-    value.as_int().unwrap()
+    run_fixture(&prepared, host, "worker", Vec::new())
+        .as_int()
+        .unwrap()
 }
 
 fn propose_overlay(
@@ -368,6 +366,24 @@ fn run_fixture(
     entry: &str,
     args: Vec<ratio::Value>,
 ) -> ratio::Value {
+    host.load(prepared);
+    let entry_key = format!("main.ratio::{entry}");
+    for origin in prepared.loaded().harnesses {
+        if let FrameOrigin::Harness {
+            package,
+            entry_hash,
+            key,
+        } = origin
+            && key.as_ref() == entry_key.as_str()
+        {
+            host.start_entry(FrameOrigin::Entry {
+                package,
+                entry_hash,
+                key,
+            });
+            break;
+        }
+    }
     let run = ratio::evaluate_with(
         Arc::clone(prepared),
         prepared.find("main.ratio", entry).unwrap(),

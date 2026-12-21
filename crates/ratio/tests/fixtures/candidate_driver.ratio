@@ -6,12 +6,12 @@ fn propose_overlay() -> Int {
 }
 
 fn propose_tool() -> Int {
-  meta.propose_tool("candidate_tool", "pub tool label() -> Int { 1 }")
+  meta.propose_tool("candidate_tool", r"""pub tool label() -> Int { 1 }""")
 }
 
 fn propose_patch() -> Int {
   meta.propose_patch("user:app",
-    [{ at: "fn work", replace: "fn work() -> Str { \"candidate\" }" }],
+    [{ at: "fn work", replace: r"""fn work() -> Str { "candidate" }""" }],
     "**kept as plain text**", "At least 8 of 10 held-out cases pass.")
 }
 
