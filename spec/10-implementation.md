@@ -833,8 +833,8 @@ the limits; `C0031`, `C0032`, `C0039`, `C0053` and `C0063` are warnings):
 
 The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
 Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker
-never reads one. Codes are never reused; a retired code remains reserved and is never assigned to
-another rule.
+never reads one. Codes are stable and are never repurposed. A retired rule remains in the registry
+as retired and silent, so its code stays reserved and produces no findings.
 
 | Code | Lint name | Default | Diagnostic |
 | --- | --- | --- | --- |
@@ -943,16 +943,19 @@ Otherwise lint runs its rules over every module of the named package (not the pa
 imports).
 
 **Model-stated acceptance gates (`model_stated_gate`, `W0201`).** Warn when a value whose
-provenance says a model stated it decides an acceptance gate. The gate positions are the accept
-result of `model.cascade`; the `Check.run` result of `think.check` and `model.verify_example`; the
-`Stop.until` result consumed by `think.refine`, `think.until` or another `Stop` consumer; the score
-compared with `good_enough` in `think.best_of`; a returned `Bool` field named `ok`, `pass`,
-`passed` or `accepted` (including `RunRecord.ok` in a suite scorer); and a condition whose branches
-choose acceptance versus retry or escalation. Model-stated provenance is independent of
-`Derived`/`Untrusted` flow: computed-only and non-stated values are silent, but a model-authored
-mixed tiebreaker can still warn. `@allow(model_stated_gate)` on the enclosing item silences this
-rule. Deduplicate an identical `C0039` or `C0053` guard span, and emit the same `W0201` site only
-once per module; distinct sites remain separate findings.
+provenance says a model stated it decides an acceptance gate. Recognize only direct resolved calls
+to `model.cascade`, `think.check`, `model.verify_example`, `think.refine`, `think.until` and
+`think.best_of`, including the equivalent pipe form. The gate argument is respectively the accept
+result, `Check.run` result, `Stop.until` result, or score compared with `good_enough`. Also
+recognize a directly returned verdict record from a function, harness or entry when it has a
+`Bool` field named `ok`, `pass`, `passed` or `accepted`, including `RunRecord.ok` in a suite scorer.
+For control flow, recognize only conditions that choose between accept, retry or escalate variants
+of the same enum. This lint does not perform arbitrary symbolic execution. Model-stated provenance
+is independent of `Derived`/`Untrusted` flow. Computed-only and non-stated values are silent, but a
+model-authored mixed tiebreaker can still warn. `@allow(model_stated_gate)` and
+`@allow(model_guard)` on the enclosing item silence this rule. Deduplicate an identical `C0039` or
+`C0053` guard span, and emit the same `W0201` site only once per module. Distinct sites remain
+separate findings.
 
 **Names and levels.** Each rule has a code in the `W` series and a snake_case lint name, which is
 the key in configuration and the argument of `@allow`. A rule is at one level: `allow` (off),
