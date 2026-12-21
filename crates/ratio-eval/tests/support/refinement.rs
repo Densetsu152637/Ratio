@@ -5,6 +5,7 @@ mod authority;
 
 use std::collections::BTreeMap;
 use std::future::ready;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -56,6 +57,7 @@ pub struct RefinementHost {
     frames: Mutex<OpenFrames>,
     journal: Arc<Mutex<Journal>>,
     seen: Mutex<Vec<Seen>>,
+    private_attempts: AtomicUsize,
 }
 
 impl RefinementHost {
@@ -106,6 +108,7 @@ impl RefinementHost {
             frames: Mutex::new(frames),
             journal,
             seen: Mutex::new(Vec::new()),
+            private_attempts: AtomicUsize::new(0),
         })
     }
 
@@ -125,6 +128,12 @@ impl RefinementHost {
 
     pub fn seen(&self) -> Vec<Seen> {
         self.seen.lock().expect("transcript lock").clone()
+    }
+
+    /// Counts private begin and commit invocations, including futures never polled.
+    #[allow(dead_code, reason = "not every integration target asserts dispatch attempts")]
+    pub fn private_attempts(&self) -> usize {
+        self.private_attempts.load(Ordering::Relaxed)
     }
 
     fn observe(&self, seen: Seen) {
@@ -317,6 +326,9 @@ impl Host for RefinementHost {
         cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        if matches!(op.builtin.as_ref(), BEGIN | COMMIT) {
+            self.private_attempts.fetch_add(1, Ordering::Relaxed);
+        }
         Box::pin(async move { self.run_operation(&frame, &cx, op) })
     }
 
