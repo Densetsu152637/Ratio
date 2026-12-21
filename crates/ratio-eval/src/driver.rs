@@ -1522,22 +1522,22 @@ impl Scheduler {
                 if resume_tape.is_some() {
                     t.resume_new_scopes.insert(s.id);
                 }
+                entered.push(s.id);
                 now.checked_add(d).unwrap_or(now)
             };
             // Replay ignores deadlines: a timeout fires where the tape says.
             let timer = (!replaying).then(|| self.host.timer(at));
-            entered.push((s.id, recorded));
             t.scopes.push((s, at, timer));
         }
-        // Each scope entered, with when (version 10): a resumed turn measures it from there.
+        // Recorded scopes already consumed their timer entry through timer_entered.
         if !entered.is_empty() && (!replaying || resume_tape.is_some()) {
             let branch = self.tasks[id].label.to_string();
             let us = self.tape_us(now);
-            for (scope, recorded) in entered {
+            for scope in entered {
                 self.record(Event::Timer {
                     branch: branch.clone(),
                     scope,
-                    us: recorded.map_or(us, |at| u64::try_from(at.as_micros()).unwrap_or(u64::MAX)),
+                    us,
                 });
             }
         }
