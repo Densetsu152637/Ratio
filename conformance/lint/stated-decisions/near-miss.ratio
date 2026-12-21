@@ -22,3 +22,18 @@ fn route(p: Prompt) -> Route {
     Topic.Personal => Route.Archive,
   }
 }
+
+fn spread_override(p: Prompt) -> { ok: Bool } {
+  let reply = model.generate_as::<Review>(p)
+  let verdict = { ok: reply.flag }
+  { ..verdict, ok: false }
+}
+
+enum Attempt { Accept, Retry }
+
+fn formalise_status(p: Prompt) -> Attempt {
+  match think.formalise::<Float>(p, expr, { a: 1.0 }) {
+    Done { .. } => Attempt.Accept,
+    Failed { .. } => Attempt.Retry,
+  }
+}
