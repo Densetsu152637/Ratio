@@ -2,4 +2,4 @@
 section: Added
 ---
 
-Document workflow run authority attenuation, typed denials, task-bound merge checks and host responsibility for applying child authority.
+Workflows can narrow their tools, permissions and visible context through `RunOpts`. The merge example checks each critic verdict against the task being merged.

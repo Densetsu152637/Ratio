@@ -98,7 +98,7 @@ fn completeness() -> [Str] {
 }
 
 fn sweep() -> [Str] {
-  in_run(|| workflow.multi_modal_sweep(["docs", "tests"], |mode| {
+  in_run(|| workflow.multi_modal_sweep(["documentation", "tests"], |mode| {
     let _ = inspect("sweep {mode}")
     [mode]
   }, |finding| {
@@ -154,9 +154,9 @@ const CASES: &[Case] = &[
     },
     Case {
         entry: "sweep",
-        answer: r#"["docs"]"#,
-        reports: &["sweep docs", "sweep tests"],
-        logs: &["key docs", "key tests"],
+        answer: r#"["documentation"]"#,
+        reports: &["sweep documentation", "sweep tests"],
+        logs: &["key documentation", "key tests"],
     },
 ];
 

@@ -394,27 +394,24 @@ evaluate nothing: an obligation only refuses programs.
 
 ### Workflow authority
 
-An agent requested by a workflow runs within the caller's frame. `RunOpts` may request optional
-`tools: ToolSet`, `permissions: PermissionRequest` and `sees: Sees`. The workflow forwards each
-present request directly to the existing `with` frame; an absent field inherits the caller's
-value. Requests cannot grant authority. The existing frame attenuation denies a request for an
-unavailable required tool, location, or `sees` capability with typed `Denied` (`by: attenuation`).
-For bounded capabilities, the existing meets apply: budgets and width are capped by the caller,
-`max_agents` remains subject to ancestor admission, and path grants are intersected with the
-caller's grants. A requested plan-mode write is denied before launch. The RunOpts request does
-not change these frame rules.
+A workflow runs inside its caller's frame. The optional `RunOpts` fields `tools` (`ToolSet`),
+`permissions` (`PermissionRequest`) and `sees` (`Sees`) pass directly to the run's `with`
+block. Omitted fields inherit the caller's authority. A request for an unavailable required
+tool, a cloud model under a local-only caller or an unavailable `sees` capability raises
+`Denied { by: attenuation }`.
 
-The host remains responsible for enforcing the effective frame authority for actual children:
-it must apply the effective tools, permission rules, mode, folders, location and `sees` when it
-starts and collects a task. Ratio can check the workflow's spawn and collection operations, but
-must not treat an observation of the requested or effective scope as proof that a production
-host actually applied it. Secret-labelled briefs are refused before host launch. Schema-checked
-reports remain untrusted; an effect gated by an agent result can trigger `C0063`.
+The caller limits the run's budget and width. Ancestor limits still count every agent start.
+The run receives the intersection of the requested and inherited folders. A plan-mode frame
+cannot start an agent with write access.
 
-An obligation guarding `agents.merge` must check the checked task together with its verdicts.
-The check must bind the merge's `task` parameter, so evidence for another task cannot discharge
-the gate. Requiring the verdicts makes the merge decision inspect the collected critic outcomes,
-not merely the presence of a check.
+The host must enforce the effective tools, rules, mode, folders, location and visibility when
+starting an agent and collecting its report. Ratio refuses secret-labelled briefs before
+dispatch. Reports remain untrusted after schema validation. A decision based on an agent's
+report can trigger `C0063`.
+
+Bind the `task` argument in the obligation for `agents.merge`. The workflow example uses
+`critic_converged(task, verdicts)` to require at least one verdict and ensure that every
+verdict names that task and records a pass.
 
 ## Permissions
 
