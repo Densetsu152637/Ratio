@@ -477,9 +477,7 @@ fn a_deep_effect_chain_is_rejected_with_a_bounded_witness() {
         )
         .unwrap();
     }
-    source.push_str(
-        "fn thought(entry: NewMemory) -> () effects: model { helper_31(entry) }\n",
-    );
+    source.push_str("fn thought(entry: NewMemory) -> () effects: model { helper_31(entry) }\n");
     let checked = ratio_check::check(&load(&source));
     assert_eq!(checked.diagnostics.len(), 1, "{:?}", checked.diagnostics);
     let diagnostic = &checked.diagnostics[0];

@@ -242,12 +242,16 @@ impl Checker<'_> {
             let log = &self.logs[r];
             for (callee, _) in log.calls.iter().chain(&log.harness_sites) {
                 callers.entry(*callee).or_default().push(*r);
-                if !known.contains(callee) && let Entry::Vacant(entry) = outside.entry(*r) {
+                if !known.contains(callee)
+                    && let Entry::Vacant(entry) = outside.entry(*r)
+                {
                     entry.insert(Cause::Unchecked(*callee));
                     work.push(*r);
                 }
             }
-            if !own[r].is_empty() && let Entry::Vacant(entry) = outside.entry(*r) {
+            if !own[r].is_empty()
+                && let Entry::Vacant(entry) = outside.entry(*r)
+            {
                 entry.insert(Cause::Own);
                 work.push(*r);
             }
