@@ -257,9 +257,11 @@ impl Scheduler {
                     labels,
                 )
             }
-            Call::Stream(_) | Call::Embed(..) | Call::Count(..) | Call::Approve(_) | Call::Op(_) => {
-                Recovery::Reissue
-            }
+            Call::Stream(_)
+            | Call::Embed(..)
+            | Call::Count(..)
+            | Call::Approve(_)
+            | Call::Op(_) => Recovery::Reissue,
             Call::Event(_) | Call::StreamNext | Call::StreamCancel | Call::Unknown(_) => {
                 Recovery::Fail
             }
