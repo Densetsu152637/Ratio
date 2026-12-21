@@ -24,6 +24,10 @@ A trusted host must bind evidence to its own turn identity, the frame, the exact
 
 Commit revalidates the current evidence and journal authority and either applies all eligible replacements atomically or none. A replacement increments the affected key's epoch, supersedes the prior accepted decision, and records the proposed value and cited basis as untrusted. Kept keys remain untouched. Replays require historical successful receipt evidence for the exact operation; tape contents alone never establish trust. Missing or invalid receipts fail closed, including in lenient replay, with no live fallback or duplicate write.
 
+## Durable intent for private launches
+
+When a turn has a configured durable recorder, or staged resume has switched to a streaming sink, a private `BEGIN`, locked model generation, or `COMMIT` may launch only after its write-ahead event is accepted by that sink. If append fails or the stream is truncated, the driver must reject a fresh private launch before invoking the host or model, even when the host has not yet invalidated the turn. The recording may continue in memory for ordinary fallback behavior; that memory does not authorize a private launch or make the turn resumable. Resume after sink loss still requires host rejection. Turns without a configured sink retain the existing ordinary in-memory fallback. This states the launch boundary and does not promise power-failure durability beyond the sink's own contract.
+
 ## Locked response tape record
 
 Only a locked request identified by `~refinement` uses the stricter response record. A validated live response records the normal constrained response facts plus explicit `~finish: "stop"` and `~tool_calls: 0`. Replay requires those facts and a constrained mechanism before converting the response; it does not infer a missing finish as success. Ordinary non-S9 response records retain their existing format.
