@@ -12,19 +12,19 @@ pub(super) fn images() -> [Value; 2] {
 
 fn png(shade: u8) -> Vec<u8> {
     let mut png = SIGNATURE.to_vec();
-    chunk(&mut png, b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0]);
+    chunk(&mut png, *b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0]);
 
     // One zlib stored block. The scanline is filter byte 0, then the sample.
     let mut scanline = vec![0x78, 1, 1, 2, 0, 0xfd, 0xff, 0, shade];
     let shade = u32::from(shade);
     let adler32 = ((shade + 2) << 16) | (shade + 1);
     scanline.extend(adler32.to_be_bytes());
-    chunk(&mut png, b"IDAT", &scanline);
-    chunk(&mut png, b"IEND", &[]);
+    chunk(&mut png, *b"IDAT", &scanline);
+    chunk(&mut png, *b"IEND", &[]);
     png
 }
 
-fn chunk(png: &mut Vec<u8>, name: &[u8; 4], bytes: &[u8]) {
+fn chunk(png: &mut Vec<u8>, name: [u8; 4], bytes: &[u8]) {
     let len = u32::try_from(bytes.len()).expect("one-pixel PNG chunk");
     png.extend(len.to_be_bytes());
     png.extend(name);
