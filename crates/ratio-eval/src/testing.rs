@@ -842,6 +842,8 @@ fn denied_by(name: &str) -> Option<DeniedBy> {
 }
 
 impl Host for TestingHost {
+    // Retain the default denial for refinement. Test scripts have no trusted journal.
+
     fn generate(
         self: Arc<Self>,
         frame: FrameCtx,

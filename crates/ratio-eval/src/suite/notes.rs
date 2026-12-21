@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::commitments::refinement::Snapshot;
 use crate::host::Host;
 use crate::testing::RunNotes;
 use crate::value::Value;
@@ -199,6 +200,35 @@ impl Host for NoteHost {
             }
             r
         })
+    }
+
+    fn operate_refinement(
+        self: Arc<Self>,
+        frame: crate::frame::FrameCtx,
+        cx: crate::host::EffectCtx,
+        op: crate::host::Operation,
+    ) -> crate::host::HostFuture<Result<Value, crate::host::HostError>> {
+        Arc::clone(&self.inner).operate_refinement(frame, cx, op)
+    }
+
+    fn refinement_snapshot(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        key: &crate::host::EffectKey,
+        op: &crate::host::Operation,
+        receipt: &Value,
+    ) -> Result<Arc<Snapshot>, crate::host::HostError> {
+        self.inner.refinement_snapshot(frame, key, op, receipt)
+    }
+
+    fn verify_refinement_commit(
+        &self,
+        frame: &crate::frame::FrameCtx,
+        key: &crate::host::EffectKey,
+        op: &crate::host::Operation,
+        receipt: &Value,
+    ) -> Result<(), crate::host::HostError> {
+        self.inner.verify_refinement_commit(frame, key, op, receipt)
     }
 
     fn approve(
