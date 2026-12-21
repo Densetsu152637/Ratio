@@ -80,9 +80,8 @@ fn stored_basis_and_root_attestation_are_required() {
         (id.clone(), commitment(&store, "route", Trust::Trusted)),
         (TOOL_ID.to_owned(), tool(1)),
     ]);
-    let snapshot = |visible: &Visible| {
-        store.snapshot(AUTHOR, &bindings, visible, &KeySet::All, &KeySet::All)
-    };
+    let snapshot =
+        |visible: &Visible| store.snapshot(AUTHOR, &bindings, visible, &KeySet::All, &KeySet::All);
 
     assert!(snapshot(&visible).is_err());
     visible.insert(id.clone(), commitment(&store, "route", Trust::RootAccepted));
@@ -92,7 +91,10 @@ fn stored_basis_and_root_attestation_are_required() {
 
     let malformed = accepted(&mut store, "budget", "trusted", vec![Value::int(1)]);
     let visible = Visible::from([
-        (malformed.clone(), commitment(&store, "budget", Trust::Trusted)),
+        (
+            malformed.clone(),
+            commitment(&store, "budget", Trust::Trusted),
+        ),
         (TOOL_ID.to_owned(), tool(1)),
     ]);
     assert!(
@@ -180,7 +182,10 @@ fn stale_journal_epoch_or_tool_revision_refuses_the_commit() {
     let citation = accepted(&mut store, "budget", "trusted", Vec::new());
     let visible = Visible::from([
         (target.clone(), commitment(&store, "route", Trust::Trusted)),
-        (citation.clone(), commitment(&store, "budget", Trust::Trusted)),
+        (
+            citation.clone(),
+            commitment(&store, "budget", Trust::Trusted),
+        ),
         (TOOL_ID.to_owned(), tool(1)),
     ]);
     let snapshot = store
@@ -250,7 +255,11 @@ fn invalid_second_replacement_leaves_first_untouched() {
         .commit_refinement(AUTHOR, &snapshot, &visible, &answer, all, all)
         .expect("commit corrected answer");
     let appended = &store.journal()[before..];
-    let [Record::Status { id, status, .. }, Record::Entry(replacement)] = appended else {
+    let [
+        Record::Status { id, status, .. },
+        Record::Entry(replacement),
+    ] = appended
+    else {
         panic!("expected one superseded status and one replacement");
     };
     assert_eq!(id.as_ref(), first.as_str());
