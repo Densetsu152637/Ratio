@@ -6,7 +6,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ratio_eval::frame::Scope;
 use ratio_eval::host::Host;
@@ -114,7 +114,9 @@ fn main() -> (Int, Int) {
     assert!(short.live());
     drop(still_sleeping);
 
-    let resumed = resume(&after, &prefix, Duration::from_secs(90)).unwrap();
+    let downtime = Duration::from_secs(90);
+    let before_resume = Instant::now();
+    let resumed = resume(&after, &prefix, downtime).unwrap();
     let mut evaluation = start(&program, &after, &resumed);
     let Poll::Ready(finished) = poll(&mut evaluation) else {
         panic!("the sleep ended during downtime");
@@ -128,9 +130,22 @@ fn main() -> (Int, Int) {
     );
     let joined = resumed.tape();
     assert_eq!(events(&joined, "sleep").count(), 1, "{joined}");
+    let mut markers = events(&joined, "resume");
+    let marker = markers.next().expect("one resume marker");
+    assert!(markers.next().is_none(), "{joined}");
+    let elapsed_us: u128 = marker
+        .split_once("\"us\":")
+        .expect("resume marker carries elapsed microseconds")
+        .1
+        .split([',', '}'])
+        .next()
+        .unwrap()
+        .parse()
+        .expect("elapsed time is an integer");
+    let upper_bound = downtime.saturating_add(before_resume.elapsed());
     assert!(
-        events(&joined, "resume").any(|line| line.contains("\"us\":90000000")),
-        "{joined}"
+        (downtime.as_micros()..=upper_bound.as_micros()).contains(&elapsed_us),
+        "{marker}"
     );
 }
 
