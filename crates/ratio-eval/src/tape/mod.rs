@@ -9,6 +9,10 @@
 //! first: it rebuilds the ledgers from the recorded events in sequence order and verifies
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
+//! Successful private refinement receipts additionally require read-only evidence from the
+//! host journal, including discarded successes after cancellation. Locked model replies
+//! require a recorded constrained mechanism, normal completion and no tool calls. These
+//! effects never fall through to live calls during replay.
 //!
 //! **Format** ([`TAPE_VERSION`] 10; versions 8 and 9 still read). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
@@ -72,6 +76,7 @@
 pub(crate) mod codec;
 pub(crate) mod json;
 pub(crate) mod open;
+mod refinement;
 mod resumable;
 #[cfg(test)]
 mod variant_tests;
@@ -1692,6 +1697,18 @@ pub trait Tape: Send + Sync {
         req: &EffectRequest,
         result: &Result<Value, HostError>,
     ) -> Result<(), String>;
+    /// Checks authoritative evidence for a cancelled private refinement's historical success.
+    ///
+    /// # Errors
+    ///
+    /// When the tape cannot verify a historical success against the host journal.
+    fn verify_cancelled_refinement(&self, req: &EffectRequest) -> Result<(), String> {
+        Err(format!(
+            "the tape cannot verify cancelled refinement at `{}`",
+            req.key()
+        ))
+    }
+
     /// The recorded admission under `key` (replay): an effect's key, or `key~i`.
     fn admission_named(&self, key: &str) -> Option<Decision>;
     /// The frame (or cascade node) the recorded admission or refusal of `key` names (replay).
@@ -1886,6 +1903,7 @@ pub struct ReplayOptions {
     /// it, a labelled request of a headless tape cannot be matched).
     pub redaction_key: Option<[u8; 32]>,
     /// Fall through to a live call on a request digest mismatch or a missing entry.
+    /// Private refinement operations and locked replies always require a usable tape entry.
     pub lenient: bool,
     /// Resolve effects in an order permuted by this seed (each answer waits a pseudo-random
     /// number of polls), to show replay does not depend on resolution order.
@@ -2431,6 +2449,9 @@ impl Host for TapeHost {
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         if self.replaying() {
+            if refinement::locked_request(&req) {
+                return self.replay_locked_response(&cx, &req);
+            }
             let args = crate::host::bridge::model_digest_args(&req);
             return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
                 Some(r) => {
@@ -2654,6 +2675,9 @@ impl Host for TapeHost {
         cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        if refinement::private_operation(&op) {
+            return Box::pin(async { Err(refinement::private_operation_error()) });
+        }
         // The person's answers (`@user`: `session.ask`) are never taken from a tape: a crafted
         // tape could forge trusted user text. A replay asks live, under its own session's
         // rules (unattended, the host's recommendations).
@@ -2667,6 +2691,41 @@ impl Host for TapeHost {
             };
         }
         Arc::clone(&self.inner).operate(frame, cx, op)
+    }
+
+    fn operate_refinement(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        if !refinement::private_operation(&op) {
+            return Box::pin(async { Err(refinement::private_operation_error()) });
+        }
+        if self.replaying() {
+            return self.replay_refinement(&frame, &cx, op);
+        }
+        Arc::clone(&self.inner).operate_refinement(frame, cx, op)
+    }
+
+    fn refinement_snapshot(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<Arc<crate::commitments::refinement::Snapshot>, HostError> {
+        self.inner.refinement_snapshot(frame, key, op, receipt)
+    }
+
+    fn verify_refinement_commit(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<(), HostError> {
+        self.inner.verify_refinement_commit(frame, key, op, receipt)
     }
 
     fn approve(
@@ -3134,6 +3193,10 @@ impl Tape for TapeHost {
         }
         let _ = self.push_line(J::Obj(m).text());
         Ok(())
+    }
+
+    fn verify_cancelled_refinement(&self, req: &EffectRequest) -> Result<(), String> {
+        self.check_cancelled_refinement(req)
     }
 
     fn admission_named(&self, key: &str) -> Option<Decision> {
