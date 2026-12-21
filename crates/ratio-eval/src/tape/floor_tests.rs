@@ -52,7 +52,12 @@ fn wait() -> Event {
 }
 
 fn refuse() -> Event {
-    Event::refuse_named(SECOND, ROOT, crate::frame::BudgetKind::Tokens, Some(floor()))
+    Event::refuse_named(
+        SECOND,
+        ROOT,
+        crate::frame::BudgetKind::Tokens,
+        Some(floor()),
+    )
 }
 
 fn tape(events: Vec<Event>) -> Loaded {
@@ -90,7 +95,10 @@ fn a_later_wait_does_not_excuse_an_admit_that_charged_usage() {
         wait(),
     ]);
     let error = verify(&l, &mut HashMap::new(), Verification::Complete).unwrap_err();
-    assert!(error.contains("neither an answer nor an outcome"), "{error}");
+    assert!(
+        error.contains("neither an answer nor an outcome"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -106,7 +114,12 @@ fn floor_refusal_preserves_literal_tildes_and_a_resumable_cut() {
     let l = tape(vec![admit(), refuse(), complete(0)]);
     verify(&l, &mut HashMap::new(), Verification::Complete).unwrap();
 
-    let l = tape(vec![admit(), refuse(), Event::Resume { us: 0 }, complete(0)]);
+    let l = tape(vec![
+        admit(),
+        refuse(),
+        Event::Resume { us: 0 },
+        complete(0),
+    ]);
     verify(&l, &mut HashMap::new(), Verification::Complete).unwrap();
 }
 
