@@ -1369,7 +1369,7 @@ impl ScriptedHost {
         req: ModelRequest,
         media: ModelMedia,
     ) -> Box<dyn crate::host::ModelStream> {
-        let support = self.check_media(media, req.rendered.has_images());
+        let support = self.check_model_media(media, req.rendered.has_images(), frame, &req.model);
         let valid_media = support.is_ok();
         let mut failed = support.err();
         if failed.is_none()
@@ -1420,7 +1420,9 @@ impl ScriptedHost {
         req: ModelRequest,
         media: ModelMedia,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
-        if let Err(error) = self.check_media(media, req.rendered.has_images()) {
+        if let Err(error) =
+            self.check_model_media(media, req.rendered.has_images(), &frame, &req.model)
+        {
             return Box::pin(async move { Err(error) });
         }
         // What the backend enforces of a schema (slice D): its card says. A request that requires
@@ -1635,9 +1637,9 @@ impl Host for ScriptedHost {
 
     fn count_image_tokens(
         self: Arc<Self>,
-        _: FrameCtx,
+        frame: FrameCtx,
         _: Option<EffectCtx>,
-        _: ModelRef,
+        model: ModelRef,
         what: Countable,
     ) -> HostFuture<Result<TokenCount, HostError>> {
         let Countable::Rendered(rendered) = what else {
@@ -1645,7 +1647,9 @@ impl Host for ScriptedHost {
                 Err(HostError::unsupported("expected a rendered image prompt"))
             });
         };
-        if let Err(error) = self.check_media(ModelMedia::Images, rendered.has_images()) {
+        if let Err(error) =
+            self.check_model_media(ModelMedia::Images, rendered.has_images(), &frame, &model)
+        {
             return Box::pin(async move { Err(error) });
         }
         lock(&self.st).count_calls += 1;

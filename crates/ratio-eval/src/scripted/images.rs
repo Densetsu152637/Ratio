@@ -3,7 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::host::{HostError, HostFuture, Labelled, ModelRef, ModelRequest, TokenCount};
+use crate::frame::FrameCtx;
+use crate::host::{Host, HostError, HostFuture, Labelled, ModelRef, ModelRequest, TokenCount};
 use crate::prompt::{Part, Rendered};
 
 use super::{Polls, ScriptedHost, State, lock};
@@ -57,7 +58,7 @@ impl ModelMedia {
 impl ScriptedHost {
     /// Opts into image dispatch and the mock image tokenizer for this host.
     ///
-    /// The capability query reports support for registered models only.
+    /// Image dispatch and token accounting require a registered model.
     /// The synthetic tokenizer charges eight tokens per image and one token per four text
     /// bytes, rounded up for the full prompt.
     pub fn enable_images(&self) -> &Self {
@@ -85,6 +86,20 @@ impl ScriptedHost {
                 Err(HostError::unsupported("expected a rendered image prompt"))
             }
         }
+    }
+
+    pub(super) fn check_model_media(
+        &self,
+        media: ModelMedia,
+        has_images: bool,
+        frame: &FrameCtx,
+        model: &ModelRef,
+    ) -> Result<(), HostError> {
+        self.check_media(media, has_images)?;
+        if media == ModelMedia::Images {
+            self.resolve_model(frame, model)?;
+        }
+        Ok(())
     }
 
     pub(super) fn scripted_count(
@@ -150,12 +165,17 @@ pub(super) fn scripted_input_tokens(rendered: &Rendered) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
+
     use super::*;
     use crate::driver::block_on;
     use crate::frame::{Card, Location, Scope, stack::FrameStack};
     use crate::heap::Heap;
-    use crate::host::{CountMethod, Countable, Host, ModelCard};
+    use crate::host::{
+        ChatRequest, ConvId, CountMethod, Countable, EffectCtx, EffectKey, ModelCard, StreamItem,
+    };
     use crate::labels::Labels;
+    use crate::machine::CancelToken;
     use crate::prompt::{Message, Role};
     use crate::value::Value;
 
@@ -213,6 +233,16 @@ mod tests {
         host.enable_images();
         assert!(host.supports_images(&frame, &model));
         assert!(!host.supports_images(&frame, &unknown));
+        assert!(matches!(
+            block_on(Arc::clone(&host).count_image_tokens(
+                frame.clone(),
+                None,
+                unknown,
+                what.clone(),
+            )),
+            Err(HostError::NotFound { .. })
+        ));
+        assert_eq!(host.count_calls(), 0);
         let result = count().unwrap();
         assert_eq!(result.method, CountMethod::Exact);
         assert_eq!(result.tokens, 10);
@@ -222,6 +252,79 @@ mod tests {
             block_on(Arc::clone(&host).count_tokens(frame, None, model, what)),
             Err(HostError::Unsupported { .. })
         ));
+    }
+
+    #[test]
+    fn unknown_image_models_leave_scripts_untouched() {
+        let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+        host.enable_images()
+            .reply("reply", Labels::NONE)
+            .stream_reply(&["stream"], None);
+        let frame = FrameStack::new(&host.session(), 100).top().ctx.clone();
+        let rendered = Arc::new(image_prompt());
+        let model = ModelRef(Arc::from("unknown"));
+        let effect = |occurrence| EffectCtx {
+            key: EffectKey {
+                frame: Arc::clone(&frame.path),
+                branch: Arc::from(""),
+                site: ([0; 32], 0),
+                occurrence,
+            },
+            cancel: CancelToken::new(),
+            deadline: None,
+        };
+        let request = |builtin| ModelRequest {
+            builtin: Arc::from(builtin),
+            model: model.clone(),
+            rendered: Arc::clone(&rendered),
+            max_tokens: None,
+            options: Vec::new(),
+            schema: None,
+            require_schema: false,
+            attempt: 0,
+            temperature: None,
+            logprobs: false,
+            raw: false,
+            secret: false,
+            thinking_cap: None,
+        };
+        assert!(matches!(
+            block_on(Arc::clone(&host).generate_images(
+                frame.clone(),
+                effect(0),
+                request("model.generate"),
+            )),
+            Err(HostError::NotFound { .. })
+        ));
+        let mut stream =
+            Arc::clone(&host).stream_images(frame.clone(), effect(1), request("model.stream"));
+        assert!(matches!(
+            block_on(poll_fn(|cx| stream.poll_next(cx))),
+            StreamItem::Failed(HostError::NotFound { .. }, None)
+        ));
+        let chat = ChatRequest {
+            builtin: Arc::from("model.chat_as"),
+            model: Some(model),
+            max_tokens: None,
+            options: Vec::new(),
+            instructions: Some(rendered),
+            schema: None,
+            require_schema: false,
+            attempt: 0,
+            secret: false,
+            tools: None,
+            thinking_cap: None,
+            ratio_tools: Vec::new(),
+        };
+        let chat_effect = effect(2);
+        assert!(matches!(
+            block_on(Arc::clone(&host).chat_images(frame, chat_effect, ConvId(1), chat)),
+            Err(HostError::NotFound { .. })
+        ));
+        assert!(host.image_model_calls().is_empty());
+        let state = lock(&host.st);
+        assert_eq!(state.replies.len(), 1);
+        assert_eq!(state.streams.len(), 1);
     }
 
     #[test]
