@@ -36,15 +36,15 @@ use ratio_ir::prompts::{EXAMPLE_INPUT, EXAMPLE_OUTPUT, FORMAT_HEAD, NOTE_PREFIX,
 use super::framing;
 use crate::labels::Labels;
 use crate::prepare::Prepared;
-use crate::value::{Image, Repr, Section, Value};
+use crate::value::{Repr, Section, Value};
 
 /// The most text and encoded image bytes a rendered request may hold.
 pub const MAX_RENDERED_BYTES: usize = crate::value::MAX_STR_BYTES;
 
 mod parts;
 
-pub use parts::{Message, Part, Rendered, Role};
 use parts::join;
+pub use parts::{Message, Part, Rendered, Role};
 
 /// Why a prompt does not render.
 #[derive(Clone, Debug, PartialEq, Eq)]
