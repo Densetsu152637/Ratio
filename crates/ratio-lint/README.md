@@ -53,6 +53,34 @@ C0053  model_guard           warn  checker  none  a trust site guarded only by c
 C0063  obligation_guard      warn  checker  none  in a package with an obligation, a gate decided by a constant, a closure capturing one, or a model call
 ```
 
+## Model-stated acceptance gates
+
+`W0201` reports model-stated data that decides an acceptance gate. A computed
+value can drive a gate on its own. A model-stated tiebreaker can still trigger the
+rule when it helps decide the same gate.
+
+- For returned records, the rule follows Boolean `ok`, `pass`, `passed`, and
+  `accepted` fields through local `let` aliases and record spreads. It stops
+  tracing a record at mutable bindings and helper-call results. It also checks
+  direct reads of the scorer's `RunRecord.ok`.
+- For branches, the rule recognizes direct `Accept` or `Accepted` versus `Retry`
+  or `Escalate` variants of the same resolved enum, including their lowercase
+  forms. A branch can choose the returned result through a local `let` alias,
+  while each outcome must be a direct variant expression. A two-arm match can
+  also branch on a model-stated guard with an unguarded catch-all fallback.
+- For recognized built-ins, the rule checks the gate callback's result. It can
+  resolve callbacks and supported containers through immutable aliases. The
+  fallback to the checker's usual callback analysis treats unknown callback
+  results as model-stated. For `think.best_of`, the score is an acceptance gate
+  only when early stopping may take effect. An omitted `early_stop` or
+  `good_enough`, literal `false` or `none` respectively, or a literal sample
+  count of one or less rules it out. Other expressions may enable the gate.
+
+`W0903` means some lint checks for the file were incomplete. If the checker's
+gate-analysis budget runs out, lint skips `W0201` for that file and still runs
+independent lint checks. A general lint work limit can stop later checks
+while retaining findings already produced.
+
 ## Refreshing the table
 
 When the [registry](src/registry.rs) changes, copy the updated rows from
