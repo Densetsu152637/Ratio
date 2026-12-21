@@ -7,6 +7,7 @@ use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::{Kind, RtError, raise};
 use crate::labels::Labels;
 use crate::machine::Cx;
+use crate::model::util;
 use crate::prompt::framing;
 use crate::value::{Repr, Value};
 
@@ -58,7 +59,8 @@ impl Fit {
             type_args: Vec::new(),
             ..self.c.clone()
         };
-        let job = crate::model::jobs::fit_summary_job(&c, &turns, max_words).map_err(|e| self.raise(e))?;
+        let job = crate::model::jobs::fit_summary_job(&c, &turns, max_words)
+            .map_err(|e| self.raise(e))?;
         self.labels |= labels;
         self.inner = Some(ModelTask::new(c, job));
         self.st = St::Summarising;
