@@ -625,6 +625,15 @@ fn span<T>(name: Str, f: fn() -> T) -> T {}
 ",
     ),
     (
+        "commitments",
+        r"
+@local fn read(keys: [KeyTarget]? = none) -> [Commitment] {}
+@effect(write) @secrecy_sink fn propose(target: KeyTarget, kind: CommitmentKind, statement: Untrusted<Str>, basis: [Untrusted<Str>] = []) -> Commitment {}
+@effect(write) @secrecy_sink fn cas(id: Str, expect_epoch: Int, status: CommitmentStatus) -> Commitment {}
+@effect(write) @secrecy_sink fn supersede(id: Str, new: Untrusted<Str>) -> Commitment {}
+",
+    ),
+    (
         "eval",
         r"
 @effect(command) @tool(run_command) @secrecy_sink fn run_tests(command: Str, format: TestFormat = auto, timeout: Duration = 600s) -> Untrusted<TestReport> {}

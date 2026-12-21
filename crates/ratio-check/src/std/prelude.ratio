@@ -71,6 +71,7 @@ enum Finish { stop, tool_calls, length, content_filter, cancelled }
 type Sees = {
   turn?: Bool, attachments?: Bool, plan?: Bool, memory_environment?: Bool,
   memory_index?: Bool, agents?: Bool, system_default?: Bool, state?: Bool, secrets?: Bool,
+  commitments?: CommitmentView,
 }
 enum PermissionMode { plan, ask, default, auto, accept_edits, full }
 type PermissionRequest = { mode?: PermissionMode, deny?: [Str], ask?: [Str], paths?: [Str], location?: Location }
@@ -79,7 +80,7 @@ type HarnessConfig = {
   model?: ModelRef, effort?: Effort, thinking?: Thinking, sampling?: Sampling,
   tools?: ToolSet, permissions?: PermissionRequest, budget?: Budget, limits?: Limits,
   context?: ContextMode, sees?: Sees, system?: TrustedPrompt, system_append?: TrustedPrompt,
-  title?: Str, attended?: Bool,
+  title?: Str, attended?: Bool, commitments?: CommitmentView,
 }
 
 // Tools
@@ -352,6 +353,17 @@ type NewMemory = {
 }
 type IndexLine = { name: Str, description: Str, kind: MemoryType }
 type SessionHit = { session_id: Str, title: Str, at: Instant, kind: Str, snippet: Str, score: Float }
+
+// commitments (R-HL/S8): keys are derived by the interpreter from a declared target, never
+// from model text; a statement read back is untrusted, whoever wrote it.
+enum KeyTarget { Key { name: Str }, Path { path: Str }, Symbol { name: Str } }
+enum CommitmentView { all, Keys { keys: [KeyTarget] } }
+enum CommitmentKind { finding, decision, question }
+enum CommitmentStatus { proposed, accepted, contested, superseded, stale }
+type Commitment = {
+  id: Str, key: Str, kind: CommitmentKind, statement: Untrusted<Str>, basis: [Untrusted<Str>],
+  author: Str, epoch: Int, status: CommitmentStatus, supersedes: Str?, untrusted: Bool,
+}
 
 // session
 enum NoticeLevel { info, warn, error }

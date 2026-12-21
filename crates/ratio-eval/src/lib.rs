@@ -34,6 +34,7 @@
 
 pub mod args;
 pub mod builtins;
+pub mod commitments;
 #[cfg(test)]
 mod computed_tests;
 pub mod control;

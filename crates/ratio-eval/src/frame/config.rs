@@ -2,7 +2,7 @@
 //! [`Settings`] a host reads (model, effort, sampling, system prompt and its append, title).
 //!
 //! The authority fields (`tools`, `permissions`, `budget`, `limits`, `context`, `sees`,
-//! `attended`) become a [`Request`], which attenuation narrows; a value this module cannot
+//! `attended`, `commitments`) become a [`Request`], which attenuation narrows; a value this module cannot
 //! read exactly (a negative cap, a tool pattern with an inner `*`, a path with `..`) is
 //! refused with `Invalid` rather than approximated.
 
@@ -247,6 +247,12 @@ pub(crate) fn read(p: &Prepared, cfg: &Value) -> Result<(Request, Settings), Str
     }
     if let Some(s) = field(cfg, "sees") {
         r.sees = sees_patch(&s);
+        if let Some(c) = field(&s, "commitments") {
+            r.commitment_reads = Some(crate::commitments::view(p, &c)?);
+        }
+    }
+    if let Some(c) = field(cfg, "commitments") {
+        r.commitment_writes = Some(crate::commitments::view(p, &c)?);
     }
     if let Some(a) = field(cfg, "attended") {
         r.attended = Some(a.as_bool().ok_or("`attended` is not a Bool")?);

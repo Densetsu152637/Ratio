@@ -3,12 +3,15 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## 0.8.0 (unreleased)
+## 0.8.0
 
-Spec drafts 0.48 to 0.53. A minor version: new public API (`Prepared::enum_value`, Ratio tools), `HOST_API_VERSION` 7
-(the hard thinking cap in 6 and Ratio tools in 7, each a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
-to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
-`context.pending` (an empty list when nothing is pending).
+Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:
+
+- `HOST_API_VERSION` goes from 5 to 8 (6: the hard thinking cap; 7: Ratio-defined tools; 8: the `commitments` operations). A host written for 5 does not build or run against 8 until it implements the new operations.
+- `TAPE_VERSION` goes from 9 to 10. Tapes written by 0.7.0 are in the older format, so resume by replay needs the new format.
+- New public API: `Prepared::enum_value`, Ratio tools, `commitments`. `IR_VERSION` stays 2.
+
+Imperium, pinned at 0.7.0, needs a pin bump to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer `context.pending` (an empty list when nothing is pending).
 
 `think.loop_guard(n, k)` (R-RT/LOOPV, no host API change): a pure built-in that returns the function for `model.stream`'s `until` and holds when the trailing n-gram of the text so far has reached `k` occurrences; its one detector definition is in `spec/06-stdlib/think.md`.
 
@@ -25,6 +28,15 @@ to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host
   prints a reference of at most 2,000 tokens generated from the checker's tables.
   A Lite file also names only the four read tools in tool positions (no pattern, no `tool` item),
   writes `context` as `fresh` or `none` and `sees` empty, and has one `dialect` field (`C0065`).
+- The `commitments` primitive (R-HL/S8, spec draft 0.53, host API 8): `commitments.read`,
+  `propose`, `cas` and `supersede`, shared findings, decisions and questions on keys the
+  interpreter derives from a declared `KeyTarget` (normalised, so synonyms meet); the checker
+  refuses a target a model stated (`C0058`, through `trust` too). Reads are gated by
+  `sees: { commitments }` and writes by the `commitments` capability, both attenuated and checked
+  by `check_within`; every write is tainted `untrusted`. Hosts get `OpFamily::Commitments` and
+  `Scope::commitments`, and must keep the store's rules (append-only, one owner per decision key,
+  compare and set); `ratio_eval::commitments::store::Store` is the reference the scripted host
+  answers from.
 - Obligations and invariants (R-HL/R6, spec draft 0.51), an obligation check rather than a
   verification: `obligation before(write_file | …) requires check(args)` and
   `obligation dominates(effects: […]) requires verify(args)` with `@invariant fn verify`. The
