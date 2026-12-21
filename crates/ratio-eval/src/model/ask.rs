@@ -338,6 +338,15 @@ pub(crate) trait Job: Send + std::fmt::Debug {
     fn decode(&self, _cx: &mut Cx<'_>, _c: &Ctx, _j: &Value) -> Result<Value, Vec<String>> {
         Err(vec!["no decoder".to_owned()])
     }
+    /// A custom decoder that can fail with a runtime error outside schema validation.
+    fn decode_checked(
+        &self,
+        cx: &mut Cx<'_>,
+        c: &Ctx,
+        j: &Value,
+    ) -> Result<Result<Value, Vec<String>>, RtError> {
+        Ok(self.decode(cx, c, j))
+    }
     /// Checks a decoded reply: its violations (repaired like a schema's).
     fn check(&self, _c: &Ctx, _v: &Value) -> Vec<String> {
         Vec::new()
