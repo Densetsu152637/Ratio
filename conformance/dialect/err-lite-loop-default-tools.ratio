@@ -1,0 +1,15 @@
+// expect: check-error C0065 at 9:15
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// A Lite file writes the `tools` of `model.loop` (`model.chat` is not Lite at all): left out, the call offers the tools
+// the caller's frame holds (a command, the network, MCP), which Lite leaves out. A written set is
+// fine, and is limited to the read tools by `C0065` on each name.
+fn inherited(c: Conversation) -> LoopResult {
+  let steps = model.loop(c, max_steps: 3)
+  steps
+}
+
+fn written(c: Conversation) -> LoopResult {
+  model.loop(c, tools: [read_file, grep])
+}

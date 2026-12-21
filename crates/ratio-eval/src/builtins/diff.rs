@@ -427,38 +427,9 @@ fn name_arg<'a>(
     }
 }
 
-pub(super) fn unified(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
-    let (a, b) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
-    let (ctx, from, to) = (opt(args, 2), opt(args, 3), opt(args, 4));
-    let labels = a.labels
-        | b.labels
-        | ctx.map_or(Labels::NONE, |c| c.labels)
-        | from.map_or(Labels::NONE, |c| c.labels)
-        | to.map_or(Labels::NONE, |c| c.labels);
-    let context = match ctx {
-        Some(c) => int(cx, c)?,
-        None => 3,
-    };
-    let Ok(context) = usize::try_from(context) else {
-        return Err(raise_invalid(
-            cx,
-            "`diff.unified` needs `context` of 0 or more",
-            labels,
-        ));
-    };
-    let (from, to) = (name_arg(cx, from, "a")?, name_arg(cx, to, "b")?);
-    if from.contains(['\n', '\r']) || to.contains(['\n', '\r']) {
-        return Err(raise_invalid(
-            cx,
-            "a patch header cannot contain a line break",
-            labels,
-        ));
-    }
-    let (ta, tb) = (text(cx, a)?, text(cx, b)?);
-    let (ia, ib, _charge) = tokens(cx, ta, tb, line_count, lines_of, labels)?;
-    let ops = script(cx, &ia, &ib)?;
-    let mut out = TextBuf::new(labels);
-    // Runs of changes, grouped into hunks when no more than twice the context separates them.
+/// The runs of changes in `ops` as `(first, last)` step pairs, joined into one hunk when no
+/// more than twice the context separates them.
+fn group_hunks(ops: &[u8], context: usize) -> Vec<(usize, usize)> {
     let mut hunks: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
     let mut last_change_end: Option<usize> = None;
@@ -477,12 +448,25 @@ pub(super) fn unified(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
         }
         last_change_end = Some(i);
     }
-    work::add(ops.len() as u64);
-    if hunks.is_empty() {
-        return out.finish(cx);
-    }
-    out.push_str(cx, &format!("--- {from}\n+++ {to}\n"))?;
-    // Walk the script once, tracking the line of each side, writing the hunks in order.
+    hunks
+}
+
+/// The two sides of a diff: the edit script and the tokens it edits between.
+struct Sides<'a> {
+    ops: &'a [u8],
+    old: &'a [&'a str],
+    new: &'a [&'a str],
+}
+
+/// Writes the hunks in order, tracking the line of each side along one walk of the script.
+fn write_hunks(
+    cx: &mut Cx<'_>,
+    out: &mut TextBuf,
+    sides: &Sides<'_>,
+    hunks: &[(usize, usize)],
+    context: usize,
+) -> Result<(), RtError> {
+    let ops = sides.ops;
     let (mut x, mut y, mut at) = (0usize, 0usize, 0usize);
     for (index, &(first, last)) in hunks.iter().enumerate() {
         let before = if index == 0 {
@@ -525,15 +509,15 @@ pub(super) fn unified(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
                 EQUAL => {
                     x += 1;
                     y += 1;
-                    (' ', ia[x - 1])
+                    (' ', sides.old[x - 1])
                 }
                 INSERT => {
                     y += 1;
-                    ('+', ib[y - 1])
+                    ('+', sides.new[y - 1])
                 }
                 _ => {
                     x += 1;
-                    ('-', ia[x - 1])
+                    ('-', sides.old[x - 1])
                 }
             };
             out.push(cx, sign)?;
@@ -542,6 +526,53 @@ pub(super) fn unified(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
             at += 1;
         }
     }
+    Ok(())
+}
+
+pub(super) fn unified(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
+    let (a, b) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
+    let (ctx, from, to) = (opt(args, 2), opt(args, 3), opt(args, 4));
+    let labels = a.labels
+        | b.labels
+        | ctx.map_or(Labels::NONE, |c| c.labels)
+        | from.map_or(Labels::NONE, |c| c.labels)
+        | to.map_or(Labels::NONE, |c| c.labels);
+    let context = match ctx {
+        Some(c) => int(cx, c)?,
+        None => 3,
+    };
+    let Ok(context) = usize::try_from(context) else {
+        return Err(raise_invalid(
+            cx,
+            "`diff.unified` needs `context` of 0 or more",
+            labels,
+        ));
+    };
+    let (from, to) = (name_arg(cx, from, "a")?, name_arg(cx, to, "b")?);
+    if from.contains(['\n', '\r']) || to.contains(['\n', '\r']) {
+        return Err(raise_invalid(
+            cx,
+            "a patch header cannot contain a line break",
+            labels,
+        ));
+    }
+    let (ta, tb) = (text(cx, a)?, text(cx, b)?);
+    let (ia, ib, _charge) = tokens(cx, ta, tb, line_count, lines_of, labels)?;
+    let ops = script(cx, &ia, &ib)?;
+    let mut out = TextBuf::new(labels);
+    // Runs of changes, grouped into hunks.
+    let hunks = group_hunks(&ops, context);
+    work::add(ops.len() as u64);
+    if hunks.is_empty() {
+        return out.finish(cx);
+    }
+    out.push_str(cx, &format!("--- {from}\n+++ {to}\n"))?;
+    let sides = Sides {
+        ops: &ops,
+        old: &ia,
+        new: &ib,
+    };
+    write_hunks(cx, &mut out, &sides, &hunks, context)?;
     // The text written is charged too, as the other built-ins' output is: a product has no
     // output part of its own.
     cx.debit = cx.debit.saturating_add((out.len() as u64).div_ceil(64));
@@ -576,38 +607,35 @@ fn clip(s: &str) -> String {
     }
 }
 
-pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
-    let (t, p) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
-    let labels = t.labels | p.labels;
-    let (body, patch) = (text(cx, t)?, text(cx, p)?);
-    let n = line_count(body);
-    let _charge = charged(cx, TOKEN_BYTES.saturating_mul(n))?;
-    let lines: Vec<&str> = body.lines().collect();
-    work::add(body.len() as u64 + patch.len() as u64);
-    let fail = |cx: &Cx<'_>, why: String| raise_invalid(cx, &why, labels);
-    let mut out = TextBuf::new(labels);
-    let mut cursor = 0usize;
-    let mut plines = patch.lines().peekable();
-    let mut hunk_no = 0usize;
-    // Anything before the first hunk is a header or noise.
-    while plines.peek().is_some_and(|l| !l.starts_with("@@ ")) {
-        plines.next();
+/// The patch being replayed onto a text: its lines, the lines still to read, and the labels
+/// its errors carry.
+struct Replay<'a, 'p> {
+    lines: &'a [&'a str],
+    patch: std::iter::Peekable<std::str::Lines<'p>>,
+    labels: Labels,
+}
+
+impl Replay<'_, '_> {
+    fn fail(&self, cx: &Cx<'_>, why: &str) -> RtError {
+        raise_invalid(cx, why, self.labels)
     }
-    while let Some(header) = plines.next() {
-        if !header.starts_with("@@ ") {
-            if header.is_empty() || header.starts_with('\\') {
-                continue;
-            }
-            return Err(fail(
-                cx,
-                format!("diff.apply: a line outside any hunk: `{}`", clip(header)),
-            ));
-        }
-        hunk_no += 1;
+
+    /// Replays the hunk whose `header` was just read as hunk number `hunk_no`: the text lines
+    /// from `cursor` up to it are copied, then its own lines checked and applied. The cursor
+    /// after it.
+    fn hunk(
+        &mut self,
+        cx: &mut Cx<'_>,
+        out: &mut TextBuf,
+        header: &str,
+        hunk_no: usize,
+        cursor: usize,
+    ) -> Result<usize, RtError> {
+        let lines = self.lines;
         let Some((start, old_len, new_len)) = hunk_header(header) else {
-            return Err(fail(
+            return Err(self.fail(
                 cx,
-                format!(
+                &format!(
                     "diff.apply: hunk {hunk_no} has a malformed header `{}`",
                     clip(header)
                 ),
@@ -619,9 +647,9 @@ pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
             start.wrapping_sub(1)
         };
         if at < cursor || at.checked_add(old_len).is_none_or(|e| e > lines.len()) {
-            return Err(fail(
+            return Err(self.fail(
                 cx,
-                format!(
+                &format!(
                     "diff.apply: hunk {hunk_no} (`{}`) does not apply: it is outside the text or overlaps the one before",
                     clip(header)
                 ),
@@ -634,10 +662,10 @@ pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
         let mut idx = at;
         let (mut seen_old, mut seen_new) = (0usize, 0usize);
         while seen_old < old_len || seen_new < new_len {
-            let Some(line) = plines.next() else {
-                return Err(fail(
+            let Some(line) = self.patch.next() else {
+                return Err(self.fail(
                     cx,
-                    format!(
+                    &format!(
                         "diff.apply: hunk {hunk_no} ends before its counts (`{}`)",
                         clip(header)
                     ),
@@ -648,9 +676,9 @@ pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
                 Some(c @ (' ' | '-' | '+')) => (c, &line[1..]),
                 Some('\\') => continue,
                 Some(_) => {
-                    return Err(fail(
+                    return Err(self.fail(
                         cx,
-                        format!(
+                        &format!(
                             "diff.apply: hunk {hunk_no} holds a line that is not part of it: `{}`",
                             clip(line)
                         ),
@@ -660,9 +688,9 @@ pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
             if sign != '+' {
                 // A context or deleted line must be the text's, exactly.
                 if idx >= lines.len() || lines[idx] != rest {
-                    return Err(fail(
+                    return Err(self.fail(
                         cx,
-                        format!(
+                        &format!(
                             "diff.apply: hunk {hunk_no} (`{}`) does not apply at line {}: expected `{}`, found `{}`",
                             clip(header),
                             idx + 1,
@@ -680,7 +708,42 @@ pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
                 seen_new += 1;
             }
         }
-        cursor = idx;
+        Ok(idx)
+    }
+}
+
+pub(super) fn apply(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
+    let (t, p) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
+    let labels = t.labels | p.labels;
+    let (body, patch) = (text(cx, t)?, text(cx, p)?);
+    let n = line_count(body);
+    let _charge = charged(cx, TOKEN_BYTES.saturating_mul(n))?;
+    let lines: Vec<&str> = body.lines().collect();
+    work::add(body.len() as u64 + patch.len() as u64);
+    let mut out = TextBuf::new(labels);
+    let mut cursor = 0usize;
+    let mut replay = Replay {
+        lines: &lines,
+        patch: patch.lines().peekable(),
+        labels,
+    };
+    let mut hunk_no = 0usize;
+    // Anything before the first hunk is a header or noise.
+    while replay.patch.peek().is_some_and(|l| !l.starts_with("@@ ")) {
+        replay.patch.next();
+    }
+    while let Some(header) = replay.patch.next() {
+        if !header.starts_with("@@ ") {
+            if header.is_empty() || header.starts_with('\\') {
+                continue;
+            }
+            return Err(replay.fail(
+                cx,
+                &format!("diff.apply: a line outside any hunk: `{}`", clip(header)),
+            ));
+        }
+        hunk_no += 1;
+        cursor = replay.hunk(cx, &mut out, header, hunk_no, cursor)?;
     }
     for l in &lines[cursor..] {
         out.push_str(cx, l)?;

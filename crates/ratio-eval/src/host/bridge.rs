@@ -67,6 +67,14 @@ pub(crate) fn from_user(builtin: &str) -> bool {
 /// carries the call site's package as `package` (chapter 06; the host reads
 /// `[harness.settings."<package>"]`).
 fn injected(builtin: &str, index: usize) -> Option<Arc<str>> {
+    if crate::ratio_tools::answered_index(builtin) == Some(index) {
+        // A dispatch's routed calls' results (R-HL/S1, `HOST_API_VERSION` 7).
+        return Some(Arc::from("answered"));
+    }
+    if let Some(name) = crate::commitments::injected(builtin, index) {
+        // The keys, writable keys, taint and enum names the interpreter adds (R-HL/S8).
+        return Some(Arc::from(name));
+    }
     (builtin == "meta.setting" && index == 1).then(|| Arc::from("package"))
 }
 
@@ -251,6 +259,8 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     if m.require_schema {
         flags.push_str(" require_schema");
     }
+    // `thinking_cap` is deliberately not digested (R-TC): a cap on `opts` is digested with them
+    // already, and a frame's `thinking` never was, so a tape recorded before keeps its digests.
     a.push((Arc::from("~call"), Value::text(&flags)));
     a.sort_by(|x, y| x.0.cmp(&y.0));
     a
@@ -309,6 +319,27 @@ fn model_of(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> ModelRef {
     ))
 }
 
+/// The hard cap on a call's reasoning tokens (`thinking.budget_tokens`, R-TC): the call's
+/// `opts.thinking` field, else the frame's `thinking` setting, else none. A negative or
+/// absent value is no cap; `0` is a cap of zero.
+pub(crate) fn thinking_cap_of(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> Option<u64> {
+    arg(args, "opts")
+        .and_then(opts_thinking_cap)
+        .or_else(|| frame.settings.thinking.as_ref().and_then(budget_of))
+}
+
+/// The cap a `thinking` value sets: its `budget_tokens`, when not negative.
+fn budget_of(t: &Value) -> Option<u64> {
+    t.field("budget_tokens")
+        .and_then(|b| b.as_int())
+        .and_then(|b| u64::try_from(b).ok())
+}
+
+/// The cap a call's `opts` value sets (`opts.thinking.budget_tokens`).
+fn opts_thinking_cap(opts: &Value) -> Option<u64> {
+    opts.field("thinking").as_ref().and_then(budget_of)
+}
+
 /// The bound a `drain` operation is failed at.
 pub(crate) const OPERATION_DRAIN: Duration = Duration::from_secs(600);
 
@@ -320,6 +351,9 @@ fn operation_class(builtin: &str) -> ToolClass {
         | "memory.edit"
         | "memory.forget"
         | "memory.propose"
+        | "commitments.propose"
+        | "commitments.cas"
+        | "commitments.supersede"
         | "agents.merge"
         | "agents.worktree"
         | "session.update_plan"
@@ -385,65 +419,48 @@ fn approval(b: &str, args: &[(Arc<str>, Value)]) -> ApprovalRequest {
     }
 }
 
-/// The host call `req` makes.
-pub(crate) fn classify(req: &EffectRequest) -> Call {
-    let builtin = Arc::clone(&req.builtin);
-    let b = &*builtin;
-    let Some(t) = traits(b) else {
-        if output_only(b) {
-            let args = named_args(req);
-            return Call::Event(RatioEvent {
-                builtin,
-                key: req.key(),
-                args,
-                secret: false,
-            });
-        }
-        return Call::Unknown(builtin);
+/// An output-only built-in's event.
+fn event_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value)>) -> Call {
+    Call::Event(RatioEvent {
+        builtin,
+        key: req.key(),
+        args,
+        secret: false,
+    })
+}
+
+/// A tool built-in's call, with the count of tool calls it runs.
+fn tool_call(
+    req: &EffectRequest,
+    builtin: Arc<str>,
+    tool: &str,
+    args: Vec<(Arc<str>, Value)>,
+) -> Call {
+    // `dispatch_all` runs as many tool calls as it is given.
+    let count = if &*builtin == "tools.dispatch_all" {
+        arg(&args, "calls")
+            .and_then(Value::elements)
+            .map_or(1, |c| c.len() as u64)
+            .max(1)
+    } else {
+        1
     };
-    let mut args = named_args(req);
-    if b == "model.count_tokens"
-        && let Some(call) = count_call(req, &args)
-    {
-        return call;
-    }
-    if b == "declassify" || b == "session.request_approval" {
-        return Call::Approve(approval(b, &args));
-    }
-    if output_only(b) {
-        return Call::Event(RatioEvent {
+    Call::Tool(
+        ToolInvocation {
+            tool: Arc::from(tool),
             builtin,
-            key: req.key(),
             args,
             secret: false,
-        });
-    }
-    if t.effects.iter().any(|e| e == "model") {
-        return model_call(req, builtin, args);
-    }
-    if let Some(tool) = tool_name(b, &args) {
-        // `dispatch_all` runs as many tool calls as it is given.
-        let count = if b == "tools.dispatch_all" {
-            arg(&args, "calls")
-                .and_then(Value::elements)
-                .map_or(1, |c| c.len() as u64)
-                .max(1)
-        } else {
-            1
-        };
-        return Call::Tool(
-            ToolInvocation {
-                tool: Arc::from(tool),
-                builtin,
-                args,
-                secret: false,
-                in_defer: req.in_defer,
-            },
-            count,
-        );
-    }
-    // A prompt argument is sent rendered (the interpreter rendered it into the request's
-    // spec), never as a value.
+            in_defer: req.in_defer,
+        },
+        count,
+    )
+}
+
+/// An engine operation; a prompt argument is sent rendered (the interpreter rendered it into
+/// the request's spec), never as a value.
+fn op_call(req: &EffectRequest, builtin: Arc<str>, mut args: Vec<(Arc<str>, Value)>) -> Call {
+    let b = &*builtin;
     let mut rendered = Vec::new();
     if let (Some(name), Some(spec)) = (prompt_param(b), &req.model)
         && let Some(i) = args.iter().position(|(n, _)| &**n == name)
@@ -458,6 +475,37 @@ pub(crate) fn classify(req: &EffectRequest) -> Call {
         rendered,
         secret: false,
     })
+}
+
+/// The host call `req` makes.
+pub(crate) fn classify(req: &EffectRequest) -> Call {
+    let builtin = Arc::clone(&req.builtin);
+    let b = &*builtin;
+    let Some(t) = traits(b) else {
+        if output_only(b) {
+            return event_call(req, builtin, named_args(req));
+        }
+        return Call::Unknown(builtin);
+    };
+    let args = named_args(req);
+    if b == "model.count_tokens"
+        && let Some(call) = count_call(req, &args)
+    {
+        return call;
+    }
+    if b == "declassify" || b == "session.request_approval" {
+        return Call::Approve(approval(b, &args));
+    }
+    if output_only(b) {
+        return event_call(req, builtin, args);
+    }
+    if t.effects.iter().any(|e| e == "model") {
+        return model_call(req, builtin, args);
+    }
+    if let Some(tool) = tool_name(b, &args) {
+        return tool_call(req, Arc::clone(&builtin), &tool, args);
+    }
+    op_call(req, builtin, args)
 }
 
 /// `model.count_tokens` of text, or of a prompt the interpreter rendered: the typed count of it
@@ -487,11 +535,17 @@ fn count_call(req: &EffectRequest, args: &[(Arc<str>, Value)]) -> Option<Call> {
     }
 }
 
-/// The tools a `model.chat` offers: its `tools` argument met with the frame's tool set, `None`
-/// when it passes none. An argument that is not a set of names offers nothing.
-fn offered_tools(frame: &FrameCtx, args: &[(Arc<str>, Value)]) -> Option<crate::frame::ToolSet> {
+/// The tools a `model.chat` offers: its `tools` argument, without the names offered as Ratio
+/// tools (`ratio`, R-HL/S1), met with the frame's tool set, `None` when it passes none. An
+/// argument that is not a set of names offers nothing.
+fn offered_tools(
+    frame: &FrameCtx,
+    args: &[(Arc<str>, Value)],
+    ratio: &[super::RatioTool],
+) -> Option<crate::frame::ToolSet> {
     let v = arg(args, "tools").filter(|t| !t.is_none())?;
-    let set = crate::frame::config::tool_set(v, "tools")
+    let v = crate::ratio_tools::engine_names(v, ratio);
+    let set = crate::frame::config::tool_set(&v, "tools")
         .unwrap_or_else(|_| crate::frame::ToolSet::none());
     Some(set.meet(&frame.scope.tools))
 }
@@ -506,109 +560,157 @@ fn max_tokens_of(args: &[(Arc<str>, Value)]) -> Option<u64> {
         .and_then(|m| u64::try_from(m).ok())
 }
 
+/// The inputs a model built-in frames: they are in the rendered request, the rest are options.
+const FRAMED_INPUTS: [&str; 24] = [
+    "p",
+    "text",
+    "input",
+    "candidate",
+    "a",
+    "b",
+    "work",
+    "question",
+    "answer",
+    "goal",
+    "task",
+    "trace",
+    "claim",
+    "evidence",
+    "observations",
+    "answers",
+    "plan",
+    "step",
+    "reason",
+    "critique",
+    "items",
+    "context",
+    "instructions",
+    // `think.answer_from`'s passages: their text is in the rendered request, and their
+    // `id` and `source` are the caller's, never sent to a host or a model.
+    "passages",
+];
+
+/// The conversation a `model.chat` or `model.chat_as` names (`0` when it names none).
+fn conv_of(args: &[(Arc<str>, Value)]) -> super::ConvId {
+    let conv = arg(args, "conv")
+        .and_then(Value::as_int)
+        .and_then(|c| u64::try_from(c).ok())
+        .unwrap_or(0);
+    super::ConvId(conv)
+}
+
 /// The host call a model built-in's effect makes. Every model call a `model.*` or `think.*`
 /// built-in makes carries its rendered request; one that does not (a built-in this stage does
 /// not carry yet) reaches no host.
 fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value)>) -> Call {
-    use crate::model::CallKind;
     let model = model_of(&req.frame, &args);
-    if &*builtin == "model.embed" {
-        let texts = arg(&args, "texts")
-            .and_then(Value::elements)
-            .unwrap_or_default()
-            .iter()
-            .map(|t| Labelled::new(t.as_text().unwrap_or_default().to_owned(), t.quick()))
-            .collect();
-        let m = arg(&args, "model")
-            .and_then(model_name)
-            .map(|n| ModelRef(Arc::from(n)));
-        return Call::Embed(texts, m);
-    }
-    if &*builtin == "model.chat" {
-        let conv = arg(&args, "conv")
-            .and_then(Value::as_int)
-            .and_then(|c| u64::try_from(c).ok())
-            .unwrap_or(0);
-        let max_tokens = max_tokens_of(&args);
-        let tools = offered_tools(&req.frame, &args);
-        return Call::Chat(
-            super::ConvId(conv),
-            super::ChatRequest {
-                builtin,
-                model: Some(model),
-                max_tokens,
-                options: args,
-                instructions: None,
-                schema: None,
-                require_schema: false,
-                attempt: 0,
-                secret: false,
-                tools,
-            },
-        );
+    match &*builtin {
+        "model.embed" => return embed_call(&args),
+        "model.chat" => return chat_call(req, builtin, model, args),
+        _ => {}
     }
     let Some(spec) = &req.model else {
         return Call::Unknown(builtin);
     };
-    let max_tokens = max_tokens_of(&args);
-    // `model.chat_as`: a structured request on a conversation, its instructions rendered.
     if &*builtin == "model.chat_as" {
-        let conv = arg(&args, "conv")
-            .and_then(Value::as_int)
-            .and_then(|c| u64::try_from(c).ok())
-            .unwrap_or(0);
-        let options = args
-            .into_iter()
-            .filter(|(n, _)| &**n != "instructions")
-            .collect();
-        return Call::Chat(
-            super::ConvId(conv),
-            super::ChatRequest {
-                builtin,
-                model: Some(model),
-                max_tokens,
-                options,
-                instructions: (!spec.rendered.is_empty()).then(|| Arc::clone(&spec.rendered)),
-                schema: spec.schema.clone(),
-                require_schema: spec.require_schema,
-                attempt: spec.attempt,
-                secret: false,
-                // `chat_as` asks for a `T` with no tools offered (chapter 06).
-                tools: Some(crate::frame::ToolSet::none()),
-            },
-        );
+        return chat_as_call(req, spec, builtin, model, args);
     }
-    // The inputs a built-in frames are in the rendered request; the rest are options.
-    let framed = [
-        "p",
-        "text",
-        "input",
-        "candidate",
-        "a",
-        "b",
-        "work",
-        "question",
-        "answer",
-        "goal",
-        "task",
-        "trace",
-        "claim",
-        "evidence",
-        "observations",
-        "answers",
-        "plan",
-        "step",
-        "reason",
-        "critique",
-        "items",
-        "context",
-        "instructions",
-        // `think.answer_from`'s passages: their text is in the rendered request, and their
-        // `id` and `source` are the caller's, never sent to a host or a model.
-        "passages",
-    ];
-    let (dropped, mut options): (Vec<_>, Vec<_>) =
-        args.into_iter().partition(|(n, _)| framed.contains(&&**n));
+    framed_call(req, spec, builtin, model, args)
+}
+
+/// `model.embed` of texts, each with its labels, for a model (`None`: the host's default).
+fn embed_call(args: &[(Arc<str>, Value)]) -> Call {
+    let texts = arg(args, "texts")
+        .and_then(Value::elements)
+        .unwrap_or_default()
+        .iter()
+        .map(|t| Labelled::new(t.as_text().unwrap_or_default().to_owned(), t.quick()))
+        .collect();
+    let m = arg(args, "model")
+        .and_then(model_name)
+        .map(|n| ModelRef(Arc::from(n)));
+    Call::Embed(texts, m)
+}
+
+/// `model.chat`: a turn on a conversation, with the tools it offers.
+fn chat_call(
+    req: &EffectRequest,
+    builtin: Arc<str>,
+    model: ModelRef,
+    args: Vec<(Arc<str>, Value)>,
+) -> Call {
+    let max_tokens = max_tokens_of(&args);
+    let tools = offered_tools(&req.frame, &args, &req.ratio_tools);
+    let thinking_cap = thinking_cap_of(&req.frame, &args);
+    Call::Chat(
+        conv_of(&args),
+        super::ChatRequest {
+            builtin,
+            model: Some(model),
+            max_tokens,
+            options: args,
+            instructions: None,
+            schema: None,
+            require_schema: false,
+            attempt: 0,
+            secret: false,
+            tools,
+            thinking_cap,
+            ratio_tools: req.ratio_tools.clone(),
+        },
+    )
+}
+
+/// `model.chat_as`: a structured request on a conversation, its instructions rendered.
+fn chat_as_call(
+    req: &EffectRequest,
+    spec: &crate::model::ModelSpec,
+    builtin: Arc<str>,
+    model: ModelRef,
+    args: Vec<(Arc<str>, Value)>,
+) -> Call {
+    let max_tokens = max_tokens_of(&args);
+    let thinking_cap = thinking_cap_of(&req.frame, &args);
+    let conv = conv_of(&args);
+    let options = args
+        .into_iter()
+        .filter(|(n, _)| &**n != "instructions")
+        .collect();
+    Call::Chat(
+        conv,
+        super::ChatRequest {
+            builtin,
+            model: Some(model),
+            max_tokens,
+            options,
+            instructions: (!spec.rendered.is_empty()).then(|| Arc::clone(&spec.rendered)),
+            schema: spec.schema.clone(),
+            require_schema: spec.require_schema,
+            attempt: spec.attempt,
+            secret: false,
+            // `chat_as` asks for a `T` with no tools offered (chapter 06).
+            tools: Some(crate::frame::ToolSet::none()),
+            thinking_cap,
+            ratio_tools: Vec::new(),
+        },
+    )
+}
+
+/// Any other model built-in: its request is the rendered one, the inputs it frames left out of
+/// the options (their labels still count).
+fn framed_call(
+    req: &EffectRequest,
+    spec: &crate::model::ModelSpec,
+    builtin: Arc<str>,
+    model: ModelRef,
+    args: Vec<(Arc<str>, Value)>,
+) -> Call {
+    use crate::model::CallKind;
+    let max_tokens = max_tokens_of(&args);
+    let thinking_cap = thinking_cap_of(&req.frame, &args);
+    let (dropped, mut options): (Vec<_>, Vec<_>) = args
+        .into_iter()
+        .partition(|(n, _)| FRAMED_INPUTS.contains(&&**n));
     // What the rendered request holds is not sent twice, but its labels always count.
     let inputs = dropped
         .iter()
@@ -629,6 +731,7 @@ fn model_call(req: &EffectRequest, builtin: Arc<str>, args: Vec<(Arc<str>, Value
         raw: spec.raw,
         require_schema: spec.require_schema,
         secret: false,
+        thinking_cap,
     };
     match spec.kind {
         CallKind::Generate => Call::Model(m),
@@ -795,38 +898,37 @@ fn taped_tool_calls(v: &Value) -> Vec<super::ToolCall> {
         .collect()
 }
 
+/// The token a taped answer holds with its log probability and its top alternatives.
+fn taped_logprob(i: &Value) -> super::TokenLogprob {
+    let token = |x: &Value| {
+        x.field("token")
+            .and_then(|t| t.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    let logprob = |x: &Value| x.field("logprob").and_then(|l| l.as_float()).unwrap_or(0.0);
+    super::TokenLogprob {
+        token: token(i),
+        logprob: logprob(i),
+        top: i
+            .field("top")
+            .and_then(|x| x.elements())
+            .unwrap_or_default()
+            .iter()
+            .map(|e| (token(e), logprob(e)))
+            .collect(),
+    }
+}
+
 /// The reply a taped model answer holds ([`response_value`] read back).
 pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
     let (text, tokens) = if let Some(t) = v.as_text() {
         (Labelled::new(t.to_owned(), v.quick()), None)
     } else {
         let t = v.field("text").unwrap_or_default();
-        let tokens = v.field("tokens").and_then(|l| l.elements()).map(|items| {
-            items
-                .iter()
-                .map(|i| super::TokenLogprob {
-                    token: i
-                        .field("token")
-                        .and_then(|x| x.as_text().map(str::to_owned))
-                        .unwrap_or_default(),
-                    logprob: i.field("logprob").and_then(|x| x.as_float()).unwrap_or(0.0),
-                    top: i
-                        .field("top")
-                        .and_then(|x| x.elements())
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|e| {
-                            (
-                                e.field("token")
-                                    .and_then(|x| x.as_text().map(str::to_owned))
-                                    .unwrap_or_default(),
-                                e.field("logprob").and_then(|x| x.as_float()).unwrap_or(0.0),
-                            )
-                        })
-                        .collect(),
-                })
-                .collect()
-        });
+        let tokens = v
+            .field("tokens")
+            .and_then(|l| l.elements())
+            .map(|items| items.iter().map(taped_logprob).collect());
         (
             Labelled::new(t.as_text().unwrap_or_default().to_owned(), v.quick()),
             tokens,

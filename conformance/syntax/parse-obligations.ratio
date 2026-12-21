@@ -1,0 +1,20 @@
+// expect: parse-ok
+
+// Obligations (R-HL/R6): both forms, dotted kinds and classes, pinned arguments, and
+// `obligation`, `before`, `dominates`, `effects` and `requires` as ordinary names elsewhere.
+
+obligation before(write_file | edit_file | agents.spawn | network) requires refuse_injected(path, edit.text, "x", 3)
+
+obligation dominates(effects: [
+  run_command,
+  write,
+]) requires verify(command)
+
+@invariant
+fn verify(command: Str) -> Bool { true }
+
+fn names(obligation: Int, before: Int) -> Int {
+  let dominates = obligation + before
+  let effects = { requires: dominates }
+  effects.requires
+}

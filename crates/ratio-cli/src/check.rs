@@ -131,6 +131,18 @@ fn registry_reason(e: ratio::RegistryError) -> String {
     }
 }
 
+/// The path of `entry` when it is a `.ratio` file in `dir` that declares `meta`.
+fn meta_module(dir: &Path, entry: &std::fs::DirEntry, max: usize) -> Option<RelPath> {
+    let name = entry.file_name().to_str().map(str::to_owned)?;
+    if Path::new(&name).extension().and_then(|e| e.to_str()) != Some("ratio") {
+        return None;
+    }
+    let rel = RelPath::parse(&name).ok()?;
+    let bytes = fsreg::read_under(dir, &rel, max).ok()?;
+    let parsed = ratio::parse(&String::from_utf8_lossy(&bytes));
+    parsed.module.meta.is_some().then_some(rel)
+}
+
 /// A folder's entry: `main.ratio`, else the only `.ratio` file directly in it that declares
 /// `meta`. Candidates are read through the registry's rules (no links, size first).
 fn folder_entry(dir: &Path) -> Result<RelPath, String> {
@@ -142,26 +154,12 @@ fn folder_entry(dir: &Path) -> Result<RelPath, String> {
         Err(e) => return Err(format!("main.ratio {}", registry_reason(e))),
     }
     let listing = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
-    let mut found = Vec::new();
-    for entry in listing {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if Path::new(&name).extension().and_then(|e| e.to_str()) != Some("ratio") {
-            continue;
-        }
-        let Ok(rel) = RelPath::parse(&name) else {
-            continue;
-        };
-        let Ok(bytes) = fsreg::read_under(dir, &rel, max) else {
-            continue;
-        };
-        let parsed = ratio::parse(&String::from_utf8_lossy(&bytes));
-        if parsed.module.meta.is_some() {
-            found.push(rel);
-        }
-    }
+    let mut found: Vec<RelPath> = listing
+        .filter_map(|entry| match entry {
+            Ok(entry) => meta_module(dir, &entry, max).map(Ok),
+            Err(e) => Some(Err(e.to_string())),
+        })
+        .collect::<Result<_, _>>()?;
     found.sort();
     match found.len() {
         1 => Ok(found.remove(0)),
@@ -247,48 +245,55 @@ fn std_finding(file: String, code: &str, message: String) -> Finding {
     }
 }
 
+/// Names `t` and registers it: a `user:` name from its folder or file, or with `std` the
+/// folder's name, which must be a package name (a folder with `main.ratio`). `None` when a
+/// `--std` target was refused (reported in `findings`).
+fn register_one(
+    registry: &mut FsRegistry,
+    t: &Target,
+    std: bool,
+    findings: &mut Vec<Finding>,
+) -> Option<PackageName> {
+    if !std {
+        let name = package_name(t, registry);
+        registry.add(name.clone(), t.root.clone(), t.entry.clone());
+        return Some(name);
+    }
+    let folder_name = t
+        .root
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
+        .unwrap_or_default();
+    let name = PackageName::parse(&folder_name)
+        .ok()
+        .filter(|n| t.folder && t.entry.as_str() == "main.ratio" && !registry.has(n));
+    match &name {
+        Some(name) => registry.add(name.clone(), t.root.clone(), t.entry.clone()),
+        None => findings.push(std_finding(
+            t.given.clone(),
+            "std-layout",
+            "a built-in package is a folder named for the package, with its entry in `main.ratio`"
+                .to_owned(),
+        )),
+    }
+    name
+}
+
 /// Names each target and registers it: a `user:` name from its folder or file, or with `std`
 /// the folder's name, which must be a package name (a folder with `main.ratio`). Returns the
-/// registry, the names, and which targets were refused (reported in `findings`).
+/// registry and the names, `None` for a target that was refused (reported in `findings`).
 pub(crate) fn register(
     targets: &[Target],
     std: bool,
     findings: &mut Vec<Finding>,
-) -> (FsRegistry, Vec<PackageName>, Vec<bool>) {
+) -> (FsRegistry, Vec<Option<PackageName>>) {
     let mut registry = FsRegistry::new(if std { Source::Std } else { Source::User });
-    let mut names = Vec::with_capacity(targets.len());
-    let mut skipped = vec![false; targets.len()];
-    for (i, t) in targets.iter().enumerate() {
-        if std {
-            let folder_name = t
-                .root
-                .canonicalize()
-                .ok()
-                .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
-                .unwrap_or_default();
-            let valid = t.folder
-                && t.entry.as_str() == "main.ratio"
-                && PackageName::parse(&folder_name).is_ok_and(|n| !registry.has(&n));
-            if let (true, Ok(name)) = (valid, PackageName::parse(&folder_name)) {
-                registry.add(name.clone(), t.root.clone(), t.entry.clone());
-                names.push(name);
-            } else {
-                skipped[i] = true;
-                names.push(PackageName::parse("main").expect("a name"));
-                findings.push(std_finding(
-                    t.given.clone(),
-                    "std-layout",
-                    "a built-in package is a folder named for the package, with its entry in `main.ratio`"
-                        .to_owned(),
-                ));
-            }
-        } else {
-            let name = package_name(t, &registry);
-            registry.add(name.clone(), t.root.clone(), t.entry.clone());
-            names.push(name);
-        }
-    }
-    (registry, names, skipped)
+    let names = targets
+        .iter()
+        .map(|t| register_one(&mut registry, t, std, findings))
+        .collect();
+    (registry, names)
 }
 
 /// The findings about a `--std` package's `meta` block.
@@ -296,13 +301,141 @@ fn manifest_findings(t: &Target, name: &PackageName, findings: &mut Vec<Finding>
     let Ok(bytes) = fsreg::read_under(&t.root, &t.entry, usize::MAX) else {
         return;
     };
-    for problem in ratio::std_manifest_problems(name.as_str(), &String::from_utf8_lossy(&bytes)) {
-        findings.push(std_finding(
-            display_file(&t.root_shown, t.entry.as_str()),
-            "std-manifest",
-            problem,
-        ));
+    findings.extend(
+        ratio::std_manifest_problems(name.as_str(), &String::from_utf8_lossy(&bytes))
+            .into_iter()
+            .map(|problem| {
+                std_finding(
+                    display_file(&t.root_shown, t.entry.as_str()),
+                    "std-manifest",
+                    problem,
+                )
+            }),
+    );
+}
+
+/// What the per-target pass of [`check_all`] shares.
+struct Ctx<'a> {
+    targets: &'a [Target],
+    names: &'a [Option<PackageName>],
+    source: Source,
+}
+
+impl Ctx<'_> {
+    /// `path` of `package`, written under the root the person gave the package.
+    fn file_of(&self, package: &PackageId, path: &str) -> String {
+        display_file(
+            &targets_root(self.targets, self.names, package, &self.source),
+            path,
+        )
     }
+
+    /// The file and text of module `m` of `loaded`; `fallback` and no text when it is unknown.
+    fn shown(
+        &self,
+        loaded: &ratio::Loaded,
+        fallback: &str,
+        m: ratio::names::ModuleId,
+    ) -> (String, Option<String>) {
+        loaded.module(m).map_or_else(
+            || (fallback.to_owned(), None),
+            |module| {
+                (
+                    self.file_of(&module.package, module.path.as_str()),
+                    Some(module.source.clone()),
+                )
+            },
+        )
+    }
+}
+
+fn severity_of(is_warning: bool) -> Severity {
+    if is_warning {
+        Severity::Warning
+    } else {
+        Severity::Error
+    }
+}
+
+/// The syntax errors of every module of `loaded`.
+fn syntax_findings(ctx: &Ctx, loaded: &ratio::Loaded) -> Vec<Finding> {
+    loaded
+        .modules
+        .iter()
+        .flat_map(|module| {
+            let file = ctx.file_of(&module.package, module.path.as_str());
+            module.syntax.iter().map(move |d| Finding {
+                file: file.clone(),
+                span: Some(d.span),
+                severity: Severity::Error,
+                code: d.code.to_string(),
+                message: d.message.clone(),
+                source: Some(module.source.clone()),
+            })
+        })
+        .collect()
+}
+
+/// The load's own diagnostics (names, imports), placed in `t` when they name no module.
+fn load_findings(ctx: &Ctx, loaded: &ratio::Loaded, t: &Target) -> Vec<Finding> {
+    loaded
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let (file, source, span) = match d.at {
+                Some((m, span)) => {
+                    let (file, source) = ctx.shown(loaded, &t.given, m);
+                    (file, source, Some(span))
+                }
+                None => (t.given.clone(), None, None),
+            };
+            Finding {
+                file,
+                span,
+                severity: severity_of(d.code.is_warning()),
+                code: d.code.to_string(),
+                message: d.message.clone(),
+                source,
+            }
+        })
+        .collect()
+}
+
+/// Checks one target: its findings and the checker's internal errors.
+fn check_target(
+    ctx: &Ctx,
+    packages: &Loader<'_>,
+    t: &Target,
+    name: &PackageName,
+    std: bool,
+) -> (Vec<Finding>, Vec<String>) {
+    let mut findings = Vec::new();
+    if std {
+        manifest_findings(t, name, &mut findings);
+    }
+    let qualified = match QualifiedName::parse(&format!("{}:{}", ctx.source, name.as_str())) {
+        Ok(q) => q,
+        Err(e) => return (findings, vec![format!("{}: {e}", t.given)]),
+    };
+    let loaded = packages.load(&qualified);
+    findings.extend(syntax_findings(ctx, &loaded));
+    findings.extend(load_findings(ctx, &loaded, t));
+    if loaded.entry.is_none() {
+        return (findings, Vec::new());
+    }
+    let checked = ratio::check(&loaded);
+    findings.extend(checked.diagnostics.iter().map(|d| {
+        let (file, source) = ctx.shown(&loaded, &t.given, d.module);
+        Finding {
+            file,
+            span: Some(d.span),
+            severity: severity_of(d.code.is_warning()),
+            code: d.code.to_string(),
+            message: d.message.clone(),
+            source,
+        }
+    }));
+    (findings, checked.internal_errors().to_vec())
 }
 
 /// Checks every target, each as its own package. Without `std` they are `user:` packages that
@@ -310,11 +443,9 @@ fn manifest_findings(t: &Target, name: &PackageName, findings: &mut Vec<Finding>
 /// `std` (`ratio check --std`) each folder is the built-in package `std:<folder name>`, with the
 /// rules of that source: it may import only `std:` packages (the others named with it and the
 /// embedded ones), and its `meta` must be the manifest chapter 10 describes.
-#[allow(clippy::too_many_lines)]
 pub fn check_all(targets: &[Target], std: bool) -> (Vec<Finding>, Vec<String>) {
-    let source = if std { Source::Std } else { Source::User };
     let mut findings = Vec::new();
-    let (registry, names, skipped) = register(targets, std, &mut findings);
+    let (registry, names) = register(targets, std, &mut findings);
     let embedded = StdRegistry::embedded();
     let overlay = StdOverlay {
         disk: registry.clone(),
@@ -326,92 +457,18 @@ pub fn check_all(targets: &[Target], std: bool) -> (Vec<Finding>, Vec<String>) {
     } else {
         Loader::new(&registry, &embedded)
     };
-    let mut internal = Vec::new();
-    for (i, (t, name)) in targets.iter().zip(&names).enumerate() {
-        if skipped[i] {
-            continue;
-        }
-        if std {
-            manifest_findings(t, name, &mut findings);
-        }
-        let qualified = match QualifiedName::parse(&format!("{source}:{}", name.as_str())) {
-            Ok(q) => q,
-            Err(e) => {
-                internal.push(format!("{}: {e}", t.given));
-                continue;
-            }
-        };
-        let loaded = packages.load(&qualified);
-        let shown = |m: ratio::names::ModuleId| -> (String, Option<String>) {
-            match loaded.module(m) {
-                Some(module) => {
-                    let file = display_file(
-                        &targets_root(targets, &names, &module.package, &source),
-                        module.path.as_str(),
-                    );
-                    (file, Some(module.source.clone()))
-                }
-                None => (t.given.clone(), None),
-            }
-        };
-        for module in &loaded.modules {
-            let file = display_file(
-                &targets_root(targets, &names, &module.package, &source),
-                module.path.as_str(),
-            );
-            for d in &module.syntax {
-                findings.push(Finding {
-                    file: file.clone(),
-                    span: Some(d.span),
-                    severity: Severity::Error,
-                    code: d.code.to_string(),
-                    message: d.message.clone(),
-                    source: Some(module.source.clone()),
-                });
-            }
-        }
-        for d in &loaded.diagnostics {
-            let (file, source, span) = match d.at {
-                Some((m, span)) => {
-                    let (file, source) = shown(m);
-                    (file, source, Some(span))
-                }
-                None => (t.given.clone(), None, None),
-            };
-            findings.push(Finding {
-                file,
-                span,
-                severity: if d.code.is_warning() {
-                    Severity::Warning
-                } else {
-                    Severity::Error
-                },
-                code: d.code.to_string(),
-                message: d.message.clone(),
-                source,
-            });
-        }
-        if loaded.entry.is_none() {
-            continue;
-        }
-        let checked = ratio::check(&loaded);
-        internal.extend(checked.internal_errors().iter().cloned());
-        for d in &checked.diagnostics {
-            let (file, source) = shown(d.module);
-            findings.push(Finding {
-                file,
-                span: Some(d.span),
-                severity: if d.code.is_warning() {
-                    Severity::Warning
-                } else {
-                    Severity::Error
-                },
-                code: d.code.to_string(),
-                message: d.message.clone(),
-                source,
-            });
-        }
-    }
+    let ctx = Ctx {
+        targets,
+        names: &names,
+        source: if std { Source::Std } else { Source::User },
+    };
+    let (found, problems): (Vec<_>, Vec<_>) = targets
+        .iter()
+        .zip(&names)
+        .filter_map(|(t, name)| Some((t, name.as_ref()?)))
+        .map(|(t, name)| check_target(&ctx, &packages, t, name, std))
+        .unzip();
+    findings.extend(found.into_iter().flatten());
     findings.sort_by(|a, b| {
         let at = |f: &Finding| f.span.map_or((0, 0), |s| (s.line, s.col));
         (&a.file, at(a), &a.code).cmp(&(&b.file, at(b), &b.code))
@@ -420,20 +477,20 @@ pub fn check_all(targets: &[Target], std: bool) -> (Vec<Finding>, Vec<String>) {
     findings.dedup_by(|a, b| {
         a.file == b.file && a.span == b.span && a.code == b.code && a.message == b.message
     });
-    (findings, internal)
+    (findings, problems.into_iter().flatten().collect())
 }
 
 /// The root a package of the load was given with, as the person wrote it.
 fn targets_root(
     targets: &[Target],
-    names: &[PackageName],
-    package: &ratio::PackageId,
+    names: &[Option<PackageName>],
+    package: &PackageId,
     source: &Source,
 ) -> String {
     targets
         .iter()
         .zip(names)
-        .find(|(_, n)| package.source == *source && **n == package.name)
+        .find(|(_, n)| package.source == *source && n.as_ref() == Some(&package.name))
         .map_or_else(|| package.to_string(), |(t, _)| t.root_shown.clone())
 }
 
@@ -457,11 +514,9 @@ pub fn load(target: &Target, std: bool) -> Option<ratio::Loaded> {
 pub fn load_with(targets: &[Target], std: bool) -> Option<ratio::Loaded> {
     let source = if std { Source::Std } else { Source::User };
     let mut ignored = Vec::new();
-    let (registry, names, skipped) = register(targets, std, &mut ignored);
-    if skipped[0] {
-        return None;
-    }
-    let qualified = QualifiedName::parse(&format!("{source}:{}", names[0].as_str())).ok()?;
+    let (registry, names) = register(targets, std, &mut ignored);
+    let name = names.first()?.as_ref()?;
+    let qualified = QualifiedName::parse(&format!("{source}:{}", name.as_str())).ok()?;
     let embedded = StdRegistry::embedded();
     let memory = MemoryRegistry::new();
     let loaded = if std {

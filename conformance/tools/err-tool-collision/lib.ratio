@@ -1,0 +1,4 @@
+// expect: parse-ok
+
+/// The second `find`, in another module of the same package.
+pub tool find(x: Int) -> Int { x + 1 }

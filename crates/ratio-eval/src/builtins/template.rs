@@ -104,41 +104,26 @@ fn valid_name(n: &str) -> bool {
         })
 }
 
-/// Parses a template into nodes (charged to the heap first, from an upper bound).
-fn parse(cx: &Cx<'_>, tpl: &str, labels: Labels) -> Result<(Vec<Node>, Charge), RtError> {
-    let tags = tpl.matches("{{").count() as u64;
-    let charge = charged(
-        cx,
-        tags.saturating_mul(2)
-            .saturating_add(1)
-            .saturating_mul(cost::SLOT),
-    )?;
-    work::add(tpl.len() as u64);
-    let syntax = |cx: &Cx<'_>, at: usize, why: &str| {
+/// A template being parsed: the nodes so far and the sections still open.
+struct TagParser<'a, 'c> {
+    cx: &'a Cx<'c>,
+    tpl: &'a str,
+    labels: Labels,
+    nodes: Vec<Node>,
+    open: Vec<(usize, Name)>,
+}
+
+impl TagParser<'_, '_> {
+    fn syntax(&self, at: usize, why: &str) -> RtError {
         raise_invalid(
-            cx,
-            &format!("template line {}: {why}", line_of(tpl, at)),
-            labels,
+            self.cx,
+            &format!("template line {}: {why}", line_of(self.tpl, at)),
+            self.labels,
         )
-    };
-    let mut nodes: Vec<Node> = Vec::with_capacity(usize::try_from(tags * 2 + 1).unwrap_or(0));
-    let mut open: Vec<(usize, Name)> = Vec::new();
-    let mut pos = 0usize;
-    while pos < tpl.len() {
-        let Some(i) = tpl[pos..].find("{{") else {
-            nodes.push(Node::Text(pos as u32, tpl.len() as u32));
-            break;
-        };
-        if i > 0 {
-            nodes.push(Node::Text(pos as u32, (pos + i) as u32));
-        }
-        let tag = pos + i;
-        let inner_start = tag + 2;
-        let Some(j) = tpl[inner_start..].find("}}") else {
-            return Err(syntax(cx, tag, "a tag is not closed"));
-        };
-        let inner = &tpl[inner_start..inner_start + j];
-        pos = inner_start + j + 2;
+    }
+
+    /// The tag at `tag` whose text between the braces starts at `inner_start`.
+    fn tag(&mut self, tag: usize, inner_start: usize, inner: &str) -> Result<(), RtError> {
         let trimmed = inner.trim();
         let lead = inner.len() - inner.trim_start().len();
         // The name written after the sigil, trimmed, with its range in the template.
@@ -154,13 +139,13 @@ fn parse(cx: &Cx<'_>, tpl: &str, labels: Labels) -> Result<(Vec<Node>, Charge), 
         match trimmed.chars().next() {
             Some(c @ ('#' | '^')) => {
                 let Some(name) = name_of(&trimmed[1..], 1) else {
-                    return Err(syntax(cx, tag, "a section needs a name"));
+                    return Err(self.syntax(tag, "a section needs a name"));
                 };
-                if open.len() >= MAX_DEPTH {
-                    return Err(syntax(cx, tag, "sections nested more than 128 deep"));
+                if self.open.len() >= MAX_DEPTH {
+                    return Err(self.syntax(tag, "sections nested more than 128 deep"));
                 }
-                open.push((nodes.len(), name));
-                nodes.push(Node::Open {
+                self.open.push((self.nodes.len(), name));
+                self.nodes.push(Node::Open {
                     name,
                     inverted: c == '^',
                     close: 0,
@@ -168,41 +153,84 @@ fn parse(cx: &Cx<'_>, tpl: &str, labels: Labels) -> Result<(Vec<Node>, Charge), 
             }
             Some('/') => {
                 let Some(name) = name_of(&trimmed[1..], 1) else {
-                    return Err(syntax(cx, tag, "a closing tag needs a name"));
+                    return Err(self.syntax(tag, "a closing tag needs a name"));
                 };
-                let Some((at, opened)) = open.pop() else {
-                    return Err(syntax(cx, tag, "a section is closed that was not opened"));
-                };
-                let same = tpl[opened.start as usize..opened.end as usize]
-                    == tpl[name.start as usize..name.end as usize];
-                if !same {
-                    return Err(syntax(cx, tag, "a closing tag does not match its section"));
-                }
-                let close = nodes.len() as u32;
-                if let Node::Open { close: c, .. } = &mut nodes[at] {
-                    *c = close;
-                }
-                nodes.push(Node::Close);
+                self.close(tag, name)?;
             }
             Some(c) if c == '.' || c == '_' || c.is_ascii_alphabetic() => {
                 let Some(name) = name_of(trimmed, 0) else {
-                    return Err(syntax(cx, tag, "not a name (`identifier`, `a.b` or `.`)"));
+                    return Err(self.syntax(tag, "not a name (`identifier`, `a.b` or `.`)"));
                 };
-                nodes.push(Node::Var(name));
+                self.nodes.push(Node::Var(name));
             }
             _ => {
-                return Err(syntax(
-                    cx,
+                return Err(self.syntax(
                     tag,
                     "an unsupported tag (only names and `#`, `^` and `/` sections)",
                 ));
             }
         }
+        Ok(())
     }
-    if let Some((_, name)) = open.last() {
-        return Err(syntax(cx, name.start as usize, "a section is never closed"));
+
+    /// A closing tag for the innermost open section, which it must name.
+    fn close(&mut self, tag: usize, name: Name) -> Result<(), RtError> {
+        let Some((at, opened)) = self.open.pop() else {
+            return Err(self.syntax(tag, "a section is closed that was not opened"));
+        };
+        let same = self.tpl[opened.start as usize..opened.end as usize]
+            == self.tpl[name.start as usize..name.end as usize];
+        if !same {
+            return Err(self.syntax(tag, "a closing tag does not match its section"));
+        }
+        let close = self.nodes.len() as u32;
+        if let Node::Open { close: c, .. } = &mut self.nodes[at] {
+            *c = close;
+        }
+        self.nodes.push(Node::Close);
+        Ok(())
     }
-    Ok((nodes, charge))
+}
+
+/// Parses a template into nodes (charged to the heap first, from an upper bound).
+fn parse(cx: &Cx<'_>, tpl: &str, labels: Labels) -> Result<(Vec<Node>, Charge), RtError> {
+    let tags = tpl.matches("{{").count() as u64;
+    let charge = charged(
+        cx,
+        tags.saturating_mul(2)
+            .saturating_add(1)
+            .saturating_mul(cost::SLOT),
+    )?;
+    work::add(tpl.len() as u64);
+    let mut parser = TagParser {
+        cx,
+        tpl,
+        labels,
+        nodes: Vec::with_capacity(usize::try_from(tags * 2 + 1).unwrap_or(0)),
+        open: Vec::new(),
+    };
+    let mut pos = 0usize;
+    while pos < tpl.len() {
+        let Some(i) = tpl[pos..].find("{{") else {
+            parser.nodes.push(Node::Text(pos as u32, tpl.len() as u32));
+            break;
+        };
+        if i > 0 {
+            parser.nodes.push(Node::Text(pos as u32, (pos + i) as u32));
+        }
+        let tag = pos + i;
+        let inner_start = tag + 2;
+        let Some(j) = tpl[inner_start..].find("}}") else {
+            return Err(parser.syntax(tag, "a tag is not closed"));
+        };
+        let inner = &tpl[inner_start..inner_start + j];
+        pos = inner_start + j + 2;
+        parser.tag(tag, inner_start, inner)?;
+    }
+    if let Some((_, name)) = parser.open.last() {
+        return Err(parser.syntax(name.start as usize, "a section is never closed"));
+    }
+    Ok((parser.nodes, charge))
 }
 
 pub(super) fn names(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
@@ -361,34 +389,43 @@ impl Task for Render {
 }
 
 impl Render {
+    /// Before a step: pays in advance for work past what the charge covers, in doubling
+    /// instalments, and looks at the cancellation flag now and then. `Some` is the step that
+    /// asks the evaluator for the charge.
+    fn gate(&mut self, cx: &Cx<'_>) -> Result<Option<TaskStep>, RtError> {
+        let covered = self
+            .n_pre
+            .saturating_add(self.out.len() as u64)
+            .saturating_add(SLACK)
+            .saturating_add(self.extra);
+        if self.work > covered {
+            let steps = covered.max(64 * 1024).div_ceil(64);
+            self.extra = self.extra.saturating_add(steps.saturating_mul(64));
+            return Ok(Some(TaskStep::Charge(steps)));
+        }
+        if self.since_check >= CHECK_UNITS {
+            self.since_check = 0;
+            if cx.cancel.is_cancelled() {
+                return Err(raise(
+                    cx.p,
+                    Kind::Cancelled,
+                    "the evaluation was cancelled",
+                    Labels::NONE,
+                    cx.loc,
+                ));
+            }
+        }
+        Ok(None)
+    }
+
     fn run(&mut self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
         if self.parsed.is_none() {
             let tpl = self.tpl.clone();
             self.parsed = Some(parse(cx, tpl.as_text().unwrap_or(""), tpl.labels)?);
         }
         loop {
-            // Pay in advance for work past what the charge covers, in doubling instalments.
-            let covered = self
-                .n_pre
-                .saturating_add(self.out.len() as u64)
-                .saturating_add(SLACK)
-                .saturating_add(self.extra);
-            if self.work > covered {
-                let steps = covered.max(64 * 1024).div_ceil(64);
-                self.extra = self.extra.saturating_add(steps.saturating_mul(64));
-                return Ok(TaskStep::Charge(steps));
-            }
-            if self.since_check >= CHECK_UNITS {
-                self.since_check = 0;
-                if cx.cancel.is_cancelled() {
-                    return Err(raise(
-                        cx.p,
-                        Kind::Cancelled,
-                        "the evaluation was cancelled",
-                        Labels::NONE,
-                        cx.loc,
-                    ));
-                }
+            if let Some(step) = self.gate(cx)? {
+                return Ok(step);
             }
             let before = self.work;
             let node = match self.parsed.as_ref().and_then(|(n, _)| n.get(self.ip)) {
@@ -396,139 +433,7 @@ impl Render {
                 None => break,
             };
             self.work += 1;
-            match node {
-                Node::Text(a, b) => {
-                    let tpl = self.tpl.clone();
-                    let t = tpl.as_text().unwrap_or("");
-                    self.out.push_str(cx, &t[a as usize..b as usize])?;
-                    self.ip += 1;
-                }
-                Node::Var(n) => {
-                    let name = self.name_text(n);
-                    let Some(v) = self.lookup(&name) else {
-                        return Err(
-                            self.fail(cx, &format!("template: the name `{name}` is missing"))
-                        );
-                    };
-                    self.acc |= v.labels;
-                    // Text is written from where it is, never copied first.
-                    let written = match &v.repr {
-                        Repr::Str(s) => {
-                            self.out.push_str(cx, s.as_str())?;
-                            true
-                        }
-                        Repr::Int(_)
-                        | Repr::Float(_)
-                        | Repr::Bool(_)
-                        | Repr::Duration(_)
-                        | Repr::Money(_)
-                        | Repr::Variant(..) => {
-                            let shown = crate::ops::show(cx.p, &v);
-                            self.out.push_str(cx, &shown)?;
-                            true
-                        }
-                        Repr::Json(j) => match &j.node {
-                            Json::Str(s) => {
-                                self.out.push_str(cx, s.as_str())?;
-                                true
-                            }
-                            Json::Int(_) | Json::Float(_) | Json::Bool(_) => {
-                                let shown = crate::ops::show(cx.p, &v);
-                                self.out.push_str(cx, &shown)?;
-                                true
-                            }
-                            _ => false,
-                        },
-                        _ => false,
-                    };
-                    if !written {
-                        return Err(self.fail(
-                            cx,
-                            &format!(
-                                "template: `{name}` is not text or a scalar and cannot fill a tag"
-                            ),
-                        ));
-                    }
-                    self.ip += 1;
-                }
-                Node::Open {
-                    name,
-                    inverted,
-                    close,
-                } => {
-                    let text_name = self.name_text(name);
-                    let v = self.lookup(&text_name);
-                    if let Some(v) = &v {
-                        // Whether the section runs depends on the value.
-                        self.acc |= v.labels;
-                    }
-                    let falsy = v.as_ref().is_none_or(|v| !truthy(v));
-                    let close = close as usize;
-                    if inverted {
-                        if falsy {
-                            self.frames.push(Frame {
-                                open: self.ip,
-                                items: None,
-                                list_labels: Labels::NONE,
-                                pushed: false,
-                            });
-                            self.ip += 1;
-                        } else {
-                            self.ip = close + 1;
-                        }
-                    } else if falsy {
-                        self.ip = close + 1;
-                    } else if let Some(v) = v {
-                        if let Repr::List(l) = &v.repr {
-                            let mut items = l.cursor();
-                            let list_labels = v.labels;
-                            // Not empty (the list is truthy): the first element.
-                            let first = items
-                                .next()
-                                .map_or_else(Value::unit, |x| x.with_labels(list_labels));
-                            self.scopes.push(first);
-                            self.frames.push(Frame {
-                                open: self.ip,
-                                items: Some(items),
-                                list_labels,
-                                pushed: true,
-                            });
-                        } else {
-                            self.scopes.push(v);
-                            self.frames.push(Frame {
-                                open: self.ip,
-                                items: None,
-                                list_labels: Labels::NONE,
-                                pushed: true,
-                            });
-                        }
-                        self.ip += 1;
-                    } else {
-                        self.ip = close + 1;
-                    }
-                }
-                Node::Close => {
-                    let Some(frame) = self.frames.last_mut() else {
-                        return Err(self.fail(cx, "template: a closing tag with no section"));
-                    };
-                    let next = frame.items.as_mut().and_then(Cursor::next);
-                    if let Some(x) = next {
-                        let x = x.with_labels(frame.list_labels);
-                        let body = frame.open + 1;
-                        if let Some(top) = self.scopes.last_mut() {
-                            *top = x;
-                        }
-                        self.ip = body;
-                    } else {
-                        let pushed = frame.pushed;
-                        self.frames.pop();
-                        if pushed {
-                            self.scopes.pop();
-                        }
-                        self.ip += 1;
-                    }
-                }
-            }
+            self.exec(cx, node)?;
             let done = self.work - before;
             work::add(done);
             self.since_check += done;
@@ -536,6 +441,157 @@ impl Render {
         let out = std::mem::replace(&mut self.out, TextBuf::new(Labels::NONE));
         let v = out.finish(cx)?;
         Ok(TaskStep::Done(v.with_labels(self.acc | self.tpl.labels)))
+    }
+
+    /// One node of the template.
+    fn exec(&mut self, cx: &mut Cx<'_>, node: Node) -> Result<(), RtError> {
+        match node {
+            Node::Text(a, b) => {
+                let tpl = self.tpl.clone();
+                let t = tpl.as_text().unwrap_or("");
+                self.out.push_str(cx, &t[a as usize..b as usize])?;
+                self.ip += 1;
+            }
+            Node::Var(n) => self.exec_var(cx, n)?,
+            Node::Open {
+                name,
+                inverted,
+                close,
+            } => self.exec_open(name, inverted, close as usize),
+            Node::Close => self.exec_close(cx)?,
+        }
+        Ok(())
+    }
+
+    /// A name: its value, written where the tag is.
+    fn exec_var(&mut self, cx: &mut Cx<'_>, n: Name) -> Result<(), RtError> {
+        let name = self.name_text(n);
+        let Some(v) = self.lookup(&name) else {
+            return Err(self.fail(cx, &format!("template: the name `{name}` is missing")));
+        };
+        self.acc |= v.labels;
+        // Text is written from where it is, never copied first.
+        let written = match &v.repr {
+            Repr::Str(s) => {
+                self.out.push_str(cx, s.as_str())?;
+                true
+            }
+            Repr::Int(_)
+            | Repr::Float(_)
+            | Repr::Bool(_)
+            | Repr::Duration(_)
+            | Repr::Money(_)
+            | Repr::Variant(..) => {
+                let shown = crate::ops::show(cx.p, &v);
+                self.out.push_str(cx, &shown)?;
+                true
+            }
+            Repr::Json(j) => match &j.node {
+                Json::Str(s) => {
+                    self.out.push_str(cx, s.as_str())?;
+                    true
+                }
+                Json::Int(_) | Json::Float(_) | Json::Bool(_) => {
+                    let shown = crate::ops::show(cx.p, &v);
+                    self.out.push_str(cx, &shown)?;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if !written {
+            return Err(self.fail(
+                cx,
+                &format!("template: `{name}` is not text or a scalar and cannot fill a tag"),
+            ));
+        }
+        self.ip += 1;
+        Ok(())
+    }
+
+    /// A section's opening tag: enter its body (once per element of a list) or skip to past
+    /// its `close`.
+    fn exec_open(&mut self, name: Name, inverted: bool, close: usize) {
+        let text_name = self.name_text(name);
+        let v = self.lookup(&text_name);
+        if let Some(v) = &v {
+            // Whether the section runs depends on the value.
+            self.acc |= v.labels;
+        }
+        let falsy = v.as_ref().is_none_or(|v| !truthy(v));
+        if inverted {
+            if falsy {
+                self.frames.push(Frame {
+                    open: self.ip,
+                    items: None,
+                    list_labels: Labels::NONE,
+                    pushed: false,
+                });
+                self.ip += 1;
+            } else {
+                self.ip = close + 1;
+            }
+        } else if falsy {
+            self.ip = close + 1;
+        } else if let Some(v) = v {
+            self.enter(v);
+            self.ip += 1;
+        } else {
+            self.ip = close + 1;
+        }
+    }
+
+    /// Opens the body of a section on a truthy `v`: a list's first element is the scope, a
+    /// scalar or map is the scope itself.
+    fn enter(&mut self, v: Value) {
+        if let Repr::List(l) = &v.repr {
+            let mut items = l.cursor();
+            let list_labels = v.labels;
+            // Not empty (the list is truthy): the first element.
+            let first = items
+                .next()
+                .map_or_else(Value::unit, |x| x.with_labels(list_labels));
+            self.scopes.push(first);
+            self.frames.push(Frame {
+                open: self.ip,
+                items: Some(items),
+                list_labels,
+                pushed: true,
+            });
+        } else {
+            self.scopes.push(v);
+            self.frames.push(Frame {
+                open: self.ip,
+                items: None,
+                list_labels: Labels::NONE,
+                pushed: true,
+            });
+        }
+    }
+
+    /// A section's closing tag: the next element of its list, or out of the section.
+    fn exec_close(&mut self, cx: &Cx<'_>) -> Result<(), RtError> {
+        let Some(frame) = self.frames.last_mut() else {
+            return Err(self.fail(cx, "template: a closing tag with no section"));
+        };
+        let next = frame.items.as_mut().and_then(Cursor::next);
+        if let Some(x) = next {
+            let x = x.with_labels(frame.list_labels);
+            let body = frame.open + 1;
+            if let Some(top) = self.scopes.last_mut() {
+                *top = x;
+            }
+            self.ip = body;
+        } else {
+            let pushed = frame.pushed;
+            self.frames.pop();
+            if pushed {
+                self.scopes.pop();
+            }
+            self.ip += 1;
+        }
+        Ok(())
     }
 }
 

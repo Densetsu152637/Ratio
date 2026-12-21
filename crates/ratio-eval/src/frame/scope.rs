@@ -18,6 +18,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::commitments::{CommitmentCaps, KeySet};
+
 #[cfg(debug_assertions)]
 thread_local! {
     /// Debug builds: the elementary comparisons frame opening made on this thread.
@@ -56,6 +58,7 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Every mode.
     pub const ALL: [Mode; 6] = [
         Mode::Plan,
         Mode::Ask,
@@ -78,6 +81,7 @@ impl Mode {
         }
     }
 
+    /// The mode written `name`, if there is one.
     #[must_use]
     pub fn named(name: &str) -> Option<Mode> {
         Mode::ALL.into_iter().find(|m| m.name() == name)
@@ -122,8 +126,10 @@ pub enum Location {
 }
 
 impl Location {
+    /// Every location.
     pub const ALL: [Location; 3] = [Location::Local, Location::Cloud, Location::Any];
 
+    /// The location as written in source.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -133,11 +139,13 @@ impl Location {
         }
     }
 
+    /// The location written `name`, if there is one.
     #[must_use]
     pub fn named(name: &str) -> Option<Location> {
         Location::ALL.into_iter().find(|l| l.name() == name)
     }
 
+    /// Whether `self` is no wider than `other` (`local`, then `cloud`, then `any`).
     #[must_use]
     pub const fn within(self, other: Location) -> bool {
         self as u8 <= other as u8
@@ -249,15 +257,18 @@ impl ToolSet {
         ToolSet(out)
     }
 
+    /// The patterns in the set.
     pub fn iter(&self) -> impl Iterator<Item = &ToolPat> {
         self.0.iter()
     }
 
+    /// The number of patterns in the set.
     #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// Whether the set names no tool.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -478,6 +489,7 @@ impl Paths {
         }
     }
 
+    /// Whether these paths stay inside `parent`'s.
     #[must_use]
     pub fn within(&self, parent: &Paths) -> bool {
         match (self, parent) {
@@ -502,6 +514,7 @@ pub enum BudgetKind {
 }
 
 impl BudgetKind {
+    /// Every budget kind.
     pub const ALL: [BudgetKind; 6] = [
         BudgetKind::Tokens,
         BudgetKind::Cost,
@@ -548,6 +561,7 @@ impl Caps {
         tool_calls: None,
     };
 
+    /// The cap on `k`, if there is one.
     #[must_use]
     pub const fn get(&self, k: BudgetKind) -> Option<u64> {
         match k {
@@ -560,6 +574,7 @@ impl Caps {
         }
     }
 
+    /// Sets the cap on `k` (`None` removes it).
     pub fn set(&mut self, k: BudgetKind, v: Option<u64>) {
         let slot = match k {
             BudgetKind::Tokens => &mut self.tokens,
@@ -620,6 +635,7 @@ pub enum SeesItem {
 }
 
 impl SeesItem {
+    /// Every item a frame can see.
     pub const ALL: [SeesItem; 9] = [
         SeesItem::Turn,
         SeesItem::Attachments,
@@ -658,44 +674,54 @@ impl SeesItem {
 pub struct Sees(u16);
 
 impl Sees {
+    /// The empty set.
     pub const NONE: Sees = Sees(0);
+    /// Every item.
     pub const ALL: Sees = Sees((1 << 9) - 1);
 
+    /// Whether `item` is in the set.
     #[must_use]
     pub const fn has(self, item: SeesItem) -> bool {
         self.0 & item.bit() != 0
     }
 
+    /// The set with `item` added.
     #[must_use]
     pub const fn with(self, item: SeesItem) -> Sees {
         Sees(self.0 | item.bit())
     }
 
+    /// The set with `item` removed.
     #[must_use]
     pub const fn without(self, item: SeesItem) -> Sees {
         Sees(self.0 & !item.bit())
     }
 
+    /// The items in both sets.
     #[must_use]
     pub const fn meet(self, other: Sees) -> Sees {
         Sees(self.0 & other.0)
     }
 
+    /// The items in either set.
     #[must_use]
     pub const fn union(self, other: Sees) -> Sees {
         Sees((self.0 | other.0) & Sees::ALL.0)
     }
 
+    /// Whether every item of `self` is in `other`.
     #[must_use]
     pub const fn within(self, other: Sees) -> bool {
         self.0 & !other.0 == 0
     }
 
+    /// The set as a bit mask, one bit per item.
     #[must_use]
     pub const fn bits(self) -> u16 {
         self.0
     }
 
+    /// The set a bit mask names; bits that are no item are dropped.
     #[must_use]
     pub const fn from_bits(bits: u16) -> Sees {
         Sees(bits & Sees::ALL.0)
@@ -719,8 +745,10 @@ pub enum Context {
 }
 
 impl Context {
+    /// Every context.
     pub const ALL: [Context; 4] = [Context::Fresh, Context::Fork, Context::None, Context::Main];
 
+    /// The context as written in source.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -731,6 +759,7 @@ impl Context {
         }
     }
 
+    /// The context written `name`, if there is one.
     #[must_use]
     pub fn named(name: &str) -> Option<Context> {
         Context::ALL.into_iter().find(|c| c.name() == name)
@@ -780,6 +809,9 @@ pub struct Scope {
     /// Whether frames may write memory (the root agent's turn only).
     pub memory_writes: bool,
     pub context: Context,
+    /// The commitment keys the frame may read (`sees: { commitments }`) and write (its
+    /// `commitments` capability; R-HL/S8).
+    pub commitments: CommitmentCaps,
 }
 
 impl Scope {
@@ -802,6 +834,7 @@ impl Scope {
             attended: true,
             memory_writes: true,
             context: Context::Main,
+            commitments: CommitmentCaps::all(),
         }
     }
 }
@@ -823,6 +856,10 @@ pub struct Request {
     pub context: Option<Context>,
     pub sees: SeesPatch,
     pub attended: Option<bool>,
+    /// `sees: { commitments }`: the commitment keys asked for reading.
+    pub commitment_reads: Option<KeySet>,
+    /// `commitments`: the commitment keys asked for writing.
+    pub commitment_writes: Option<KeySet>,
 }
 
 impl Request {
@@ -857,6 +894,8 @@ impl Request {
             context: overrides.context.or(declared.context),
             sees: SeesPatch { set, clear },
             attended: overrides.attended.or(declared.attended),
+            commitment_reads: overrides.commitment_reads.or(declared.commitment_reads),
+            commitment_writes: overrides.commitment_writes.or(declared.commitment_writes),
         }
     }
 }
@@ -877,9 +916,11 @@ pub enum Dimension {
     Attended,
     MemoryWrites,
     Context,
+    Commitments,
 }
 
 impl Dimension {
+    /// The dimension as written in diagnostics.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -896,6 +937,7 @@ impl Dimension {
             Dimension::Attended => "attended",
             Dimension::MemoryWrites => "memory_writes",
             Dimension::Context => "context",
+            Dimension::Commitments => "commitments",
         }
     }
 }
@@ -916,6 +958,142 @@ fn denied(dimension: Dimension, message: String) -> Refusal {
         dimension,
         message,
     }
+}
+
+/// The tools a frame keeps: the parent's, met with the request's needs and wants.
+fn attenuate_tools(parent: &Scope, request: &Request) -> Result<ToolSet, Refusal> {
+    let Some(req) = &request.tools else {
+        return Ok(parent.tools.clone());
+    };
+    if let Some(need) = req.need.iter().find(|need| {
+        parent
+            .tools
+            .meet(&ToolSet::of([(*need).clone()]))
+            .is_empty()
+    }) {
+        return Err(denied(
+            Dimension::Tools,
+            format!("the caller does not have the tool `{need}`"),
+        ));
+    }
+    let asked = ToolSet::of(req.need.iter().chain(req.want.iter()).cloned());
+    Ok(parent.tools.meet(&asked))
+}
+
+/// The location a frame keeps; a local caller cannot ask for the cloud.
+fn attenuate_location(parent: &Scope, request: &Request) -> Result<Location, Refusal> {
+    match request.location {
+        Some(Location::Cloud) if parent.location == Location::Local => Err(denied(
+            Dimension::Location,
+            "the caller is confined to local models".to_owned(),
+        )),
+        Some(l) => Ok(l.meet(parent.location)),
+        None => Ok(parent.location),
+    }
+}
+
+/// The `sees` items a frame keeps: what its kind and context inherit, patched by the request,
+/// met with the parent's.
+fn attenuate_sees(
+    parent: &Scope,
+    request: &Request,
+    kind: FrameKind,
+    context: Context,
+) -> Result<Sees, Refusal> {
+    let base = match (kind, context) {
+        (FrameKind::Entry | FrameKind::Block, _) | (FrameKind::Harness, Context::Fork) => {
+            parent.sees
+        }
+        (FrameKind::Harness, _) => Sees::NONE,
+    };
+    if let Some(item) = SeesItem::ALL
+        .into_iter()
+        .find(|&i| request.sees.set.has(i) && !parent.sees.has(i))
+    {
+        return Err(denied(
+            Dimension::Sees,
+            format!("the caller does not see `{}`", item.name()),
+        ));
+    }
+    Ok(Sees(base.union(request.sees.set).0 & !request.sees.clear.0).meet(parent.sees))
+}
+
+/// The commitment keys a frame keeps (R-HL/S8): reads as `sees` (its kind's and context's
+/// default, replaced by a request within the parent's), writes as tools (the parent's, or a
+/// request within them). A request for a key the parent lacks is refused, never dropped.
+fn attenuate_commitments(
+    parent: &Scope,
+    request: &Request,
+    kind: FrameKind,
+    context: Context,
+) -> Result<CommitmentCaps, Refusal> {
+    let reads = match &request.commitment_reads {
+        Some(asked) => {
+            if let Some(k) = asked.first_outside(&parent.commitments.reads) {
+                return Err(denied(
+                    Dimension::Sees,
+                    format!("the caller does not see the commitment key `{k}`"),
+                ));
+            }
+            asked.clone()
+        }
+        None => match (kind, context) {
+            (FrameKind::Entry | FrameKind::Block, _) | (FrameKind::Harness, Context::Fork) => {
+                parent.commitments.reads.clone()
+            }
+            (FrameKind::Harness, _) => KeySet::none(),
+        },
+    };
+    let writes = match &request.commitment_writes {
+        Some(asked) => {
+            if let Some(k) = asked.first_outside(&parent.commitments.writes) {
+                return Err(denied(
+                    Dimension::Commitments,
+                    format!("the caller may not write the commitment key `{k}`"),
+                ));
+            }
+            asked.clone()
+        }
+        None => parent.commitments.writes.clone(),
+    };
+    Ok(CommitmentCaps { reads, writes })
+}
+
+/// The depth limit, width and heap limit a frame keeps: the request's, at most the parent's.
+fn attenuate_limits(parent: &Scope, request: &Request) -> (u32, u32, Option<u64>) {
+    let max_depth = request
+        .depth
+        .map_or(parent.max_depth, |d| d.min(parent.max_depth))
+        .min(MAX_DEPTH);
+    let width = request
+        .width
+        .map_or(parent.width, |w| w.min(parent.width))
+        .min(MAX_WIDTH);
+    let heap = match (request.heap, parent.heap) {
+        (Some(r), Some(p)) => Some(r.min(p)),
+        (r, p) => r.or(p),
+    };
+    (max_depth, width, heap)
+}
+
+/// The context a frame has: the request's, else its kind's default; the main conversation
+/// only where the parent allows it.
+fn attenuate_context(
+    parent: &Scope,
+    request: &Request,
+    kind: FrameKind,
+) -> Result<Context, Refusal> {
+    let context = request.context.unwrap_or(match kind {
+        FrameKind::Harness | FrameKind::Entry => Context::Fresh,
+        FrameKind::Block => parent.context,
+    });
+    if context == Context::Main && !main_allowed(parent, kind) {
+        return Err(denied(
+            Dimension::Context,
+            "only an entry's own frame may use the main conversation".to_owned(),
+        ));
+    }
+    Ok(context)
 }
 
 /// The scope of a frame of `kind` opened under `parent` with `request` (chapter 04, R10):
@@ -947,21 +1125,7 @@ pub fn attenuate(
             ),
         });
     }
-    let tools = match &request.tools {
-        None => parent.tools.clone(),
-        Some(req) => {
-            for need in req.need.iter() {
-                if parent.tools.meet(&ToolSet::of([need.clone()])).is_empty() {
-                    return Err(denied(
-                        Dimension::Tools,
-                        format!("the caller does not have the tool `{need}`"),
-                    ));
-                }
-            }
-            let asked = ToolSet::of(req.need.iter().chain(req.want.iter()).cloned());
-            parent.tools.meet(&asked)
-        }
-    };
+    let tools = attenuate_tools(parent, request)?;
     let mode = request.mode.map_or(parent.mode, |m| m.meet(parent.mode));
     let mut rules = parent.rules.clone();
     count(
@@ -977,43 +1141,11 @@ pub fn attenuate(
         None => parent.paths.clone(),
         Some(folders) => Paths::of(folders.iter().cloned()).meet(&parent.paths),
     };
-    let location = match request.location {
-        Some(Location::Cloud) if parent.location == Location::Local => {
-            return Err(denied(
-                Dimension::Location,
-                "the caller is confined to local models".to_owned(),
-            ));
-        }
-        Some(l) => l.meet(parent.location),
-        None => parent.location,
-    };
+    let location = attenuate_location(parent, request)?;
     let budget = request.budget.meet(&parent.budget).meet(room);
-    let context = request.context.unwrap_or(match kind {
-        FrameKind::Harness | FrameKind::Entry => Context::Fresh,
-        FrameKind::Block => parent.context,
-    });
-    if context == Context::Main && !main_allowed(parent, kind) {
-        return Err(denied(
-            Dimension::Context,
-            "only an entry's own frame may use the main conversation".to_owned(),
-        ));
-    }
-    let base = match (kind, context) {
-        (FrameKind::Entry | FrameKind::Block, _) | (FrameKind::Harness, Context::Fork) => {
-            parent.sees
-        }
-        (FrameKind::Harness, _) => Sees::NONE,
-    };
-    if let Some(item) = SeesItem::ALL
-        .into_iter()
-        .find(|&i| request.sees.set.has(i) && !parent.sees.has(i))
-    {
-        return Err(denied(
-            Dimension::Sees,
-            format!("the caller does not see `{}`", item.name()),
-        ));
-    }
-    let sees = Sees(base.union(request.sees.set).0 & !request.sees.clear.0).meet(parent.sees);
+    let context = attenuate_context(parent, request, kind)?;
+    let sees = attenuate_sees(parent, request, kind, context)?;
+    let commitments = attenuate_commitments(parent, request, kind, context)?;
     if request.attended == Some(true) && !parent.attended {
         return Err(denied(
             Dimension::Attended,
@@ -1021,18 +1153,7 @@ pub fn attenuate(
         ));
     }
     let attended = parent.attended && request.attended.unwrap_or(true);
-    let max_depth = request
-        .depth
-        .map_or(parent.max_depth, |d| d.min(parent.max_depth))
-        .min(MAX_DEPTH);
-    let width = request
-        .width
-        .map_or(parent.width, |w| w.min(parent.width))
-        .min(MAX_WIDTH);
-    let heap = match (request.heap, parent.heap) {
-        (Some(r), Some(p)) => Some(r.min(p)),
-        (r, p) => r.or(p),
-    };
+    let (max_depth, width, heap) = attenuate_limits(parent, request);
     Ok(Scope {
         tools,
         mode,
@@ -1048,6 +1169,7 @@ pub fn attenuate(
         attended,
         memory_writes: parent.memory_writes,
         context,
+        commitments,
     })
 }
 
@@ -1109,6 +1231,14 @@ pub fn check_within(parent: &Scope, child: &Scope, kind: FrameKind) -> Result<()
         (
             child.context != Context::Main || main_allowed(parent, kind),
             Dimension::Context,
+        ),
+        (
+            child.commitments.reads.within(&parent.commitments.reads),
+            Dimension::Sees,
+        ),
+        (
+            child.commitments.writes.within(&parent.commitments.writes),
+            Dimension::Commitments,
         ),
     ];
     if let Some((_, d)) = checks.iter().find(|(ok, _)| !ok) {

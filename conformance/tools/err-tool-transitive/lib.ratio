@@ -1,0 +1,5 @@
+// expect: parse-ok
+
+import "./sub.ratio"
+
+pub fn helper() -> Int { 1 }

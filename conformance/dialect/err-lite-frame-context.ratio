@@ -1,0 +1,21 @@
+// expect: check-error C0065 at 11:56
+// expect: check-error C0065 at 13:32
+// expect: check-error C0065 at 15:33
+// expect: check-error C0065 at 21:40
+
+meta { name: "lite-neg", version: "1.0.0", description: "Lite negative", dialect: lite }
+
+// A Lite entry may not take the main conversation, fork it, or see the session: `context` is
+// `fresh` or `none` and `sees` empty, in a declared configuration and in an override.
+@task
+harness main_task(brief: Untrusted<Str>) -> Int with { context: main } { 1 }
+
+harness forked() -> Int with { context: fork } { 2 }
+
+harness peeking() -> Int with { sees: { agents: true } } { 3 }
+
+harness fine() -> Int with { context: fresh, sees: {} } { 4 }
+
+harness quiet() -> Int with { context: none } { 5 }
+
+fn overridden() -> Int { fine() with { context: main } }

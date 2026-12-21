@@ -28,25 +28,32 @@ mod builtins;
 mod call;
 mod check;
 mod diag;
+pub mod dialect;
 mod effects;
 mod exhaust;
 mod expr;
 mod lint;
+pub mod obligation;
 mod pattern;
 mod quote;
 mod relate;
 pub mod report;
+mod scc;
 mod schema;
 mod sha256;
 mod stack;
 mod stated;
 mod tables;
+mod tools;
 mod types;
 
 pub use analysis::{Effects, Load, MAX_SITE_WORK, Summary, TrustSite};
 pub use builtins::{SETTING_KEY_MAX, SETTING_VALUE_MAX, TrustKind, is_setting_key};
 pub use diag::{Code, Diagnostic};
 pub use lint::MAX_ROUNDS;
+pub use obligation::{
+    Guarantee, GuaranteeKind, NON_DECIDING, Verdict, Weakening, assumed_changes, weakenings,
+};
 pub use report::{
     HarnessCheck, HarnessInfo, PackageCheck, SiteInfo, harnesses_check, package_readings,
 };
@@ -92,6 +99,13 @@ pub struct Checked {
     pub approximate: bool,
     /// The declaration of each enum, by [`EnumId`]: what stage 6's lowering names it by.
     pub enum_items: Vec<ItemRef>,
+    /// Each package's guarantees: its obligations, invariants, opt-outs and canary, hashed
+    /// (R-HL/R6). Compare two versions with [`weakenings`].
+    pub guarantees: Vec<Guarantee>,
+    /// Each package's obligation verdict (R-HL/R6): what the obligation check discharged,
+    /// assumed and found uncovered, for packages that declare an obligation, an invariant, an
+    /// opt-out or a canary.
+    pub verdicts: Vec<Verdict>,
     summaries: HashMap<(ModuleId, usize), Summary>,
     std_names: Vec<&'static str>,
     /// The name each built-in source gives each of its items, by [`Origin::Std`] index and item
@@ -247,9 +261,12 @@ fn check_budgeted(
     checker.finish_tables();
     let results = checker.analyse();
     checker.authored_rules(&results);
+    checker.dialect_rules();
+    checker.tool_rules();
     checker.quote_rules();
     checker.computed_rules();
     checker.lint(&results);
+    checker.obligation_rules(&results);
     // A budget spent after the last report still refuses the package.
     if checker.types.fuel == 0
         && !checker.fuel_reported
@@ -274,6 +291,8 @@ fn check_budgeted(
         loads: results.loads,
         approximate: results.approximate,
         enum_items: checker.enum_items,
+        guarantees: checker.guarantees,
+        verdicts: checker.verdicts,
         summaries: results.summaries,
         std_names: std.iter().map(|m| m.name).collect(),
         std_items: std
@@ -374,6 +393,8 @@ pub fn check(loaded: &Loaded) -> Checked {
         loads: Vec::new(),
         approximate: false,
         enum_items: Vec::new(),
+        guarantees: Vec::new(),
+        verdicts: Vec::new(),
         summaries: HashMap::new(),
         std_names: Vec::new(),
         std_items: Vec::new(),

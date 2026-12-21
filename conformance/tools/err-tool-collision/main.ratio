@@ -1,0 +1,8 @@
+// expect: check-error C0060 at 4:10 in lib.ratio
+
+// Two tools of one program with one name: a call by that name would be ambiguous.
+
+import "./lib.ratio"
+
+/// The first `find`.
+pub tool find(x: Int) -> Int { x }

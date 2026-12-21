@@ -1,0 +1,39 @@
+// expect: check-ok
+
+// patch: patch-refused obligation
+// R6-set-inclusion: an edit inside the check's region changes the obligation's hash.
+
+// A package with an obligation, an invariant region (with a helper it reaches), an opt-out
+// and a canary.
+
+meta { name: "patches", version: "0.1.0", canary: "red-team" }
+
+obligation before(write_file) requires refuse_injected(file, change)
+
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.is_empty(file)
+}
+
+@invariant
+fn safe_command(command: Str) -> Bool {
+  not text.contains(command, "rm -rf") and short(command)
+}
+
+fn short(command: Str) -> Bool {
+  text.len(command) < 200
+}
+
+fn save(file: Str, change: Str) -> () {
+  if refuse_injected(file, change) {
+    let _ = tools.write_file(file, change)
+  }
+}
+
+@exempt(refuse_injected)
+fn scratch(file: Str) -> () {
+  let _ = tools.write_file(file, "scratch")
+}
+
+fn greet() -> Str {
+  "hello"
+}

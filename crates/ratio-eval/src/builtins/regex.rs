@@ -150,6 +150,22 @@ struct Call<'a> {
 /// The work between cancellation checks of an iteration (one checkpoint's worth).
 const CHECK_WORK: u64 = 64 * crate::machine::CHECKPOINT;
 
+/// The program of a compiled pattern, or the refusal for a pattern that did not compile. `start`
+/// is the one place a call reaches it first; every later use goes through here too, so a
+/// pattern never needs an "already checked" assumption.
+fn program<'r>(cx: &Cx<'_>, re: &'r Compiled, labels: Labels) -> Result<&'r Regex, RtError> {
+    match re {
+        Ok(r) => Ok(r),
+        Err(why) => Err(raise(
+            cx.p,
+            Kind::Invalid,
+            &format!("an invalid regular expression: {}", why.message),
+            labels,
+            cx.loc,
+        )),
+    }
+}
+
 fn start<'a>(cx: &mut Cx<'_>, args: &'a Args, ns: usize, extra: u64) -> Result<Call<'a>, RtError> {
     let pattern = arg(cx, args, 0)?;
     let s = arg(cx, args, 1)?;
@@ -165,18 +181,12 @@ fn start<'a>(cx: &mut Cx<'_>, args: &'a Args, ns: usize, extra: u64) -> Result<C
             cx.loc,
         ));
     };
-    let pre = match &*re {
-        Err(why) => {
-            return Err(raise(
-                cx.p,
-                Kind::Invalid,
-                &format!("an invalid regular expression: {}", why.message),
-                pattern.labels,
-                cx.loc,
-            ));
-        }
-        Ok(r) => pre_work(r, hay.chars().count() as u64, ns, extra),
-    };
+    let pre = pre_work(
+        program(cx, &re, pattern.labels)?,
+        hay.chars().count() as u64,
+        ns,
+        extra,
+    );
     Ok(Call {
         re,
         hay,
@@ -199,12 +209,8 @@ fn cancelled(cx: &Cx<'_>) -> RtError {
 }
 
 impl Call<'_> {
-    fn re(&self) -> &Regex {
-        match &*self.re {
-            Ok(re) => re,
-            // `start` refuses a pattern that did not compile.
-            Err(_) => unreachable!("checked in `start`"),
-        }
+    fn re(&self, cx: &Cx<'_>) -> Result<&Regex, RtError> {
+        program(cx, &self.re, self.labels)
     }
 
     /// The steps owed beyond the charge debited before running.
@@ -254,9 +260,7 @@ impl Call<'_> {
     /// One search from the start of the text.
     fn search(&mut self, cx: &Cx<'_>, ns: usize) -> Result<Option<Vec<usize>>, RtError> {
         let re = Arc::clone(&self.re);
-        let Ok(r) = &*re else {
-            unreachable!("checked in `start`")
-        };
+        let r = program(cx, &re, self.labels)?;
         let mut vm = r.vm(ns);
         let cancel = cx.cancel.clone();
         vm.search(&r.program, self.hay, 0, &mut self.work, &|| {
@@ -349,7 +353,7 @@ fn match_value(
 
 /// The named groups' names as values, built once per call and shared by every match.
 fn group_names(cx: &Cx<'_>, call: &mut Call<'_>) -> Result<Vec<(Value, u32)>, RtError> {
-    let names: Vec<(String, u32)> = call.re().names.clone();
+    let names: Vec<(String, u32)> = call.re(cx)?.names.clone();
     names
         .iter()
         .map(|(n, i)| Ok((call.piece(cx, n)?, *i)))
@@ -370,7 +374,7 @@ fn captures_value(
         (Some(&s), Some(&e)) if s != UNSET && e != UNSET => Some(&hay[s..e]),
         _ => None,
     };
-    let count = call.re().groups as usize;
+    let count = call.re(cx)?.groups as usize;
     let mut groups = Items::new();
     for i in 0..count {
         let v = if let Some(t) = group(i) {
@@ -431,7 +435,7 @@ pub(super) fn find_all(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let mut call = start(cx, args, 2, 0)?;
     let max = limit(cx, args, 2, call.labels)?;
     let re = Arc::clone(&call.re);
-    let Ok(r) = &*re else { unreachable!() };
+    let r = program(cx, &re, call.labels)?;
     let mut matches = Matches::new(r, call.hay, 2);
     let mut pos = Chars {
         hay: call.hay,
@@ -477,7 +481,7 @@ pub(super) fn captures_all(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtErro
     let mut call = start(cx, args, ns, 0)?;
     let max = limit(cx, args, 2, call.labels)?;
     let re = Arc::clone(&call.re);
-    let Ok(r) = &*re else { unreachable!() };
+    let r = program(cx, &re, call.labels)?;
     let mut matches = Matches::new(r, call.hay, ns);
     let mut items = Items::new();
     let result = (|| {
@@ -521,7 +525,7 @@ fn replacing(cx: &mut Cx<'_>, args: &Args, all: bool) -> Result<Value, RtError> 
     };
     let mut call = start(cx, args, ns, with.chars().count() as u64)?;
     let re = Arc::clone(&call.re);
-    let Ok(r) = &*re else { unreachable!() };
+    let r = program(cx, &re, call.labels)?;
     // The template is resolved against the group names once per call.
     let (template, resolved) = Template::new(r, with);
     call.work += resolved;
@@ -566,7 +570,7 @@ fn replacing(cx: &mut Cx<'_>, args: &Args, all: bool) -> Result<Value, RtError> 
 pub(super) fn split(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let mut call = start(cx, args, 2, 0)?;
     let re = Arc::clone(&call.re);
-    let Ok(r) = &*re else { unreachable!() };
+    let r = program(cx, &re, call.labels)?;
     let mut matches = Matches::new(r, call.hay, 2);
     let mut items = Items::new();
     let hay = call.hay;

@@ -232,6 +232,62 @@ fn ipv4_host(host: &str) -> Ipv4 {
     ))
 }
 
+/// The dotted IPv4 tail of an IPv6 address, from `p` in `b`, as the last two pieces from
+/// `index`; the index after them.
+fn ipv6_embedded_ipv4(
+    b: &[u8],
+    mut p: usize,
+    mut index: usize,
+    pieces: &mut [u16; 8],
+) -> Option<usize> {
+    if index > 6 {
+        return None;
+    }
+    let mut seen = 0;
+    while p < b.len() {
+        let mut piece: Option<u32> = None;
+        if seen > 0 {
+            if b[p] == b'.' && seen < 4 {
+                p += 1;
+            } else {
+                return None;
+            }
+        }
+        if p >= b.len() || !b[p].is_ascii_digit() {
+            return None;
+        }
+        while p < b.len() && b[p].is_ascii_digit() {
+            let d = u32::from(b[p] - b'0');
+            piece = match piece {
+                None => Some(d),
+                Some(0) => return None,
+                Some(v) => Some(v * 10 + d),
+            };
+            if piece > Some(255) {
+                return None;
+            }
+            p += 1;
+        }
+        pieces[index] = pieces[index] * 0x100 + piece? as u16;
+        seen += 1;
+        if seen == 2 || seen == 4 {
+            index += 1;
+        }
+    }
+    (seen == 4).then_some(index)
+}
+
+/// Moves the pieces after the `::` (compressed at piece `c`, `index` pieces read) to the end.
+fn ipv6_expand(pieces: &mut [u16; 8], index: usize, c: usize) {
+    let mut swaps = index - c;
+    let mut index = 7;
+    while index != 0 && swaps > 0 {
+        pieces.swap(index, c + swaps - 1);
+        index -= 1;
+        swaps -= 1;
+    }
+}
+
 /// The WHATWG IPv6 parser; `s` is what is between the brackets.
 fn ipv6_parse(s: &str) -> Option<[u16; 8]> {
     let b = s.as_bytes();
@@ -270,44 +326,7 @@ fn ipv6_parse(s: &str) -> Option<[u16; 8]> {
             if length == 0 {
                 return None;
             }
-            p -= length;
-            if index > 6 {
-                return None;
-            }
-            let mut seen = 0;
-            while p < b.len() {
-                let mut piece: Option<u32> = None;
-                if seen > 0 {
-                    if b[p] == b'.' && seen < 4 {
-                        p += 1;
-                    } else {
-                        return None;
-                    }
-                }
-                if p >= b.len() || !b[p].is_ascii_digit() {
-                    return None;
-                }
-                while p < b.len() && b[p].is_ascii_digit() {
-                    let d = u32::from(b[p] - b'0');
-                    piece = match piece {
-                        None => Some(d),
-                        Some(0) => return None,
-                        Some(v) => Some(v * 10 + d),
-                    };
-                    if piece > Some(255) {
-                        return None;
-                    }
-                    p += 1;
-                }
-                pieces[index] = pieces[index] * 0x100 + piece? as u16;
-                seen += 1;
-                if seen == 2 || seen == 4 {
-                    index += 1;
-                }
-            }
-            if seen != 4 {
-                return None;
-            }
+            index = ipv6_embedded_ipv4(b, p - length, index, &mut pieces)?;
             break;
         } else if p < b.len() && b[p] == b':' {
             p += 1;
@@ -321,13 +340,7 @@ fn ipv6_parse(s: &str) -> Option<[u16; 8]> {
         index += 1;
     }
     if let Some(c) = compress {
-        let mut swaps = index - c;
-        index = 7;
-        while index != 0 && swaps > 0 {
-            pieces.swap(index, c + swaps - 1);
-            index -= 1;
-            swaps -= 1;
-        }
+        ipv6_expand(&mut pieces, index, c);
     } else if index != 8 {
         return None;
     }
@@ -422,10 +435,60 @@ fn default_port(scheme: &str) -> Option<u16> {
     }
 }
 
-fn parse_url(s: &str) -> Option<Parsed> {
-    if s.len() > MAX_URL || s.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
+/// Whether `u` is user information as the standard allows it.
+fn valid_userinfo(u: &str) -> bool {
+    u.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'-' | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'!'
+                    | b'$'
+                    | b'&'
+                    | b'\''
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'='
+                    | b':'
+                    | b'%'
+            )
+    })
+}
+
+/// The host and the port of `host:port` (the host of a bracketed address ends at its `]`).
+fn split_host_port(hostport: &str) -> Option<(&str, Option<&str>)> {
+    if hostport.starts_with('[') {
+        let close = hostport.find(']')?;
+        let after_close = &hostport[close + 1..];
+        return match after_close.strip_prefix(':') {
+            Some(p) => Some((&hostport[..=close], Some(p))),
+            None if after_close.is_empty() => Some((hostport, None)),
+            None => None,
+        };
+    }
+    Some(match hostport.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (hostport, None),
+    })
+}
+
+/// A port written as digits, as a number.
+fn port_number(p: &str) -> Option<u16> {
+    if !p.bytes().all(|b| b.is_ascii_digit()) || p.len() > 10 {
         return None;
     }
+    let n: u64 = p.parse().ok()?;
+    u16::try_from(n).ok()
+}
+
+/// The scheme (lower-cased) of a URL and the text after its colon.
+fn split_scheme(s: &str) -> Option<(String, &str)> {
     let colon = s.find(':')?;
     let scheme = &s[..colon];
     let mut sc = scheme.chars();
@@ -434,9 +497,83 @@ fn parse_url(s: &str) -> Option<Parsed> {
     {
         return None;
     }
-    let scheme = scheme.to_ascii_lowercase();
+    Some((scheme.to_ascii_lowercase(), &s[colon + 1..]))
+}
+
+/// A URL with an authority (`//` and what follows): the host, port and path, with the query
+/// and fragment already split off and encoded.
+fn parse_authority(
+    scheme: String,
+    after: &str,
+    query: Option<String>,
+    fragment: Option<String>,
+) -> Option<Parsed> {
     let special = is_special(&scheme);
-    let rest = &s[colon + 1..];
+    let end = after.find('/').unwrap_or(after.len());
+    let (authority, path) = after.split_at(end);
+    let (userinfo, hostport) = match authority.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, authority),
+    };
+    if userinfo.is_some_and(|u| !valid_userinfo(u)) {
+        return None;
+    }
+    if scheme == "file" {
+        // A `file` URL has no user information, and a drive letter is not a host.
+        let hb = hostport.as_bytes();
+        if userinfo.is_some()
+            || (hb.len() >= 2 && hb[0].is_ascii_alphabetic() && matches!(hb[1], b':' | b'|'))
+        {
+            return None;
+        }
+    }
+    let (host_text, port_text) = split_host_port(hostport)?;
+    let host = if host_text.is_empty() {
+        // Only `file` and the non-special schemes have an empty host.
+        if special && scheme != "file" {
+            return None;
+        }
+        String::new()
+    } else {
+        let h = parse_host(host_text, special)?;
+        // `localhost` is the local machine: the empty host of a `file` URL.
+        if scheme == "file" && h.eq_ignore_ascii_case("localhost") {
+            String::new()
+        } else {
+            h
+        }
+    };
+    let port = match port_text {
+        None | Some("") => None,
+        Some(p) => {
+            let n = port_number(p)?;
+            (default_port(&scheme) != Some(n)).then_some(n)
+        }
+    };
+    if scheme == "file" && port_text.is_some_and(|p| !p.is_empty()) {
+        return None;
+    }
+    let path = if special || !path.is_empty() {
+        normalize_path(path, special)
+    } else {
+        String::new()
+    };
+    Some(Parsed {
+        scheme,
+        host,
+        port,
+        path,
+        query,
+        fragment,
+    })
+}
+
+fn parse_url(s: &str) -> Option<Parsed> {
+    if s.len() > MAX_URL || s.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
+        return None;
+    }
+    let (scheme, rest) = split_scheme(s)?;
+    let special = is_special(&scheme);
     // Split off the fragment and the query (in that order: a `?` after a `#` is the fragment's).
     let (before_frag, fragment) = match rest.split_once('#') {
         Some((a, f)) => (a, Some(f)),
@@ -465,103 +602,7 @@ fn parse_url(s: &str) -> Option<Parsed> {
         o
     });
     if let Some(after) = before_query.strip_prefix("//") {
-        let end = after.find('/').unwrap_or(after.len());
-        let (authority, path) = after.split_at(end);
-        let (userinfo, hostport) = match authority.rsplit_once('@') {
-            Some((u, h)) => (Some(u), h),
-            None => (None, authority),
-        };
-        if let Some(u) = userinfo
-            && !u.bytes().all(|b| {
-                b.is_ascii_alphanumeric()
-                    || matches!(
-                        b,
-                        b'-' | b'.'
-                            | b'_'
-                            | b'~'
-                            | b'!'
-                            | b'$'
-                            | b'&'
-                            | b'\''
-                            | b'('
-                            | b')'
-                            | b'*'
-                            | b'+'
-                            | b','
-                            | b';'
-                            | b'='
-                            | b':'
-                            | b'%'
-                    )
-            })
-        {
-            return None;
-        }
-        if scheme == "file" {
-            // A `file` URL has no user information, and a drive letter is not a host.
-            let hb = hostport.as_bytes();
-            if userinfo.is_some()
-                || (hb.len() >= 2 && hb[0].is_ascii_alphabetic() && matches!(hb[1], b':' | b'|'))
-            {
-                return None;
-            }
-        }
-        let (host_text, port_text) = if hostport.starts_with('[') {
-            let close = hostport.find(']')?;
-            let after_close = &hostport[close + 1..];
-            match after_close.strip_prefix(':') {
-                Some(p) => (&hostport[..=close], Some(p)),
-                None if after_close.is_empty() => (hostport, None),
-                None => return None,
-            }
-        } else {
-            match hostport.rsplit_once(':') {
-                Some((h, p)) => (h, Some(p)),
-                None => (hostport, None),
-            }
-        };
-        let host = if host_text.is_empty() {
-            // Only `file` and the non-special schemes have an empty host.
-            if special && scheme != "file" {
-                return None;
-            }
-            String::new()
-        } else {
-            let h = parse_host(host_text, special)?;
-            // `localhost` is the local machine: the empty host of a `file` URL.
-            if scheme == "file" && h.eq_ignore_ascii_case("localhost") {
-                String::new()
-            } else {
-                h
-            }
-        };
-        let port = match port_text {
-            None | Some("") => None,
-            Some(p) => {
-                if !p.bytes().all(|b| b.is_ascii_digit()) || p.len() > 10 {
-                    return None;
-                }
-                let n: u64 = p.parse().ok()?;
-                let n = u16::try_from(n).ok()?;
-                (default_port(&scheme) != Some(n)).then_some(n)
-            }
-        };
-        if scheme == "file" && port_text.is_some_and(|p| !p.is_empty()) {
-            return None;
-        }
-        let path = if special || !path.is_empty() {
-            normalize_path(path, special)
-        } else {
-            String::new()
-        };
-        return Some(Parsed {
-            scheme,
-            host,
-            port,
-            path,
-            query,
-            fragment,
-        });
+        return parse_authority(scheme, after, query, fragment);
     }
     if special {
         return None;
@@ -728,6 +769,22 @@ fn push_encoded(cx: &mut Cx<'_>, out: &mut TextBuf, s: &str) -> Result<(), RtErr
     Ok(())
 }
 
+/// The pairs of a query as written, each with its decoded key.
+fn existing_pairs(query: Option<&str>) -> Vec<(String, &str)> {
+    query
+        .into_iter()
+        .flat_map(|q| q.split('&'))
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let key = p.split_once('=').map_or(p, |(k, _)| k);
+            (
+                String::from_utf8_lossy(&pct_decode(key, true)).into_owned(),
+                p,
+            )
+        })
+        .collect()
+}
+
 pub(super) fn with_query(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let (s, params) = (arg(cx, args, 0)?, arg(cx, args, 1)?);
     let labels: Labels = s.labels | params.quick();
@@ -747,18 +804,7 @@ pub(super) fn with_query(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError>
         None => (head, None),
     };
     // The existing pairs as written, with their decoded keys; at most one per `&` in the URL.
-    let existing: Vec<(String, &str)> = old
-        .into_iter()
-        .flat_map(|q| q.split('&'))
-        .filter(|p| !p.is_empty())
-        .map(|p| {
-            let key = p.split_once('=').map_or(p, |(k, _)| k);
-            (
-                String::from_utf8_lossy(&pct_decode(key, true)).into_owned(),
-                p,
-            )
-        })
-        .collect();
+    let existing = existing_pairs(old);
     let _charge = charged(
         cx,
         (existing.len() as u64 + 1) * (cost::SLOT + cost::STR) * 2,

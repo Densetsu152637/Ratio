@@ -17,7 +17,7 @@
 //!   harness is "not runnable by models".
 //!
 //! The fourth rule, results forced untrusted at `meta.harness` (`C0045`), is checked at the
-//! call (`call.rs`), since it applies to callers of every source.
+//! call (`call/`), since it applies to callers of every source.
 
 use std::collections::BTreeSet;
 
@@ -75,7 +75,7 @@ impl Checker<'_> {
         // Each import of an authored module, with every module it reaches.
         let mut imports: Vec<(ModuleId, Span, BTreeSet<usize>)> = Vec::new();
         for &m in authored {
-            let module = &self.loaded.modules[m.0];
+            let module = &self.module(m);
             for (&index, &target) in &module.imports {
                 let span = module
                     .ast
@@ -111,7 +111,7 @@ impl Checker<'_> {
                 continue;
             }
             let (m, span) = (*m, *span);
-            let target = self.loaded.modules[site.module.0].describe();
+            let target = self.module(site.module).describe();
             self.report(
                 Origin::Module(m),
                 Code::AuthoredTrustSite,
@@ -156,7 +156,7 @@ impl Checker<'_> {
     }
 
     /// The modules reachable from `start` through imports, `start` included.
-    fn reach(&self, start: ModuleId) -> BTreeSet<usize> {
+    pub(crate) fn reach(&self, start: ModuleId) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
         let mut work = vec![start.0];
         while let Some(m) = work.pop() {

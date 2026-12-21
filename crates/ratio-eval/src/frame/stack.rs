@@ -11,8 +11,8 @@ use ratio_ir::Loc;
 use super::config::Settings;
 use super::ledger::{Ledgers, NodeId};
 use super::scope::{
-    BudgetKind, Caps, FrameKind, Refusal, Request, Scope, SeesItem, attenuate, check_within,
-    min_cap,
+    BudgetKind, Caps, FrameKind, Refusal, Request, Scope, SeesItem, ToolPat, ToolSet, attenuate,
+    check_within, min_cap,
 };
 
 /// What the host grants an evaluation: the session's scope, and the name its frame paths
@@ -133,7 +133,14 @@ impl FrameOrigin {
 pub(crate) struct AuthoredGate {
     pub authored: bool,
     pub task_entry: bool,
+    /// The harness's (or block's) file is written in the Lite dialect: the frame's tools are
+    /// limited to the read tools, whatever it inherits, is passed or imports (R-HL/S10A).
+    pub lite: bool,
 }
+
+/// The tools a Lite frame may hold: the four read tools (chapter 02, "Dialects"). One list with
+/// the checker's `LITE_TOOLS`, which a test compares.
+pub const LITE_TOOLS: [&str; 4] = ["read_file", "list_dir", "glob", "grep"];
 
 /// One element of a branch path: `c<construct site>#<occurrence>.b<branch index>`, or for the
 /// `step` of a `par_fold`, `c<site>#<occurrence>.fold` (index [`FOLD`]).
@@ -152,6 +159,62 @@ pub(crate) const FOLD: u32 = u32::MAX;
 pub(crate) struct Caller {
     pub harness: Arc<str>,
     pub loc: Loc,
+}
+
+impl AuthoredGate {
+    /// A Lite frame holds only the read tools; an authored harness never sees secrets, at
+    /// either tier (chapter 07): asking for them
+    /// is refused, and inheriting them (an entry, a `fork` frame) drops them. Its blocks and
+    /// callees are attenuated from it, so they never regain them.
+    fn apply(self, request: &Request, scope: &mut Scope) -> Result<(), Refusal> {
+        // A Lite file's frame holds at most the read tools: one meet here covers an inherited
+        // set, a set passed in or imported, a call's override and a block. Its callees and
+        // blocks are attenuated from it, so they never regain a tool.
+        if self.lite {
+            let read = ToolSet::of(LITE_TOOLS.iter().map(|t| ToolPat::Name(Arc::from(*t))));
+            scope.tools = scope.tools.meet(&read);
+        }
+        if !self.authored {
+            return Ok(());
+        }
+        if request.sees.set.has(SeesItem::Secrets) {
+            return Err(Refusal {
+                depth: false,
+                dimension: super::scope::Dimension::Sees,
+                message: "an authored harness never sees `secrets`".to_owned(),
+            });
+        }
+        scope.sees = scope.sees.without(SeesItem::Secrets);
+        // Only a declared `@task` entry may hold its own main conversation: any other
+        // authored frame there could replace the main system prompt or append to the
+        // user's conversation (the main system prompt and every main-conversation setting
+        // come with `context: main`, so refusing it refuses them).
+        if scope.context == super::scope::Context::Main && !self.task_entry {
+            return Err(Refusal {
+                depth: false,
+                dimension: super::scope::Dimension::Context,
+                message: "an authored harness that is not a `@task` entry may not use the main conversation"
+                    .to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Every setting left out is inherited from the caller, except a harness's title, which
+/// defaults to its name (chapter 04), and `system_append`, which is only ever the frame's own.
+fn inherit_settings(kind: FrameKind, settings: Settings, parent: &Settings) -> Settings {
+    match kind {
+        FrameKind::Entry | FrameKind::Harness => settings.over(&Settings {
+            title: None,
+            system_append: None,
+            ..parent.clone()
+        }),
+        FrameKind::Block => settings.over(&Settings {
+            system_append: None,
+            ..parent.clone()
+        }),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -353,6 +416,39 @@ impl FrameStack {
             .fold(mul(3, rules).saturating_add(32), u64::saturating_add)
     }
 
+    /// The ledger node of a frame at `path`: refused when the path would not fit a tape, or the
+    /// caller's ledger is closed.
+    fn open_node(&mut self, parent: NodeId, scope: &Scope, path: &str) -> Result<NodeId, Refusal> {
+        // The path stays within what a tape can hold (`tape::MAX_RUN_PATH_*`).
+        if !path_within_bounds(path) {
+            return Err(Refusal {
+                depth: true,
+                dimension: super::scope::Dimension::Depth,
+                message: "frames nested too deeply for their path to be recorded".to_owned(),
+            });
+        }
+        self.ledgers
+            .open(parent, scope.budget, scope.width)
+            .ok_or_else(|| Refusal {
+                depth: false,
+                dimension: super::scope::Dimension::Budget(BudgetKind::Steps),
+                message: "the caller's ledger is closed".to_owned(),
+            })
+    }
+
+    /// The room a frame opens with: the recording's, in a replay whose tape has it (if not, the
+    /// host's check diverges on the frame anyway), else what the parent's ledgers have left.
+    fn room_for(&self, kind: FrameKind, name: &Arc<str>, site: u32) -> Caps {
+        let parent = self.top();
+        self.rooms
+            .as_ref()
+            .and_then(|r| {
+                let occ = parent.peek_occ(site);
+                (r.0)(&frame_path(kind, &parent.ctx.path, parent, name, site, occ))
+            })
+            .unwrap_or_else(|| self.ledgers.remaining(parent.ctx.node))
+    }
+
     /// Opens a frame of `kind` over the top frame with `request`; `site` is the call site
     /// (or the block's) and `name` the harness's.
     #[allow(
@@ -385,16 +481,7 @@ impl FrameStack {
         self.flush(steps);
         let index = u32::try_from(self.frames.len()).unwrap_or(u32::MAX);
         let parent = self.top();
-        // A replay opens the frame with the room the recording had, if the tape has it (if
-        // not, the host's check diverges on the frame anyway).
-        let room = self
-            .rooms
-            .as_ref()
-            .and_then(|r| {
-                let occ = parent.peek_occ(site);
-                (r.0)(&frame_path(kind, &parent.ctx.path, parent, name, site, occ))
-            })
-            .unwrap_or_else(|| self.ledgers.remaining(parent.ctx.node));
+        let room = self.room_for(kind, name, site);
         let parent_scope = Arc::clone(&parent.ctx.scope);
         let depth_scope = parent.depth_scope;
         let refuse = |refusal| OpenError {
@@ -402,32 +489,7 @@ impl FrameStack {
             scope: depth_scope,
         };
         let mut scope = attenuate(&parent_scope, &room, request, kind).map_err(refuse)?;
-        // An authored harness never sees secrets, at either tier (chapter 07): asking for them
-        // is refused, and inheriting them (an entry, a `fork` frame) drops them. Its blocks
-        // and callees are attenuated from it, so they never regain them.
-        if gate.authored {
-            if request.sees.set.has(SeesItem::Secrets) {
-                return Err(refuse(Refusal {
-                    depth: false,
-                    dimension: super::scope::Dimension::Sees,
-                    message: "an authored harness never sees `secrets`".to_owned(),
-                }));
-            }
-            scope.sees = scope.sees.without(SeesItem::Secrets);
-            // Only a declared `@task` entry may hold its own main conversation: any other
-            // authored frame there could replace the main system prompt or append to the
-            // user's conversation (the main system prompt and every main-conversation setting
-            // come with `context: main`, so refusing it refuses them).
-            if scope.context == super::scope::Context::Main && !gate.task_entry {
-                return Err(refuse(Refusal {
-                    depth: false,
-                    dimension: super::scope::Dimension::Context,
-                    message: "an authored harness that is not a `@task` entry may not use the \
-                              main conversation"
-                        .to_owned(),
-                }));
-            }
-        }
+        gate.apply(request, &mut scope).map_err(refuse)?;
         // Defence in depth: what attenuation computed must pass the host's own check.
         if let Err(d) = check_within(&parent_scope, &scope, kind) {
             return Err(refuse(Refusal {
@@ -451,35 +513,8 @@ impl FrameStack {
             top.next_occ(site)
         };
         let path: Arc<str> = Arc::from(frame_path(kind, &parent_path, top, name, site, occ));
-        // The path stays within what a tape can hold (`tape::MAX_RUN_PATH_*`).
-        if !path_within_bounds(&path) {
-            return Err(refuse(Refusal {
-                depth: true,
-                dimension: super::scope::Dimension::Depth,
-                message: "frames nested too deeply for their path to be recorded".to_owned(),
-            }));
-        }
-        let Some(node) = self.ledgers.open(parent_node, scope.budget, scope.width) else {
-            return Err(refuse(Refusal {
-                depth: false,
-                dimension: super::scope::Dimension::Budget(BudgetKind::Steps),
-                message: "the caller's ledger is closed".to_owned(),
-            }));
-        };
-        // Every setting left out is inherited from the caller, except a harness's title,
-        // which defaults to its name (chapter 04), and `system_append`, which is only ever the
-        // frame's own.
-        let settings = match kind {
-            FrameKind::Entry | FrameKind::Harness => settings.over(&Settings {
-                title: None,
-                system_append: None,
-                ..(*parent_settings).clone()
-            }),
-            FrameKind::Block => settings.over(&Settings {
-                system_append: None,
-                ..(*parent_settings).clone()
-            }),
-        };
+        let node = self.open_node(parent_node, &scope, &path).map_err(refuse)?;
+        let settings = inherit_settings(kind, settings, &parent_settings);
         self.frames.push(Frame {
             ctx: FrameCtx {
                 path,

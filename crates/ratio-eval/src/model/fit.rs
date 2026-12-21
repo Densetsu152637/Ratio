@@ -147,6 +147,31 @@ pub(crate) struct Fit {
     extra: u8,
 }
 
+/// The `model` argument: none, or a value naming a model.
+fn fit_model(c: &Ctx) -> Result<Option<Value>, RtError> {
+    let model = arg(c, "model").filter(|m| !m.is_none());
+    match &model {
+        Some(m) if crate::host::bridge::model_name(m).is_none() => Err(invalid(
+            c,
+            "`model.fit`'s `model` must name a model (a name or `ModelRef.Named`)",
+            m.quick(),
+        )),
+        _ => Ok(model),
+    }
+}
+
+/// Whether `count` is `exact` (the default) rather than `estimate`.
+fn counts_exactly(c: &Ctx) -> Result<bool, RtError> {
+    match arg(c, "count").filter(|m| !m.is_none()) {
+        None => Ok(true),
+        Some(m) => match util::variant_of(&c.p, &m).map(|(_, n, _)| n).as_deref() {
+            Some("exact") => Ok(true),
+            Some("estimate") => Ok(false),
+            _ => Err(invalid(c, "`count` is `exact` or `estimate`", m.quick())),
+        },
+    }
+}
+
 /// Starts `model.fit`: its arguments checked, and the prompt split into units, before any count.
 ///
 /// # Errors
@@ -171,24 +196,8 @@ pub(crate) fn start(c: Ctx, heap: &Heap) -> Result<Box<dyn Task>, RtError> {
             ));
         }
     };
-    let model = arg(&c, "model").filter(|m| !m.is_none());
-    if let Some(m) = &model
-        && crate::host::bridge::model_name(m).is_none()
-    {
-        return Err(invalid(
-            &c,
-            "`model.fit`'s `model` must name a model (a name or `ModelRef.Named`)",
-            m.quick(),
-        ));
-    }
-    let exact = match arg(&c, "count").filter(|m| !m.is_none()) {
-        None => true,
-        Some(m) => match util::variant_of(&c.p, &m).map(|(_, n, _)| n).as_deref() {
-            Some("exact") => true,
-            Some("estimate") => false,
-            _ => return Err(invalid(&c, "`count` is `exact` or `estimate`", m.quick())),
-        },
-    };
+    let model = fit_model(&c)?;
+    let exact = counts_exactly(&c)?;
     let sum = match arg(&c, "summarize").filter(|s| !s.is_none()) {
         None => None,
         Some(s) => Some(summarize_of(&c, &s)?),
@@ -376,19 +385,7 @@ impl Fit {
                 let r = Arc::new(self.plan.remainder.clone());
                 self.want(cx, Want::Rendered(r, self.p.clone()), St::AwaitRemainder)
             }
-            (St::AwaitRemainder, ev) => {
-                let c = self.counted(ev)?;
-                self.plan.remainder_tokens = c.tokens;
-                if c.tokens > self.budget {
-                    return Err(self.invalid(&format!(
-                        "the required sections alone count {} tokens, over `tokens` ({}): \
-                         `system`, `instruct`, `task`, `format`, `steps` and `note` sections \
-                         are never trimmed",
-                        c.tokens, self.budget
-                    )));
-                }
-                self.count_unit(cx, 0)
-            }
+            (St::AwaitRemainder, ev) => self.remainder_counted(cx, ev),
             (St::AwaitUnit(i), ev) => {
                 let c = self.counted(ev)?;
                 let u = &mut self.plan.units[i];
@@ -405,20 +402,7 @@ impl Fit {
                     text,
                 },
                 Ev::Go,
-            ) => {
-                let labels = self.plan.units[unit].labels;
-                self.want(
-                    cx,
-                    Want::Text(text.clone(), labels),
-                    St::AwaitCut {
-                        unit,
-                        tries,
-                        raw,
-                        omitted,
-                        text,
-                    },
-                )
-            }
+            ) => self.count_cut(cx, (unit, tries), (raw, omitted, text)),
             (
                 St::AwaitCut {
                     unit,
@@ -428,72 +412,120 @@ impl Fit {
                     text,
                 },
                 ev,
-            ) => {
-                let c = self.counted(ev)?;
-                self.plan.set_cut(unit, raw, omitted, text, c.tokens);
-                let total = self.plan.total(0);
-                if total <= self.budget {
-                    let saved = self.plan.units[unit].tokens0.saturating_sub(c.tokens);
-                    self.trims.push(Trim {
-                        unit,
-                        how: How::Truncated,
-                        tokens: saved,
-                    });
-                    self.plan.advance();
-                    return self.decide(cx);
-                }
-                let over = total - self.budget;
-                if tries < 2
-                    && self.plan.may_cut(unit, over)
-                    && let Some((raw, omitted)) = self.plan.cut(unit, over)
-                {
-                    return self.cut(unit, tries + 1, raw, omitted);
-                }
-                self.remove(unit);
-                self.decide(cx)
-            }
+            ) => self.cut_counted(cx, ev, (unit, tries), (raw, omitted, text)),
             (St::Summarising, ev) => self.summarising(cx, ev),
-            (St::AwaitSummary(msg), ev) => {
-                let c = self.counted(ev)?;
-                let total = self.plan.total(0);
-                if total.saturating_add(c.tokens) <= self.budget {
-                    self.summary = Some(Summary { msg });
-                    for t in &mut self.trims {
-                        if t.how == How::Dropped && self.plan.units[t.unit].kind() == "context" {
-                            t.how = How::Summarised;
-                        }
-                    }
-                }
-                Ok(self.paying(0, St::DoWhole))
-            }
+            (St::AwaitSummary(msg), ev) => self.summary_counted(ev, msg),
             (St::DoWhole, Ev::Go) => self.whole(),
             (St::AskWhole(r), Ev::Go) => {
                 let x = self.candidate.clone().unwrap_or_default();
                 self.want(cx, Want::Rendered(r, x), St::AwaitWhole)
             }
-            (St::AwaitWhole, ev) => {
-                let c = self.counted(ev)?;
-                if c.tokens <= self.budget {
-                    self.final_tokens = c.tokens;
-                    return Ok(self.record());
-                }
-                if self.extra >= FINAL_REMOVALS {
-                    return Err(self.invalid(&format!(
-                        "the fitted prompt still counts {} tokens, over `tokens` ({}), after \
-                         {FINAL_REMOVALS} more removals",
-                        c.tokens, self.budget
-                    )));
-                }
-                let Some(u) = self.plan.peek() else {
-                    return Err(self.over_error(c.tokens));
-                };
-                self.extra += 1;
-                self.remove(u);
-                Ok(self.paying(0, St::DoWhole))
-            }
+            (St::AwaitWhole, ev) => self.whole_counted(ev),
             (St::AwaitRecord, Ev::Charged) => self.finish().map(Out::Step),
             _ => Err(self.invalid("`model.fit` resumed out of order")),
         }
+    }
+
+    /// A cut unit's text is rendered: asks for its count.
+    fn count_cut(
+        &mut self,
+        cx: &mut Cx<'_>,
+        (unit, tries): (usize, u8),
+        (raw, omitted, text): (String, usize, String),
+    ) -> Result<Out, RtError> {
+        let labels = self.plan.units[unit].labels;
+        self.want(
+            cx,
+            Want::Text(text.clone(), labels),
+            St::AwaitCut {
+                unit,
+                tries,
+                raw,
+                omitted,
+                text,
+            },
+        )
+    }
+
+    /// The required sections are counted: they must fit alone, then the units are counted.
+    fn remainder_counted(&mut self, cx: &mut Cx<'_>, ev: Ev) -> Result<Out, RtError> {
+        let c = self.counted(ev)?;
+        self.plan.remainder_tokens = c.tokens;
+        if c.tokens > self.budget {
+            return Err(self.invalid(&format!(
+                "the required sections alone count {} tokens, over `tokens` ({}): `system`, `instruct`, `task`, `format`, `steps` and `note` sections are never trimmed",
+                c.tokens, self.budget
+            )));
+        }
+        self.count_unit(cx, 0)
+    }
+
+    /// A cut unit is counted: kept if the prompt fits now, cut again, or removed.
+    fn cut_counted(
+        &mut self,
+        cx: &mut Cx<'_>,
+        ev: Ev,
+        (unit, tries): (usize, u8),
+        (raw, omitted, text): (String, usize, String),
+    ) -> Result<Out, RtError> {
+        let c = self.counted(ev)?;
+        self.plan.set_cut(unit, raw, omitted, text, c.tokens);
+        let total = self.plan.total(0);
+        if total <= self.budget {
+            let saved = self.plan.units[unit].tokens0.saturating_sub(c.tokens);
+            self.trims.push(Trim {
+                unit,
+                how: How::Truncated,
+                tokens: saved,
+            });
+            self.plan.advance();
+            return self.decide(cx);
+        }
+        let over = total - self.budget;
+        if tries < 2
+            && self.plan.may_cut(unit, over)
+            && let Some((raw, omitted)) = self.plan.cut(unit, over)
+        {
+            return self.cut(unit, tries + 1, raw, omitted);
+        }
+        self.remove(unit);
+        self.decide(cx)
+    }
+
+    /// The summary is counted: kept if it fits with the trimmed prompt.
+    fn summary_counted(&mut self, ev: Ev, msg: Value) -> Result<Out, RtError> {
+        let c = self.counted(ev)?;
+        let total = self.plan.total(0);
+        if total.saturating_add(c.tokens) <= self.budget {
+            self.summary = Some(Summary { msg });
+            for t in &mut self.trims {
+                if t.how == How::Dropped && self.plan.units[t.unit].kind() == "context" {
+                    t.how = How::Summarised;
+                }
+            }
+        }
+        Ok(self.paying(0, St::DoWhole))
+    }
+
+    /// The whole prompt is counted: recorded if it fits, else one more unit goes.
+    fn whole_counted(&mut self, ev: Ev) -> Result<Out, RtError> {
+        let c = self.counted(ev)?;
+        if c.tokens <= self.budget {
+            self.final_tokens = c.tokens;
+            return Ok(self.record());
+        }
+        if self.extra >= FINAL_REMOVALS {
+            return Err(self.invalid(&format!(
+                "the fitted prompt still counts {} tokens, over `tokens` ({}), after {FINAL_REMOVALS} more removals",
+                c.tokens, self.budget
+            )));
+        }
+        let Some(u) = self.plan.peek() else {
+            return Err(self.over_error(c.tokens));
+        };
+        self.extra += 1;
+        self.remove(u);
+        Ok(self.paying(0, St::DoWhole))
     }
 
     /// Counts unit `i`, or decides once every unit is counted.

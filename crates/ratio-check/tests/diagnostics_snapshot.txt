@@ -1,0 +1,1192 @@
+authored/err-authored-tool.ratio main.ratio C0060 8:15 the tool `echo` cannot be offered to models: its parameter `x` holds trusted text (`Str`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+authored/err-context-main.ratio main.ratio C0047 21:51 a configuration record takes no `..` spread: write each field
+authored/err-meta-harness-result.ratio main.ratio C0045 13:16 `harness` may load an authored harness here, whose result reaches the caller untrusted: write the harness type's result as `Untrusted<{ verdict: Str }>`
+authored/err-sinks.ratio main.ratio C0035 11:12 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+authored/err-sinks.ratio main.ratio C0035 16:18 expected `TrustedPrompt?`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+authored/err-sinks.ratio main.ratio C0035 27:38 expected `TrustedPrompt?`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+dialect/err-lite-agents.ratio main.ratio C0065 10:11 `agents.spawn` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-agents.ratio main.ratio C0065 11:11 `agents.await` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-agents.ratio main.ratio C0065 12:15 `agents.ask` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-context-session-memory.ratio main.ratio C0065 12:14 `context.main` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-context-session-memory.ratio main.ratio C0065 13:15 `context.new` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-context-session-memory.ratio main.ratio C0065 14:16 `context.fork` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-context-session-memory.ratio main.ratio C0065 15:14 `memory.search` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-context-session-memory.ratio main.ratio C0065 16:3 `session.notify` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 17:14 `par` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 18:15 `race` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 19:16 `par_map` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 20:17 `par_map_settled` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 21:15 `retry` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 22:14 `cached` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 23:14 `memo` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 24:3 `rate_limit` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 25:17 `timeout` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-control.ratio main.ratio C0065 26:3 `once` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-data.ratio main.ratio C0065 13:11 `json.parse` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-data.ratio main.ratio C0065 14:11 `re.is_match` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-data.ratio main.ratio C0065 15:11 `text.upper` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-data.ratio main.ratio C0065 16:11 `list.zip` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-data.ratio main.ratio C0065 17:11 `hash.sha256` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-data.ratio main.ratio C0065 18:11 `math.sqrt` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-dialect-twice.ratio main.ratio C0065 3:105 `dialect` is written once and names `lite` or `full` as a bare name (chapter 02, "Dialects")
+dialect/err-lite-dialect.ratio main.ratio C0065 3:95 `dialect` is written once and names `lite` or `full` as a bare name (chapter 02, "Dialects")
+dialect/err-lite-frame-context.ratio main.ratio C0065 11:56 the Lite dialect writes `context` as `fresh` or `none` and `sees` empty: this `context` would reach the session or the main conversation (chapter 02, "Dialects")
+dialect/err-lite-frame-context.ratio main.ratio C0065 13:32 the Lite dialect writes `context` as `fresh` or `none` and `sees` empty: this `context` would reach the session or the main conversation (chapter 02, "Dialects")
+dialect/err-lite-frame-context.ratio main.ratio C0065 15:33 the Lite dialect writes `context` as `fresh` or `none` and `sees` empty: this `sees` would reach the session or the main conversation (chapter 02, "Dialects")
+dialect/err-lite-frame-context.ratio main.ratio C0065 21:40 the Lite dialect writes `context` as `fresh` or `none` and `sees` empty: this `context` would reach the session or the main conversation (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 16:51 `write_file` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 18:40 `run_command` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 20:41 `web_fetch` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 22:44 `*` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 24:37 `mcp__github__*` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 26:66 `edit_file` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 26:77 `browser_*` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 32:25 `run_command` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-frame-tools.ratio main.ratio C0065 36:17 `run_command` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-import-tools main.ratio C0065 12:24 a Lite file takes no tool set from a module written in the full dialect: write the tools in this file (chapter 02, "Dialects")
+dialect/err-lite-import-tools main.ratio C0065 17:24 a Lite file takes no tool set from a module written in the full dialect: write the tools in this file (chapter 02, "Dialects")
+dialect/err-lite-loop-default-tools.ratio main.ratio C0065 9:15 a Lite file writes the `tools` of `model.loop`: left out, it would inherit the caller's tools (chapter 02, "Dialects")
+dialect/err-lite-meta.ratio main.ratio C0065 9:15 `meta.frame` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-meta.ratio main.ratio C0065 10:13 `meta.harnesses` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-meta.ratio main.ratio C0065 11:15 `meta.depth` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-model-think.ratio main.ratio C0065 13:11 `model.stream` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-model-think.ratio main.ratio C0065 13:31 `session.stream` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-model-think.ratio main.ratio C0065 14:11 `model.chat` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-model-think.ratio main.ratio C0065 15:11 `model.generate_n` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-model-think.ratio main.ratio C0065 16:11 `model.embed` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-model-think.ratio main.ratio C0065 17:11 `think.vote` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-ratio-tool.ratio main.ratio C0065 9:10 the Lite dialect declares no `tool` (`lookup`): a tool a model calls is written in the full dialect (chapter 02, "Dialects")
+dialect/err-lite-ratio-tool.ratio main.ratio C0065 13:36 `ratio__app__lookup` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-ratio-tool.ratio main.ratio C0065 13:44 `ratio__lite_neg__lookup` is not a tool the Lite dialect may name: it names only read_file, list_dir, glob, grep (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 17:11 `rand.int` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 18:11 `time.now` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 19:3 `log.info` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 20:3 `trace.event` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 21:11 `state.get` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 22:3 `state.set` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 23:11 `state.update` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 24:3 `state.reset` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-state-rand-time.ratio main.ratio C0065 25:3 `trace.span` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-net.ratio main.ratio C0065 11:14 `tools.web_fetch` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-net.ratio main.ratio C0065 12:14 `tools.web_search` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-net.ratio main.ratio C0065 13:13 `tools.browser_open` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-net.ratio main.ratio C0065 14:17 `tools.mcp_servers` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-net.ratio main.ratio C0065 15:15 `tools.load_skill` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-write.ratio main.ratio C0065 10:11 `tools.write_file` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-write.ratio main.ratio C0065 11:11 `tools.edit_file` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-write.ratio main.ratio C0065 12:11 `tools.run_command` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-tools-write.ratio main.ratio C0065 13:11 `tools.run_background` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-trust.ratio main.ratio C0065 10:11 `trust` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-trust.ratio main.ratio C0065 11:11 `as_task` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-trust.ratio main.ratio C0065 12:11 `declassify` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-value.ratio main.ratio C0065 10:28 `text.upper` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-value.ratio main.ratio C0065 11:37 `text.upper` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+dialect/err-lite-value.ratio main.ratio C0065 12:24 `list.reverse` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+lint/config/blocked-by-error.ratio main.ratio C0004 4:3 expected `Int` in the result, found `Str`
+obligations/err-canary.ratio main.ratio C0064 7:50 `canary` names a suite with a plain, non-empty string
+obligations/err-dominance.ratio main.ratio C0062 18:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-dominance.ratio main.ratio C0062 26:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-dominance.ratio main.ratio C0062 34:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-dominance.ratio main.ratio C0062 40:14 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-dominance.ratio main.ratio C0062 48:11 `tools.dispatch` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-no-handler.ratio main.ratio C0062 19:12 the check `refuse_injected` of an obligation is inside a `try` body: a handler could swallow its failure, so it gates nothing
+obligations/err-no-handler.ratio main.ratio C0062 22:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
+obligations/err-no-handler.ratio main.ratio C0062 31:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
+obligations/err-no-handler.ratio main.ratio C0062 36:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
+obligations/err-no-handler.ratio main.ratio C0062 41:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
+obligations/err-obligation-decl.ratio main.ratio C0061 19:19 `read_nothing` is no effect kind: write an effectful built-in's path (`agents.spawn`), an engine tool's name (`write_file`) or an effect class (`write`, `command`, `network`, `delegate`, `any_tool`)
+obligations/err-obligation-decl.ratio main.ratio C0061 21:40 `missing` names no function or harness of this module
+obligations/err-obligation-decl.ratio main.ratio C0061 23:35 the check `counts` must return `Bool`, the result that gates each effect
+obligations/err-obligation-decl.ratio main.ratio C0061 25:55 `dominates` names an `@invariant` function, and `ok` is none
+obligations/err-obligation-decl.ratio main.ratio C0061 27:19 `write_file` has 2 deciding parameter(s) and the obligation pins 0: name the roles (`write_file(parameter: pinned, …)`)
+obligations/err-obligation-decl.ratio main.ratio C0061 27:43 a pinned argument is positional and is a name, a field of one (`edit.path`) or a literal without interpolations
+obligations/err-obligation-decl.ratio main.ratio C0061 29:1 an obligation takes no `pub` and no attributes
+obligations/err-obligation-decl.ratio main.ratio C0061 29:23 `write_file` has 2 deciding parameter(s) and the obligation pins 1: name the roles (`write_file(parameter: pinned, …)`)
+obligations/err-obligation-decl.ratio main.ratio C0061 31:1 `@invariant` takes no arguments and marks a function or harness
+obligations/err-obligation-decl.ratio main.ratio C0061 34:1 `@exempt(check)` marks a function or harness and names the check of one of the package's obligations
+obligations/err-obligation-decl.ratio main.ratio C0061 41:30 `target` is no parameter of `write_file`
+obligations/err-obligation-decl.ratio main.ratio C0061 43:25 `write` names roles, so it must be one built-in or one engine tool
+obligations/err-obligation-decl.ratio main.ratio C0061 45:36 a role's value is one of the obligation's pinned arguments
+obligations/err-obligation-decl.ratio main.ratio C0061 47:29 `old` does not decide what `edit_file` does, so it can take no role
+obligations/err-obligation-decl.ratio main.ratio C0061 49:19 `write_file` has 2 deciding parameter(s) and the obligation pins 1: name the roles (`write_file(parameter: pinned, …)`)
+obligations/err-pinned-args.ratio main.ratio C0062 20:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: a call of the check with other arguments than the pinned ones counts for nothing
+obligations/err-pinned-args.ratio main.ratio C0062 27:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: a call of the check with other arguments than the pinned ones counts for nothing
+obligations/err-pinned-args.ratio main.ratio C0062 35:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: a call of the check with other arguments than the pinned ones counts for nothing
+obligations/err-pinned-args.ratio main.ratio C0062 44:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: a call of the check with other arguments than the pinned ones counts for nothing
+obligations/err-pinned-args.ratio main.ratio C0031 51:7 `change` shadows an earlier binding
+obligations/err-pinned-args.ratio main.ratio C0062 52:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-apparitor-budget.ratio main.ratio C0062 29:13 `model.loop` is an effect the obligation `before(tools.dispatch(call: c.name)) requires allowed(c.name, named)` covers, and no gate of `allowed(c.name, named)` dominates it
+obligations/mut-apparitor-budget.ratio main.ratio C0062 29:13 `model.loop` is an effect the obligation `before(any_tool) requires within_budget(n)` covers, and no gate of `within_budget(n)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-apparitor-budget.ratio main.ratio C0062 33:15 `tools.dispatch` is an effect the obligation `before(any_tool) requires within_budget(n)` covers, and no gate of `within_budget(n)` dominates it
+obligations/mut-apparitor-loop.ratio main.ratio C0062 23:17 `tools.dispatch` is an effect the obligation `before(tools.dispatch(call: c.name)) requires allowed(c.name, named)` covers, and no gate of `allowed(c.name, named)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-apparitor-model-loop.ratio main.ratio C0062 22:15 `model.loop` is an effect the obligation `before(tools.dispatch(call: c.name)) requires allowed(c.name, named)` covers, and no gate of `allowed(c.name, named)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-dominance-closure.ratio main.ratio C0062 42:15 `tools.write_file` is an effect the obligation `before(edit_file, write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-dominance-delete.ratio main.ratio C0062 23:11 `tools.write_file` is an effect the obligation `before(edit_file, write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/mut-dominance-fold.ratio main.ratio C0063 50:8 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
+obligations/mut-dominance-fold.ratio main.ratio C0062 53:13 `tools.run_command` is an effect the obligation `dominates(run_command) requires verify(command)` covers, and no gate of `verify(command)` dominates it
+obligations/mut-dominance-fresh.ratio main.ratio C0062 27:11 `tools.write_file` is an effect the obligation `before(edit_file, write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-dominance-handler.ratio main.ratio C0062 25:12 the check `refuse_injected` of an obligation is inside a `try` body: a handler could swallow its failure, so it gates nothing
+obligations/mut-dominance-handler.ratio main.ratio C0062 28:13 `tools.write_file` is an effect the obligation `before(edit_file, write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/mut-dominance-other.ratio main.ratio C0062 33:13 `tools.write_file` is an effect the obligation `before(edit_file, write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-dominance-swap.ratio main.ratio C0062 33:13 `tools.write_file` is an effect the obligation `before(edit_file, write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it: a call of the check with other arguments than the pinned ones counts for nothing
+obligations/mut-edit-twice.ratio main.ratio C0062 16:13 `tools.edit_file` is an effect the obligation `before(edit_file(new: change, path: file)) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-fields-sibling.ratio main.ratio C0062 18:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(e.file, e.change)` covers, and no gate of `refuse_injected(e.file, e.change)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-named-roles-swap.ratio main.ratio C0062 16:13 `tools.write_file` is an effect the obligation `before(write_file(content: change, path: file)) requires scan(change, file)` covers, and no gate of `scan(change, file)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-package-delete main.ratio C0062 9:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
+obligations/mut-roles-named-swap.ratio main.ratio C0062 22:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-roles-swap.ratio main.ratio C0062 16:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-roles-twice.ratio main.ratio C0062 16:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-spawn-access.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-spawn-effort.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-spawn-knowledge.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-spawn-tags.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-spawn-tier.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-spawn-title.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/warn-lint-control-dependence.ratio main.ratio C0063 26:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
+obligations/warn-lint-control-dependence.ratio main.ratio C0063 33:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
+obligations/warn-lint-control-dependence.ratio main.ratio C0063 41:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
+obligations/warn-lint-control-dependence.ratio main.ratio C0063 48:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
+obligations/warn-lint-control-dependence.ratio main.ratio C0063 56:6 a closure that captures a constant decides this gate: a patch or an overlay could change the constant without touching a protected region
+obligations/warn-lint-control-dependence.ratio main.ratio C0063 64:6 a model call decides this gate: the prompt text is the check, which no static rule can read; cover the effects it guards with an effect-kind obligation
+suites/harness main.ratio C0032 8:7 `text` shadows the standard module `text`
+syntax/attribute-lines.ratio main.ratio C0004 9:3 expected `()` in the result, found `Int`
+syntax/catch-arms.ratio main.ratio C0001 5:5 no value named `a` is in scope
+syntax/catch-arms.ratio main.ratio C0011 7:5 a variant pattern cannot match a value of type `{ data: Json, kind: ErrorKind, message: Untrusted<Str>, site: { column: Int, file: Untrusted<Str>, frame: [Untrusted<…`
+syntax/catch-arms.ratio main.ratio C0001 7:22 no value named `b` is in scope
+syntax/catch-arms.ratio main.ratio C0001 8:10 no value named `c` is in scope
+syntax/catch-arms.ratio main.ratio C0004 10:3 expected `()` in the result, found `{ data: Json, kind: ErrorKind, message: Untrusted<Str>, site: { column: Int, file: Untrusted<Str>, frame: [Untrusted<…`
+syntax/catch-arms.ratio main.ratio C0001 11:5 no value named `a` is in scope
+syntax/catch-continues-a-block.ratio main.ratio C0001 5:5 no value named `a` is in scope
+syntax/catch-continues-a-block.ratio main.ratio C0001 8:5 no value named `b` is in scope
+syntax/chain-binds.ratio main.ratio C0001 8:10 no value named `f` is in scope
+syntax/comprehensions.ratio main.ratio C0002 5:18 no type named `File`
+syntax/comprehensions.ratio main.ratio C0014 5:48 the type of this binding cannot be inferred
+syntax/fn-heads-and-closure-arms.ratio main.ratio C0038 11:10 a `format` section's type must be schema-able, and `fn() -> Int` is not: it is a function or harness
+syntax/fn-heads-and-closure-arms.ratio main.ratio C0001 18:3 no value named `g` is in scope
+syntax/fn-heads-and-closure-arms.ratio main.ratio C0001 19:3 no value named `g` is in scope
+syntax/fn-heads-and-closure-arms.ratio main.ratio C0001 20:24 no value named `h` is in scope
+syntax/fn-heads-and-closure-arms.ratio main.ratio C0001 21:9 no value named `n` is in scope
+syntax/fn-heads-and-closure-arms.ratio main.ratio C0014 22:11 the type of this closure parameter cannot be inferred; annotate it
+syntax/fn-heads-and-closure-arms.ratio main.ratio C0014 22:14 the type of this closure parameter cannot be inferred; annotate it
+syntax/fn-heads-and-closure-arms.ratio main.ratio C0014 23:11 the type of this closure parameter cannot be inferred; annotate it
+syntax/fn-type-in-type-arguments.ratio main.ratio C0002 4:27 no type named `T`
+syntax/fn-type-in-type-arguments.ratio main.ratio C0001 4:32 no value named `make` is in scope
+syntax/harness-declaration.ratio main.ratio C0004 8:3 expected `{ status: ReplyStatus, text: Untrusted<Str> }` in the result, found `{ attachments: [{ bytes: Int, image?: Image, kind: Untrusted<Str>, name: Untrusted<Str>, path?: Untrusted<Str>, text?…`
+syntax/match-arms.ratio main.ratio C0011 5:5 a variant pattern cannot match a value of type `Int`
+syntax/match-arms.ratio main.ratio C0001 5:28 no value named `user` is in scope
+syntax/match-arms.ratio main.ratio C0001 6:10 no value named `y` is in scope
+syntax/multi-line-heads.ratio main.ratio C0004 8:3 expected `Map<Str, fn() -> Int>` in the result, found `Int`
+syntax/parse-attributes-and-docs.ratio main.ratio C0004 8:3 expected `{ status: ReplyStatus, text: Untrusted<Str> }` in the result, found `{ attachments: [{ bytes: Int, image?: Image, kind: Untrusted<Str>, name: Untrusted<Str>, path?: Untrusted<Str>, text?…`
+syntax/parse-attributes-and-docs.ratio main.ratio C0004 12:19 expected `()` in the result, found `Int`
+syntax/parse-attributes-and-docs.ratio main.ratio C0038 17:3 `@hidden` is not a schema attribute (a field takes `@len`, `@range`, `@pattern` and `@example`)
+syntax/parse-attributes-and-docs.ratio main.ratio C0038 19:3 `@a` is not a schema attribute (a field takes `@len`, `@range`, `@pattern` and `@example`)
+syntax/parse-attributes-and-docs.ratio main.ratio C0038 19:6 `@b` is not a schema attribute (a field takes `@len`, `@range`, `@pattern` and `@example`)
+syntax/parse-closures.ratio main.ratio C0001 4:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 4:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 4:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 5:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 5:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0001 6:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 6:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 6:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 7:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 7:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 7:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 8:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 8:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 8:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0014 8:15 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 9:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 9:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 9:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 10:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 10:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0001 11:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 11:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 11:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 12:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 12:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 12:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 13:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 13:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 13:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 13:17 no value named `x` is in scope
+syntax/parse-closures.ratio main.ratio C0001 14:3 `map` is a module, not a value; use one of its members
+syntax/parse-closures.ratio main.ratio C0001 14:7 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 14:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 14:17 no value named `x` is in scope
+syntax/parse-closures.ratio main.ratio C0001 15:11 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 15:16 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0001 16:11 no value named `xs` is in scope
+syntax/parse-closures.ratio main.ratio C0014 16:19 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0014 19:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-closures.ratio main.ratio C0014 19:16 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-collections.ratio main.ratio C0001 11:6 no value named `xs` is in scope
+syntax/parse-collections.ratio main.ratio C0001 12:9 no value named `xs` is in scope
+syntax/parse-collections.ratio main.ratio C0001 17:5 no value named `a` is in scope
+syntax/parse-collections.ratio main.ratio C0001 18:5 no value named `a` is in scope
+syntax/parse-collections.ratio main.ratio C0001 18:8 no value named `b` is in scope
+syntax/parse-collections.ratio main.ratio C0001 19:7 no value named `base` is in scope
+syntax/parse-collections.ratio main.ratio C0001 20:7 no value named `base` is in scope
+syntax/parse-collections.ratio main.ratio C0001 21:5 no value named `a` is in scope
+syntax/parse-collections.ratio main.ratio C0001 21:10 no value named `base` is in scope
+syntax/parse-collections.ratio main.ratio C0001 22:13 no value named `read_file` is in scope
+syntax/parse-collections.ratio main.ratio C0008 23:3 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/parse-collections.ratio main.ratio C0008 24:3 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/parse-collections.ratio main.ratio C0014 25:3 the type parameter `T` cannot be inferred here; annotate the binding
+syntax/parse-collections.ratio main.ratio C0001 25:15 no value named `v` is in scope
+syntax/parse-collections.ratio main.ratio C0007 26:11 `Verdict` has no variant `Fail`
+syntax/parse-collections.ratio main.ratio C0007 27:3 no enum in scope has a variant `Empty`
+syntax/parse-collections.ratio main.ratio C0007 28:3 `a.b` is not an enum
+syntax/parse-generic-enum.ratio main.ratio C0033 7:14 the enum `Verdict` cannot take type parameters: only functions and type aliases are generic
+syntax/parse-if.ratio main.ratio C0001 4:6 no value named `a` is in scope
+syntax/parse-if.ratio main.ratio C0001 5:6 no value named `a` is in scope
+syntax/parse-if.ratio main.ratio C0001 6:6 no value named `a` is in scope
+syntax/parse-if.ratio main.ratio C0001 6:22 no value named `b` is in scope
+syntax/parse-if.ratio main.ratio C0020 7:3 these have no common type: `Int`, `()`
+syntax/parse-if.ratio main.ratio C0001 7:6 no value named `a` is in scope
+syntax/parse-if.ratio main.ratio C0001 7:22 no value named `b` is in scope
+syntax/parse-if.ratio main.ratio C0001 8:25 no value named `opt` is in scope
+syntax/parse-if.ratio main.ratio C0001 9:21 no value named `r` is in scope
+syntax/parse-if.ratio main.ratio C0001 9:36 no value named `b` is in scope
+syntax/parse-if.ratio main.ratio C0001 10:14 no value named `ok` is in scope
+syntax/parse-if.ratio main.ratio C0001 10:19 no value named `Pass` is in scope
+syntax/parse-if.ratio main.ratio C0001 10:33 no value named `critique` is in scope
+syntax/parse-if.ratio main.ratio C0001 10:42 no value named `work` is in scope
+syntax/parse-jumps.ratio main.ratio C0004 5:10 expected `()`, found `Int`
+syntax/parse-jumps.ratio main.ratio C0001 6:10 no value named `a` is in scope
+syntax/parse-jumps.ratio main.ratio C0001 6:14 no value named `b` is in scope
+syntax/parse-jumps.ratio main.ratio C0021 7:3 `break` outside a loop
+syntax/parse-jumps.ratio main.ratio C0021 8:3 `break` outside a loop
+syntax/parse-jumps.ratio main.ratio C0021 9:3 `continue` outside a loop
+syntax/parse-jumps.ratio main.ratio C0001 11:9 no value named `e` is in scope
+syntax/parse-jumps.ratio main.ratio C0001 12:14 no value named `a` is in scope
+syntax/parse-jumps.ratio main.ratio C0004 12:25 expected `()`, found `Int`
+syntax/parse-jumps.ratio main.ratio C0001 13:3 no value named `a` is in scope
+syntax/parse-jumps.ratio main.ratio C0004 13:16 expected `()`, found `Int`
+syntax/parse-jumps.ratio main.ratio C0001 14:13 no value named `done` is in scope
+syntax/parse-jumps.ratio main.ratio C0004 14:26 expected `()`, found `fn(fn() -> T) -> Result<T>`
+syntax/parse-literals.ratio main.ratio C0001 23:12 no value named `name` is in scope
+syntax/parse-literals.ratio main.ratio C0001 24:5 no value named `a` is in scope
+syntax/parse-literals.ratio main.ratio C0001 24:8 no value named `b` is in scope
+syntax/parse-literals.ratio main.ratio C0001 25:5 no value named `x` is in scope
+syntax/parse-literals.ratio main.ratio C0004 33:3 expected `()` in the result, found `Str`
+syntax/parse-loops.ratio main.ratio C0001 4:12 no value named `xs` is in scope
+syntax/parse-loops.ratio main.ratio C0001 4:17 no value named `use` is in scope
+syntax/parse-loops.ratio main.ratio C0001 5:17 no value named `pairs` is in scope
+syntax/parse-loops.ratio main.ratio C0001 5:25 no value named `use` is in scope
+syntax/parse-loops.ratio main.ratio C0001 6:25 no value named `files` is in scope
+syntax/parse-loops.ratio main.ratio C0001 6:33 no value named `use` is in scope
+syntax/parse-loops.ratio main.ratio C0001 7:20 no value named `use` is in scope
+syntax/parse-loops.ratio main.ratio C0001 8:12 no value named `xs` is in scope
+syntax/parse-loops.ratio main.ratio C0014 8:23 the type of this closure parameter cannot be inferred; annotate it
+syntax/parse-loops.ratio main.ratio C0001 8:35 no value named `use` is in scope
+syntax/parse-loops.ratio main.ratio C0001 9:9 no value named `running` is in scope
+syntax/parse-loops.ratio main.ratio C0001 9:19 no value named `step` is in scope
+syntax/parse-loops.ratio main.ratio C0001 10:28 no value named `next` is in scope
+syntax/parse-loops.ratio main.ratio C0001 10:37 no value named `use` is in scope
+syntax/parse-loops.ratio main.ratio C0001 13:14 no value named `step` is in scope
+syntax/parse-loops.ratio main.ratio C0001 14:10 no value named `n` is in scope
+syntax/parse-loops.ratio main.ratio C0001 14:18 no value named `step` is in scope
+syntax/parse-loops.ratio main.ratio C0001 16:12 no value named `xs` is in scope
+syntax/parse-match.ratio main.ratio C0001 4:9 no value named `x` is in scope
+syntax/parse-match.ratio main.ratio C0001 5:9 no value named `x` is in scope
+syntax/parse-match.ratio main.ratio C0001 10:9 no value named `verdict` is in scope
+syntax/parse-match.ratio main.ratio C0001 15:9 no value named `pair` is in scope
+syntax/parse-match.ratio main.ratio C0001 16:9 no value named `items` is in scope
+syntax/parse-match.ratio main.ratio C0001 17:9 no value named `name` is in scope
+syntax/parse-match.ratio main.ratio C0001 18:9 no value named `r` is in scope
+syntax/parse-match.ratio main.ratio C0001 19:9 no value named `m` is in scope
+syntax/parse-match.ratio main.ratio C0001 20:9 no value named `e` is in scope
+syntax/parse-match.ratio main.ratio C0001 21:17 no value named `x` is in scope
+syntax/parse-obligations.ratio main.ratio C0061 6:77 `refuse_injected` names no function or harness of this module
+syntax/parse-par-race-with-do.ratio main.ratio C0001 4:9 no value named `a` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 4:14 no value named `b` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 4:19 no value named `c` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 5:9 no value named `a` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 7:5 no value named `a` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 8:5 no value named `b` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 10:10 no value named `a` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 10:15 no value named `b` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 11:20 no value named `left` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 11:28 no value named `right` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 12:8 no value named `a` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 12:11 no value named `b` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 13:9 no value named `a` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 13:12 no value named `b` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 15:22 no value named `work` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 16:21 no value named `work` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0012 16:37 `fallback` is missing the argument(s) `fs`
+syntax/parse-par-race-with-do.ratio main.ratio C0014 16:37 the type parameter `T` of `fallback` cannot be inferred; give it with a turbofish (`fallback::<…>`)
+syntax/parse-par-race-with-do.ratio main.ratio C0001 17:16 no value named `limit` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 17:28 no value named `work` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 18:26 no value named `work` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0001 19:53 no value named `work` is in scope
+syntax/parse-par-race-with-do.ratio main.ratio C0004 22:3 expected `()`, found `fn(Duration, fn() -> T) -> T`
+syntax/parse-patterns.ratio main.ratio C0001 8:16 no value named `pair` is in scope
+syntax/parse-patterns.ratio main.ratio C0031 9:8 `a` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0031 9:12 `b` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0001 9:21 no value named `nested` is in scope
+syntax/parse-patterns.ratio main.ratio C0031 10:8 `a` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0031 10:11 `b` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0001 10:16 no value named `two` is in scope
+syntax/parse-patterns.ratio main.ratio C0001 11:12 no value named `none_left` is in scope
+syntax/parse-patterns.ratio main.ratio C0001 12:24 `list` is a module, not a value; use one of its members
+syntax/parse-patterns.ratio main.ratio C0001 13:17 `list` is a module, not a value; use one of its members
+syntax/parse-patterns.ratio main.ratio C0001 14:20 `list` is a module, not a value; use one of its members
+syntax/parse-patterns.ratio main.ratio C0031 15:9 `a` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0001 15:35 no value named `rec` is in scope
+syntax/parse-patterns.ratio main.ratio C0031 16:9 `a` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0001 16:19 no value named `rec` is in scope
+syntax/parse-patterns.ratio main.ratio C0031 17:9 `a` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0031 17:12 `b` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0001 17:19 no value named `rec` is in scope
+syntax/parse-patterns.ratio main.ratio C0001 18:12 no value named `rec` is in scope
+syntax/parse-patterns.ratio main.ratio C0031 19:7 `all` shadows an earlier binding
+syntax/parse-patterns.ratio main.ratio C0001 19:27 `list` is a module, not a value; use one of its members
+syntax/parse-patterns.ratio main.ratio C0010 20:7 this pattern does not match every value (not `_`); use `if let` or `match`
+syntax/parse-patterns.ratio main.ratio C0001 21:22 no value named `v` is in scope
+syntax/parse-patterns.ratio main.ratio C0010 24:7 this pattern does not match every value (not `_`); use `if let` or `match`
+syntax/parse-patterns.ratio main.ratio C0001 25:13 no value named `s` is in scope
+syntax/parse-patterns.ratio main.ratio C0001 27:14 no value named `o` is in scope
+syntax/parse-patterns.ratio main.ratio C0001 28:13 no value named `f` is in scope
+syntax/parse-patterns.ratio main.ratio C0010 29:7 this pattern does not match every value (not `_`); use `if let` or `match`
+syntax/parse-patterns.ratio main.ratio C0011 30:14 every alternative of an or-pattern must bind the same names
+syntax/parse-patterns.ratio main.ratio C0001 30:35 no value named `v` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 4:3 no value named `f` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 5:3 no value named `f` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 6:3 no value named `f` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 7:3 no value named `f` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 8:3 no value named `f` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 9:3 no value named `f` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 9:13 no value named `j` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 10:23 no value named `j` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 11:3 no value named `g` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 12:3 no value named `x` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 13:3 no value named `x` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 14:3 no value named `x` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 15:3 no value named `x` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 16:3 no value named `x` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 17:3 no value named `xs` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 18:3 no value named `xs` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 18:6 no value named `i` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 19:3 no value named `xs` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 20:3 no value named `a` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 20:9 no value named `d` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 20:14 no value named `f` is in scope
+syntax/parse-postfix.ratio main.ratio C0002 21:23 no type named `Note`
+syntax/parse-postfix.ratio main.ratio C0001 21:29 no value named `p` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 22:3 no value named `call` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 22:8 no value named `x` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 23:3 no value named `call` is in scope
+syntax/parse-postfix.ratio main.ratio C0001 23:8 no value named `x` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 6:3 no value named `x` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 6:8 no value named `f` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 6:10 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 6:16 no value named `g` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 7:3 no value named `x` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 7:8 no value named `y` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 7:13 no value named `z` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 8:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 8:8 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 8:13 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 9:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 9:9 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 9:15 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 10:7 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 11:11 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 12:7 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 12:13 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 13:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 13:8 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 14:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 14:8 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 15:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 15:7 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 16:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 16:8 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 17:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 17:7 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 18:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 18:8 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 19:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 19:8 no value named `xs` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 20:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 21:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 22:6 no value named `n` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 23:7 no value named `n` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 24:6 no value named `n` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 25:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 25:7 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 25:11 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 26:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 26:7 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 26:11 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 26:15 no value named `d` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 27:4 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 28:6 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 29:4 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 29:8 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 30:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 30:7 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 30:11 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 31:4 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 31:8 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 31:13 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 32:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 32:7 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 32:13 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 32:17 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 33:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 33:7 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 34:3 no value named `x` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 34:8 no value named `y` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 34:13 no value named `f` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 35:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 35:8 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 35:14 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 36:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 36:6 no value named `b` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 36:11 no value named `c` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 36:14 no value named `d` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 38:3 no value named `a` is in scope
+syntax/parse-precedence.ratio main.ratio C0001 38:8 no value named `b` is in scope
+syntax/parse-prompts.ratio main.ratio C0032 3:19 `path` shadows the standard module `path`
+syntax/parse-prompts.ratio main.ratio C0001 9:9 no value named `shot` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 10:9 no value named `shot` is in scope
+syntax/parse-prompts.ratio main.ratio C0002 12:10 no type named `FileNote`
+syntax/parse-prompts.ratio main.ratio C0004 14:9 expected `[Str]` in the `steps` section, found `Str`
+syntax/parse-prompts.ratio main.ratio C0001 17:11 no value named `other` is in scope
+syntax/parse-prompts.ratio main.ratio C0012 18:3 `examples` is missing the argument(s) `query`
+syntax/parse-prompts.ratio main.ratio C0001 18:12 no value named `pool` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 19:12 no value named `pool` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 20:12 no value named `pool` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 23:11 no value named `other` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 25:12 no value named `pool` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 25:39 no value named `n` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 26:6 no value named `verbose` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 27:6 no value named `verbose` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 28:12 no value named `files` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 29:17 no value named `pairs` is in scope
+syntax/parse-prompts.ratio main.ratio C0001 40:3 `data` is a module, not a value; use one of its members
+syntax/parse-prompts.ratio main.ratio C0019 40:3 `data` is not a local `var`
+syntax/parse-prompts.ratio main.ratio C0001 41:3 no value named `note` is in scope
+syntax/parse-statements.ratio main.ratio C0001 7:18 no value named `point` is in scope
+syntax/parse-statements.ratio main.ratio C0001 8:25 no value named `items` is in scope
+syntax/parse-statements.ratio main.ratio C0001 16:3 no value named `point` is in scope
+syntax/parse-statements.ratio main.ratio C0019 16:3 `point` is not a local `var`
+syntax/parse-statements.ratio main.ratio C0001 17:3 no value named `items` is in scope
+syntax/parse-statements.ratio main.ratio C0019 17:3 `items` is not a local `var`
+syntax/parse-statements.ratio main.ratio C0001 18:3 no value named `deep` is in scope
+syntax/parse-statements.ratio main.ratio C0019 18:3 `deep` is not a local `var`
+syntax/parse-statements.ratio main.ratio C0005 19:5 `Int` has no field `loop`
+syntax/parse-statements.ratio main.ratio C0001 20:11 no value named `cleanup` is in scope
+syntax/parse-statements.ratio main.ratio C0004 22:3 expected `()` in the result, found `Int`
+syntax/parse-statements.ratio main.ratio C0001 25:19 no value named `a` is in scope
+syntax/parse-statements.ratio main.ratio C0001 25:22 no value named `b` is in scope
+syntax/parse-statements.ratio main.ratio C0001 25:25 no value named `c` is in scope
+syntax/parse-statements.ratio main.ratio C0004 27:28 expected `()` in the result, found `Int`
+syntax/parse-try.ratio main.ratio C0001 4:9 no value named `risky` is in scope
+syntax/parse-try.ratio main.ratio C0001 4:29 no value named `handle` is in scope
+syntax/parse-try.ratio main.ratio C0011 10:5 a variant pattern cannot match a value of type `{ data: Json, kind: ErrorKind, message: Untrusted<Str>, site: { column: Int, file: Untrusted<Str>, frame: [Untrusted<…`
+syntax/parse-try.ratio main.ratio C0001 11:16 no value named `e` is in scope
+syntax/parse-try.ratio main.ratio C0001 13:9 no value named `a` is in scope
+syntax/parse-try.ratio main.ratio C0001 14:15 no value named `b` is in scope
+syntax/parse-types.ratio main.ratio C0002 7:10 no type named `Verdict.Fail`
+syntax/parse-types.ratio main.ratio C0002 8:19 no type named `List`
+syntax/parse-types.ratio main.ratio C0003 23:10 `Result` takes 1 type argument(s), not 2
+syntax/placeholder-closures.ratio main.ratio C0002 6:14 no type named `Item`
+syntax/placeholder-closures.ratio main.ratio C0002 6:29 no type named `File`
+syntax/placeholder-closures.ratio main.ratio C0014 7:18 the type of `_` cannot be inferred here; write a closure with an annotated parameter
+syntax/placeholder-closures.ratio main.ratio C0014 8:33 the type of `_` cannot be inferred here; write a closure with an annotated parameter
+syntax/placeholder-closures.ratio main.ratio C0014 9:21 the type of `_` cannot be inferred here; write a closure with an annotated parameter
+syntax/placeholder-closures.ratio main.ratio C0001 10:14 no value named `add` is in scope
+syntax/placeholder-closures.ratio main.ratio C0014 10:18 the type of `_` cannot be inferred here; write a closure with an annotated parameter
+syntax/placeholder-closures.ratio main.ratio C0014 11:18 the type of `_` cannot be inferred here; write a closure with an annotated parameter
+syntax/placeholder-closures.ratio main.ratio C0014 14:19 the type of this closure parameter cannot be inferred; annotate it
+syntax/placeholder-closures.ratio main.ratio C0014 14:22 the type of `_` cannot be inferred here; write a closure with an annotated parameter
+syntax/prompt-body.ratio main.ratio C0032 3:10 `path` shadows the standard module `path`
+syntax/prompt-body.ratio main.ratio C0001 5:8 no value named `body` is in scope
+syntax/prompt-body.ratio main.ratio C0001 6:6 no value named `flag` is in scope
+syntax/prompt-body.ratio main.ratio C0002 11:10 no type named `Note`
+syntax/propagate.ratio main.ratio C0026 10:11 `??` needs an option on its left, not `[Int]`
+syntax/rule-1-blocks-and-records.ratio main.ratio C0004 46:3 expected `()` in the result, found `Int`
+syntax/rule-1-blocks-and-records.ratio main.ratio C0004 51:3 expected `()` in the result, found `Int`
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 58:26 no value named `work` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 59:14 no value named `work` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 63:5 no value named `work` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 65:3 no value named `call` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 65:8 no value named `x` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0008 72:3 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/rule-1-blocks-and-records.ratio main.ratio C0008 73:3 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/rule-1-blocks-and-records.ratio main.ratio C0007 74:11 `Verdict` has no variant `Fail`
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 81:15 no value named `base` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 83:13 no value named `x` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 84:13 no value named `x` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 84:16 no value named `y` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 85:13 no value named `x` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 87:3 `map` is a module, not a value; use one of its members
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 87:7 no value named `xs` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0014 87:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 88:3 `map` is a module, not a value; use one of its members
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 88:7 no value named `xs` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0014 88:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 88:17 no value named `x` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 89:3 `map` is a module, not a value; use one of its members
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 89:7 no value named `xs` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0014 89:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 89:17 no value named `x` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 90:3 `map` is a module, not a value; use one of its members
+syntax/rule-1-blocks-and-records.ratio main.ratio C0001 90:7 no value named `xs` is in scope
+syntax/rule-1-blocks-and-records.ratio main.ratio C0014 90:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-1-blocks-and-records.ratio main.ratio C0004 96:12 `for` iterates a list, range or map, not `Int`
+syntax/rule-1-blocks-and-records.ratio main.ratio C0004 97:3 expected `()` in the result, found `Int`
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 12:18 no value named `p` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0012 12:21 `generate` has no parameter `effort`
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 12:29 no value named `high` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0012 12:35 `generate` has no parameter `context`
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 12:44 no value named `fresh` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0012 12:51 `generate` has no parameter `mode`
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 12:57 no value named `plan` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 13:3 no value named `agent` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 13:23 no value named `read_file` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 13:34 no value named `grep` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 15:13 no value named `high` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 15:27 no value named `read_file` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 16:3 no value named `call` is in scope
+syntax/rule-10-contextual-variants.ratio main.ratio C0001 16:8 no value named `x` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 15:23 no value named `j` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0002 16:23 no type named `Note`
+syntax/rule-2-turbofish.ratio main.ratio C0001 16:29 no value named `p` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 17:3 no value named `f` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 17:19 no value named `x` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 18:3 no value named `f` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 18:29 no value named `x` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 19:3 no value named `f` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 19:19 no value named `x` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 20:3 no value named `f` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 20:23 no value named `x` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 21:3 no value named `f` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 21:13 no value named `x` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 22:3 no value named `a` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 22:7 no value named `b` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 23:3 no value named `a` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 23:7 no value named `b` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 23:13 no value named `c` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 23:17 no value named `d` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 24:3 no value named `f` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 24:5 no value named `a` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 24:9 no value named `b` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 24:12 no value named `c` is in scope
+syntax/rule-2-turbofish.ratio main.ratio C0001 24:16 no value named `d` is in scope
+syntax/rule-3-variant-literals.ratio main.ratio C0008 13:3 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/rule-3-variant-literals.ratio main.ratio C0008 14:3 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/rule-3-variant-literals.ratio main.ratio C0014 15:3 the type parameter `T` cannot be inferred here; annotate the binding
+syntax/rule-3-variant-literals.ratio main.ratio C0001 15:15 no value named `v` is in scope
+syntax/rule-3-variant-literals.ratio main.ratio C0007 16:11 `Verdict` has no variant `Fail`
+syntax/rule-3-variant-literals.ratio main.ratio C0007 17:3 `Q.Deep` is not an enum
+syntax/rule-3-variant-literals.ratio main.ratio C0007 18:3 no enum in scope has a variant `Empty`
+syntax/rule-3-variant-literals.ratio main.ratio C0014 19:11 the type parameter `T` cannot be inferred here; annotate the binding
+syntax/rule-3-variant-literals.ratio main.ratio C0001 19:24 no value named `e` is in scope
+syntax/rule-3-variant-literals.ratio main.ratio C0001 21:3 no value named `f` is in scope
+syntax/rule-3-variant-literals.ratio main.ratio C0008 21:5 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/rule-4-block-values.ratio main.ratio C0004 19:14 expected `Bool`, found `Int`
+syntax/rule-4-block-values.ratio main.ratio C0001 23:8 no value named `inc` is in scope
+syntax/rule-5-bar.ratio main.ratio C0001 16:3 `map` is a module, not a value; use one of its members
+syntax/rule-5-bar.ratio main.ratio C0014 16:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-5-bar.ratio main.ratio C0001 17:3 `map` is a module, not a value; use one of its members
+syntax/rule-5-bar.ratio main.ratio C0001 18:9 no value named `x` is in scope
+syntax/rule-5-bar.ratio main.ratio C0001 19:15 no value named `n` is in scope
+syntax/rule-5-bar.ratio main.ratio C0001 20:3 `map` is a module, not a value; use one of its members
+syntax/rule-5-bar.ratio main.ratio C0014 20:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-5-bar.ratio main.ratio C0001 21:3 `map` is a module, not a value; use one of its members
+syntax/rule-5-bar.ratio main.ratio C0014 21:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-5-bar.ratio main.ratio C0014 21:15 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-5-bar.ratio main.ratio C0014 22:12 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-5-bar.ratio main.ratio C0001 22:20 no value named `g` is in scope
+syntax/rule-5-bar.ratio main.ratio C0004 23:3 expected `()` in the result, found `Int`
+syntax/rule-5-bar.ratio main.ratio C0001 23:9 no value named `x` is in scope
+syntax/rule-5-bar.ratio main.ratio C0011 23:17 every alternative of an or-pattern must bind the same names
+syntax/rule-6-patterns.ratio main.ratio C0007 15:13 `Verdict` has no variant `Pass`
+syntax/rule-6-patterns.ratio main.ratio C0007 16:5 `Verdict` has no variant `Fail`
+syntax/rule-6-patterns.ratio main.ratio C0007 17:13 `Verdict` has no variant `Fail`
+syntax/rule-6-patterns.ratio main.ratio C0004 20:3 expected `()` in the result, found `Int`
+syntax/rule-6-patterns.ratio main.ratio C0011 20:21 a variant pattern cannot match a value of type `{ data: Json, kind: ErrorKind, message: Untrusted<Str>, site: { column: Int, file: Untrusted<Str>, frame: [Untrusted<…`
+syntax/rule-7-with-override.ratio main.ratio C0001 19:3 no value named `f` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0001 20:3 no value named `f` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0001 21:11 no value named `f` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0001 22:15 no value named `f` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0001 23:11 no value named `reviewer` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0001 23:20 `diff` is a module, not a value; use one of its members
+syntax/rule-7-with-override.ratio main.ratio C0001 24:3 no value named `f` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0006 24:15 `{ attended?: Bool, budget?: { cost?: Money, model_calls?: Int, steps?: Int, tokens?: Int, tool_calls?: Int, wall?: Du…` has no field `a`
+syntax/rule-7-with-override.ratio main.ratio C0001 24:25 no value named `g` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0001 25:3 no value named `f` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0006 25:15 `{ attended?: Bool, budget?: { cost?: Money, model_calls?: Int, steps?: Int, tokens?: Int, tool_calls?: Int, wall?: Du…` has no field `a`
+syntax/rule-7-with-override.ratio main.ratio C0005 26:5 `Int` has no method `y`
+syntax/rule-7-with-override.ratio main.ratio C0025 26:15 `with { … }` overrides apply only to a call of a harness
+syntax/rule-7-with-override.ratio main.ratio C0006 26:17 `{ attended?: Bool, budget?: { cost?: Money, model_calls?: Int, steps?: Int, tokens?: Int, tool_calls?: Int, wall?: Du…` has no field `a`
+syntax/rule-7-with-override.ratio main.ratio C0001 27:3 no value named `f` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0001 28:26 no value named `work` is in scope
+syntax/rule-7-with-override.ratio main.ratio C0001 29:3 no value named `f` is in scope
+syntax/rule-8-in.ratio main.ratio C0001 14:12 no value named `ys` is in scope
+syntax/rule-8-in.ratio main.ratio C0001 15:6 no value named `x` is in scope
+syntax/rule-8-in.ratio main.ratio C0001 16:11 no value named `x` is in scope
+syntax/rule-8-in.ratio main.ratio C0001 17:9 no value named `x` is in scope
+syntax/rule-8-in.ratio main.ratio C0001 18:31 no value named `zs` is in scope
+syntax/rule-8-in.ratio main.ratio C0004 19:3 expected `()` in the result, found `Prompt`
+syntax/rule-9-arguments.ratio main.ratio C0001 14:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 15:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 16:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 17:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 18:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 19:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 20:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 21:11 no value named `xs` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0014 21:19 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-9-arguments.ratio main.ratio C0001 22:11 no value named `xs` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0014 22:16 the type of this closure parameter cannot be inferred; annotate it
+syntax/rule-9-arguments.ratio main.ratio C0001 23:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 23:8 no value named `g` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 24:3 no value named `f` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 24:8 no value named `y` is in scope
+syntax/rule-9-arguments.ratio main.ratio C0001 24:13 no value named `z` is in scope
+syntax/semicolons-in-a-block.ratio main.ratio C0004 5:3 expected `()` in the result, found `Int`
+syntax/variant-literals.ratio main.ratio C0008 4:11 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/variant-literals.ratio main.ratio C0008 5:11 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+syntax/variant-literals.ratio main.ratio C0007 8:19 `Verdict` has no variant `Fail`
+syntax/where-after-body.ratio main.ratio C0004 21:3 expected `()` in the result, found `Int`
+syntax/with-at-line-start.ratio main.ratio C0001 4:3 no value named `f` is in scope
+syntax/with-at-line-start.ratio main.ratio C0001 4:5 no value named `x` is in scope
+syntax/with-at-line-start.ratio main.ratio C0001 5:24 no value named `run` is in scope
+taint/err-authored-result.ratio main.ratio C0045 12:3 `harness` may load an authored harness here, whose result reaches the caller untrusted: write the harness type's result as `Untrusted<{ pass: Bool, reasons: [Str] }>`
+taint/err-authored-result.ratio main.ratio C0045 16:3 `harness` may load an authored harness here, whose result reaches the caller untrusted: write the harness type's result as `Untrusted<Str>`
+taint/err-builtin-values-wrapped.ratio main.ratio C0036 17:28 `harness` must be called directly, not used as a value: each load must be listed by the name it is called with
+taint/err-builtin-values-wrapped.ratio main.ratio C0036 22:37 `harness` must be called directly, not used as a value: each load must be listed by the name it is called with
+taint/err-builtin-values-wrapped.ratio main.ratio C0036 27:29 `harness` must be called directly, not used as a value: each load must be listed by the name it is called with
+taint/err-builtin-values-wrapped.ratio main.ratio C0036 32:53 `ask` must be called directly, not used as a value: its answers are labelled from the questions written at the call
+taint/err-builtin-values-wrapped.ratio main.ratio C0036 37:46 `trust` must be called directly, not used as a value: each call is an audited trust site at one known type
+taint/err-builtin-values.ratio main.ratio C0036 19:28 `harness` must be called directly, not used as a value: each load must be listed by the name it is called with
+taint/err-builtin-values.ratio main.ratio C0036 25:27 `harness` must be called directly, not used as a value: each load must be listed by the name it is called with
+taint/err-builtin-values.ratio main.ratio C0036 30:13 `ask` must be called directly, not used as a value: its answers are labelled from the questions written at the call
+taint/err-builtin-values.ratio main.ratio C0036 36:23 `ask` must be called directly, not used as a value: its answers are labelled from the questions written at the call
+taint/err-builtin-values.ratio main.ratio C0036 41:17 `as_task` must be called directly, not used as a value: each call is an audited trust site at one known type
+taint/err-cascade-calls.ratio main.ratio C0012 13:11 `cascade` needs at least one of `accept`, `min_confidence`
+taint/err-cascade-calls.ratio main.ratio C0035 19:34 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/err-cascade-calls.ratio main.ratio C0035 24:34 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/err-commitment-key.ratio main.ratio C0058 12:23 the commitment key target is a value a model or another agent stated: a key is derived from a declared target, never from model text
+taint/err-commitment-key.ratio main.ratio C0058 16:20 the commitment key target is a value a model or another agent stated: a key is derived from a declared target, never from model text
+taint/err-commitment-key.ratio main.ratio C0058 21:12 this argument is a value a model stated, and `read_one`'s parameter `name` reaches an input of a formal evaluation or a commitment key: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-needs-lookup-answer.ratio main.ratio C0035 10:34 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/err-not-schemaable.ratio main.ratio C0038 15:8 the `state` type must be schema-able, and `{ conv: Conversation? }` is not: it holds `Conversation`, a handle
+taint/err-not-schemaable.ratio main.ratio C0038 20:3 `@len` does not fit the field `n: Int`: `@len(min, max)` takes two whole numbers on a list, `@range(min, max)` two numbers on a number, `@pattern(r"…")` a string on text, and `@example(value)` a literal
+taint/err-not-schemaable.ratio main.ratio C0038 21:3 `@range` does not fit the field `xs: [Int]`: `@len(min, max)` takes two whole numbers on a list, `@range(min, max)` two numbers on a number, `@pattern(r"…")` a string on text, and `@example(value)` a literal
+taint/err-not-schemaable.ratio main.ratio C0038 22:3 `@pattern` does not fit the field `count: Int`: `@len(min, max)` takes two whole numbers on a list, `@range(min, max)` two numbers on a number, `@pattern(r"…")` a string on text, and `@example(value)` a literal
+taint/err-not-schemaable.ratio main.ratio C0038 23:3 `@shiny` is not a schema attribute (a field takes `@len`, `@range`, `@pattern` and `@example`)
+taint/err-not-schemaable.ratio main.ratio C0038 24:3 `@pattern` is not a valid regular expression: a `(` is not closed
+taint/err-not-schemaable.ratio main.ratio C0038 28:3 `generate_as`'s type argument `T` must be schema-able, and `{ f: fn(Int) -> Int }` is not: it holds `fn(Int) -> Int`, a function or harness
+taint/err-not-schemaable.ratio main.ratio C0038 34:12 a `format` section's type must be schema-able, and `TrustedPrompt` is not: it is a prompt
+taint/err-not-schemaable.ratio main.ratio C0038 39:3 `decode`'s type argument `T` must be schema-able, and `Image` is not: it is an image
+taint/err-pattern-word-boundary.ratio main.ratio C0038 7:3 `@pattern` is not a valid regular expression: `\b` is not an escape both dialects read
+taint/err-secret-generic-values.ratio main.ratio C0037 27:39 a generic function that may reach a secrecy sink cannot be instantiated at a type holding a secret: its body cannot see the label (`declassify` asks the user)
+taint/err-secret-generic-values.ratio main.ratio C0037 32:33 a secret cannot be passed for the generic parameter `f` of a function that may reach a secrecy sink (a model, a tool, the network, a command, a write, delegation): it could send the secret on (`declassify` asks the user)
+taint/err-secret-generic-values.ratio main.ratio C0037 32:39 a secret cannot be passed for the generic parameter `a` of a function that may reach a secrecy sink (a model, a tool, the network, a command, a write, delegation): it could send the secret on (`declassify` asks the user)
+taint/err-secret-generic-values.ratio main.ratio C0037 36:3 a generic function that may reach a secrecy sink cannot be instantiated at a type holding a secret: its body cannot see the label (`declassify` asks the user)
+taint/err-secret-generic-values.ratio main.ratio C0037 44:8 a secret cannot be passed for the generic parameter `x` of a function that may reach a secrecy sink (a model, a tool, the network, a command, a write, delegation): it could send the secret on (`declassify` asks the user)
+taint/err-secret-generic-values.ratio main.ratio C0037 52:21 a secret cannot be passed for the generic parameter `x` of a function that may reach a secrecy sink (a model, a tool, the network, a command, a write, delegation): it could send the secret on (`declassify` asks the user)
+taint/err-secret-sinks.ratio main.ratio C0037 18:29 expected `Untrusted<Str>`, found `Secret<Str>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-sinks.ratio main.ratio C0037 19:27 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-sinks.ratio main.ratio C0037 24:21 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-sinks.ratio main.ratio C0037 30:14 expected `Str` in the `instruct` section, found `Secret<Str>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-sinks.ratio main.ratio C0037 35:31 expected `Json`, found `Secret<Json>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-sinks.ratio main.ratio C0037 45:8 a secret cannot be passed for the generic parameter `x` of a function that may reach a secrecy sink (a model, a tool, the network, a command, a write, delegation): it could send the secret on (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 43:27 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 44:22 expected `[Untrusted<Str>]`, found `[Secret<UserText>]`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 45:31 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 46:42 expected `Str`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 51:28 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 52:28 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 53:17 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 58:23 expected `Str`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 59:32 expected `Untrusted<Str>?`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 60:35 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 61:31 expected `Str`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 66:18 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 67:18 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 68:38 expected `Str?`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 69:25 expected `Str`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 74:33 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 75:47 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 76:33 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 77:50 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 78:33 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 79:34 expected `Str`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 80:39 expected `Str?`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 81:31 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 89:12 a secret cannot be passed for the generic parameter `x` of a function that may reach a secrecy sink (a model, a tool, the network, a command, a write, delegation): it could send the secret on (`declassify` asks the user)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 97:27 `[Secret<UserText>]` holds a secret, which cannot reach `consensus` (a secrecy sink: it can send or keep its arguments outside the machine)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 98:22 `[Secret<UserText>]` holds a secret, which cannot reach `rank` (a secrecy sink: it can send or keep its arguments outside the machine)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 98:33 `fn(Secret<UserText>) -> Str` holds a secret, which cannot reach `rank` (a secrecy sink: it can send or keep its arguments outside the machine)
+taint/err-secret-stdlib-sinks.ratio main.ratio C0004 99:11 `count_tokens` counts text, a `Prompt` or a `Conversation`, not `Secret<UserText>`
+taint/err-secret-stdlib-sinks.ratio main.ratio C0037 105:48 expected `Untrusted<Str>`, found `Secret<UserText>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/err-stated-callbacks.ratio main.ratio C0058 16:44 the operand `v` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-callbacks.ratio main.ratio C0058 16:57 the operand `n` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-callbacks.ratio main.ratio C0058 22:44 the operand `a` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-callbacks.ratio main.ratio C0058 22:50 the operand `b` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 29:43 the operand `c` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 40:43 the operand `g` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 50:43 the operand `g` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 61:40 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 66:88 the operand `acc` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 70:84 the operand `acc` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 77:57 the operand `a` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 79:79 the operand `v` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 87:47 the operand `ys` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 99:45 the operand `g` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-choice.ratio main.ratio C0058 111:39 the operand `v` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-entries.ratio main.ratio C0058 11:40 the operand `x` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-entries.ratio main.ratio C0058 17:48 the operand `n` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-entries.ratio main.ratio C0058 23:48 the operand `n` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-entries.ratio main.ratio C0058 24:49 the operand `ok` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-enum-reply.ratio main.ratio C0058 22:39 the operand `v` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-enum-reply.ratio main.ratio C0058 31:39 the operand `v` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-enum-reply.ratio main.ratio C0058 39:39 the operand `v` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-enum-reply.ratio main.ratio C0058 48:39 the operand `v` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-enum-reply.ratio main.ratio C0058 57:39 the operand `v` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-enum-reply.ratio main.ratio C0058 66:39 the operand `v` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-enum-reply.ratio main.ratio C0058 75:39 the operand `v` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-examples-haystack.ratio main.ratio C0058 17:40 the operand `a` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-examples-haystack.ratio main.ratio C0058 27:40 the operand `a` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-haystacks.ratio main.ratio C0058 21:42 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-haystacks.ratio main.ratio C0058 33:40 the operand `a` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-haystacks.ratio main.ratio C0058 42:40 the operand `a` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-haystacks.ratio main.ratio C0058 51:40 the operand `a` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-haystacks.ratio main.ratio C0058 57:40 the operand `a` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-haystacks.ratio main.ratio C0058 63:69 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-haystacks.ratio main.ratio C0058 70:40 the operand `a` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-haystacks.ratio main.ratio C0058 81:40 the operand `a` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 22:40 the operand `x` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 28:40 the operand `x` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 35:40 the operand `x` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 40:41 the operand `x` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 44:44 the operand `v` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 49:30 the object is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 55:40 the operand `x` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 60:60 the solver (`via`) is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 65:57 an element of `consts` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-operands.ratio main.ratio C0058 74:38 the operand `s` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-priority.ratio main.ratio C0058 17:45 the operand `g` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-safe-point.ratio main.ratio C0058 12:40 the operand `n` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-safe-point.ratio main.ratio C0058 18:40 the operand `n` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-state-guard.ratio main.ratio C0058 16:40 the operand `t` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-state-set.ratio main.ratio C0058 15:40 the operand `t` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-state-update-guard.ratio main.ratio C0058 16:40 the operand `t` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-state-update.ratio main.ratio C0058 15:40 the operand `t` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-tool-echo.ratio main.ratio C0058 14:40 the operand `n` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-tool-echo.ratio main.ratio C0058 21:40 the operand `n` is a value a model stated: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 31:44 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 36:40 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 42:44 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 48:44 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 52:40 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 60:40 the operand `q` holds a `Quote` whose haystack a model stated, or a value a model's statement chose: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 76:19 this argument is a value a model stated, and `twice`'s parameter `x` reaches an input of a formal evaluation or a commitment key: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 78:28 this argument is a value a model stated, and `locate_in`'s parameter `s` reaches an input of a formal evaluation or a commitment key: a value a model or another agent stated cannot become a computed value (pass evidence as a `Quote` of data no model wrote, or a `Computed`)
+taint/err-stated-values.ratio main.ratio C0058 79:11 a function whose parameter reaches an input of a formal evaluation or a commitment key cannot be named as a value: its calls' arguments cannot be checked for values a model stated
+taint/err-trust-not-monomorphic.ratio main.ratio C0036 10:3 `trust` converts only at a monomorphic type, and `T` is or holds a type parameter: a generic helper cannot become a general-purpose launderer
+taint/err-trust-not-monomorphic.ratio main.ratio C0036 14:3 `declassify` converts only at a monomorphic type, and `T` is or holds a type parameter: a generic helper cannot become a general-purpose launderer
+taint/err-trust-not-monomorphic.ratio main.ratio C0036 18:11 `trust` must be called directly, not used as a value: each call is an audited trust site at one known type
+taint/err-trust-not-monomorphic.ratio main.ratio C0036 23:14 `trust` converts only at a monomorphic type, and `T` is or holds a type parameter: a generic helper cannot become a general-purpose launderer
+taint/sink-answer-from-system.ratio main.ratio C0035 10:14 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-answer-from-system.ratio main.ratio C0035 21:14 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-approval-summary.ratio main.ratio C0035 6:28 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-because.ratio main.ratio C0035 8:21 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-because.ratio main.ratio C0035 12:23 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-because.ratio main.ratio C0035 16:26 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-brief-instruction.ratio main.ratio C0035 8:14 expected `Str` in the `instruct` section, found `Brief`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-brief-instruction.ratio main.ratio C0035 13:3 expected `Str` in the result, found `Brief`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-call-system.ratio main.ratio C0035 15:29 expected `TrustedPrompt?`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-call-system.ratio main.ratio C0035 23:18 expected `TrustedPrompt?`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-context-notice.ratio main.ratio C0035 6:24 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-example-section.ratio main.ratio C0035 9:13 expected `Str` in an `example` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-example-section.ratio main.ratio C0035 10:26 expected `Str` in an `example` section, found `Brief`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-generic-abstract.ratio main.ratio C0035 9:3 expected `Str` in the result, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-generic-abstract.ratio main.ratio C0035 13:3 expected `Str` in the result, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-generic-abstract.ratio main.ratio C0035 18:12 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-harness-name.ratio main.ratio C0035 9:23 expected `Str?`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-harness-name.ratio main.ratio C0035 13:32 expected `Str?`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-harness-names.ratio main.ratio C0035 17:12 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-harness-names.ratio main.ratio C0035 23:12 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-harness-names.ratio main.ratio C0035 34:28 expected `TrustedPrompt?`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-harness-names.ratio main.ratio C0035 38:18 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-harness-names.ratio main.ratio C0035 43:12 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-harness-names.ratio main.ratio C0045 48:3 `harness` may load an authored harness here, whose result reaches the caller untrusted: write the harness type's result as `Untrusted<Str>`
+taint/sink-harness-system.ratio main.ratio C0035 11:18 expected `TrustedPrompt?`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-instruct-section.ratio main.ratio C0035 7:14 expected `Str` in the `instruct` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-model-complete.ratio main.ratio C0035 6:18 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-note-section.ratio main.ratio C0035 8:10 expected `Str` in the `note` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 21:32 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 22:29 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 23:31 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 24:35 expected `[Str]`, found `[Untrusted<Str>]`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 25:31 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 26:25 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 30:43 expected `Str?`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 31:47 expected `Str?`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 32:23 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 37:35 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 38:25 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 39:32 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 40:32 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-stdlib-trusted-params.ratio main.ratio C0035 41:24 expected `Str`, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-steps-section.ratio main.ratio C0035 8:11 expected `[Str]` in the `steps` section, found `[Untrusted<Str>]`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-system-append.ratio main.ratio C0035 10:40 expected `TrustedPrompt?`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-system-append.ratio main.ratio C0035 10:56 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-system-append.ratio main.ratio C0035 14:40 expected `TrustedPrompt?`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-system-append.ratio main.ratio C0037 14:56 expected `Str` in the `system` section, found `Secret<Str>`: a secret cannot reach a position that is not labelled secret (`declassify` asks the user)
+taint/sink-system-section.ratio main.ratio C0035 10:12 expected `Str` in the `system` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-system-section.ratio main.ratio C0035 17:12 expected `Str` in the `system` section, found `Brief`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-system-section.ratio main.ratio C0035 28:12 expected `TrustedPrompt` in the `system` section, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-task-section.ratio main.ratio C0035 8:10 expected `Brief` in the `task` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-task-section.ratio main.ratio C0035 14:10 expected `Brief` in the `task` section, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-trusted-prompt.ratio main.ratio C0035 7:3 expected `TrustedPrompt` in the result, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/sink-trusted-prompt.ratio main.ratio C0035 17:3 expected `TrustedPrompt` in the result, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+taint/warn-model-guard-functional.ratio main.ratio C0039 20:57 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-functional.ratio main.ratio C0039 26:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-functional.ratio main.ratio C0039 33:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-functional.ratio main.ratio C0039 40:4 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-functional.ratio main.ratio C0039 54:23 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-functional.ratio main.ratio C0039 59:30 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-functional.ratio main.ratio C0039 64:11 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-functional.ratio main.ratio C0039 70:44 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-quote.ratio main.ratio C0039 16:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-quote.ratio main.ratio C0053 23:12 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+taint/warn-model-guard-quote.ratio main.ratio C0039 30:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-quote.ratio main.ratio C0053 36:12 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 46:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 53:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 54:13 this effect (delegate) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 55:13 this effect (delegate) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 56:5 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 57:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 58:15 this effect (command) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 76:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 77:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 78:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 86:5 this effect (write, command, network, delegate, any_tool) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 125:15 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 126:17 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 127:17 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 128:18 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 129:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 130:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 131:14 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 132:13 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 133:13 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 162:13 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 163:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 164:5 this effect (write, command, network, delegate, any_tool) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 165:15 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 166:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 167:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 192:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 193:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 194:5 this effect (write, command, network, delegate, any_tool) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 203:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard-stdlib.ratio main.ratio C0039 207:5 this effect (write, network) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard.ratio main.ratio C0039 16:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-guard.ratio main.ratio C0039 27:13 this effect (command) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-model-trust.ratio main.ratio C0053 19:12 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+taint/warn-model-trust.ratio main.ratio C0053 27:5 this `as_task` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+taint/warn-model-trust.ratio main.ratio C0053 29:5 this `as_task` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+taint/warn-model-trust.ratio main.ratio C0039 36:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-needs-lookup-guard.ratio main.ratio C0053 13:12 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+taint/warn-needs-lookup-guard.ratio main.ratio C0039 21:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+taint/warn-stated-guard.ratio main.ratio C0039 10:15 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+tests/script-in-const.ratio main.ratio C0016 6:22 calling `eval.script_model` makes effects, which a constant expression may not do
+tools/err-tool-collision lib.ratio C0060 4:10 the tool `find` is offered as `ratio__app__find`, which a tool in `user:app main.ratio` is offered as too
+tools/err-tool-config.ratio main.ratio C0060 20:10 the tool `read_file` has the name of an engine tool: in a `ToolSet` the bare name would mean this tool, not the engine's; rename it
+tools/err-tool-config.ratio main.ratio C0060 22:48 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 24:62 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 26:52 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 28:29 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 31:29 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 35:21 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-config.ratio main.ratio C0060 41:21 `ratio__app__lookup` is a Ratio tool, named only in the list written as a `model.chat`'s or `model.loop`'s `tools`: a frame's `tools` grants engine tools, and a set built elsewhere could reach one
+tools/err-tool-decl.ratio main.ratio C0060 12:6 the tool `private` must be `pub`: it is offered to models
+tools/err-tool-decl.ratio main.ratio C0060 14:1 the tool `entry` may not be an entry (`@task`): a model calls it as a function
+tools/err-tool-decl.ratio main.ratio C0024 17:10 the harness `no_result` needs a return type: a harness signature is a contract
+tools/err-tool-decl.ratio main.ratio C0060 19:34 the tool `gives_prompt` cannot be offered to models: its result has no JSON form to show the model (it is a prompt)
+tools/err-tool-decl.ratio main.ratio C0060 21:34 the tool `gives_secret` cannot be offered to models: its result holds a `Secret`, which never goes back to a model
+tools/err-tool-decl.ratio main.ratio C0060 23:10 the tool `a_name_far_too_long_to_offer_to_any_model_api_at_all_whatever` is offered as `ratio__app__a_name_far_too_long_to_offer_to_any_model_api_at_all_whatever`, which is longer than 64 bytes
+tools/err-tool-imported main.ratio C0060 9:79 `find` is not in scope, but `user:app lib.ratio` declares a tool `find`: write its path (`<module>.find`) or import the name; a bare name here would mean an engine tool
+tools/err-tool-params.ratio main.ratio C0060 21:15 the tool `text` cannot be offered to models: its parameter `x` holds trusted text (`Str`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 23:15 the tool `user` cannot be offered to models: its parameter `x` holds trusted text (`UserText`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 25:16 the tool `brief` cannot be offered to models: its parameter `x` holds trusted text (`Brief`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 27:17 the tool `system` cannot be offered to models: its parameter `x` has no JSON form a model could write (it is a prompt)
+tools/err-tool-params.ratio main.ratio C0060 29:15 the tool `deep` cannot be offered to models: its parameter `x` holds trusted text (`{ inner: { deep: [Str?] } }`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 31:15 the tool `keys` cannot be offered to models: its parameter `x` holds trusted text (`Map<Str, Int>`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 33:18 the tool `payload` cannot be offered to models: its parameter `x` holds trusted text (`Choice`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 35:39 the tool `defaulted` cannot be offered to models: its parameter `wording` holds trusted text (`Str`), but every argument a model writes is untrusted: take it as `Untrusted<…>`
+tools/err-tool-params.ratio main.ratio C0060 37:19 the tool `prompted` cannot be offered to models: its parameter `x` has no JSON form a model could write (it is a prompt)
+tools/err-tool-params.ratio main.ratio C0060 39:17 the tool `secret` cannot be offered to models: its parameter `x` is a `Secret`, which a model's JSON never is
+tools/err-tool-params.ratio main.ratio C0060 41:19 the tool `function` cannot be offered to models: its parameter `f` has no JSON form a model could write (it is a function or harness)
+tools/err-tool-params.ratio main.ratio C0060 43:16 the tool `quote` cannot be offered to models: its parameter `q` holds a `Quote`, which a model's JSON cannot give: only checking a reply against its evidence makes one
+tools/err-tool-transitive main.ratio C0060 8:79 `seek` is not in scope, but `user:app sub.ratio` declares a tool `seek`: write its path (`<module>.seek`) or import the name; a bare name here would mean an engine tool
+types/constants-scheduler.ratio main.ratio C0016 10:11 calling `par` makes effects, which a constant expression may not do
+types/constants-scheduler.ratio main.ratio C0016 11:11 calling `timeout` makes effects, which a constant expression may not do
+types/constants-scheduler.ratio main.ratio C0016 13:20 calling `timeout` makes effects, which a constant expression may not do
+types/constants-scheduler.ratio main.ratio C0016 14:27 calling `timeout` makes effects, which a constant expression may not do
+types/err-ambiguous-variant.ratio main.ratio C0008 4:11 the variant `Denied` is in several enums (`Outcome`, `ErrorKind`); qualify it
+types/err-arguments.ratio main.ratio C0012 11:13 too many arguments: `add` takes 2
+types/err-arguments.ratio main.ratio C0012 15:10 `add` has no parameter `c`
+types/err-arguments.ratio main.ratio C0012 19:3 `add` is missing the argument(s) `a`
+types/err-arguments.ratio main.ratio C0012 23:10 the argument `a` is given twice
+types/err-cannot-infer.ratio main.ratio C0014 6:11 the type parameter `T` of `decode` cannot be inferred; give it with a turbofish (`decode::<…>`)
+types/err-cannot-infer.ratio main.ratio C0014 11:13 the type of this closure parameter cannot be inferred; annotate it
+types/err-cannot-infer.ratio main.ratio C0014 17:11 the type parameter `T` cannot be inferred here; annotate the binding
+types/err-chain-kind.ratio main.ratio C0049 10:10 this chain block chains a `Result` (its first bind's), not an option: convert with `.ok()` or `.ok_or(err)`
+types/err-chain-kind.ratio main.ratio C0049 17:10 a bind's source is a `Result` or an option, not `Int`
+types/err-chain-kind.ratio main.ratio C0049 23:8 a chain block ends with its value, an expression after its last bind
+types/err-chain-value-dropped.ratio main.ratio C0050 13:5 a `Result` is dropped here, in a chain block: bind it with `_ <- e`, or ignore it with `let _ = e`
+types/err-chain-value-dropped.ratio main.ratio C0050 14:12 a `Result` is dropped here, in a chain block: bind it with `_ <- e`, or ignore it with `let _ = e`
+types/err-chain-value-dropped.ratio main.ratio C0050 15:5 a `Result` chain's value is wrapped in `Ok`, so a `Result` here would nest: bind it (`x <- e; x`)
+types/err-chain-value-dropped.ratio main.ratio C0004 15:5 expected `Int`, found `Result<Int>`
+types/err-chain-value-dropped.ratio main.ratio C0050 21:5 a `Result` is dropped here, in a chain block: bind it with `_ <- e`, or ignore it with `let _ = e`
+types/err-computed-assign.ratio main.ratio C0057 10:3 a `Computed` cannot be assigned into: only an evaluator makes one
+types/err-computed-assign.ratio main.ratio C0057 11:3 a `Computed` cannot be assigned into: only an evaluator makes one
+types/err-computed-assign.ratio main.ratio C0057 12:3 a `Computed` cannot be assigned into: only an evaluator makes one
+types/err-computed-entry.ratio main.ratio C0057 9:32 an entry's parameters and result cannot hold a `Computed` (`take`): they cross the session, which cannot check one
+types/err-computed-entry.ratio main.ratio C0057 14:9 an entry's parameters and result cannot hold a `Computed` (`give`): they cross the session, which cannot check one
+types/err-computed-fit.ratio main.ratio C0015 14:19 `Computed<Str>`: an evaluator produces an `Int`, `Float`, `Bool`, `Sat` or `[Span]`
+types/err-computed-fit.ratio main.ratio C0015 15:19 `Computed<[Float]>`: an evaluator produces an `Int`, `Float`, `Bool`, `Sat` or `[Span]`
+types/err-computed-fit.ratio main.ratio C0015 18:11 `formal.eval`'s `T` is `Str`: an evaluator produces an `Int`, `Float`, `Bool`, `Sat` or `[Span]`
+types/err-computed-fit.ratio main.ratio C0015 23:11 a `expr` formal object cannot produce `Sat` for `formal.eval`'s `T`
+types/err-computed-fit.ratio main.ratio C0015 28:11 a `expr` formal object takes no text field (only a `regex` takes text), not `{ s: Str }`
+types/err-computed-fit.ratio main.ratio C0015 33:11 a `regex` formal object takes exactly one text field, the subject, not `{ n: Int }`
+types/err-computed-fit.ratio main.ratio C0015 38:11 `eval`'s `Operands` must be a record of numbers, booleans, `Quote`s, `Computed` numbers and booleans, or lists of them, not `Int`
+types/err-computed-fit.ratio main.ratio C0015 43:11 `formal.eval`'s `T` is `Str`: an evaluator produces an `Int`, `Float`, `Bool`, `Sat` or `[Span]`
+types/err-computed-generic.ratio main.ratio C0057 13:3 a generic function that may pass a value of its type parameter to `json.decode`, a model's reply type, `cached`, `memo` or `once` cannot be instantiated at `Computed<Float>`, which holds a `Computed`: nothing there can check one
+types/err-computed-generic.ratio main.ratio C0057 21:3 a generic function that may pass a value of its type parameter to `json.decode`, a model's reply type, `cached`, `memo` or `once` cannot be instantiated at `Computed<Bool>`, which holds a `Computed`: nothing there can check one
+types/err-computed-literal.ratio main.ratio C0004 6:3 expected `Computed<Float>` in the result, found `{ by: Evaluator, kind: FormalKind, object: Str, used: [Never], value: Float }`
+types/err-computed-restore-more.ratio main.ratio C0057 18:11 `model.chat_as` cannot take `{ n: Computed<Float> }`, which holds a `Computed`: a `Computed` is made only by an evaluator, never written by a model
+types/err-computed-restore-more.ratio main.ratio C0057 19:11 `model.cascade` cannot take `{ n: Computed<Float> }`, which holds a `Computed`: a `Computed` is made only by an evaluator, never written by a model
+types/err-computed-restore-more.ratio main.ratio C0057 20:11 `think.steps` cannot take `{ n: Computed<Float> }`, which holds a `Computed`: a `Computed` is made only by an evaluator, never written by a model
+types/err-computed-restore-more.ratio main.ratio C0038 25:3 `decode`'s type argument `T` must be schema-able, and `T` is not: it is a type parameter
+types/err-computed-restore-more.ratio main.ratio C0038 29:3 `generate_as`'s type argument `T` must be schema-able, and `T` is not: it is a type parameter
+types/err-computed-restore-more.ratio main.ratio C0057 33:11 a generic function that may pass a value of its type parameter to `json.decode`, a model's reply type, `cached`, `memo` or `once` cannot be instantiated at `{ n: Computed<Float> }`, which holds a `Computed`: nothing there can check one
+types/err-computed-restore-more.ratio main.ratio C0057 34:11 a generic function that may pass a value of its type parameter to `json.decode`, a model's reply type, `cached`, `memo` or `once` cannot be instantiated at `{ n: Computed<Float> }`, which holds a `Computed`: nothing there can check one
+types/err-computed-restore-more.ratio main.ratio C0057 43:59 a generic function that may pass a value of its type parameter to `json.decode`, a model's reply type, `cached`, `memo` or `once` cannot be instantiated at `Computed<Float>`, which holds a `Computed`: nothing there can check one
+types/err-computed-restore.ratio main.ratio C0057 17:11 `json.decode` cannot take `{ n: Computed<Float> }`, which holds a `Computed`: a `Computed` is made only by an evaluator, never decoded from JSON
+types/err-computed-restore.ratio main.ratio C0057 18:11 `json.decode` cannot take `Computed<Int>`, which holds a `Computed`: a `Computed` is made only by an evaluator, never decoded from JSON
+types/err-computed-restore.ratio main.ratio C0057 19:11 `model.generate_as` cannot take `{ n: Computed<Float> }`, which holds a `Computed`: a `Computed` is made only by an evaluator, never written by a model
+types/err-computed-restore.ratio main.ratio C0057 20:11 `model.extract` cannot take `{ n: Computed<Float> }`, which holds a `Computed`: a `Computed` is made only by an evaluator, never written by a model
+types/err-computed-restore.ratio main.ratio C0057 21:11 `model.generate_rated` cannot take `{ n: Computed<Float> }`, which holds a `Computed`: a `Computed` is made only by an evaluator, never written by a model
+types/err-computed-restore.ratio main.ratio C0057 22:11 `control.cached` cannot take `Computed<Float>`, which holds a `Computed`: a cached value may be restored from a tape or a store, which cannot check a `Computed`
+types/err-computed-restore.ratio main.ratio C0057 23:11 `control.once` cannot take `Computed<Float>`, which holds a `Computed`: a cached value may be restored from a tape or a store, which cannot check a `Computed`
+types/err-computed-restore.ratio main.ratio C0057 24:11 `control.memo` cannot take `Computed<Float>`, which holds a `Computed`: a memoised value may be restored from a tape, which cannot check a `Computed`
+types/err-computed-spread.ratio main.ratio C0004 8:3 expected `Computed<Float>` in the result, found `{ value: Float }`
+types/err-computed-spread.ratio main.ratio C0057 8:19 a `Computed` cannot be spread: only an evaluator makes one
+types/err-computed-state.ratio main.ratio C0057 5:1 a package's `state` cannot hold a `Computed`: it is read back from a store, which cannot check one
+types/err-config-spread.ratio main.ratio C0047 16:49 a configuration record takes no `..` spread: write each field
+types/err-config-spread.ratio main.ratio C0047 20:7 a configuration record takes no `..` spread: write each field
+types/err-config-spread.ratio main.ratio C0047 24:30 a configuration record takes no `..` spread: write each field
+types/err-config-spread.ratio main.ratio C0047 28:56 a `ToolSet` record takes no `..` spread: write `need` and `want`
+types/err-config-spread.ratio main.ratio C0047 30:55 a `ToolSet` record takes no `..` spread: write `need` and `want`
+types/err-constant-cycle.ratio main.ratio C0017 6:7 the constant `A` depends on itself
+types/err-constant-cycle.ratio main.ratio C0017 7:7 the constant `B` depends on itself
+types/err-constant-cycle.ratio main.ratio C0017 8:7 the constant `C` depends on itself
+types/err-constant-cycle.ratio main.ratio C0017 14:7 the constant `SELF` depends on itself
+types/err-context-mode.ratio main.ratio C0009 4:3 this `match` does not cover `ContextMode.none`
+types/err-duplicate.ratio main.ratio C0030 7:16 the variant `a` is declared twice
+types/err-duplicate.ratio main.ratio C0030 9:20 the field `x` is declared twice
+types/err-duplicate.ratio main.ratio C0030 11:14 the parameter `a` is declared twice
+types/err-duplicate.ratio main.ratio C0030 15:9 the type parameter `T` is declared twice
+types/err-duplicate.ratio main.ratio C0030 20:11 `x` is bound twice in this pattern
+types/err-effect-in-constant.ratio main.ratio C0016 6:17 calling `model.generate` makes effects, which a constant expression may not do
+types/err-effect-in-constant.ratio main.ratio C0016 12:15 `reads` makes effects, so a constant expression may not use it
+types/err-effect-in-constant.ratio main.ratio C0016 15:28 `reads` makes effects, so a constant expression may not use it
+types/err-effect-in-constant.ratio main.ratio C0016 20:26 `reads` makes effects, so a constant expression may not use it
+types/err-effect-in-harness-default.ratio main.ratio C0016 7:35 calling `tools.read_file` makes effects, which a constant expression may not do
+types/err-effect-in-harness-default.ratio main.ratio C0016 14:68 calling a function value, which may make effects, in a harness's configuration or defaults
+types/err-effect-in-harness-default.ratio main.ratio C0016 18:57 calling a function value, which may make effects, in a harness's configuration or defaults
+types/err-examples-framed-needs-text.ratio main.ratio C0004 5:3 `examples_framed` takes text for `S`, not `Int`
+types/err-examples-section-untrusted-pool.ratio main.ratio C0035 9:17 expected `TrustedPrompt`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-examples-untrusted-pool.ratio main.ratio C0035 8:18 expected `{ examples: [{ input: Str, output: Str, tags: [Str], verified?: Verified }], model?: Str, vectors?: [[Float]] }`, found `{ examples: [{ input: Untrusted<Str>, output: Untrusted<Str>, tags: [Untrusted<Str>], verified?: Verified }], model?:…`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-generic-enum.ratio main.ratio C0033 4:11 the enum `Sink` cannot take type parameters: only functions and type aliases are generic
+types/err-generic-enum.ratio main.ratio C0035 7:3 expected `Sink<Untrusted<Str>>` in the result, found `Sink<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-generic-laundering.ratio main.ratio C0035 15:9 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-generic-laundering.ratio main.ratio C0035 23:9 expected `fn(Untrusted<Str>) -> Str`, found `fn(Brief) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-generic-laundering.ratio main.ratio C0035 31:7 expected `[fn(Untrusted<Str>) -> Str]`, found `[fn(Str) -> Str]`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-generic-laundering.ratio main.ratio C0035 39:13 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-harness-return.ratio main.ratio C0024 3:9 the harness `h` needs a return type: a harness signature is a contract
+types/err-internal-builtin.ratio main.ratio C0052 6:32 `list.comprehend` is internal (what a comprehension with `if` clauses lowers to): write `[e for x in xs if c]`
+types/err-internal-builtin.ratio main.ratio C0052 7:36 `list.comprehend` is internal (what a comprehension with `if` clauses lowers to): write `[e for x in xs if c]`
+types/err-internal-builtin.ratio main.ratio C0052 9:38 `maybe.unwrap_or` is not a built-in but `x ?? d` (lazy in `d`): write `x.unwrap_or(d)` or `maybe.unwrap_or(x, d)` with positional arguments; it is not a value or a pipe stage
+types/err-internal-prioritize.ratio main.ratio C0052 5:33 `model.prioritize_inline` is not a built-in but what a section's `priority` clause lowers to: write `context history priority 3`, or call `model.prioritize`
+types/err-launder-classify.ratio main.ratio C0035 7:3 expected `Str` in the result, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-closure-widen.ratio main.ratio C0035 12:12 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-coalesce-arg.ratio main.ratio C0035 12:9 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-fn-value-expected.ratio main.ratio C0035 12:54 expected `fn(fn(Str) -> Str, Untrusted<Str>) -> Str`, found `fn(fn(Untrusted<Str>) -> Str, Untrusted<Str>) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-method.ratio main.ratio C0035 12:3 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-named-args.ratio main.ratio C0035 12:12 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-nested-generic.ratio main.ratio C0035 16:9 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-pipe.ratio main.ratio C0035 12:3 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-return-closure.ratio main.ratio C0035 12:38 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-launder-two-closures.ratio main.ratio C0035 8:7 expected `fn(Untrusted<Str>) -> Str`, found `fn(Str) -> Str`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-map-key.ratio main.ratio C0027 4:9 `Float` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
+types/err-map-key.ratio main.ratio C0027 8:9 `[Str]` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
+types/err-match-too-complex.ratio main.ratio C0023 4:3 this `match` is too large to check for exhaustiveness
+types/err-mismatch.ratio main.ratio C0004 11:3 expected `Int` in the result, found `Str`
+types/err-mismatch.ratio main.ratio C0004 19:5 expected `Int`, found `Bool`
+types/err-mismatch.ratio main.ratio C0035 23:3 expected `Str` in the result, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-mismatch.ratio main.ratio C0035 27:3 expected `Str` in the result, found `Brief`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-mismatch.ratio main.ratio C0035 31:3 expected `TrustedPrompt` in the result, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-mismatch.ratio main.ratio C0004 35:3 expected `Int` in the result, found `Int?`
+types/err-mismatch.ratio main.ratio C0004 39:3 expected `{ a: Int }` in the result, found `{ a: Int, b: Int }`
+types/err-mismatch.ratio main.ratio C0035 47:38 expected `fn(Untrusted<Str>) -> Str`, found `fn(Untrusted<Str>) -> Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-misplaced-jump.ratio main.ratio C0021 7:3 `break` outside a loop
+types/err-misplaced-jump.ratio main.ratio C0021 12:5 only `loop` takes a value with `break`
+types/err-misplaced-jump.ratio main.ratio C0021 14:3 `continue` outside a loop
+types/err-misplaced-jump.ratio main.ratio C0021 17:16 `return` outside a function
+types/err-no-common-type.ratio main.ratio C0020 5:11 these have no common type: `Int`, `Str`
+types/err-no-common-type.ratio main.ratio C0020 10:12 these have no common type: `Int`, `Str`
+types/err-no-member.ratio main.ratio C0005 8:5 `{ x: Int, y: Int }` has no field `z`
+types/err-no-member.ratio main.ratio C0005 12:5 `{ x: Int, y: Int }` has no method `nothing`
+types/err-no-member.ratio main.ratio C0005 16:6 `[Int]` has no field `len`; `len` is a method, call it
+types/err-no-signature.ratio main.ratio C0034 5:15 the checker has no signature for the built-in `hash.md5` yet
+types/err-no-signature.ratio main.ratio C0034 10:11 the checker has no signature for the built-in `math.sin` yet
+types/err-non-exhaustive.ratio main.ratio C0009 11:3 this `match` does not cover `amber`
+types/err-non-exhaustive.ratio main.ratio C0009 18:3 this `match` does not cover `none`
+types/err-non-exhaustive.ratio main.ratio C0009 25:3 this `match` does not cover `(false, false)`
+types/err-non-exhaustive.ratio main.ratio C0009 32:3 this `match` does not cover `_`
+types/err-non-exhaustive.ratio main.ratio C0009 39:3 this `match` does not cover `Denied { by: rule, .. }`
+types/err-non-exhaustive.ratio main.ratio C0009 47:3 this `match` does not cover `[_]`
+types/err-not-assignable.ratio main.ratio C0019 7:3 `x` is not a `var`, so it cannot be assigned
+types/err-not-assignable.ratio main.ratio C0019 14:5 `n` is captured by this closure, which cannot assign to it
+types/err-not-assignable.ratio main.ratio C0019 20:3 `p` is not a `var`, so it cannot be assigned
+types/err-not-callable.ratio main.ratio C0013 5:3 a value of type `Int` cannot be called
+types/err-operator.ratio main.ratio C0026 9:3 `+` does not apply to `Int` and `Str`
+types/err-operator.ratio main.ratio C0026 13:4 `-` negates a number, not `Bool`
+types/err-operator.ratio main.ratio C0026 17:8 `is` tests the variant of an enum value, not of `Int`
+types/err-operator.ratio main.ratio C0026 21:3 `*` does not apply to `Money` and `Money`
+types/err-operator.ratio main.ratio C0026 25:3 `??` needs an option on its left, not `Int`
+types/err-operator.ratio main.ratio C0026 29:3 `<` orders two numbers of one type or two texts, not `Int` and `Float`
+types/err-override-not-harness.ratio main.ratio C0025 8:13 `with { … }` overrides apply only to a call of a harness
+types/err-pattern-mismatch.ratio main.ratio C0011 7:5 a tuple pattern cannot match a value of type `Int`
+types/err-pattern-mismatch.ratio main.ratio C0011 14:5 a literal of type `Int` cannot match a value of type `Str`
+types/err-pattern-mismatch.ratio main.ratio C0011 21:12 every alternative of an or-pattern must bind the same names
+types/err-prioritize-not-a-prompt.ratio main.ratio C0004 5:3 `prioritize` takes a prompt for `P`, not `Str`
+types/err-prioritize-prompt-untrusted.ratio main.ratio C0035 9:17 expected `TrustedPrompt`, found `Prompt`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-priority-clause.ratio main.ratio C0059 17:24 a `system` section is never trimmed, so it has no priority
+types/err-priority-clause.ratio main.ratio C0059 18:24 a `instruct` section is never trimmed, so it has no priority
+types/err-priority-clause.ratio main.ratio C0059 19:19 a `task` section is never trimmed, so it has no priority
+types/err-priority-clause.ratio main.ratio C0059 20:17 a `format` section is never trimmed, so it has no priority
+types/err-priority-clause.ratio main.ratio C0059 21:22 a `steps` section is never trimmed, so it has no priority
+types/err-priority-clause.ratio main.ratio C0059 22:22 a `note` section is never trimmed, so it has no priority
+types/err-priority-clause.ratio main.ratio C0059 23:35 a priority is an integer from 1 to 9, not 0
+types/err-priority-clause.ratio main.ratio C0059 24:24 a priority is an integer from 1 to 9, not 10
+types/err-priority-negative.ratio main.ratio C0059 6:35 a priority is an integer from 1 to 9, not -1
+types/err-private main.ratio C0029 7:7 `secret` is not `pub` in its module
+types/err-private main.ratio C0029 10:13 `Hidden` is not `pub` in its module
+types/err-propagate-not-result.ratio main.ratio C0048 7:26 `?` takes a `Result`, not `Int?`: an option has no error to raise; write `x ?? d`, or `x.ok_or(err)?`
+types/err-propagate-not-result.ratio main.ratio C0048 8:25 `?` takes a `Result`, not `Int`
+types/err-propagate-not-result.ratio main.ratio C0026 11:40 `?.` needs an option on its left, not `Result<[Int]>`; for the `Ok` value of a `Result`, write `(r?).f` (`?.` is optional chaining)
+types/err-propagate-not-result.ratio main.ratio C0026 12:39 `??` needs an option on its left, not `Result<Int>`; for a `Result`, write `r.unwrap_or(d)`
+types/err-quote-assign.ratio main.ratio C0054 14:3 a `Quote` cannot be assigned into: only checking a reply against its evidence makes one
+types/err-quote-assign.ratio main.ratio C0054 15:3 a `Quote` cannot be assigned into: only checking a reply against its evidence makes one
+types/err-quote-assign.ratio main.ratio C0054 16:3 a `Quote` cannot be assigned into: only checking a reply against its evidence makes one
+types/err-quote-assign.ratio main.ratio C0054 17:3 a `Quote` cannot be assigned into: only checking a reply against its evidence makes one
+types/err-quote-assign.ratio main.ratio C0054 21:3 a `Quote` cannot be assigned into: only checking a reply against its evidence makes one
+types/err-quote-entry.ratio main.ratio C0054 9:32 an entry's parameters and result cannot hold a `Quote` (`take`): they cross the session, which cannot check one
+types/err-quote-entry.ratio main.ratio C0054 14:9 an entry's parameters and result cannot hold a `Quote` (`give`): they cross the session, which cannot check one
+types/err-quote-forged.ratio main.ratio C0004 10:3 expected `Quote` in the result, found `{ end: Int, found: [Int], label: Str, matches: Int, source: Int, start: Int, text: Str }`
+types/err-quote-forged.ratio main.ratio C0004 16:22 expected `Quote`, found `{ end: Int, found: [Int], label: Untrusted<Str>, matches: Int, source: Int, start: Int, text: Untrusted<Str> }`
+types/err-quote-forged.ratio main.ratio C0054 21:18 a `Quote` cannot be spread: only checking a reply against its evidence makes one
+types/err-quote-generic-more.ratio main.ratio C0054 20:41 a generic function that may pass a value of its type parameter to `cached`, `memo`, `once` or `json.decode`                          cannot be instantiated at `Quote?`, which holds a `Quote`: nothing there                          can check one
+types/err-quote-generic-more.ratio main.ratio C0054 25:3 a generic function that may pass a value of its type parameter to `cached`, `memo`, `once` or `json.decode`                          cannot be instantiated at `Quote?`, which holds a `Quote`: nothing there                          can check one
+types/err-quote-generic.ratio main.ratio C0054 13:3 a generic function that may pass a value of its type parameter to `cached`, `memo`, `once` or `json.decode`                          cannot be instantiated at `Quote?`, which holds a `Quote`: nothing there                          can check one
+types/err-quote-generic.ratio main.ratio C0054 21:3 a generic function that may pass a value of its type parameter to `cached`, `memo`, `once` or `json.decode`                          cannot be instantiated at `Quote?`, which holds a `Quote`: nothing there                          can check one
+types/err-quote-no-evidence.ratio main.ratio C0055 10:3 `model.chat_as` cannot take `{ note: Str, quote: Quote }`, which holds a `Quote`: a conversation's messages are not evidence a `Quote` can be checked against
+types/err-quote-no-evidence.ratio main.ratio C0055 14:3 `think.steps` cannot take `{ note: Str, quote: Quote }`, which holds a `Quote`: the steps' notes are not evidence a `Quote` can be checked against
+types/err-quote-state.ratio main.ratio C0054 5:1 a package's `state` cannot hold a `Quote`: it is read back from a store, which cannot check one
+types/err-quote-unchecked.ratio main.ratio C0054 14:11 `json.decode` cannot take `{ q: Quote }`, which holds a `Quote`: a `Quote` is made only by checking a model's reply against its evidence, never decoded from JSON
+types/err-quote-unchecked.ratio main.ratio C0054 15:11 `json.decode` cannot take `Quote`, which holds a `Quote`: a `Quote` is made only by checking a model's reply against its evidence, never decoded from JSON
+types/err-quote-unchecked.ratio main.ratio C0054 16:11 `control.cached` cannot take `{ note: Untrusted<Str>, quote: Quote }`, which holds a `Quote`: a cached value may be restored from a tape or a store, which cannot check a `Quote`
+types/err-quote-unchecked.ratio main.ratio C0054 17:11 `control.once` cannot take `{ note: Untrusted<Str>, quote: Quote }`, which holds a `Quote`: a cached value may be restored from a tape or a store, which cannot check a `Quote`
+types/err-quote-unchecked.ratio main.ratio C0054 18:11 `control.memo` cannot take `{ note: Untrusted<Str>, quote: Quote }`, which holds a `Quote`: a memoised value may be restored from a tape, which cannot check a `Quote`
+types/err-record-fields.ratio main.ratio C0006 9:3 missing field(s) `y` of `{ x: Int, y: Int }`
+types/err-record-fields.ratio main.ratio C0006 13:17 `{ x: Int, y: Int }` has no field `z`
+types/err-record-fields.ratio main.ratio C0006 17:11 the field `x` is given twice
+types/err-record-fields.ratio main.ratio C0006 21:7 the pattern does not name the field(s) `y`; add `..` to ignore them
+types/err-recursive-alias.ratio main.ratio C0018 4:11 the type alias `A` refers to itself
+types/err-recursive-alias.ratio main.ratio C0018 7:10 the type alias `B` refers to itself
+types/err-refutable.ratio main.ratio C0010 5:7 this pattern does not match every value (not `(_, _)`); use `if let` or `match`
+types/err-refutable.ratio main.ratio C0010 10:7 this pattern does not match every value (not `_`); use `if let` or `match`
+types/err-setting-key.ratio main.ratio C0012 8:3 `setting`'s key must be an identifier of ASCII letters, digits and `_`, 1 to 64 characters
+types/err-state-launder.ratio main.ratio C0035 15:26 expected `{ note: Str }`, found `{ note: Untrusted<Str> }`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-state-launder.ratio main.ratio C0015 20:3 `state.get` takes no type arguments: its type is the package's declared `state` type
+types/err-state-launder.ratio main.ratio C0004 24:21 expected `Untrusted<Str>`, found `Int`
+types/err-state-launder.ratio main.ratio C0036 28:13 `get` must be called directly, not used as a value: its type is the package's declared `state` type, fixed at each call
+types/err-state-launder.ratio main.ratio C0035 32:3 expected `Str` in the result, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
+types/err-state-twice main.ratio C0030 9:1 the package declares `state` already: a package has one state
+types/err-state-twice lib.ratio C0030 3:1 the package declares `state` already: a package has one state
+types/err-state-undeclared.ratio main.ratio C0001 7:11 `state.get` needs a `state` declaration in the package, and it has none
+types/err-state-write-in-branch.ratio main.ratio C0040 14:9 `state.set` inside a concurrent branch or `par_fold`'s `step`, which may not write package state
+types/err-state-write-in-branch.ratio main.ratio C0040 18:28 `state.reset` inside a concurrent branch or `par_fold`'s `step`, which may not write package state
+types/err-state-write-in-branch.ratio main.ratio C0040 23:5 `state.set` inside a concurrent branch or `par_fold`'s `step`, which may not write package state
+types/err-state-write-in-branch.ratio main.ratio C0040 27:54 `bump` writes package state, which a concurrent branch or `par_fold`'s `step` may not do
+types/err-stream-until-effect.ratio main.ratio C0041 17:56 calling `tools.read_file` makes effects, which `model.stream`'s `until` may not do
+types/err-stream-until-effect.ratio main.ratio C0041 22:56 `peek` makes effects, which `model.stream`'s callbacks may not do
+types/err-stream-until-effect.ratio main.ratio C0041 26:60 calling `tools.run_command` makes effects, which `model.stream`'s `on_text` may not do (only `session.stream` and logging)
+types/err-stream-until-effect.ratio main.ratio C0041 36:84 a function value whose effects cannot be checked, as a callback of `model.stream` (pass a closure written here, or a named function)
+types/err-stream-until-effect.ratio main.ratio C0041 42:84 `stops` makes effects, which `model.stream`'s callbacks may not do
+types/err-stream-until-effect.ratio main.ratio C0041 47:56 calling a function value, whose effects cannot be checked, in a callback of `model.stream`, which may make no effect (`on_text`: but `session.stream` and logging)
+types/err-sugar-jumps.ratio main.ratio C0021 12:31 `return` cannot leave a comprehension, whose body becomes a closure (`return` keeps its meaning of leaving the function)
+types/err-sugar-jumps.ratio main.ratio C0021 14:44 `break` cannot leave a comprehension, whose body becomes a closure; use a `for` loop
+types/err-sugar-jumps.ratio main.ratio C0019 19:6 `n` is captured by a comprehension, whose body becomes a closure: it cannot assign a `var` declared outside it (use `let` or a new name, or a `for` loop)
+types/err-sugar-jumps.ratio main.ratio C0019 26:5 `n` is captured by a chain block, whose body becomes a closure: it cannot assign a `var` declared outside it (use `let` or a new name, or a `for` loop)
+types/err-sugar-jumps.ratio main.ratio C0021 31:45 `return` cannot leave a `_` closure, whose body becomes a closure (`return` keeps its meaning of leaving the function)
+types/err-sugar-jumps.ratio main.ratio C0014 34:11 the type of `_` cannot be inferred here; write a closure with an annotated parameter
+types/err-sugar-jumps.ratio main.ratio C0004 36:48 a comprehension iterates a list, a map or `a..b`, not `Int`
+types/err-system-append.ratio main.ratio C0046 18:77 `system_append` beside `system`: `system` replaces the main conversation's system prompt, `system_append` adds to the engine's own; set one
+types/err-system-append.ratio main.ratio C0046 20:31 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
+types/err-system-append.ratio main.ratio C0046 22:47 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
+types/err-system-append.ratio main.ratio C0046 24:58 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
+types/err-system-append.ratio main.ratio C0046 27:25 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
+types/err-system-append.ratio main.ratio C0046 31:18 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
+types/err-tuple-arity.ratio main.ratio C0028 4:9 a tuple has at most 8 elements, this one 9
+types/err-tuple-arity.ratio main.ratio C0028 9:11 a tuple has at most 8 elements, this one 9
+types/err-type-arguments.ratio main.ratio C0015 6:3 `len` takes 1 type argument(s), not 2
+types/err-type-arguments.ratio main.ratio C0015 10:3 `Int` does not fit `len`'s type parameter `S`
+types/err-type-arguments.ratio main.ratio C0015 15:3 a function value takes no type arguments
+types/err-type-arity.ratio main.ratio C0003 5:9 `Map` takes 2 type arguments, not 1
+types/err-type-arity.ratio main.ratio C0003 9:9 `Result` takes 1 type argument(s), not 0
+types/err-type-arity.ratio main.ratio C0003 15:9 `Pair` takes 1 type argument(s), not 2
+types/err-type-too-deep.ratio main.ratio C0022 131:13 this type is nested deeper than 128 levels
+types/err-unknown-name.ratio main.ratio C0001 8:3 no value named `missing` is in scope
+types/err-unknown-name.ratio main.ratio C0001 12:11 `Str` is a type, not a value
+types/err-unknown-name.ratio main.ratio C0001 13:3 `list` is a module, not a value; use one of its members
+types/err-unknown-name.ratio main.ratio C0001 17:20 no value named `missing_list` is in scope
+types/err-unknown-name.ratio main.ratio C0001 18:16 no value named `missing_pair` is in scope
+types/err-unknown-type.ratio main.ratio C0002 4:9 no type named `Strr`
+types/err-unknown-type.ratio main.ratio C0002 8:9 no type named `critics.Verdict`
+types/err-unknown-variant.ratio main.ratio C0007 10:11 `Verdict` has no variant `maybe`
+types/err-unknown-variant.ratio main.ratio C0007 14:10 missing field(s) `notes` of `{ notes: [Str] }`
+types/err-unknown-variant.ratio main.ratio C0007 14:12 `{ notes: [Str] }` has no field `note`
+types/err-unknown-variant.ratio main.ratio C0007 18:3 the variant `Revise` has a payload; write `Revise { … }`
+types/err-unknown-variant.ratio main.ratio C0007 22:3 no enum in scope has a variant `Nope`
+types/err-verified-cached.ratio main.ratio C0056 8:3 `control.cached` cannot take `{ input: Str, output: Str, tags: [Str], verified?: Verified }`, which holds a `Verified`: a kept                      value may be restored from a tape or a store, which cannot check one
+types/err-verified-generic.ratio main.ratio C0056 21:13 a generic function that may pass a value of its type parameter to `cached`, `memo` or `once` cannot be instantiated at `{ input: Str, output: Str, tags: [Str], verified?: Verified }`, which holds a `Verified`: nothing there can check one
+types/err-verified-generic.ratio main.ratio C0056 22:14 a generic function that may pass a value of its type parameter to `cached`, `memo` or `once` cannot be instantiated at `{ input: Str, output: Str, tags: [Str], verified?: Verified }`, which holds a `Verified`: nothing there can check one
+types/err-verified-generic.ratio main.ratio C0056 23:14 a generic function that may pass a value of its type parameter to `cached`, `memo` or `once` cannot be instantiated at `{ input: Str, output: Str, tags: [Str], verified?: Verified }`, which holds a `Verified`: nothing there can check one
+types/err-verified-json-encode.ratio main.ratio C0038 7:3 `encode`'s type argument `T` must be schema-able, and `{ input: Str, output: Str, tags: [Str], verified?: Verified }` is not: it holds `Verified`, a `Verified`, which only `model.verify_example` makes
+types/err-verified-literal.ratio main.ratio C0004 5:77 expected `Verified?`, found `{ digest: Str }`
+types/err-verified-spread.ratio main.ratio C0004 7:50 expected `Verified?`, found `{  }`
+types/err-verified-spread.ratio main.ratio C0056 7:54 a `Verified` cannot be spread: only `model.verify_example` makes one
+types/err-where-effect.ratio main.ratio C0016 8:11 calling a function value, which may make effects, in a `where` binding (it is evaluated before the body)
+types/err-where-effect.ratio main.ratio C0016 9:11 calling `log.info` makes effects, which a `where` binding may not do (it is evaluated before the body)
+types/err-where-effect.ratio main.ratio C0016 10:11 `noisy` makes effects, so a `where` binding may not use it (it is evaluated before the body)
+types/warn-bind-not-at-top.ratio main.ratio C0051 7:12 `<-` binds only at the top of a `do` block; here this is a comparison of `<` and `-` (write `x < -y` if that is meant)
+types/warn-shadowed-binding.ratio main.ratio C0031 4:7 `n` shadows an earlier binding
+types/warn-shadows-module.ratio main.ratio C0032 4:7 `text` shadows the standard module `text`

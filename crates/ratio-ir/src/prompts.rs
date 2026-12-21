@@ -22,6 +22,7 @@ pub const TASK_FROM: &str = "agent";
 pub const STEPS_HEAD: &str = "Work through these steps in order:";
 /// The headings of an `example` pair.
 pub const EXAMPLE_INPUT: &str = "Example input:";
+/// The heading of an `example` pair's output.
 pub const EXAMPLE_OUTPUT: &str = "Example output:";
 /// The heading of a `format` section, before the JSON Schema.
 pub const FORMAT_HEAD: &str =
@@ -460,13 +461,10 @@ pub fn uses_framing(builtin: &str) -> bool {
 /// The digest of a group of texts: `sha256` over each part's name and text, NUL-separated.
 #[must_use]
 pub fn digest(texts: &[(&str, &str)]) -> [u8; 32] {
-    let mut bytes = Vec::new();
-    for (name, text) in texts {
-        bytes.extend_from_slice(name.as_bytes());
-        bytes.push(0);
-        bytes.extend_from_slice(text.as_bytes());
-        bytes.push(0);
-    }
+    let bytes: Vec<u8> = texts
+        .iter()
+        .flat_map(|(name, text)| name.bytes().chain([0]).chain(text.bytes()).chain([0]))
+        .collect();
     ratio_check::sha256(&bytes)
 }
 

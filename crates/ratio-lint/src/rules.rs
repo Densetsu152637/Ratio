@@ -252,6 +252,38 @@ impl Visit for Exits {
     }
 }
 
+/// What an import binds: its alias, or without a name list the last word of its name or its file
+/// name, and each name of a list.
+fn bound_names(import: &ratio_syntax::ast::Import) -> Vec<(String, Span)> {
+    let mut bound: Vec<(String, Span)> = Vec::new();
+    if let Some(alias) = &import.alias {
+        bound.push((alias.name.clone(), alias.span));
+    } else if import.names.is_none() {
+        match &import.path {
+            ImportPath::File(lit) => {
+                if let Some(text) = ratio_names::plain_text(lit) {
+                    let file = text.rsplit('/').next().unwrap_or(&text).to_owned();
+                    let stem = file.strip_suffix(".ratio").unwrap_or(&file).to_owned();
+                    bound.push((stem, lit.span));
+                }
+            }
+            ImportPath::Source(name) => {
+                if let Some(last) = name.parts.last().and_then(|p| p.last()) {
+                    bound.push((last.name.clone(), name.span));
+                }
+            }
+        }
+    }
+    bound.extend(
+        import
+            .names
+            .iter()
+            .flatten()
+            .map(|n| (n.name.clone(), n.span)),
+    );
+    bound
+}
+
 fn names_of_allow(attr: &Attribute) -> Vec<(String, usize, Span)> {
     if attr.name.name != "allow" {
         return Vec::new();
@@ -297,13 +329,11 @@ pub(crate) fn remove_allow_arg(source: &str, attr: &Attribute, index: usize) -> 
             end += 1;
         }
         (attr.span.start, end)
-    } else if index + 1 < args.len() {
-        (
-            args[index].value.span.start,
-            args[index + 1].value.span.start,
-        )
+    } else if let (Some(this), Some(next)) = (args.get(index), args.get(index + 1)) {
+        (this.value.span.start, next.value.span.start)
     } else {
-        (args[index - 1].value.span.end, args[index].value.span.end)
+        let prev = args.get(index.checked_sub(1)?)?;
+        (prev.value.span.end, args.get(index)?.value.span.end)
     };
     Some(Fix {
         applicability: Applicability::Safe,
@@ -362,7 +392,7 @@ impl Rules<'_, '_> {
                 }
             }
             ItemKind::Const(c) => self.unused_item(item, &c.name, &[]),
-            ItemKind::State(_) | ItemKind::Test(_) => {}
+            ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {}
         }
     }
 
@@ -494,28 +524,7 @@ impl Rules<'_, '_> {
             );
         }
         // W0010: what the import binds, and whether anything uses it.
-        let mut bound: Vec<(String, Span)> = Vec::new();
-        if let Some(alias) = &import.alias {
-            bound.push((alias.name.clone(), alias.span));
-        } else if import.names.is_none() {
-            match &import.path {
-                ImportPath::File(lit) => {
-                    if let Some(text) = ratio_names::plain_text(lit) {
-                        let file = text.rsplit('/').next().unwrap_or(&text).to_owned();
-                        let stem = file.strip_suffix(".ratio").unwrap_or(&file).to_owned();
-                        bound.push((stem, lit.span));
-                    }
-                }
-                ImportPath::Source(name) => {
-                    if let Some(last) = name.parts.last().and_then(|p| p.last()) {
-                        bound.push((last.name.clone(), name.span));
-                    }
-                }
-            }
-        }
-        for n in import.names.iter().flatten() {
-            bound.push((n.name.clone(), n.span));
-        }
+        let bound = bound_names(import);
         let unused: Vec<&(String, Span)> = bound
             .iter()
             .filter(|(name, _)| !self.facts.idents.contains(name))
@@ -524,31 +533,7 @@ impl Rules<'_, '_> {
             return;
         }
         if unused.len() == bound.len() {
-            let mut start = item.span.start;
-            for doc in &item.docs {
-                start = start.min(doc.span.start);
-            }
-            for attr in &item.attrs {
-                start = start.min(attr.span.start);
-            }
-            let mut end = item.span.end;
-            let bytes = self.input.source.as_bytes();
-            while matches!(bytes.get(end), Some(b' ' | b'\t')) {
-                end += 1;
-            }
-            if bytes.get(end) == Some(&b'\r') && bytes.get(end + 1) == Some(&b'\n') {
-                end += 2;
-            } else if bytes.get(end) == Some(&b'\n') {
-                end += 1;
-            }
-            let fix = Fix {
-                applicability: Applicability::Safe,
-                edits: vec![Edit {
-                    start,
-                    end,
-                    replacement: String::new(),
-                }],
-            };
+            let fix = self.removal_fix(item);
             let names: Vec<&str> = bound.iter().map(|(n, _)| n.as_str()).collect();
             self.push(
                 "W0010",
@@ -566,6 +551,33 @@ impl Rules<'_, '_> {
                     None,
                 );
             }
+        }
+    }
+
+    /// The fix that deletes an import item, its docs and attributes, and its line break.
+    fn removal_fix(&self, item: &Item) -> Fix {
+        let doc_starts = item.docs.iter().map(|doc| doc.span.start);
+        let attr_starts = item.attrs.iter().map(|attr| attr.span.start);
+        let start = doc_starts
+            .chain(attr_starts)
+            .fold(item.span.start, usize::min);
+        let mut end = item.span.end;
+        let bytes = self.input.source.as_bytes();
+        while matches!(bytes.get(end), Some(b' ' | b'\t')) {
+            end += 1;
+        }
+        if bytes.get(end) == Some(&b'\r') && bytes.get(end + 1) == Some(&b'\n') {
+            end += 2;
+        } else if bytes.get(end) == Some(&b'\n') {
+            end += 1;
+        }
+        Fix {
+            applicability: Applicability::Safe,
+            edits: vec![Edit {
+                start,
+                end,
+                replacement: String::new(),
+            }],
         }
     }
 
@@ -652,29 +664,7 @@ impl Rules<'_, '_> {
     fn expr_rules(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Binary { op, lhs, rhs } => self.binary_rules(e, *op, lhs, rhs),
-            ExprKind::If { cond, then, else_ } => {
-                if let Condition::Expr(c) = &**cond
-                    && let Some(b) = bool_literal(c)
-                {
-                    self.push(
-                        "W0102",
-                        c.span,
-                        format!("the condition is always `{b}`"),
-                        None,
-                    );
-                }
-                if let Some(els) = else_
-                    && let Else::Block(eb) = &**els
-                    && self.inner_text(then) == self.inner_text(eb)
-                {
-                    self.push(
-                        "W0103",
-                        eb.span,
-                        "both branches of this `if` are the same".to_owned(),
-                        None,
-                    );
-                }
-            }
+            ExprKind::If { cond, then, else_ } => self.if_rules(cond, then, else_.as_deref()),
             ExprKind::While { cond, .. } => {
                 if let Condition::Expr(c) = &**cond
                     && bool_literal(c) == Some(false)
@@ -697,22 +687,7 @@ impl Rules<'_, '_> {
                     );
                 }
             }
-            ExprKind::Try { catch, .. } => {
-                let empty = match catch {
-                    Catch::Arms(arms) => {
-                        !arms.is_empty() && arms.iter().all(|a| empty_handler(&a.body))
-                    }
-                    Catch::Bind { body, .. } => body.stmts.is_empty(),
-                };
-                if empty {
-                    self.push(
-                        "W0105",
-                        e.span,
-                        "this `catch` silently drops the error".to_owned(),
-                        None,
-                    );
-                }
-            }
+            ExprKind::Try { catch, .. } => self.try_rules(e, catch),
             ExprKind::Loop(body) => {
                 let mut exits = Exits(false);
                 visit::walk_block(&mut exits, body, 0);
@@ -728,6 +703,46 @@ impl Rules<'_, '_> {
             }
             ExprKind::Call { callee, args, .. } => self.reason(callee, args),
             _ => {}
+        }
+    }
+
+    /// W0102 and W0103 on an `if`: a constant condition, two equal branches.
+    fn if_rules(&mut self, cond: &Condition, then: &Block, else_: Option<&Else>) {
+        if let Condition::Expr(c) = cond
+            && let Some(b) = bool_literal(c)
+        {
+            self.push(
+                "W0102",
+                c.span,
+                format!("the condition is always `{b}`"),
+                None,
+            );
+        }
+        if let Some(Else::Block(eb)) = else_
+            && self.inner_text(then) == self.inner_text(eb)
+        {
+            self.push(
+                "W0103",
+                eb.span,
+                "both branches of this `if` are the same".to_owned(),
+                None,
+            );
+        }
+    }
+
+    /// W0105: a `catch` whose handlers are all empty.
+    fn try_rules(&mut self, e: &Expr, catch: &Catch) {
+        let empty = match catch {
+            Catch::Arms(arms) => !arms.is_empty() && arms.iter().all(|a| empty_handler(&a.body)),
+            Catch::Bind { body, .. } => body.stmts.is_empty(),
+        };
+        if empty {
+            self.push(
+                "W0105",
+                e.span,
+                "this `catch` silently drops the error".to_owned(),
+                None,
+            );
         }
     }
 

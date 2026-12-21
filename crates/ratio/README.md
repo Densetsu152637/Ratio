@@ -118,6 +118,33 @@ host answers `tools.dispatch`, `tools.dispatch_all` and `tools.refuse` with type
 pairs with the calls by id. `HOST_API_VERSION` 5 and `TAPE_VERSION` 9 (a version 8 tape still
 replays); `Outcome` joins the runtime enums. Spec draft 0.47.
 
+Host API 6 (R-TC) carries the hard thinking cap: `ModelRequest::thinking_cap` and
+`ChatRequest::thinking_cap` (the resolved `thinking.budget_tokens`) and `Card::thinking_cap` (the
+backend can enforce one); a backend that cannot gets a once-per-site `log.warn`. `HOST_API_VERSION`
+6; `TAPE_VERSION` stays 10 (a version 10 tape is unchanged by the cap). Spec draft 0.49.
+
+Host API 8 (R-HL/S8) carries the `commitments` operations: `OpFamily::Commitments`, a frame's
+commitment keys (`Scope::commitments`, checked by `check_within`), and requests carrying the keys
+the interpreter derived; a host's store keeps chapter 06's rules (append-only, one owner per
+decision key, compare and set), with `ratio_eval::commitments::store::Store` as the reference.
+
+Host API 7 (R-HL/S1) carries Ratio tools, harnesses declared with `tool` that a model calls as
+tools: `ChatRequest::ratio_tools` (each a `RatioTool`: name `ratio__<package>__<tool>`,
+description, parameter schema) is sent beside the engine's specs; `Host::offers_ratio_tools`
+(default `false`) gates them, and `evaluate_with` refuses a program that declares a tool on a host
+that does not offer them (`StartError::RatioTools`); a dispatch whose calls include routed ones
+carries `answered` (`ToolInvocation::answered`), which the host appends unchanged and does not run.
+New checker code `C0060`; the IR's additive `tool` kind changes no existing hash. `TAPE_VERSION`
+stays 10. Spec draft 0.50.
+
+Obligations and invariants (R-HL/R6, spec draft 0.51) let a package declare the checks its
+effects need (`obligation before(write_file) requires refuse_injected(path, diff)`) and the
+regions no change may touch (`@invariant`). This is an obligation check, not a verification: the
+checker enforces dominance, pinned arguments and no handler (`C0061`, `C0062`), lints weakenable
+gates (`C0063`) and the `canary` field (`C0064`), and exposes each package's hashed guarantees
+(`Checked::guarantees`, compared with `ratio_check::weakenings`) and its verdict
+(`Checked::verdicts`). No host or tape change.
+
 Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
 parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`
 section kind a `priority` clause lowers to. Only a package that uses the clause gets a new hash;

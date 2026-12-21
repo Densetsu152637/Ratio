@@ -1,0 +1,18 @@
+// expect: check-error C0062 at 16:13
+
+// Mutant of ok-named-roles.ratio (the roles swapped): the checker must reject it.
+// Roles named in the obligation (R-HL/R6 N4): each parameter of the effect must be the pinned
+// argument its role names, here with the check's arguments in another order than the
+// effect's.
+
+obligation before(write_file(path: file, content: change)) requires scan(change, file)
+
+fn scan(change: Str, file: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+fn save(file: Str, change: Str) -> () {
+  if scan(change, file) {
+    let _ = tools.write_file(change, file)
+  }
+}

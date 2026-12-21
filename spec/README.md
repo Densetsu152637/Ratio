@@ -1,15 +1,156 @@
 # The Ratio specification
 
-Version: draft 0.48 (2026-12-14). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.53 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
 
-**Changes in draft 0.48.** Tape version 10 (stage 27, resume by replay, slice S1): the format
-resume needs, settled before 1.0 freezes `TAPE_VERSION`. No grammar, checker, built-in, IR or host
-API change (`HOST_API_VERSION` stays 5, the IR version 2).
+**Changes in draft 0.53.** The `commitments` primitive (R-HL/S8): shared findings, decisions and
+questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins (522 in all);
+no new checker code (`C0058` covers a stated key target); `TAPE_VERSION` stays 10 and the IR
+version 2.
 
+- Chapter 06, new page `commitments`: `read`, `propose`, `cas` and `supersede`; the shared types
+  `KeyTarget`, `CommitmentView`, `CommitmentKind`, `CommitmentStatus` and `Commitment`; key
+  normalisation; one owner per decision key (C2), compare and set (C3), append-only; every write
+  tainted `untrusted`. The README's module table, the `commitments.write` permission, and the
+  `commitments` fields of `Sees` and `HarnessConfig`.
+- Chapter 04: the `sees` item `commitments` (a `CommitmentView`), the configuration field
+  `commitments` (the write capability), and their row in the attenuation table.
+- Chapter 03 and chapter 10: `C0058` also refuses a commitment key target a model or another
+  agent stated, through `trust` and through a parameter that reaches one. Host API 8: the
+  `commitments` operation family and the frame's commitment authority.
+- **Compatibility.** Additive: `commitments` is a new standard module name (a local of that name
+  still shadows it) and no program's meaning changes. A package's own hash is unchanged, but the
+  prelude grew, so closure and program hashes (and with them suite scorer hashes) change, as for
+  any standard-library addition; a `Sees` record holds one more optional field (24 bytes more
+  heap where a program builds one).
+
+**Changes in draft 0.52.** The Lite dialect (R-HL/S10A): `meta { dialect: lite }` admits 40
+built-ins and refuses every other with the new checker code `C0065`; `ratio doc --dialect lite`
+prints a reference of at most 2,000 tokens generated from the checker's tables. No grammar change
+(the header was a free record), no new built-in or type, no tape or host change. The lowered
+`Module` gains `lite: bool` (outside the canonical form: no IR or closure hash changes), which
+the engine reads to cut every Lite frame's tools to the read tools.
+
+- Chapter 02, *Dialects*: the field, the table, what is left out by family, the scope (the file's
+  own header, the names the author writes), and the strict-subset rule (the same file without
+  the field has the same IR and closure hashes and runs the same, except that a Lite frame's
+  tools are cut to the read tools; Lite only removes capability).
+- Chapter 10: `C0065`, and the `conformance/dialect/` corpus.
+- **Compatibility.** Additive: no existing program changes unless it has a `dialect` header field.
+
+**Changes in draft 0.51.** Obligations and invariants (R-HL/R6): an obligation check, not a
+verification. New checker codes `C0061` to `C0064` (`C0063` a warning, lint `obligation_guard`);
+the contextual keyword `obligation`; the attributes `@invariant` and `@exempt(check)`; the `meta`
+field `canary`; the IR gains the additive `guarantee` line (no `IR_VERSION` bump, no existing hash
+changes); no host, tape or built-in change.
+
+- Chapter 02: `obligation_decl` (`obligation before(k | …) requires check(args)` and
+  `obligation dominates(effects: [k, …]) requires check(args)`), `obligation` contextual at an
+  item's head.
+- Chapter 07, *Obligations and invariants*: effect kinds, sites, dominance on the structured tree
+  (a condition gate or an early exit), pinned arguments, no handler, the regions and hashes of
+  obligations and invariants, set inclusion with opt-outs a patch cannot add, the obligation-guard
+  lint, the canary, and the three-valued verdict (discharged, assumed, uncovered).
+- Chapter 10: `C0061` to `C0064`; `obligation_guard` among the checker lints `ratio lint`
+  configures.
+- **Compatibility.** Additive: `obligation` stays a name everywhere but an item's head, and no
+  existing program, IR hash or tape changes.
+
+**Changes in draft 0.50.** Ratio tools (R-HL/S1): harnesses a model calls as tools, written in
+Ratio. `HOST_API_VERSION` 7; new checker code `C0060`; the contextual keyword `tool`; the IR gains
+the additive kind `tool` (no `IR_VERSION` bump, no existing hash changes); `TAPE_VERSION` stays 10.
+
+- Chapter 02: `tool_decl` (`tool name(…) -> R …`, `tool` contextual at an item's head); rule 10:
+  a bare `tool` item where a `ToolSet` or `ToolName` is expected names that Ratio tool by its
+  qualified name `ratio__<package>__<tool>`.
+- Chapter 06, `tools`, *Ratio tools*: the declaration rules (`pub`, not an entry,
+  `run_harness`'s parameter rules, a result with a JSON form and no secret, a name of at
+  most 64 bytes unique in the program); offering by `model.chat`'s `tools` (the engine's name
+  wins a collision); routing by `tools.dispatch` and `tools.dispatch_all` (and `model.loop`) to a
+  child frame attenuated like any harness call, arguments decoded deep-`Untrusted`, the result a
+  data-framed tool result; recursion bounded by the depth limit; taped and replayed.
+- Chapter 07, *Harnesses reached by models*: tools as a third route under the same rules.
+- Chapter 10: `HOST_API_VERSION` 7 (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`,
+  `StartError::RatioTools`, a dispatch's `answered`), `C0060`, the IR kind `tool`.
+- **Compatibility.** A breaking change for hosts (a struct gains a field, the version moves); a
+  host that does not offer Ratio tools keeps its behaviour, and only programs that declare a
+  tool are refused on it. No existing package, IR hash or tape changes.
+
+**Changes in draft 0.49.** A hard thinking cap on the host trait (R-TC): `HOST_API_VERSION` 6. No grammar change,
+no new checker code, no new built-in or shared type; `TAPE_VERSION` stays 10 (draft 0.48) and the IR version 2.
+
+- Chapter 05, *Reasoning effort and budgets*: `thinking.budget_tokens` is a hard cap the host enforces, not a
+  hint a backend may ignore. The interpreter resolves it (`opts.thinking`, then the frame's `thinking`) and a
+  backend that cannot enforce it gets a once-per-site `log.warn` and the call as before; the alternative for a
+  program that must bound reasoning there is `think.steps(visible: false)` with a step limit.
+- Chapter 10, *The `Host` trait*: `ModelRequest::thinking_cap` and `ChatRequest::thinking_cap`
+  (`Option<u64>`) carry the cap; `Card::thinking_cap` says the backend can enforce it. The cap is not part of the
+  request's tape digest (a cap on the call's `opts` is digested with them already, a frame's `thinking`
+  never was), so every existing tape replays.
+- **Compatibility.** `HOST_API_VERSION` 6 is a breaking change for hosts (the structs gain a field); a host
+  that does not enforce caps sets `Card::thinking_cap` false and keeps its behaviour, plus the warning.
+
+**Changes in draft 0.48.** `model.loop` is evaluated, and a host can build enum values
+(R-LOOP); tape version 10 (stage 27, resume by replay, slice S1) settles the format resume needs,
+before 1.0 freezes `TAPE_VERSION`. No grammar change, no new checker code, no new built-in or
+shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package hash changes.
+`TAPE_VERSION` is 10: enum values in host answers (R-LOOP) and the lines resume by replay needs
+(R-27), the two landing in it together.
+
+- Chapter 06, `model.loop`: evaluated over the existing seams. Each step is a `model.chat` and,
+  for a reply with tool calls, a `tools.dispatch_all` of them, both made at the loop's call site
+  as the written-out calls would be (admitted, charged, permission-checked, guarded and taped as
+  those calls), so a host implements nothing new for it beyond answering `context.pending`. The order within a step is stated: a
+  reply without calls ends the loop (`done`); otherwise its calls are dispatched, then `until`
+  is asked, then `max_steps` is checked. `max_steps` below 1 is `Invalid`; it has no upper bound.
+  As the native loop's body and `std:default`'s `run` (chapter 08), a reply without calls is
+  followed by `context.pending(conv)`, and a steering message there keeps the loop going for
+  another step (the next `model.chat` takes it at its safe point; at `max_steps` the loop stops
+  there). The result carries the labels of every reply, tool result, `context.pending` answer
+  and `until` answer.
+- Chapter 10, *The public API*: `Prepared::enum_value(enum, variant, payload)` builds a value of
+  a prelude enum, so a host answers the enum fields of `session.info`, `session.plan` and
+  `context.pending` (and builds `TaskInput.access`) as enum values rather than text. As in a
+  record literal, a payload may leave out only the variant's optional fields.
+- Chapter 10, *Versions*: `TAPE_VERSION` 10 writes an enum value in a host answer by its enum's
+  and its variant's names (`["e","PendingKind","steering"]`, the payload record after them), and
+  replay rebuilds it in the replaying program; versions 8 and 9 still read. An answer a
+  recording cannot write fails the turn instead of leaving its entry out.
+- Library: every prelude enum is lowered into every program (the canonical form names only the
+  enums a package refers to, so no IR hash changes); `LoopStop` joins the enums the interpreter
+  builds values of.
+- Chapter 06, *Compaction and pinning*: `context.safe_point` and `context.compact` are declared
+  as plain engine operations in the checker's table, like every other `context.*` built-in that
+  is not itself a rendered model request. They had been declared with the `model` effect kind,
+  which routes a call to the model path, where no request is rendered for them, so a run that
+  called either failed `Unsupported` (the guard had no rule) and never reached the host. They
+  now reach the host as operations. Both stay `secrecy_sink`s, and both keep stated results (an
+  explicit row in the stated-value analysis: `SafePoint.steered` is another agent's text, so,
+  as before, it cannot be an input of a formal evaluation, `C0058`). `compact` is admitted for
+  and charged one model call against the frame's budgets, the floor of its `model ×1..6`
+  row; the compactor's further calls and its tokens are the host's and are not reported to the
+  evaluator. Neither counts as a `model` effect in a harness's effect summary any more; the
+  guarded-effect lint is unchanged (`model` is not a guarded kind).
+- Compatibility: every closure hash changes, because it names the digest of the built-in table
+  and the two declarations changed it, whether or not a package calls either built-in; every
+  saved `scorer_hash` (evaluation reports, baselines, the conformance suites') is regenerated.
+  No `IR_VERSION` or `HOST_API_VERSION` change.
+- **Readings chosen where the specification was silent:** `until` is not asked after a reply
+  without tool calls (`done` wins); the last step's calls are dispatched before a `max_steps`
+  stop, so the conversation never ends with unanswered calls; `max_steps` has no upper bound
+  (budgets end a long loop).
+- **Deviations, for root's acceptance:** `max_steps` below 1 is `Invalid`, where `std:default`'s
+  `run` and the native loop stop at once with no model call: a `LoopResult`'s `last` needs a
+  reply. A harness that passes `session.info().max_steps` straight through (Aedile) raises
+  `Invalid` when `agents.max_steps` is 0.
+- **Compatibility.** Additive for hosts, which must answer `context.pending` (an empty list when
+  nothing is pending) for a loop that reaches a reply without calls. A version 9 reader refuses a
+  version 10 tape. A program that called `model.loop` and caught its `Unsupported` now runs the
+  loop, so a tape recorded of it by an earlier release diverges on replay. Imperium (pinned at
+  ratio-lang 0.7.0) needs a pin bump to 0.8.0 for `model.loop`.
 - Chapter 01, *The turn sequence*: the write-ahead `issue` event before every input-bearing call
   that has no admission (operations, `session.ask` included; approvals and `declassify`; a
   program's count), the `timer` and `sleep` events, and the lines a resumed turn writes
@@ -412,7 +553,8 @@ enums and two card fields are added, the `Host` trait is version 4 and the tape 
 - **Deviations, for root's acceptance:** `model.chat_as` is evaluated (chapter 06
   said it waits for stage 13): it is the main `Prompt` argument the binding rule moves, and its
   request needs the schema, so `ChatRequest` also gains `schema`, `require_schema` and `attempt`,
-  beyond the list (one bump). `model.loop` still raises `Unsupported`.
+  beyond the list (one bump). `model.loop` still raised `Unsupported` then (evaluated since
+  R-LOOP, below).
 - **Compatibility.** `HOST_API_VERSION` 4: a host written for 3 fails to build (`RatioHost`
   asserts the version). `TAPE_VERSION` 5: a version 4 tape is refused by its version. No
   `IR_VERSION` change; the request digest of every call without `decoding` is unchanged (a test
@@ -674,7 +816,7 @@ grammar change.
 - `model.stream`: the text so far is charged before each `until` call; the tape holds the usage
   the stream was charged; callbacks must be written in place or be named functions, and
   `C0041` refuses an effectful one or one whose effects cannot be checked; `model.chat_as` and
-  `model.loop` wait for stage 13; `model.embed` is admitted as ⌈n/16⌉ model calls (chapter 06,
+  `model.loop` waited for stage 13 (both are evaluated now: slice D and R-LOOP); `model.embed` is admitted as ⌈n/16⌉ model calls (chapter 06,
   `model`; chapter 10).
 - `think`: the prompt texts live in `ratio_ir::prompts`; early stopping samples in
   deterministic batches, at most 256 samples, with `Scored.samples`; loops stop at 10,000

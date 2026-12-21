@@ -299,6 +299,9 @@ struct State {
     /// Engine operations received whole (their rendered prompt arguments included).
     operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    /// The commitments store (R-HL/S8): what `commitments.*` is answered from when no answer
+    /// is queued for it.
+    commitments: crate::commitments::store::Store,
     /// `[harness.settings."<package>"]` of the user's and the environment's configuration, by
     /// `(package, key)`: what `meta.setting` is answered from (a key not listed is unset).
     settings: HashMap<(String, String), Value>,
@@ -357,6 +360,8 @@ pub struct ScriptedHost {
     strict: AtomicBool,
     /// The wall clock: UTC microseconds, advanced a millisecond at every reading.
     wall: std::sync::atomic::AtomicI64,
+    /// Plays a host that does not offer Ratio tools (`HOST_API_VERSION` 7, R-HL/S1).
+    no_ratio_tools: AtomicBool,
 }
 
 /// The scripted wall clock's first reading: 2026-01-01T00:00:00Z.
@@ -370,6 +375,12 @@ impl std::fmt::Debug for ScriptedHost {
 
 impl ScriptedHost {
     /// A host for a session with `scope`, whose frame paths start with `root`.
+    /// Plays a host that does not offer Ratio tools (R-HL/S1): a program that declares one is
+    /// refused at load.
+    pub fn refuse_ratio_tools(&self) {
+        self.no_ratio_tools.store(true, Ordering::SeqCst);
+    }
+
     #[must_use]
     pub fn new(root: &str, scope: Scope) -> ScriptedHost {
         let mut st = State::default();
@@ -396,6 +407,7 @@ impl ScriptedHost {
             lax_decoding: std::sync::atomic::AtomicU8::new(0),
             strict: AtomicBool::new(false),
             wall: std::sync::atomic::AtomicI64::new(WALL_START),
+            no_ratio_tools: AtomicBool::new(false),
         }
     }
 
@@ -572,6 +584,12 @@ impl ScriptedHost {
     pub fn card(&self, card: ModelCard) -> &Self {
         lock(&self.st).cards.insert(card.name.to_string(), card);
         self
+    }
+
+    /// The commitments store as it stands (its journal and owners).
+    #[must_use]
+    pub fn commitment_store(&self) -> crate::commitments::store::Store {
+        lock(&self.st).commitments.clone()
     }
 
     /// Queues an answer for an engine operation.
@@ -1051,6 +1069,19 @@ impl ScriptedHost {
             finished: None,
         });
         let index = lock(&self.st).seen.len() - 1;
+        // A dispatch whose calls the interpreter routed to Ratio tools (R-HL/S1): their results
+        // are appended as given; only the other calls run (a dispatch that runs none needs no
+        // scope).
+        let answered = call.answered()?;
+        if !answered.is_empty() {
+            let calls = call.tool_calls()?;
+            if calls
+                .iter()
+                .all(|c| answered.iter().any(|a| a.call_id == c.id))
+            {
+                return Ok(ToolOutcome::results(&answered));
+            }
+        }
         // The engine's own checks: the frame's scope, then secrecy from the flag.
         if let Some(e) = self
             .refuse_scope(&frame, &tool)
@@ -1092,7 +1123,22 @@ impl ScriptedHost {
         if let Err(HostError::Cancelled(o)) = &r {
             lock(&self.st).ended.push((key, *o));
         }
-        r
+        if answered.is_empty() {
+            return r;
+        }
+        // The other calls' scripted results, with the routed ones, in the calls' order (the
+        // order a host appends them to the conversation in).
+        let order = call.tool_calls().unwrap_or_default();
+        r.and_then(|out| {
+            let mut all = answered;
+            match crate::host::tools_read_results(&out.value) {
+                Some(Ok(rs)) => all.extend(rs),
+                Some(Err(message)) => return Err(HostError::Invalid { message }),
+                None => return Ok(out),
+            }
+            all.sort_by_key(|r| order.iter().position(|c| c.id == r.call_id));
+            Ok(ToolOutcome::results(&all))
+        })
     }
 
     async fn dispatch(
@@ -1487,6 +1533,10 @@ impl Host for ScriptedHost {
         Box::pin(self.run_tool(frame, cx, call))
     }
 
+    fn offers_ratio_tools(&self) -> bool {
+        !self.no_ratio_tools.load(Ordering::SeqCst)
+    }
+
     fn tool_class(&self, _: &FrameCtx, tool: &str) -> ToolClass {
         lock(&self.st)
             .tools
@@ -1553,6 +1603,7 @@ impl Host for ScriptedHost {
             logprobs: false,
             raw: false,
             secret: req.secret,
+            thinking_cap: req.thinking_cap,
         };
         // A chat's reply is the model's whole reply, tool calls included: answered here, not
         // through the guard's single-request rule.
@@ -1679,7 +1730,7 @@ impl Host for ScriptedHost {
 
     fn operate(
         self: Arc<Self>,
-        _: FrameCtx,
+        frame: FrameCtx,
         _: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
@@ -1714,6 +1765,11 @@ impl Host for ScriptedHost {
                     };
                     let set = st.settings.get(&(text("package"), text("key")));
                     Some(Ok(set.cloned().unwrap_or_else(Value::none)))
+                }
+                // The store answers for the frame the host recorded, never a program's word.
+                None if op.builtin.starts_with("commitments.") && !refuse => {
+                    let answered = st.commitments.operate(&frame.path, &op);
+                    return Box::pin(async move { answered });
                 }
                 queued => queued,
             }

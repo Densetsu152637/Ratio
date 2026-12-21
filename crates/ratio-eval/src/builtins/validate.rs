@@ -483,56 +483,62 @@ impl Validator<'_, '_> {
         self.check(inst, &sub, depth, hops + 1)
     }
 
+    /// The `type` keyword: a name or an array of names, one of which the instance must be.
+    fn type_keyword(&mut self, inst: &Value, t: &Value) -> Check {
+        let mut known = true;
+        let mut any = false;
+        let mut count = 0u64;
+        match (string_of(t), array(t)) {
+            (Some(s), _) => match type_matches(inst, s) {
+                Some(m) => any = m,
+                None => known = false,
+            },
+            (_, Some(l)) => {
+                // Every name is looked at on every visit: paid for by the list's length.
+                self.work(1 + l.len())?;
+                let mut c = l.cursor();
+                while let Some(x) = c.next() {
+                    let Some(s) = string_of(&x) else {
+                        return Err(self.bad("`type` names types"));
+                    };
+                    count += 1;
+                    match type_matches(inst, s) {
+                        Some(m) => any |= m,
+                        None => known = false,
+                    }
+                }
+            }
+            _ => return Err(self.bad("`type` is a string or an array of strings")),
+        }
+        if !known {
+            return Err(self.bad("`type` names an unknown type"));
+        }
+        if !any {
+            // Built only if the violation is reported (never inside a silent branch).
+            return self.fail_with(|| {
+                let mut names: Vec<String> = Vec::new();
+                match (string_of(t), array(t)) {
+                    (Some(s), _) => names.push(s.to_owned()),
+                    // The message shows at most the first 8 names.
+                    (_, Some(l)) => {
+                        let mut c = l.cursor();
+                        while let (Some(x), true) = (c.next(), names.len() < 8) {
+                            names.push(string_of(&x).unwrap_or("").to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+                let more = if count > 8 { " or …" } else { "" };
+                format!("expected {}{more}", names.join(" or "))
+            });
+        }
+        Ok(true)
+    }
+
     fn shape(&mut self, inst: &Value, kw: &Kw<'_>) -> Check {
         let mut ok = true;
         if let Some(t) = kw.ty {
-            let mut known = true;
-            let mut any = false;
-            let mut count = 0u64;
-            match (string_of(t), array(t)) {
-                (Some(s), _) => match type_matches(inst, s) {
-                    Some(m) => any = m,
-                    None => known = false,
-                },
-                (_, Some(l)) => {
-                    // Every name is looked at on every visit: paid for by the list's length.
-                    self.work(1 + l.len())?;
-                    let mut c = l.cursor();
-                    while let Some(x) = c.next() {
-                        let Some(s) = string_of(&x) else {
-                            return Err(self.bad("`type` names types"));
-                        };
-                        count += 1;
-                        match type_matches(inst, s) {
-                            Some(m) => any |= m,
-                            None => known = false,
-                        }
-                    }
-                }
-                _ => return Err(self.bad("`type` is a string or an array of strings")),
-            }
-            if !known {
-                return Err(self.bad("`type` names an unknown type"));
-            }
-            if !any {
-                // Built only if the violation is reported (never inside a silent branch).
-                ok &= self.fail_with(|| {
-                    let mut names: Vec<String> = Vec::new();
-                    match (string_of(t), array(t)) {
-                        (Some(s), _) => names.push(s.to_owned()),
-                        // The message shows at most the first 8 names.
-                        (_, Some(l)) => {
-                            let mut c = l.cursor();
-                            while let (Some(x), true) = (c.next(), names.len() < 8) {
-                                names.push(string_of(&x).unwrap_or("").to_owned());
-                            }
-                        }
-                        _ => {}
-                    }
-                    let more = if count > 8 { " or …" } else { "" };
-                    format!("expected {}{more}", names.join(" or "))
-                })?;
-            }
+            ok &= self.type_keyword(inst, t)?;
         }
         if let Some(e) = kw.enumeration {
             let Some(l) = array(e) else {
@@ -857,20 +863,7 @@ impl Validator<'_, '_> {
             ok &= self.fail("has more properties than `maxProperties`")?;
         }
         if let Some(r) = kw.required {
-            let Some(l) = array(r) else {
-                return Err(self.bad("`required` is an array of names"));
-            };
-            let mut c = l.cursor();
-            while let Some(n) = c.next() {
-                let Some(name) = string_of(&n) else {
-                    return Err(self.bad("`required` is an array of names"));
-                };
-                self.work(1 + width)?;
-                if self.get(entries, name)?.is_none() {
-                    ok &=
-                        self.fail_with(|| format!("is missing the required property `{name}`"))?;
-                }
-            }
+            ok &= self.required(entries, r, width)?;
         }
         let declared = kw.properties.and_then(object);
         if kw.properties.is_some() && declared.is_none() {
@@ -880,6 +873,41 @@ impl Validator<'_, '_> {
         if kw.pattern_properties.is_some() && patterns.is_none() {
             return Err(self.bad("`patternProperties` is an object"));
         }
+        ok &= self.properties(entries, kw, declared, patterns, depth)?;
+        ok &= self.dependents(entries, kw, depth, inst)?;
+        Ok(ok)
+    }
+
+    /// The `required` names that the object lacks.
+    fn required(&mut self, entries: &[(Value, Value)], r: &Value, width: u64) -> Check {
+        let mut ok = true;
+        let Some(l) = array(r) else {
+            return Err(self.bad("`required` is an array of names"));
+        };
+        let mut c = l.cursor();
+        while let Some(n) = c.next() {
+            let Some(name) = string_of(&n) else {
+                return Err(self.bad("`required` is an array of names"));
+            };
+            self.work(1 + width)?;
+            if self.get(entries, name)?.is_none() {
+                ok &= self.fail_with(|| format!("is missing the required property `{name}`"))?;
+            }
+        }
+        Ok(ok)
+    }
+
+    /// Each property against the `properties`, `patternProperties`, `additionalProperties`
+    /// and `propertyNames` that govern it.
+    fn properties(
+        &mut self,
+        entries: &[(Value, Value)],
+        kw: &Kw<'_>,
+        declared: Option<&[(Value, Value)]>,
+        patterns: Option<&[(Value, Value)]>,
+        depth: u32,
+    ) -> Check {
+        let mut ok = true;
         for (k, v) in entries {
             let name = k.as_text().unwrap_or("");
             self.work(1)?;
@@ -916,6 +944,19 @@ impl Validator<'_, '_> {
                 }
             }
         }
+        Ok(ok)
+    }
+
+    /// `dependentRequired` and `dependentSchemas`.
+    fn dependents(
+        &mut self,
+        entries: &[(Value, Value)],
+        kw: &Kw<'_>,
+        depth: u32,
+        inst: &Value,
+    ) -> Check {
+        let mut ok = true;
+        let width = entries.len() as u64;
         if let Some(d) = kw.dependent_required {
             let Some(deps) = object(d) else {
                 return Err(self.bad("`dependentRequired` is an object"));

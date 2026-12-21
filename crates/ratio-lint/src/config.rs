@@ -211,49 +211,48 @@ enum Tok {
 /// other than `/`.
 #[must_use]
 pub fn glob_match(glob: &str, path: &str) -> bool {
-    let g = glob.as_bytes();
-    let mut toks = Vec::new();
-    let mut i = 0;
-    while i < g.len() {
-        match g[i] {
-            b'*' if g.get(i + 1) == Some(&b'*') => {
-                toks.push(Tok::Stars);
-                i += 2;
-            }
-            b'*' => {
-                toks.push(Tok::Star);
-                i += 1;
-            }
-            b'?' => {
-                toks.push(Tok::One);
-                i += 1;
-            }
-            c => {
-                toks.push(Tok::Lit(c));
-                i += 1;
-            }
-        }
-    }
     let p = path.as_bytes();
-    let width = p.len() + 1;
-    // match_from[i * width + j]: tokens i.. match path j..
-    let mut ok = vec![false; (toks.len() + 1) * width];
-    ok[toks.len() * width + p.len()] = true;
-    for i in (0..toks.len()).rev() {
-        for j in (0..=p.len()).rev() {
-            let here = match toks[i] {
-                Tok::Lit(c) => j < p.len() && p[j] == c && ok[(i + 1) * width + j + 1],
-                Tok::One => j < p.len() && p[j] != b'/' && ok[(i + 1) * width + j + 1],
-                Tok::Star => {
-                    ok[(i + 1) * width + j]
-                        || (j < p.len() && p[j] != b'/' && ok[i * width + j + 1])
-                }
-                Tok::Stars => ok[(i + 1) * width + j] || (j < p.len() && ok[i * width + j + 1]),
-            };
-            ok[i * width + j] = here;
-        }
+    // `next[j]`: the tokens after the current one match `p[j..]`; none are left at the start.
+    let mut next: Vec<bool> = (0..=p.len()).map(|j| j == p.len()).collect();
+    for tok in glob_tokens(glob).into_iter().rev() {
+        next = glob_row(tok, p, &next);
     }
-    ok[0]
+    next.first().copied().unwrap_or(false)
+}
+
+fn glob_tokens(glob: &str) -> Vec<Tok> {
+    let mut toks = Vec::new();
+    let mut bytes = glob.bytes().peekable();
+    while let Some(c) = bytes.next() {
+        toks.push(match c {
+            b'*' if bytes.next_if_eq(&b'*').is_some() => Tok::Stars,
+            b'*' => Tok::Star,
+            b'?' => Tok::One,
+            c => Tok::Lit(c),
+        });
+    }
+    toks
+}
+
+/// The row for `tok`: entry `j` is whether `tok` and the tokens after it match `p[j..]`, given
+/// the row `next` of the tokens after it.
+fn glob_row(tok: Tok, p: &[u8], next: &[bool]) -> Vec<bool> {
+    let after = |j: usize| next.get(j).copied().unwrap_or(false);
+    // Built from the end of the path, so the last entry is the one just to the right.
+    let mut row_rev: Vec<bool> = Vec::with_capacity(p.len() + 1);
+    for j in (0..=p.len()).rev() {
+        let byte = p.get(j).copied();
+        let right = row_rev.last().copied().unwrap_or(false);
+        let within_folder = byte.is_some_and(|b| b != b'/');
+        row_rev.push(match tok {
+            Tok::Lit(c) => byte == Some(c) && after(j + 1),
+            Tok::One => within_folder && after(j + 1),
+            Tok::Star => after(j) || (within_folder && right),
+            Tok::Stars => after(j) || (byte.is_some() && right),
+        });
+    }
+    row_rev.reverse();
+    row_rev
 }
 
 #[cfg(test)]

@@ -114,11 +114,28 @@ impl PackageName {
         }
     }
 
+    /// The package name as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The name a model calls the package's tool `tool` by (R-HL/S1, chapter 06, *Ratio
+    /// tools*): `ratio__<package>__<tool>`, the package's `.` written `_`, so it holds only
+    /// ASCII letters, digits and `_` (what model APIs accept in a tool name). The prefix keeps
+    /// it apart from every engine tool's name; the checker refuses one longer than
+    /// [`MAX_TOOL_NAME`] bytes and two tools of one program with the same name (`C0060`).
+    #[must_use]
+    pub fn tool_name(&self, tool: &str) -> String {
+        format!("{TOOL_PREFIX}{}__{tool}", self.0.replace('.', "_"))
+    }
 }
+
+/// What every Ratio tool's name starts with ([`PackageName::tool_name`]).
+pub const TOOL_PREFIX: &str = "ratio__";
+
+/// The longest name a Ratio tool may have, in bytes (the common limit of model APIs).
+pub const MAX_TOOL_NAME: usize = 64;
 
 impl fmt::Display for PackageName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -148,6 +165,7 @@ impl PluginName {
         }
     }
 
+    /// The plugin name as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -168,6 +186,7 @@ pub struct PackageId {
 }
 
 impl PackageId {
+    /// The package `name` as `source` supplies it.
     #[must_use]
     pub fn new(source: Source, name: PackageName) -> Self {
         PackageId { source, name }

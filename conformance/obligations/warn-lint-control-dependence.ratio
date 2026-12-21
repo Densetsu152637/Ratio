@@ -1,0 +1,85 @@
+// expect: check-warning C0063 at 26:6
+// expect: check-warning C0063 at 33:6
+// expect: check-warning C0063 at 41:6
+// expect: check-warning C0063 at 48:6
+// expect: check-warning C0063 at 56:6
+// expect: check-warning C0063 at 64:6
+
+// R6-lint-control-dependence: in a package with an obligation, a gate (a `raise`, a
+// `tools.refuse`, a skip of what follows, an effect) decided by a constant, by a constant
+// reached through a record, a list or a closure, or by a model call is flagged: a patch or an
+// overlay could weaken it without touching a protected region.
+
+obligation before(write_file) requires refuse_injected(file, change)
+
+const STRICT = true
+const POLICY = { strict: true, limit: 3 }
+const FLAGS = [true, false]
+const LIMIT = 4000
+
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+// A constant decides a `raise`.
+fn constant_raise(file: Str, change: Str) -> () {
+  if STRICT {
+    raise fail("strict", "refused")
+  }
+}
+
+// The skip-gate case through a record field: `if not ok { return }`.
+fn record_skip(file: Str, change: Str) -> () {
+  if not POLICY.strict {
+    return
+  }
+  let _ = 1
+}
+
+// Through a list.
+fn list_raise(change: Str) -> () {
+  if FLAGS[0] {
+    raise fail("flag", "refused")
+  }
+}
+
+// A constant decides a `tools.refuse`.
+fn constant_refuse(conv: Conversation, call: ToolCall) -> () {
+  if STRICT {
+    let _ = tools.refuse(conv, call, "strict mode")
+  }
+}
+
+// A closure that captures a constant.
+fn closure_gate(change: Str) -> () {
+  let long = |d: Str| text.len(d) > LIMIT
+  if long(change) {
+    raise fail("long", "refused")
+  }
+}
+
+// A model call decides the skip of the write: the prompt text is the check.
+fn model_gate(p: Prompt, file: Str, change: Str) -> () {
+  let says = model.generate(p)
+  if not text.contains(says, "yes") {
+    return
+  }
+  if not refuse_injected(file, change) {
+    return
+  }
+  let _ = tools.write_file(file, change)
+}
+
+// Not flagged: a parameter decides, and an item may silence the lint.
+fn parameter_gate(file: Str, change: Str) -> () {
+  if text.is_empty(change) {
+    return
+  }
+}
+
+@allow(obligation_guard)
+fn silenced() -> () {
+  if STRICT {
+    raise fail("strict", "refused")
+  }
+}

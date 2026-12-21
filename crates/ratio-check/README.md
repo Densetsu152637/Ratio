@@ -164,7 +164,7 @@ crate rather than a second one because its rules change which programs type (the
   refused (`C0012`); `model.cascade` without `accept` and without `min_confidence` would accept
   its first tier always. The built-in refuses it again when it runs (`Invalid`), so a call
   through a function value is covered.
-- **Guarded-effect lint** (`C0039`, a warning; [`src/lint.rs`](src/lint.rs) states the rules):
+- **Guarded-effect lint** (`C0039`, a warning; [`src/lint/mod.rs`](src/lint/mod.rs) states the rules):
   an effect that writes, runs a command, delegates, reaches the network or runs a model-chosen
   tool, every one of whose guards in its item is derived from model or tool output only.
   Derivation over-approximates (values of untrusted type, effect results other than the
@@ -191,7 +191,7 @@ crate rather than a second one because its rules change which programs type (the
   trusted text is not. `declassify`
   is `@user` (the person approves it), so its result is as derived as its argument: the
   person approves removing the label, not where the value came from.
-- **Schemas and digests** ([`src/schema.rs`](src/schema.rs) documents the canonical forms).
+- **Schemas and digests** ([`src/schema/mod.rs`](src/schema/mod.rs) documents the canonical forms).
   `schema(t)` is the JSON Schema (draft 2020-12) of chapter 03's table, with the labels dropped
   and the record declarations' descriptions (`"…"` or `///`) and refinements (`@len`,
   `@range`, `@pattern`, `@example`, checked against their fields: `C0038`) added, written as
@@ -236,7 +236,7 @@ so a model's text cannot claim another one):
 - `C0044`: every `pub` harness that is not an entry takes untrusted parameters: no parameter type
   may hold trusted text anywhere (`Types::holds_trusted_text`, which fails closed on type
   parameters, unbound variables, errors, handles, tasks, functions, transcripts and tool names).
-- `C0045` (in `call.rs`, for callers of every source): `meta.harness::<H>` whose result holds
+- `C0045` (in `call/`, for callers of every source): `meta.harness::<H>` whose result holds
   trusted text where the load may be authored (an `authored:` name or a computed one) or the
   caller is authored.
 
@@ -290,7 +290,7 @@ The shared types (`Turn`, `ModelRef`, `GenOpts`, `Error`, `ErrorKind`, `Result<T
 `HarnessConfig`, …) are declared in Ratio in [`src/std/prelude.ratio`](src/std/prelude.ratio);
 shapes the specification does not spell out (`Site`, `PermissionRequest`) are marked
 provisional there. Built-in functions are a declarative table in
-[`src/builtins.rs`](src/builtins.rs): one Ratio source per standard module, `fn` declarations
+[`src/builtins/modules.rs`](src/builtins/modules.rs): one Ratio source per standard module, `fn` declarations
 with empty bodies, `@pure` where chapter 06's Needs column is `pure`. A declaration without
 `@pure` counts as effectful (of an unknown kind), so one added carelessly fails closed. Stage 5's
 attributes say the rest: `@audited(trust | as_task | declassify)`, `@effect(write | command |
@@ -368,7 +368,7 @@ as pending and checks everything else against
 and defaults). A standard name the table lacks is reported with its own code, `C0034` ("no
 signature yet"), so it is never confused with a name that does not exist (`C0001`).
 
-The frames block at the end of `src/builtins.rs` (`FRAME_PRELUDE`, `FRAME_MODULES`, stage 10)
+The frames block at the end of `src/builtins/signatures.rs` (`FRAME_PRELUDE`, `FRAME_MODULES`, stage 10)
 adds `question` to `control`, `meta.frame`, `meta.caller`, `meta.depth`, `meta.limits` and
 `meta.permissions`, and the provisional types they return (`FrameInfo`, `CallerInfo`,
 `FrameLimits`, `PermissionView`, `Rule`); a module named in more than one table has its sources
@@ -468,6 +468,7 @@ refuses nesting beyond 12.
 | `C0057` | A `Computed` where nothing can check one: in `json.decode`, a model reply's type, a package's `state`, an entry's parameters or result, a `cached`, `memo` or `once` value, or spread with `..`, also through a generic function (slice F) |
 | `C0059` | A `priority` clause on a section that is never trimmed, or an integer literal priority (or a negated one) outside 1 to 9 (slice S; the number is provisional until it merges) |
 | `C0055` | A `Quote` in the result type of `model.chat_as` or `think.steps`, which have no evidence to check it against (slice G1) |
+| `C0065` | A built-in outside the Lite table in a file with `dialect: lite`, or a `dialect` value that is neither `lite` nor `full` (R-HL/S10A, chapter 02, *Dialects*) |
 
 ## Tests
 

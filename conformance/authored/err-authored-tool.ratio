@@ -1,0 +1,11 @@
+// expect: check-error C0044 at 8:15
+// expect: check-error C0060 at 8:15
+
+// An authored package may declare tools; they follow the same rules as every `pub` harness it
+// exposes (`C0044`) and the tool rules (`C0060`), and run at its authored tier (chapter 07).
+
+/// Echoes trusted text: refused twice, once as a model-runnable harness and once as a tool.
+pub tool echo(x: Str) -> Int { 1 }
+
+/// Echoes untrusted text back.
+pub tool say_again(x: Untrusted<Str>) -> Untrusted<Str> { x }

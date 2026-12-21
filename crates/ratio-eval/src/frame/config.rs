@@ -2,7 +2,7 @@
 //! [`Settings`] a host reads (model, effort, sampling, system prompt and its append, title).
 //!
 //! The authority fields (`tools`, `permissions`, `budget`, `limits`, `context`, `sees`,
-//! `attended`) become a [`Request`], which attenuation narrows; a value this module cannot
+//! `attended`, `commitments`) become a [`Request`], which attenuation narrows; a value this module cannot
 //! read exactly (a negative cap, a tool pattern with an inner `*`, a path with `..`) is
 //! refused with `Invalid` rather than approximated.
 
@@ -158,6 +158,66 @@ pub(crate) fn parse_work(cfg: &Value) -> u64 {
     work
 }
 
+/// Reads the `permissions` record into `r`.
+fn read_permissions(p: &Prepared, perm: &Value, r: &mut Request) -> Result<(), String> {
+    if let Some(m) = field(perm, "mode") {
+        let name = variant(p, &m).unwrap_or("");
+        r.mode = Some(Mode::named(name).ok_or("an unknown permission mode")?);
+    }
+    if let Some(d) = field(perm, "deny") {
+        r.deny = texts(&d, "permissions.deny")?;
+    }
+    if let Some(a) = field(perm, "ask") {
+        r.ask = texts(&a, "permissions.ask")?;
+    }
+    if let Some(ps) = field(perm, "paths") {
+        let folders = texts(&ps, "permissions.paths")?
+            .into_iter()
+            .map(|t| {
+                Folder::parse(&t).ok_or_else(|| format!("the path `{t}` is not a plain folder"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        r.paths = Some(folders);
+    }
+    if let Some(l) = field(perm, "location") {
+        let name = variant(p, &l).unwrap_or("");
+        r.location = Some(Location::named(name).ok_or("an unknown location")?);
+    }
+    Ok(())
+}
+
+/// Reads the `limits` record into `r`.
+fn read_limits(l: &Value, r: &mut Request) -> Result<(), String> {
+    if let Some(d) = field(l, "depth") {
+        r.depth = Some(small(&d, "limits.depth")?);
+    }
+    if let Some(w) = field(l, "width") {
+        let w = small(&w, "limits.width")?;
+        if w == 0 {
+            return Err("`limits.width` must be at least 1".to_owned());
+        }
+        r.width = Some(w);
+    }
+    if let Some(h) = field(l, "heap") {
+        r.heap = Some(count(&h, "limits.heap")?);
+    }
+    Ok(())
+}
+
+/// The `sees` record as a patch: the items set true and the items set false.
+fn sees_patch(s: &Value) -> SeesPatch {
+    SeesItem::ALL
+        .into_iter()
+        .fold(SeesPatch::default(), |mut patch, item| {
+            match field(s, item.name()).and_then(|x| x.as_bool()) {
+                Some(true) => patch.set = patch.set.with(item),
+                Some(false) => patch.clear = patch.clear.with(item),
+                None => {}
+            }
+            patch
+        })
+}
+
 /// Reads a configuration record.
 ///
 /// # Errors
@@ -169,30 +229,7 @@ pub(crate) fn read(p: &Prepared, cfg: &Value) -> Result<(Request, Settings), Str
         r.tools = Some(tools(&t)?);
     }
     if let Some(perm) = field(cfg, "permissions") {
-        if let Some(m) = field(&perm, "mode") {
-            let name = variant(p, &m).unwrap_or("");
-            r.mode = Some(Mode::named(name).ok_or("an unknown permission mode")?);
-        }
-        if let Some(d) = field(&perm, "deny") {
-            r.deny = texts(&d, "permissions.deny")?;
-        }
-        if let Some(a) = field(&perm, "ask") {
-            r.ask = texts(&a, "permissions.ask")?;
-        }
-        if let Some(ps) = field(&perm, "paths") {
-            let mut folders = Vec::new();
-            for t in texts(&ps, "permissions.paths")? {
-                folders.push(
-                    Folder::parse(&t)
-                        .ok_or_else(|| format!("the path `{t}` is not a plain folder"))?,
-                );
-            }
-            r.paths = Some(folders);
-        }
-        if let Some(l) = field(&perm, "location") {
-            let name = variant(p, &l).unwrap_or("");
-            r.location = Some(Location::named(name).ok_or("an unknown location")?);
-        }
+        read_permissions(p, &perm, &mut r)?;
     }
     if let Some(b) = field(cfg, "budget") {
         for k in BudgetKind::ALL {
@@ -202,34 +239,20 @@ pub(crate) fn read(p: &Prepared, cfg: &Value) -> Result<(Request, Settings), Str
         }
     }
     if let Some(l) = field(cfg, "limits") {
-        if let Some(d) = field(&l, "depth") {
-            r.depth = Some(small(&d, "limits.depth")?);
-        }
-        if let Some(w) = field(&l, "width") {
-            let w = small(&w, "limits.width")?;
-            if w == 0 {
-                return Err("`limits.width` must be at least 1".to_owned());
-            }
-            r.width = Some(w);
-        }
-        if let Some(h) = field(&l, "heap") {
-            r.heap = Some(count(&h, "limits.heap")?);
-        }
+        read_limits(&l, &mut r)?;
     }
     if let Some(c) = field(cfg, "context") {
         let name = variant(p, &c).unwrap_or("");
         r.context = Some(Context::named(name).ok_or("an unknown context mode")?);
     }
     if let Some(s) = field(cfg, "sees") {
-        let mut patch = SeesPatch::default();
-        for item in SeesItem::ALL {
-            match field(&s, item.name()).and_then(|x| x.as_bool()) {
-                Some(true) => patch.set = patch.set.with(item),
-                Some(false) => patch.clear = patch.clear.with(item),
-                None => {}
-            }
+        r.sees = sees_patch(&s);
+        if let Some(c) = field(&s, "commitments") {
+            r.commitment_reads = Some(crate::commitments::view(p, &c)?);
         }
-        r.sees = patch;
+    }
+    if let Some(c) = field(cfg, "commitments") {
+        r.commitment_writes = Some(crate::commitments::view(p, &c)?);
     }
     if let Some(a) = field(cfg, "attended") {
         r.attended = Some(a.as_bool().ok_or("`attended` is not a Bool")?);

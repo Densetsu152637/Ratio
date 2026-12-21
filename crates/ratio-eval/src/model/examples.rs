@@ -595,6 +595,131 @@ fn variant(c: &Ctx, name: &str, allowed: &[&str], default: &str) -> Result<Strin
     }
 }
 
+/// The pool and the query of `model.examples`, each checked.
+fn pool_and_query(c: &Ctx, framed: bool, labels: Labels) -> Result<(Value, Value), RtError> {
+    let name = if framed {
+        "model.examples_framed"
+    } else {
+        "model.examples"
+    };
+    let pool = arg(c, "pool")
+        .filter(|p| p.field("examples").is_some())
+        .ok_or_else(|| invalid(c, &format!("`{name}` takes an example pool"), labels))?;
+    let query = arg(c, "query")
+        .filter(|q| q.as_text().is_some())
+        .ok_or_else(|| invalid(c, &format!("`{name}` takes a query text"), labels))?;
+    Ok((pool, query))
+}
+
+/// The options of `model.examples`, validated in the spec's order.
+struct SelectOptions {
+    k: usize,
+    by: By,
+    order: Order,
+    diversity: f64,
+    tags: Vec<String>,
+}
+
+fn select_options(c: &Ctx, labels: Labels) -> Result<SelectOptions, RtError> {
+    let k = match arg(c, "k").filter(|k| !k.is_none()) {
+        None => 3,
+        Some(k) => match k.as_int() {
+            Some(n) if (0..=i64::from(MAX_SELECT)).contains(&n) => usize::try_from(n).unwrap_or(0),
+            _ => {
+                return Err(invalid(
+                    c,
+                    &format!("`k` must be from 0 to {MAX_SELECT}"),
+                    labels,
+                ));
+            }
+        },
+    };
+    let by = match variant(c, "by", &["similar", "tagged"], "similar")?.as_str() {
+        "tagged" => By::Tagged,
+        _ => By::Similar,
+    };
+    let order = match variant(c, "order", &["ranked", "pool"], "ranked")?.as_str() {
+        "pool" => Order::Pool,
+        _ => Order::Ranked,
+    };
+    let diversity = match arg(c, "diversity").filter(|d| !d.is_none()) {
+        None => 0.0,
+        Some(d) => match d.as_float() {
+            Some(x) if x.is_finite() && (0.0..=1.0).contains(&x) => x,
+            _ => return Err(invalid(c, "`diversity` must be from 0 to 1", labels)),
+        },
+    };
+    let tags = match arg(c, "tags").filter(|t| !t.is_none()) {
+        None => Vec::new(),
+        Some(t) => t
+            .elements()
+            .and_then(|v| {
+                v.iter()
+                    .map(|t| t.as_text().map(str::to_owned))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .ok_or_else(|| invalid(c, "`tags` is a list of text", labels))?,
+    };
+    Ok(SelectOptions {
+        k,
+        by,
+        order,
+        diversity,
+        tags,
+    })
+}
+
+/// A pool's vectors as rows, their values, the heap charge for them and their labels.
+type LoadedVectors = (Vec<Vec<f64>>, Vec<Value>, crate::heap::Charge, Labels);
+
+/// The vectors `by: similar` selects with: verified one per example and of one size, and
+/// charged. `None` when the selection is not by similarity.
+fn load_vectors(
+    c: &Ctx,
+    heap: &Heap,
+    vectors: Option<&Value>,
+    by: By,
+    n: usize,
+    labels: Labels,
+) -> Result<Option<LoadedVectors>, RtError> {
+    match (vectors, by) {
+        (Some(vs), By::Similar) => {
+            let rows = read_vectors(vs)
+                .ok_or_else(|| invalid(c, "the pool's `vectors` are lists of floats", labels))?;
+            if rows.len() != n {
+                return Err(invalid(
+                    c,
+                    &format!("the pool has {} vectors for {n} examples", rows.len()),
+                    labels,
+                ));
+            }
+            let dim = rows.first().map_or(0, Vec::len);
+            if rows.iter().any(|r| r.len() != dim) {
+                return Err(invalid(
+                    c,
+                    "the pool's vectors have different sizes",
+                    labels,
+                ));
+            }
+            let charge = heap
+                .alloc((n as u64).saturating_mul(dim as u64).saturating_mul(8))
+                .map_err(|_| util::fault(c, Fault::Heap, labels))?;
+            Ok(Some((
+                rows,
+                vs.elements().unwrap_or_default(),
+                charge,
+                vs.labels(),
+            )))
+        }
+        (None, By::Similar) => Err(invalid(
+            c,
+            "`by: similar` needs a pool with vectors (build it with `model.example_pool`)",
+            labels,
+        )),
+        _ => Ok(None),
+    }
+}
+
 /// Starts `model.examples` (`framed`: `model.examples_framed`): its arguments, the pool and its
 /// verification checked before anything is scored.
 ///
@@ -605,56 +730,14 @@ fn variant(c: &Ctx, name: &str, allowed: &[&str], default: &str) -> Result<Strin
 /// whose vectors are not one per example or not of one size; `by`, `order` not the enums.
 pub(crate) fn start_select(c: Ctx, heap: &Heap, framed: bool) -> Result<Box<dyn Task>, RtError> {
     let labels = util::args_labels(&c.args);
-    let name = if framed {
-        "model.examples_framed"
-    } else {
-        "model.examples"
-    };
-    let pool = arg(&c, "pool")
-        .filter(|p| p.field("examples").is_some())
-        .ok_or_else(|| invalid(&c, &format!("`{name}` takes an example pool"), labels))?;
-    let query = arg(&c, "query")
-        .filter(|q| q.as_text().is_some())
-        .ok_or_else(|| invalid(&c, &format!("`{name}` takes a query text"), labels))?;
-    let k = match arg(&c, "k").filter(|k| !k.is_none()) {
-        None => 3,
-        Some(k) => match k.as_int() {
-            Some(n) if (0..=i64::from(MAX_SELECT)).contains(&n) => usize::try_from(n).unwrap_or(0),
-            _ => {
-                return Err(invalid(
-                    &c,
-                    &format!("`k` must be from 0 to {MAX_SELECT}"),
-                    labels,
-                ));
-            }
-        },
-    };
-    let by = match variant(&c, "by", &["similar", "tagged"], "similar")?.as_str() {
-        "tagged" => By::Tagged,
-        _ => By::Similar,
-    };
-    let order = match variant(&c, "order", &["ranked", "pool"], "ranked")?.as_str() {
-        "pool" => Order::Pool,
-        _ => Order::Ranked,
-    };
-    let diversity = match arg(&c, "diversity").filter(|d| !d.is_none()) {
-        None => 0.0,
-        Some(d) => match d.as_float() {
-            Some(x) if x.is_finite() && (0.0..=1.0).contains(&x) => x,
-            _ => return Err(invalid(&c, "`diversity` must be from 0 to 1", labels)),
-        },
-    };
-    let tags = match arg(&c, "tags").filter(|t| !t.is_none()) {
-        None => Vec::new(),
-        Some(t) => t
-            .elements()
-            .and_then(|v| {
-                v.iter()
-                    .map(|t| t.as_text().map(str::to_owned))
-                    .collect::<Option<Vec<_>>>()
-            })
-            .ok_or_else(|| invalid(&c, "`tags` is a list of text", labels))?,
-    };
+    let (pool, query) = pool_and_query(&c, framed, labels)?;
+    let SelectOptions {
+        k,
+        by,
+        order,
+        diversity,
+        tags,
+    } = select_options(&c, labels)?;
     // The pool's own labels, not those of everything in it: what is examined adds its own.
     let mut examined = labels_of_args_but_pool(&c) | pool.labels();
     let list = pool
@@ -664,45 +747,16 @@ pub(crate) fn start_select(c: Ctx, heap: &Heap, framed: bool) -> Result<Box<dyn 
     let exs = read_examples(&c, &list, labels)?;
     let n = exs.len();
     let vectors_value = pool.field("vectors").filter(|v| !v.is_none());
-    let (vectors, vector_values, charge) = match (&vectors_value, by) {
-        (Some(vs), By::Similar) => {
-            examined |= vs.labels();
-            let rows = read_vectors(vs)
-                .ok_or_else(|| invalid(&c, "the pool's `vectors` are lists of floats", labels))?;
-            if rows.len() != n {
-                return Err(invalid(
-                    &c,
-                    &format!("the pool has {} vectors for {n} examples", rows.len()),
-                    labels,
-                ));
+    let (vectors, vector_values, charge) =
+        match load_vectors(&c, heap, vectors_value.as_ref(), by, n, labels)? {
+            Some((rows, values, charge, seen)) => {
+                examined |= seen;
+                (Some(rows), values, Some(charge))
             }
-            let dim = rows.first().map_or(0, Vec::len);
-            if rows.iter().any(|r| r.len() != dim) {
-                return Err(invalid(
-                    &c,
-                    "the pool's vectors have different sizes",
-                    labels,
-                ));
-            }
-            let charge = heap
-                .alloc((n as u64).saturating_mul(dim as u64).saturating_mul(8))
-                .map_err(|_| util::fault(&c, Fault::Heap, labels))?;
-            (Some(rows), vs.elements().unwrap_or_default(), Some(charge))
-        }
-        (None, By::Similar) => {
-            return Err(invalid(
-                &c,
-                "`by: similar` needs a pool with vectors (build it with `model.example_pool`)",
-                labels,
-            ));
-        }
-        _ => (None, Vec::new(), None),
-    };
+            None => (None, Vec::new(), None),
+        };
     // The digest covers the vectors when there are any, whatever `by` is.
-    let all_rows = match &vectors_value {
-        Some(vs) => read_vectors(vs),
-        None => None,
-    };
+    let all_rows = vectors_value.as_ref().and_then(read_vectors);
     let pool_model = pool.field("model").filter(|m| !m.is_none());
     let digest = pool_digest(
         &exs,

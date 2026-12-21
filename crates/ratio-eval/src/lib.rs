@@ -31,13 +31,10 @@
     clippy::match_same_arms,
     reason = "the evaluator keeps one arm per kind of node or value, even where two agree"
 )]
-#![allow(
-    clippy::too_many_lines,
-    reason = "dispatch over every kind of node reads best as one match"
-)]
 
 pub mod args;
 pub mod builtins;
+pub mod commitments;
 #[cfg(test)]
 mod computed_tests;
 pub mod control;
@@ -64,6 +61,7 @@ mod prepare;
 pub mod prompt;
 #[cfg(test)]
 mod properties;
+mod ratio_tools;
 mod re;
 pub mod rng;
 mod schema;
@@ -149,6 +147,11 @@ pub fn evaluate_with(
     session: &frame::Session,
     host: Arc<dyn host::Host>,
 ) -> Result<Evaluation, StartError> {
+    // A program that declares Ratio tools needs a host that offers their schemas beside the
+    // engine's (`HOST_API_VERSION` 7, R-HL/S1): refused at load, before anything runs.
+    if !prepared.tools.is_empty() && !host.offers_ratio_tools() {
+        return Err(StartError::RatioTools);
+    }
     Machine::with_session(prepared, entry, args, limits, cancel, session)
         .map(|m| Evaluation::with_host(m, host))
 }

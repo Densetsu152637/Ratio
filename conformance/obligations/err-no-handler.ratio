@@ -1,0 +1,42 @@
+// expect: check-error C0062 at 19:12
+// expect: check-error C0062 at 22:13
+// expect: check-error C0062 at 31:11
+// expect: check-error C0062 at 36:11
+// expect: check-error C0062 at 41:11
+
+// R6-no-handler: no handler encloses the check, and its `Bool` decides the effect. A check
+// inside a `try` body, or one whose result is ignored, gates nothing (bypass A4).
+
+obligation before(write_file) requires refuse_injected(file, change)
+
+fn refuse_injected(file: Str, change: Str) -> Bool {
+  not text.contains(change, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+// A handler could swallow the check's failure.
+fn handled(file: Str, change: Str) -> () {
+  try {
+    if not refuse_injected(file, change) {
+      return
+    }
+    let _ = tools.write_file(file, change)
+  } catch e {
+    let _ = 1
+  }
+}
+
+// The result is ignored.
+fn ignored(file: Str, change: Str) -> () {
+  refuse_injected(file, change)
+  let _ = tools.write_file(file, change)
+}
+
+fn discarded(file: Str, change: Str) -> () {
+  let _ = refuse_injected(file, change)
+  let _ = tools.write_file(file, change)
+}
+
+fn never_tested(file: Str, change: Str) -> () {
+  let ok = refuse_injected(file, change)
+  let _ = tools.write_file(file, change)
+}

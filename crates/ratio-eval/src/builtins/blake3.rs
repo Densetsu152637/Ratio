@@ -90,16 +90,13 @@ fn compress(
     for r in 0..7 {
         round(&mut v, &m);
         if r < 6 {
-            let mut permuted = [0u32; 16];
-            for (i, p) in MSG_PERMUTATION.iter().enumerate() {
-                permuted[i] = m[*p];
-            }
-            m = permuted;
+            m = std::array::from_fn(|i| m[MSG_PERMUTATION[i]]);
         }
     }
-    for i in 0..8 {
-        v[i] ^= v[i + 8];
-        v[i + 8] ^= cv[i];
+    let (low, high) = v.split_at_mut(8);
+    for ((a, b), c) in low.iter_mut().zip(high.iter_mut()).zip(cv.iter()) {
+        *a ^= *b;
+        *b ^= *c;
     }
     v
 }
@@ -155,8 +152,8 @@ impl Output {
 fn chunk_output(chunk: &[u8], counter: u64) -> Output {
     let blocks = chunk.len().div_ceil(BLOCK_LEN).max(1);
     let mut cv = IV;
-    for b in 0..blocks - 1 {
-        let block = words(&chunk[b * BLOCK_LEN..(b + 1) * BLOCK_LEN]);
+    for (b, bytes) in chunk.chunks_exact(BLOCK_LEN).take(blocks - 1).enumerate() {
+        let block = words(bytes);
         let flags = if b == 0 { CHUNK_START } else { 0 };
         cv = first_eight(compress(&cv, &block, counter, BLOCK_LEN as u32, flags));
     }
@@ -188,8 +185,7 @@ fn parent_output(left: [u32; 8], right: [u32; 8]) -> Output {
 pub(crate) fn hash(input: &[u8]) -> [u8; 32] {
     let chunks = input.len().div_ceil(CHUNK_LEN).max(1);
     let mut stack: Vec<[u32; 8]> = Vec::with_capacity(54);
-    for i in 0..chunks - 1 {
-        let chunk = &input[i * CHUNK_LEN..(i + 1) * CHUNK_LEN];
+    for (i, chunk) in input.chunks_exact(CHUNK_LEN).take(chunks - 1).enumerate() {
         let mut cv = chunk_output(chunk, i as u64).chaining_value();
         // Merge finished subtrees: one per trailing zero bit of the chunk count so far.
         let mut total = i as u64 + 1;
@@ -222,6 +218,10 @@ mod tests {
 
     /// Digests from the reference implementation (`blake3` 1.8.7) of the test inputs.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a table of reference digests; the data is the length"
+    )]
     fn the_reference_digests() {
         let cases: [(usize, &str); 32] = [
             (

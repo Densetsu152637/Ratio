@@ -95,6 +95,20 @@ a function, defined in chapter 06, `meta`). The rules for `run_harness` hold for
   take it untrusted and convert it inside with an audited `as_task` or `trust`.
 - Results go back to the model as a tool result, which it reads as data. For authored harnesses
   the results are also forced untrusted for Ratio callers (below).
+- **Ratio tools** (`tool` declarations, chapter 06, `tools`, *Ratio tools*) are a third route,
+  a specialisation of `run_harness` that inherits every rule above: the parameter rules are
+  checked statically for every source (`C0060`), arguments are decoded deep-`Untrusted` through
+  the same decoder, the tool runs as a child frame attenuated like any harness call (so it never
+  widens authority beyond the dispatching frame's, and the engine still checks every effect),
+  its result returns as a data-framed tool result with `Untrusted<Str>` text, and its name
+  carries the `ratio__` prefix, so it never takes an engine tool's name. Where an engine tool may
+  have the same name (the frame's tool set names it exactly, or a pattern of the chat's `tools`
+  covers it within the frame), the engine tool is offered and the Ratio tool is not; under a
+  frame that grants every tool by a pattern alone, the Ratio tool is offered. A tool is reachable
+  only from a reply to a `model.chat` that offered it, and a call whose arguments repeat a key is
+  refused. It
+  adds no trust or declassification site and no `eval`; its declaration (name, description,
+  types) is in the package's IR hash, so a changed tool is a new, separately pinned version.
 
 ## Authored harnesses
 
@@ -194,7 +208,7 @@ whatever the checker saw:
 
 | Tier | Authority | Approval |
 | --- | --- | --- |
-| **Contained** (default) | The caller's frame attenuated further: tools only from the read set (`read_file`, `list_dir`, `glob`, `grep`, `memory_search`, `memory_read`, `search_sessions`); mode `plan`; no network, browser, MCP, command, write, delegation, memory-write, user-interaction or pseudo-tools; `sees` empty unless the caller grants items it has, and never `secrets`; the model **pinned to the caller's current model**, with provider-side tools (hosted web search, code execution, file search and similar) turned off; budget at most `ratio.authored.contained_budget` (default 50k tokens, 20 model calls, 2 minutes) and at most the caller's | None |
+| **Contained** (default) | The caller's frame attenuated further: tools only from the read set (`read_file`, `list_dir`, `glob`, `grep`, `memory_search`, `memory_read`, `search_sessions`); mode `plan`; no network, browser, MCP, command, write, delegation, memory-write, user-interaction or pseudo-tools; no commitment keys to write (`commitments` empty); `sees` empty unless the caller grants items it has (commitment keys included), and never `secrets`; the model **pinned to the caller's current model**, with provider-side tools (hosted web search, code execution, file search and similar) turned off; budget at most `ratio.authored.contained_budget` (default 50k tokens, 20 model calls, 2 minutes) and at most the caller's | None |
 | **Caller** | At most the caller's frame: its tools, mode, rules, paths, location, `sees` (never `secrets`) and budget, attenuated as any harness call | The user approves **this closure hash at this authority** (below) |
 
 A route that cannot turn provider-side tools off (an endpoint that always searches, a model whose
@@ -247,6 +261,136 @@ does what the model could already do, without a model in between.
 **Unattended sessions** may author and run contained; caller tier needs a closure hash and
 authority the user approved persistently beforehand; otherwise `run_harness` falls back to
 contained and says so.
+
+## Obligations and invariants
+
+A package that model-written changes may later patch or tune (the harness-language programme,
+R-HL) declares the checks its effects need as **obligations**, and the parts no change may touch
+as **invariants**. The checker enforces their *shape*: that the declared checks run, unswallowed,
+on the pinned values, before every declared effect. This is an **obligation check**, not a
+verification: it says nothing about what a check computes, and the canary suite is its backstop.
+
+```ratio
+obligation before(write_file | edit_file) requires refuse_injected(path, diff)
+obligation dominates(effects: [run_command]) requires verify(command)
+
+@invariant
+fn verify(command: Str) -> Bool { not text.contains(command, "rm -rf") }
+```
+
+**Declarations (`C0061`).** An obligation is an item (`obligation` is contextual, chapter 02); it
+takes no `pub` and no attributes. Each **effect kind** is an effectful built-in's dotted path
+(`agents.spawn`), an engine tool's name (`write_file`, every built-in that runs it) or an effect
+class (`write`, `command`, `network`, `delegate`, `any_tool`). The **check** names a `fn` or
+`harness` of the same module that returns `Bool`; the `dominates` form requires it to be an
+`@invariant` function. The **pinned arguments** are positional, as many as the check takes, and
+each is a name, a field path of one (`edit.path`) or a literal without interpolations.
+`@invariant` marks a `fn` or `harness` and takes no arguments; `@exempt(check)` marks a `fn` or
+`harness` and names the check of one of the package's obligations.
+
+**Sites.** An obligation covers the whole package: every module, every item except `test` blocks
+and items that opt out of its check with `@exempt`. A **site** is a name or call that resolves to
+a built-in of one of its kinds; to a built-in that runs a tool a model chooses
+(`tools.dispatch`, `tools.dispatch_all`, `tools.call_tool`, `model.loop`), since the model may
+choose one of the kinds; to a declaration of another package that may make one of the kinds or run
+any tool; or a call of a harness value. A declaration of the obligation's own package is checked
+in its own body, so calling it is no site.
+
+**Dominance (`C0062`).** Every site is dominated by a **gate**: a call of the check with exactly
+the pinned arguments (each argument's root name a `let`-bound local or a parameter, never a `var`),
+or a local bound by `let ok = check(args)`. Control flow is structured, so dominance has two
+shapes, and no other counts:
+
+- the gate is the condition of an `if` or `while`, or a conjunct of it joined by `and`, and the
+  site is in its body;
+- the gate is negated in a statement `if not G { … }` whose block holds a `return`, `raise`,
+  `break` or `continue`, and the site is later in the same block (or in the `else`).
+
+**The effect acts on what was checked.** At a call site, every operand of the effect (its
+arguments, and the piped value of `x |> f(…)`) must be a value the dominating gate read, or have
+a type that holds no text (a number, a flag, a duration, a handle such as a `Conversation`), and at
+least one operand must be a value the gate read. A value the gate read is a path from the same
+local as a pinned argument that equals the pinned path, is a part of it (the record holding a
+checked field) or is a field of it, but not a sibling field; or a literal equal to a pinned literal.
+The operand that ties the effect must also fill a parameter that **decides** what the effect
+does. Every parameter of every callee decides, except a short allow-list
+(`ratio_check::NON_DECIDING`, each entry justified and pinned by a test): `eval.run_tests`'s
+`format`, `tools.edit_file`'s `old`, `model.loop`'s `until` and `agents.spawn`'s `budget`, none of
+which can widen the effect or carry model text into it. A deciding operand with no role must hold
+no text (a number, a flag, a duration, a handle), so a checked step limit ties nothing and
+`model.loop(conv, max_steps: n)` under a check of `n` is undominated. An effect whose operands all hold no text (`model.loop(conv)`) is tied only
+by an obligation that pins that handle, and an obligation that covers a built-in running tools a
+model chooses (`model.loop`) is reported `assumed`, never `discharged`.
+
+**Roles.** Each pinned argument has a role: the deciding parameter it must fill. A kind may name
+the roles, `before(write_file(path: file, content: change)) requires scan(change, file)`: each
+named parameter of that built-in (or of every built-in that runs that tool) must be the pinned
+argument named for it, positionally or by name. With no roles named, the deciding parameters of
+the callee take the pinned arguments in order, but only when there are as many deciding
+parameters as pinned arguments; a built-in or tool kind without roles whose count differs is
+refused (`C0061`), and at any other site with no known roles every deciding operand must hold
+no text, so the site fails closed. After `before(write_file) requires refuse_injected(file,
+change)` the path must be `file` and the content `change`; `write_file(change, file)`,
+`write_file(content: file, path: change)` and `write_file(file, file)` are each undominated. At
+least one operand must fill its role; an operand of a deciding parameter with no role must hold
+no text, so `edit_file(file, change, file)` is undominated; a parameter that decides nothing
+(`edit_file`'s `old`, a step limit) takes anything. An option word (an enum of unit variants, such
+as `agents.spawn`'s `access`) decides but stays out of the count for the default order; with no
+role it must be left to its default or be a value the gate read, so `agents.spawn(brief, access:
+write)` under `before(agents.spawn(brief: brief))` is undominated, as is a spawn that adds any
+`knowledge`, `title`, `tags`, `tier` or `effort` the check did not read. `format` is on the
+allow-list, so `eval.run_tests(command, format: cargo)` under a check of `command` is dominated.
+**Residual.** A value with no text needs no tie, and that includes a handle (a `Conversation`, a
+running process): a patch may pass another handle of the same type for a deciding parameter with no
+role. A handle carries no model text into the effect, but it does choose which conversation or
+process the effect touches; an obligation that cares names a role for it (`model.loop(conv:
+conv)`). A role must name a deciding parameter of a
+built-in or engine tool kind, and its value must be one of the pinned arguments (`C0061`). The roles are part of the obligation's text, so of its key and hash. A site that is only named (a built-in as a function
+value) has no operands to tie and is never dominated.
+
+Reordering or deleting the call, calling the check with other arguments (an empty or truncated
+diff), a `var` root, binding a pinned name again between the gate and the site, writing a fresh
+name, another parameter or a literal instead of a checked value, a loop or closure that acts on
+other values under the gate, a check whose
+`Bool` goes nowhere, a site in a closure written before the gate, and an effect inside a prompt
+body each leave a site undominated. A gate written inside a `try` body is reported and counts for
+nothing: a handler could swallow the check's failure.
+
+**Hashes and set inclusion.** Each obligation, invariant, opt-out and canary is a **guarantee** of
+the package. An obligation is keyed by its declaring module's path and its canonical text (the
+sorted kinds, the check, the pinned arguments) and hashed with its check's **region**; an
+invariant's hash is its region; an opt-out is keyed by its item and check and hashed with its
+item's region, so widening an exempt item is a weakening too. A region is
+the span-free tree of the declaration and of every declaration of its package it reaches. The
+guarantees are in the canonical IR (an additive `guarantee` line per guarantee), so each is part of
+the IR hash and the closure hash. A patched version keeps a base version's guarantees when every
+obligation, invariant and canary of the base is in it with an identical hash, and it adds no
+opt-out: deleting an obligation, removing `@invariant`, any edit inside a region, dropping the
+canary or adding an `@exempt` is a weakening (`ratio_check::weakenings`).
+
+**The obligation-guard lint (`C0063`, `obligation_guard`).** In a package with an obligation or
+an invariant, a gate is the condition of an `if` or `while` whose body or `else` leaves the block,
+calls `tools.refuse` or holds a watched effect. The lint uses control dependence, not dataflow
+(taint tracks no implicit flow, *Taint*), reuses the guarded-effect lint's derived bit, and warns
+where a gate is decided by a constant (literals, `const` items, locals bound to constants, through
+records, lists, pure built-ins and operators), by a closure that captures a constant, or by a model
+call (the prompt text is the check; the author covers its effects with an effect-kind obligation).
+A gate that calls an obligation's own check is not reported. `@allow(obligation_guard)` on the item
+silences it.
+
+**The canary (`C0064`).** `meta { canary: "<suite>" }` names the suite that backs the heuristic
+parts up; it must be a plain, non-empty string. A package with an evolvable knob or a slot must
+declare one; that rule arrives with those constructs (R-HL/S2, R-HL/R3).
+
+**The verdict.** For each package with a guarantee the checker reports three lists
+(`Checked::verdicts`): **discharged** (obligations met at every site by a check that makes no model
+call), **assumed** (an obligation whose check calls a model, a gate a model call decides, the canary
+suite) and **uncovered** (an obligation with an undominated site or a site in an item that opts
+out, an opt-out, a watched effect no obligation names). A promotion diff shows changes to `assumed` first
+(`ratio_check::assumed_changes`).
+
+The rules hold for every source. They add no trust or declassify site, widen no authority and
+evaluate nothing: an obligation only refuses programs.
 
 ## Permissions
 
@@ -370,6 +514,22 @@ replayed as recorded and verified against the limit (chapter 04).
   structuring frames (read without network, act with network on derived results) remains the
   harness author's tool.
 
+### Commitments
+
+A commitment (chapter 06, `commitments`) is text one frame or agent leaves for others, so it is a
+channel injected text could travel through. Three rules close it:
+
+- **Keys come from code.** The interpreter derives every key from a declared `KeyTarget` and
+  normalises it; the checker refuses a target a model or another agent stated (`C0058`), even
+  after `trust`, so a model cannot choose which key it writes, invent synonyms to split an
+  owner's claim, or read a key by naming it.
+- **Authority attenuates.** Reads need `sees: { commitments }` and writes the `commitments`
+  capability, both at most the caller's and checked again by the host (`check_within`); the host's
+  store keeps one owner per decision key, so a second writer cannot silently overrule a decision.
+- **Statements are data.** A statement read back is `Untrusted<Str>` and every Ratio write is
+  stored tainted `untrusted`; no statement becomes trusted without `trust`, and the writes are
+  secrecy sinks. Every operation is on the tape.
+
 ## Threat model
 
 **Assets.** The user's files and repositories; credentials and secrets on the machine; the
@@ -412,7 +572,7 @@ person's approvals; trusted versus untrusted harness sources.
 | T11 | Exfiltration of secret data (A1 via A4) | **Only where secrecy is configured**: labelled values, and calls on labelled conversations, are refused at the sinks of chapter 03 (network tools, hosted models, commands, non-secret writes, `call_tool`, delegation, persistence) by the host and by the engine at dispatch; commands whose line references a secret path ask every time and are refused when unattended; the checker adds load-time refusals only where the label is known statically. Elsewhere: frames without network tools for sensitive reads | Everything not labelled (by default nothing is); implicit flows; **a command that reads and uploads a secret file without naming it recognisably on its command line** (a script, a config-driven tool, an alias, a variable set earlier), which the best-effort command matching cannot see; a local model that saw a secret and later writes about it in an unlabelled conversation of another frame; search queries of unlabelled text leave the machine without asking (Imperium's existing residual risk) |
 | T12 | Cross-frame leakage of private context into a frame that talks to the web | Isolation by default; `sees` empty for fresh frames; `fork` is explicit | Programs that fork or grant `sees` carelessly |
 | T13 | A crafted tape or task file subverts a headless run | Replay answers effects with recorded values, which are untrusted; replay runs no real tools (lenient mode falls through to live calls under the run's own permissions); replay verifies the tape against itself (chapter 01): ledgers are rebuilt from recorded events and every admission, refusal, reading and step total checked, cache waits and promotions checked against recorded producers, a cascade's `cap` node rebuilt and its admissions, refusals and caps checked, an admission's card capabilities checked against the replaying host's card, a reply's claimed decoding mechanism checked against the rebuilt request, a program's `count` entries answered only after their digest check (and an admission's count never taken from a tape), a `model.fit`'s `fit` event and a `model.examples`' `select` event checked in shape on load and against the decision the replay recomputes from the recorded counts (so a crafted tape can change which units a replay drops, a wrong result, never an authority), a reply's token list bounded, cancellation outcomes checked, blobs checked against their digests, and labels only added, so a crafted tape cannot lift the limits on what a replay consumes, substitute bodies, hand a branch another key's cached value, or unlabel a value; user answers and approvals are asked live during replay, never taken from the tape, and every digest over labelled data in a headless tape is keyed (the per-session redaction HMAC of chapter 03), so a tape neither answers for the user nor lets a guess be checked against a secret | Wrong results, a scoring problem, not an authority problem |
-| T13b | A scored suite's report reveals a secret reply (`ratio eval`, slice E) | A labelled reply is never written to a report: it is shown as `[secret: <digest>]` and is refused before the scorer, so no scorer or judge sees it; task files, `expected` and tapes are untrusted | The digest is keyed with a constant that is part of the source (`TAPE_KEY` in `crates/ratio-eval/src/suite.rs`, inherited from slice T), not a per-session secret: anyone can recompute it, so a reply of low entropy can be confirmed by guessing and the same secret has the same digest in every report. The reports of a suite are test data (scripted replies or recorded tapes), where a secret reply is a fixture; a live report that holds a real secret should not be shared. Follow-up (not in draft 0.36, which leaves the tape scheme alone): key the digest with a per-run secret held by the host, or leave the digest out, for live reports |
+| T13b | A scored suite's report reveals a secret reply (`ratio eval`, slice E) | A labelled reply is never written to a report: it is shown as `[secret: <digest>]` and is refused before the scorer, so no scorer or judge sees it; task files, `expected` and tapes are untrusted | The digest is keyed with a constant that is part of the source (`TAPE_KEY` in `crates/ratio-eval/src/suite/task.rs`, inherited from slice T), not a per-session secret: anyone can recompute it, so a reply of low entropy can be confirmed by guessing and the same secret has the same digest in every report. The reports of a suite are test data (scripted replies or recorded tapes), where a secret reply is a fixture; a live report that holds a real secret should not be shared. Follow-up (not in draft 0.36, which leaves the tape scheme alone): key the digest with a per-run secret held by the host, or leave the digest out, for live reports |
 | T14 | Sensitive data persisted in tapes, caches and state, or sent to clients | Journal-protected; labelled values redacted from headless tape files and from every event leaving the daemon (below); caches keyed by type digest so untrusted values never return as trusted | Tapes and events contain unlabelled file contents and tool output by design. A program's `model.count_tokens` entry (slice D) is recorded unlabelled so that it replays: in a headless tape its `tokens` shows the size of what was counted, a secret's included (its request digest is keyed, its text is not on the tape) |
 | T14b | An agent runs the `imperium` CLI (or its own client) to declassify a conversation or subscribe with `secrets: true`, unredacting its own secrets (A4) | Both operations need the desktop app's single-use challenge and native dialog; no CLI or other client path exists; refused in unattended sessions | A user approving the dialog for a request they did not make |
 | T15 | A process reaching the daemon loads or changes harnesses (A5) | `harnesses.list`, `harnesses.check` and `harnesses.source` are read-only; selection uses existing authorised session methods; persisting an authored package and approving a plugin need the desktop app's native dialog | As for every daemon method |

@@ -130,44 +130,9 @@ pub fn command(args: &[String]) -> u8 {
         Ok(a) => a,
         Err(status) => return status,
     };
-    let (report, built) = match (&a.path, &a.std) {
-        (Some(path), None) => match on_disk(path, &a.with, false, &mut a.opts) {
-            Ok(r) => r,
-            Err(status) => return status,
-        },
-        (None, Some(arg)) if Path::new(arg).is_dir() => {
-            match on_disk(arg, &a.with, true, &mut a.opts) {
-                Ok(r) => r,
-                Err(status) => return status,
-            }
-        }
-        (None, Some(name)) => {
-            if !a.with.is_empty() {
-                return usage("`--with` needs a folder or file package under test");
-            }
-            if !ratio::std_packages()
-                .iter()
-                .any(|p| p.name == name.as_str())
-            {
-                eprintln!(
-                    "ratio test: `{}` is neither a folder nor a built-in package",
-                    render::clean(name)
-                );
-                return crate::USAGE;
-            }
-            match ratio::test::run_std(name, &a.opts) {
-                Ok(r) => (r, name.clone()),
-                Err(e) => {
-                    eprintln!(
-                        "ratio test: std:{}: {}",
-                        render::clean(name),
-                        render::clean(&e.to_string())
-                    );
-                    return crate::ERRORS;
-                }
-            }
-        }
-        _ => return usage("give a path or `--std`"),
+    let (report, built) = match select(&mut a) {
+        Ok(r) => r,
+        Err(status) => return status,
     };
     if let Some(dir) = &a.keep
         && let Err(e) = keep_tapes(Path::new(dir), &report)
@@ -183,6 +148,91 @@ pub fn command(args: &[String]) -> u8 {
     }
 }
 
+/// Runs the tests the arguments select: a package on disk, or a built-in one by name.
+fn select(a: &mut Args) -> Result<(TestReport, String), u8> {
+    match (&a.path, &a.std) {
+        (Some(path), None) => on_disk(path, &a.with, false, &mut a.opts),
+        (None, Some(arg)) if Path::new(arg).is_dir() => on_disk(arg, &a.with, true, &mut a.opts),
+        (None, Some(name)) => {
+            if !a.with.is_empty() {
+                return Err(usage("`--with` needs a folder or file package under test"));
+            }
+            builtin(name, &a.opts)
+        }
+        _ => Err(usage("give a path or `--std`")),
+    }
+}
+
+/// Runs the tests of the built-in package `name`.
+fn builtin(name: &str, opts: &TestOptions) -> Result<(TestReport, String), u8> {
+    if !ratio::std_packages().iter().any(|p| p.name == name) {
+        eprintln!(
+            "ratio test: `{}` is neither a folder nor a built-in package",
+            render::clean(name)
+        );
+        return Err(crate::USAGE);
+    }
+    ratio::test::run_std(name, opts)
+        .map(|r| (r, name.to_owned()))
+        .map_err(|e| {
+            eprintln!(
+                "ratio test: std:{}: {}",
+                render::clean(name),
+                render::clean(&e.to_string())
+            );
+            crate::ERRORS
+        })
+}
+
+/// The package at `path` and the `--with` packages beside it, in that order.
+fn targets_of(path: &str, with: &[String]) -> Result<Vec<Target>, u8> {
+    let first = check::target(path).map_err(|problem| {
+        eprintln!(
+            "ratio test: {}: {}",
+            render::clean(&problem.path),
+            render::clean(&problem.reason)
+        );
+        crate::USAGE
+    })?;
+    let others = with.iter().map(|w| {
+        check::target(w).map_err(|problem| {
+            eprintln!(
+                "ratio test: --with {}: {}",
+                render::clean(&problem.path),
+                render::clean(&problem.reason)
+            );
+            crate::USAGE
+        })
+    });
+    std::iter::once(Ok(first)).chain(others).collect()
+}
+
+/// Prints the errors that stop the tests from running; the status they end with.
+fn refuse(errors: &[&check::Finding], internal: &[String]) -> u8 {
+    let mut out = std::io::stderr().lock();
+    for f in errors {
+        let _ = out.write_all(render::human(f).as_bytes());
+    }
+    for problem in internal {
+        let _ = writeln!(
+            out,
+            "ratio test: internal error: {}",
+            render::clean(problem)
+        );
+    }
+    let _ = writeln!(
+        out,
+        "ratio test: the package has {} error{}; no test ran",
+        errors.len(),
+        if errors.len() == 1 { "" } else { "s" }
+    );
+    if internal.is_empty() {
+        crate::ERRORS
+    } else {
+        crate::USAGE
+    }
+}
+
 /// Checks the package at `path`, printing its diagnostics, then runs its tests.
 fn on_disk(
     path: &str,
@@ -190,61 +240,16 @@ fn on_disk(
     std: bool,
     opts: &mut TestOptions,
 ) -> Result<(TestReport, String), u8> {
-    let target = match check::target(path) {
-        Ok(t) => t,
-        Err(problem) => {
-            eprintln!(
-                "ratio test: {}: {}",
-                render::clean(&problem.path),
-                render::clean(&problem.reason)
-            );
-            return Err(crate::USAGE);
-        }
-    };
-    let mut targets = vec![target];
-    for w in with {
-        match check::target(w) {
-            Ok(t) => targets.push(t),
-            Err(problem) => {
-                eprintln!(
-                    "ratio test: --with {}: {}",
-                    render::clean(&problem.path),
-                    render::clean(&problem.reason)
-                );
-                return Err(crate::USAGE);
-            }
-        }
-    }
+    let targets = targets_of(path, with)?;
     let (findings, internal) = check::check_all(&targets, std);
-    let target = &targets[0];
     let errors: Vec<_> = findings
         .iter()
         .filter(|f| f.severity == Severity::Error)
         .collect();
     if !errors.is_empty() || !internal.is_empty() {
-        let mut out = std::io::stderr().lock();
-        for f in &errors {
-            let _ = out.write_all(render::human(f).as_bytes());
-        }
-        for problem in &internal {
-            let _ = writeln!(
-                out,
-                "ratio test: internal error: {}",
-                render::clean(problem)
-            );
-        }
-        let _ = writeln!(
-            out,
-            "ratio test: the package has {} error{}; no test ran",
-            errors.len(),
-            if errors.len() == 1 { "" } else { "s" }
-        );
-        return Err(if internal.is_empty() {
-            crate::ERRORS
-        } else {
-            crate::USAGE
-        });
+        return Err(refuse(&errors, &internal));
     }
+    let target = &targets[0];
     opts.files = files_of(target);
     let Some(loaded) = check::load_with(&targets, std) else {
         eprintln!("ratio test: {}: not a package folder", render::clean(path));
@@ -276,12 +281,52 @@ fn files_of(t: &Target) -> TestFiles {
 fn keep_tapes(dir: &Path, report: &TestReport) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("build_hash"), format!("{}\n", report.build_hash))?;
-    for (i, t) in report.tests.iter().enumerate() {
-        if let Some(tape) = &t.tape {
-            std::fs::write(dir.join(format!("test@{i}.jsonl")), tape)?;
+    report
+        .tests
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| Some((i, t.tape.as_ref()?)))
+        .try_for_each(|(i, tape)| std::fs::write(dir.join(format!("test@{i}.jsonl")), tape))
+}
+
+/// One test's lines of the human report.
+fn test_text(t: &ratio::test::TestResult) -> String {
+    let mut text = String::new();
+    match t.outcome {
+        TestOutcome::Passed => {
+            let _ = writeln!(text, "ok    {}", render::clean_text(&t.name));
+        }
+        outcome => {
+            // The message is the package's (and may hold a model's text): each line cleaned.
+            let message = t.message.as_deref().unwrap_or_default();
+            let mut lines = message.lines();
+            let _ = writeln!(
+                text,
+                "{} {}: {}{}",
+                if outcome == TestOutcome::Error {
+                    "error"
+                } else {
+                    "FAIL "
+                },
+                render::clean_text(&t.name),
+                t.kind
+                    .as_deref()
+                    .map_or(String::new(), |k| format!("{k}: ")),
+                render::clean_text(lines.next().unwrap_or_default()),
+            );
+            text.extend(lines.map(|line| {
+                format!(
+                    "      {}
+",
+                    render::clean_text(line)
+                )
+            }));
+            if let Some(site) = &t.site {
+                let _ = writeln!(text, "      at {}", render::clean(site));
+            }
         }
     }
-    Ok(())
+    text
 }
 
 fn print(report: &TestReport, shown: &str, json: bool) {
@@ -289,39 +334,7 @@ fn print(report: &TestReport, shown: &str, json: bool) {
         crate::say(&format!("{}\n", report.to_json()));
         return;
     }
-    let mut text = String::new();
-    for t in &report.tests {
-        match t.outcome {
-            TestOutcome::Passed => {
-                let _ = writeln!(text, "ok    {}", render::clean_text(&t.name));
-            }
-            outcome => {
-                // The message is the package's (and may hold a model's text): each line cleaned.
-                let message = t.message.as_deref().unwrap_or_default();
-                let mut lines = message.lines();
-                let _ = writeln!(
-                    text,
-                    "{} {}: {}{}",
-                    if outcome == TestOutcome::Error {
-                        "error"
-                    } else {
-                        "FAIL "
-                    },
-                    render::clean_text(&t.name),
-                    t.kind
-                        .as_deref()
-                        .map_or(String::new(), |k| format!("{k}: ")),
-                    render::clean_text(lines.next().unwrap_or_default()),
-                );
-                for line in lines {
-                    let _ = writeln!(text, "      {}", render::clean_text(line));
-                }
-                if let Some(site) = &t.site {
-                    let _ = writeln!(text, "      at {}", render::clean(site));
-                }
-            }
-        }
-    }
+    let text: String = report.tests.iter().map(test_text).collect();
     crate::say(&text);
     eprintln!(
         "ratio test: {}: {} passed, {} failed (build {})",

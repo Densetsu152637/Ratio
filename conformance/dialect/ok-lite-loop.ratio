@@ -1,0 +1,26 @@
+// expect: check-ok
+
+// A Lite harness (R-HL/S10A, chapter 02, "Dialects"): the agent loop over the frame's own
+// conversation with the read tools, a structured reply, and plain text and list helpers.
+meta { name: "lite-loop", version: "1.0.0", description: "A small Lite harness", dialect: lite }
+
+type Verdict = { ok: Bool, why: Str }
+
+fn tidy(words: [Str]) -> Str {
+  let kept = list.filter(words, |w| not text.is_empty(text.trim(w)))
+  text.join(list.map(kept, |w| text.lower(text.trim(w))), " ")
+}
+
+@task
+harness answer(question: Untrusted<Str>) -> Untrusted<Str> with { tools: [read_file, grep] } {
+  let c = context.current()
+  context.append_user(c, prompt { instruct "Answer from the files."; data question })
+  let done = model.loop(c, max_steps: 8, tools: tools.narrow([read_file, grep], ["read_file"]))
+  done.text
+}
+
+fn judged(p: Prompt) -> Bool {
+  let v = model.generate_as::<Verdict>(p)
+  assert(text.len(v.why) > 0, "a reason")
+  v.ok
+}

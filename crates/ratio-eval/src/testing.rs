@@ -315,6 +315,10 @@ impl TestingHost {
     }
 
     /// One `ScriptedReply` record as the scripted host's reply.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a match with one arm per scripted reply kind"
+    )]
     fn scripted_reply(&self, v: &Value) -> Result<Scripted, HostError> {
         let when = Self::present(v, "when").map(|w| w.as_text().unwrap_or_default().to_owned());
         if Self::present(v, "tool_calls")
@@ -929,6 +933,10 @@ impl Host for TestingHost {
         Box::pin(async move { r.map(|value| ToolOutcome { value }) })
     }
 
+    fn offers_ratio_tools(&self) -> bool {
+        self.inner.offers_ratio_tools()
+    }
+
     /// Every tool is `abort`: none runs, so none has work to drain.
     fn tool_class(&self, _: &FrameCtx, _: &str) -> ToolClass {
         ToolClass::abort(false)
@@ -1061,6 +1069,7 @@ pub enum TestOutcome {
 }
 
 impl TestOutcome {
+    /// The outcome as reports write it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -1334,6 +1343,10 @@ fn evaluate(
     Ok(crate::block_on(eval))
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "runs one test case through its set-up, run and check steps in order"
+)]
 fn run_one(
     p: &Arc<Prepared>,
     index: usize,

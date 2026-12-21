@@ -754,6 +754,39 @@ fn buffers_are_charged_to_the_heap_as_they_grow() {
     }
 }
 
+/// The heap a CSV record takes is held while the record is checked and used: the least heap that
+/// parses a wide header and row, with the fast paths off, is where it was before `csv_parse` was
+/// split into helpers (measured on `origin/experimental`), so a record at the limit is refused
+/// exactly as before. With the machine's frame credit it may be up to a frame credit higher.
+#[test]
+fn a_csv_record_at_the_heap_limit_is_refused_as_before() {
+    let src = "fn csv(s: Str) -> Int { list.len(codec.csv_parse(s)) }";
+    let names: Vec<String> = (0..300).map(|i| format!("c{i}")).collect();
+    let row: Vec<String> = (0..300).map(|i| i.to_string()).collect();
+    let args = [Value::text(&format!(
+        "{}
+{}
+",
+        names.join(","),
+        row.join(",")
+    ))];
+    let fast = prepared(src);
+    let mut p = prepared(src);
+    std::sync::Arc::get_mut(&mut p)
+        .unwrap()
+        .set_fast_paths(false);
+    let lo = least_heap(&p, "csv", &args);
+    assert_eq!(lo, CSV_LEAST);
+    let with_credit = least_heap(&fast, "csv", &args);
+    assert!(
+        (lo..=lo + FRAME_CREDIT).contains(&with_credit),
+        "{with_credit} with the frame credit"
+    );
+}
+
+/// The least heap the wide record needs with the fast paths off.
+const CSV_LEAST: u64 = 83_504;
+
 // ---- floats ----
 
 /// `math` and `vec` results as bit patterns: the same on every platform, because only

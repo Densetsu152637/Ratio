@@ -56,6 +56,7 @@ pub enum FixKind {
 }
 
 impl FixKind {
+    /// The kind as written in output and configuration.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -77,6 +78,7 @@ pub enum Needs {
 }
 
 impl Needs {
+    /// The analysis as written in output and configuration.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -135,6 +137,11 @@ pub const CHECKER_LINTS: &[CheckerLint] = &[
         code: "C0053",
         name: "model_guard",
         summary: "a trust site guarded only by conditions derived from model or tool output",
+    },
+    CheckerLint {
+        code: "C0063",
+        name: "obligation_guard",
+        summary: "in a package with an obligation, a gate decided by a constant, a closure                   capturing one, or a model call",
     },
 ];
 

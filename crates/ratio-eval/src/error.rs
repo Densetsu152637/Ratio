@@ -47,6 +47,7 @@ impl RtError {
         &self.value
     }
 
+    /// The cost class of the built-in that raised it.
     #[must_use]
     pub fn class(&self) -> Class {
         self.class

@@ -29,6 +29,7 @@ use crate::types::TypeId;
 pub struct Effects(u8);
 
 impl Effects {
+    /// No effect.
     pub const NONE: Effects = Effects(0);
     /// Writes files or other persistent state the user owns.
     pub const WRITE: Effects = Effects(1);
@@ -75,21 +76,25 @@ impl Effects {
             .map(|(e, _)| *e)
     }
 
+    /// The effects of both sets together.
     #[must_use]
     pub const fn union(self, other: Effects) -> Effects {
         Effects(self.0 | other.0)
     }
 
+    /// Whether the sets have an effect in common.
     #[must_use]
     pub const fn intersects(self, other: Effects) -> bool {
         self.0 & other.0 != 0
     }
 
+    /// Whether every effect of `other` is in `self`.
     #[must_use]
     pub const fn contains(self, other: Effects) -> bool {
         self.0 & other.0 == other.0
     }
 
+    /// Whether the set has no effect.
     #[must_use]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
@@ -200,13 +205,17 @@ fn enclosing(starts: &[(usize, usize)], at: usize) -> Option<usize> {
 
 impl Checker<'_> {
     /// Builds the call graph and each item's summary.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one pass: nodes, edges, then the fixpoints"
-    )]
     pub(crate) fn analyse(&mut self) -> Results {
         let mut out = Results::default();
-        // Nodes: every item of every checked module.
+        let mut g = self.graph_nodes();
+        self.graph_edges(&mut g);
+        self.place_records(&mut g, &mut out);
+        g.close();
+        self.summarise(g, out)
+    }
+
+    /// The nodes of the call graph: every item of every checked module.
+    fn graph_nodes(&self) -> Graph {
         let mut node_of: HashMap<(ModuleId, usize), usize> = HashMap::new();
         let mut nodes: Vec<(ModuleId, usize)> = Vec::new();
         let mut starts: Vec<Vec<(usize, usize)>> = vec![Vec::new(); self.loaded.modules.len()];
@@ -222,12 +231,22 @@ impl Checker<'_> {
             starts.sort_unstable();
         }
         let n = nodes.len();
-        let mut effects = vec![Effects::NONE; n];
-        let mut tools: Vec<BTreeSet<String>> = vec![BTreeSet::new(); n];
-        let mut sites: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
-        let mut loads: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
-        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let mut quote_generic = vec![0u8; n];
+        Graph {
+            nodes,
+            node_of,
+            starts,
+            effects: vec![Effects::NONE; n],
+            tools: vec![BTreeSet::new(); n],
+            sites: vec![BTreeSet::new(); n],
+            loads: vec![BTreeSet::new(); n],
+            edges: vec![Vec::new(); n],
+            quote_generic: vec![0u8; n],
+        }
+    }
+
+    /// The edges of the call graph (an item names another) and each item's own effects and
+    /// tools, from the standard built-ins it names.
+    fn graph_edges(&self, g: &mut Graph) {
         for (m, table) in self.tables.iter().enumerate() {
             if !self.checked[m] {
                 continue;
@@ -242,30 +261,39 @@ impl Checker<'_> {
                 .collect();
             named.sort_unstable();
             for (key, r) in named {
-                let Some(index) = starts.get(m).and_then(|s| enclosing(s, key.start)) else {
+                let Some(index) = g.starts.get(m).and_then(|s| enclosing(s, key.start)) else {
                     continue;
                 };
-                let Some(&from) = node_of.get(&(ModuleId(m), index)) else {
+                let Some(&from) = g.node_of.get(&(ModuleId(m), index)) else {
                     continue;
                 };
                 match r.origin {
                     Origin::Module(other) => {
-                        if let Some(&to) = node_of.get(&(other, r.index)) {
-                            edges[from].push(to);
+                        if let Some(&to) = g.node_of.get(&(other, r.index)) {
+                            g.edges[from].push(to);
                         }
                     }
                     Origin::Std(_) => {
                         if let ItemSig::Fn(sig) = self.sig(r) {
-                            effects[from] = effects[from].union(sig.traits.effects);
-                            tools[from].extend(sig.traits.tools.iter().cloned());
+                            g.effects[from] = g.effects[from].union(sig.traits.effects);
+                            g.tools[from].extend(sig.traits.tools.iter().cloned());
                         }
                     }
                 }
             }
         }
+    }
+
+    /// Places what the checker recorded while it ran (value uses, harness calls, quote
+    /// parameters, trust sites and loads) on the items that hold it.
+    fn place_records(&mut self, g: &mut Graph, out: &mut Results) {
         let mut records = std::mem::take(&mut self.records);
         // The authored rules read these after the analysis.
         self.records.main_calls = std::mem::take(&mut records.main_calls);
+        // The obligation check reads the harness calls after the analysis (R-HL/R6).
+        self.records
+            .harness_calls
+            .clone_from(&records.harness_calls);
         out.value_uses = std::mem::take(&mut records.value_uses)
             .into_iter()
             .map(|(m, span, r, targs)| {
@@ -286,25 +314,21 @@ impl Checker<'_> {
         records
             .loads
             .dedup_by_key(|(m, span, _)| (*m, span.start, span.end));
-        let node = |module: ModuleId, at: usize| {
-            enclosing(starts.get(module.0)?, at)
-                .and_then(|index| node_of.get(&(module, index)).map(|n| (*n, index)))
-        };
         for (module, span) in &records.harness_calls {
-            if let Some((from, _)) = node(*module, span.start) {
-                effects[from] = Effects::ALL;
+            if let Some((from, _)) = g.node(*module, span.start) {
+                g.effects[from] = Effects::ALL;
             }
         }
         for (module, span, bit) in &records.quote_params {
-            if let Some((from, _)) = node(*module, span.start) {
-                quote_generic[from] |= bit;
+            if let Some((from, _)) = g.node(*module, span.start) {
+                g.quote_generic[from] |= bit;
             }
         }
         for (module, span, kind, ty, reason) in records.trust_sites {
-            let Some((from, item)) = node(module, span.start) else {
+            let Some((from, item)) = g.node(module, span.start) else {
                 continue;
             };
-            sites[from].insert(out.trust_sites.len());
+            g.sites[from].insert(out.trust_sites.len());
             out.trust_sites.push(TrustSite {
                 kind,
                 module,
@@ -315,10 +339,10 @@ impl Checker<'_> {
             });
         }
         for (module, span, name) in records.loads {
-            let Some((from, item)) = node(module, span.start) else {
+            let Some((from, item)) = g.node(module, span.start) else {
                 continue;
             };
-            loads[from].insert(out.loads.len());
+            g.loads[from].insert(out.loads.len());
             out.loads.push(Load {
                 module,
                 span,
@@ -326,66 +350,30 @@ impl Checker<'_> {
                 name,
             });
         }
-        for e in &mut edges {
-            e.sort_unstable();
-            e.dedup();
-        }
+    }
+
+    /// Each item's summary: its closed effects, tools and quote reach, and the trust sites and
+    /// loads it reaches (all of them past the work bound).
+    fn summarise(&self, mut g: Graph, mut out: Results) -> Results {
+        self.close_quote_reach(&mut g);
+        let n = g.nodes.len();
         let final_sites: Vec<Arc<[usize]>>;
         let final_loads: Vec<Arc<[usize]>>;
-        let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for (from, to) in edges.iter().enumerate() {
-            for t in to {
-                callers[*t].push(from);
-            }
-        }
-        // Effects and tools: few kinds, so each item's set grows a bounded number of times.
-        let mut work: Vec<usize> = (0..n).collect();
-        while let Some(i) = work.pop() {
-            for &c in &callers[i] {
-                let before = (effects[c], tools[c].len());
-                effects[c] = effects[c].union(effects[i]);
-                let add: Vec<String> = tools[i].difference(&tools[c]).cloned().collect();
-                tools[c].extend(add);
-                if (effects[c], tools[c].len()) != before {
-                    work.push(c);
-                }
-            }
-        }
-        // Quote-restoring reach: a generic caller of a declaration that reaches one does too (a
-        // declaration without type parameters cannot carry one forward).
-        let generic: Vec<bool> = nodes
-            .iter()
-            .map(|(m, index)| {
-                matches!(
-                    self.sig(ItemRef { origin: Origin::Module(*m), index: *index }),
-                    ItemSig::Fn(sig) if !sig.type_params.is_empty()
-                )
-            })
-            .collect();
-        let mut work: Vec<usize> = (0..n).filter(|i| quote_generic[*i] != 0).collect();
-        while let Some(i) = work.pop() {
-            for &c in &callers[i] {
-                if generic[c] && quote_generic[c] | quote_generic[i] != quote_generic[c] {
-                    quote_generic[c] |= quote_generic[i];
-                    work.push(c);
-                }
-            }
-        }
         // Trust sites and loads: over the strongly connected components of the call graph,
         // callees first, each component's set is its members' own and its callees' sets,
         // within a work bound.
-        let (comp_sites, comp_loads, comp_of) = components(&edges, &sites, &loads, &mut out);
+        let comps = components(&g.edges, &g.sites, &g.loads, &mut out);
         if out.approximate {
             let all_sites: Arc<[usize]> = (0..out.trust_sites.len()).collect();
             let all_loads: Arc<[usize]> = (0..out.loads.len()).collect();
             final_sites = vec![all_sites; n];
             final_loads = vec![all_loads; n];
         } else {
-            final_sites = comp_of.iter().map(|c| comp_sites[*c].clone()).collect();
-            final_loads = comp_of.iter().map(|c| comp_loads[*c].clone()).collect();
+            final_sites = comps.of.iter().map(|c| comps.sites[*c].clone()).collect();
+            final_loads = comps.of.iter().map(|c| comps.loads[*c].clone()).collect();
         }
-        for (i, (module, index)) in nodes.iter().enumerate() {
-            let item = &self.loaded.modules[module.0].ast.items[*index];
+        for (i, (module, index)) in g.nodes.iter().enumerate() {
+            let item = &self.module(*module).ast.items[*index];
             if matches!(
                 item.kind,
                 ItemKind::Import(_) | ItemKind::Type(_) | ItemKind::Enum(_)
@@ -395,102 +383,149 @@ impl Checker<'_> {
             out.summaries.insert(
                 (*module, *index),
                 Summary {
-                    effects: effects[i],
-                    tools: tools[i].iter().cloned().collect(),
+                    effects: g.effects[i],
+                    tools: g.tools[i].iter().cloned().collect(),
                     trust_sites: final_sites[i].clone(),
                     loads: final_loads[i].clone(),
-                    quote_generic: quote_generic[i],
+                    quote_generic: g.quote_generic[i],
                 },
             );
         }
         out
     }
+
+    /// Quote-restoring reach: a generic caller of a declaration that reaches one does too (a
+    /// declaration without type parameters cannot carry one forward).
+    fn close_quote_reach(&self, g: &mut Graph) {
+        let generic: Vec<bool> = g
+            .nodes
+            .iter()
+            .map(|(m, index)| {
+                matches!(
+                    self.sig(ItemRef { origin: Origin::Module(*m), index: *index }),
+                    ItemSig::Fn(sig) if !sig.type_params.is_empty()
+                )
+            })
+            .collect();
+        let callers = g.callers();
+        let mut work: Vec<usize> = (0..g.nodes.len())
+            .filter(|i| g.quote_generic[*i] != 0)
+            .collect();
+        while let Some(i) = work.pop() {
+            for &c in &callers[i] {
+                if generic[c] && g.quote_generic[c] | g.quote_generic[i] != g.quote_generic[c] {
+                    g.quote_generic[c] |= g.quote_generic[i];
+                    work.push(c);
+                }
+            }
+        }
+    }
 }
 
-/// Per strongly connected component of the call graph (Tarjan's algorithm, iterative, which
-/// emits each component after every component it reaches): the sites and loads it reaches,
-/// and each node's component. Past [`MAX_SITE_WORK`] entries, `out.approximate` is set.
-#[allow(clippy::type_complexity, reason = "three parallel results")]
+/// The call graph under construction: an item is a node, an item naming another is an edge,
+/// and each node carries what it does itself.
+struct Graph {
+    nodes: Vec<(ModuleId, usize)>,
+    node_of: HashMap<(ModuleId, usize), usize>,
+    /// Each module's item start offsets with the item's index, sorted.
+    starts: Vec<Vec<(usize, usize)>>,
+    effects: Vec<Effects>,
+    tools: Vec<BTreeSet<String>>,
+    sites: Vec<BTreeSet<usize>>,
+    loads: Vec<BTreeSet<usize>>,
+    edges: Vec<Vec<usize>>,
+    quote_generic: Vec<u8>,
+}
+
+impl Graph {
+    /// The node and item index of the item of `module` whose span holds offset `at`.
+    fn node(&self, module: ModuleId, at: usize) -> Option<(usize, usize)> {
+        enclosing(self.starts.get(module.0)?, at)
+            .and_then(|index| self.node_of.get(&(module, index)).map(|n| (*n, index)))
+    }
+
+    /// For each node, the nodes that name it.
+    fn callers(&self) -> Vec<Vec<usize>> {
+        let mut callers: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
+        for (from, to) in self.edges.iter().enumerate() {
+            for t in to {
+                callers[*t].push(from);
+            }
+        }
+        callers
+    }
+
+    /// Sorts the edges and closes the effects and tools over them: few kinds, so each item's
+    /// set grows a bounded number of times.
+    fn close(&mut self) {
+        for e in &mut self.edges {
+            e.sort_unstable();
+            e.dedup();
+        }
+        let callers = self.callers();
+        let mut work: Vec<usize> = (0..self.nodes.len()).collect();
+        while let Some(i) = work.pop() {
+            for &c in &callers[i] {
+                let before = (self.effects[c], self.tools[c].len());
+                self.effects[c] = self.effects[c].union(self.effects[i]);
+                let add: Vec<String> = self.tools[i].difference(&self.tools[c]).cloned().collect();
+                self.tools[c].extend(add);
+                if (self.effects[c], self.tools[c].len()) != before {
+                    work.push(c);
+                }
+            }
+        }
+    }
+}
+
+/// The strongly connected components of the call graph, each with the trust sites and loads it
+/// reaches, and each node's component.
+struct Components {
+    sites: Vec<Arc<[usize]>>,
+    loads: Vec<Arc<[usize]>>,
+    of: Vec<usize>,
+}
+
+/// Per strongly connected component of the call graph (callees first): the sites and loads it
+/// reaches, and each node's component. Past [`MAX_SITE_WORK`] entries, `out.approximate` is set.
 fn components(
     edges: &[Vec<usize>],
     sites: &[BTreeSet<usize>],
     loads: &[BTreeSet<usize>],
     out: &mut Results,
-) -> (Vec<Arc<[usize]>>, Vec<Arc<[usize]>>, Vec<usize>) {
-    let n = edges.len();
-    let (mut index, mut low) = (vec![usize::MAX; n], vec![0usize; n]);
-    let (mut on_stack, mut stack) = (vec![false; n], Vec::new());
-    let mut comp_of = vec![usize::MAX; n];
-    let mut comp_sites: Vec<Arc<[usize]>> = Vec::new();
-    let mut comp_loads: Vec<Arc<[usize]>> = Vec::new();
-    let mut next = 0usize;
+) -> Components {
+    let mut found = Components {
+        sites: Vec::new(),
+        loads: Vec::new(),
+        of: vec![usize::MAX; edges.len()],
+    };
     let mut spent = 0usize;
-    for root in 0..n {
-        if index[root] != usize::MAX {
-            continue;
+    for (id, members) in crate::scc::components(edges).iter().enumerate() {
+        for &w in members {
+            found.of[w] = id;
         }
-        let mut frames: Vec<(usize, usize)> = vec![(root, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (v, ref mut edge)) = frames.last_mut() {
-            if let Some(&w) = edges[v].get(*edge) {
-                *edge += 1;
-                if index[w] == usize::MAX {
-                    index[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    frames.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(parent, _)) = frames.last() {
-                low[parent] = low[parent].min(low[v]);
-            }
-            if low[v] != index[v] {
-                continue;
-            }
-            let id = comp_sites.len();
-            let mut members = Vec::new();
-            while let Some(w) = stack.pop() {
-                on_stack[w] = false;
-                comp_of[w] = id;
-                members.push(w);
-                if w == v {
-                    break;
-                }
-            }
-            let (mut s, mut l): (BTreeSet<usize>, BTreeSet<usize>) =
-                (BTreeSet::new(), BTreeSet::new());
-            for &m in &members {
-                s.extend(sites[m].iter().copied());
-                l.extend(loads[m].iter().copied());
-                for &w in &edges[m] {
-                    let c = comp_of[w];
-                    if c != id && c != usize::MAX && !out.approximate {
-                        spent += comp_sites[c].len() + comp_loads[c].len() + 1;
-                        if spent > MAX_SITE_WORK {
-                            out.approximate = true;
-                        }
-                        s.extend(comp_sites[c].iter().copied());
-                        l.extend(comp_loads[c].iter().copied());
+        let (mut s, mut l): (BTreeSet<usize>, BTreeSet<usize>) = (BTreeSet::new(), BTreeSet::new());
+        for &m in members {
+            s.extend(sites[m].iter().copied());
+            l.extend(loads[m].iter().copied());
+            for &w in &edges[m] {
+                let c = found.of[w];
+                if c != id && c != usize::MAX && !out.approximate {
+                    spent += found.sites[c].len() + found.loads[c].len() + 1;
+                    if spent > MAX_SITE_WORK {
+                        out.approximate = true;
                     }
+                    s.extend(found.sites[c].iter().copied());
+                    l.extend(found.loads[c].iter().copied());
                 }
             }
-            if out.approximate {
-                s.clear();
-                l.clear();
-            }
-            comp_sites.push(s.into_iter().collect());
-            comp_loads.push(l.into_iter().collect());
         }
+        if out.approximate {
+            s.clear();
+            l.clear();
+        }
+        found.sites.push(s.into_iter().collect());
+        found.loads.push(l.into_iter().collect());
     }
-    (comp_sites, comp_loads, comp_of)
+    found
 }

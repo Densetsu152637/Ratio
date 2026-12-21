@@ -158,6 +158,9 @@ pub struct Card {
     pub structured: Structured,
     /// Whether the backend gives token log probabilities.
     pub logprobs: bool,
+    /// Whether the backend can enforce a hard cap on reasoning tokens
+    /// (`thinking.budget_tokens`, `HOST_API_VERSION` 6). `false`: the cap is advisory there.
+    pub thinking_cap: bool,
 }
 
 /// The default reply floor (`ratio.limits.min_reply_tokens`, chapter 07).
@@ -649,6 +652,76 @@ impl Ledgers {
     }
 }
 
+/// What a path leaves for a call's output: the room every ledger covers after the input, the
+/// first ledger that cannot cover the input itself, and the ledger that binds the room.
+struct Room {
+    out: Option<u64>,
+    short: Option<(BudgetKind, u32)>,
+    binding: Option<(BudgetKind, u32)>,
+}
+
+impl Tree {
+    /// The prices `call` is charged at; a hosted model without prices is refused under any cost
+    /// cap on the path.
+    fn prices_for(&self, path: &[u32], call: &ModelCall) -> Result<Prices, Admission> {
+        let prices = if call.card.local {
+            Some(Prices::default())
+        } else {
+            call.card.prices
+        };
+        if let Some(p) = prices {
+            return Ok(p);
+        }
+        match path.iter().find(|&&i| self.node(i).caps.cost.is_some()) {
+            Some(&i) => Err(Admission::Refused(Refused {
+                which: BudgetKind::Cost,
+                node: self.id(i),
+            })),
+            None => Ok(Prices::default()),
+        }
+    }
+
+    fn room_along(&self, path: &[u32], input: u64, in_cost: u64, out_price: u64) -> Room {
+        let mut r = Room {
+            out: None,
+            short: None,
+            binding: None,
+        };
+        for &i in path {
+            if let Some(avail) = self.avail(i, BudgetKind::Tokens) {
+                match avail.checked_sub(input) {
+                    Some(out) => r.bind(out, BudgetKind::Tokens, i),
+                    None => {
+                        r.short.get_or_insert((BudgetKind::Tokens, i));
+                    }
+                }
+            }
+            if let Some(avail) = self.avail(i, BudgetKind::Cost) {
+                match avail.checked_sub(in_cost) {
+                    Some(left) => {
+                        if let Some(out) = tokens_for(left, out_price) {
+                            r.bind(out, BudgetKind::Cost, i);
+                        }
+                    }
+                    None => {
+                        r.short.get_or_insert((BudgetKind::Cost, i));
+                    }
+                }
+            }
+        }
+        r
+    }
+}
+
+impl Room {
+    fn bind(&mut self, out: u64, kind: BudgetKind, i: u32) {
+        if self.out.is_none_or(|r| out < r) {
+            self.out = Some(out);
+            self.binding = Some((kind, i));
+        }
+    }
+}
+
 impl Tree {
     /// What admitting `call` on `node` would do: the path, the amounts to hold and the
     /// effective `max_tokens`, or the wait or refusal (see the module documentation).
@@ -664,23 +737,7 @@ impl Tree {
                 node,
             }));
         };
-        let prices = if call.card.local {
-            Some(Prices::default())
-        } else {
-            call.card.prices
-        };
-        let prices = if let Some(p) = prices {
-            p
-        } else {
-            // A hosted model without prices: refused under any cost cap on the path.
-            if let Some(&i) = path.iter().find(|&&i| t.node(i).caps.cost.is_some()) {
-                return Err(Admission::Refused(Refused {
-                    which: BudgetKind::Cost,
-                    node: t.id(i),
-                }));
-            }
-            Prices::default()
-        };
+        let prices = t.prices_for(&path, call)?;
         if let Some(i) = t.short_of_one(&path, BudgetKind::ModelCalls) {
             return Err(Admission::Refused(Refused {
                 which: BudgetKind::ModelCalls,
@@ -688,41 +745,11 @@ impl Tree {
             }));
         }
         let in_cost = cost_of(call.input, prices.input);
-        // The output every ledger can cover after the input, the ledger that binds it, and
-        // the first ledger that cannot cover the input itself.
-        let mut room: Option<u64> = None;
-        let mut short: Option<(BudgetKind, u32)> = None;
-        let mut binding: Option<(BudgetKind, u32)> = None;
-        for &i in &path {
-            if let Some(avail) = t.avail(i, BudgetKind::Tokens) {
-                match avail.checked_sub(call.input) {
-                    Some(out) => {
-                        if room.is_none_or(|r| out < r) {
-                            room = Some(out);
-                            binding = Some((BudgetKind::Tokens, i));
-                        }
-                    }
-                    None => {
-                        short.get_or_insert((BudgetKind::Tokens, i));
-                    }
-                }
-            }
-            if let Some(avail) = t.avail(i, BudgetKind::Cost) {
-                match avail.checked_sub(in_cost) {
-                    Some(left) => {
-                        if let Some(out) = tokens_for(left, prices.output)
-                            && room.is_none_or(|r| out < r)
-                        {
-                            room = Some(out);
-                            binding = Some((BudgetKind::Cost, i));
-                        }
-                    }
-                    None => {
-                        short.get_or_insert((BudgetKind::Cost, i));
-                    }
-                }
-            }
-        }
+        let Room {
+            out: room,
+            short,
+            binding,
+        } = t.room_along(&path, call.input, in_cost, prices.output);
         let model_max = call
             .card
             .max_output

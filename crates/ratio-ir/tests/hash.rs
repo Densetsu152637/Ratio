@@ -254,3 +254,70 @@ fn enum_type_parameters_are_in_the_form_in_declared_order() {
         ratio_check::sha256(ba.as_bytes())
     );
 }
+
+/// A `tool` declaration is versioned (R-HL/S1): its name, its description and turning a
+/// harness into a tool each change the package's IR hash and closure hash; a package with no
+/// tool keeps the hash it had (the kind is additive).
+#[test]
+fn a_tools_declaration_is_in_the_hash() {
+    let hashes = |src: &str| {
+        let p = lower(src);
+        (p.packages[0].hash, p.packages[0].closure_hash)
+    };
+    let harness = hashes("pub harness find(x: Int) -> Int { x }");
+    let tool = hashes("pub tool find(x: Int) -> Int { x }");
+    let renamed = hashes("pub tool seek(x: Int) -> Int { x }");
+    let described = hashes("/// Finds x.\npub tool find(x: Int) -> Int { x }");
+    let redescribed = hashes("/// Finds y.\npub tool find(x: Int) -> Int { x }");
+    let all = [harness, tool, renamed, described, redescribed];
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert_ne!(a.0, b.0, "IR hash");
+            assert_ne!(a.1, b.1, "closure hash");
+        }
+    }
+    // The canonical form names the kind only for a tool.
+    let text = |src: &str| canon::canonical_text(&lower(src), 0).unwrap_or_default();
+    assert!(!text("pub harness find(x: Int) -> Int { x }").contains("(tool "));
+    assert!(
+        text("/// Finds x.\npub tool find(x: Int) -> Int { x }")
+            .contains(r#"(tool "ratio__app__find" "Finds x.")"#)
+    );
+}
+
+/// Obligations and invariants are versioned (R-HL/R6): adding an obligation, changing its
+/// pinned arguments, editing its check's body and adding `@invariant` each change the package's
+/// IR hash and closure hash; a package with no guarantee writes no `guarantee` line.
+#[test]
+fn obligations_and_invariants_are_in_the_hash() {
+    let check = "fn ok(p: Str) -> Bool { not text.is_empty(p) }\n";
+    let plain = check.to_owned();
+    let obliged = format!("obligation before(run_command) requires ok(p)\n{check}");
+    let other_args = format!("obligation before(run_command) requires ok(q)\n{check}");
+    let other_body =
+        "obligation before(run_command) requires ok(p)\nfn ok(p: Str) -> Bool { true }\n"
+            .to_owned();
+    let invariant = format!("@invariant\n{check}");
+    let hashes = |src: &str| {
+        let p = lower(src);
+        (p.packages[0].hash, p.packages[0].closure_hash)
+    };
+    let all: Vec<_> = [&plain, &obliged, &other_args, &other_body, &invariant]
+        .into_iter()
+        .map(|s| hashes(s))
+        .collect();
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            assert_ne!(a.0, b.0, "IR hash");
+            assert_ne!(a.1, b.1, "closure hash");
+        }
+    }
+    let text = |src: &str| canon::canonical_text(&lower(src), 0).unwrap_or_default();
+    assert!(!text(&plain).contains("guarantee "));
+    assert!(
+        text(&obliged)
+            .contains(r#"guarantee obligation "main.ratio::before(run_command) requires ok(p)" "#),
+        "{}",
+        text(&obliged)
+    );
+}

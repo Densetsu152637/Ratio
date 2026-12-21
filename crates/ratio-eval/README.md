@@ -546,7 +546,7 @@ refused (`Repeated`, or `Unknown` when it names no parameter), escaped spellings
 
 ## The host, the scheduler and the tape (stage 11a)
 
-**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 5 since R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
+**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 8 since R-HL/S8, which carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`; the interpreter's half and the reference store are in [`src/commitments/`](src/commitments/mod.rs), tested in `tests/commitments.rs`); 7, R-HL/S1, which carries Ratio tools (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`, a dispatch's `answered` results; the offering and routing are in [`src/ratio_tools.rs`](src/ratio_tools.rs), tested in `tests/ratio_tools.rs`); 6, R-TC, which carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`); 5, R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
 the interpreter: model calls (`generate`, `embed`, `count_tokens`, `resolve_model`), tool calls
 (`call_tool`, `tool_class`, `is_secret_path`, `source_labels`), conversations (`conversation`,
 `conversation_digest`, `conversation_labels`, `chat`), frames (`open_frame`, `close_frame`), the engine's operations
@@ -673,7 +673,7 @@ first runs the call, a session stop drains). A host supplies a `Fixture`; `Scrip
 `ScriptedHost`'s. The scheduler's own cancellation cases (race and the fence, re-parenting,
 `defer`, a command killed by its timeout but not by a race) are `tests/scheduler.rs`.
 
-**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 9 since a model's tool calls (on a `model.chat` entry) and typed tool results (`{ tool_results: [...] }`) are taped, a version 8 tape still reading and replaying; 8 since a plain `model.chat` is taped as the host's reply facts (text, usage, finish) and the `ModelReply` is built from them live and in replay; 7, slice X, which added the `select` event of a `model.examples`' choice (`src/model/examples.rs`: pools are verified, one `model.embed` per pool and per query, the cosine of `vec.cosine`, the choice compared in replay); 6, slice C, added the `fit` event of a `model.fit`'s decision; 5, slice D, added the card's decoding capabilities to `admit`, the mechanism to model entries and `count` entries; 4, slice R, added the `cap` event of a cascade's `budget` node; 3, stage 12, added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
+**The tape** ([`src/tape/`](src/tape/mod.rs), `TAPE_VERSION` 10 since an enum value in a host answer is taped by its enum's and variant's names (`["e","PendingKind","steering"]`) and rebuilt in the program on replay, an answer that cannot be written failing the turn, versions 8 and 9 still reading; 9 since a model's tool calls (on a `model.chat` entry) and typed tool results (`{ tool_results: [...] }`) are taped, a version 8 tape still reading and replaying; 8 since a plain `model.chat` is taped as the host's reply facts (text, usage, finish) and the `ModelReply` is built from them live and in replay; 7, slice X, which added the `select` event of a `model.examples`' choice (`src/model/examples.rs`: pools are verified, one `model.embed` per pool and per query, the cosine of `vec.cosine`, the choice compared in replay); 6, slice C, added the `fit` event of a `model.fit`'s decision; 5, slice D, added the card's decoding capabilities to `admit`, the mechanism to model entries and `count` entries; 4, slice R, added the `cap` event of a cascade's `budget` node; 3, stage 12, added streamed entries and the entry's system prompt, its kind and digest) is a JSON Lines file
 (uncompressed: `.jsonl.zst` compression is the host's, applied to the file): a header (tape and
 IR versions, the library version, the mode, the turn's seed, the session frame's caps and
 width), blob lines (a body above 1 KiB, once, named by its BLAKE3 digest; in a headless tape a
@@ -728,7 +728,8 @@ end. Any failure raises `Replay`.
 Stage 11b runs the rest of chapter 06's `control` (`par_fold`; single-flight `cached`, `memo`
 and `once`; `retry`, `fallback`, `ensure`, `cancelled`, `budget_left`, `spent`), `rand`, `time`
 and package `state` ([`src/control/`](src/control/mod.rs); the machine's half in
-[`src/machine/control.rs`](src/machine/control.rs), the scheduler's in
+[`src/machine/control.rs`](src/machine/control.rs) and its siblings `random`, `clock`, `retry`,
+`cache`, `package_state` and `fold`, the scheduler's in
 [`src/driver/control.rs`](src/driver/control.rs)). None of them reaches a host. The machine
 answers `rand`, `state`, `cancelled()` and makes `memo`'s function values; it suspends with
 `Suspend::Control` (opaque to hosts) for a cache lookup, a clock or budget reading and a wait,
@@ -1005,9 +1006,20 @@ Replay checks the program's `budget` against the `cap` event and takes the node'
 `carry: true` adds the rejected candidate's reply, framed as data, to the next tier's prompt.
 Tests: `tests/cascade.rs`.
 
-**Not in this stage** (it needs the engine's tool loop, stage 13): `model.loop` raises
-`Unsupported`; `model.chat` reaches `Host::chat` and returns the reply text.
-`think.scratchpad`, `think.note` and `think.notes` arrive with a later stage
+**`model.loop`** ([`src/model/agent.rs`](src/model/agent.rs), R-LOOP) is a task over the
+host API 5 seams: each step makes `model.chat(conv, tools, opts)` and, for a reply with tool
+calls, `tools.dispatch_all(conv, calls, concurrent)` as plain host calls at the loop's call
+site (`TaskStep::Host`), so each is admitted, permission-checked, guarded and taped as the
+written-out call and a replay drives the loop from those entries. It ends on a reply without
+calls (`done`) unless `context.pending(conv)` (asked then, as `std:default`'s `run` does) holds a
+steering message, which keeps it going for another step; when `until` holds after a step that
+dispatched calls (`until`); or after `max_steps` model calls (`max_steps`, the last step's calls
+answered). A host builds the enum
+values engine reads return (`session.info`, `session.plan`, `context.pending`) with
+`Prepared::enum_value`; every prelude enum is in every prepared program. Tests:
+`tests/model_loop.rs` (including Imperium's Aedile harness as a fixture).
+
+**Not in this stage:** `think.scratchpad`, `think.note` and `think.notes` arrive with a later stage
 (`Unsupported`). `think.clarify` and the engine reads (`window`, `resolve`, `list`, `current`,
 `can_reason`, and `model.count_tokens` of a conversation) are host operations.
 

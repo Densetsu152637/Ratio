@@ -29,6 +29,8 @@
 //!          | (const NAME TYPE EXPR) | (fn NAME [P …] [PARAM …] RET BODY)
 //!          | (harness NAME [PARAM …] RET CONFIG BODY) | (prompt NAME [PARAM …] PROMPT-BODY)
 //!          | (state TYPE EXPR) | (test STR BLOCK)
+//!          | (obligation FORM [[NAME …] …] [ROLES …] NAME [(arg NAME EXPR) …])
+//!            FORM = before | dominates   ROLES = - | [(arg NAME EXPR) …]
 //! body     = BLOCK | (where BLOCK BLOCK)     (an item body with its `where` block)
 //! path     = (file STR) | (source SOURCE [[NAME …] …] VERSION)
 //! variant  = (variant NAME FIELDS)       FIELDS = - | [FIELD-TYPE …]
@@ -256,6 +258,19 @@ impl Dump {
             ItemKind::Prompt(decl) => self.prompt_decl(decl),
             ItemKind::State(decl) => self.state_decl(decl),
             ItemKind::Test(decl) => self.test_decl(decl),
+            ItemKind::Obligation(decl) => self.node("obligation", |d| {
+                d.atom(if decl.dominates {
+                    "dominates"
+                } else {
+                    "before"
+                });
+                d.seq(&decl.kinds, |d, path| d.names(path));
+                d.seq(&decl.roles, |d, role| {
+                    d.opt(role.as_ref(), |d, args| d.seq(args, Self::arg));
+                });
+                d.name(&decl.check);
+                d.seq(&decl.args, Self::arg);
+            }),
         }
     }
 
@@ -329,7 +344,7 @@ impl Dump {
     }
 
     fn harness_decl(&mut self, decl: &HarnessDecl) {
-        self.node("harness", |d| {
+        self.node(if decl.tool { "tool" } else { "harness" }, |d| {
             d.name(&decl.name);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
@@ -535,10 +550,6 @@ impl Dump {
         }
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one arm per expression form, in the order of the AST"
-    )]
     fn expr_inner(&mut self, expr: &Expr) {
         match &expr.kind {
             ExprKind::Error => self.node("error", |_| {}),
@@ -553,6 +564,27 @@ impl Dump {
                 d.record(fields);
             }),
             ExprKind::Block(block) => self.block(block),
+            ExprKind::Placeholder => self.node("hole", |_| {}),
+            ExprKind::Implicit { body, .. } => self.node("implicit", |d| d.expr(body)),
+            ExprKind::Receiver => self.node("stage", |_| {}),
+            ExprKind::Propagate(value) => self.node("propagate", |d| d.expr(value)),
+            ExprKind::Comprehension { element, clauses } => self.node("comp", |d| {
+                d.expr(element);
+                d.seq(clauses, |d, clause| match &clause.kind {
+                    CompClauseKind::For { pattern, iter } => d.node("comp-for", |d| {
+                        d.pattern(pattern);
+                        d.expr(iter);
+                    }),
+                    CompClauseKind::If(cond) => d.node("comp-if", |d| d.expr(cond)),
+                });
+            }),
+            kind => self.expr_operator(kind),
+        }
+    }
+
+    /// Operators, calls and postfix forms.
+    fn expr_operator(&mut self, kind: &ExprKind) {
+        match kind {
             ExprKind::Unary { op, operand } => {
                 let tag = match op {
                     UnaryOp::Neg => "neg",
@@ -590,6 +622,13 @@ impl Dump {
                 d.expr(call);
                 d.record(config);
             }),
+            kind => self.expr_control(kind),
+        }
+    }
+
+    /// Control flow and concurrency forms.
+    fn expr_control(&mut self, kind: &ExprKind) {
+        match kind {
             ExprKind::If { cond, then, else_ } => self.node("if", |d| {
                 d.condition(cond);
                 d.block(then);
@@ -646,6 +685,13 @@ impl Dump {
                 d.block(body);
             }),
             ExprKind::Do(body) => self.node("do", |d| d.block(body)),
+            kind => self.expr_scoped(kind),
+        }
+    }
+
+    /// Scoped configuration, function-like forms and jumps.
+    fn expr_scoped(&mut self, kind: &ExprKind) {
+        match kind {
             ExprKind::Closure { params, body } => self.node("closure", |d| {
                 d.seq(params, |d, param| {
                     d.node("cparam", |d| {
@@ -669,20 +715,39 @@ impl Dump {
             }),
             ExprKind::Continue => self.node("continue", |_| {}),
             ExprKind::Raise(value) => self.node("raise", |d| d.expr(value)),
-            ExprKind::Comprehension { element, clauses } => self.node("comp", |d| {
-                d.expr(element);
-                d.seq(clauses, |d, clause| match &clause.kind {
-                    CompClauseKind::For { pattern, iter } => d.node("comp-for", |d| {
-                        d.pattern(pattern);
-                        d.expr(iter);
-                    }),
-                    CompClauseKind::If(cond) => d.node("comp-if", |d| d.expr(cond)),
-                });
-            }),
-            ExprKind::Placeholder => self.node("hole", |_| {}),
-            ExprKind::Implicit { body, .. } => self.node("implicit", |d| d.expr(body)),
-            ExprKind::Receiver => self.node("stage", |_| {}),
-            ExprKind::Propagate(value) => self.node("propagate", |d| d.expr(value)),
+            // Printed by the other tiers; listed so a new form fails to compile.
+            ExprKind::Error
+            | ExprKind::Lit(_)
+            | ExprKind::Name(_)
+            | ExprKind::Paren(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::List(_)
+            | ExprKind::Record(_)
+            | ExprKind::Variant { .. }
+            | ExprKind::Block(_)
+            | ExprKind::Placeholder
+            | ExprKind::Implicit { .. }
+            | ExprKind::Receiver
+            | ExprKind::Propagate(_)
+            | ExprKind::Comprehension { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::Member { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::WithOverride { .. }
+            | ExprKind::If { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::For { .. }
+            | ExprKind::While { .. }
+            | ExprKind::Loop(_)
+            | ExprKind::Repeat { .. }
+            | ExprKind::Try { .. }
+            | ExprKind::Par(_)
+            | ExprKind::Race(_)
+            | ExprKind::WithTimeout { .. }
+            | ExprKind::With { .. }
+            | ExprKind::Do(_) => {}
         }
     }
 
