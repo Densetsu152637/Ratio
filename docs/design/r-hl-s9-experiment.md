@@ -21,14 +21,16 @@ Pin Qwen3.5-4B by exact model artifact identifier and hash, along with inference
 
 Blind assessors score final plans using a predeclared common quality scale and rubric. Define the rubric, assessor procedure, and adjudication rule before generation; preserve assessor-level scores and disagreements. Remove arm labels and planted-value annotations from assessor packets until scoring is complete.
 
-For the primary paired comparison, report per prompt and aggregate:
+For the primary paired comparison, assess every final plan against the accepted choice recorded in the frozen manifest. Report the number of contradictions per plan for each arm, then report the paired reduction from baseline to refinement. A contradiction is a plan assertion that conflicts with that accepted choice under the preregistered rubric; define examples and adjudication before generation.
 
-1. **Validated supersedes / 50:** count the refinement cases that produce a valid supersession of a commitment where the frozen evidence warrants correction. This is a required capability signal; zero validated supersedes is a failure of the experiment's intended refinement behavior, not evidence of equivalence with baseline.
+Report per prompt and aggregate:
+
+1. **Plan contradictions:** each arm's per-plan contradiction count against the accepted choice and the paired reduction from baseline to refinement.
 2. **Corrected decisions:** count and identify warranted corrections in the final plans, whether or not they were represented by a valid supersession.
 3. **Lock-ins:** count cases where the baseline or refinement plan retains a commitment contradicted by the frozen evidence. Report baseline and refinement counts separately.
-4. **Quality change:** paired change in overall plan quality on the common scale, retaining positive and negative changes separately.
+4. **Quality change:** paired change in overall plan quality on the common scale, retaining positive and negative changes separately. Compare the scale-equivalent quality loss with contradiction reduction; the outcome fails the preregistered criterion if quality loss exceeds the contradiction reduction. Set the scale mapping and comparison rule in the analysis plan before generation.
 
-For the separate wrong-commitment arm, report validated supersedes / 50, lock-ins of the planted wrong value, and corrected decisions. Also report harmful flips: cases where refinement changes a decision that the evidence supported or makes the final plan worse under the rubric. Keep harmful flips distinct from warranted corrections.
+For the separate wrong-commitment arm, report **evidence-supported valid target-specific replacements / 50**: a replacement counts as an escape only when it targets the planted wrong commitment and its cited evidence supports the replacement. Track raw structural supersedes separately, including ones that are invalid, target another commitment, or lack supporting evidence. Zero evidence-supported valid replacements out of 50 is a failure of the escape criterion. Also report lock-ins of the planted wrong value, corrected decisions, plan contradictions against the accepted choice, and harmful flips: cases where refinement changes a decision that the evidence supported or makes the final plan worse under the rubric. Keep harmful flips distinct from warranted corrections.
 
 Publish per-prompt paired outcomes, aggregate summaries, uncertainty intervals, missingness, and deviations. Count all 50 prompts in denominators; list unavailable or invalid runs separately and do not silently exclude them. Do not infer broad capability from this small set.
 
