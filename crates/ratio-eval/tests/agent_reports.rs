@@ -51,6 +51,18 @@ fn fake(scope: Scope) -> Arc<ScriptedHost> {
     Arc::new(ScriptedHost::new("turn", scope))
 }
 
+fn degraded_events(p: &Prepared, host: &ScriptedHost) -> usize {
+    host.events()
+        .iter()
+        .filter(|event| {
+            event.args.iter().any(|(name, data)| {
+                &**name == "data"
+                    && ratio_eval::to_json_text(p, data).contains(r#""status":"degraded""#)
+            })
+        })
+        .count()
+}
+
 fn submissions(host: &ScriptedHost, replies: &[&str]) {
     host.op("agents.spawn_as", Ok(Value::text("task-1")));
     for reply in replies {
@@ -243,6 +255,8 @@ fn a_completed_report_replays_without_spawning_or_collecting_again() {
     let Outcome::Returned(expected) = ratio_eval::block_on(eval).outcome else {
         panic!("record")
     };
+    assert!(live.model_calls().is_empty(), "typed reports need no extraction");
+    assert_eq!(degraded_events(&p, &live), 0, "typed reports do not degrade");
 
     let other = fake(Scope::session());
     let tape = Arc::new(
@@ -270,6 +284,8 @@ fn a_completed_report_replays_without_spawning_or_collecting_again() {
         ratio_eval::to_json_text(&p, &expected)
     );
     assert!(other.operations().is_empty());
+    assert!(other.model_calls().is_empty(), "replay makes no extraction call");
+    assert_eq!(degraded_events(&p, &other), 0, "typed replay does not degrade");
 }
 
 #[test]
@@ -382,11 +398,6 @@ fn portable() -> Untrusted<Finding> {
         ["agents.delegate"]
     );
     assert_eq!(host.seen().len(), 1);
-    let degraded = host.events().iter().any(|event| {
-        event.args.iter().any(|(name, data)| {
-            &**name == "data"
-                && ratio_eval::to_json_text(&p, data).contains(r#""status":"degraded""#)
-        })
-    });
-    assert!(degraded);
+    assert_eq!(host.model_calls().len(), 1, "one extraction after the delegation");
+    assert_eq!(degraded_events(&p, &host), 1, "one fallback event");
 }
