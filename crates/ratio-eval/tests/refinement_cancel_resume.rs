@@ -19,7 +19,8 @@ use ratio_eval::frame::FrameCtx;
 use ratio_eval::host::{EffectKey, Host, Operation, ToolClass};
 use ratio_eval::scripted::Behaviour;
 use ratio_eval::tape::{
-    RecordMode, RecordOptions, Resolution, Resolver, ResumeOptions, TapeError, TapeHost, TapeSink,
+    RecordMode, RecordOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
+    TapeSink,
 };
 use ratio_eval::{CancelToken, Finished, Labels, Outcome, Prepared, Value};
 
