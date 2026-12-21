@@ -106,7 +106,7 @@ impl PrefixCursor {
         }) else {
             return false;
         };
-        self.pending.remove(&line);
+        self.pending.remove(line);
         self.advance(&branch_for_key(key));
         true
     }
@@ -165,9 +165,9 @@ pub(super) fn branch_for_key(key: &str) -> std::borrow::Cow<'_, str> {
     let mut boundary = path.len();
     while let Some((parent, segment)) = path[..boundary].rsplit_once('/') {
         if segment.starts_with('c')
-            && segment
-                .split_once('#')
-                .is_some_and(|(_, tail)| tail.contains(".b") || tail.ends_with(".fold"))
+            && segment.split_once('#').is_some_and(|(_, tail)| {
+                tail.contains(".b") || tail.strip_suffix(".fold").is_some()
+            })
         {
             boundary = parent.len();
         } else {

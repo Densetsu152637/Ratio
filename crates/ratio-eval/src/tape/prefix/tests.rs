@@ -31,7 +31,7 @@ fn valid_reissue_prefixes_keep_the_latest_verified_write_ahead_sequence() {
         let prefix = load_prefix(&tape(&events[..cut]), RecordMode::Default).expect("valid prefix");
         assert_eq!(prefix.last_sequence, (cut as u64).min(4));
         if cut == 0 || cut == events.len() {
-            assert!(prefix.open_calls.is_empty());
+            assert_eq!(prefix.open_calls, []);
         } else {
             assert_eq!(
                 prefix.open_calls,
@@ -79,8 +79,8 @@ fn prefix_verification_rejects_corruption_and_incompatible_headers() {
                 ISSUE,
                 RESUME,
                 &REISSUED.replace("reissued", "answered"),
-                &RESUME.replace("2", "4"),
-                &REISSUED.replace("3", "5"),
+                &RESUME.replace('2', "4"),
+                &REISSUED.replace('3', "5"),
                 ENTRY,
             ]),
             "has no new `admit` or `issue`",
@@ -90,7 +90,7 @@ fn prefix_verification_rejects_corruption_and_incompatible_headers() {
             "has no new `admit` or `issue`",
         ),
         (
-            tape(&[ISSUE, RESUME, &SECOND_ISSUE.replace("4", "3")]),
+            tape(&[ISSUE, RESUME, &SECOND_ISSUE.replace('4', "3")]),
             "issued twice",
         ),
         (
