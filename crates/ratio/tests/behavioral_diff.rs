@@ -83,6 +83,19 @@ fn review_ignores_whitespace() {
     assert_eq!(diff.groups[0].kind, GroupKind::InstructionText);
 }
 
+#[test]
+fn review_reports_an_effect_change_without_other_edits() {
+    let base = compile(SOURCE);
+    let patched = compile(&SOURCE.replace("model.generate", "model.generate_as::<Answer>"));
+    let diff = behavioral_diff(version(&base), version(&patched)).unwrap();
+    let effects = &diff.groups[1];
+    assert_eq!(effects.kind, GroupKind::Effects);
+    assert!(effects.removed.iter().any(|value| value.text == "model.generate"));
+    assert!(effects.added.iter().any(|value| value.text == "model.generate_as"));
+    assert!(!diff.is_empty());
+    assert!(!diff.protected_regions_touched());
+}
+
 const TUNED: &str = r#"
 meta { canary: "suite" }
 tune(evolvable) STEPS: Int in -10..=60 = -2

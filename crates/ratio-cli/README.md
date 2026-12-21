@@ -56,7 +56,8 @@ and `removed` and `added` arrays. Every candidate-controlled value is a
 `tuning` array holds effective overlay changes with tagged `name`, `before`,
 and `after` values. The report includes `empty` and
 `protected_regions_touched` booleans. Use the latter to identify changes to
-invariants or obligations for review.
+invariants or obligations for review. A candidate eligible for promotion must
+leave those regions unchanged.
 
 Exit status 0 means the comparison succeeded, even when it found changes.
 Status 1 means the comparison was refused. Status 2 indicates usage or I/O
