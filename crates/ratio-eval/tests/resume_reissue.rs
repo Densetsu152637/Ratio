@@ -85,25 +85,7 @@ fn reissued_embed_gives_back_a_batch_and_survives_another_partial_admission() {
     replay(&program, &joined.lines, "[17,1]");
 
     let suffix = &joined.lines[first_prefix.len()..];
-    let [interrupted] = events(suffix, "interrupted", &key)[..] else {
-        panic!("expected one interruption for the first embedding attempt");
-    };
-    assert_eq!(field(&suffix[interrupted], "how"), Some("reissued"));
-    let [trial, retried] = events(suffix, "admit", &key)[..] else {
-        panic!("expected one tentative admission and one readmission");
-    };
-    let [second_batch] = events(suffix, "admit", &next_batch)[..] else {
-        panic!("expected one second-batch admission");
-    };
-    let [wait] = events(suffix, "wait", &key)[..] else {
-        panic!("expected exactly one wait for the competing reservation");
-    };
-    assert!(interrupted < trial && trial < wait && wait < retried && retried < second_batch);
-    let giveback = &suffix[trial + 1..wait];
-    let [completion] = events(giveback, "complete", &key)[..] else {
-        panic!("expected one give-back before waiting");
-    };
-    assert!(giveback[completion].contains("\"actual\":{}"));
+    let retried = retry_after_wait(suffix, &key, &next_batch, &competing.to_string());
     assert_eq!(entries(&joined.lines, &key).len(), 1);
 
     let second_prefix = &joined.lines[..=first_prefix.len() + retried];
@@ -130,8 +112,79 @@ fn reissued_embed_gives_back_a_batch_and_survives_another_partial_admission() {
     assert!(policy.0.lock().unwrap().is_empty());
     assert_eq!(entries(&twice.lines, &key).len(), 1);
     assert_eq!(events(&twice.lines, "interrupted", &key).len(), 2);
+    let suffix = &twice.lines[second_prefix.len()..];
+    let [readmit, ..] = events(suffix, "admit", &key)[..] else {
+        panic!("expected fresh admission after the second interruption");
+    };
+    assert_eq!(
+        reservation_tokens(&suffix[..readmit], "complete", &key),
+        [3]
+    );
+    assert!(events(&suffix[..readmit], "complete", &next_batch).is_empty());
     assert_eq!(twice.lines.last(), original.lines.last());
     replay(&program, &twice.lines, "[17,1]");
+}
+
+fn retry_after_wait(suffix: &[String], key: &str, next_batch: &str, competing: &str) -> usize {
+    let [interrupted] = events(suffix, "interrupted", key)[..] else {
+        panic!("expected one interruption for the first embedding attempt");
+    };
+    assert_eq!(field(&suffix[interrupted], "how"), Some("reissued"));
+    let [trial, retried] = events(suffix, "admit", key)[..] else {
+        panic!("expected one tentative admission and one readmission");
+    };
+    let [second_batch] = events(suffix, "admit", next_batch)[..] else {
+        panic!("expected one second-batch admission");
+    };
+    let [wait] = events(suffix, "wait", key)[..] else {
+        panic!("expected exactly one wait for the competing reservation");
+    };
+    let [model_hold] = events(suffix, "admit", competing)[..] else {
+        panic!("expected one competing model reservation");
+    };
+    let [model_completion] = events(suffix, "complete", competing)[..] else {
+        panic!("expected the competing model reservation to settle");
+    };
+    assert!(interrupted < model_hold && model_hold < trial && trial < wait);
+    assert!(wait < model_completion && model_completion < retried && retried < second_batch);
+
+    // Of the 16 tokens, six are charged for both interrupted holds. The competing
+    // reservation takes five, so only one three-token batch can be admitted.
+    let settlement = &suffix[interrupted + 1..model_hold];
+    assert_eq!(reservation_tokens(settlement, "complete", key), [3]);
+    assert_eq!(reservation_tokens(settlement, "complete", next_batch), [3]);
+    assert_eq!(reservation_tokens(suffix, "admit", competing), [5]);
+    assert_eq!(reservation_tokens(suffix, "admit", key), [3, 3]);
+    assert_eq!(
+        reservation_tokens(&suffix[trial + 1..wait], "complete", key),
+        [0]
+    );
+    assert_eq!(reservation_tokens(suffix, "complete", competing), [1]);
+    retried
+}
+
+fn reservation_tokens(lines: &[String], event: &str, key: &str) -> Vec<u64> {
+    let amount = if event == "admit" { "held" } else { "actual" };
+    let amount_field = format!("\"{amount}\":{{");
+    events(lines, event, key)
+        .into_iter()
+        .map(|index| {
+            let (_, tail) = lines[index]
+                .split_once(&amount_field)
+                .expect("reservation amounts");
+            let (amounts, _) = tail.split_once('}').expect("end of reservation amounts");
+            amounts
+                .split_once("\"tokens\":")
+                .map_or(0, |(_, tokens)| {
+                    tokens
+                        .split(',')
+                        .next()
+                        .unwrap()
+                        .parse()
+                        .expect("token amount")
+                })
+        })
+        .collect()
 }
 
 #[test]
