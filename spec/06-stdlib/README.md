@@ -10,7 +10,7 @@ module has its own page.
 | `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 33 |
 | `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages, formal objects, knowledge-gap probes | 33 |
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
-| `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents | 20 |
+| `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents and typed reports | 23 |
 | `memory` | [memory.md](memory.md) | Memory entries by scope, and session search | 12 |
 | `commitments` | [commitments.md](commitments.md) | Shared findings, decisions and questions on keys the interpreter derives; one owner per decision key, compare and set, append-only | 4 |
 | `context` | [context.md](context.md) | Conversations, transcripts, pins, compaction, notices, token budgets, safe points, large inputs | 35 |
@@ -20,7 +20,7 @@ module has its own page.
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
 | `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **522** |
+| **Total** | | | **525** |
 
 ## How entries are written
 

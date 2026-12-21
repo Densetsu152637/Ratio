@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use ratio_check::{ArgSource, Checked, Code, Res, Ty, TypeId};
+use ratio_check::{ArgSource, Checked, Code, EffectClass, Res, Ty, TypeId};
 use ratio_names::{
     Loaded, Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
 };
@@ -386,4 +386,136 @@ fn assigning_into_a_quote_is_refused() {
         checked.diagnostics
     );
     assert_eq!(checked.diagnostics.len(), 2, "{:?}", checked.diagnostics);
+}
+
+/// The checker exposes each `fn`'s and harness's static effect class (R-RT/EFFECT EF-A2), so a
+/// gate that needs a model-only thought (`tune`) can test it: `Model` for a declared class whose
+/// check found nothing, `Any` for one with no class and for one whose class was refused, and
+/// nothing for other items.
+#[test]
+fn the_effect_class_of_a_thought_is_exposed() {
+    let source = "harness thought(q: Untrusted<Str>) -> Untrusted<Str>
+  effects: model
+  with { tools: [], permissions: { mode: plan }, context: fresh }
+{
+  think.step_back(q)
+}
+
+harness plain(q: Untrusted<Str>) -> Untrusted<Str>
+  with { tools: [], permissions: { mode: plan }, context: fresh }
+{
+  think.step_back(q)
+}
+
+fn helper(q: Untrusted<Str>) -> Untrusted<Str> effects: model {
+  think.step_back(q)
+}
+
+const LIMIT = 3
+";
+    let loaded = load(source);
+    let entry = loaded.entry.unwrap();
+    let checked = ratio_check::check(&loaded);
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+    assert_eq!(
+        checked.effect_class(entry, 0),
+        Some(EffectClass::Model),
+        "an annotated thought"
+    );
+    assert_eq!(
+        checked.effect_class(entry, 1),
+        Some(EffectClass::Any),
+        "an unannotated thought has no static class, whatever its body does"
+    );
+    assert_eq!(checked.effect_class(entry, 2), Some(EffectClass::Model));
+    assert_eq!(
+        checked.effect_class(entry, 3),
+        None,
+        "a constant has no class"
+    );
+
+    // A refused class is never reported as `model`: the gate fails closed.
+    let refused = "harness thought(q: Untrusted<Str>) -> () effects: model {
+  session.stream(think.step_back(q))
+}
+";
+    let loaded = load(refused);
+    let entry = loaded.entry.unwrap();
+    let checked = ratio_check::check(&loaded);
+    assert_eq!(
+        checked
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        vec![Code::EffectClass]
+    );
+    assert_eq!(checked.effect_class(entry, 0), Some(EffectClass::Any));
+}
+
+#[test]
+fn unannotated_effectful_functions_still_expose_the_default_class() {
+    let loaded = load("fn note(entry: NewMemory) -> () { memory.remember(entry) }");
+    let entry = loaded.entry.unwrap();
+    let checked = ratio_check::check(&loaded);
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+    assert_eq!(checked.effect_class(entry, 0), Some(EffectClass::Any));
+}
+
+#[test]
+fn a_deep_effect_chain_is_rejected_with_a_bounded_witness() {
+    let mut source = String::from("fn note(entry: NewMemory) -> () { memory.remember(entry) }\n");
+    for depth in 0..32 {
+        let callee = if depth == 0 {
+            "note".to_owned()
+        } else {
+            format!("helper_{}", depth - 1)
+        };
+        writeln!(
+            source,
+            "fn helper_{depth}(entry: NewMemory) -> () {{ {callee}(entry) }}"
+        )
+        .unwrap();
+    }
+    source.push_str("fn thought(entry: NewMemory) -> () effects: model { helper_31(entry) }\n");
+    let checked = ratio_check::check(&load(&source));
+    assert_eq!(checked.diagnostics.len(), 1, "{:?}", checked.diagnostics);
+    let diagnostic = &checked.diagnostics[0];
+    assert_eq!(diagnostic.code, Code::EffectClass);
+    assert!(diagnostic.message.contains("`helper_31`"));
+    assert!(diagnostic.message.contains("through more calls"));
+    assert!(!diagnostic.message.contains("`helper_0`"));
+}
+
+/// Each built-in the effect class `model` must refuse (R-RT/EFFECT EF-A1) is refused in an
+/// annotated `fn` and in an annotated harness, and a `think.*`-only body is accepted.
+#[test]
+fn the_model_class_refuses_each_excluded_built_in() {
+    let excluded = [
+        ("q: Untrusted<Str>", "session.stream(q)"),
+        ("entry: NewMemory", "memory.remember(entry)"),
+        ("q: Untrusted<Str>", "state.set({ seen: 1 })"),
+        (
+            "q: Untrusted<Str>",
+            "let _ = think.clarify(\"the file\", [q])",
+        ),
+        ("q: Untrusted<Str>", "let _ = agents.spawn(q)"),
+    ];
+    for (param, call) in excluded {
+        for head in ["fn", "harness"] {
+            let source = format!(
+                "state: {{ seen: Int }} = {{ seen: 0 }}\n\n{head} thought({param}) -> () effects: model {{\n  {call}\n}}\n"
+            );
+            let (_, codes) = check(&source);
+            assert_eq!(codes, vec![Code::EffectClass], "{head}: {call}");
+        }
+    }
+    let accepted = "fn thought(q: Untrusted<Str>) -> Untrusted<Str> effects: model {
+  let plan = think.plan(q, max_steps: 3)
+  let c = think.critique(think.step_back(q), \"Correct and complete.\")
+  think.revise(think.step_back(q), c)
+}
+";
+    let (_, codes) = check(accepted);
+    assert!(codes.is_empty(), "{codes:?}");
 }

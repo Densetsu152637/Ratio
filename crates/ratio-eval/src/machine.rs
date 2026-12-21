@@ -183,7 +183,10 @@ impl std::fmt::Display for StartError {
         f.write_str(match self {
             StartError::NotCallable => "the entry is not a function the core interpreter can run",
             StartError::Arguments => "the arguments do not fit the entry's parameters",
-            StartError::TypedAgentReports => "the program uses typed subagent reports, which the host does not offer (HOST_API_VERSION 9)",
+            StartError::TypedAgentReports => concat!(
+                "the program uses typed subagent reports, which the host does not offer ",
+                "(HOST_API_VERSION 9)",
+            ),
             StartError::RatioTools => {
                 "the program declares Ratio tools, and the host does not offer their schemas \
                  beside the engine's tools (HOST_API_VERSION 7)"
