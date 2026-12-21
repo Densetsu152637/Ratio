@@ -217,7 +217,8 @@ impl Lowerer<'_> {
             });
         }
         // A model built-in that decodes its reply gets its result type last
-        // (stage 12): the interpreter decodes and validates at it.
+        // (stage 12): the interpreter decodes and validates at it. Refinement
+        // keeps the original schema first, followed by the checked projection.
         if crate::prompts::typed_result(&name) {
             let Some(t) = self.type_at(span) else {
                 return internal("a typed model call without a type");
