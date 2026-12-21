@@ -21,7 +21,7 @@ Fixes #
 
 ## Validation
 
-<!-- Node PR: list the cheap CI jobs that ran (for example `docs`, `license` and `workflows`) and their result. Train PR: list the expensive jobs that ran (for example `rust`, `conformance` and `msrv`, plus the `CI gate` result) and their result. -->
+<!-- Node PR: list the cheap CI jobs that ran (for example `docs`, `license` and `workflows`) and their result. Train PR: list the expensive jobs that ran (for example `rust`, `conformance` and `msrv`, plus the `CI gate (experimental)` result) and their result. -->
 
 <!-- Checks not run, and why: name each one and the reason. -->
 
