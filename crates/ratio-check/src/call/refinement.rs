@@ -109,7 +109,10 @@ impl Checker<'_> {
         arg: &Expr,
     ) -> Result<Vec<(String, RefineKind)>, (Span, &'static str)> {
         let ExprKind::Record(record) = &arg.kind else {
-            return Err((arg.span, "`refine` requires a literal record of field selectors"));
+            return Err((
+                arg.span,
+                "`refine` requires a literal record of field selectors",
+            ));
         };
         if record.fields.is_empty() {
             return Err((arg.span, "`refine` must select at least one field"));

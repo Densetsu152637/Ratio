@@ -128,7 +128,8 @@ fn assert_refined_types(program: &Program, type_args: &[u32]) {
 }
 
 const PLAN: &str = r#"type Plan = { mode: Int, note: Str "Free text" }"#;
-const TARGET: &str = r#"{mode: RefineTarget.Decision { target: KeyTarget.Key {name: "plan.mode"}}}"#;
+const TARGET: &str =
+    r#"{mode: RefineTarget.Decision { target: KeyTarget.Key {name: "plan.mode"}}}"#;
 
 #[test]
 fn refined_generation_retains_types_and_argument_bindings() {

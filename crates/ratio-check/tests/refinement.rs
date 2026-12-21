@@ -1,7 +1,7 @@
 //! Behavioural coverage for R-HL/S9 constrained generation.
 use ratio_check::{Checked, Code};
 use ratio_names::{
-    Loaded, Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
+    Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
 };
 
 fn check(source: &str) -> Checked {
@@ -12,7 +12,11 @@ fn check(source: &str) -> Checked {
     registry.add_file(&package, main, source.as_bytes().to_vec());
     let loaded = Loader::new(&registry, &MemoryRegistry::new())
         .load(&QualifiedName::parse("user:app").unwrap());
-    assert!(loaded.is_clean(), "source should load: {:?}", loaded.diagnostics);
+    assert!(
+        loaded.is_clean(),
+        "source should load: {:?}",
+        loaded.diagnostics
+    );
     let checked = ratio_check::check(&loaded);
     assert!(
         checked.internal_errors().is_empty(),
