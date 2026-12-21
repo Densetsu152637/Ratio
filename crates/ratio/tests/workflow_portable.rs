@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use ratio::frame::{Mode, Scope};
+use ratio::frame::{Card, Location, Mode, Scope};
+use ratio::host::ModelCard;
 use ratio::{CancelToken, Labels, Limits, Outcome, Prepared, ScriptedHost, Value};
 
 const SOURCE: &str = r#"
@@ -44,6 +45,15 @@ fn workflow_agent_extracts_a_plain_report_on_an_older_host() {
         },
     ));
     host.refuse_typed_agent_reports();
+    host.card(ModelCard {
+        name: Arc::from("default"),
+        location: Location::Local,
+        card: Card {
+            max_output: Some(256),
+            local: true,
+            ..Card::default()
+        },
+    });
     let plain_report = Value::record(vec![
         ("ok", Value::bool(true)),
         ("report", Value::text("Two examples were reviewed.")),

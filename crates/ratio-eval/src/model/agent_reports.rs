@@ -89,9 +89,11 @@ pub(super) fn start(
     let schema =
         crate::json::parse(heap, &schema, Labels::NONE).map_err(|e| fault(&c, e, labels))?;
     let repairs = util::int_in(&c, "repairs", 2, 0, MAX_REPAIRS)?;
-    let extraction_model = frame_model
-        .filter(|model| portable && crate::host::bridge::model_name(model).is_some())
-        .cloned();
+    let extraction_model = frame_model.filter(|_| portable).and_then(|model| {
+        // The tape's request codec can encode a name, but has no program to encode a variant.
+        crate::host::bridge::model_name(model)
+            .map(|name| Value::text(&name).with_labels(model.quick()))
+    });
     Ok(Box::new(ReportTask {
         c,
         ty,
