@@ -1,0 +1,201 @@
+//! S4 cancellation at the replay barrier, using actual version 10 recording prefixes.
+
+mod support;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ratio_eval::frame::{FrameCtx, Scope};
+use ratio_eval::host::{EffectKey, Host, ToolClass, ToolInvocation, ToolOutcome};
+use ratio_eval::scripted::{Behaviour, ScriptedHost};
+use ratio_eval::tape::{
+    RecordMode, RecordOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError, TapeHost,
+    TapeSink,
+};
+use ratio_eval::{CancelToken, Limits, Outcome, Prepared};
+
+const KEY: [u8; 32] = [7; 32];
+
+#[derive(Default)]
+struct Appended(Mutex<Vec<String>>);
+
+impl TapeSink for Appended {
+    fn append(&self, line: &str) -> Result<(), TapeError> {
+        self.0.lock().unwrap().push(line.to_owned());
+        Ok(())
+    }
+}
+
+struct ReissueTool;
+impl Resolver for ReissueTool {
+    fn tool(&self, _: &FrameCtx, _: &EffectKey, _: &ToolInvocation) -> Resolution<ToolOutcome> {
+        Resolution::Reissue
+    }
+}
+
+fn host() -> Arc<ScriptedHost> {
+    let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    host.tool("read_file", ToolClass::abort(false), Behaviour::Never);
+    host.approval(true);
+    host
+}
+
+fn evaluate(program: &Arc<Prepared>, host: &Arc<ScriptedHost>, tape: &Arc<TapeHost>) {
+    host.load(program);
+    let evaluation = ratio_eval::evaluate_with(
+        Arc::clone(program),
+        program.find("main.ratio", "main").expect("entry"),
+        vec![],
+        Limits::default(),
+        CancelToken::new(),
+        &host.session(),
+        Arc::clone(tape) as Arc<dyn Host>,
+    )
+    .expect("start evaluation")
+    .with_tape(Arc::clone(tape) as Arc<dyn Tape>);
+    let finished = support::with_timeout(move || ratio_eval::block_on(evaluation));
+    assert!(
+        matches!(finished.outcome, Outcome::Returned(ref value) if value.as_text() == Some("winner")),
+        "{finished:?}; divergence: {:?}",
+        tape.divergence(),
+    );
+}
+
+fn recorded(program: &Arc<Prepared>, host: &Arc<ScriptedHost>) -> String {
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(host) as Arc<dyn Host>,
+        RecordOptions::new(KEY).unwrap().mode(RecordMode::Full),
+    ));
+    evaluate(program, host, &tape);
+    tape.tape()
+}
+
+fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    line.split_once(&format!("\"{name}\":\""))?
+        .1
+        .split_once('"')
+        .map(|(value, _)| value)
+}
+
+fn through_winner_steps(recording: &str, winner: usize) -> String {
+    let mut lines = Vec::new();
+    for line in recording.lines() {
+        assert_ne!(field(line, "ev"), Some("race_won"), "winner must have completed");
+        lines.push(line);
+        if field(line, "ev") == Some("steps")
+            && field(line, "branch").is_some_and(|branch| branch.ends_with(&format!(".b{winner}")))
+        {
+            return lines.join("\n");
+        }
+    }
+    panic!("missing winner steps: {recording}");
+}
+
+fn resume(
+    program: &Arc<Prepared>,
+    prefix: &str,
+    seed: u64,
+    open_count: usize,
+) -> (Arc<ScriptedHost>, Vec<String>, Vec<String>) {
+    let host = host();
+    let sink = Arc::new(Appended::default());
+    let tape = Arc::new(
+        TapeHost::resume(
+            Arc::clone(&host) as Arc<dyn Host>,
+            prefix,
+            ResumeOptions {
+                redaction_key: KEY,
+                mode: RecordMode::Full,
+                since_start: Duration::ZERO,
+                limit: None,
+                permute: Some(seed),
+            },
+            Arc::clone(&sink) as Arc<dyn TapeSink>,
+            Arc::new(ReissueTool),
+        )
+        .expect("restart prefix stages"),
+    );
+    let open_keys = tape.open_calls();
+    assert_eq!(open_keys.len(), open_count, "{prefix}");
+    assert!(!tape.live());
+    assert!(sink.0.lock().unwrap().is_empty());
+    evaluate(program, &host, &tape);
+    assert!(tape.live());
+    assert_eq!(tape.divergence(), None);
+    let events = sink.0.lock().unwrap().clone();
+    assert_eq!(events.first().and_then(|line| field(line, "ev")), Some("resume"));
+    assert_eq!(
+        events.iter().filter(|line| field(line, "ev") == Some("race_won")).count(),
+        1,
+    );
+    (host, events, open_keys)
+}
+
+#[test]
+fn deferred_winner_suppresses_unissued_calls_approvals_and_outputs() {
+    for loser in [
+        r#"let _ = tools.read_file("discarded")"#,
+        r#"let _ = session.request_approval("discarded")"#,
+        r#"session.emit("discarded", json.parse("null"))"#,
+    ] {
+        let program = support::prepared(&format!(
+            r#"
+fn main() -> Str {{
+  let won = race {{ "winner"; {{ {loser}; "loser" }} }}
+  session.emit("survived", json.parse("null"))
+  won
+}}
+"#,
+        ));
+        let prefix = through_winner_steps(&recorded(&program, &host()), 0);
+        assert!(!prefix.contains("discarded"), "{prefix}");
+        for seed in 0..16 {
+            let (host, events, _) = resume(&program, &prefix, seed, 0);
+            assert!(host.seen().is_empty(), "{loser} escaped for seed {seed}");
+            assert!(host.asked().is_empty(), "{loser} escaped for seed {seed}");
+            let outputs = host.events();
+            assert_eq!(outputs.len(), 1, "{loser}, seed {seed}");
+            assert!(outputs[0].args.iter().any(|(_, value)| value.as_text() == Some("survived")));
+            assert!(
+                events.iter().all(|line| field(line, "ev") != Some("issue")),
+                "{loser}, seed {seed}: {events:?}",
+            );
+        }
+    }
+}
+
+#[test]
+fn cancelled_open_call_is_ended_without_a_new_live_callback() {
+    let program = support::prepared(
+        r#"
+fn main() -> Str {
+  race { { tools.read_file("stale"); "loser" }; "winner" }
+}
+"#,
+    );
+    let original = host();
+    original.tool(
+        "read_file",
+        ToolClass::abort(false),
+        Behaviour::Approval(ratio_eval::Value::text("obsolete answer")),
+    );
+    let recording = recorded(&program, &original);
+    let pending = original.pending_approvals();
+    assert_eq!(pending.len(), 1, "fixture requires a live callback");
+    let stale = &pending[0].1;
+    assert_eq!(original.seen().len(), 1, "fixture requires an issued tool");
+    let prefix = through_winner_steps(&recording, 1);
+
+    for seed in 0..16 {
+        let (host, events, keys) = resume(&program, &prefix, seed, 1);
+        assert!(host.seen().is_empty(), "cancelled call reissued for seed {seed}");
+        let outcomes: Vec<_> = events
+            .iter()
+            .filter(|line| field(line, "ev") == Some("ended"))
+            .map(|line| (field(line, "key"), field(line, "outcome")))
+            .collect();
+        assert_eq!(outcomes, [(Some(keys[0].as_str()), Some("interrupted"))]);
+        assert!(events.iter().all(|line| field(line, "ev") != Some("issue")));
+    }
+    assert!(!stale.answer(true, false), "an old approval callback was accepted");
+}
