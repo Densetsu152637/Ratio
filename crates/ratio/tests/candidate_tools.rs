@@ -193,12 +193,21 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
     let dispatcher = Arc::clone(&session);
     host.operation_handler(move |frame, op| dispatcher.operate(frame, op));
 
-    let result = run_candidate_driver(&prepared, &host, "propose", vec![]);
-    let id = |field| result.field(field).unwrap().as_int().unwrap();
-    let overlay = id("overlay");
-    let ids = [overlay, id("tool_id"), id("patch")];
+    let run_and_check_live = |entry: &str, args: Vec<ratio::Value>| {
+        let result = run_candidate_driver(&prepared, &host, entry, args);
+        let (still_published, _) = compile(&live);
+        assert_eq!(still_published.packages[0].closure_hash, base_pin, "{entry}");
+        assert_eq!(published_value(&still_published, &host), 12, "{entry}");
+        result
+    };
+
+    let _ = run_and_check_live("harness_knobs", vec![]);
+    let overlay = run_and_check_live("propose_overlay", vec![]).as_int().unwrap();
+    let tool = run_and_check_live("propose_tool", vec![]).as_int().unwrap();
+    let patch = run_and_check_live("propose_patch", vec![]).as_int().unwrap();
+    let ids = [overlay, tool, patch];
     assert_eq!(ids.into_iter().collect::<BTreeSet<_>>().len(), 3);
-    let pending = result.field("status").unwrap();
+    let pending = run_and_check_live("candidate_status", vec![ratio::Value::int(overlay)]);
     assert_eq!(ratio::interp::to_json_text(&prepared, &pending), r#"{"status":"pending"}"#);
 
     for (id, field) in ids.into_iter().zip(["overlay", "tool", "patch"]) {
@@ -211,23 +220,26 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
             assert_plain_review(&stored);
         }
     }
-    let operations = host.operations();
-    assert_eq!(
-        operations.iter().map(|op| &*op.builtin).collect::<Vec<_>>(),
-        ["meta.harness_knobs", "meta.propose_overlay", "meta.propose_tool",
-         "meta.propose_patch", "meta.candidate_status"],
-    );
-
     session.record_held_out(
         CandidateId(u64::try_from(overlay).unwrap()),
         HeldOutAggregates { cases: 10, passing: 8 },
     ).unwrap();
-    let status = run_candidate_driver(&prepared, &host, "status", vec![ratio::Value::int(overlay)]);
+    let status = run_and_check_live("candidate_status", vec![ratio::Value::int(overlay)]);
     let json = ratio::interp::to_json_text(&prepared, &status);
     assert_eq!(json, r#"{"status":"evaluated","cases":10,"passing":8}"#);
-    let (still_published, _) = compile(&live);
-    assert_eq!(still_published.packages[0].closure_hash, base_pin);
-    assert_eq!(published_value(&still_published, &host), 12);
+
+    let operations = host.operations();
+    assert_eq!(
+        operations.iter().map(|op| &*op.builtin).collect::<Vec<_>>(),
+        [
+            "meta.harness_knobs",
+            "meta.propose_overlay",
+            "meta.propose_tool",
+            "meta.propose_patch",
+            "meta.candidate_status",
+            "meta.candidate_status",
+        ],
+    );
 }
 
 fn run_candidate_driver(
