@@ -6,6 +6,10 @@
 mod decode;
 mod digest;
 mod schema;
+mod wire;
+
+pub use wire::{BEGIN, COMMIT, FieldSpec, begin_fields, commit_answer};
+pub(crate) use wire::{VerifiedBegin, begin_args, check_caps, commit_args, receipt_token, verified};
 
 #[cfg(test)]
 mod types_tests;
