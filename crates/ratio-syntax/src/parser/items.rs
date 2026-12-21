@@ -332,6 +332,7 @@ impl Parser {
         let type_params = self.type_params();
         let params = self.params();
         let ret = self.ret_type();
+        let effects = self.effects_clause();
         let body = self.block();
         let where_ = self.where_block();
         FnDecl {
@@ -339,6 +340,7 @@ impl Parser {
             type_params,
             params,
             ret,
+            effects,
             body,
             where_,
         }
@@ -354,6 +356,7 @@ impl Parser {
         });
         let params = self.params();
         let ret = self.ret_type();
+        let effects = self.effects_clause();
         let config = if self.eat_kw(Keyword::With) {
             Some(self.record_lit())
         } else {
@@ -365,11 +368,27 @@ impl Parser {
             name,
             params,
             ret,
+            effects,
             config,
             body,
             where_,
             tool,
         }
+    }
+
+    /// `effects: class` after a `fn`'s or a harness's return type (R-RT/EFFECT, chapter 03
+    /// "Effect classes"). `effects` is a name the parser reads by its text when a `:` follows
+    /// it there, so it is not reserved; any class name parses and the checker refuses every
+    /// name but `model` (`C0066`).
+    fn effects_clause(&mut self) -> Option<Ident> {
+        let at_clause = matches!(self.kind(), TokenKind::Ident(word) if word == "effects")
+            && matches!(self.nth(1), TokenKind::Colon);
+        if !at_clause {
+            return None;
+        }
+        self.bump();
+        self.bump();
+        Some(self.ident("an effect class (`model`)"))
     }
 
     /// `where { let …; … }` after an item's body. The token reader makes `where` a

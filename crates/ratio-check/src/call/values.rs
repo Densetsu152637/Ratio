@@ -30,6 +30,7 @@ impl Checker<'_> {
             b.log
                 .direct
                 .push((span, "calling a harness makes effects".to_owned()));
+            b.log.harness_values.push(span);
             self.records.harness_calls.push((b.module, span));
         } else {
             b.log.values.push(span);
