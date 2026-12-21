@@ -5,11 +5,11 @@ A protocol declares one named harness method. Declare a slot and call it like a 
 ```ratio
 meta { canary: "verifiers" }
 
-protocol Verifier { harness verify(input: Str) -> Str }
-harness std_verify(input: Str) -> Str { input }
+protocol Verifier { harness verify(input: Untrusted<Str>) -> Untrusted<Str> }
+harness std_verify(input: Untrusted<Str>) -> Untrusted<Str> { input }
 slot verify: protocol Verifier = std_verify
 
-fn review(input: Str) -> Untrusted<Str> { verify(input) }
+fn review(input: Untrusted<Str>) -> Untrusted<Str> { verify(input) }
 ```
 
 A harness implements the method structurally when its parameter names, types and order,
@@ -17,6 +17,8 @@ and its result type match the declaration exactly. Slots require parameters with
 defaults and a result whose deep untrusted type is `Untrusted<Str>`. This prevents numbers
 and flags from crossing the boundary as trusted values where Ratio's existing untrusted
 type conversion preserves their type. Structured verdicts need a separate taint rule.
+For a slot with an authored replacement, declare text parameters as `Untrusted<Str>`
+because the checker requires public authored harnesses to accept untrusted arguments.
 
 The package must declare a non-empty canary suite in `meta`. Give the default as a local
 or selectively imported harness name, or as `module.harness`. Import public protocols

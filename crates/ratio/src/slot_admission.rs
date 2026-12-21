@@ -106,16 +106,16 @@ mod tests {
     const USER: &str = r#"
 meta { canary: "verify" }
 import std:shared
-protocol Verifier { harness verify(input: Str) -> Str }
-harness default_verify(input: Str) -> Str { shared.echo(input) }
+protocol Verifier { harness verify(input: Untrusted<Str>) -> Untrusted<Str> }
+harness default_verify(input: Untrusted<Str>) -> Untrusted<Str> { shared.echo(input) }
 slot verify: protocol Verifier = default_verify
 fn main() -> Untrusted<Str> { verify("input") }
 "#;
 
     const AUTHORED: &str = r#"
 import std:shared
-pub harness candidate(input: Str) -> Str { return shared.echo("authored:{input}") }
-pub harness wrong(input: Int) -> Str { "wrong" }
+pub harness candidate(input: Untrusted<Str>) -> Untrusted<Str> { return shared.echo("authored:{input}") }
+pub harness wrong(input: Int) -> Untrusted<Str> { "wrong" }
 "#;
 
     fn add(registry: &mut MemoryRegistry, source: Source, name: &str, text: &str) {
@@ -126,7 +126,7 @@ pub harness wrong(input: Int) -> Str { "wrong" }
     }
 
     fn loads(user: &str) -> (Loaded, Loaded) {
-        loads_with_shared(user, "pub fn echo(input: Str) -> Str { input }")
+        loads_with_shared(user, "pub fn echo(input: Untrusted<Str>) -> Untrusted<Str> { input }")
     }
 
     fn loads_with_shared(user: &str, shared: &str) -> (Loaded, Loaded) {
@@ -205,7 +205,7 @@ pub harness wrong(input: Int) -> Str { "wrong" }
     fn admission_refuses_a_conflicting_shared_dependency() {
         let (user, _) = loads(USER);
         let (_, authored) =
-            loads_with_shared(USER, "pub fn echo(input: Str) -> Str { \"different\" }");
+            loads_with_shared(USER, "pub fn echo(input: Untrusted<Str>) -> Untrusted<Str> { \"different\" }");
         let pin = checked_lower(&authored).unwrap().packages[0].closure_hash;
         assert!(matches!(
             prepare_with_authored_slot(
