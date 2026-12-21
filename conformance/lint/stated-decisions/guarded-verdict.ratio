@@ -4,8 +4,8 @@
 type Review = { pass: Bool }
 
 fn guarded_verdict(p: Prompt) -> { ok: Bool } {
+  let reply = model.generate_as::<Review>(p)
   try {
-    let reply = model.generate_as::<Review>(p)
     { ok: reply.pass }
   } catch _error {
     { ok: false }
