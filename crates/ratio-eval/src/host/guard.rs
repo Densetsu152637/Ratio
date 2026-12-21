@@ -321,7 +321,11 @@ impl Guard {
         if op.secret && operation_rule(&op.builtin) == SinkRule::Refuse {
             return Err(refusal(&format!("`{}`", op.builtin)));
         }
-        if op.rendered.iter().any(|(_, rendered)| rendered.has_images()) {
+        if op
+            .rendered
+            .iter()
+            .any(|(_, rendered)| rendered.has_images())
+        {
             return Err(HostError::unsupported(
                 "engine operations do not transport image parts",
             ));
@@ -352,7 +356,11 @@ impl Guard {
             .is_some_and(|c| c.location == Location::Local)
     }
 
-    fn check_image_model(&self, frame: &FrameCtx, model: Option<&ModelRef>) -> Result<(), HostError> {
+    fn check_image_model(
+        &self,
+        frame: &FrameCtx,
+        model: Option<&ModelRef>,
+    ) -> Result<(), HostError> {
         if model.is_some_and(|model| self.supports_images(frame, model)) {
             Ok(())
         } else {

@@ -6,8 +6,8 @@ use std::time::Instant;
 use super::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, FrameOutcome,
     HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest, ModelResponse, ModelStream,
-    Operation, RatioEvent, StreamEnd, StreamItem, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
-    WallClock,
+    Operation, RatioEvent, StreamEnd, StreamItem, TokenCount, ToolClass, ToolInvocation,
+    ToolOutcome, WallClock,
 };
 use crate::frame::FrameCtx;
 use crate::labels::Labels;
@@ -317,7 +317,11 @@ pub trait Host: Send + Sync + 'static {
 }
 
 fn images_unsupported<T: Send + 'static>() -> HostFuture<Result<T, HostError>> {
-    Box::pin(async { Err(HostError::unsupported("the host does not handle image requests")) })
+    Box::pin(async {
+        Err(HostError::unsupported(
+            "the host does not handle image requests",
+        ))
+    })
 }
 
 /// The default model stream yields the whole reply as one delta.
