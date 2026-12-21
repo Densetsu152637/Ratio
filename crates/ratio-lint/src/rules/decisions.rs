@@ -1,6 +1,6 @@
 //! FM-8 gates expressed in user code.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ratio_check::{EnumId, Key, LocalId, ModuleTable, PatRes, Res, Ty};
 use ratio_syntax::Span;
@@ -36,6 +36,8 @@ pub(super) fn decisions(input: &Input<'_>, item: &Item, work: &mut u64) -> Vec<S
         initializers: HashMap::new(),
         decision_sites: HashMap::new(),
         callables: Vec::new(),
+        blocks: Vec::new(),
+        alternate_values: HashSet::new(),
         loop_regions: HashMap::new(),
         loops: Vec::new(),
         spans: Vec::new(),
@@ -66,9 +68,21 @@ struct Decisions<'input, 'module, 'budget> {
     initializers: HashMap<LocalId, Key>,
     decision_sites: HashMap<Key, Vec<Span>>,
     callables: Vec<Span>,
+    blocks: Vec<BlockFlow>,
+    alternate_values: HashSet<Key>,
     loop_regions: HashMap<Key, Option<Key>>,
     loops: Vec<(Span, Option<Key>)>,
     spans: Vec<Span>,
+}
+
+// Separate the choice of reaching the current statement from the choice of
+// reaching its later siblings. A return inside the current statement only affects the latter.
+struct BlockFlow {
+    span: Span,
+    alternate: bool,
+    later_alternate: bool,
+    reaches_statement: bool,
+    statement_diverges: bool,
 }
 
 const FIELDS: [&str; 4] = ["ok", "pass", "passed", "accepted"];
@@ -178,6 +192,13 @@ impl Decisions<'_, '_, '_> {
 
     fn enter_region(&mut self, span: Span) {
         while self
+            .blocks
+            .last()
+            .is_some_and(|block| !contains(block.span, span))
+        {
+            self.blocks.pop();
+        }
+        while self
             .callables
             .last()
             .is_some_and(|&body| !contains(body, span))
@@ -189,6 +210,27 @@ impl Decisions<'_, '_, '_> {
         }
         if let Some(result) = self.loop_regions.remove(&Key::from(span)) {
             self.loops.push((span, result));
+        }
+    }
+
+    fn begins_alternate(&self) -> bool {
+        self.blocks
+            .last()
+            .is_some_and(|block| block.alternate && self.own_region(block.span))
+    }
+
+    fn select_fallthrough(&mut self) {
+        let callable = self.callables.last().copied();
+        for block in self.blocks.iter_mut().rev() {
+            if callable.is_some_and(|scope| !contains(scope, block.span))
+                || block.later_alternate
+                || !charge(self.work, 1)
+            {
+                break;
+            }
+            if block.reaches_statement && !block.statement_diverges {
+                block.later_alternate = true;
+            }
         }
     }
 
@@ -383,6 +425,10 @@ impl Decisions<'_, '_, '_> {
             if !charge(self.work, 1) {
                 return;
             }
+            let link = Link {
+                chosen: link.chosen || self.alternate_values.contains(&link.target),
+                ..link
+            };
             // Each field and choice bit traverses a shared origin at most once.
             let seen = visited.entry((link.target, link.chosen)).or_default();
             let needed = demand & !*seen;
@@ -508,7 +554,8 @@ impl Decisions<'_, '_, '_> {
 
     fn break_value(&mut self, key: Key, value: &Expr) {
         if let Some(target) = self.active_loop() {
-            let edge = Link::new(value, self.stated_selection(key));
+            let chosen = self.stated_selection(key) || self.begins_alternate();
+            let edge = Link::new(value, chosen);
             if let Some(Source::Paths(paths)) = self.sources.get_mut(&target) {
                 paths.push(edge);
             }
@@ -519,6 +566,14 @@ impl Decisions<'_, '_, '_> {
 impl Visit for Decisions<'_, '_, '_> {
     fn block(&mut self, block: &Block) {
         self.enter_region(block.span);
+        let alternate = self.begins_alternate();
+        self.blocks.push(BlockFlow {
+            span: block.span,
+            alternate,
+            later_alternate: alternate,
+            reaches_statement: true,
+            statement_diverges: false,
+        });
         if charge(self.work, 1) {
             self.early_decision(block);
         }
@@ -527,6 +582,23 @@ impl Visit for Decisions<'_, '_, '_> {
     fn stmt(&mut self, stmt: &ratio_syntax::ast::Stmt) {
         if !charge(self.work, 1) {
             return;
+        }
+        self.enter_region(stmt.span);
+        let expr = match &stmt.kind {
+            StmtKind::Expr(expr) => Some(expr),
+            _ => None,
+        };
+        if let Some(block) = self.blocks.last_mut() {
+            block.reaches_statement &= !block.statement_diverges;
+            block.alternate = block.reaches_statement && block.later_alternate;
+            block.statement_diverges = expr
+                .and_then(|expr| self.table.type_at(expr.span))
+                .is_some_and(|ty| matches!(self.input.checked.types.get(ty), Ty::Never));
+            if block.alternate
+                && let Some(expr) = expr
+            {
+                self.alternate_values.insert(Key::from(expr.span));
+            }
         }
         if let StmtKind::Let { pattern, value, .. } = &stmt.kind
             && matches!(&pattern.kind, PatternKind::Name(_))
@@ -563,7 +635,11 @@ impl Visit for Decisions<'_, '_, '_> {
                 self.read_scorer_ok(expr, object);
             }
             ExprKind::Return(Some(value)) => {
-                let chosen = self.stated_selection(key);
+                let exits_on_stated_choice = self.stated_selection(key);
+                let chosen = exits_on_stated_choice || self.begins_alternate();
+                if exits_on_stated_choice {
+                    self.select_fallthrough();
+                }
                 let needed = if self.callables.is_empty() {
                     FIELD_BITS | BRANCH_DECISIONS
                 } else {
