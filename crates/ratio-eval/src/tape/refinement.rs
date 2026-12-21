@@ -165,14 +165,14 @@ fn locked_response_record(value: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::task::{Context, Poll, Waker};
 
     use crate::commitments::refinement::{Atom, Locked, Untrusted, commit_args};
     use crate::frame::{FrameKind, FrameOrigin, Ledgers, Scope, Settings};
     use crate::host::{Host, NoHost};
     use crate::model::{CallKind, ModelSpec};
-    use crate::tape::{Entry, Loaded, Mode, ReplayOptions, Tape, blake3, codec};
+    use crate::tape::{Entry, Loaded, ReplayOptions, Tape, blake3, codec};
 
     use super::{COMMIT, EffectCtx, EffectRequest, FrameCtx, HostError, Res, TapeHost, Value};
     use super::{Call, bridge, locked_response_record};
@@ -218,19 +218,16 @@ mod tests {
     }
 
     fn replay(loaded: Loaded, lenient: bool) -> Arc<TapeHost> {
-        Arc::new(TapeHost {
-            inner: Arc::new(NoHost),
-            mode: Mode::Replay(
-                Box::new(loaded),
-                ReplayOptions {
-                    lenient,
-                    ..ReplayOptions::default()
-                },
-            ),
-            rec: Mutex::default(),
-            rep: Mutex::default(),
-            program: Mutex::default(),
-        })
+        Arc::new(TapeHost::replay_loaded(
+            Arc::new(NoHost),
+            loaded,
+            ReplayOptions {
+                lenient,
+                ..ReplayOptions::default()
+            },
+            None,
+            false,
+        ))
     }
 
     #[test]
