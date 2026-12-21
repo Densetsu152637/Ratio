@@ -12,7 +12,7 @@ mod types_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::MAX_KEY_BYTES;
+use super::{MAX_KEY_BYTES, TargetKind, derive_key};
 
 const MAX_FIELDS: usize = 32;
 const MAX_VISIBLE_IDS: usize = 256;
@@ -252,7 +252,16 @@ fn valid_id(text: &str) -> bool {
 }
 
 fn valid_commitment_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= MAX_KEY_BYTES && !key.chars().any(char::is_control)
+    if key.len() <= MAX_ID_BYTES {
+        return valid_id(key);
+    }
+    if key.len() > MAX_KEY_BYTES {
+        return false;
+    }
+    let Some(path) = key.strip_prefix(TargetKind::Path.prefix()) else {
+        return false;
+    };
+    derive_key(TargetKind::Path, path).is_ok_and(|derived| derived == key)
 }
 
 fn identifier(text: &str) -> bool {

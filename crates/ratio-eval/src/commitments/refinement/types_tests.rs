@@ -169,9 +169,19 @@ fn commitment_keys_use_s8_limits_independent_of_evidence_ids() {
         assert!(validate_inputs(&bindings, &oversized_id).is_err());
     }
 
-    let oversized_key = format!("path:{}", "a".repeat(252));
-    let visible = Visible::from([("entry-0".to_owned(), commitment_evidence(&oversized_key))]);
-    assert!(validate_inputs(&bindings, &visible).is_err());
+    let max_non_path_key = format!("key:{}", "a".repeat(124));
+    let visible = Visible::from([("entry-0".to_owned(), commitment_evidence(&max_non_path_key))]);
+    assert!(validate_inputs(&bindings, &visible).is_ok());
+
+    for key in [
+        format!("key:{}", "a".repeat(125)),
+        format!("path:{}/..", "a".repeat(121)),
+        format!("path:{}", "A".repeat(124)),
+        format!("path:{}", "a".repeat(252)),
+    ] {
+        let visible = Visible::from([("entry-0".to_owned(), commitment_evidence(&key))]);
+        assert!(validate_inputs(&bindings, &visible).is_err());
+    }
 }
 
 #[test]
