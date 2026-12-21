@@ -2,17 +2,23 @@
 
 mod support;
 
+use std::future::{pending, poll_fn, ready};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ratio_eval::frame::{FrameCtx, Scope};
-use ratio_eval::host::{EffectKey, Host, ToolClass, ToolInvocation, ToolOutcome};
+use ratio_eval::host::{
+    ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
+    FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
+    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+};
 use ratio_eval::scripted::{Behaviour, ScriptedHost};
 use ratio_eval::tape::{
     RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape, TapeError,
     TapeHost, TapeSink,
 };
-use ratio_eval::{CancelToken, Limits, Outcome, Prepared, Value};
+use ratio_eval::{CancelToken, Labels, Limits, Outcome, Prepared, Value};
 
 const KEY: [u8; 32] = [7; 32];
 
@@ -62,11 +68,19 @@ fn evaluate(program: &Arc<Prepared>, host: &Arc<ScriptedHost>, tape: &Arc<TapeHo
 }
 
 fn recorded(program: &Arc<Prepared>, host: &Arc<ScriptedHost>) -> String {
+    recorded_with_host(program, host, Arc::clone(host) as Arc<dyn Host>)
+}
+
+fn recorded_with_host(
+    program: &Arc<Prepared>,
+    scripted: &Arc<ScriptedHost>,
+    recording_host: Arc<dyn Host>,
+) -> String {
     let tape = Arc::new(TapeHost::record(
-        Arc::clone(host) as Arc<dyn Host>,
+        recording_host,
         RecordOptions::new(KEY).unwrap().mode(RecordMode::Full),
     ));
-    evaluate(program, host, &tape);
+    evaluate(program, scripted, &tape);
     tape.tape()
 }
 
@@ -262,6 +276,184 @@ fn cut_before_child_skips(recording: &str, point: &str) -> (String, String) {
     panic!("no {point} before a child skip: {recording}");
 }
 
+// time.sleep also has a real-clock fallback. Keep it beyond the fixture watchdog.
+const CHILD_GATE_DELAY: Duration = Duration::from_secs(60);
+
+fn has_open_child_path(args: &[(Arc<str>, Value)]) -> bool {
+    args.iter()
+        .any(|(name, value)| name.as_ref() == "path" && value.as_text() == Some("open child"))
+}
+
+struct ChildGatedHost {
+    scripted: Arc<ScriptedHost>,
+    start: Instant,
+    child_pending: CancelToken,
+    advanced: Arc<AtomicBool>,
+}
+
+impl ChildGatedHost {
+    fn new(scripted: Arc<ScriptedHost>) -> Self {
+        Self {
+            scripted,
+            start: Instant::now(),
+            child_pending: CancelToken::new(),
+            advanced: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+impl Host for ChildGatedHost {
+    fn call_tool(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        call: ToolInvocation,
+    ) -> HostFuture<Result<ToolOutcome, HostError>> {
+        let open_child = call.tool.as_ref() == "read_file" && has_open_child_path(&call.args);
+        let mut running = Arc::clone(&self.scripted).call_tool(frame, cx, call);
+        if !open_child {
+            return running;
+        }
+        let child_pending = self.child_pending.clone();
+        Box::pin(poll_fn(move |cx| {
+            // ScriptedHost records entry on its first poll, after the call is admitted.
+            let result = running.as_mut().poll(cx);
+            if !child_pending.is_cancelled() {
+                assert!(
+                    result.is_pending(),
+                    "the open child returned on its first poll"
+                );
+                child_pending.cancel();
+            }
+            result
+        }))
+    }
+
+    fn now(&self) -> Instant {
+        if self.advanced.load(Ordering::Relaxed) {
+            self.start + CHILD_GATE_DELAY
+        } else {
+            self.start
+        }
+    }
+
+    fn timer(&self, at: Instant) -> HostFuture<()> {
+        if at <= self.now() {
+            return Box::pin(ready(()));
+        }
+        if at > self.start + CHILD_GATE_DELAY {
+            return Box::pin(pending());
+        }
+        let child_pending = self.child_pending.clone();
+        let advanced = Arc::clone(&self.advanced);
+        Box::pin(async move {
+            child_pending.cancelled().await;
+            advanced.store(true, Ordering::Relaxed);
+        })
+    }
+
+    fn generate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        request: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        Arc::clone(&self.scripted).generate(frame, cx, request)
+    }
+
+    fn embed(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        texts: Vec<Labelled<String>>,
+        model: Option<ModelRef>,
+    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        Arc::clone(&self.scripted).embed(frame, cx, texts, model)
+    }
+
+    fn count_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        Arc::clone(&self.scripted).count_tokens(frame, cx, model, what)
+    }
+
+    fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
+        self.scripted.resolve_model(frame, model)
+    }
+
+    fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
+        self.scripted.tool_class(frame, tool)
+    }
+
+    fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool {
+        self.scripted.is_secret_path(frame, path)
+    }
+
+    fn source_labels(&self, frame: &FrameCtx, builtin: &str, args: &[(Arc<str>, Value)]) -> Labels {
+        self.scripted.source_labels(frame, builtin, args)
+    }
+
+    fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError> {
+        self.scripted.conversation(frame, which)
+    }
+
+    fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError> {
+        self.scripted.conversation_digest(frame, conv)
+    }
+
+    fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<Labels, HostError> {
+        self.scripted.conversation_labels(frame, conv)
+    }
+
+    fn chat(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        request: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        Arc::clone(&self.scripted).chat(frame, cx, conv, request)
+    }
+
+    fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
+        self.scripted.open_frame(parent, child)
+    }
+
+    fn close_frame(&self, frame: &FrameCtx, outcome: FrameOutcome) {
+        self.scripted.close_frame(frame, outcome);
+    }
+
+    fn operate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        Arc::clone(&self.scripted).operate(frame, cx, op)
+    }
+
+    fn approve(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        request: ApprovalRequest,
+    ) -> HostFuture<Result<bool, HostError>> {
+        Arc::clone(&self.scripted).approve(frame, cx, request)
+    }
+
+    fn seed(&self) -> [u8; 32] {
+        self.scripted.seed()
+    }
+
+    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
+        self.scripted.emit(frame, event)
+    }
+}
+
 #[test]
 fn parent_cancellation_is_replayed_before_its_pending_children_are_released() {
     let children = r#"
@@ -270,6 +462,7 @@ fn parent_cancellation_is_replayed_before_its_pending_children_are_released() {
       tools.read_file("unstarted child")
     }
 "#;
+    let delay = CHILD_GATE_DELAY.as_secs();
     let cases = [
         (
             "cancel",
@@ -278,7 +471,7 @@ fn parent_cancellation_is_replayed_before_its_pending_children_are_released() {
 fn main() -> Str {{
   race {{
     {{ with {{ limits: {{ width: 1 }} }} {{ {children} "loser" }} }};
-    {{ time.sleep(50ms); "winner" }}
+    {{ time.sleep({delay}s); "winner" }}
   }}
 }}
 "#,
@@ -290,7 +483,7 @@ fn main() -> Str {{
                 r#"
 fn main() -> Str {{
   with {{ limits: {{ width: 1 }} }} {{
-    with timeout 50ms {{
+    with timeout {delay}s {{
       {children}
       "loser"
     }} else {{ "winner" }}
@@ -304,13 +497,28 @@ fn main() -> Str {{
     for (point, source) in cases {
         let program = support::prepared(&source);
         let original = host();
-        let recording = recorded(&program, &original);
+        let gated = Arc::new(ChildGatedHost::new(Arc::clone(&original)));
+        let recording_host = Arc::clone(&gated) as Arc<dyn Host>;
+        let recording = recorded_with_host(&program, &original, recording_host);
+        assert!(
+            gated.advanced.load(Ordering::Relaxed),
+            "{point}: cancellation clock never fired"
+        );
         assert_eq!(
             original.events().len(),
             1,
             "{point}: missing recorded child emit"
         );
-        assert_eq!(original.seen().len(), 1, "{point}: a queued child ran");
+        let calls = original.seen();
+        assert_eq!(
+            calls.len(),
+            1,
+            "{point}: expected only the open child: {calls:?}"
+        );
+        assert!(
+            has_open_child_path(&calls[0].args),
+            "{point}: expected the open child, got {calls:?}"
+        );
         let (prefix, parent) = cut_before_child_skips(&recording, point);
 
         for seed in 0..16 {
