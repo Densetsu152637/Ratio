@@ -45,7 +45,7 @@ impl<E> std::error::Error for ImageLabelsError<E> {}
 ///
 /// The caller supplies a POST transport that receives the route and the JSON body and
 /// yields the bytes of a successful response. Limit the response to
-/// [MAX_IMAGE_LABELS_RESPONSE_BYTES] while reading it. Request data contains encoded pixels.
+/// [`MAX_IMAGE_LABELS_RESPONSE_BYTES`] while reading it. Request data contains encoded pixels.
 ///
 /// # Errors
 ///
