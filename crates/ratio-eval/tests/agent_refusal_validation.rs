@@ -133,6 +133,10 @@ fn a_refusal_must_name_an_open_limiter() {
     let denied = refusal(unknown);
     rejects(
         &[&denied],
-        &["agent refusal limiter", unknown, "is not an opened ancestor"],
+        &[
+            "agent refusal limiter",
+            unknown,
+            "is not an opened ancestor",
+        ],
     );
 }

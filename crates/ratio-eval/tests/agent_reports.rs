@@ -255,8 +255,15 @@ fn a_completed_report_replays_without_spawning_or_collecting_again() {
     let Outcome::Returned(expected) = ratio_eval::block_on(eval).outcome else {
         panic!("record")
     };
-    assert!(live.model_calls().is_empty(), "typed reports need no extraction");
-    assert_eq!(degraded_events(&p, &live), 0, "typed reports do not degrade");
+    assert!(
+        live.model_calls().is_empty(),
+        "typed reports need no extraction"
+    );
+    assert_eq!(
+        degraded_events(&p, &live),
+        0,
+        "typed reports do not degrade"
+    );
 
     let other = fake(Scope::session());
     let tape = Arc::new(
@@ -284,8 +291,15 @@ fn a_completed_report_replays_without_spawning_or_collecting_again() {
         ratio_eval::to_json_text(&p, &expected)
     );
     assert!(other.operations().is_empty());
-    assert!(other.model_calls().is_empty(), "replay makes no extraction call");
-    assert_eq!(degraded_events(&p, &other), 0, "typed replay does not degrade");
+    assert!(
+        other.model_calls().is_empty(),
+        "replay makes no extraction call"
+    );
+    assert_eq!(
+        degraded_events(&p, &other),
+        0,
+        "typed replay does not degrade"
+    );
 }
 
 #[test]
@@ -382,10 +396,18 @@ fn portable() -> Untrusted<Finding> {
         Ok(Value::record(vec![
             ("ok", Value::bool(true)),
             ("report", Value::text("Two examples were reviewed.")),
-        ]).unwrap()),
+        ])
+        .unwrap()),
     );
     host.reply(r#"{"title":"reviewed","count":2}"#, Labels::NONE);
-    let eval = start(&p, "portable", Arc::clone(&host) as Arc<dyn Host>, &host, vec![]).unwrap();
+    let eval = start(
+        &p,
+        "portable",
+        Arc::clone(&host) as Arc<dyn Host>,
+        &host,
+        vec![],
+    )
+    .unwrap();
     let Outcome::Returned(value) = ratio_eval::block_on(eval).outcome else {
         panic!("expected an extracted report")
     };
@@ -398,6 +420,10 @@ fn portable() -> Untrusted<Finding> {
         ["agents.delegate"]
     );
     assert_eq!(host.seen().len(), 1);
-    assert_eq!(host.model_calls().len(), 1, "one extraction after the delegation");
+    assert_eq!(
+        host.model_calls().len(),
+        1,
+        "one extraction after the delegation"
+    );
     assert_eq!(degraded_events(&p, &host), 1, "one fallback event");
 }

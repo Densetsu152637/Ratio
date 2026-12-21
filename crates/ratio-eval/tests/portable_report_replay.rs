@@ -103,8 +103,14 @@ fn portable_extraction_replays_only_with_the_recorded_frame_model() {
                 .unwrap(),
             );
             let outcome = run(&program, &isolated, &replay, model);
-            assert!(isolated.model_calls().is_empty(), "{model}, lenient={lenient}");
-            assert!(isolated.operations().is_empty(), "{model}, lenient={lenient}");
+            assert!(
+                isolated.model_calls().is_empty(),
+                "{model}, lenient={lenient}"
+            );
+            assert!(
+                isolated.operations().is_empty(),
+                "{model}, lenient={lenient}"
+            );
             if model == ORIGINAL_MODEL {
                 assert_eq!(replay.divergence(), None);
                 assert_report_count(outcome, 2);

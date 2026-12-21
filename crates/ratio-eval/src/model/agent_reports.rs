@@ -22,17 +22,27 @@ pub(crate) fn uses_reports(builtin: &str) -> bool {
     )
 }
 
-/// A spawn operation's agent count. An inner `None` means the count is not known.
-pub(crate) fn spawn_count(operation: &crate::host::Operation) -> Option<Option<u64>> {
+/// The number of agents a spawn operation starts, if it can be determined before issuing it.
+#[derive(Debug)]
+pub(crate) enum SpawnCount {
+    Known(u64),
+    Unknown,
+}
+
+/// Returns the agent count for a spawn operation, or `None` for other operations.
+pub(crate) fn spawn_count(operation: &crate::host::Operation) -> Option<SpawnCount> {
     Some(match &*operation.builtin {
-        "agents.spawn" | "agents.spawn_as" | "agents.delegate" => Some(1),
-        "agents.map" => operation
-            .args
-            .iter()
-            .find(|(name, _)| &**name == "briefs")
-            .and_then(|(_, briefs)| briefs.elements())
-            .map(|list| list.len() as u64),
-        "agents.delegate_chunks" => None,
+        "agents.spawn" | "agents.spawn_as" | "agents.delegate" => SpawnCount::Known(1),
+        "agents.map" => {
+            let count = operation
+                .args
+                .iter()
+                .find(|(name, _)| &**name == "briefs")
+                .and_then(|(_, briefs)| briefs.elements())
+                .map(|list| list.len() as u64);
+            count.map_or(SpawnCount::Unknown, SpawnCount::Known)
+        }
+        "agents.delegate_chunks" => SpawnCount::Unknown,
         _ => return None,
     })
 }
@@ -79,9 +89,11 @@ pub(super) fn start(
     let schema =
         crate::json::parse(heap, &schema, Labels::NONE).map_err(|e| fault(&c, e, labels))?;
     let repairs = util::int_in(&c, "repairs", 2, 0, MAX_REPAIRS)?;
-    let extraction_model = frame_model
-        .filter(|model| portable && crate::host::bridge::model_name(model).is_some())
-        .cloned();
+    let extraction_model = frame_model.filter(|_| portable).and_then(|model| {
+        // The tape's request codec can encode a name, but has no program to encode a variant.
+        crate::host::bridge::model_name(model)
+            .map(|name| Value::text(&name).with_labels(model.quick()))
+    });
     Ok(Box::new(ReportTask {
         c,
         ty,

@@ -154,13 +154,14 @@ fn complete_replay_cannot_finish_with_an_unconsumed_refusal() {
 fn ordinary_v10_tape_still_replays_without_an_agent_refusal() {
     let program = support::prepared("fn main() -> Untrusted<Str> { memory.environment() }");
     let original = host();
-    original.op("memory.environment", Ok(Value::text("recorded environment")));
+    original.op(
+        "memory.environment",
+        Ok(Value::text("recorded environment")),
+    );
     let recording = record(&original);
     let expected = evaluate(&program, &original, &recording);
-    assert!(
-        matches!(expected, Outcome::Returned(value)
-            if value.as_text() == Some("recorded environment")),
-    );
+    assert!(matches!(expected, Outcome::Returned(value)
+            if value.as_text() == Some("recorded environment")),);
 
     // This ordinary write-ahead issue and response were supported by the v10 format
     // before agent budgets, and need no refusal marker.
@@ -172,10 +173,8 @@ fn ordinary_v10_tape_still_replays_without_an_agent_refusal() {
     let fresh = host();
     let tape = replay(&fresh, &text);
     let result = evaluate(&program, &fresh, &tape);
-    assert!(
-        matches!(result, Outcome::Returned(value)
-            if value.as_text() == Some("recorded environment")),
-    );
+    assert!(matches!(result, Outcome::Returned(value)
+            if value.as_text() == Some("recorded environment")),);
     assert_eq!(tape.divergence(), None);
     assert!(fresh.operations().is_empty());
 }

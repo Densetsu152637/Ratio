@@ -2566,7 +2566,9 @@ impl TapeHost {
         key: &EffectKey,
         builtin: &str,
     ) -> HostFuture<Result<T, HostError>> {
-        self.diverge(format!("no matching recorded answer for `{builtin}` at `{key}`"));
+        self.diverge(format!(
+            "no matching recorded answer for `{builtin}` at `{key}`"
+        ));
         not_recorded(builtin)
     }
 
