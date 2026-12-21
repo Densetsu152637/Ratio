@@ -3,6 +3,17 @@
 /// The standard modules the checker has signatures for: the module's name and its source.
 /// `control` holds the functions in scope without a prefix.
 pub(crate) const MODULES: &[(&str, &str)] = &[
+    #[cfg(feature = "r6-token-pilot")]
+    (
+        "r6_token",
+        r"
+// These declarations are checker contracts only; lowering rejects this entire namespace.
+@pure fn check_write(path: Untrusted<Str>, content: Untrusted<Str>) -> Checked<(Untrusted<Str>, Untrusted<Str>)>? {}
+@pure fn check_edit(path: Untrusted<Str>, old: Untrusted<Str>, new: Untrusted<Str>) -> Checked<(Untrusted<Str>, Untrusted<Str>, Untrusted<Str>)>? {}
+@effect(write) fn write(token: Checked<(Untrusted<Str>, Untrusted<Str>)>) -> Written {}
+@effect(write) fn edit(token: Checked<(Untrusted<Str>, Untrusted<Str>, Untrusted<Str>)>) -> Written {}
+",
+    ),
     (
         "control",
         r#"

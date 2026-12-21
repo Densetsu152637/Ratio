@@ -34,6 +34,21 @@ values, before declared effects, and says nothing about what a check computes.
 - **A typed `Checked<Args>` token** as the gate. A separate spike: whether an author can mint it
   trivially, and how it meets the guarded-effect analysis.
 
+## Checked-token compiler pilot (R-HL/R6-TOKEN)
+
+The `ratio-check/r6-token-pilot` feature adds checker contracts in the experimental `r6_token`
+namespace. A write check returns an optional `Checked<(Untrusted<Str>, Untrusted<Str>)>`.
+An edit check uses a separate token type containing three operands. Each check's signature models
+a trusted issuer returning a token only on success. The corresponding effect takes only that
+token, with no argument position for replacement operands. In source, a check's optional token
+can be narrowed with `if let`. Neither tuples nor tokens for other effect shapes satisfy the
+effect signature.
+
+These are checker contracts. The check implementations and token payloads do not exist at
+runtime, and lowering refuses references to the pilot built-ins. The standard tools retain
+their existing signatures and R6 rules. The pilot does not establish runtime check execution,
+linear token use, or policy correctness, and covers the two declared argument shapes.
+
 ## Experiment (RR6-O8)
 
 `crates/ratio-check/tests/obligations.rs` marks Apparitor's refusal path (`tools.dispatch` only
