@@ -37,6 +37,55 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn diff_compares_checked_packages_and_labels_untrusted_text() {
+    let dir = scratch("diff-versions");
+    let before = dir.join("app.ratio");
+    let after_dir = dir.join("after");
+    fs::create_dir(&after_dir).unwrap();
+    let after = after_dir.join("app.ratio");
+    let source = r#"
+prompt rules() {
+    instruct "Before."
+}
+"#;
+    fs::write(&before, source).unwrap();
+    fs::write(&after, source.replace("Before.", "After.")).unwrap();
+    let args = ["diff", before.to_str().unwrap(), after.to_str().unwrap()];
+    let output = ratio(&args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report = stdout(&output);
+    assert!(report.starts_with(
+        r#"{"groups":[{"kind":"instruction_text","flagged":true,"removed":[{"untrusted":true,"text":"#
+    ));
+    assert!(report.contains("Before."));
+    assert!(report.contains("After."));
+    assert!(report.contains(r#""empty":false,"protected_regions_touched":false"#));
+    fs::write(after, format!("\n{source}\n")).unwrap();
+    let output = ratio(&args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains(r#""empty":true"#));
+}
+
+#[test]
+fn diff_refuses_invalid_overlay_without_a_report() {
+    let dir = scratch("diff-overlay");
+    let base = dir.join("app.ratio");
+    let overlay = dir.join("overlay.json");
+    fs::write(&base, "fn f() -> Int { 1 }").unwrap();
+    fs::write(&overlay, r#"{"package":"user:app","base_closure_hash":"stale","values":{}}"#)
+        .unwrap();
+    let output = ratio(&[
+        "diff",
+        base.to_str().unwrap(),
+        "--overlay",
+        overlay.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).is_empty());
+    assert!(stderr(&output).contains("ClosureMismatch"), "{}", stderr(&output));
+}
+
 /// One diagnostic of `--json` output.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Diag {
