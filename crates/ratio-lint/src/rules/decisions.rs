@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use ratio_check::{EnumId, Key, LocalId, ModuleTable, PatRes, Res, Ty};
 use ratio_syntax::Span;
 use ratio_syntax::ast::{
-    Arm, BinaryOp, Block, Catch, Condition, Else, Expr, ExprKind, FieldInit, Item, ItemKind,
-    Param, PatternKind, RecordLit, StmtKind, TypeKind, UnaryOp,
+    Arm, BinaryOp, Block, Catch, Condition, Else, Expr, ExprKind, FieldInit, Item, ItemKind, Param,
+    PatternKind, RecordLit, StmtKind, TypeKind, UnaryOp,
 };
 
 use super::{Input, MAX_WORK};
@@ -43,9 +43,8 @@ pub(super) fn decisions(input: &Input<'_>, item: &Item, work: &mut u64) -> Vec<S
         loops: Vec::new(),
         spans: Vec::new(),
     };
-    scan.returned.extend(
-        tail(body).map(|expr| (Link::new(expr, false), FIELD_BITS | BRANCH_DECISIONS)),
-    );
+    scan.returned
+        .extend(tail(body).map(|expr| (Link::new(expr, false), FIELD_BITS | BRANCH_DECISIONS)));
     if let Some(bindings) = bindings {
         visit::walk_block(&mut scan, bindings, 0);
     }
@@ -207,7 +206,11 @@ impl Decisions<'_, '_, '_> {
         {
             self.callables.pop();
         }
-        while self.loops.last().is_some_and(|&(body, _)| !contains(body, span)) {
+        while self
+            .loops
+            .last()
+            .is_some_and(|&(body, _)| !contains(body, span))
+        {
             self.loops.pop();
         }
         if let Some(result) = self.loop_regions.remove(&Key::from(span)) {
@@ -222,7 +225,9 @@ impl Decisions<'_, '_, '_> {
     }
 
     fn reachable(&self) -> bool {
-        self.blocks.last().is_none_or(|block| block.reaches_statement)
+        self.blocks
+            .last()
+            .is_none_or(|block| block.reaches_statement)
     }
 
     fn select_fallthrough(&mut self, boundary: Option<Span>) {
@@ -270,8 +275,7 @@ impl Decisions<'_, '_, '_> {
             let exit = corresponding_exit(then_value.into_iter().chain(other_value));
             self.note_decision(key, span, exit);
         }
-        let selects =
-            stated && then_value.is_none_or(yields) && other_value.is_none_or(yields);
+        let selects = stated && then_value.is_none_or(yields) && other_value.is_none_or(yields);
         Source::Paths(
             then_value
                 .into_iter()
@@ -366,7 +370,8 @@ impl Decisions<'_, '_, '_> {
                 | ExprKind::Break(Some(inner)) => expr = Some(inner),
                 ExprKind::Block(block) | ExprKind::Do(block) => expr = tail(block),
                 _ => {
-                    let Res::Variant(id, index) = self.table.res.get(&Key::from(value.span))? else {
+                    let Res::Variant(id, index) = self.table.res.get(&Key::from(value.span))?
+                    else {
                         return None;
                     };
                     let enum_def = self.input.checked.types.enum_def(*id);
@@ -397,8 +402,7 @@ impl Decisions<'_, '_, '_> {
         let [.., early, last] = block.stmts.as_slice() else {
             return;
         };
-        let (StmtKind::Expr(early), StmtKind::Expr(alternative)) = (&early.kind, &last.kind)
-        else {
+        let (StmtKind::Expr(early), StmtKind::Expr(alternative)) = (&early.kind, &last.kind) else {
             return;
         };
         let ExprKind::If {
@@ -489,9 +493,9 @@ impl Decisions<'_, '_, '_> {
     }
 
     fn own_region(&self, span: Span) -> bool {
-        self.callables.last().is_none_or(|&callable| {
-            contains(callable, span) && callable != span
-        })
+        self.callables
+            .last()
+            .is_none_or(|&callable| contains(callable, span) && callable != span)
     }
 
     fn source(&mut self, expr: &Expr) -> Option<Source> {
@@ -649,7 +653,8 @@ impl Visit for Decisions<'_, '_, '_> {
             // from the enclosing harness or named function's verdict.
             ExprKind::Closure { body, .. } => {
                 self.callables.push(expr.span);
-                self.returned.push((Link::new(body, false), BRANCH_DECISIONS));
+                self.returned
+                    .push((Link::new(body, false), BRANCH_DECISIONS));
             }
             ExprKind::FnExpr { body, .. } => {
                 self.callables.push(expr.span);

@@ -306,7 +306,8 @@ impl Checker<'_> {
                     .map(|flow| acc | flow)
             }),
             GateValue::Record { fields, spread } => {
-                if let Some((_, value)) = fields.iter().find(|(name, _)| Some(*name) == query.field) {
+                if let Some((_, value)) = fields.iter().find(|(name, _)| Some(*name) == query.field)
+                {
                     let query = GateQuery {
                         field: None,
                         ..query
@@ -349,7 +350,11 @@ impl Checker<'_> {
                 && let Some(Res::Item(item)) = self.table_of(st.module).res.get(&Key::from(span))
             {
                 let clean_param = [(Dep::NONE, Dep::NONE)];
-                if self.cb_named_result(st, span, Some(&clean_param)).s.is_stated() {
+                if self
+                    .cb_named_result(st, span, Some(&clean_param))
+                    .s
+                    .is_stated()
+                {
                     // The whole-record summary already proves a source other than the score.
                     Some(ordinary)
                 } else {

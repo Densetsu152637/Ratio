@@ -161,8 +161,7 @@ struct Coverage<'a> {
 impl Coverage<'_> {
     fn marker(&mut self, span: Span) {
         let text = &self.source[span.start..span.end];
-        if text.starts_with("mark_")
-            && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        if text.starts_with("mark_") && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         {
             self.markers.push(span);
         }

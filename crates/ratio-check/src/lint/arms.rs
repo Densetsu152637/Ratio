@@ -193,7 +193,11 @@ impl Checker<'_> {
                     let guard = Guard {
                         derived,
                         model_only,
-                        subject: if catch_all { None } else { subject.map(Key::from) },
+                        subject: if catch_all {
+                            None
+                        } else {
+                            subject.map(Key::from)
+                        },
                         condition: arm.guard.as_ref().map(|g| Key::from(g.span)),
                     };
                     Self::guarded(st, guard, |st| self.ex(st, &arm.body))

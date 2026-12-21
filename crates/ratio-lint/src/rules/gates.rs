@@ -42,9 +42,9 @@ pub(super) fn gate(input: &Input<'_>, expr: &Expr) -> Option<Span> {
         ArgSource::Default => None,
     };
     let slot = match builtin.as_str() {
-        "model.cascade" | "think.until" => 2, // accept, stop
+        "model.cascade" | "think.until" => 2,        // accept, stop
         "model.verify_example" | "think.check" => 1, // checks
-        "think.refine" => 3, // stop
+        "think.refine" => 3,                         // stop
         "think.best_of" => {
             let count = argument(0)?;
             let early_stop = argument(4)?;

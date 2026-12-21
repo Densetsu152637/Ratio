@@ -91,7 +91,10 @@ fn gate_levels_respect_cli_config_and_item_allows() {
             .collect();
         assert_eq!(gates.len(), expected_lines.len(), "{args:?}: {stdout}");
         for (gate, line) in gates.iter().zip(expected_lines) {
-            assert!(gate.contains(&format!("\"line\":{line},")), "{args:?}: {gate}");
+            assert!(
+                gate.contains(&format!("\"line\":{line},")),
+                "{args:?}: {gate}"
+            );
             assert!(
                 gate.contains(&format!("\"level\":\"{level}\"")),
                 "{args:?}: {gate}"
@@ -104,7 +107,10 @@ fn gate_levels_respect_cli_config_and_item_allows() {
             .collect();
         assert_eq!(unused.len(), 1, "{args:?}: {stdout}");
         assert!(unused[0].contains(r#""line":20,"#), "{args:?}: {unused:?}");
-        assert!(unused[0].contains(r#""level":"warn""#), "{args:?}: {unused:?}");
+        assert!(
+            unused[0].contains(r#""level":"warn""#),
+            "{args:?}: {unused:?}"
+        );
         assert!(
             unused[0].contains("`@allow(model_stated_gate)` silenced nothing here"),
             "{args:?}: {unused:?}"

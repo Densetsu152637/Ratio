@@ -641,7 +641,13 @@ impl Checker<'_> {
     /// Walks one item until its locals settle; with `collect`, once more to report.
     fn walk<'r>(&self, cx: &WalkCx<'r>, module: ModuleId, index: usize, collect: bool) -> St<'r> {
         let item = &self.module(module).ast.items[index];
-        let mut st = St::new(module, cx.results, cx.binds, cx.global, cx.packages[module.0]);
+        let mut st = St::new(
+            module,
+            cx.results,
+            cx.binds,
+            cx.global,
+            cx.packages[module.0],
+        );
         self.settle(&mut st, item);
         if collect {
             st.collect = true;

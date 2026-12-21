@@ -101,7 +101,10 @@ fn accept_unconditionally(p: Prompt) -> Cascaded<Reply> {
     let checked = check(source);
     let callbacks = &checked.tables[0].stated_callbacks;
     let authored = key(source, "|r| { return r.value.confidence >= 0.8 }");
-    let clean = key(source, "|r| {\n      let _ = r.value.confidence\n      true\n    }");
+    let clean = key(
+        source,
+        "|r| {\n      let _ = r.value.confidence\n      true\n    }",
+    );
 
     assert!(
         callbacks.get(&authored).is_some_and(|result| result.value),
@@ -149,7 +152,10 @@ fn evaluate(p: Prompt) -> CheckReport {
         .collect();
     assert_eq!(local_results, [false, true, false, true]);
 
-    let inline = key(source, r#"[{ name: "positive inline", run: |score| score > 0 }]"#);
+    let inline = key(
+        source,
+        r#"[{ name: "positive inline", run: |score| score > 0 }]"#,
+    );
     assert_eq!(callbacks.get(&inline), Some(&Stated::default()));
 }
 

@@ -26,7 +26,9 @@ fn check(source: &str) -> Checked {
 }
 
 fn last_key(source: &str, expression: &str) -> Key {
-    let start = source.rfind(expression).expect("expression in test fixture");
+    let start = source
+        .rfind(expression)
+        .expect("expression in test fixture");
     Key {
         start,
         end: start + expression.len(),
