@@ -292,9 +292,7 @@ impl TapeHost {
             .any(|(_, value)| crate::sink::check(value).is_err());
         let digest = self.digest(&super::codec::request_text(&builtin, &args), labelled);
         if digest != entry.req {
-            self.diverge(format!(
-                "the approval request at `{named}` differs from the tape"
-            ));
+            // Ask live. The answer check rejects a changed request even if approved.
             return None;
         }
         let answer = self
