@@ -71,7 +71,7 @@ impl Scheduler {
                     let key = req.key().to_string();
                     (
                         tape.prefix_is_open(&key),
-                        tape.prefix_end_outcome(&key).as_deref() == Some("drained"),
+                        tape.prefix_has_discarded_answer(&key),
                     )
                 });
             if !open && !discarded_answer {

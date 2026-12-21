@@ -167,13 +167,14 @@ impl Scheduler {
         let key = request.key();
         let name = key.to_string();
         let outcome = tape.prefix_end_outcome(&name);
-        if tape.prefix_has_entry(&name) {
-            if outcome.as_deref() != Some("drained") {
-                return Ok(());
-            }
+        let missing_terminal = if tape.prefix_has_discarded_answer(&name) {
             tape.consume_prefix_discarded_answer(request)
-                .map_err(|message| self.diverged(id, &message, request.loc))?;
-        }
+                .map_err(|message| self.diverged(id, &message, request.loc))?
+        } else if tape.prefix_has_entry(&name) {
+            return Ok(());
+        } else {
+            None
+        };
         let mut call = crate::host::bridge::classify(request);
         tape.consume_prefix_admission(&name);
         if let Some(event) = crate::tape::issue_event(&key, &call) {
@@ -199,6 +200,11 @@ impl Scheduler {
             self.replay_open_cap(tape.as_ref(), &admission, cap)?;
         }
         self.replay_earlier_charges(tape.as_ref(), &admission, true)?;
+        if let Some(ended) = missing_terminal {
+            // The switch appends the terminal event for the already verified answer.
+            // The cancelled task never receives the answer and never runs the call again.
+            self.record(ended);
+        }
         if outcome.as_deref() == Some("interrupted")
             && let Some(count) = replayed_calls(&call)
         {
