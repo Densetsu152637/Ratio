@@ -1,0 +1,11 @@
+// expect: lint W0201 at 9:15
+// only: W0201
+
+type Reply = { confidence: Float }
+
+fn rank_example(p: Prompt) -> Prompt {
+  prompt {
+    example "input" -> "output" priority model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+      accept: |r| r.value.confidence >= 0.8).tier + 1
+  }
+}
