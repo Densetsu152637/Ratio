@@ -168,7 +168,10 @@ impl PrefixCursor {
                 *path.get_mut() -= 1;
             }
         }
-        *self.progress.entry(branch_for_key(key).into_owned()).or_default() += 1;
+        *self
+            .progress
+            .entry(branch_for_key(key).into_owned())
+            .or_default() += 1;
     }
 }
 
