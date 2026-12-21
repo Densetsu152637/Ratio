@@ -64,6 +64,9 @@ fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
 impl Scheduler {
     pub(super) fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
+        if self.replay_agent_refusal(id, &req) {
+            return;
+        }
         let discarded_answer = if self.replay_due(id).is_some() {
             let (open, discarded_answer) = self
                 .tape
