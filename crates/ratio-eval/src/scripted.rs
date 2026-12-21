@@ -289,7 +289,8 @@ struct Record {
 #[derive(Default)]
 struct State {
     tools: HashMap<String, ToolSpec>,
-    replies: VecDeque<Arc<Scripted>>,
+    // Share unchanged queues across cuts and keep reply payloads shared on mutation.
+    replies: Arc<VecDeque<Arc<Scripted>>>,
     /// Calls the script could not answer, with why (the test fails on any).
     script_failures: Vec<String>,
     cards: HashMap<String, ModelCard>,
@@ -437,7 +438,8 @@ impl ScriptedHost {
 
     /// Queues a scripted reply.
     pub fn script(&self, reply: Scripted) -> &Self {
-        lock(&self.st).replies.push_back(Arc::new(reply));
+        let mut state = lock(&self.st);
+        Arc::make_mut(&mut state.replies).push_back(Arc::new(reply));
         self
     }
 
@@ -496,7 +498,7 @@ impl ScriptedHost {
                         .find(|&i| st.replies[i].when.is_none() && fits(&st.replies[i]))
                 })
         };
-        match chosen.and_then(|i| st.replies.remove(i)) {
+        match chosen.and_then(|i| Arc::make_mut(&mut st.replies).remove(i)) {
             Some(r) => Ok(Arc::unwrap_or_clone(r)),
             None if strict => Err(format!(
                 "no scripted reply for a call in the concurrent branch `{}`: script this call with `when` (request {}: {})",
@@ -1340,7 +1342,11 @@ impl crate::host::ModelStream for ScriptedStream {
 
 impl ScriptedHost {
     /// Commits and returns a scripted operation answer at invocation time, without polling.
-    pub(crate) fn operation_answer(&self, frame: &FrameCtx, op: &Operation) -> Result<Value, HostError> {
+    pub(crate) fn operation_answer(
+        &self,
+        frame: &FrameCtx,
+        op: &Operation,
+    ) -> Result<Value, HostError> {
         let refuse = op.secret && crate::host::operation_rule(&op.builtin) == SinkRule::Refuse;
         // The script operations are the testing host's alone.
         if crate::host::guard_is_script(&op.builtin) {
