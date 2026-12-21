@@ -28,9 +28,23 @@ pub(super) fn render(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     let (r, labels) = rendered(cx, args)?;
     let fault = |cx: &Cx<'_>, f| cx.fault(f, labels);
     let mut out = Vec::new();
-    let mut push = |cx: &mut Cx<'_>, role: crate::prompt::Role, text: String, l: Labels| {
+    let mut push = |cx: &mut Cx<'_>,
+                    role: crate::prompt::Role,
+                    text: String,
+                    parts: &[crate::prompt::Part],
+                    l: Labels| {
         let role = crate::model::util_unit(cx.p, "Role", role.name()).map_err(|f| fault(cx, f))?;
         let empty = Value::list(Vec::new()).map_err(|f| fault(cx, f))?;
+        let images = parts
+            .iter()
+            .filter_map(|part| {
+                let image = part.image.clone()?;
+                Some(Value::from_image(image).with_labels(part.labels))
+            })
+            .collect();
+        let images = crate::plist::List::from_vec(cx.heap, images)
+            .map(Value::new_list)
+            .map_err(|f| fault(cx, f))?;
         let m = crate::model::util_rec(
             cx.heap,
             vec![
@@ -41,7 +55,7 @@ pub(super) fn render(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
                         .map_err(|f| fault(cx, f))?
                         .with_labels(l),
                 ),
-                ("images", empty.clone()),
+                ("images", images),
                 ("tool_calls", empty),
                 ("tool_call_id", Value::none()),
             ],
@@ -52,10 +66,10 @@ pub(super) fn render(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     };
     if !r.system.is_empty() {
         let l = r.system.iter().fold(Labels::NONE, |a, p| a | p.labels);
-        push(cx, crate::prompt::Role::System, r.system_text(), l)?;
+        push(cx, crate::prompt::Role::System, r.system_text(), &r.system, l)?;
     }
     for m in &r.messages {
-        push(cx, m.role, m.text(), m.labels())?;
+        push(cx, m.role, m.text(), &m.parts, m.labels())?;
     }
     Value::list(out)
         .map(|v| v.with_labels(labels))

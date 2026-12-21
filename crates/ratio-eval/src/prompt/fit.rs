@@ -19,6 +19,8 @@
 //! - **Truncation.** A `data` section whose value is text may be cut instead of dropped, at the
 //!   last line boundary the unit's own tokens-per-byte ratio says fits, with a marker line.
 
+use std::sync::Arc;
+
 use ratio_ir::SectionKind;
 
 use super::render::{RenderError, Rendered, Renderer, Role, variant_name};
@@ -116,6 +118,8 @@ pub(crate) struct Unit {
     pub priority: u8,
     /// What it renders as now (the text a count is taken of).
     pub text: String,
+    /// An exact count must see attachments alongside their surrounding parts.
+    pub with_images: Option<Arc<Rendered>>,
     /// The labels of what it renders.
     pub labels: Labels,
     /// Never removed (the last `keep_turns` turns of a `context` section).
@@ -239,9 +243,20 @@ impl Collector<'_> {
         Ok(())
     }
 
-    fn push(&mut self, (si, priority): (usize, u8), body: Body, r: &Renderer<'_>) {
-        let text = text_of(r);
-        let labels = r.out.labels();
+    fn push(
+        &mut self,
+        (si, priority): (usize, u8),
+        body: Body,
+        rendered: Rendered,
+    ) -> Result<(), RenderError> {
+        let has_images = rendered.has_images();
+        if has_images && self.estimate {
+            return Err(RenderError::Invalid(
+                "an image attachment cannot be counted by `estimate`".to_owned(),
+            ));
+        }
+        let text = rendered.all_text();
+        let labels = rendered.labels();
         let (len, overhead) = match &body {
             Body::Data { raw: Some(raw), .. } => (raw.len(), text.len().saturating_sub(raw.len())),
             _ => (text.len(), 0),
@@ -252,6 +267,7 @@ impl Collector<'_> {
             body,
             priority,
             text,
+            with_images: has_images.then(|| Arc::new(rendered)),
             labels,
             protected: false,
             state: State::Kept,
@@ -260,6 +276,7 @@ impl Collector<'_> {
             raw_len: len,
             overhead,
         });
+        Ok(())
     }
 
     /// A `context` section: one unit per turn, the last `keep` of them protected.
@@ -283,7 +300,7 @@ impl Collector<'_> {
             let mut r = Renderer::new(self.p);
             r.context_items(&items[first..end], labels, s.included)?;
             self.work = self.work.saturating_add(r.work);
-            self.push((si, priority), Body::Turn { first, end }, &r);
+            self.push((si, priority), Body::Turn { first, end }, r.out)?;
         }
         if let Some(k) = self.keep {
             let n = self.units.len() - first_of_section;
@@ -315,8 +332,7 @@ impl Collector<'_> {
             .to_owned();
         let raw = x.as_text().map(str::to_owned);
         let labels = x.clone().with_labels(own | lab).quick();
-        self.push((si, priority), Body::Data { label, raw, labels }, &r);
-        Ok(())
+        self.push((si, priority), Body::Data { label, raw, labels }, r.out)
     }
 
     /// An `example` or `image` section: one unit.
@@ -327,11 +343,6 @@ impl Collector<'_> {
         s: &Section,
     ) -> Result<(), RenderError> {
         self.room()?;
-        if s.kind == SectionKind::Image && self.estimate {
-            return Err(RenderError::Invalid(
-                "an `image` section cannot be counted by `estimate`".to_owned(),
-            ));
-        }
         let mut r = Renderer::new(self.p);
         r.section(s, self.own)?;
         self.work = self.work.saturating_add(r.work);
@@ -340,8 +351,7 @@ impl Collector<'_> {
         } else {
             Body::Example
         };
-        self.push((si, priority), body, &r);
-        Ok(())
+        self.push((si, priority), body, r.out)
     }
 }
 
@@ -403,8 +413,8 @@ impl Plan {
     ///
     /// # Errors
     ///
-    /// A section that does not render, an `image` section (`Unsupported`; `Invalid` under an
-    /// estimate), a `context` section that is a conversation handle, or more than
+    /// A section that does not render, image attachments under `estimate`, a `context` section
+    /// that is a conversation handle, or more than
     /// [`MAX_UNITS`] units.
     pub(crate) fn new(
         p: &Prepared,
