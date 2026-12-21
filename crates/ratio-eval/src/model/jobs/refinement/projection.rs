@@ -73,11 +73,10 @@ pub(super) fn decode_free(
     c: &Ctx,
     fields: &[FieldSpec],
     j: &Value,
-) -> Result<Value, Vec<String>> {
-    let free = free_fields(c, fields)
-        .map_err(|_| vec!["/: refined generation has no base record".to_owned()])?;
+) -> Result<Result<Value, Vec<String>>, RtError> {
+    let free = free_fields(c, fields)?;
     crate::json::decode_record_fields(cx.p, cx.heap, j, &free)
-        .map_err(|_| vec!["/: the free reply could not be decoded".to_owned()])?
+        .map_err(|fault| util::fault(c, fault, j.quick()))
 }
 
 /// Builds the checked result in its projected layout, preserving each field's labels.

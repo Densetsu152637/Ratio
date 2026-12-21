@@ -108,9 +108,14 @@ impl Job for Refinement {
         Ok(Next::Ask(req))
     }
 
-    fn decode(&self, cx: &mut Cx<'_>, c: &Ctx, json: &Value) -> Result<Value, Vec<String>> {
+    fn decode_checked(
+        &self,
+        cx: &mut Cx<'_>,
+        c: &Ctx,
+        json: &Value,
+    ) -> Result<Result<Value, Vec<String>>, RtError> {
         if !matches!(self.stage, Stage::Free) {
-            return Err(vec!["unexpected free refinement reply".to_owned()]);
+            return Err(wrong_stage(c));
         }
         projection::decode_free(cx, c, &self.fields, json)
     }

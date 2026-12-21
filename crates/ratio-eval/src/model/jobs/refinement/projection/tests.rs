@@ -1,10 +1,12 @@
 use ratio_names::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
 
+use super::super::{Refinement, Stage};
 use super::{
     Answer, Atom, Ctx, Cx, Labels, Locked, Repr, Shape, Value, assemble, decode_free, fields,
 };
 use crate::commitments::refinement::Untrusted;
 use crate::heap::Heap;
+use crate::model::ask::Job;
 use crate::pmap::Map;
 use crate::{CancelToken, Prepared};
 
@@ -212,7 +214,7 @@ fn free_decoder_preserves_options_labels_and_ordinary_field_violations() {
     let fields = fields(&c).unwrap();
     let labels = Labels::source(1);
     let good = Value::json_from_str(r#"{"note":"ok"}"#, labels).unwrap();
-    let decoded = decode_free(&mut cx, &c, &fields, &good).unwrap();
+    let decoded = decode_free(&mut cx, &c, &fields, &good).unwrap().unwrap();
     assert_eq!(decoded.field("note").unwrap().as_text(), Some("ok"));
     assert_eq!(decoded.field("note").unwrap().labels(), labels);
     assert!(decoded.field("extra").unwrap().is_none());
@@ -220,10 +222,29 @@ fn free_decoder_preserves_options_labels_and_ordinary_field_violations() {
     let free = type_index(&c.p, &["extra", "note"], |_| true);
     for text in [r#"{"count":42,"note":"ok"}"#, r#"{"note":5}"#, "{}"] {
         let bad = Value::json_from_str(text, labels).unwrap();
-        let violations = decode_free(&mut cx, &c, &fields, &bad).unwrap_err();
+        let violations = decode_free(&mut cx, &c, &fields, &bad).unwrap().unwrap_err();
         let ordinary = crate::json::decode(&c.p, &heap, &bad, free).unwrap();
         assert_eq!(violations, ordinary.unwrap_err());
     }
+}
+
+#[test]
+fn free_decoder_reports_heap_budget_as_a_runtime_error() {
+    let c = context();
+    let heap = Heap::with_limit(0);
+    let cancel = CancelToken::new();
+    let mut cx = cx(&c, &heap, &cancel);
+    let job: &dyn Job = &Refinement {
+        prompt: Value::unit(),
+        fields: fields(&c).unwrap(),
+        stage: Stage::Free,
+    };
+    let reply = Value::json_from_str(r#"{"note":"ok"}"#, Labels::NONE).unwrap();
+
+    let error = job.decode_checked(&mut cx, &c, &reply).unwrap_err();
+
+    assert_eq!(error.kind(&c.p), "Budget");
+    assert_eq!(error.budget(&c.p).as_deref(), Some("heap"));
 }
 
 #[test]
@@ -235,7 +256,9 @@ fn assembly_keeps_nominal_tags_and_separates_free_and_locked_labels() {
     let model = Labels::source(2);
     let free_labels = Labels::source(1);
     let free = Value::json_from_str(r#"{"note":"ok"}"#, free_labels).unwrap();
-    let free = decode_free(&mut cx, &c, &fields(&c).unwrap(), &free).unwrap();
+    let free = decode_free(&mut cx, &c, &fields(&c).unwrap(), &free)
+        .unwrap()
+        .unwrap();
     let answer = Answer::from([
         ("mode".into(), Locked::Kept(Atom::Text("fast_path".into()))),
         (

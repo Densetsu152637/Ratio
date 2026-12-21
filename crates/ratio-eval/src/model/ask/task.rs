@@ -542,7 +542,7 @@ impl ModelTask {
                         Ok(Err(v)) => Err(v),
                         Err(f) => return Err(util::fault(&self.c, f, self.labels)),
                     },
-                    Decode::Custom => self.job.decode(cx, &self.c, &j),
+                    Decode::Custom => self.job.decode_checked(cx, &self.c, &j)?,
                 }
             }
             Err(e) => Err(vec![e]),
