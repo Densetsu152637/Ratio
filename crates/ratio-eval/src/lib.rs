@@ -110,14 +110,8 @@ pub fn evaluate(
     limits: Limits,
     cancel: CancelToken,
 ) -> Result<Evaluation, StartError> {
-    evaluate_in(
-        prepared,
-        entry,
-        args,
-        limits,
-        cancel,
-        &frame::Session::default(),
-    )
+    require_typed_report_host(&prepared, &host::NoHost)?;
+    Machine::new(prepared, entry, args, limits, cancel).map(Evaluation::new)
 }
 
 /// Starts an evaluation of `entry` with `args` in a session the host describes (its scope and
