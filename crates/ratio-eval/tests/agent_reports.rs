@@ -2,8 +2,8 @@ mod support;
 
 use std::sync::Arc;
 
-use ratio_eval::frame::{Location, Mode, Scope, ToolPat, ToolSet};
-use ratio_eval::host::Host;
+use ratio_eval::frame::{Card, Location, Mode, Scope, ToolPat, ToolSet};
+use ratio_eval::host::{Host, ModelCard};
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio_eval::{CancelToken, Evaluation, Labels, Limits, Outcome, Prepared, StartError, Value};
@@ -391,6 +391,15 @@ fn portable() -> Untrusted<Finding> {
     );
     let host = fake(Scope::session());
     host.refuse_typed_agent_reports();
+    host.card(ModelCard {
+        name: Arc::from("default"),
+        location: Location::Local,
+        card: Card {
+            max_output: Some(256),
+            local: true,
+            ..Card::default()
+        },
+    });
     host.op(
         "agents.delegate",
         Ok(Value::record(vec![
@@ -408,8 +417,9 @@ fn portable() -> Untrusted<Finding> {
         vec![],
     )
     .unwrap();
-    let Outcome::Returned(value) = ratio_eval::block_on(eval).outcome else {
-        panic!("expected an extracted report")
+    let outcome = ratio_eval::block_on(eval).outcome;
+    let Outcome::Returned(value) = outcome else {
+        panic!("expected an extracted report, got {outcome:?}")
     };
     assert_eq!(value.field("count").unwrap().as_int(), Some(2));
     assert_eq!(
@@ -419,11 +429,9 @@ fn portable() -> Untrusted<Finding> {
             .collect::<Vec<_>>(),
         ["agents.delegate"]
     );
-    assert_eq!(host.seen().len(), 1);
-    assert_eq!(
-        host.model_calls().len(),
-        1,
-        "one extraction after the delegation"
-    );
+    assert!(host.seen().is_empty());
+    let calls = host.model_calls();
+    assert_eq!(calls.len(), 1, "one extraction after the delegation");
+    assert_eq!(&*calls[0].builtin, "model.extract");
     assert_eq!(degraded_events(&p, &host), 1, "one fallback event");
 }
