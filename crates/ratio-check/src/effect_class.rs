@@ -15,13 +15,14 @@
 //! elsewhere can reach the body only through a parameter, so a body of the class may not take a
 //! parameter that holds a function or a harness, and may not call a harness value.
 //!
-//! The analysis is linear in the call graph: each body's own violations are found from its
-//! [`EffectLog`], then "outside the class" spreads backwards along calls (a worklist). The
+//! The worklist visits each call edge once. Each body's violations are found from its
+//! [`EffectLog`], then "outside the class" spreads backwards along calls. The
 //! class is additive: a program without the annotation is checked exactly as before, and no
 //! rule here applies to a value a body of the class returns (its output stays model-derived for
 //! `C0039` and `C0053`, and every obligation still applies where it flows; R-T5).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::fmt::Write as _;
 
 use ratio_syntax::Span;
 use ratio_syntax::ast::{Ident, ItemKind};
@@ -52,6 +53,17 @@ const CONTROL_READS: [&str; 4] = ["retry", "cancelled", "budget_left", "spent"];
 /// declares: `think.formalise` (its `via` runs an MCP tool), `model.loop` (it runs tools).
 const MODEL_EXCLUDED: [&str; 2] = ["think.formalise", "model.loop"];
 
+/// Limit the number of intermediate calls in a diagnostic.
+const MAX_WITNESS_HOPS: usize = 4;
+
+/// A single link to the reason an item falls outside the class.
+#[derive(Clone, Copy)]
+enum Cause {
+    Own,
+    Unchecked(ItemRef),
+    Uses(ItemRef),
+}
+
 /// One violation of the class in a body: where, the full message, and the short witness a
 /// caller's message names.
 struct Violation {
@@ -64,42 +76,45 @@ impl Checker<'_> {
     /// Checks every `effects:` annotation (`C0066`) and records each `fn`'s and harness's
     /// class.
     pub(crate) fn effect_classes(&mut self) {
-        let nodes: Vec<ItemRef> = {
-            let mut nodes: Vec<ItemRef> = self
-                .logs
-                .keys()
-                .copied()
-                .filter(|r| {
-                    matches!(
-                        self.item(*r).kind,
-                        ItemKind::Fn(_) | ItemKind::Prompt(_) | ItemKind::Harness(_)
-                    )
-                })
-                .collect();
-            nodes.sort();
-            nodes
-        };
+        let mut has_annotations = false;
+        for r in self.logs.keys().copied() {
+            let kind = &self.item(r).kind;
+            if matches!(kind, ItemKind::Fn(_) | ItemKind::Harness(_)) {
+                has_annotations |= declared_class(kind).is_some();
+                if let Origin::Module(module) = r.origin {
+                    self.effect_classes
+                        .insert((module, r.index), EffectClass::Any);
+                }
+            }
+        }
+        if !has_annotations {
+            return;
+        }
+
+        let mut nodes: Vec<ItemRef> = self
+            .logs
+            .keys()
+            .copied()
+            .filter(|r| {
+                matches!(
+                    self.item(*r).kind,
+                    ItemKind::Fn(_) | ItemKind::Prompt(_) | ItemKind::Harness(_)
+                )
+            })
+            .collect();
+        nodes.sort();
         let own: HashMap<ItemRef, Vec<Violation>> = nodes
             .iter()
             .map(|r| (*r, self.own_violations(&self.logs[r])))
             .collect();
         let outside = self.outside_class(&nodes, &own);
         for r in nodes {
-            let (ItemKind::Fn(_) | ItemKind::Harness(_)) = self.item(r).kind else {
-                continue;
-            };
-            let class = match declared_class(&self.item(r).kind) {
-                None => EffectClass::Any,
-                Some(written) => {
-                    if self.model_class_holds(r, written, &own[&r], &outside) {
-                        EffectClass::Model
-                    } else {
-                        EffectClass::Any
-                    }
-                }
-            };
-            if let Origin::Module(module) = r.origin {
-                self.effect_classes.insert((module, r.index), class);
+            if let Some(written) = declared_class(&self.item(r).kind)
+                && self.model_class_holds(r, written, &own, &outside)
+                && let Origin::Module(module) = r.origin
+            {
+                self.effect_classes
+                    .insert((module, r.index), EffectClass::Model);
             }
         }
     }
@@ -109,8 +124,8 @@ impl Checker<'_> {
         &mut self,
         r: ItemRef,
         written: &Ident,
-        own: &[Violation],
-        outside: &HashMap<ItemRef, String>,
+        own: &HashMap<ItemRef, Vec<Violation>>,
+        outside: &HashMap<ItemRef, Cause>,
     ) -> bool {
         let before = self.diags.len();
         if written.name != MODEL {
@@ -125,7 +140,7 @@ impl Checker<'_> {
             );
         }
         self.callable_params(r);
-        for v in own {
+        for v in &own[&r] {
             self.report(r.origin, Code::EffectClass, v.span, v.message.clone());
         }
         let mut calls: Vec<(ItemRef, Span)> = self.logs[&r]
@@ -137,7 +152,8 @@ impl Checker<'_> {
         calls.sort_by_key(|(_, s)| (s.start, s.end));
         calls.dedup_by_key(|(_, s)| (s.start, s.end));
         for (callee, span) in calls {
-            if let Some(witness) = outside.get(&callee) {
+            if outside.contains_key(&callee) {
+                let witness = self.render_witness(callee, own, outside);
                 let name = self.declared_name(callee);
                 self.report(
                     r.origin,
@@ -217,40 +233,66 @@ impl Checker<'_> {
         &self,
         nodes: &[ItemRef],
         own: &HashMap<ItemRef, Vec<Violation>>,
-    ) -> HashMap<ItemRef, String> {
+    ) -> HashMap<ItemRef, Cause> {
         let mut callers: HashMap<ItemRef, Vec<ItemRef>> = HashMap::new();
-        let mut outside: HashMap<ItemRef, String> = HashMap::new();
+        let mut outside = HashMap::new();
         let mut work: Vec<ItemRef> = Vec::new();
         let known: HashSet<ItemRef> = nodes.iter().copied().collect();
         for r in nodes {
             let log = &self.logs[r];
             for (callee, _) in log.calls.iter().chain(&log.harness_sites) {
                 callers.entry(*callee).or_default().push(*r);
-                if !known.contains(callee) && !outside.contains_key(r) {
-                    let name = self.declared_name(*callee);
-                    outside.insert(*r, format!("it uses `{name}`, which cannot be checked"));
+                if !known.contains(callee) && let Entry::Vacant(entry) = outside.entry(*r) {
+                    entry.insert(Cause::Unchecked(*callee));
                     work.push(*r);
                 }
             }
-            if let Some(first) = own.get(r).and_then(|v| v.first())
-                && !outside.contains_key(r)
-            {
-                outside.insert(*r, first.witness.clone());
+            if !own[r].is_empty() && let Entry::Vacant(entry) = outside.entry(*r) {
+                entry.insert(Cause::Own);
                 work.push(*r);
             }
         }
         while let Some(r) = work.pop() {
-            let witness = outside.get(&r).cloned().unwrap_or_default();
             for caller in callers.get(&r).into_iter().flatten() {
-                if !outside.contains_key(caller) {
-                    let name = self.declared_name(r);
-                    let reach = witness.strip_prefix("it ").unwrap_or(&witness);
-                    outside.insert(*caller, format!("it uses `{name}`, which {reach}"));
+                if let Entry::Vacant(entry) = outside.entry(*caller) {
+                    entry.insert(Cause::Uses(r));
                     work.push(*caller);
                 }
             }
         }
         outside
+    }
+
+    /// Preserve short traces and bound work and output for deep call chains.
+    fn render_witness(
+        &self,
+        mut current: ItemRef,
+        own: &HashMap<ItemRef, Vec<Violation>>,
+        outside: &HashMap<ItemRef, Cause>,
+    ) -> String {
+        let mut witness = String::from("it ");
+        for depth in 0..=MAX_WITNESS_HOPS {
+            match outside[&current] {
+                Cause::Own => {
+                    let reason = &own[&current][0].witness;
+                    witness.push_str(reason.strip_prefix("it ").unwrap_or(reason));
+                    return witness;
+                }
+                Cause::Unchecked(callee) => {
+                    let name = self.declared_name(callee);
+                    let _ = write!(witness, "uses `{name}`, which cannot be checked");
+                    return witness;
+                }
+                Cause::Uses(callee) if depth < MAX_WITNESS_HOPS => {
+                    let name = self.declared_name(callee);
+                    let _ = write!(witness, "uses `{name}`, which ");
+                    current = callee;
+                }
+                Cause::Uses(_) => break,
+            }
+        }
+        witness.push_str("reaches an incompatible effect through more calls");
+        witness
     }
 
     /// Whether an effectful built-in is in the class `model`: `Ok`, or why not.

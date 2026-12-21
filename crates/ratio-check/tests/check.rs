@@ -453,6 +453,42 @@ const LIMIT = 3
     assert_eq!(checked.effect_class(entry, 0), Some(EffectClass::Any));
 }
 
+#[test]
+fn unannotated_effectful_functions_still_expose_the_default_class() {
+    let loaded = load("fn note(entry: NewMemory) -> () { memory.remember(entry) }");
+    let entry = loaded.entry.unwrap();
+    let checked = ratio_check::check(&loaded);
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+    assert_eq!(checked.effect_class(entry, 0), Some(EffectClass::Any));
+}
+
+#[test]
+fn a_deep_effect_chain_is_rejected_with_a_bounded_witness() {
+    let mut source = String::from("fn note(entry: NewMemory) -> () { memory.remember(entry) }\n");
+    for depth in 0..32 {
+        let callee = if depth == 0 {
+            "note".to_owned()
+        } else {
+            format!("helper_{}", depth - 1)
+        };
+        writeln!(
+            source,
+            "fn helper_{depth}(entry: NewMemory) -> () {{ {callee}(entry) }}"
+        )
+        .unwrap();
+    }
+    source.push_str(
+        "fn thought(entry: NewMemory) -> () effects: model { helper_31(entry) }\n",
+    );
+    let checked = ratio_check::check(&load(&source));
+    assert_eq!(checked.diagnostics.len(), 1, "{:?}", checked.diagnostics);
+    let diagnostic = &checked.diagnostics[0];
+    assert_eq!(diagnostic.code, Code::EffectClass);
+    assert!(diagnostic.message.contains("`helper_31`"));
+    assert!(diagnostic.message.contains("through more calls"));
+    assert!(!diagnostic.message.contains("`helper_0`"));
+}
+
 /// Each built-in the effect class `model` must refuse (R-RT/EFFECT EF-A1) is refused in an
 /// annotated `fn` and in an annotated harness, and a `think.*`-only body is accepted.
 #[test]

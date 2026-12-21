@@ -720,6 +720,8 @@ and so does a function, prompt or harness the body calls or names, however deep,
 it declares a class. A value made elsewhere could reach the body only through a parameter, so a
 body of the class may not take a parameter whose type holds a function or a harness, and may not
 call a harness value (`C0066` for each). A class other than `model` is refused (`C0066`).
+For a transitive violation, the diagnostic names the callee and shows a bounded call trace.
+An abbreviated trace still represents an effect found through the full call graph.
 
 The class is **additive**. A program without the annotation is checked, lowered and run exactly
 as before, and the annotation changes nothing at run time: it adds no IR, tape or host field.
