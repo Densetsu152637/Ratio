@@ -2,7 +2,7 @@ mod support;
 
 use std::sync::Arc;
 
-use ratio_eval::frame::{Mode, Scope, ToolSet};
+use ratio_eval::frame::{Location, Mode, Scope, ToolPat, ToolSet};
 use ratio_eval::host::Host;
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
@@ -19,6 +19,9 @@ fn delegated() -> Untrusted<Finding> {
 }
 fn writer() -> Untrusted<Finding> {
   agents.delegate_as::<Finding>("look", opts: { access: write })
+}
+fn hosted() -> Untrusted<Finding> {
+  agents.delegate_as::<Finding>("look", opts: { location: cloud })
 }
 fn labelled(brief: Untrusted<Str>) -> Untrusted<Finding> {
   agents.delegate_as::<Finding>(brief)
@@ -166,6 +169,7 @@ fn denied_requests_never_reach_the_host() {
     let cases = [
         (
             "writer",
+            "mode",
             Scope {
                 mode: Mode::Plan,
                 ..Scope::session()
@@ -174,6 +178,7 @@ fn denied_requests_never_reach_the_host() {
         ),
         (
             "direct",
+            "attenuation",
             Scope {
                 tools: ToolSet::none(),
                 ..Scope::session()
@@ -181,18 +186,38 @@ fn denied_requests_never_reach_the_host() {
             vec![],
         ),
         (
+            "hosted",
+            "attenuation",
+            Scope {
+                location: Location::Local,
+                ..Scope::session()
+            },
+            vec![],
+        ),
+        (
+            "delegated",
+            "attenuation",
+            Scope {
+                tools: ToolSet::of([ToolPat::parse("spawn_agent").unwrap()]),
+                ..Scope::session()
+            },
+            vec![],
+        ),
+        (
             "labelled",
+            "secrecy",
             Scope::session(),
             vec![Value::text("private").with_labels(Labels::source(0))],
         ),
     ];
-    for (name, scope, args) in cases {
+    for (name, by, scope, args) in cases {
         let host = fake(scope);
         let eval = start(&p, name, Arc::clone(&host) as Arc<dyn Host>, &host, args).unwrap();
         let Outcome::Raised(error) = ratio_eval::block_on(eval).outcome else {
             panic!("denial")
         };
         assert_eq!(error.kind(&p), "Denied", "{name}");
+        assert_eq!(error.denied_by(&p).as_deref(), Some(by), "{name}");
         assert!(host.operations().is_empty());
     }
 }
@@ -248,8 +273,12 @@ fn a_completed_report_replays_without_spawning_or_collecting_again() {
 }
 
 #[test]
-fn report_types_need_json_form_and_cannot_hold_secrets() {
-    for (ty, code) in [("Prompt", "C0038"), ("{ private: Secret<Str> }", "C0060")] {
+fn report_types_need_json_form_and_cannot_hold_secrets_or_unchecked_quotes() {
+    for (ty, code) in [
+        ("Prompt", "C0038"),
+        ("{ private: Secret<Str> }", "C0060"),
+        ("Quote", "C0055"),
+    ] {
         let loaded = support::load_files(&[(
             "main.ratio",
             &format!(
@@ -267,4 +296,97 @@ fn report_types_need_json_form_and_cannot_hold_secrets() {
             result.diagnostics
         );
     }
+}
+
+#[test]
+fn a_changed_typed_report_request_cannot_spawn_during_lenient_replay() {
+    let p = support::prepared(SOURCE);
+    let live = fake(Scope::session());
+    submissions(&live, &[r#"{"title":"reviewed","count":1}"#]);
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&live) as Arc<dyn Host>,
+        RecordOptions::new([7; 32]).unwrap(),
+    ));
+    let evaluation = start(
+        &p,
+        "labelled",
+        Arc::clone(&tape) as Arc<dyn Host>,
+        &live,
+        vec![Value::text("original")],
+    )
+    .unwrap()
+    .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    assert!(matches!(
+        ratio_eval::block_on(evaluation).outcome,
+        Outcome::Returned(_)
+    ));
+
+    let isolated = fake(Scope::session());
+    let replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&isolated) as Arc<dyn Host>,
+            &tape.tape(),
+            ReplayOptions {
+                lenient: true,
+                ..ReplayOptions::default()
+            },
+        )
+        .unwrap(),
+    );
+    let evaluation = start(
+        &p,
+        "labelled",
+        Arc::clone(&replay) as Arc<dyn Host>,
+        &isolated,
+        vec![Value::text("changed")],
+    )
+    .unwrap()
+    .with_tape(replay as Arc<dyn Tape>);
+    assert!(matches!(
+        ratio_eval::block_on(evaluation).outcome,
+        Outcome::Raised(_)
+    ));
+    assert!(isolated.operations().is_empty());
+}
+
+#[test]
+fn portable_delegation_extracts_a_plain_report_on_an_older_host() {
+    let p = support::prepared(
+        r#"
+type Finding = { title: Str, count: Int }
+fn portable() -> Untrusted<Finding> {
+  agents.delegate_report::<Finding>("look", opts: { tags: ["wf:test", "phase:read"] })
+}
+"#,
+    );
+    let host = fake(Scope::session());
+    host.refuse_typed_agent_reports();
+    host.op(
+        "agents.delegate",
+        Ok(Value::record(vec![
+            ("ok", Value::bool(true)),
+            ("report", Value::text("Two examples were reviewed.")),
+        ]).unwrap()),
+    );
+    host.reply(r#"{"title":"reviewed","count":2}"#, Labels::NONE);
+    let eval = start(&p, "portable", Arc::clone(&host) as Arc<dyn Host>, &host, vec![]).unwrap();
+    let Outcome::Returned(value) = ratio_eval::block_on(eval).outcome else {
+        panic!("expected an extracted report")
+    };
+    assert_eq!(value.field("count").unwrap().as_int(), Some(2));
+    assert_eq!(
+        host.operations()
+            .iter()
+            .map(|op| &*op.builtin)
+            .collect::<Vec<_>>(),
+        ["agents.delegate"]
+    );
+    assert_eq!(host.seen().len(), 1);
+    let degraded = host.events().iter().any(|event| {
+        event.args.iter().any(|(name, data)| {
+            &**name == "data"
+                && ratio_eval::to_json_text(&p, data).contains(r#""status":"degraded""#)
+        })
+    });
+    assert!(degraded);
 }
