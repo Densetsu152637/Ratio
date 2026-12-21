@@ -90,10 +90,10 @@ impl Task for Keyed {
             }
             Resume::Raised(e) => Err(e),
             Resume::RefinementBegan(_) => Err(bad(
-                    cx,
-                    "a refinement begin resumed an unrelated task",
-                    Labels::NONE,
-                )),
+                cx,
+                "a refinement begin resumed an unrelated task",
+                Labels::NONE,
+            )),
         }
     }
 }

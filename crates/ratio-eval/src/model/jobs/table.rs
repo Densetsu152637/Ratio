@@ -8,11 +8,11 @@ use super::judge::{
     summarize_job,
 };
 use super::rated::rated_job;
-use super::refinement::refinement_job;
 use super::reason::{
     counterexample_job, critique_job, decompose_job, hypothesize_job, plan_job, reflect_job,
     replan_job, rubric_job, steps_job, verify_job,
 };
+use super::refinement::refinement_job;
 use super::request::text_job;
 use crate::error::RtError;
 use crate::heap::Heap;
