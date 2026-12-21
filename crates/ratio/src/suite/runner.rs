@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use ratio_eval::Entry;
 use ratio_eval::testing::{HeadlessTask, TestFiles, TestingHost};
 
-use crate::behavioral_diff::{BehavioralDiff, UntrustedText, Version, behavioral_diff, overlay_diff};
+use crate::behavioral_diff::{
+    BehavioralDiff, UntrustedText, Version, behavioral_diff, overlay_diff,
+};
 use crate::frame::{FrameOrigin, Scope, Session};
 use crate::host::Host;
 use crate::overlay::{ApprovedOverlay, Pin};
@@ -15,9 +17,9 @@ use crate::{CancelToken, Limits, Outcome, Prepared, Value};
 
 use super::grader::grade;
 use super::{
-    CanaryRun, CaseEvidence, Evidence, InputKind, LabCase, LabConfig, LabEntry, LabError, LabOverlay,
-    LabRun, LabServices, LabVersions, Prediction, PredictionOutcome, Side, UserView, VariantEvidence,
-    check_canary,
+    CanaryRun, CaseEvidence, Evidence, InputKind, LabCase, LabConfig, LabEntry, LabError,
+    LabOverlay, LabRun, LabServices, LabVersions, Prediction, PredictionOutcome, Side, UserView,
+    VariantEvidence, check_canary,
 };
 
 /// Measurements from a single isolated run. The raw outcome stays in trusted lab code.
@@ -218,7 +220,9 @@ pub fn evaluate(
         })
         .collect::<Result<Vec<_>, LabError>>()?;
     let review = UserView::new(cases);
-    let prediction = versions.prediction.map(|claim| measured_prediction(claim, &review));
+    let prediction = versions
+        .prediction
+        .map(|claim| measured_prediction(claim, &review));
     Ok(Evidence {
         hashes: lab.hashes,
         baseline: baseline.pin,
@@ -294,7 +298,10 @@ fn evaluate_arm(
     let options = RecordOptions::new(lab.redaction_key)
         .map_err(|_| LabError::Tape)?
         .headless(true);
-    let tape = Arc::new(TapeHost::record(Arc::clone(&inner) as Arc<dyn Host>, options));
+    let tape = Arc::new(TapeHost::record(
+        Arc::clone(&inner) as Arc<dyn Host>,
+        options,
+    ));
     let args = input(&target.prepared, lab.entry.input, case)?;
     let result = run_target(
         &target.prepared,
@@ -316,11 +323,13 @@ fn evaluate_arm(
             .judge
             .as_ref()
             .map(|judge| (judge.model.as_str(), judge.instructions.as_str()));
-        grade(&reply, case.grader.as_ref(), judge, |prompt| services.judge(prompt))
-            .unwrap_or_else(|| {
-                failure = Some("Ungraded".to_owned());
-                false
-            })
+        grade(&reply, case.grader.as_ref(), judge, |prompt| {
+            services.judge(prompt)
+        })
+        .unwrap_or_else(|| {
+            failure = Some("Ungraded".to_owned());
+            false
+        })
     } else {
         false
     };
@@ -396,9 +405,8 @@ fn reply(prepared: &Prepared, kind: InputKind, outcome: Outcome) -> (String, Opt
         .field("text")
         .filter(|text| text.as_text().is_some())
         .unwrap_or(value);
-    let shown = text.as_text().map_or_else(
-        || ratio_eval::to_json_text(prepared, &text),
-        str::to_owned,
-    );
+    let shown = text
+        .as_text()
+        .map_or_else(|| ratio_eval::to_json_text(prepared, &text), str::to_owned);
     (shown, failure.then(|| "IncompleteReply".to_owned()))
 }
