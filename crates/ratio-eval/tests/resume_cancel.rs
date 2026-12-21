@@ -91,7 +91,7 @@ fn through_winner_steps(recording: &str, winner: usize) -> String {
     panic!("missing winner steps: {recording}");
 }
 
-fn resume(
+fn resume_cut(
     program: &Arc<Prepared>,
     prefix: &str,
     seed: u64,
@@ -124,11 +124,22 @@ fn resume(
     assert_eq!(tape.divergence(), None);
     let events = sink.0.lock().unwrap().clone();
     assert_eq!(events.first().and_then(|line| field(line, "ev")), Some("resume"));
+    assert!(tape.tape().starts_with(prefix), "resume rewrote its prefix");
+    (host, events, open_keys)
+}
+
+fn resume(
+    program: &Arc<Prepared>,
+    prefix: &str,
+    seed: u64,
+    open_count: usize,
+) -> (Arc<ScriptedHost>, Vec<String>, Vec<String>) {
+    let result = resume_cut(program, prefix, seed, open_count);
     assert_eq!(
-        events.iter().filter(|line| field(line, "ev") == Some("race_won")).count(),
+        result.1.iter().filter(|line| field(line, "ev") == Some("race_won")).count(),
         1,
     );
-    (host, events, open_keys)
+    result
 }
 
 #[test]
@@ -198,4 +209,94 @@ fn main() -> Str {
         assert!(events.iter().all(|line| field(line, "ev") != Some("issue")));
     }
     assert!(!stale.answer(true, false), "an old approval callback was accepted");
+}
+
+fn child_skipped(line: &str, parent: &str) -> bool {
+    field(line, "ev") == Some("skipped")
+        && field(line, "construct")
+            .and_then(|construct| construct.strip_prefix(parent))
+            .is_some_and(|suffix| suffix.starts_with("|c"))
+}
+
+fn cut_before_child_skips(recording: &str, point: &str) -> (String, String) {
+    let lines: Vec<_> = recording.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
+        if field(line, "ev") != Some(point) {
+            continue;
+        }
+        let parent = field(line, "branch").expect("cancellation has a branch");
+        if lines[index + 1..].iter().any(|line| child_skipped(line, parent)) {
+            assert!(!lines[..index].iter().any(|line| child_skipped(line, parent)));
+            return (lines[..=index].join("\n"), parent.to_owned());
+        }
+    }
+    panic!("no {point} before a child skip: {recording}");
+}
+
+#[test]
+fn parent_cancellation_is_replayed_before_its_pending_children_are_released() {
+    let children = r#"
+    let _ = par {
+      { session.emit("prefix child", json.parse("null")); tools.read_file("open child") };
+      tools.read_file("unstarted child")
+    }
+"#;
+    let cases = [
+        (
+            "cancel",
+            format!(
+                r#"
+fn main() -> Str {{
+  race {{
+    {{ with {{ limits: {{ width: 1 }} }} {{ {children} "loser" }} }};
+    {{ time.sleep(50ms); "winner" }}
+  }}
+}}
+"#,
+            ),
+        ),
+        (
+            "timeout",
+            format!(
+                r#"
+fn main() -> Str {{
+  with {{ limits: {{ width: 1 }} }} {{
+    with timeout 50ms {{
+      {children}
+      "loser"
+    }} else {{ "winner" }}
+  }}
+}}
+"#,
+            ),
+        ),
+    ];
+
+    for (point, source) in cases {
+        let program = support::prepared(&source);
+        let original = host();
+        let recording = recorded(&program, &original);
+        assert_eq!(original.events().len(), 1, "{point}: missing recorded child emit");
+        assert_eq!(original.seen().len(), 1, "{point}: a queued child ran");
+        let (prefix, parent) = cut_before_child_skips(&recording, point);
+
+        for seed in 0..16 {
+            let (host, joined, keys) = resume_cut(&program, &prefix, seed, 1);
+            // Replay may park the queued child at its first suspension before switching.
+            // A parked child is cancelled instead of recorded as skipped.
+            assert!(joined.iter().any(|line| {
+                field(line, "ev") == Some("ended")
+                    && field(line, "key") == Some(keys[0].as_str())
+                    && field(line, "outcome") == Some("interrupted")
+            }));
+            assert!(host.seen().is_empty(), "{point}, seed {seed}: child tool ran");
+            assert!(host.events().is_empty(), "{point}, seed {seed}: child emitted live");
+            assert!(
+                !joined.iter().any(|line| {
+                    field(line, "ev") == Some(point) && field(line, "branch") == Some(parent.as_str())
+                }),
+                "{point}, seed {seed}: cancellation was recorded twice",
+            );
+        }
+    }
 }
