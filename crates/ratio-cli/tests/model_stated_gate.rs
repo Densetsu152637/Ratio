@@ -152,7 +152,7 @@ fn independent_stated_gate_still_fails_when_callback_budget_runs_out() {
     let package = Package::new("model-stated-gate-budget-with-decision");
     let mut source = callback_budget_source();
     source.push_str(
-        r#"
+        r"
 type Reply = { pass: Bool }
 enum Attempt { Accept, Retry }
 
@@ -160,7 +160,7 @@ fn choose(p: Prompt) -> Attempt {
   let r = model.generate_as::<Reply>(p)
   if r.pass { Attempt.Accept } else { Attempt.Retry }
 }
-"#,
+",
     );
     let decision_line = source
         .lines()
