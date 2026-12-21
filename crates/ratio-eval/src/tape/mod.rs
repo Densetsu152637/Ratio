@@ -73,9 +73,12 @@ pub(crate) mod codec;
 pub(crate) mod json;
 pub(crate) mod open;
 pub mod reconciliation;
+mod resolver;
 mod resumable;
 #[cfg(test)]
 mod variant_tests;
+
+pub use resolver::{ApprovalResolution, InterruptedAnswer, Resolution, Resolver};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
