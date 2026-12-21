@@ -700,10 +700,11 @@ impl Scheduler {
     /// Whether task `id` produces `key` in this replay.
     fn producing(&self, id: TaskId, key: &KeyDigest) -> bool {
         !self.caches.resume_cache_ends.contains_key(key)
-            && self.caches
-            .flights
-            .get(key)
-            .is_some_and(|f| f.producer == id)
+            && self
+                .caches
+                .flights
+                .get(key)
+                .is_some_and(|f| f.producer == id)
     }
 
     /// The store's name for a persistent entry: keyed with the session's key, so the journal
@@ -720,7 +721,12 @@ impl Scheduler {
         let Some(t) = self.tape.clone() else { return };
         match t.cache_decision(at) {
             Some(CacheDecision::Miss) => {
-                if self.caches.resume_cache_ends.get(&l.key).is_some_and(|end| !end.write_done) {
+                if self
+                    .caches
+                    .resume_cache_ends
+                    .get(&l.key)
+                    .is_some_and(|end| !end.write_done)
+                {
                     self.caches.resume_cache_ends.remove(&l.key);
                 }
                 self.caches.replay_producers.insert(at.to_owned(), id);
@@ -994,7 +1000,8 @@ impl Scheduler {
                     continue;
                 }
                 let key = lookup.key;
-                let Some(flight) = self.caches.flights.get_mut(&key).filter(|f| f.at == target) else {
+                let Some(flight) = self.caches.flights.get_mut(&key).filter(|f| f.at == target)
+                else {
                     self.abort = Some(self.fault(id, "a resumed cache wait has no producer"));
                     continue;
                 };
@@ -1064,19 +1071,27 @@ impl Scheduler {
         value: Value,
         json: Option<Value>,
     ) {
-        if !self.caches.flights.get(&key).is_some_and(|flight| flight.at == at) {
+        if !self
+            .caches
+            .flights
+            .get(&key)
+            .is_some_and(|flight| flight.at == at)
+        {
             return;
         }
         let (expected, defer) = self.cache_end_on_prefix(at, "ok");
         if let Some(write_done) = defer {
             self.unindex(id, &key);
-            self.caches.resume_cache_ends.insert(key, DeferredCacheEnd {
-                id,
-                at: at.to_owned(),
-                value: Some((value, json)),
-                cancelled: false,
-                write_done,
-            });
+            self.caches.resume_cache_ends.insert(
+                key,
+                DeferredCacheEnd {
+                    id,
+                    at: at.to_owned(),
+                    value: Some((value, json)),
+                    cancelled: false,
+                    write_done,
+                },
+            );
             return;
         }
         let Some(f) = self.remove_flight(&key) else {
@@ -1203,20 +1218,28 @@ impl Scheduler {
     }
 
     fn producer_failed(&mut self, id: TaskId, key: KeyDigest, at: &str, cancelled: bool) {
-        if !self.caches.flights.get(&key).is_some_and(|flight| flight.at == at) {
+        if !self
+            .caches
+            .flights
+            .get(&key)
+            .is_some_and(|flight| flight.at == at)
+        {
             return;
         }
         let outcome = if cancelled { "cancelled" } else { "failed" };
         let (expected, defer) = self.cache_end_on_prefix(at, outcome);
         if let Some(write_done) = defer {
             self.unindex(id, &key);
-            self.caches.resume_cache_ends.insert(key, DeferredCacheEnd {
-                id,
-                at: at.to_owned(),
-                value: None,
-                cancelled,
-                write_done,
-            });
+            self.caches.resume_cache_ends.insert(
+                key,
+                DeferredCacheEnd {
+                    id,
+                    at: at.to_owned(),
+                    value: None,
+                    cancelled,
+                    write_done,
+                },
+            );
             return;
         }
         if self.replaying() {
@@ -1619,7 +1642,9 @@ impl Scheduler {
             }
         }
         if cancel {
-            if !self.resuming() && let Some(f) = &mut self.tasks[p].fork {
+            if !self.resuming()
+                && let Some(f) = &mut self.tasks[p].fork
+            {
                 f.closed = true;
             }
             self.cancel_children(p);
@@ -1704,15 +1729,19 @@ impl Scheduler {
                 .as_ref()
                 .map_or(0, crate::machine::Machine::steps);
             let label = self.tasks[s].label.to_string();
-            let checked = self.tape.as_ref().filter(|t| {
-                t.replaying() && (!t.resuming() || t.step_total(&label).is_some())
-            });
+            let checked = self
+                .tape
+                .as_ref()
+                .filter(|t| t.replaying() && (!t.resuming() || t.step_total(&label).is_some()));
             if let Some(t) = checked {
                 if let Err(msg) = t.check_steps(&label, steps) {
                     self.abort = Some(self.fault(s, &msg));
                 }
             } else {
-                self.record(Event::Steps { branch: label, steps });
+                self.record(Event::Steps {
+                    branch: label,
+                    steps,
+                });
             }
             self.tasks[s].machine = None;
             self.tasks[s].state = State::Done(Outcome::Returned(Value::unit()));
