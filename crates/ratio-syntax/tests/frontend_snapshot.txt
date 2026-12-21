@@ -12,9 +12,9 @@ authored/err-authored-import/main.ratio@2/3 tokens=46d5c0c0d78da0dd tree=55f5193
 authored/err-authored-tool.ratio tokens=df002728594fce18 tree=ef73d9c1f3d69479 dump=bbcd177e384fc671 print=651fa1c7869e4d73
 authored/err-authored-tool.ratio@1/3 tokens=8782f124978fa359 tree=1e537a94da7a741a dump=a6fa309a4bc144db print=cbf29ce484222325
 authored/err-authored-tool.ratio@2/3 tokens=a99c2295faab3dda tree=be7254f40bc0ca01 dump=a6fa309a4bc144db print=cbf29ce484222325
-authored/err-context-main.ratio tokens=eb6b797ecc729584 tree=042ec077197d95e4 dump=755806efe0c00962 print=8ec956826baace76
+authored/err-context-main.ratio tokens=eb6b797ecc729584 tree=1eddc0183ba75240 dump=755806efe0c00962 print=8ec956826baace76
 authored/err-context-main.ratio@1/3 tokens=41ca6a3249a90a4d tree=21d5b6cd72a14f68 dump=a6fa309a4bc144db print=cbf29ce484222325
-authored/err-context-main.ratio@2/3 tokens=faf6da1a4405d342 tree=30c1b897619abae9 dump=ac12acbcd9351524 print=83a29a590531a640
+authored/err-context-main.ratio@2/3 tokens=faf6da1a4405d342 tree=b02fb4dbc2eab815 dump=ac12acbcd9351524 print=83a29a590531a640
   parse P0001 Span { start: 802, end: 802, line: 21, col: 47, end_line: 21, end_col: 47 } expected `{` starting a record, found the end of the file
 authored/err-meta-harness-result.ratio tokens=f3d62a57d1469174 tree=eb9a494ce6f740df dump=42735c44d79e47f9 print=b1e0be0d39e5ee72
 authored/err-meta-harness-result.ratio@1/3 tokens=4c8a1b085ccb8db1 tree=91d87fa52637a84a dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -1716,9 +1716,9 @@ dialect/err-lite-frame-tools.ratio tokens=0927d0a20b32c483 tree=cda522e2d0139ca6
 dialect/err-lite-frame-tools.ratio@1/3 tokens=4cf5d07a294d91f3 tree=2f7d840028b93a5a dump=c04917dfa34079c2 print=574faf7ea80597fa
 dialect/err-lite-frame-tools.ratio@2/3 tokens=8d7cda8502942256 tree=32bed1a451cebb12 dump=0793e2acb860a95a print=7278f88ebafeff83
   parse P0001 Span { start: 947, end: 947, line: 22, col: 26, end_line: 22, end_col: 26 } expected `{` starting a block, found the end of the file
-dialect/err-lite-import-tools/lib.ratio tokens=89cd46efc4c94cf4 tree=96de49019cc2b0d7 dump=616c75d86b118441 print=005d25630db7f0c8
+dialect/err-lite-import-tools/lib.ratio tokens=89cd46efc4c94cf4 tree=402864a7ad814ef1 dump=616c75d86b118441 print=005d25630db7f0c8
 dialect/err-lite-import-tools/lib.ratio@1/3 tokens=1547b23c146d860f tree=427e429c0e9e30e4 dump=a6fa309a4bc144db print=cbf29ce484222325
-dialect/err-lite-import-tools/lib.ratio@2/3 tokens=ef6eaccf75544747 tree=3b624c12f6dbba1e dump=9545cad803ea48c0 print=4a99ded874eaba09
+dialect/err-lite-import-tools/lib.ratio@2/3 tokens=ef6eaccf75544747 tree=58015bba1ff55194 dump=9545cad803ea48c0 print=4a99ded874eaba09
   lex L0014 Span { start: 124, end: 124, line: 4, col: 26, end_line: 4, end_col: 26 } `[` is never closed
   parse L0014 Span { start: 124, end: 124, line: 4, col: 26, end_line: 4, end_col: 26 } `[` is never closed
 dialect/err-lite-import-tools/main.ratio tokens=7069ff3a3a8a2ad9 tree=616fab62a30b6791 dump=e0a0f0e37880b30d print=c60ea534e9b57a4c
@@ -2317,10 +2317,10 @@ eval/closures-capture-by-value.ratio@1/3 tokens=924ec1fce71ef04b tree=e5f5ec1b6e
 eval/closures-capture-by-value.ratio@2/3 tokens=be8cac3734a712fd tree=ca35ab77336cfe99 dump=a422ec17ea69c70d print=062eb66bc08afc17
   lex L0014 Span { start: 129, end: 129, line: 6, col: 37, end_line: 6, end_col: 37 } `{` is never closed
   parse L0014 Span { start: 129, end: 129, line: 6, col: 37, end_line: 6, end_col: 37 } `{` is never closed
-eval/constants.ratio tokens=fc868dfad39f5edc tree=0b209758e95ca49a dump=3503355473934c7f print=11fc4d6e565bb10b
-eval/constants.ratio@1/3 tokens=1b7df777e41d28c0 tree=9ae6db60490f6ce2 dump=ac74211c4f5e1a38 print=791e18680eb2fd75
+eval/constants.ratio tokens=fc868dfad39f5edc tree=92740c1549dc32d2 dump=3503355473934c7f print=11fc4d6e565bb10b
+eval/constants.ratio@1/3 tokens=1b7df777e41d28c0 tree=5cf7aad30177ec14 dump=ac74211c4f5e1a38 print=791e18680eb2fd75
   parse P0001 Span { start: 47, end: 47, line: 2, col: 14, end_line: 2, end_col: 14 } expected a type, found the end of the file
-eval/constants.ratio@2/3 tokens=378b33f6a0967a65 tree=b7215820275e8d72 dump=835c22122716d391 print=805d8fa06b442e91
+eval/constants.ratio@2/3 tokens=378b33f6a0967a65 tree=ff058a5ac0100eca dump=835c22122716d391 print=805d8fa06b442e91
 eval/defer-order.ratio tokens=5b1d4f97b69a5d40 tree=e8d60f104622a3ee dump=e84bd00393accb1b print=5e6db94ebe011219
 eval/defer-order.ratio@1/3 tokens=8bdd069c8e0abf15 tree=fef05a2a2f1807ed dump=527e18062fc3b263 print=718f7be6443f457e
   lex L0014 Span { start: 110, end: 110, line: 5, col: 11, end_line: 5, end_col: 11 } `{` is never closed
@@ -2688,11 +2688,11 @@ examples/01-default/main.ratio@2/3 tokens=8c47a068c3cf15db tree=a2a3e0f659d7e5ce
   lex L0014 Span { start: 1198, end: 1198, line: 38, col: 55, end_line: 38, end_col: 55 } `{` is never closed
   parse L0014 Span { start: 1198, end: 1198, line: 38, col: 55, end_line: 38, end_col: 55 } `{` is never closed
   parse L0014 Span { start: 1255, end: 1255, line: 41, col: 8, end_line: 41, end_col: 8 } `{` is never closed
-examples/02-plan-execute-verify/main.ratio tokens=823dd3637e97832b tree=e5a33c480803d34a dump=e1f199dab5ae9ff1 print=40557284c12ab805
-examples/02-plan-execute-verify/main.ratio@1/3 tokens=8a5e5f50999a4ec3 tree=5bb071d057f0505a dump=a5a3f1dfb5e0fd34 print=7f2a68f2152d6e3e
+examples/02-plan-execute-verify/main.ratio tokens=823dd3637e97832b tree=3ee538d360354aea dump=e1f199dab5ae9ff1 print=40557284c12ab805
+examples/02-plan-execute-verify/main.ratio@1/3 tokens=8a5e5f50999a4ec3 tree=29c40349f77a56ba dump=a5a3f1dfb5e0fd34 print=7f2a68f2152d6e3e
   lex L0014 Span { start: 1137, end: 1137, line: 35, col: 1, end_line: 35, end_col: 1 } `{` is never closed
   parse L0014 Span { start: 1137, end: 1137, line: 35, col: 1, end_line: 35, end_col: 1 } `{` is never closed
-examples/02-plan-execute-verify/main.ratio@2/3 tokens=25274ab9cd8a1d65 tree=0c389022b0021dbb dump=46c7e71636bb59bc print=3f46492cc9dcc592
+examples/02-plan-execute-verify/main.ratio@2/3 tokens=25274ab9cd8a1d65 tree=555ee0306a7493db dump=46c7e71636bb59bc print=3f46492cc9dcc592
   lex L0014 Span { start: 2273, end: 2273, line: 69, col: 38, end_line: 69, end_col: 38 } `{` is never closed
   lex L0014 Span { start: 2259, end: 2259, line: 69, col: 24, end_line: 69, end_col: 24 } `(` is never closed
   lex L0014 Span { start: 2001, end: 2001, line: 59, col: 30, end_line: 59, end_col: 30 } `{` is never closed
@@ -2713,15 +2713,15 @@ examples/03-self-consistency/main.ratio@2/3 tokens=c1b1d0c377b6595e tree=dfab5f4
   parse L0014 Span { start: 1502, end: 1502, line: 38, col: 47, end_line: 38, end_col: 47 } `(` is never closed
   parse L0014 Span { start: 1510, end: 1510, line: 38, col: 55, end_line: 38, end_col: 55 } `{` is never closed
   parse L0002 Span { start: 1525, end: 1525, line: 39, col: 14, end_line: 39, end_col: 14 } the string is not closed before the end of the line or of the source
-examples/04-debate/main.ratio tokens=4046d74b51f3cbdd tree=88e2588621e5758c dump=7bc485a1bf028c00 print=d5ad9abf770b6c59
-examples/04-debate/main.ratio@1/3 tokens=bfeb839fa4ce31b6 tree=94da3ea9aa51fa7a dump=ebe8135d3a224f82 print=37849699f4f9c1de
+examples/04-debate/main.ratio tokens=4046d74b51f3cbdd tree=4534d101e5b25bda dump=7bc485a1bf028c00 print=d5ad9abf770b6c59
+examples/04-debate/main.ratio@1/3 tokens=bfeb839fa4ce31b6 tree=4ea7e9d74aef6c78 dump=ebe8135d3a224f82 print=37849699f4f9c1de
   lex L0014 Span { start: 424, end: 424, line: 9, col: 25, end_line: 9, end_col: 25 } `{` is never closed
   lex L0014 Span { start: 416, end: 416, line: 9, col: 17, end_line: 9, end_col: 17 } `(` is never closed
   lex L0014 Span { start: 398, end: 398, line: 8, col: 54, end_line: 8, end_col: 54 } `{` is never closed
   parse L0014 Span { start: 398, end: 398, line: 8, col: 54, end_line: 8, end_col: 54 } `{` is never closed
   parse L0014 Span { start: 416, end: 416, line: 9, col: 17, end_line: 9, end_col: 17 } `(` is never closed
   parse L0014 Span { start: 424, end: 424, line: 9, col: 25, end_line: 9, end_col: 25 } `{` is never closed
-examples/04-debate/main.ratio@2/3 tokens=9cfc4dbbec7374e1 tree=edef81570b2a288f dump=b758914d6c3cb294 print=7925bb372421a21d
+examples/04-debate/main.ratio@2/3 tokens=9cfc4dbbec7374e1 tree=9cef61ba167291f5 dump=b758914d6c3cb294 print=7925bb372421a21d
   lex L0014 Span { start: 1147, end: 1147, line: 30, col: 8, end_line: 30, end_col: 8 } `{` is never closed
   parse L0014 Span { start: 1147, end: 1147, line: 30, col: 8, end_line: 30, end_col: 8 } `{` is never closed
 examples/05-tree-of-thought/main.ratio tokens=db0d573b015f7353 tree=4666bfc94c3645ce dump=e19c5e538da55e54 print=0c04e26e98d367b4
@@ -2760,28 +2760,28 @@ examples/06-research/main.ratio@2/3 tokens=e38897a7a3d68fb6 tree=7ecc5557ab03a03
   parse L0014 Span { start: 2441, end: 2441, line: 57, col: 39, end_line: 57, end_col: 39 } `{` is never closed
   parse L0002 Span { start: 2458, end: 2458, line: 57, col: 56, end_line: 57, end_col: 56 } the string is not closed before the end of the source
   parse L0007 Span { start: 2469, end: 2469, line: 57, col: 67, end_line: 57, end_col: 67 } the interpolation is not closed before the end of the source
-examples/07-consul-escalation/main.ratio tokens=ea6644df16bf1af9 tree=76d3bdaf80873b63 dump=d91d4e4a822a2374 print=bae98157392d1024
-examples/07-consul-escalation/main.ratio@1/3 tokens=7bba508c7b1c833a tree=d4eafd73590d8ae1 dump=bc9590c648b91526 print=59966b2f88537404
+examples/07-consul-escalation/main.ratio tokens=ea6644df16bf1af9 tree=c409c99a3366a747 dump=d91d4e4a822a2374 print=bae98157392d1024
+examples/07-consul-escalation/main.ratio@1/3 tokens=7bba508c7b1c833a tree=1dedae25ef055795 dump=bc9590c648b91526 print=59966b2f88537404
   lex L0014 Span { start: 2086, end: 2086, line: 37, col: 40, end_line: 37, end_col: 40 } `{` is never closed
   lex L0014 Span { start: 2078, end: 2078, line: 37, col: 32, end_line: 37, end_col: 32 } `(` is never closed
   lex L0014 Span { start: 1941, end: 1941, line: 32, col: 1, end_line: 32, end_col: 1 } `{` is never closed
   parse L0014 Span { start: 1941, end: 1941, line: 32, col: 1, end_line: 32, end_col: 1 } `{` is never closed
   parse L0014 Span { start: 2078, end: 2078, line: 37, col: 32, end_line: 37, end_col: 32 } `(` is never closed
   parse L0014 Span { start: 2086, end: 2086, line: 37, col: 40, end_line: 37, end_col: 40 } `{` is never closed
-examples/07-consul-escalation/main.ratio@2/3 tokens=6dd7ae05a393ca03 tree=9d46bf1b0785aed3 dump=8ad2380b3a835259 print=38a67c93898d1589
+examples/07-consul-escalation/main.ratio@2/3 tokens=6dd7ae05a393ca03 tree=8e45f5a45bf80e47 dump=8ad2380b3a835259 print=38a67c93898d1589
   lex L0014 Span { start: 4250, end: 4250, line: 93, col: 12, end_line: 93, end_col: 12 } `{` is never closed
   lex L0014 Span { start: 2888, end: 2888, line: 63, col: 8, end_line: 63, end_col: 8 } `{` is never closed
   lex L0014 Span { start: 2500, end: 2500, line: 52, col: 1, end_line: 52, end_col: 1 } `{` is never closed
   parse L0014 Span { start: 2500, end: 2500, line: 52, col: 1, end_line: 52, end_col: 1 } `{` is never closed
   parse L0014 Span { start: 2888, end: 2888, line: 63, col: 8, end_line: 63, end_col: 8 } `{` is never closed
   parse L0014 Span { start: 4250, end: 4250, line: 93, col: 12, end_line: 93, end_col: 12 } `{` is never closed
-examples/08-tdd-fix/main.ratio tokens=a911b0f921c39eac tree=4e053fd2a18f431b dump=d89141d319b2420e print=1a7f850f37f678be
-examples/08-tdd-fix/main.ratio@1/3 tokens=6a2035cd6fa1de68 tree=69a6c126d95bd2c0 dump=531fd54f3cefdc64 print=d28a6027523442bf
+examples/08-tdd-fix/main.ratio tokens=a911b0f921c39eac tree=6d9630784070fafd dump=d89141d319b2420e print=1a7f850f37f678be
+examples/08-tdd-fix/main.ratio@1/3 tokens=6a2035cd6fa1de68 tree=3068fc05ecdb0d72 dump=531fd54f3cefdc64 print=d28a6027523442bf
   lex L0014 Span { start: 1190, end: 1190, line: 30, col: 31, end_line: 30, end_col: 31 } `{` is never closed
   lex L0014 Span { start: 507, end: 507, line: 13, col: 1, end_line: 13, end_col: 1 } `{` is never closed
   parse L0014 Span { start: 507, end: 507, line: 13, col: 1, end_line: 13, end_col: 1 } `{` is never closed
   parse L0014 Span { start: 1190, end: 1190, line: 30, col: 31, end_line: 30, end_col: 31 } `{` is never closed
-examples/08-tdd-fix/main.ratio@2/3 tokens=845531cb2e6015d4 tree=0d327bfac238eb8d dump=eb5ffc9895278b76 print=6b8a046c6e4e8619
+examples/08-tdd-fix/main.ratio@2/3 tokens=845531cb2e6015d4 tree=78773a38c3938b2b dump=eb5ffc9895278b76 print=6b8a046c6e4e8619
   lex L0002 Span { start: 2514, end: 2514, line: 62, col: 12, end_line: 62, end_col: 12 } the string is not closed before the end of the line or of the source
   lex L0014 Span { start: 2501, end: 2501, line: 61, col: 24, end_line: 61, end_col: 24 } `{` is never closed
   lex L0014 Span { start: 2353, end: 2353, line: 56, col: 26, end_line: 56, end_col: 26 } `{` is never closed
@@ -3187,7 +3187,7 @@ names/duplicate-names/user/app/lib.ratio@1/3 tokens=50cdbc04267290e3 tree=96a0a1
 names/duplicate-names/user/app/lib.ratio@2/3 tokens=7fb317463167b3fb tree=e5cb10cc19ece017 dump=08ee17582c18ee5e print=0801a8cf5428db49
   lex L0014 Span { start: 29, end: 29, line: 3, col: 9, end_line: 3, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 29, end: 29, line: 3, col: 9, end_line: 3, end_col: 9 } `(` is never closed
-names/duplicate-names/user/app/main.ratio tokens=d75fa9972dda2ab5 tree=2e96f6f24b6c8a51 dump=f080103275fa7627 print=f18010e084db0cb1
+names/duplicate-names/user/app/main.ratio tokens=d75fa9972dda2ab5 tree=255b2a8c1f6af7ab dump=f080103275fa7627 print=f18010e084db0cb1
 names/duplicate-names/user/app/main.ratio@1/3 tokens=ec4ab8cec241bb55 tree=43a7e92a717f5d42 dump=a6fa309a4bc144db print=cbf29ce484222325
 names/duplicate-names/user/app/main.ratio@2/3 tokens=ae2f556bd50c9345 tree=850bc6c2d0030aa6 dump=2a588bdc3c4a3768 print=9954bbaa9a7f5cd6
   parse P0001 Span { start: 156, end: 158, line: 7, col: 1, end_line: 7, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `im`
@@ -3206,7 +3206,7 @@ names/file-imports/user/app/main.ratio@1/3 tokens=5f2663acc8d9fec2 tree=2c9406ec
   parse L0002 Span { start: 30, end: 30, line: 3, col: 8, end_line: 3, end_col: 8 } the string is not closed before the end of the line or of the source
 names/file-imports/user/app/main.ratio@2/3 tokens=2a2e9382cdff0042 tree=fc072b1512581c8a dump=a41c53713a2ff388 print=8bfe9d933a40a5f6
   parse P0001 Span { start: 99, end: 100, line: 6, col: 1, end_line: 6, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `p`
-names/file-imports/user/app/shared.ratio tokens=cbfe6bc225f9e2b8 tree=ad61aa1298680187 dump=6e5e4ed7ba232441 print=5a2ed0d51e937d84
+names/file-imports/user/app/shared.ratio tokens=cbfe6bc225f9e2b8 tree=92f8971d4cce9dad dump=6e5e4ed7ba232441 print=5a2ed0d51e937d84
 names/file-imports/user/app/shared.ratio@1/3 tokens=216a7c083d849603 tree=f3565f9c0145890d dump=a6fa309a4bc144db print=cbf29ce484222325
 names/file-imports/user/app/shared.ratio@2/3 tokens=68490dc3633d5233 tree=7d6cf0e2a304ee90 dump=a6fa309a4bc144db print=cbf29ce484222325
   parse P0001 Span { start: 25, end: 27, line: 3, col: 5, end_line: 3, end_col: 7 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `co`
@@ -3590,7 +3590,7 @@ obligations/err-no-handler.ratio@1/3 tokens=2c1581c4c14645b4 tree=8224c576493068
   parse P0001 Span { start: 404, end: 404, line: 10, col: 38, end_line: 10, end_col: 38 } expected the check's name, found the end of the line
 obligations/err-no-handler.ratio@2/3 tokens=38a28c776c7f4eec tree=1f76471b97daf7b2 dump=d1832865c72b15f9 print=234f5beb02dae91a
   parse P0001 Span { start: 807, end: 808, line: 28, col: 1, end_line: 28, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `/`
-obligations/err-obligation-decl.ratio tokens=f477bcf59714cfa0 tree=f6e5e78d3b87b2e0 dump=c503308bc3b48525 print=0ef97ba180379e19
+obligations/err-obligation-decl.ratio tokens=f477bcf59714cfa0 tree=1d218d279faafc2e dump=c503308bc3b48525 print=0ef97ba180379e19
 obligations/err-obligation-decl.ratio@1/3 tokens=cb60a3cf8f8d9515 tree=166e1a1e6c6919ca dump=a6fa309a4bc144db print=cbf29ce484222325
 obligations/err-obligation-decl.ratio@2/3 tokens=70a10ff826125936 tree=873ff4f3f873fd53 dump=5804149be07c8f56 print=eddcd16c03a55b6e
   lex L0014 Span { start: 946, end: 946, line: 29, col: 22, end_line: 29, end_col: 22 } `(` is never closed
@@ -3808,9 +3808,9 @@ obligations/ok-thought-output.ratio@1/3 tokens=4f2716a75e7ff9e5 tree=e10936b2ce5
 obligations/ok-thought-output.ratio@2/3 tokens=7b1206e099456487 tree=2f3838a537fb1c4a dump=1fe0c1f461d93f68 print=6ea3d1dc0d873328
   lex L0014 Span { start: 636, end: 636, line: 16, col: 8, end_line: 16, end_col: 8 } `{` is never closed
   parse L0014 Span { start: 636, end: 636, line: 16, col: 8, end_line: 16, end_col: 8 } `{` is never closed
-obligations/warn-lint-control-dependence.ratio tokens=3bb64db57f1ea39a tree=2355b3484f5f780e dump=17590006ee2e7ffe print=2ad927a0f1ae4607
-obligations/warn-lint-control-dependence.ratio@1/3 tokens=0c612c6de5372300 tree=e5656bba519dea1e dump=8f8f3df096770c0a print=3052bd2323a4db44
-obligations/warn-lint-control-dependence.ratio@2/3 tokens=1c4c7ba85855d245 tree=f734226d255951c6 dump=823669e4557164ce print=49c4bf776182893d
+obligations/warn-lint-control-dependence.ratio tokens=3bb64db57f1ea39a tree=6d811cde96907c1a dump=17590006ee2e7ffe print=2ad927a0f1ae4607
+obligations/warn-lint-control-dependence.ratio@1/3 tokens=0c612c6de5372300 tree=2d4cc3f30b1fcb3a dump=8f8f3df096770c0a print=3052bd2323a4db44
+obligations/warn-lint-control-dependence.ratio@2/3 tokens=1c4c7ba85855d245 tree=a5fa9f6a8dd7b732 dump=823669e4557164ce print=49c4bf776182893d
 quote/quoted-fields.ratio tokens=65550fbd20e8b5e4 tree=c82f804f260ce5c0 dump=51d01ffa9e800a82 print=3266a29eea7ef287
 quote/quoted-fields.ratio@1/3 tokens=41e18f3336712aef tree=90101e3e85731737 dump=0316744158ddf5be print=5a80e625f03e59a8
   lex L0014 Span { start: 1098, end: 1098, line: 22, col: 12, end_line: 22, end_col: 12 } `(` is never closed
@@ -4115,10 +4115,10 @@ syntax/keywords.ratio@1/3 tokens=8c5f7f21993ce9d3 tree=69dfa8e92391d39c dump=a6f
 syntax/keywords.ratio@2/3 tokens=56289cff7af30ceb tree=a9420fc2b4c08f55 dump=a6fa309a4bc144db print=cbf29ce484222325
   lex L0014 Span { start: 326, end: 326, line: 3, col: 1, end_line: 3, end_col: 1 } `(` is never closed
   parse L0014 Span { start: 326, end: 326, line: 3, col: 1, end_line: 3, end_col: 1 } `(` is never closed
-syntax/later-stage-example.ratio tokens=c31942f620384c5b tree=494a3ada5adbc0f3 dump=44e4566eb91acd33 print=a7810d19a204be7b
-syntax/later-stage-example.ratio@1/3 tokens=a55dd798892547aa tree=d99a9329b107e6da dump=253eb05003a7ef9c print=98350239ba996d0e
+syntax/later-stage-example.ratio tokens=c31942f620384c5b tree=4147cc3d59adae0d dump=44e4566eb91acd33 print=a7810d19a204be7b
+syntax/later-stage-example.ratio@1/3 tokens=a55dd798892547aa tree=5920d820a0ec091c dump=253eb05003a7ef9c print=98350239ba996d0e
   parse P0001 Span { start: 24, end: 24, line: 2, col: 11, end_line: 2, end_col: 11 } expected an expression, found the end of the file
-syntax/later-stage-example.ratio@2/3 tokens=6d0a4ddbaabce416 tree=217dc6afb1e5d612 dump=ad5584cb581e4885 print=16edde159b7b8372
+syntax/later-stage-example.ratio@2/3 tokens=6d0a4ddbaabce416 tree=1bcf27d3786d9d4c dump=ad5584cb581e4885 print=16edde159b7b8372
   parse P0001 Span { start: 48, end: 48, line: 4, col: 18, end_line: 4, end_col: 18 } expected a type, found the end of the file
 syntax/long-string-dedent.ratio tokens=3ebc0498b542fad8 tree=05fd8c81209458b0 dump=a6fa309a4bc144db print=cbf29ce484222325
   parse P0001 Span { start: 112, end: 115, line: 3, col: 1, end_line: 3, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `let`
@@ -4207,9 +4207,9 @@ syntax/parse-if.ratio@2/3 tokens=5bae46ce98b31b29 tree=25a456204fb4f1ec dump=a2b
   lex L0014 Span { start: 39, end: 39, line: 3, col: 19, end_line: 3, end_col: 19 } `{` is never closed
   parse L0014 Span { start: 39, end: 39, line: 3, col: 19, end_line: 3, end_col: 19 } `{` is never closed
   parse L0014 Span { start: 175, end: 175, line: 8, col: 29, end_line: 8, end_col: 29 } `{` is never closed
-syntax/parse-items.ratio tokens=aaec8a71df8aa49b tree=65bbd8522fdbe7c6 dump=e0106e9c8fe6608e print=a0687fb395515424
+syntax/parse-items.ratio tokens=aaec8a71df8aa49b tree=094d702ed768dda8 dump=e0106e9c8fe6608e print=a0687fb395515424
 syntax/parse-items.ratio@1/3 tokens=794aa05aafbc8141 tree=cffce98e40839f04 dump=07d2b0650b6bbe5a print=30d33a86b939adc9
-syntax/parse-items.ratio@2/3 tokens=60c00edd04a8707f tree=0333a2c5c5845d6a dump=5beb7e01be35e939 print=7b789dc7ee18a038
+syntax/parse-items.ratio@2/3 tokens=60c00edd04a8707f tree=c44a85ba2b370066 dump=5beb7e01be35e939 print=7b789dc7ee18a038
 syntax/parse-jumps.ratio tokens=608fe3c1e053ecc4 tree=4e4625b98f3a7ce5 dump=5b02d80ea4d71cf3 print=cf27e17fdf0900f6
 syntax/parse-jumps.ratio@1/3 tokens=72c6a93010517100 tree=0649174a68f180a1 dump=02e015f5555055b5 print=cf1da5e13c15104b
   lex L0014 Span { start: 32, end: 32, line: 3, col: 12, end_line: 3, end_col: 12 } `{` is never closed
@@ -5102,7 +5102,7 @@ tests/script-in-branch.ratio@2/3 tokens=beda32b4eed81d4b tree=57ce744913e80330 d
   lex L0014 Span { start: 374, end: 374, line: 8, col: 34, end_line: 8, end_col: 34 } `{` is never closed
   parse L0014 Span { start: 374, end: 374, line: 8, col: 34, end_line: 8, end_col: 34 } `{` is never closed
   parse L0014 Span { start: 393, end: 393, line: 9, col: 18, end_line: 9, end_col: 18 } `{` is never closed
-tests/script-in-const.ratio tokens=47592f9587f8759b tree=0e1044ef725c229c dump=a341fd5f0db6f7eb print=351e5120bb08900f
+tests/script-in-const.ratio tokens=47592f9587f8759b tree=d74404aa24655a3a dump=a341fd5f0db6f7eb print=351e5120bb08900f
 tests/script-in-const.ratio@1/3 tokens=14efc15c165440a5 tree=83df713a45e1d2b8 dump=a6fa309a4bc144db print=cbf29ce484222325
 tests/script-in-const.ratio@2/3 tokens=c3a74d6d09bede37 tree=37a307a181a81261 dump=a6fa309a4bc144db print=cbf29ce484222325
   parse P0001 Span { start: 155, end: 156, line: 6, col: 1, end_line: 6, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `c`
@@ -5179,7 +5179,7 @@ tools/err-tool-collision/main.ratio tokens=309f42838a780300 tree=79ea6b7be403b4f
 tools/err-tool-collision/main.ratio@1/3 tokens=80758f3b60cfb4c3 tree=fdff643ffe941cdb dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-collision/main.ratio@2/3 tokens=dadab9fb3f7c7895 tree=7cc8d0a31af3a827 dump=1d8e98dfd11cd3fe print=6fecb5fcadd14d1d
   parse P0001 Span { start: 142, end: 142, line: 5, col: 8, end_line: 5, end_col: 8 } expected an import path, found the end of the file
-tools/err-tool-config.ratio tokens=9d7c7243b116bca2 tree=6755173f92c0123e dump=69c42dbc423d4fd5 print=ab6f360744178576
+tools/err-tool-config.ratio tokens=9d7c7243b116bca2 tree=358e03b5f8ec078c dump=69c42dbc423d4fd5 print=ab6f360744178576
 tools/err-tool-config.ratio@1/3 tokens=d804e660d9d04dc5 tree=918a8198b5a40db1 dump=a6fa309a4bc144db print=cbf29ce484222325
 tools/err-tool-config.ratio@2/3 tokens=ee916bd658651537 tree=eafe1d047132393f dump=ff66b0e232662493 print=f2271c8b7add3b83
   parse P0001 Span { start: 1054, end: 1054, line: 24, col: 30, end_line: 24, end_col: 30 } expected `{` starting a record, found the end of the file
@@ -5241,13 +5241,13 @@ types/closures-and-loops.ratio@1/3 tokens=a13172e28c463232 tree=cf5cf4a662b8e51c
   parse L0014 Span { start: 366, end: 366, line: 26, col: 24, end_line: 26, end_col: 24 } `{` is never closed
 types/closures-and-loops.ratio@2/3 tokens=ec8a083536b69c40 tree=c25e18500ea4671b dump=72cac68c06e1b357 print=9cf6f02a47ee84ba
   parse P0001 Span { start: 772, end: 772, line: 58, col: 9, end_line: 58, end_col: 9 } expected `(`, found the end of the file
-types/constants-scheduler.ratio tokens=de8746315981d93c tree=204e9b06699b4e60 dump=3c96113ea05ec307 print=bf3f7848298820bb
+types/constants-scheduler.ratio tokens=de8746315981d93c tree=fb87badd527a4ebc dump=3c96113ea05ec307 print=bf3f7848298820bb
 types/constants-scheduler.ratio@1/3 tokens=29e103281f0f2fd5 tree=edfcbc222ee462a5 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/constants-scheduler.ratio@2/3 tokens=cfd27ec615e8d0b1 tree=358d4ad667d2e121 dump=a6fa309a4bc144db print=cbf29ce484222325
-types/constants.ratio tokens=ac70ae1cce7c3f93 tree=453b30c00c3fb364 dump=f4d8febc90e0567b print=c8a7017af76a0800
-types/constants.ratio@1/3 tokens=d8a79b08b675b4ab tree=79e412d906d0808a dump=8760a11635f4217b print=2cde0ca839eeb44d
+types/constants.ratio tokens=ac70ae1cce7c3f93 tree=79c679a85fa5b804 dump=f4d8febc90e0567b print=c8a7017af76a0800
+types/constants.ratio@1/3 tokens=d8a79b08b675b4ab tree=cdb1bee73abc255c dump=8760a11635f4217b print=2cde0ca839eeb44d
   parse P0001 Span { start: 190, end: 194, line: 8, col: 1, end_line: 8, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `cons`
-types/constants.ratio@2/3 tokens=9a4455102d2ba75c tree=176aca5cd9596e22 dump=8270b229eeb69c73 print=2f452db10a71d98f
+types/constants.ratio@2/3 tokens=9a4455102d2ba75c tree=44cee232e3909218 dump=8270b229eeb69c73 print=2f452db10a71d98f
   lex L0014 Span { start: 365, end: 365, line: 20, col: 9, end_line: 20, end_col: 9 } `(` is never closed
   parse L0014 Span { start: 365, end: 365, line: 20, col: 9, end_line: 20, end_col: 9 } `(` is never closed
 types/contextual-variants.ratio tokens=ba894eff952e123a tree=efb066ea02cafa2b dump=3bd6c37a2d0c2a16 print=3a94754d62c84d82
@@ -5353,9 +5353,9 @@ types/err-config-spread.ratio@2/3 tokens=c7fd761e80c27ff5 tree=d35abefeaaf95b76 
   lex L0014 Span { start: 766, end: 766, line: 18, col: 29, end_line: 18, end_col: 29 } `{` is never closed
   parse L0014 Span { start: 766, end: 766, line: 18, col: 29, end_line: 18, end_col: 29 } `{` is never closed
   parse L0014 Span { start: 786, end: 786, line: 19, col: 19, end_line: 19, end_col: 19 } `{` is never closed
-types/err-constant-cycle.ratio tokens=0c92705960977273 tree=b7a44a5ac071402e dump=4b609e0b7cb67bbd print=d2bee69b2b8b7051
+types/err-constant-cycle.ratio tokens=0c92705960977273 tree=e2bf7e15269fdad6 dump=4b609e0b7cb67bbd print=d2bee69b2b8b7051
 types/err-constant-cycle.ratio@1/3 tokens=265bb326fd6371f7 tree=045bf5555df535ae dump=a6fa309a4bc144db print=cbf29ce484222325
-types/err-constant-cycle.ratio@2/3 tokens=8ea6c398b6cc556f tree=2c886f8fe2e33863 dump=41e5d141f272bf47 print=3ce9a0c0273012d7
+types/err-constant-cycle.ratio@2/3 tokens=8ea6c398b6cc556f tree=fd24a62c014e67cf dump=41e5d141f272bf47 print=3ce9a0c0273012d7
   parse P0001 Span { start: 168, end: 168, line: 7, col: 7, end_line: 7, end_col: 7 } expected a constant name, found the end of the file
 types/err-context-mode.ratio tokens=7c5184600f9bb1d7 tree=e3b7364901c16adc dump=0fc1fb4cbc541abe print=e2f9d5bb9b3427ca
 types/err-context-mode.ratio@1/3 tokens=ed4f5c3ae3b38d15 tree=32fa5f1e8b9fc45a dump=37d6c4d3c80892e9 print=9193121912f3cb25
@@ -5370,9 +5370,9 @@ types/err-duplicate.ratio tokens=abfc2aeb4272262c tree=671107515023db85 dump=f33
 types/err-duplicate.ratio@1/3 tokens=264256a6eb767c95 tree=8ab223f5a18e952c dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-duplicate.ratio@2/3 tokens=0eb480d6b0dbd4ed tree=ec0834fb15a4b932 dump=6aa1d2a70c81d72f print=3d478920a3a0892a
   parse P0001 Span { start: 237, end: 238, line: 11, col: 1, end_line: 11, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `f`
-types/err-effect-in-constant.ratio tokens=aa6fcf58e4c3d8c0 tree=0d54d5f9f588d996 dump=bfd64b7803837847 print=b4cb6e9e9b236b55
+types/err-effect-in-constant.ratio tokens=aa6fcf58e4c3d8c0 tree=909012cf5528ee46 dump=bfd64b7803837847 print=b4cb6e9e9b236b55
 types/err-effect-in-constant.ratio@1/3 tokens=92c796c01fa60719 tree=7f38b24c0748987f dump=a6fa309a4bc144db print=cbf29ce484222325
-types/err-effect-in-constant.ratio@2/3 tokens=0f62a32f25fe4a37 tree=734c59fed00bab04 dump=95c6d08e4b2e697d print=a0a2d2aa4820f523
+types/err-effect-in-constant.ratio@2/3 tokens=0f62a32f25fe4a37 tree=8abe37aa6a5d26d4 dump=95c6d08e4b2e697d print=a0a2d2aa4820f523
   parse P0001 Span { start: 293, end: 293, line: 12, col: 6, end_line: 12, end_col: 6 } expected a constant name, found the end of the file
 types/err-effect-in-harness-default.ratio tokens=2f75af3b897078c4 tree=10f9a6aad44e4762 dump=b4bbb2442e36585d print=cd506aeb09406de8
 types/err-effect-in-harness-default.ratio@1/3 tokens=8b1257a4f2492a29 tree=944d8a37db586da4 dump=a6fa309a4bc144db print=cbf29ce484222325
@@ -5499,7 +5499,7 @@ types/err-mismatch.ratio tokens=2048e6680e75e26c tree=1c6fe9eda40b03b6 dump=fde9
 types/err-mismatch.ratio@1/3 tokens=45d71cda77053635 tree=b53d2f4aea066633 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-mismatch.ratio@2/3 tokens=6297b2e211f52bfb tree=db4147f547de76e1 dump=bc6115215840299a print=91255987cbfebeae
   parse P0001 Span { start: 503, end: 503, line: 30, col: 25, end_line: 30, end_col: 25 } expected `(`, found the end of the file
-types/err-misplaced-jump.ratio tokens=4f35deb72ae38ee4 tree=563b221de87de187 dump=d83b01381435bf13 print=cfc3b42d2be678a7
+types/err-misplaced-jump.ratio tokens=4f35deb72ae38ee4 tree=83fc22fe2ec7b96d dump=d83b01381435bf13 print=cfc3b42d2be678a7
 types/err-misplaced-jump.ratio@1/3 tokens=5063604037dc7797 tree=4c6848addbe4b061 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-misplaced-jump.ratio@2/3 tokens=e76af9138a8c345a tree=3cad1fc12ba62d4d dump=d35f1a91b80eedc1 print=4051e7c2bdc58e07
 types/err-no-common-type.ratio tokens=ebbc6576d3921592 tree=13a323987ea78909 dump=03d868c263e5e7b3 print=06f67094f8c4dedd
@@ -5685,6 +5685,10 @@ types/err-system-append.ratio tokens=d540afd6d1b3214e tree=91d9cd1cb8d55e89 dump
 types/err-system-append.ratio@1/3 tokens=c8045e2454864c71 tree=04b0f54d0dc09cdf dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-system-append.ratio@2/3 tokens=f3fbea71fe33e968 tree=ecd7f316f26d2c8e dump=db036cef33459695 print=18d443be290f146f
   parse P0001 Span { start: 1007, end: 1011, line: 20, col: 1, end_line: 20, end_col: 5 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `harn`
+types/err-tune-default.ratio tokens=02dfc9bcfda73562 tree=1f693e146fa95ea7 dump=09299d2e162bf50d print=e8391c77153264b5
+types/err-tune-default.ratio@1/3 tokens=242f2bc9d6106f6f tree=51dbf64b7afa73b3 dump=a6fa309a4bc144db print=cbf29ce484222325
+types/err-tune-default.ratio@2/3 tokens=764da909c3e4dfbb tree=bbe901ffa492579c dump=c0886e001241bc7c print=0570aa5c97d7f0b5
+  parse P0001 Span { start: 44, end: 44, line: 3, col: 8, end_line: 3, end_col: 8 } expected a colon before the tunable type, found the end of the line
 types/err-tuple-arity.ratio tokens=f6a51784ec689cff tree=a0bc91b866e88f37 dump=a3a41c1f11ebb130 print=f2d62d85e14af2d2
 types/err-tuple-arity.ratio@1/3 tokens=2d8bbb305398c52f tree=e92dc1da29813723 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/err-tuple-arity.ratio@2/3 tokens=c436481b9f8d33aa tree=58552b81bf14cfcf dump=fcf683f82ef4ed71 print=18fc0367db8f19e6
@@ -5812,10 +5816,10 @@ types/imports/main.ratio@1/3 tokens=724fd0a37dc24abb tree=d941047e5529872c dump=
 types/imports/main.ratio@2/3 tokens=77db446c9e7cdf24 tree=9d6650d1f1e41c0c dump=5a20c27466dcef22 print=e5f914add0143d84
   lex L0014 Span { start: 314, end: 314, line: 18, col: 26, end_line: 18, end_col: 26 } `{` is never closed
   parse L0014 Span { start: 314, end: 314, line: 18, col: 26, end_line: 18, end_col: 26 } `{` is never closed
-types/imports/shapes.ratio tokens=c078f49670546810 tree=f0e3d110ed72b11c dump=f6651aab72782cd4 print=bae56cd422b90b44
+types/imports/shapes.ratio tokens=c078f49670546810 tree=3ade4ded178a4bc8 dump=f6651aab72782cd4 print=bae56cd422b90b44
 types/imports/shapes.ratio@1/3 tokens=39ff0b22d9fde210 tree=b60d4a75aad102c6 dump=35330bfb3dade8df print=9d3c6ae68f5e00f1
   parse P0001 Span { start: 95, end: 95, line: 5, col: 4, end_line: 5, end_col: 4 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found the end of the file
-types/imports/shapes.ratio@2/3 tokens=c4f532217b0b99d2 tree=84053af45c3d47d7 dump=fecf7247b3a2e995 print=ccb2aa7214f71784
+types/imports/shapes.ratio@2/3 tokens=c4f532217b0b99d2 tree=dedb9f09ba541643 dump=fecf7247b3a2e995 print=ccb2aa7214f71784
   lex L0014 Span { start: 178, end: 178, line: 9, col: 32, end_line: 9, end_col: 32 } `{` is never closed
   parse L0014 Span { start: 178, end: 178, line: 9, col: 32, end_line: 9, end_col: 32 } `{` is never closed
 types/ok-computed.ratio tokens=6bd23144b87cc823 tree=cefe36d5edad7c41 dump=6387484f773e7844 print=4cee177e758c7eaf
