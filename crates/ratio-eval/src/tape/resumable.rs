@@ -39,8 +39,8 @@ pub(super) struct Resumable<'a> {
     /// The index of the last `resume` event.
     last_resume: Option<usize>,
     honoured: HashSet<&'a str>,
-    /// Calls resolved `answered` or `failed` (`true`), which need their entry.
-    resolved: Vec<(&'a str, bool)>,
+    /// Calls resolved `answered` or `failed` (`true`) and their resume ordinal.
+    resolved: Vec<(&'a str, bool, u32)>,
 }
 
 fn err(i: usize, m: impl std::fmt::Display) -> String {
@@ -86,10 +86,12 @@ impl<'a> Resumable<'a> {
         }
         if self.v10
             && !cache
-            && self.reissued_at.contains_key(key)
+            && let Some(reissued_at) = self.reissued_at.get(key)
             && self.calls.current_issue_sequence(key).is_none()
             && self.calls.admitted_since_wait(key) == 0
-            && !self.resolved.iter().any(|(resolved, _)| *resolved == key)
+            && !self.resolved.iter().any(|(resolved, _, at)| {
+                *resolved == key && at > reissued_at
+            })
         {
             return Err(format!(
                 "the reissued entry `{key}` has no new `admit` or `issue` before it"
@@ -237,7 +239,7 @@ impl<'a> Resumable<'a> {
                             self.reissue.insert(key);
                         }
                     }
-                    failed => self.resolved.push((key, failed == "failed")),
+                    failed => self.resolved.push((key, failed == "failed", resumes)),
                 }
             }
             Event::Ended { key, outcome, .. } if outcome == "interrupted" => {
@@ -378,7 +380,7 @@ impl<'a> Resumable<'a> {
 
     /// Checks every recorded resolution. A prefix can end before its answer is recorded.
     pub(super) fn check_resolutions(&self, require_complete: bool) -> Result<(), String> {
-        for (key, failed) in &self.resolved {
+        for (key, failed, _) in &self.resolved {
             let ok = match self.l.entries.get(*key) {
                 None => !require_complete,
                 Some(_) if !failed => true,

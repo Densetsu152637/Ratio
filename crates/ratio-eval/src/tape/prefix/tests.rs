@@ -75,6 +75,17 @@ fn prefix_verification_rejects_corruption_and_incompatible_headers() {
         (tape(&[ISSUE, SECOND_ISSUE]), "not numbered in order"),
         (tape(&[ENTRY]), "no `admit` or `issue`"),
         (
+            tape(&[
+                ISSUE,
+                RESUME,
+                &REISSUED.replace("reissued", "answered"),
+                &RESUME.replace("2", "4"),
+                &REISSUED.replace("3", "5"),
+                ENTRY,
+            ]),
+            "has no new `admit` or `issue`",
+        ),
+        (
             tape(&[ISSUE, RESUME, REISSUED, ENTRY]),
             "has no new `admit` or `issue`",
         ),
