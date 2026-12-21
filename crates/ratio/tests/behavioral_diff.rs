@@ -149,10 +149,10 @@ fn overlay_review_reads_values_and_prompt_uses_from_the_checked_base() {
     let diff = overlay_diff(version(&base), &checked_overlay).unwrap();
 
     assert_eq!(diff.groups[0].kind, GroupKind::InstructionText);
-    assert!(diff.groups[0].added.is_empty());
+    assert_eq!(diff.groups[0].added, [] as [ratio::behavioral_diff::UntrustedText; 0]);
     assert_eq!(diff.groups[3].added[0].text, r#"STYLE = "full""#);
     assert!(diff.groups[3].added[0].untrusted);
-    assert!(diff.groups[4].added.is_empty());
+    assert_eq!(diff.groups[4].added, [] as [ratio::behavioral_diff::UntrustedText; 0]);
     assert!(!diff.protected_regions_touched());
 
     assert_eq!(diff.tuning.len(), 2);
