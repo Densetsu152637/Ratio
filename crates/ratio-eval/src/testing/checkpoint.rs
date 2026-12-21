@@ -4,7 +4,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use super::{
-    Attempts, DeclaredTools, EffectKey, History, Kind, Record, TestingHost, ToolQueues, invalid, lock,
+    Attempts, DeclaredTools, EffectKey, GoldenUpdates, History, Kind, Record, TestingHost,
+    ToolQueues, invalid, lock,
 };
 use crate::host::HostError;
 use crate::scripted::ScriptCheckpoint;
@@ -15,7 +16,7 @@ pub(super) struct Checkpoint {
     script: ScriptCheckpoint,
     tools: ToolFixtures,
     fixture_bytes: u64,
-    update_golden: bool,
+    golden_cursor: Option<usize>,
 }
 
 /// Share tool queues with the recorder until a declaration or call changes them.
@@ -28,6 +29,9 @@ struct ToolFixtures {
 impl TestingHost {
     pub(super) fn tracked(mut self) -> Self {
         self.audit = Some(Arc::new(Attempts::default()));
+        self.golden_updates = self
+            .update_golden
+            .then(|| Mutex::new(GoldenUpdates::Recording(Vec::new())));
         self
     }
 
@@ -47,7 +51,10 @@ impl TestingHost {
             script: self.inner.checkpoint(),
             tools,
             fixture_bytes: self.fixture_bytes.load(Ordering::SeqCst),
-            update_golden: self.update_golden || self.simulated_goldens.is_some(),
+            golden_cursor: self
+                .golden_updates
+                .as_ref()
+                .map(|updates| lock(updates).cursor()),
         }
     }
 
@@ -61,9 +68,9 @@ impl TestingHost {
         self.fixture_bytes
             .store(checkpoint.fixture_bytes, Ordering::SeqCst);
         self.update_golden = false;
-        self.simulated_goldens = checkpoint
-            .update_golden
-            .then(|| Mutex::new(std::collections::HashMap::new()));
+        self.golden_updates = checkpoint
+            .golden_cursor
+            .map(|cursor| Mutex::new(GoldenUpdates::probe(cursor)));
         self.audit = Some(Arc::new(Attempts::from_history(&checkpoint.attempts)));
         self.restore_prompts(&checkpoint.attempts);
     }
