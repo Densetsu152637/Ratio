@@ -115,6 +115,11 @@ fn record_cancelled_commit(program: &Arc<Prepared>) -> Recorded {
     else {
         panic!("expected a durable COMMIT with its receipt still pending: {trace:?}");
     };
+    assert_eq!(
+        host.private_attempts(),
+        2,
+        "one BEGIN and one COMMIT were issued"
+    );
     assert_eq!(host.store().journal().len(), initial_rows + 2);
     let pending = host.scripted.pending_approvals();
     let [(_, winner)] = pending.as_slice() else {
@@ -184,7 +189,13 @@ fn resume_authenticates_cancelled_commit_and_settles_once() {
 
     for prefix in recorded.prefixes() {
         let before = recorded.host.seen().len();
+        let attempts = recorded.host.private_attempts();
         let (finished, resumed) = resume_at(&program, &recorded.host, &prefix);
+        assert_eq!(
+            recorded.host.private_attempts(),
+            attempts,
+            "resume attempted a private host invocation"
+        );
         assert_returned(&finished, "winner");
         assert_eq!(resumed.divergence(), None);
         assert!(resumed.live());
@@ -239,12 +250,19 @@ fn resume_rejects_cancelled_commit_without_its_journal_row() {
     // Seed this independent journal with the same BEGIN but only a kept decision.
     let (kept, _) = record(&program, "main", &missing);
     assert_returned(&kept, "refined");
+    assert_eq!(missing.private_attempts(), 1, "only BEGIN was issued");
     assert_eq!(missing.store().journal().len(), recorded.initial_rows);
     let tool_count = missing.scripted.seen().len();
 
     for prefix in recorded.prefixes() {
         let before = missing.seen().len();
+        let attempts = missing.private_attempts();
         let (finished, resumed) = resume_at(&program, &missing, &prefix);
+        assert_eq!(
+            missing.private_attempts(),
+            attempts,
+            "resume attempted a private host invocation without journal evidence"
+        );
         let Outcome::Raised(error) = finished.outcome else {
             panic!("a missing COMMIT receipt was accepted");
         };
