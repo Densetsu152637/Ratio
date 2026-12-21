@@ -724,12 +724,7 @@ impl Rules<'_, '_> {
                     );
                 }
             }
-            ExprKind::Call { callee, args, .. } => {
-                self.reason(callee, args);
-                if let Some(span) = gates::gate(self.input, e) {
-                    self.model_stated_gate(span);
-                }
-            }
+            ExprKind::Call { callee, args, .. } => self.reason(callee, args),
             _ => {}
         }
     }
@@ -930,6 +925,9 @@ impl Visit for Rules<'_, '_> {
             return false;
         }
         self.expr_rules(e);
+        if let Some(span) = gates::gate(self.input, e) {
+            self.model_stated_gate(span);
+        }
         true
     }
 
