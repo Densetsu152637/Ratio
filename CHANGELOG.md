@@ -3,11 +3,11 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
-## 0.8.0 (unreleased)
+## 0.7.1
 
-Spec drafts 0.48 to 0.53. A minor version: new public API (`Prepared::enum_value`, Ratio tools, `commitments`), `HOST_API_VERSION` 8
+Spec drafts 0.48 to 0.53. A patch-numbered release (owner-approved, 2026-12-21) that nonetheless carries: new public API (`Prepared::enum_value`, Ratio tools, `commitments`), `HOST_API_VERSION` 8
 (the hard thinking cap in 6, Ratio tools in 7 and the `commitments` operations in 8, each a breaking change for hosts) and `TAPE_VERSION` 10. `IR_VERSION` stays 2. Imperium, pinned at 0.7.0, needs a pin bump
-to 0.8.0 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
+to 0.7.1 to run `model.loop` (under 0.7.0 it raises `Unsupported`), and its host must answer
 `context.pending` (an empty list when nothing is pending).
 
 ### Added

@@ -122,7 +122,7 @@ the names, is deferred until the user's account is set up for it.
 
 ```toml
 [dependencies]
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.7.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.7.1" }
 ```
 
 ```rust
