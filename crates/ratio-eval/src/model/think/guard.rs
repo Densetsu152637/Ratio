@@ -170,15 +170,14 @@ impl Scan {
 
     fn push(&mut self, heap: &Heap, word: &str) -> Result<(), HeapExhausted> {
         self.charge.grow(heap, cost::SLOT)?;
-        let id = match self.words.get(word) {
-            Some(&id) => id,
-            None => {
-                self.charge
-                    .grow(heap, cost::MAP_NODE + cost::STR + word.len() as u64)?;
-                let id = u32::try_from(self.words.len()).unwrap_or(u32::MAX);
-                self.words.insert(word.into(), id);
-                id
-            }
+        let id = if let Some(&id) = self.words.get(word) {
+            id
+        } else {
+            self.charge
+                .grow(heap, cost::MAP_NODE + cost::STR + word.len() as u64)?;
+            let id = u32::try_from(self.words.len()).unwrap_or(u32::MAX);
+            self.words.insert(word.into(), id);
+            id
         };
         self.print = self.rolled(id);
         self.ids.push(id);
