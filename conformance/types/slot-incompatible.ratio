@@ -1,4 +1,4 @@
-// expect: check-error C0066 at 6:6
+// expect: check-error C0067 at 6:6
 
 meta { canary: "verify" }
 protocol Verifier { harness verify(input: Str) -> Str }

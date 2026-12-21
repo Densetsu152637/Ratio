@@ -2,8 +2,9 @@
 //!
 //! A `const` initialiser, a `state` initialiser and a harness's declared configuration may call
 //! only pure functions and pure built-ins. A `fn` is pure unless it calls or names an effectful
-//! built-in, a harness or a function that is not pure; there is no effect annotation, so purity
-//! is computed over the call graph. Recursion is allowed: a cycle of functions is pure when
+//! built-in, a harness or a function that is not pure; purity is computed over the call graph
+//! (the effect class `effects: model`, chapter 03 "Effect classes", is checked separately, in
+//! [`crate::effect_class`], and does not change purity). Recursion is allowed: a cycle of functions is pure when
 //! nothing on it makes an effect.
 //!
 //! Effects are counted where a function value is **made or named**, not where it is called: a
@@ -53,6 +54,30 @@ pub(crate) struct EffectLog {
     /// Functions and harnesses called or referred to inside `model.stream`'s `until`, which may
     /// make no effect.
     pub(crate) in_until: Vec<(ItemRef, Span)>,
+    /// Effectful built-ins called or named directly, for the effect-class rule (chapter 03,
+    /// "Effect classes"): which built-in, and where.
+    pub(crate) builtins: Vec<(ItemRef, Span)>,
+    /// Harnesses called or named directly, with where (the effect-class rule).
+    pub(crate) harness_sites: Vec<(ItemRef, Span)>,
+    /// Calls of harness values (the effect-class rule: what such a call runs is not known).
+    pub(crate) harness_values: Vec<Span>,
+}
+
+impl EffectLog {
+    /// Adds what `other` logged to this log.
+    pub(crate) fn absorb(&mut self, other: EffectLog) {
+        self.direct.extend(other.direct);
+        self.calls.extend(other.calls);
+        self.consts.extend(other.consts);
+        self.values.extend(other.values);
+        self.state_writes.extend(other.state_writes);
+        self.harnesses.extend(other.harnesses);
+        self.in_branch.extend(other.in_branch);
+        self.in_until.extend(other.in_until);
+        self.builtins.extend(other.builtins);
+        self.harness_sites.extend(other.harness_sites);
+        self.harness_values.extend(other.harness_values);
+    }
 }
 
 impl Checker<'_> {

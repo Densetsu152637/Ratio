@@ -35,8 +35,8 @@ impl Prepared {
             .ok_or(SlotSelectionError::UnknownHarness)?;
         let incumbent = self.signatures.get(&default);
         let replacement = self.signatures.get(&candidate);
-        if !incumbent.zip(replacement).is_some_and(|(a, b)| {
-            (b.public || candidate == default) && a.params == b.params && a.returns == b.returns
+        if incumbent.zip(replacement).is_none_or(|(a, b)| {
+            (!b.public && candidate != default) || a.params != b.params || a.returns != b.returns
         }) {
             return Err(SlotSelectionError::IncompatibleHarness);
         }

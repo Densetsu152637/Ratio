@@ -32,8 +32,8 @@ impl Loaded {
         }
         let root = self.entry.and_then(|id| self.module(id));
         let authored = candidate.entry.and_then(|id| candidate.module(id));
-        if !root.is_some_and(|m| m.package.source == Source::User)
-            || !authored.is_some_and(|m| matches!(m.package.source, Source::Authored(_)))
+        if root.is_none_or(|m| m.package.source != Source::User)
+            || authored.is_none_or(|m| !matches!(m.package.source, Source::Authored(_)))
         {
             return Err(CompositionError::WrongSource);
         }

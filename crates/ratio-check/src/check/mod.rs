@@ -219,6 +219,8 @@ pub(crate) struct Checker<'a> {
     /// reference in `configs`.
     pub(crate) logs: HashMap<ItemRef, EffectLog>,
     pub(crate) config_logs: HashMap<ItemRef, EffectLog>,
+    /// The static effect class of each `fn` and harness (chapter 03, "Effect classes").
+    pub(crate) effect_classes: HashMap<(ModuleId, usize), crate::EffectClass>,
     /// The user functions and prompts each item's `where` bindings call (slice F): refused
     /// when impure, as in a constant.
     pub(crate) where_calls: HashMap<ItemRef, Vec<(ItemRef, Span)>>,
@@ -286,6 +288,7 @@ impl<'a> Checker<'a> {
             tool_offers: Vec::new(),
             logs: HashMap::new(),
             config_logs: HashMap::new(),
+            effect_classes: HashMap::new(),
             where_calls: HashMap::new(),
             prompt_types: HashMap::new(),
             state_types: HashMap::new(),

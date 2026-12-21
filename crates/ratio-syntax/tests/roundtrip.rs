@@ -1331,6 +1331,7 @@ impl Gen {
                     type_params: self.type_params(),
                     params: self.params(d),
                     ret: self.opt(1, 2, |g| g.ret_ty(2)),
+                    effects: self.opt(1, 4, |_| id("model")),
                     body: self.block(d, 0, 3),
                     where_,
                 })
@@ -1342,6 +1343,7 @@ impl Gen {
                     name,
                     params: self.params(d),
                     ret: self.opt(1, 2, |g| g.ret_ty(2)),
+                    effects: self.opt(1, 4, |_| id("model")),
                     config: self.opt(1, 2, |g| g.record(d.min(2))),
                     body: self.block(d, 0, 3),
                     where_,

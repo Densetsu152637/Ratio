@@ -152,15 +152,7 @@ impl Checker<'_> {
             .entry(r)
             .or_default()
             .extend(log.calls.iter().copied());
-        let into = &mut b.log;
-        into.direct.extend(log.direct);
-        into.calls.extend(log.calls);
-        into.consts.extend(log.consts);
-        into.values.extend(log.values);
-        into.state_writes.extend(log.state_writes);
-        into.harnesses.extend(log.harnesses);
-        into.in_branch.extend(log.in_branch);
-        into.in_until.extend(log.in_until);
+        b.log.absorb(log);
     }
 
     pub(crate) fn fn_sig(&self, r: ItemRef) -> Option<Rc<FnSig>> {

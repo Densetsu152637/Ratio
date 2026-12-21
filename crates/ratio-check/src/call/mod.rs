@@ -377,12 +377,14 @@ impl Checker<'_> {
                 b.log
                     .direct
                     .push((span, format!("{how} `{shown}` makes effects")));
+                b.log.builtins.push((r, span));
             }
             (FnKind::Harness, _) => {
                 b.log
                     .direct
                     .push((span, format!("{how} the harness `{name}` makes effects")));
                 b.log.harnesses.push(r);
+                b.log.harness_sites.push((r, span));
                 if b.callback.last().is_some() {
                     b.log.in_until.push((r, span));
                 }

@@ -145,6 +145,13 @@ gates (`C0063`) and the `canary` field (`C0064`), and exposes each package's has
 (`Checked::guarantees`, compared with `ratio_check::weakenings`) and its verdict
 (`Checked::verdicts`). No host or tape change.
 
+The static effect class `model` (R-RT/EFFECT, spec draft 0.52) lets a `fn` or harness declare
+`effects: model`: the checker then allows its body, and everything it uses, only model calls,
+a few engine reads and pure computation (`C0066` for anything else, `session.stream`,
+`memory.remember`, `state` writes, `think.clarify` and `agents.spawn` among it), and exposes the
+class (`Checked::effect_class`) for gates that need a model-only thought. Additive: no IR, tape or
+host change.
+
 Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
 parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`
 section kind a `priority` clause lowers to. Only a package that uses the clause gets a new hash;
