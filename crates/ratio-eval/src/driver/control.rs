@@ -1071,11 +1071,11 @@ impl Scheduler {
         value: Value,
         json: Option<Value>,
     ) {
-        if !self
+        if self
             .caches
             .flights
             .get(&key)
-            .is_some_and(|flight| flight.at == at)
+            .is_none_or(|flight| flight.at != at)
         {
             return;
         }
@@ -1218,11 +1218,11 @@ impl Scheduler {
     }
 
     fn producer_failed(&mut self, id: TaskId, key: KeyDigest, at: &str, cancelled: bool) {
-        if !self
+        if self
             .caches
             .flights
             .get(&key)
-            .is_some_and(|flight| flight.at == at)
+            .is_none_or(|flight| flight.at != at)
         {
             return;
         }
@@ -1295,18 +1295,17 @@ impl Scheduler {
             // A replay waiter parked on a producer.
             if let Some(target) = self.caches.parked_task.remove(&id)
                 && let Some(v) = self.caches.parked_on.get_mut(&target)
+                && let Some(index) = v.iter().position(|(task, _)| *task == id)
             {
-                if let Some(index) = v.iter().position(|(task, _)| *task == id) {
-                    let (_, lookup) = v.remove(index);
-                    let event = Event::CacheLeave {
-                        at: lookup.at.to_string(),
-                        cache: self.cache_name(&lookup),
-                    };
-                    if let Some(tape) = self.tape.as_ref().filter(|tape| tape.resuming())
-                        && !tape.consume_prefix_event(&event)
-                    {
-                        self.caches.resume_cache_leaves.push(event);
-                    }
+                let (_, lookup) = v.remove(index);
+                let event = Event::CacheLeave {
+                    at: lookup.at.to_string(),
+                    cache: self.cache_name(&lookup),
+                };
+                if let Some(tape) = self.tape.as_ref().filter(|tape| tape.resuming())
+                    && !tape.consume_prefix_event(&event)
+                {
+                    self.caches.resume_cache_leaves.push(event);
                 }
             }
             return;
