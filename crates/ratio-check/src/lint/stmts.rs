@@ -6,7 +6,7 @@ use crate::check::Checker;
 use crate::stated::{Dep, Flow};
 use crate::tables::{Key, Origin, Res};
 
-use super::St;
+use super::{Guard, St};
 
 impl Checker<'_> {
     /// An item's body with its `where` bindings first, as one list of statements (they are
@@ -33,17 +33,17 @@ impl Checker<'_> {
         let mut pushed = 0usize;
         let mut spushed = 0usize;
         let outer = std::mem::take(&mut st.propagated);
-        let mut any = false;
+        let mut propagated = None;
         let mut chain = Flow::CLEAN;
         for (i, stmt) in stmts.iter().enumerate() {
-            st.propagated = false;
+            st.propagated = None;
             let value = match &stmt.kind {
                 StmtKind::Bind { pattern, value } => {
                     let f = self.ex(st, value);
                     chain |= f;
                     // A closure's parameter, as every bound value of a chain.
                     Self::bind(st, pattern.span, Flow { d: true, ..f });
-                    st.guards.push((f.d, f.d));
+                    st.guards.push(Guard::when((f.d, f.d), value.span));
                     pushed += 1;
                     st.sguards.push(f.choice());
                     spushed += 1;
@@ -58,10 +58,10 @@ impl Checker<'_> {
                 }
                 StmtKind::Expr(e) => self.ex(st, e),
             };
-            if st.propagated {
-                st.guards.push((true, true));
+            if let Some(span) = st.propagated {
+                st.guards.push(Guard::when((true, true), span));
                 pushed += 1;
-                any = true;
+                propagated = Some(span);
             }
             if i + 1 == stmts.len() {
                 last = value;
@@ -73,7 +73,7 @@ impl Checker<'_> {
         for _ in 0..spushed {
             st.sguards.pop();
         }
-        st.propagated = outer || any;
+        st.propagated = outer.or(propagated);
         // A chain block's value is decided by every bind (each `and_then` adds its receiver's
         // labels).
         last | chain
@@ -84,6 +84,12 @@ impl Checker<'_> {
         let f = self.ex(st, value);
         Self::bind(st, pattern.span, f);
         self.bind_fn_value(st, pattern.span, value);
+        if st.collect
+            && matches!(pattern.kind, PatternKind::Name(_))
+            && let Some(local) = self.pattern_local(st, pattern.span)
+        {
+            self.remember_gate_binding(st, local, value);
+        }
         if matches!(pattern.kind, PatternKind::Name(_))
             && let Some(m) = self.maker_call(st, value)
             && let Some(l) = self.pattern_local(st, pattern.span)
@@ -109,7 +115,7 @@ impl Checker<'_> {
     /// value or an enclosing guard is.
     fn lint_assign(&self, st: &mut St<'_>, target: &Expr, value: &Expr) -> Flow {
         let f = self.ex(st, value);
-        let derived = f.d || st.guards.iter().any(|(d, _)| *d);
+        let derived = f.d || st.guards.iter().any(|g| g.derived);
         let chosen = f.chosen(st.sguard());
         self.ex(st, target);
         let mut root = target;
@@ -140,15 +146,17 @@ impl Checker<'_> {
         let mut pushed = false;
         for x in xs {
             d |= self.ex(st, x);
-            if st.propagated && !pushed {
-                st.guards.push((true, true));
+            if let Some(span) = st.propagated
+                && !pushed
+            {
+                st.guards.push(Guard::when((true, true), span));
                 pushed = true;
             }
         }
         if pushed {
             st.guards.pop();
         }
-        st.propagated |= outer;
+        st.propagated = st.propagated.or(outer);
         d
     }
 
@@ -198,7 +206,7 @@ impl Checker<'_> {
                         s: gf.choice(),
                         q: gf.choice(),
                     };
-                    st.guards.push((gd, gm));
+                    st.guards.push(Guard::when((gd, gm), c.span));
                     st.sguards.push(gf.choice());
                     pushed += 1;
                 }
@@ -249,7 +257,7 @@ impl Checker<'_> {
                 rhs,
             } => {
                 let (d1, m1, f1) = self.cond(st, lhs);
-                st.guards.push((d1, m1));
+                st.guards.push(Guard::when((d1, m1), lhs.span));
                 st.sguards.push(f1.choice());
                 let (d2, m2, f2) = self.cond(st, rhs);
                 st.guards.pop();
@@ -268,11 +276,7 @@ impl Checker<'_> {
         }
     }
 
-    pub(super) fn guarded<T>(
-        st: &mut St<'_>,
-        guard: (bool, bool),
-        f: impl FnOnce(&mut St<'_>) -> T,
-    ) -> T {
+    pub(super) fn guarded<T>(st: &mut St<'_>, guard: Guard, f: impl FnOnce(&mut St<'_>) -> T) -> T {
         st.guards.push(guard);
         let out = f(st);
         st.guards.pop();

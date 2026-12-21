@@ -16,7 +16,7 @@
 //! - `sugar`: calls of the functional syntax lowered to another form ([`Sugar`]);
 //! - `locals`: every local binding, by [`LocalId`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ratio_names::ModuleId;
 use ratio_syntax::Span;
@@ -161,6 +161,10 @@ pub struct ModuleTable {
     /// What the stated analysis found for each expression that is or may be stated (chapter
     /// 03, *Stated values*), by its span; an expression not listed is not stated.
     pub stated: HashMap<Key, Stated>,
+    /// The stated flow of a gate callback's result, by its entire argument value's span.
+    pub stated_callbacks: HashMap<Key, Stated>,
+    /// Exact guard spans that account for a reported `C0039` or `C0053` in this module.
+    pub model_guard_spans: HashSet<Key>,
 }
 
 /// What the checker's stated analysis found for an expression: whether a model or another
