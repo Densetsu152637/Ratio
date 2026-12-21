@@ -31,7 +31,7 @@ pub mod files;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::frame::{Card, FrameCtx, Location, Scope, Sees, SeesItem, Session};
@@ -44,7 +44,7 @@ use crate::host::{
 use crate::labels::Labels;
 use crate::machine::Outcome;
 use crate::scripted::{Scripted, ScriptedHost};
-use crate::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
+use crate::tape::{RecordOptions, Tape, TapeHost};
 use crate::value::{Repr, Value};
 use crate::{CancelToken, Entry, Limits, Prepared};
 
@@ -71,6 +71,11 @@ fn invalid(message: impl Into<String>) -> HostError {
 
 // ---- the testing host ----
 
+mod checkpoint;
+mod ledger;
+
+use ledger::{Attempts, History, Kind};
+
 /// A scripted tool result (`eval.script_tool`).
 #[derive(Clone, Debug)]
 struct ToolScript {
@@ -80,12 +85,15 @@ struct ToolScript {
     fingerprint: String,
 }
 
+type ToolQueues = Arc<HashMap<String, Vec<Arc<ToolScript>>>>;
+type DeclaredTools = Arc<std::collections::HashSet<String>>;
+
 #[derive(Default)]
 struct Record {
-    tools: HashMap<String, Vec<ToolScript>>,
+    tools: ToolQueues,
     /// The tools a test has scripted (`eval.script_tool`, even with no results): what
     /// `tools.has` answers `true` for.
-    declared: std::collections::HashSet<String>,
+    declared: DeclaredTools,
     expectations: Vec<(String, bool)>,
     /// Golden mismatches: the name and the diff.
     mismatches: Vec<(String, String)>,
@@ -125,6 +133,12 @@ pub struct TestingHost {
     p: Arc<Prepared>,
     files: TestFiles,
     update_golden: bool,
+    simulated_goldens: Option<Mutex<HashMap<String, String>>>,
+    audit: Option<Arc<Attempts>>,
+    prompt_history: Option<History>,
+    replaying_prefix: AtomicBool,
+    cache_reactivation: AtomicBool,
+    missing_prompt: AtomicBool,
     rec: Mutex<Record>,
     model_calls: AtomicU64,
     tool_calls: AtomicU64,
@@ -169,6 +183,12 @@ impl TestingHost {
             p: Arc::clone(p),
             files,
             update_golden,
+            simulated_goldens: None,
+            audit: None,
+            prompt_history: None,
+            replaying_prefix: AtomicBool::new(false),
+            cache_reactivation: AtomicBool::new(false),
+            missing_prompt: AtomicBool::new(false),
             rec: Mutex::new(Record::default()),
             model_calls: AtomicU64::new(0),
             tool_calls: AtomicU64::new(0),
@@ -522,15 +542,18 @@ impl TestingHost {
                     }),
                 }
             };
-            parsed.push(ToolScript {
+            parsed.push(Arc::new(ToolScript {
                 fingerprint: format!("{ok}|{text}|{:?}", result.as_ref().err()),
                 when,
                 result,
-            });
+            }));
         }
         let mut rec = lock(&self.rec);
-        rec.declared.insert(tool.clone());
-        rec.tools.entry(tool).or_default().extend(parsed);
+        Arc::make_mut(&mut rec.declared).insert(tool.clone());
+        Arc::make_mut(&mut rec.tools)
+            .entry(tool)
+            .or_default()
+            .extend(parsed);
         Ok(Value::unit())
     }
 
@@ -549,7 +572,9 @@ impl TestingHost {
         };
         let branch = crate::host::guard_in_branch(key);
         let mut rec = lock(&self.rec);
-        let queue = rec.tools.entry(call.tool.to_string()).or_default();
+        let queue = Arc::make_mut(&mut rec.tools)
+            .entry(call.tool.to_string())
+            .or_default();
         let chosen = if branch {
             let named: Vec<usize> = (0..queue.len())
                 .filter(|&i| queue[i].when.is_some() && fits(&queue[i]))
@@ -575,7 +600,8 @@ impl TestingHost {
             (0..queue.len()).find(|&i| fits(&queue[i]))
         };
         if let Some(i) = chosen {
-            return queue.remove(i).result;
+            let script = queue.remove(i);
+            return Arc::unwrap_or_clone(script).result;
         }
         let why = if branch {
             format!(
@@ -627,6 +653,13 @@ impl TestingHost {
                 .and_then(Value::as_text)
                 .unwrap_or_default(),
         );
+        if let Some(goldens) = &self.simulated_goldens {
+            if !files::valid_name(name) || !matches!(&self.files, TestFiles::Disk { .. }) {
+                return Err(invalid("cannot simulate this golden update"));
+            }
+            lock(goldens).insert(name.to_owned(), value);
+            return Ok(Value::bool(true));
+        }
         if self.update_golden {
             files::write_golden(&self.files, name, &value)?;
             return Ok(Value::bool(true));
@@ -848,10 +881,15 @@ impl Host for TestingHost {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.start(&cx.key, Kind::Model);
+        let key = self.audit.as_ref().map(|_| cx.key.clone());
         self.model_calls.fetch_add(1, Ordering::SeqCst);
         let fut = Arc::clone(&self.inner).generate(frame, cx, req);
         Box::pin(async move {
             let r = fut.await;
+            if let Some((audit, key)) = self.audit.as_ref().zip(key) {
+                audit.model(&key, &r);
+            }
             if let Ok(resp) = &r {
                 self.count(resp.usage);
             }
@@ -865,6 +903,7 @@ impl Host for TestingHost {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> Box<dyn ModelStream> {
+        self.start(&cx.key, Kind::Stream);
         self.model_calls.fetch_add(1, Ordering::SeqCst);
         Arc::clone(&self.inner).stream(frame, cx, req)
     }
@@ -876,6 +915,7 @@ impl Host for TestingHost {
         texts: Vec<Labelled<String>>,
         model: Option<ModelRef>,
     ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        self.start(&cx.key, Kind::Embed);
         self.model_calls.fetch_add(1, Ordering::SeqCst);
         Arc::clone(&self.inner).embed(frame, cx, texts, model)
     }
@@ -887,6 +927,9 @@ impl Host for TestingHost {
         model: ModelRef,
         what: Countable,
     ) -> HostFuture<Result<crate::host::TokenCount, HostError>> {
+        if let Some(cx) = &cx {
+            self.start(&cx.key, Kind::Count);
+        }
         Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
     }
 
@@ -928,9 +971,15 @@ impl Host for TestingHost {
         cx: EffectCtx,
         call: ToolInvocation,
     ) -> HostFuture<Result<ToolOutcome, HostError>> {
+        self.start(&cx.key, Kind::Tool);
         self.tool_calls.fetch_add(1, Ordering::SeqCst);
-        let r = self.take_tool(&call, &cx.key);
-        Box::pin(async move { r.map(|value| ToolOutcome { value }) })
+        let answer = self
+            .take_tool(&call, &cx.key)
+            .map(|value| ToolOutcome { value });
+        if let Some(audit) = &self.audit {
+            audit.tool(&cx.key, &answer);
+        }
+        Box::pin(std::future::ready(answer))
     }
 
     fn offers_ratio_tools(&self) -> bool {
@@ -969,8 +1018,18 @@ impl Host for TestingHost {
         conv: ConvId,
         req: ChatRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.start(&cx.key, Kind::Chat);
         self.model_calls.fetch_add(1, Ordering::SeqCst);
-        Arc::clone(&self.inner).chat(frame, cx, conv, req)
+        let Some(audit) = self.audit.clone() else {
+            return Arc::clone(&self.inner).chat(frame, cx, conv, req);
+        };
+        let key = cx.key.clone();
+        let future = Arc::clone(&self.inner).chat(frame, cx, conv, req);
+        Box::pin(async move {
+            let answer = future.await;
+            audit.chat(&key, &answer);
+            answer
+        })
     }
 
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
@@ -987,19 +1046,52 @@ impl Host for TestingHost {
         cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
-        if let Some(r) = self.own_operation(&op) {
-            return Box::pin(async move { r });
+        let question = crate::host::bridge::from_user(&op.builtin);
+        if question
+            && let Some(history) = self.prefix_prompts()
+        {
+            let answer = history
+                .prompt_question(&cx.key)
+                .unwrap_or_else(|| self.unchecked_prompt());
+            return Box::pin(std::future::ready(answer));
         }
-        Arc::clone(&self.inner).operate(frame, cx, op)
+        let kind = if question {
+            Kind::Question
+        } else {
+            Kind::Operation
+        };
+        self.start(&cx.key, kind);
+        let answer = self
+            .own_operation(&op)
+            .unwrap_or_else(|| self.inner.operation_answer(&frame, &op));
+        if let Some(audit) = &self.audit {
+            if question {
+                audit.question(&cx.key, &answer);
+            } else {
+                audit.operation(&cx.key, &answer);
+            }
+        }
+        Box::pin(std::future::ready(answer))
     }
 
     fn approve(
         self: Arc<Self>,
-        frame: FrameCtx,
+        _: FrameCtx,
         cx: EffectCtx,
         req: ApprovalRequest,
     ) -> HostFuture<Result<bool, HostError>> {
-        Arc::clone(&self.inner).approve(frame, cx, req)
+        if let Some(history) = self.prefix_prompts() {
+            let answer = history
+                .prompt_approval(&cx.key)
+                .unwrap_or_else(|| self.unchecked_prompt());
+            return Box::pin(std::future::ready(answer));
+        }
+        self.start(&cx.key, Kind::Approval);
+        let answer = self.inner.approval_answer(req);
+        if let Some(audit) = &self.audit {
+            audit.approval(&cx.key, &answer);
+        }
+        Box::pin(std::future::ready(answer))
     }
 
     fn now(&self) -> std::time::Instant {
@@ -1007,7 +1099,13 @@ impl Host for TestingHost {
     }
 
     fn wall_clock(&self) -> crate::host::WallClock {
-        self.inner.wall_clock()
+        // The scheduler reads the wall once to rebase restored cache expirations before
+        // releasing the suffix. That housekeeping read leaves the next fixture reading intact.
+        if self.cache_reactivation.swap(false, Ordering::AcqRel) {
+            self.inner.peek_wall_clock()
+        } else {
+            self.inner.wall_clock()
+        }
     }
 
     fn seed(&self) -> [u8; 32] {
