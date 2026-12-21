@@ -44,11 +44,13 @@ token, with no argument position for replacement operands. In source, a check's 
 can be narrowed with `if let`. Neither tuples nor tokens for other effect shapes satisfy the
 effect signature.
 
-The four checker declarations remain signatures. The standard tools retain their existing
-signatures and R6 rules. The opt-in `r6-token-pilot` feature also has a test-only executable
-proof. Test bodies can lower the four pilot symbols while ordinary production lowering and
-non-test bodies continue to refuse them.
-
+The four declarations in `ratio-check/r6-token-pilot` remain compiler contracts and
+signatures. The standard tools retain their existing signatures and R6 rules. The separate
+`ratio-eval/r6-token-pilot` feature provides a test-only executable proof. Test bodies can
+lower the four pilot symbols while ordinary production lowering and non-test bodies continue
+to refuse them. The hosted Linux workflow runs
+`cargo test --locked -p ratio-eval --features r6-token-pilot --lib checked_token_tests` for
+the runtime fixtures.
 A trusted synthetic fixture accepts only the exact `("notes.txt", "new")` write operands or
 `("notes.txt", "old", "new")` edit operands. Check calls return opaque tokens bound to their
 original labelled tuple. Matching effects pass the exact operands through the ordinary
