@@ -42,6 +42,11 @@ use crate::host::{
 use crate::labels::Labels;
 use crate::value::Value;
 
+mod images;
+pub use images::{ImageCallPart, ImageModelCall};
+
+use images::{ModelMedia, scripted_input_tokens};
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -84,8 +89,8 @@ pub struct Scripted {
     pub answer: Result<Labelled<String>, HostError>,
     /// What the call used. `None`: no input, and output `⌈bytes / 4⌉` (unless `count_input`).
     pub usage: Option<Usage>,
-    /// With no `usage`: the input is counted by the host's tokenizer (`⌈bytes / 4⌉` of the
-    /// rendered request), as the testing host's default.
+    /// With no `usage`: count a text request's input as `⌈bytes / 4⌉` (the testing host's default).
+    /// Image requests always count input unless `usage` is set.
     pub count_input: bool,
     /// Token log probabilities, given when the request asks for them.
     pub tokens: Option<Vec<TokenLogprob>>,
@@ -328,6 +333,7 @@ struct State {
     conversation_labels: HashMap<u64, Labels>,
     denied: HashSet<String>,
     model_calls: Vec<ModelRequest>,
+    image_model_calls: Vec<ImageModelCall>,
     /// Scripted streams, one per `model.stream` call, in call order: the deltas, and the
     /// usage reported if the stream is cancelled (`None`: the host counts the text received).
     streams: VecDeque<(Vec<String>, Option<Usage>, StreamEnding)>,
@@ -353,6 +359,7 @@ pub struct ScriptedHost {
     frozen: AtomicBool,
     instant: AtomicBool,
     count_fails: AtomicBool,
+    images: AtomicBool,
     /// Breaks the decoding contract (slice D): 1 answers a request that requires its schema
     /// enforced without a mechanism; 2 claims `grammar` for every request.
     lax_decoding: std::sync::atomic::AtomicU8,
@@ -404,6 +411,7 @@ impl ScriptedHost {
             frozen: AtomicBool::new(false),
             instant: AtomicBool::new(false),
             count_fails: AtomicBool::new(false),
+            images: AtomicBool::new(false),
             lax_decoding: std::sync::atomic::AtomicU8::new(0),
             strict: AtomicBool::new(false),
             wall: std::sync::atomic::AtomicI64::new(WALL_START),
@@ -493,18 +501,25 @@ impl ScriptedHost {
                         .find(|&i| st.replies[i].when.is_none() && fits(&st.replies[i]))
                 })
         };
+        let preview = || {
+            if req.secret && req.rendered.has_images() {
+                "[redacted]".to_owned()
+            } else {
+                text.chars().take(200).collect::<String>()
+            }
+        };
         match chosen.and_then(|i| st.replies.remove(i)) {
             Some(r) => Ok(r),
             None if strict => Err(format!(
                 "no scripted reply for a call in the concurrent branch `{}`: script this call with `when` (request {}: {})",
                 key.branch,
                 req.rendered.hash(),
-                text.chars().take(200).collect::<String>()
+                preview()
             )),
             None => Err(format!(
                 "no scripted reply (request {}: {})",
                 req.rendered.hash(),
-                text.chars().take(200).collect::<String>()
+                preview()
             )),
         }
     }
@@ -772,7 +787,7 @@ impl ScriptedHost {
         lock(&self.st).chats.clone()
     }
 
-    /// The model requests received.
+    /// The text model requests received.
     #[must_use]
     pub fn model_calls(&self) -> Vec<ModelRequest> {
         lock(&self.st).model_calls.clone()
@@ -1272,6 +1287,7 @@ struct ScriptedStream {
     deltas: VecDeque<String>,
     sent: usize,
     bytes: u64,
+    input_tokens: u64,
     cancelled_usage: Option<Usage>,
     cancel: crate::machine::CancelToken,
     wait: u32,
@@ -1297,7 +1313,7 @@ impl crate::host::ModelStream for ScriptedStream {
             self.done = true;
             lock(&self.host.st).streamed.push((self.sent, true));
             let usage = self.cancelled_usage.unwrap_or(Usage {
-                input_tokens: 0,
+                input_tokens: self.input_tokens,
                 output_tokens: output,
                 cost: 0,
             });
@@ -1329,7 +1345,7 @@ impl crate::host::ModelStream for ScriptedStream {
         }
         Poll::Ready(StreamItem::End(StreamEnd {
             usage: Usage {
-                input_tokens: 0,
+                input_tokens: self.input_tokens,
                 output_tokens: output,
                 cost: 0,
             },
@@ -1338,15 +1354,19 @@ impl crate::host::ModelStream for ScriptedStream {
     }
 }
 
-impl Host for ScriptedHost {
-    fn stream(
+impl ScriptedHost {
+    fn scripted_stream(
         self: Arc<Self>,
         frame: FrameCtx,
         cx: EffectCtx,
         req: ModelRequest,
+        media: ModelMedia,
     ) -> Box<dyn crate::host::ModelStream> {
-        let mut failed = None;
-        if req.secret
+        let support = self.check_media(media, req.rendered.has_images());
+        let valid_media = support.is_ok();
+        let mut failed = support.err();
+        if failed.is_none()
+            && req.secret
             && !self
                 .resolve_model(&frame, &req.model)
                 .is_ok_and(|c| c.location == Location::Local)
@@ -1355,10 +1375,14 @@ impl Host for ScriptedHost {
                 "the engine refuses a secret to a hosted model",
             ));
         }
-        let script = {
+        let input_tokens = media.input_tokens(&req.rendered);
+        // A refused image request must leave the stream script untouched.
+        let script = if valid_media && (failed.is_none() || media == ModelMedia::Text) {
             let mut st = lock(&self.st);
-            st.model_calls.push(req);
+            st.record_model_call(req, media);
             st.streams.pop_front()
+        } else {
+            None
         };
         let (deltas, cancelled_usage, ending) = script.unwrap_or_default();
         if failed.is_none() && deltas.is_empty() && cancelled_usage.is_none() {
@@ -1373,6 +1397,7 @@ impl Host for ScriptedHost {
             deltas: deltas.into(),
             sent: 0,
             bytes: 0,
+            input_tokens,
             cancelled_usage,
             cancel: cx.cancel,
             wait,
@@ -1381,12 +1406,16 @@ impl Host for ScriptedHost {
         })
     }
 
-    fn generate(
+    fn scripted_generate(
         self: Arc<Self>,
         frame: FrameCtx,
         cx: EffectCtx,
         req: ModelRequest,
+        media: ModelMedia,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
+        if let Err(error) = self.check_media(media, req.rendered.has_images()) {
+            return Box::pin(async move { Err(error) });
+        }
         // What the backend enforces of a schema (slice D): its card says. A request that requires
         // it on a model that enforces none is refused before it is sent, as the contract says.
         let structured = self
@@ -1411,7 +1440,9 @@ impl Host for ScriptedHost {
                     "this backend cannot enforce the schema the request requires",
                 ));
             }
-            lock(&self.st).model_calls.push(req.clone());
+            if media == ModelMedia::Text {
+                lock(&self.st).record_model_call(req.clone(), media);
+            }
             if req.secret {
                 let local = self
                     .resolve_model(&frame, &req.model)
@@ -1421,6 +1452,9 @@ impl Host for ScriptedHost {
                         "the engine refuses a secret to a hosted model",
                     ));
                 }
+            }
+            if media == ModelMedia::Images {
+                lock(&self.st).record_model_call(req.clone(), media);
             }
             let r = self.take_reply(&req, &cx.key);
             let cancelled = Either(
@@ -1443,7 +1477,9 @@ impl Host for ScriptedHost {
             let text = r.answer?;
             let output = (text.value.len() as u64).div_ceil(4);
             let usage = r.usage.unwrap_or(Usage {
-                input_tokens: if r.count_input {
+                input_tokens: if media == ModelMedia::Images {
+                    scripted_input_tokens(&req.rendered)
+                } else if r.count_input {
                     (req.rendered.len() as u64).div_ceil(4)
                 } else {
                     0
@@ -1467,6 +1503,87 @@ impl Host for ScriptedHost {
         })
     }
 
+    fn scripted_chat(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ChatRequest,
+        media: ModelMedia,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        let has_images = req
+            .instructions
+            .as_ref()
+            .is_some_and(|rendered| rendered.has_images());
+        if let Err(error) = self.check_media(media, has_images) {
+            return Box::pin(async move { Err(error) });
+        }
+        if media == ModelMedia::Text {
+            lock(&self.st).chats.push(req.clone());
+        }
+        // A chat is answered as a model call of its instructions (`model.chat_as`'s, rendered by
+        // the interpreter; none for `model.chat`).
+        let m = ModelRequest {
+            builtin: req.builtin,
+            model: req.model.unwrap_or_else(|| ModelRef(Arc::from("default"))),
+            rendered: req.instructions.unwrap_or_default(),
+            max_tokens: req.max_tokens,
+            options: req.options,
+            schema: req.schema,
+            require_schema: req.require_schema,
+            attempt: req.attempt,
+            temperature: None,
+            logprobs: false,
+            raw: false,
+            secret: req.secret,
+            thinking_cap: req.thinking_cap,
+        };
+        // A chat's reply is the model's whole reply, tool calls included: answered here, not
+        // through the guard's single-request rule.
+        self.scripted_generate(frame, cx, m, media)
+    }
+}
+
+impl Host for ScriptedHost {
+    fn supports_images(&self, _: &FrameCtx, _: &ModelRef) -> bool {
+        self.images.load(Ordering::SeqCst)
+    }
+
+    fn stream(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn crate::host::ModelStream> {
+        self.scripted_stream(frame, cx, req, ModelMedia::Text)
+    }
+
+    fn stream_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn crate::host::ModelStream> {
+        self.scripted_stream(frame, cx, req, ModelMedia::Images)
+    }
+
+    fn generate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.scripted_generate(frame, cx, req, ModelMedia::Text)
+    }
+
+    fn generate_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.scripted_generate(frame, cx, req, ModelMedia::Images)
+    }
+
     fn embed(
         self: Arc<Self>,
         _: FrameCtx,
@@ -1486,6 +1603,11 @@ impl Host for ScriptedHost {
         model: ModelRef,
         what: Countable,
     ) -> HostFuture<Result<TokenCount, HostError>> {
+        if let Countable::Rendered(rendered) = &what
+            && let Err(error) = self.check_media(ModelMedia::Text, rendered.has_images())
+        {
+            return Box::pin(async move { Err(error) });
+        }
         {
             let mut st = lock(&self.st);
             st.count_calls += 1;
@@ -1497,20 +1619,32 @@ impl Host for ScriptedHost {
             Countable::Text(t) => (t.value.len() as u64).div_ceil(4),
             Countable::Rendered(r) => (r.len() as u64).div_ceil(4),
         };
-        let polls = self.polls();
-        let fail = self.count_fails.load(Ordering::SeqCst);
-        Box::pin(async move {
-            Polls(polls).await;
-            if fail {
-                return Err(HostError::ModelFailed {
-                    message: Labelled::plain("the tokenizer failed".to_owned()),
-                });
-            }
-            // One token per four bytes: the engine's fallback rate.
-            Ok(TokenCount {
-                tokens: n,
-                method: CountMethod::Estimated,
-            })
+        // One token per four bytes: the engine's fallback rate.
+        self.scripted_count(TokenCount {
+            tokens: n,
+            method: CountMethod::Estimated,
+        })
+    }
+
+    fn count_image_tokens(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: Option<EffectCtx>,
+        _: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        let Countable::Rendered(rendered) = what else {
+            return Box::pin(async {
+                Err(HostError::unsupported("expected a rendered image prompt"))
+            });
+        };
+        if let Err(error) = self.check_media(ModelMedia::Images, rendered.has_images()) {
+            return Box::pin(async move { Err(error) });
+        }
+        lock(&self.st).count_calls += 1;
+        self.scripted_count(TokenCount {
+            tokens: scripted_input_tokens(&rendered),
+            method: CountMethod::Exact,
         })
     }
 
@@ -1587,27 +1721,17 @@ impl Host for ScriptedHost {
         _: ConvId,
         req: ChatRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
-        lock(&self.st).chats.push(req.clone());
-        // A chat is answered as a model call of its instructions (`model.chat_as`'s, rendered by
-        // the interpreter; none for `model.chat`).
-        let m = ModelRequest {
-            builtin: req.builtin,
-            model: req.model.unwrap_or_else(|| ModelRef(Arc::from("default"))),
-            rendered: req.instructions.unwrap_or_default(),
-            max_tokens: req.max_tokens,
-            options: req.options,
-            schema: req.schema,
-            require_schema: req.require_schema,
-            attempt: req.attempt,
-            temperature: None,
-            logprobs: false,
-            raw: false,
-            secret: req.secret,
-            thinking_cap: req.thinking_cap,
-        };
-        // A chat's reply is the model's whole reply, tool calls included: answered here, not
-        // through the guard's single-request rule.
-        self.generate(frame, cx, m)
+        self.scripted_chat(frame, cx, req, ModelMedia::Text)
+    }
+
+    fn chat_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        _: ConvId,
+        req: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.scripted_chat(frame, cx, req, ModelMedia::Images)
     }
 
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
