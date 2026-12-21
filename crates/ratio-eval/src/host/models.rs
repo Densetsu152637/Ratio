@@ -13,7 +13,8 @@ pub struct ModelRef(pub Arc<str>);
 
 /// What [`Host::resolve_model`](crate::host::Host::resolve_model) says about a model: its
 /// location (a secrecy sink when `cloud`) and the card admission reads (maximum output,
-/// window, prices).
+/// window, prices). [`Host::supports_images`](crate::host::Host::supports_images) reports
+/// its image-input capability.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelCard {
     pub name: Arc<str>,
@@ -34,7 +35,8 @@ pub struct ModelRequest {
     /// The built-in (`model.generate`, …).
     pub builtin: Arc<str>,
     pub model: ModelRef,
-    /// The messages to send, framed, with each part's trust and labels.
+    /// The messages to send, framed, with each part's trust and labels. Image parts preserve
+    /// their position among the message's other parts.
     pub rendered: Arc<crate::prompt::Rendered>,
     /// The effective `max_tokens` the admission reserved (chapter 04): the host sends it.
     pub max_tokens: Option<u64>,

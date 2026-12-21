@@ -6,8 +6,8 @@ use std::time::Instant;
 use super::{Guard, Refused, no_prompts, redact, refusal, refused};
 use crate::frame::{FrameCtx, check_within};
 use crate::host::{
-    ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
-    FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
+    ApprovalRequest, ChatRequest, ConvId, ConvSelector, CountMethod, Countable, DeniedBy, Digest,
+    EffectCtx, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
     ModelResponse, ModelStream, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation,
     ToolOutcome, WallClock, bridge,
 };
@@ -64,7 +64,22 @@ impl Host for Guard {
         }
         // A single request offers no tools: a reply with tool calls is refused.
         let name = req.builtin.to_string();
-        no_tool_calls(Arc::clone(&self.inner).generate(frame, cx, req), &name)
+        let inner = Arc::clone(&self.inner);
+        let answer = if req.rendered.has_images() {
+            inner.generate_images(frame, cx, req)
+        } else {
+            inner.generate(frame, cx, req)
+        };
+        no_tool_calls(answer, &name)
+    }
+
+    fn generate_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.generate(frame, cx, req)
     }
 
     fn stream(
@@ -76,7 +91,21 @@ impl Host for Guard {
         if let Err(e) = self.check_model(&frame, &mut req) {
             return Box::new(Refused(Some(e)));
         }
-        Arc::clone(&self.inner).stream(frame, cx, req)
+        let inner = Arc::clone(&self.inner);
+        if req.rendered.has_images() {
+            inner.stream_images(frame, cx, req)
+        } else {
+            inner.stream(frame, cx, req)
+        }
+    }
+
+    fn stream_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn ModelStream> {
+        self.stream(frame, cx, req)
     }
 
     fn embed(
@@ -114,11 +143,40 @@ impl Host for Guard {
                 )));
             }
         }
-        Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
+        if !matches!(&what, Countable::Rendered(rendered) if rendered.has_images()) {
+            return Arc::clone(&self.inner).count_tokens(frame, cx, model, what);
+        }
+        if let Err(e) = self.check_image_model(&frame, Some(&model)) {
+            return refused(e);
+        }
+        let count = Arc::clone(&self.inner).count_image_tokens(frame, cx, model, what);
+        Box::pin(async move {
+            let count = count.await?;
+            if count.method != CountMethod::Exact {
+                return Err(HostError::unsupported(
+                    "the host must count image input exactly",
+                ));
+            }
+            Ok(count)
+        })
+    }
+
+    fn count_image_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        self.count_tokens(frame, cx, model, what)
     }
 
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
         self.inner.resolve_model(frame, model)
+    }
+
+    fn supports_images(&self, frame: &FrameCtx, model: &ModelRef) -> bool {
+        self.inner.supports_images(frame, model)
     }
 
     fn call_tool(
@@ -187,6 +245,10 @@ impl Host for Guard {
         if req.secret && !self.is_local(&frame, req.model.as_ref()) {
             return refused(refusal("a hosted model"));
         }
+        let has_images = req.instructions.as_ref().is_some_and(|r| r.has_images());
+        if has_images && let Err(e) = self.check_image_model(&frame, req.model.as_ref()) {
+            return refused(e);
+        }
         // A request that offers no engine tool (`model.chat_as`'s, or a `model.chat` offering
         // the empty set) takes no tool calls but to the Ratio tools it offers (R-HL/S1).
         let offers_none = req
@@ -199,12 +261,27 @@ impl Host for Guard {
             .map(|t| Arc::clone(&t.name))
             .collect();
         let name = req.builtin.to_string();
-        let fut = Arc::clone(&self.inner).chat(frame, cx, conv, req);
+        let inner = Arc::clone(&self.inner);
+        let fut = if has_images {
+            inner.chat_images(frame, cx, conv, req)
+        } else {
+            inner.chat(frame, cx, conv, req)
+        };
         if offers_none {
             only_tool_calls(fut, &name, ratio)
         } else {
             fut
         }
+    }
+
+    fn chat_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        req: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.chat(frame, cx, conv, req)
     }
 
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {

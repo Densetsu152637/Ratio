@@ -309,7 +309,8 @@ impl Guard {
     ///
     /// # Errors
     ///
-    /// `Denied { by: secrecy }` when a labelled argument would reach a sink.
+    /// `Denied { by: secrecy }` when a labelled argument would reach a sink and
+    /// `Unsupported` for an operation containing rendered image parts.
     pub fn check_operation(op: &mut Operation) -> Result<(), HostError> {
         no_prompts(&op.builtin, named(&op.args))?;
         let rendered = op
@@ -319,6 +320,11 @@ impl Guard {
         op.secret = !(args_labels(&op.args) | rendered).is_empty();
         if op.secret && operation_rule(&op.builtin) == SinkRule::Refuse {
             return Err(refusal(&format!("`{}`", op.builtin)));
+        }
+        if op.rendered.iter().any(|(_, rendered)| rendered.has_images()) {
+            return Err(HostError::unsupported(
+                "engine operations do not transport image parts",
+            ));
         }
         Ok(())
     }
@@ -346,18 +352,37 @@ impl Guard {
             .is_some_and(|c| c.location == Location::Local)
     }
 
+    fn check_image_model(&self, frame: &FrameCtx, model: Option<&ModelRef>) -> Result<(), HostError> {
+        if model.is_some_and(|model| self.supports_images(frame, model)) {
+            Ok(())
+        } else {
+            Err(HostError::unsupported(
+                "the model does not support image input",
+            ))
+        }
+    }
+
     /// Checks a model request and sets its secrecy flag: a labelled prompt or option may
     /// reach a local model only.
     ///
     /// # Errors
     ///
     /// `Denied { by: secrecy }` for a secret sent to a hosted model.
+    /// `Unsupported` when the request has images and the model or request type cannot take them.
     pub fn check_model(&self, frame: &FrameCtx, req: &mut ModelRequest) -> Result<(), HostError> {
         no_prompts(&req.builtin, named(&req.options))?;
         let labels = req.rendered.labels() | labels_of(req.options.iter().map(|(_, v)| v));
         req.secret = !labels.is_empty();
         if req.secret && !self.is_local(frame, Some(&req.model)) {
             return Err(refusal(&format!("the hosted model `{}`", req.model.0)));
+        }
+        if req.rendered.has_images() {
+            if req.raw {
+                return Err(HostError::unsupported(
+                    "raw completions do not accept image parts",
+                ));
+            }
+            self.check_image_model(frame, Some(&req.model))?;
         }
         Ok(())
     }

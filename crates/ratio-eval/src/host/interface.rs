@@ -30,6 +30,20 @@ pub trait Host: Send + Sync + 'static {
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>>;
 
+    /// Generates from a request holding ordered image and text parts. The host sends each
+    /// image as an attachment in its original position and enforces `req.secret`, just as for
+    /// a text request. An implementation must keep image bytes out of logs and tape data.
+    ///
+    /// The default returns `Unsupported` before sending anything.
+    fn generate_images(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: EffectCtx,
+        _: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        images_unsupported()
+    }
+
     /// A streamed model call (`model.stream`). The default answers through [`Host::generate`]
     /// and yields the whole reply as one delta.
     fn stream(
@@ -40,6 +54,20 @@ pub trait Host: Send + Sync + 'static {
     ) -> Box<dyn ModelStream> {
         Box::new(Whole {
             fut: Some(self.generate(frame, cx, req)),
+            end: None,
+        })
+    }
+
+    /// Streams a request holding image parts with the same transport and secrecy contract as
+    /// [`Host::generate_images`]. The default yields its whole reply as one delta.
+    fn stream_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn ModelStream> {
+        Box::new(Whole {
+            fut: Some(self.generate_images(frame, cx, req)),
             end: None,
         })
     }
@@ -81,12 +109,35 @@ pub trait Host: Send + Sync + 'static {
         what: Countable,
     ) -> HostFuture<Result<TokenCount, HostError>>;
 
+    /// Counts the rendered text and image parts for an image-bearing request. The result must
+    /// account for the actual model's image input and use
+    /// [`CountMethod::Exact`](crate::host::CountMethod::Exact).
+    /// A host counts labelled images only on the machine.
+    ///
+    /// The default returns `Unsupported` without passing the request to a text tokenizer.
+    fn count_image_tokens(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: Option<EffectCtx>,
+        _: ModelRef,
+        _: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        images_unsupported()
+    }
+
     /// The card of a model: its location, maximum output, window and prices.
     ///
     /// # Errors
     ///
     /// `NotFound` for an unknown model.
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError>;
+
+    /// The resolved model card's image-input capability. Report `true` only when this
+    /// model and its transport accept native image parts. Unknown or unsupported models
+    /// return `false`. This query neither inspects attachments nor runs a model call.
+    fn supports_images(&self, _: &FrameCtx, _: &ModelRef) -> bool {
+        false
+    }
 
     // ---- tools ----
 
@@ -148,7 +199,9 @@ pub trait Host: Send + Sync + 'static {
     /// When the conversation does not exist (the guard then treats it as labelled).
     fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<Labels, HostError>;
 
-    /// A model call on a conversation.
+    /// A model call on a conversation. A host that retains images from
+    /// [`Host::chat_images`] must check the model's capability and the conversation's secrecy
+    /// before sending an image carried over from the conversation.
     fn chat(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -156,6 +209,22 @@ pub trait Host: Send + Sync + 'static {
         conv: ConvId,
         req: ChatRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>>;
+
+    /// A conversation call whose instructions include ordered image parts.
+    /// The attachment transport and secrecy contract is that of [`Host::generate_images`].
+    /// Any retained image remains subject to the conversation's secrecy and model capability
+    /// checks on subsequent calls and stays out of logs and tape data.
+    ///
+    /// The default returns `Unsupported` before changing the conversation.
+    fn chat_images(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: EffectCtx,
+        _: ConvId,
+        _: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        images_unsupported()
+    }
 
     // ---- frames ----
 
@@ -241,7 +310,11 @@ pub trait Host: Send + Sync + 'static {
     fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError>;
 }
 
-/// The stream [`Host::stream`]'s default gives: the whole reply as one delta.
+fn images_unsupported<T: Send + 'static>() -> HostFuture<Result<T, HostError>> {
+    Box::pin(async { Err(HostError::unsupported("the host does not handle image requests")) })
+}
+
+/// The default model stream yields the whole reply as one delta.
 struct Whole {
     fut: Option<HostFuture<Result<ModelResponse, HostError>>>,
     end: Option<StreamEnd>,
