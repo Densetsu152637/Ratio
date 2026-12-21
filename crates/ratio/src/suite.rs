@@ -274,7 +274,13 @@ impl Evidence {
         self.prediction.as_ref()
     }
 
-    #[must_use]
+    /// Returns whether the recorded canary checks passed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a reference to the first recorded failure when evidence or fixture outcomes are
+    /// missing, canary evidence or TLS validation is disabled, a fixture is duplicated or
+    /// unexpected, a fixture fails, or capabilities expand.
     pub fn canary(&self) -> Result<(), &CanaryFailure> {
         self.canary.as_ref().copied()
     }
