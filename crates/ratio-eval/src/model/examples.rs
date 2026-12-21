@@ -334,6 +334,15 @@ impl Task for Verify {
                 let name = self.name();
                 self.failed.push(name);
             }
+            Resume::RefinementBegan(_) => {
+                return Err(crate::error::raise(
+                    cx.p,
+                    crate::error::Kind::Invalid,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                    cx.loc,
+                ));
+            }
             Resume::Start | Resume::Charged => {}
         }
         if let Some(c) = self.todo.pop_front() {
