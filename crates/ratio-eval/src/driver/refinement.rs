@@ -47,6 +47,22 @@ pub(super) fn locked_model_future(
 }
 
 impl Scheduler {
+    /// Refuse new private work if its configured write-ahead tape can no longer record.
+    pub(super) fn private_launch_refusal(&self, call: &Call) -> Option<Answer> {
+        let tape = self.tape.as_ref()?;
+        let private = match call {
+            Call::Op(operation) => is_operation(&operation.builtin),
+            Call::Model(request) => locked(request),
+            _ => false,
+        };
+        (private && !tape.private_launch_available()).then(|| Answer {
+            result: Err(HostError::unsupported(
+                "private refinement cannot launch without its durable write-ahead record",
+            )),
+            actual: Amounts::default(),
+        })
+    }
+
     pub(super) fn locked_model_refusal(
         &self,
         id: TaskId,

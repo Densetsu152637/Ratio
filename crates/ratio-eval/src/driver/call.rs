@@ -406,8 +406,8 @@ impl Scheduler {
         a: Admitted,
         cx: &mut Context<'_>,
     ) {
-        // The write-ahead line of a call with no admission (version 10), before the host is
-        // asked: a call that may have been issued always has its line on the tape.
+        // For a call with no admission, attempt its write-ahead entry before dispatch.
+        // Private refinement checks whether the recorder could retain that entry.
         if !self.resuming()
             && let Some(ev) = crate::tape::issue_event(&a.key, &a.call)
         {
@@ -600,6 +600,9 @@ impl Scheduler {
         ecx: EffectCtx,
         input: u64,
     ) -> Option<HostFuture<Answer>> {
+        if let Some(refusal) = self.private_launch_refusal(&call) {
+            return Some(Box::pin(std::future::ready(refusal)));
+        }
         let host = Arc::clone(&self.host);
         Some(match call {
             Call::Tool(t, n) => answer(host.call_tool(frame, ecx, t), move |o| {
