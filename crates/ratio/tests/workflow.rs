@@ -31,6 +31,7 @@ fn budget() -> FrameLimits { workflow.run({}, || meta.limits()) }
 type Review = { title: Str }
 fn review() -> Untrusted<Review> {
   workflow.phase("run", "inspect")
+  workflow.log("run", "review starting")
   workflow.agent({
     run: "run", phase: "inspect", label: "runtime", profile: "critic",
     tier: strong, access: write, budget: { tokens: 2000 },
@@ -192,16 +193,16 @@ fn the_workflow_carries_options_and_emits_progress() {
             ratio::interp::to_json_text(&p, value)
         })
         .collect();
-    assert_eq!(events.len(), 3);
-    for (event, kind) in events
-        .iter()
-        .zip(["phase", "agent_started", "agent_finished"])
-    {
-        assert!(
-            event.contains("workflow.event/1") && event.contains(kind) && event.contains("inspect"),
-            "{event}"
-        );
-    }
+    assert_eq!(events.len(), 4);
+    assert_eq!(
+        events,
+        [
+            r#"{"schema":"workflow.event/1","run":"run","kind":"phase","phase":"inspect"}"#,
+            r#"{"schema":"workflow.event/1","run":"run","kind":"log","text":"review starting"}"#,
+            r#"{"schema":"workflow.event/1","kind":"agent_started","run":"run","phase":"inspect","label":"runtime","profile":"critic"}"#,
+            r#"{"schema":"workflow.event/1","kind":"agent_finished","run":"run","phase":"inspect","label":"runtime","profile":"critic","status":"done"}"#,
+        ]
+    );
 }
 
 #[test]
