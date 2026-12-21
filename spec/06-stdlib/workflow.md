@@ -69,9 +69,23 @@ schemas. Callbacks that delegate use the same frame as any other delegated workf
 ## Recorded and interrupted runs
 
 A complete tape can replay validated reports and completed rounds without the agent host
-operations. The portable delegation capability decision is recorded, so replay follows the
-same typed-report or plain-report fallback path. A missing or mismatched recorded agent
-operation fails replay without issuing the operation live.
+operations. The recorded `agents.reports_available` answer selects the same typed-report or
+plain-report path during replay, regardless of the replay host's current capability. A
+missing or mismatched recorded agent operation fails replay; it never switches to the other
+path or issues a live operation as fallback.
+
+When typed reports are unavailable, each live `agents.delegate_report` emits exactly one
+degraded `workflow.event/1` log event (`kind: "log"`, `status: "degraded"`) before collecting
+the plain report. Replay suppresses this output-only event, so it is not emitted to the live
+session again. When the frame model resolves to a named model, the fallback request binds
+that identity explicitly. Replay uses the recorded extraction answer only when its request,
+including the resolved model identity, matches; a changed identity or missing answer diverges
+even in lenient mode.
+
+An agent start refused by a `max_agents` limit is recorded as a terminal `agent_refuse` event
+in a version 10 tape. Replay returns the recorded scoped agent-budget refusal without issuing
+an operation; see [Decision R3: determinism and replay](../01-purpose-and-model.md#decision-r3-determinism-and-replay)
+for the tape validation rules.
 
 For tape format, prefix verification, interrupted-call reconciliation and restart behavior,
 see [Decision R3: determinism and replay](../01-purpose-and-model.md#decision-r3-determinism-and-replay)
