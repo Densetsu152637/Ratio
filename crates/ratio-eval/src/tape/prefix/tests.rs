@@ -100,7 +100,8 @@ fn prefix_verification_rejects_corruption_and_incompatible_headers() {
     for (text, expected) in cases {
         let reason = load_prefix(&text, RecordMode::Default)
             .err()
-            .expect("refused");
+            .expect("refused")
+            .to_string();
         assert!(
             reason.contains(expected),
             "expected {expected:?}, got {reason:?}"

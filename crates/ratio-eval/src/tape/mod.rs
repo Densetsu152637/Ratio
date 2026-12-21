@@ -72,16 +72,19 @@
 pub(crate) mod codec;
 pub(crate) mod json;
 pub(crate) mod open;
-#[cfg_attr(not(test), allow(dead_code))] // Loaded by the resume constructor in a later slice.
 mod prefix;
 pub mod reconciliation;
 mod recording_sink;
 mod resolver;
 mod resumable;
+mod resume;
+#[allow(dead_code)] // Scheduler timing queries and deadline release are wired in S4.
+mod resume_clock;
 #[cfg(test)]
 mod variant_tests;
 
 pub use resolver::{ApprovalResolution, InterruptedAnswer, Resolution, Resolver};
+pub use resume::{ResumeError, ResumeOptions};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -2033,6 +2036,7 @@ pub struct TapeHost {
     mode: Mode,
     rec: Mutex<Recording>,
     rep: Mutex<ReplayState>,
+    resume: Option<resume::PendingResume>,
     /// The program the turn runs ([`Tape::program`]): how enum values are written and read.
     program: Mutex<Option<Arc<Prepared>>>,
 }
@@ -2079,6 +2083,7 @@ impl TapeHost {
                 ..Recording::default()
             }),
             rep: Mutex::new(ReplayState::default()),
+            resume: None,
             program: Mutex::new(None),
         }
     }
@@ -2110,6 +2115,7 @@ impl TapeHost {
                 outputs_seen: Vec::new(),
                 stream_usage: std::collections::HashMap::new(),
             }),
+            resume: None,
             program: Mutex::new(None),
         })
     }
@@ -2129,6 +2135,9 @@ impl TapeHost {
     /// The tape written so far (record mode): the header, blobs and lines, and the end.
     #[must_use]
     pub fn tape(&self) -> String {
+        if let Some(resume) = &self.resume {
+            return resume.prefix_text.clone();
+        }
         let r = lock(&self.rec);
         let mut out = String::new();
         if let Some(h) = &r.header {

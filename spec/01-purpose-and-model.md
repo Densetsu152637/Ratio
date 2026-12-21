@@ -383,6 +383,15 @@ stage may instead **resume by replay**: re-run the entry with the recorded tape 
 runs out, which rebuilds the interpreter state exactly, then continue live. This is possible
 only because of R3; it is listed in chapter 10 as an optional stage.
 
+The library can preflight a proposed resume from a version 10 journal prefix. It checks
+that the prefix has no end or truncation marker, matches the requested recording mode,
+and was recorded with its response bodies available. The same ledger and event checks
+apply as in complete replay, but an open admission, drain or cache wait may remain at
+the cut. Preflight refuses a turn whose wall cap is exhausted, using the greater of the
+host's elapsed time including downtime and the latest timed event on the tape. It
+reports the calls open at the cut and prepares the continuation in memory. Execution
+and the switch to live effects are gated on the scheduler's resume support.
+
 **Subagents.** A subagent spawned with a Ratio harness is an ordinary engine subagent
 (`docs/03-agent-engine.md#reactive-delegation`): it has a task id, events, an agent record and a
 kept conversation. Each of its turns is one call of the `@task` entry in the subagent's own root
