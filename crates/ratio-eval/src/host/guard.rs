@@ -21,9 +21,11 @@ use std::time::Instant;
 
 use super::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
-    FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+    EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
+    ModelResponse, OpFamily, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation,
+    ToolOutcome,
 };
+use crate::commitments::refinement::{self, BEGIN, COMMIT, Snapshot};
 use crate::frame::{FrameCtx, Location, check_within};
 use crate::labels::Labels;
 use crate::value::Value;
@@ -321,6 +323,19 @@ impl Guard {
             return Err(refusal(&format!("`{}`", op.builtin)));
         }
         Ok(())
+    }
+
+    fn check_refinement(frame: &FrameCtx, op: &mut Operation) -> Result<(), HostError> {
+        if op.family != OpFamily::Commitments || !op.rendered.is_empty() {
+            return Err(HostError::Invalid {
+                message: "invalid refinement operation".to_owned(),
+            });
+        }
+        Guard::check_operation(op)?;
+        refinement::check_caps(op, &frame.scope.commitments).map_err(|message| HostError::Denied {
+            by: DeniedBy::Attenuation,
+            message,
+        })
     }
 
     /// Checks an output-only event and sets its secrecy flag (`session.emit` is a sink; logs,
@@ -671,6 +686,11 @@ impl Host for Guard {
         cx: EffectCtx,
         mut op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        if matches!(&*op.builtin, BEGIN | COMMIT) {
+            return refused(HostError::Invalid {
+                message: "refinement requires the dedicated host operation".to_owned(),
+            });
+        }
         if let Some(e) = self.refuse_script(&op.builtin, &cx.key) {
             return refused(e);
         }
@@ -689,6 +709,60 @@ impl Host for Guard {
                 .collect();
         }
         Arc::clone(&self.inner).operate(frame, cx, op)
+    }
+
+    fn operate_refinement(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        mut op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        if !matches!(&*op.builtin, BEGIN | COMMIT) {
+            return refused(HostError::Invalid {
+                message: "invalid refinement operation".to_owned(),
+            });
+        }
+        if let Err(error) = Guard::check_refinement(&frame, &mut op) {
+            return refused(error);
+        }
+        Arc::clone(&self.inner).operate_refinement(frame, cx, op)
+    }
+
+    fn refinement_snapshot(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<Arc<Snapshot>, HostError> {
+        if &*op.builtin != BEGIN {
+            return Err(HostError::Invalid {
+                message: "snapshot evidence requires a refinement begin operation".to_owned(),
+            });
+        }
+        let mut op = op.clone();
+        Guard::check_refinement(frame, &mut op)?;
+        refinement::receipt_token(receipt).map_err(|message| HostError::Invalid { message })?;
+        self.inner.refinement_snapshot(frame, key, &op, receipt)
+    }
+
+    fn verify_refinement_commit(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<(), HostError> {
+        if &*op.builtin != COMMIT {
+            return Err(HostError::Invalid {
+                message: "commit evidence requires a refinement commit operation".to_owned(),
+            });
+        }
+        let mut op = op.clone();
+        Guard::check_refinement(frame, &mut op)?;
+        refinement::receipt_token(receipt).map_err(|message| HostError::Invalid { message })?;
+        self.inner
+            .verify_refinement_commit(frame, key, &op, receipt)
     }
 
     fn approve(
@@ -724,5 +798,86 @@ impl Host for Guard {
     fn emit(&self, frame: &FrameCtx, mut event: RatioEvent) -> Result<(), HostError> {
         Guard::check_event(&mut event)?;
         self.inner.emit(frame, event)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::block_on;
+    use crate::commitments::CommitmentCaps;
+    use crate::commitments::refinement::{FieldSpec, Shape};
+    use crate::frame::{Session, stack::FrameStack};
+    use crate::host::NoHost;
+    use crate::machine::CancelToken;
+
+    fn refinement_begin() -> (FrameCtx, EffectCtx, Operation) {
+        let mut session = Session::default();
+        session.scope.commitments = CommitmentCaps::default();
+        let frame = FrameStack::new(&session, 100).top().ctx.clone();
+        let cx = EffectCtx {
+            key: EffectKey {
+                frame: Arc::clone(&frame.path),
+                branch: Arc::from(""),
+                site: ([0; 32], 1),
+                occurrence: 0,
+            },
+            cancel: CancelToken::new(),
+            deadline: None,
+        };
+        let fields = refinement::begin_args(&[FieldSpec {
+            field: "mode".to_owned(),
+            key: "key:mode".to_owned(),
+            shape: Shape::Identifier,
+        }]);
+        let fields = fields.into_iter().flatten().next().expect("begin fields");
+        let op = Operation {
+            builtin: Arc::from(BEGIN),
+            family: OpFamily::Commitments,
+            args: vec![(Arc::from("fields"), fields)],
+            rendered: Vec::new(),
+            secret: false,
+        };
+        (frame, cx, op)
+    }
+
+    #[test]
+    fn hosts_without_refinement_support_refuse_the_effect_and_its_evidence() {
+        let (frame, cx, op) = refinement_begin();
+        let host = Arc::new(NoHost);
+        let receipt = Value::text("receipt");
+        assert!(matches!(
+            block_on(Arc::clone(&host).operate_refinement(frame.clone(), cx.clone(), op.clone())),
+            Err(HostError::Unsupported { .. })
+        ));
+        assert!(matches!(
+            host.refinement_snapshot(&frame, &cx.key, &op, &receipt),
+            Err(HostError::Unsupported { .. })
+        ));
+        let commit = Operation {
+            builtin: Arc::from(COMMIT),
+            ..op
+        };
+        assert!(matches!(
+            host.verify_refinement_commit(&frame, &cx.key, &commit, &receipt),
+            Err(HostError::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn guard_refuses_generic_refinement_and_checks_caps_on_the_dedicated_route() {
+        let (frame, cx, op) = refinement_begin();
+        let host = Arc::new(Guard::new(Arc::new(NoHost)));
+        assert!(matches!(
+            block_on(Arc::clone(&host).operate(frame.clone(), cx.clone(), op.clone())),
+            Err(HostError::Invalid { .. })
+        ));
+        assert!(matches!(
+            block_on(host.operate_refinement(frame, cx, op)),
+            Err(HostError::Denied {
+                by: DeniedBy::Attenuation,
+                message,
+            }) if message == "refinement requires read and write access to every key"
+        ));
     }
 }
