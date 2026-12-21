@@ -17,6 +17,7 @@ use super::{
 };
 
 /// A checked package version and its own evaluator-owned tape for this case.
+#[derive(Clone, Copy)]
 pub struct ReplayArm<'a> {
     /// The checked IR version used both for execution and for the M6 review.
     pub checked: Version<'a>,
