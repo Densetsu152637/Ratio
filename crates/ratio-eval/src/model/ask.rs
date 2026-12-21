@@ -5,7 +5,7 @@
 //!
 //! 1. **Secrecy.** The labels of every argument and every reply accumulate; a request that
 //!    holds any in a frame whose `sees` lacks `secrets` is refused (`Denied { by: sees }`)
-//!    before it is made, and the result and every error the task raises carry them all.
+//!    before it is made. Refined results preserve field-specific reply labels.
 //! 2. **Charges.** Rendering is charged (its work) before the call; a structured reply is
 //!    charged for its parse before it is parsed; the rendered request's heap is held while it is
 //!    in flight.
@@ -29,6 +29,9 @@
 //!    under `auto` (a warning once per site). The reply is validated whatever the host did; the
 //!    mechanism it reports is checked against what was sent (a claim for a request without a
 //!    schema, or none for a `constrained` one, is `Unsupported`) and kept for `Rated`.
+//! 7. **Refinement.** A verified begin supplies the snapshot for a required constrained
+//!    request. The job reads the entire locked reply and keeps its labels on the fields it
+//!    controls. A commit result reaches the job after host verification.
 
 use std::sync::Arc;
 
@@ -41,7 +44,8 @@ pub(crate) use task::ModelTask;
 use super::quote::Plan;
 use super::util;
 use super::{Effect, Fork, ModelSpec};
-use crate::builtins::{Resume, Task, TaskStep};
+use crate::builtins::{HostStep, Resume, Task, TaskStep};
+use crate::commitments::refinement::VerifiedBegin;
 use crate::error::RtError;
 use crate::labels::Labels;
 use crate::machine::Cx;
@@ -201,6 +205,8 @@ pub(crate) enum Out {
         decode: Decode,
         bare: bool,
     },
+    /// A snapshot-bound constrained reply, read whole by the job.
+    Locked { schema: String, digest: [u8; 32] },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -259,6 +265,8 @@ impl Req {
 #[derive(Debug)]
 pub(crate) enum Next {
     Ask(Req),
+    /// Issue an internal refinement operation at the model task's site.
+    Host(HostStep),
     Call(Value, Vec<Value>),
     Fork(Fork),
     Done(Value),
@@ -310,7 +318,15 @@ pub(crate) struct QuoteStats {
 pub(crate) trait Job: Send + std::fmt::Debug {
     fn start(&mut self, cx: &mut Cx<'_>, c: &Ctx) -> Result<Next, RtError>;
     fn reply(&mut self, cx: &mut Cx<'_>, c: &Ctx, r: Reply) -> Result<Next, RtError>;
-    /// A callback's result, or a construct's.
+    /// An authenticated refinement snapshot from the host.
+    fn began(&mut self, _cx: &mut Cx<'_>, c: &Ctx, _started: VerifiedBegin) -> Result<Next, RtError> {
+        Err(util::invalid(
+            c,
+            "an unexpected refinement begin",
+            Labels::NONE,
+        ))
+    }
+    /// A callback, construct, or verified refinement commit result.
     fn called(&mut self, _cx: &mut Cx<'_>, c: &Ctx, _v: Value) -> Result<Next, RtError> {
         Err(util::invalid(
             c,

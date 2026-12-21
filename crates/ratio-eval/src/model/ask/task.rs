@@ -9,7 +9,8 @@ use super::{
     CANDIDATES, Ctx, Decode, Decoding, Job, MAX_ENUM_MEMBERS, MAX_SCHEMA_SENT, Next, Out,
     QuoteStats, Reply, Req, Totals, decoding_of, first_json_span, over_bound,
 };
-use crate::builtins::{Resume, Task, TaskStep};
+use crate::builtins::{HostStep, Resume, Task, TaskStep};
+use crate::commitments::refinement::{BEGIN, COMMIT};
 use crate::error::{Kind, RtError, raise};
 use crate::json::QuoteMode;
 use crate::labels::Labels;
@@ -38,6 +39,12 @@ enum St {
     Parsing(Req, Value, Option<Value>),
     /// A warning is being emitted.
     Warning(Box<Next>),
+    /// A private begin is awaiting a verified snapshot.
+    BeginningRefinement,
+    /// A locked reply is being charged for whole-response decoding.
+    ReadingLocked(Value),
+    /// A private commit is awaiting its verified receipt.
+    CommittingRefinement,
     /// A callback or construct runs.
     Calling,
     /// The job's own work is being charged before the result is given.
@@ -168,6 +175,35 @@ impl ModelTask {
         self.labels
     }
 
+    fn is_refinement(&self) -> bool {
+        &*self.c.builtin == "model.generate_refined"
+    }
+
+    fn done(&self, v: Value) -> TaskStep {
+        // A refined job keeps reply labels on the fields they control.
+        let labels = if self.is_refinement() {
+            util::args_labels(&self.c.args)
+        } else {
+            self.labels
+        };
+        TaskStep::Done(v.with_labels(labels))
+    }
+
+    fn refinement_host(&mut self, step: HostStep) -> Result<TaskStep, RtError> {
+        self.st = match (&*step.builtin, self.is_refinement() && step.site == self.c.site) {
+            (BEGIN, true) => St::BeginningRefinement,
+            (COMMIT, true) => St::CommittingRefinement,
+            _ => {
+                return Err(util::invalid(
+                    &self.c,
+                    "an unexpected model host step",
+                    self.labels,
+                ));
+            }
+        };
+        Ok(TaskStep::Host(Box::new(step)))
+    }
+
     fn next(&mut self, n: Next) -> Result<TaskStep, RtError> {
         match n {
             Next::Ask(req) => {
@@ -196,6 +232,7 @@ impl ModelTask {
                 self.repaired = 0;
                 self.ask(req)
             }
+            Next::Host(step) => self.refinement_host(step),
             Next::Call(f, args) => {
                 self.st = St::Calling;
                 Ok(TaskStep::Call(f, args))
@@ -222,12 +259,21 @@ impl ModelTask {
                     return Ok(TaskStep::Charge(extra));
                 }
                 self.st = St::Over;
-                Ok(TaskStep::Done(v.with_labels(self.labels)))
+                Ok(self.done(v))
             }
         }
     }
 
     fn ask(&mut self, req: Req) -> Result<TaskStep, RtError> {
+        if let Out::Locked { schema, .. } = &req.out
+            && (schema.is_empty() || over_bound(schema) || !self.is_refinement())
+        {
+            return Err(util::invalid(
+                &self.c,
+                "invalid locked refinement schema",
+                self.labels,
+            ));
+        }
         let labels = self.labels | req.rendered.labels();
         // A secret may not be sent from a frame that may not hold one (its reply would be
         // labelled): refused before anything is sent.
@@ -263,7 +309,12 @@ impl ModelTask {
             .map_err(|_| util::fault(&self.c, crate::value::Fault::Heap, self.labels))?;
         // What is sent of the schema: none under `prompted` or over the bounds; the
         // rendered request holds it in its `format` part either way.
+        let refinement_digest = match &req.out {
+            Out::Locked { digest, .. } => Some(*digest),
+            _ => None,
+        };
         let schema = match &req.out {
+            Out::Locked { schema, .. } => Some(Arc::from(schema.as_str())),
             Out::Json { schema, .. }
                 if self.decoding != Decoding::Prompted && !over_bound(schema) =>
             {
@@ -271,15 +322,18 @@ impl ModelTask {
             }
             _ => None,
         };
-        let require_schema = schema.is_some() && self.decoding == Decoding::Constrained;
+        let require_schema = refinement_digest.is_some()
+            || (schema.is_some() && self.decoding == Decoding::Constrained);
         self.sent = (schema.is_some(), require_schema);
         let spec = ModelSpec {
             rendered: Arc::new(req.rendered.clone()),
             schema,
             require_schema,
+            refinement_digest,
             attempt: self.attempt,
             temperature: req.temperature,
-            logprobs: req.logprobs || matches!(req.out, Out::Tokens),
+            logprobs: refinement_digest.is_none()
+                && (req.logprobs || matches!(req.out, Out::Tokens)),
             raw: req.raw,
             kind: CallKind::Generate,
             cap: self.cap.clone(),
@@ -325,13 +379,29 @@ impl ModelTask {
         if req.rated {
             self.add_usage(answer);
         }
-        let text = match answer.as_text() {
-            Some(_) => answer.clone(),
-            None => answer.field("text").unwrap_or_default(),
-        }
-        .with_labels(self.labels);
+        let text = || {
+            match answer.as_text() {
+                Some(_) => answer.clone(),
+                None => answer.field("text").unwrap_or_default(),
+            }
+            .with_labels(self.labels)
+        };
         match &req.out {
+            Out::Locked { .. } => {
+                let text = answer
+                    .field("text")
+                    .filter(|text| text.as_text().is_some())
+                    .ok_or_else(|| {
+                        util::invalid(&self.c, "invalid locked refinement reply", self.labels)
+                    })?
+                    .with_labels(req.rendered.labels());
+                self.labels |= text.quick();
+                let work = text.as_text().map_or(0, str::len) as u64;
+                self.st = St::ReadingLocked(text);
+                Ok(TaskStep::Charge(steps_for(work)))
+            }
             Out::Text => {
+                let text = text();
                 // The reply's tokens, when asked for and given (`think.needs_lookup`): kept with
                 // it for the job, which charges what it reads of them. None is no error here.
                 let tokens = if req.logprobs {
@@ -347,6 +417,7 @@ impl ModelTask {
                 self.next(n)
             }
             Out::Tokens => {
+                let text = text();
                 let Some(tokens) = answer.field("tokens") else {
                     return Err(raise(
                         &self.c.p,
@@ -362,6 +433,7 @@ impl ModelTask {
                 self.next(n)
             }
             Out::Json { .. } => {
+                let text = text();
                 let len = text.as_text().map_or(0, str::len) as u64;
                 // The reply's tokens, when asked for: kept with it, and charged `⌈t / 64⌉`
                 // steps for `t` tokens before the span is computed.
@@ -663,8 +735,8 @@ impl ModelTask {
     }
 }
 
-impl Task for ModelTask {
-    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+impl ModelTask {
+    fn advance(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
         let st = std::mem::replace(&mut self.st, St::Over);
         match (st, input) {
             (St::Begin, Resume::Start) => {
@@ -677,8 +749,17 @@ impl Task for ModelTask {
             (St::Quoting(pending), Resume::Charged) => self.check_quotes(cx, *pending),
             (St::Checking(pending), Resume::Value(v)) => self.resolved(cx, *pending, &v),
             (St::Warning(then), Resume::Value(_)) => self.next(*then),
-            (St::Finishing(v), Resume::Charged) => Ok(TaskStep::Done(v.with_labels(self.labels))),
-            (St::Calling, Resume::Value(v)) => {
+            (St::Finishing(v), Resume::Charged) => Ok(self.done(v)),
+            (St::BeginningRefinement, Resume::RefinementBegan(started)) => {
+                let n = self.job.began(cx, &self.c, *started)?;
+                self.next(n)
+            }
+            (St::ReadingLocked(text), Resume::Charged) => {
+                let r = self.reply(text.clone(), text, None, None);
+                let n = self.job.reply(cx, &self.c, r)?;
+                self.next(n)
+            }
+            (St::Calling | St::CommittingRefinement, Resume::Value(v)) => {
                 self.labels |= v.quick();
                 let c = self.c.clone();
                 let n = self.job.called(cx, &c, v)?;
@@ -695,6 +776,20 @@ impl Task for ModelTask {
                 "a model task resumed out of order",
                 self.labels,
             )),
+        }
+    }
+}
+
+impl Task for ModelTask {
+    fn resume(&mut self, cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+        let result = self.advance(cx, input);
+        if self.is_refinement() {
+            result.map_err(|mut error| {
+                error.value = error.value.with_labels(self.labels);
+                error
+            })
+        } else {
+            result
         }
     }
 
