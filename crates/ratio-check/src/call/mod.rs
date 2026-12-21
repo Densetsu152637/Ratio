@@ -28,6 +28,8 @@ mod audit;
 mod calls;
 mod lookup;
 mod paths;
+mod refined_result;
+mod refinement;
 mod rules;
 mod sig;
 mod values;
@@ -240,24 +242,26 @@ impl Checker<'_> {
         TypeId::ERROR
     }
 
-    /// Reports (`C0052`) `list.comprehend` named in source: what comprehensions lower to.
+    /// Reports declarations reserved for compiler-generated calls.
     fn internal_builtin(&mut self, b: &Body, r: ItemRef, span: Span) -> bool {
         let Origin::Std(s) = r.origin else {
             return false;
         };
-        let internal = self.std[s].name == "list"
-            && item_name(&self.item(r).kind).is_some_and(|i| i.name == "comprehend");
-        if internal {
-            self.report(
-                b.origin(),
-                Code::InternalBuiltin,
-                span,
+        let Some(name) = item_name(&self.item(r).kind) else {
+            return false;
+        };
+        let message = match (self.std[s].name, name.name.as_str()) {
+            ("list", "comprehend") => {
                 "`list.comprehend` is internal (what a comprehension with `if` clauses lowers \
                  to): write `[e for x in xs if c]`"
-                    .to_owned(),
-            );
-        }
-        internal
+            }
+            ("model", refinement::HIDDEN_REFINEMENT) => {
+                "`model.generate_refined` is internal: use `model.generate_as` with a named `refine` argument"
+            }
+            _ => return false,
+        };
+        self.report(b.origin(), Code::InternalBuiltin, span, message.to_owned());
+        true
     }
 
     fn no_signature(&mut self, origin: Origin, span: Span, name: &str) -> TypeId {

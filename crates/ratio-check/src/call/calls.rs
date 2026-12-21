@@ -173,7 +173,9 @@ impl Checker<'_> {
         if let Some(r) = found
             && let Some(sig) = self.fn_sig(r)
         {
-            self.internal_builtin(b, r, callee.span);
+            if self.internal_builtin(b, r, callee.span) {
+                return Callable::Value(TypeId::ERROR);
+            }
             self.dialect_use(b.origin(), r, callee.span);
             self.res(b, callee.span, Res::Item(r));
             let ty = self.sig_type(r, &sig, callee.span);
@@ -199,9 +201,8 @@ impl Checker<'_> {
             expected,
         } = parts;
         match target {
-            Callable::Sig(r, sig) => self.call_sig(
-                b,
-                &CallSite {
+            Callable::Sig(r, sig) => {
+                let site = CallSite {
                     span,
                     r,
                     sig: &sig,
@@ -209,8 +210,10 @@ impl Checker<'_> {
                     type_args,
                     args,
                     expected,
-                },
-            ),
+                };
+                self.dispatch_refinement(b, &site)
+                    .unwrap_or_else(|| self.call_sig(b, &site))
+            }
             Callable::Value(t) => self.call_value(b, span, t, receiver, type_args, args),
         }
     }
@@ -284,7 +287,9 @@ impl Checker<'_> {
         let Some(sig) = self.fn_sig(r) else {
             return TypeId::ERROR;
         };
-        self.internal_builtin(b, r, name.span);
+        if self.internal_builtin(b, r, name.span) {
+            return TypeId::ERROR;
+        }
         self.dialect_use(b.origin(), r, name.span);
         self.res(b, callee.span, Res::Item(r));
         let ty = self.sig_type(r, &sig, callee.span);
