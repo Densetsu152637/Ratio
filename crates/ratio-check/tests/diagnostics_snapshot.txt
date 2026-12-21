@@ -82,6 +82,23 @@ dialect/err-lite-trust.ratio main.ratio C0065 12:11 `declassify` is not in the L
 dialect/err-lite-value.ratio main.ratio C0065 10:28 `text.upper` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
 dialect/err-lite-value.ratio main.ratio C0065 11:37 `text.upper` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
 dialect/err-lite-value.ratio main.ratio C0065 12:24 `list.reverse` is not in the Lite dialect (`meta { dialect: lite }`): it admits only the 40 built-ins `ratio doc --dialect lite` lists (chapter 02, "Dialects")
+effects/T1-thought-output-is-model-derived.ratio main.ratio C0039 34:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+effects/T1-thought-output-is-model-derived.ratio main.ratio C0053 42:12 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
+effects/err-agents-spawn.ratio main.ratio C0066 7:3 `agents.spawn` makes delegate effects, outside the effect class `model` declared by `effects: model`
+effects/err-clarify.ratio main.ratio C0066 7:3 `think.clarify` asks the person, outside the effect class `model` declared by `effects: model`
+effects/err-memory-remember.ratio main.ratio C0066 8:3 `memory.remember` makes write effects, outside the effect class `model` declared by `effects: model`
+effects/err-model-class-reach.ratio main.ratio C0066 29:3 `wrapped` makes an effect outside the effect class `model` (it uses `note`, which reaches `memory.remember`), so a body declared `effects: model` may not use it
+effects/err-model-class-reach.ratio main.ratio C0066 33:3 `streams` makes an effect outside the effect class `model` (it reaches `session.stream`), so a body declared `effects: model` may not use it
+effects/err-model-class-reach.ratio main.ratio C0066 37:62 `session.stream` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
+effects/err-model-class-reach.ratio main.ratio C0066 40:16 the parameter `f` holds a function or a harness, which a body declared `effects: model` may not take (calling it could make any effect)
+effects/err-model-class-reach.ratio main.ratio C0066 44:20 the parameter `r` holds a function or a harness, which a body declared `effects: model` may not take (calling it could make any effect)
+effects/err-model-class-reach.ratio main.ratio C0066 48:21 the parameter `h` holds a function or a harness, which a body declared `effects: model` may not take (calling it could make any effect)
+effects/err-model-class-reach.ratio main.ratio C0066 49:3 calling a harness value, whose effects are not known, in a body declared `effects: model`
+effects/err-model-class-reach.ratio main.ratio C0066 53:3 `model.loop` may run tools, outside the effect class `model` declared by `effects: model`
+effects/err-model-class-reach.ratio main.ratio C0066 56:28 unknown effect class `tools`: the only effect class is `model`
+effects/err-session-stream.ratio main.ratio C0066 7:3 `session.stream` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
+effects/err-state-write.ratio main.ratio C0066 10:3 `state.set` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
+effects/err-state-write.ratio main.ratio C0066 15:3 `state.update` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
 lint/config/blocked-by-error.ratio main.ratio C0004 4:3 expected `Int` in the result, found `Str`
 obligations/err-canary.ratio main.ratio C0064 7:50 `canary` names a suite with a plain, non-empty string
 obligations/err-dominance.ratio main.ratio C0062 18:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
@@ -142,6 +159,7 @@ obligations/mut-spawn-knowledge.ratio main.ratio C0062 17:13 `agents.spawn` is a
 obligations/mut-spawn-tags.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
 obligations/mut-spawn-tier.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
 obligations/mut-spawn-title.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
+obligations/mut-thought-output-ungated.ratio main.ratio C0062 22:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 26:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 33:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 41:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
@@ -238,6 +256,8 @@ syntax/parse-collections.ratio main.ratio C0001 25:15 no value named `v` is in s
 syntax/parse-collections.ratio main.ratio C0007 26:11 `Verdict` has no variant `Fail`
 syntax/parse-collections.ratio main.ratio C0007 27:3 no enum in scope has a variant `Empty`
 syntax/parse-collections.ratio main.ratio C0007 28:3 `a.b` is not an enum
+syntax/parse-effects-clause.ratio main.ratio C0066 19:61 unknown effect class `other`: the only effect class is `model`
+syntax/parse-effects-clause.ratio main.ratio C0032 22:7 `model` shadows the standard module `model`
 syntax/parse-generic-enum.ratio main.ratio C0033 7:14 the enum `Verdict` cannot take type parameters: only functions and type aliases are generic
 syntax/parse-if.ratio main.ratio C0001 4:6 no value named `a` is in scope
 syntax/parse-if.ratio main.ratio C0001 5:6 no value named `a` is in scope
