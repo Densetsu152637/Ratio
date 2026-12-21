@@ -45,7 +45,7 @@ fn complete_tape_uses_strict_replay_even_after_wall_downtime() {
     assert!(!tape.resuming());
     assert!(!tape.live());
     assert!(!tape.resumable());
-    assert!(tape.open_calls().is_empty());
+    assert_eq!(tape.open_calls(), [] as [String; 0]);
     assert!(tape.resume_resolver().is_none());
     assert_eq!(tape.elapsed_before(), Duration::ZERO);
     assert!(tape.switch_live().is_err());

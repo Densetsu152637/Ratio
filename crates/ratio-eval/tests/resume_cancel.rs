@@ -122,7 +122,7 @@ fn resume_cut(
     let open_keys = tape.open_calls();
     assert_eq!(open_keys.len(), open_count, "{prefix}");
     assert!(!tape.live());
-    assert!(sink.0.lock().unwrap().is_empty());
+    assert_eq!(sink.0.lock().unwrap().as_slice(), &[] as &[String]);
     evaluate(program, &host, &tape);
     assert!(tape.live());
     assert_eq!(tape.divergence(), None);

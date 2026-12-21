@@ -114,7 +114,7 @@ fn stage(prefix: &str, host: &Arc<ScriptedHost>, journal: &Arc<Journal>) -> Arc<
     )
     .expect("valid recorded prefix");
     assert!(!tape.live());
-    assert!(journal.attempts.lock().unwrap().is_empty());
+    assert_eq!(journal.attempts.lock().unwrap().as_slice(), &[] as &[String]);
     Arc::new(tape)
 }
 
@@ -149,7 +149,7 @@ fn unreached_prefix_leaves_sink_and_host_untouched() {
     assert_replay_error(&program, &evaluate(&program, &host, &tape));
     assert!(!tape.live());
     assert_no_effects(&host);
-    assert!(journal.attempts.lock().unwrap().is_empty());
+    assert_eq!(journal.attempts.lock().unwrap().as_slice(), &[] as &[String]);
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn failed_activation_append_retires_the_resume_without_live_effects() {
                 branch: "turn/c0#0.b0".into(),
                 steps: 1,
             });
-            assert!(journal.attempts.lock().unwrap().is_empty());
+            assert_eq!(journal.attempts.lock().unwrap().as_slice(), &[] as &[String]);
         }
         assert_replay_error(&program, &evaluate(&program, &host, &tape));
         assert!(!tape.live());
