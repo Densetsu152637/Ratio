@@ -5,6 +5,8 @@ use std::sync::Arc;
 use crate::labels::Labels;
 use crate::value::{CheckedKind, Value};
 
+pub(super) const PROOF_REQUIRED: &str = "checked write or edit needs a matching argument proof";
+
 pub(super) fn route(
     name: &Arc<str>,
     args: Vec<Option<Value>>,
