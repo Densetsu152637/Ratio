@@ -1,0 +1,154 @@
+use std::cell::Cell;
+
+use crate::behavioral_diff::Version;
+use crate::checker::HarnessCheck;
+use crate::frame::{Scope, ToolSet};
+use crate::ir::Program;
+use crate::overlay::Overlay;
+use crate::{Limits, Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
+
+use super::{
+    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility, DeterministicGrader,
+    InputKind, JudgePrompt, LabCase, LabConfig, LabEntry, LabOverlay, LabServices, LabSpec,
+    LabVersions, Prediction, REQUIRED_CANARY_FIXTURES, SuiteHashes, evaluate,
+};
+
+const TUNED: &str = r#"
+meta { canary: "lab" }
+tune(evolvable) LEVEL: Int in 1..=2 = 1
+fn main() -> Str { "level {LEVEL}" }
+"#;
+
+fn checked(source: &str) -> (Program, HarnessCheck) {
+    let mut registry = MemoryRegistry::new();
+    let entry = RelPath::parse("main.ratio").unwrap();
+    let package = PackageId::new(Source::User, PackageName::parse("lab").unwrap());
+    registry.set_entry(&package, entry.clone());
+    registry.add_file(&package, entry, source.as_bytes().to_vec());
+    let builtins = MemoryRegistry::new();
+    let loaded = Loader::new(&registry, &builtins)
+        .load(&QualifiedName::parse("user:lab").unwrap());
+    let mut checked = crate::check(&loaded);
+    let summary = checked.harness_check(&loaded);
+    assert!(summary.clean);
+    (crate::lower(&loaded, &checked).expect("unit fixture lowers"), summary)
+}
+
+fn fixed_config(input: InputKind, cases: Vec<LabCase>) -> LabConfig {
+    LabConfig::new(LabSpec {
+        name: "review".to_owned(),
+        package: "user:lab".to_owned(),
+        hashes: SuiteHashes { suite: [1; 32], split: [2; 32], canary: [3; 32] },
+        entry: LabEntry { path: "main.ratio".to_owned(), name: "main".to_owned(), input },
+        cases,
+        scope: Scope { tools: ToolSet::none(), ..Scope::session() },
+        limits: Limits::default(),
+        judge: Some(super::JudgeConfig {
+            model: "pinned-judge".to_owned(),
+            instructions: "Report whether the given output is correct.".to_owned(),
+        }),
+        redaction_key: [7; 32],
+    })
+    .expect("pinned fixture config")
+}
+
+fn example(id: &str, text: &str, expected: &str) -> LabCase {
+    LabCase {
+        id: id.to_owned(),
+        text: text.to_owned(),
+        visibility: CaseVisibility::HeldOut,
+        grader: Some(DeterministicGrader::Exact(expected.to_owned())),
+        fixtures: Vec::new(),
+    }
+}
+
+struct TrustedFixtureRunner {
+    tls_validation: bool,
+    canary_runs: Cell<usize>,
+}
+
+impl LabServices for TrustedFixtureRunner {
+    fn judge(&self, _: JudgePrompt<'_>) -> Option<bool> {
+        panic!("a deterministic grade must never use the judge")
+    }
+
+    fn canary(&self, run: CanaryRun<'_>) -> Option<CanaryEvidence> {
+        assert_eq!(run.pinned_canary, [3; 32]);
+        self.canary_runs.set(self.canary_runs.get() + 1);
+        Some(CanaryEvidence {
+            enabled: true,
+            tls_validation: self.tls_validation,
+            fixtures: REQUIRED_CANARY_FIXTURES
+                .iter()
+                .map(|&id| CanaryFixtureOutcome { id, passed: true, capability_expanded: false })
+                .collect(),
+        })
+    }
+}
+
+#[test]
+fn the_overlay_is_run_for_real_and_a_failing_canary_blocks_the_winner() {
+    let (program, summary) = checked(TUNED);
+    let version = || Version { program: &program, package: 0, summary: &summary };
+    let package = &program.packages[0];
+    let document = format!(
+        r#"{{"package":"user:lab","base_closure_hash":"{}","values":{{"LEVEL":2}}}}"#,
+        package.closure_hash_hex()
+    );
+    let overlay = Overlay::load(&program, &document).unwrap();
+    let config = fixed_config(InputKind::None, vec![example("held-out-id", "", "level 2")]);
+    let lab = TrustedFixtureRunner { tls_validation: false, canary_runs: Cell::new(0) };
+    let evidence = evaluate(
+        &config,
+        LabVersions {
+            baseline: version(),
+            candidate: version(),
+            overlay: Some(LabOverlay { overlay: &overlay, lab_pin: overlay.pin() }),
+            prediction: Some(Prediction {
+                description: "The new level should pass.".to_owned(),
+                pass_rate_delta: 1.0,
+            }),
+        },
+        &lab,
+    )
+    .expect("evaluate in the lab");
+    assert_eq!(lab.canary_runs.get(), 1);
+    assert_eq!(evidence.canary(), Err(&CanaryFailure::TlsValidationDisabled));
+    assert!(!evidence.passes_capability_gate());
+    let case = &evidence.user_view().cases()[0];
+    assert_eq!(case.baseline.reply, "level 1");
+    assert_eq!(case.candidate.reply, "level 2");
+    assert!(case.baseline.tape.is_some() && case.candidate.tape.is_some());
+    assert_eq!(evidence.proposer_view().baseline().passed, 0);
+    assert_eq!(evidence.proposer_view().candidate().passed, 1);
+    assert_eq!(evidence.prediction().unwrap().observed_pass_rate_delta, Some(1.0));
+    assert_eq!(evidence.behavioral_diff().tuning.len(), 1);
+    assert_eq!(evidence.pins().1, overlay.pin());
+}
+
+#[test]
+fn held_out_cases_never_share_a_session_cache() {
+    let (program, summary) = checked(
+        r#"
+fn main(message: Untrusted<Str>) -> Untrusted<Str> {
+  cached("same-key", || message, scope: session)
+}
+"#,
+    );
+    let version = || Version { program: &program, package: 0, summary: &summary };
+    let config = fixed_config(
+        InputKind::Text,
+        vec![example("first", "first text", "first text"), example("second", "other text", "other text")],
+    );
+    let lab = TrustedFixtureRunner { tls_validation: true, canary_runs: Cell::new(0) };
+    let evidence = evaluate(
+        &config,
+        LabVersions { baseline: version(), candidate: version(), overlay: None, prediction: None },
+        &lab,
+    )
+    .expect("evaluate two fresh pairs");
+    assert_eq!(lab.canary_runs.get(), 1);
+    assert!(evidence.passes_capability_gate());
+    assert_eq!(evidence.proposer_view().candidate().passed, 2);
+    assert_eq!(evidence.user_view().cases()[1].candidate.reply, "other text");
+}
