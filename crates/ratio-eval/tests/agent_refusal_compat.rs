@@ -179,3 +179,42 @@ fn ordinary_v10_tape_still_replays_without_an_agent_refusal() {
     assert_eq!(tape.divergence(), None);
     assert!(fresh.operations().is_empty());
 }
+
+#[test]
+fn reader_accepts_a_handwritten_marker_free_v10_tape() {
+    let program = support::prepared(
+        r#"
+fn main() -> Bool { true }
+fn reply_digest() -> Untrusted<Str> { hash.blake3("ok:true") }
+"#,
+    );
+    let untaped = support::run_with(&program, "main", vec![], Limits::default());
+    let digest = support::run_with(&program, "reply_digest", vec![], Limits::default());
+    let Outcome::Returned(digest) = digest.outcome else {
+        panic!("the fixture's reply digest must return");
+    };
+
+    // The header, step total and reply footer use the R-27 layout from before
+    // agent refusals. Supply the step count and digest without a tape writer.
+    let text = format!(
+        concat!(
+            r#"{{"tape":10,"ir":2,"mode":"default","headless":false,"#,
+            r#""seed":"{seed}","root":"turn","caps":{{}},"width":16}}"#,
+            "\n",
+            r#"{{"seq":1,"ev":"steps","branch":"turn","steps":{steps}}}"#,
+            "\n",
+            r#"{{"end":"{end}"}}"#,
+        ),
+        seed = "00".repeat(32),
+        steps = untaped.steps,
+        end = digest.as_text().expect("reply digest text"),
+    );
+    let fresh = host();
+    let tape = replay(&fresh, &text);
+    let outcome = evaluate(&program, &fresh, &tape);
+    assert!(
+        matches!(&outcome, Outcome::Returned(value) if value.as_bool() == Some(true)),
+        "expected the historical tape's reply, got {outcome:?}",
+    );
+    assert_eq!(tape.divergence(), None);
+}
