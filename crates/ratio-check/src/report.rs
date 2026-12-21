@@ -24,6 +24,24 @@ use crate::schema::SchemaError;
 use crate::types::{Ty, TypeId};
 use crate::{Checked, check};
 
+/// A notice in a checked patch's change summary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ChangeNotice {
+    /// A patch changed text that may serve as instructions.
+    InstructionTextChanged,
+}
+
+impl ChangeNotice {
+    /// The checker-owned message for the review surface.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::InstructionTextChanged => "instruction text changed",
+        }
+    }
+}
+
 /// At most this many packages are loaded through `meta.harness` names, transitively.
 pub const MAX_LOADED_PACKAGES: usize = 32;
 
