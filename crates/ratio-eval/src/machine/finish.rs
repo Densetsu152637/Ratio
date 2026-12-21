@@ -1,5 +1,8 @@
 //! Building the value of a node from its gathered children (the node-kind dispatch).
 
+#[cfg(all(test, feature = "r6-token-pilot"))]
+mod checked_token;
+
 use std::sync::Arc;
 
 use ratio_ir::{ArgFrom, BinOp, Loc};
@@ -466,6 +469,19 @@ impl Machine {
             );
             return self.fail(e);
         }
+        #[cfg(all(test, feature = "r6-token-pilot"))]
+        let (pilot_name, args) = match checked_token::route(name, args) {
+            Ok(routed) => routed,
+            Err(labels) => {
+                return self.invalid(
+                    "checked write or edit needs a matching argument proof",
+                    labels,
+                    loc,
+                );
+            }
+        };
+        #[cfg(all(test, feature = "r6-token-pilot"))]
+        let name = &pilot_name;
         if crate::frame::meta::answers(name) {
             let limit = self.limits.heap;
             match crate::frame::meta::answer(p, &self.heap, &self.frames, limit, name) {
