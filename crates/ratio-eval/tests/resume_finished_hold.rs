@@ -103,7 +103,7 @@ fn answers_after_the_completion_cut_without_reacquiring_the_model_slot() {
     let program = support::prepared(
         r#"
 fn main() -> Untrusted<Str> {
-  with { budget: { model_calls: 1, tokens: 96 } } {
+  with { budget: { model_calls: 1, tokens: 512 } } {
     model.generate(prompt { task "Answer." }, opts: { model: "m" })
   }
 }
@@ -122,7 +122,8 @@ fn main() -> Untrusted<Str> {
     let calls = original_host.model_calls();
     assert_eq!(calls.len(), 1);
     let original_max = calls[0].max_tokens.expect("budget-clipped maximum");
-    assert!(original_max < 96);
+    assert!(original_max < 512);
+    assert!(original_max >= 256);
 
     let recorded = recording.tape();
     let prefix: Vec<_> = recorded
