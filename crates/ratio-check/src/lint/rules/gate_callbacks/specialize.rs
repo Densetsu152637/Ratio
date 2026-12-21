@@ -139,13 +139,13 @@ fn gate_state<'a>(parent: &St<'a>, (start, end): (usize, usize)) -> St<'a> {
         parent.global,
         parent.package,
     );
-    scratch.stated = parent.stated.clone();
-    scratch.derived = parent.derived.clone();
-    scratch.exempt = parent.exempt.clone();
-    scratch.reassigned = parent.reassigned.clone();
-    scratch.clean_fields = parent.clean_fields.clone();
-    scratch.fn_flow = parent.fn_flow.clone();
-    scratch.fn_locals = parent.fn_locals.clone();
+    scratch.stated.clone_from(&parent.stated);
+    scratch.derived.clone_from(&parent.derived);
+    scratch.exempt.clone_from(&parent.exempt);
+    scratch.reassigned.clone_from(&parent.reassigned);
+    scratch.clean_fields.clone_from(&parent.clean_fields);
+    scratch.fn_flow.clone_from(&parent.fn_flow);
+    scratch.fn_locals.clone_from(&parent.fn_locals);
     let first = parent.binds.partition_point(|(at, _, _)| *at < start);
     for (at, to, local) in &parent.binds[first..] {
         if *at >= end {
