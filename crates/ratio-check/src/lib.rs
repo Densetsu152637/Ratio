@@ -268,6 +268,7 @@ fn check_budgeted(
     checker.types.fuel = fuel;
     checker.internal = internal;
     checker.declare_enums();
+    checker.types.locked_enum = checker.prelude_enum("Locked");
     checker.lower_payloads();
     checker.lower_aliases();
     checker.types.compute_variance();
@@ -461,6 +462,17 @@ pub struct BuiltinRules {
 #[doc(hidden)]
 #[must_use]
 pub fn builtin_rules() -> Vec<BuiltinRules> {
+    builtin_rules_with_internal()
+        .into_iter()
+        .filter(|rule| rule.name != "model.generate_refined")
+        .collect()
+}
+
+/// The built-in inventory including `model.generate_refined`, which is only emitted by
+/// the checker. The interpreter uses this to name its arguments and classify its effects.
+#[doc(hidden)]
+#[must_use]
+pub fn builtin_rules_with_internal() -> Vec<BuiltinRules> {
     let mut internal = Vec::new();
     let mut out = Vec::new();
     for m in check::std_modules(&mut internal).iter().skip(1) {

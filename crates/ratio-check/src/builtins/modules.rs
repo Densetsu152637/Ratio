@@ -338,6 +338,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
         r"
 @effect(model) fn generate(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str> {}
 @effect(model) @schema(T) fn generate_as<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T> {}
+@effect(model) @effect(write) @schema(T) fn generate_refined<T>(p: Prompt, opts: GenOpts = {}, refine: Map<Str, RefineTarget>) -> Untrusted<T> {}
 @effect(model) fn classify<E>(input: Untrusted<Str>, opts: GenOpts = {}) -> Classified<Untrusted<E>> {}
 @effect(model) fn complete(text: Str, opts: GenOpts = {}) -> Untrusted<Str> {}
 @pure fn route(tier: Tier? = none, location: Location? = none, tags: [Str] = [], min_context: Int? = none) -> ModelRef {}
