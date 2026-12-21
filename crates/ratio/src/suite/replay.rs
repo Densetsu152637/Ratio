@@ -253,8 +253,8 @@ impl PreparedReplay {
         ) {
             host.scripted().start_entry(origin);
         }
-        let tape =
-            strict_tape(Arc::new(host), arm.tape, inputs.redaction_key).map_err(ReplayError::Tape)?;
+        let tape = strict_tape(Arc::new(host), arm.tape, inputs.redaction_key)
+            .map_err(ReplayError::Tape)?;
         Ok(Self {
             prepared,
             entry,

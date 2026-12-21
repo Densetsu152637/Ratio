@@ -1,12 +1,11 @@
 use super::*;
+use crate::Labels;
 use crate::checker::HarnessCheck;
 use crate::frame::Scope;
 use crate::host::Usage;
 use crate::ir::Program;
 use crate::scripted::Scripted;
 use crate::tape::RecordOptions;
-use crate::Labels;
-
 const TAPE_KEY: [u8; 32] = [7; 32];
 const SEED: [u8; 32] = [42; 32];
 const SOURCE: &str = r#"
@@ -186,7 +185,10 @@ fn paired_model_effect_uses_the_recorded_reply_and_spend() {
     assert_eq!(pair.baseline.tokens, 0);
     assert_eq!(pair.candidate.tokens, 11);
     assert!(pair.behavioral_diff.groups.iter().any(|group| {
-        group.added.iter().any(|change| change.text == "model.generate")
+        group
+            .added
+            .iter()
+            .any(|change| change.text == "model.generate")
     }));
 }
 

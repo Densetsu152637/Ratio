@@ -1,4 +1,8 @@
+---
 section: Docs
 ---
 
-- Documented the pinned suite evaluation lab API, trusted host integration points, evidence projections, replay assumptions, and current limits.
+section: Added
+---
+
+- Added the pinned suite evaluation API and documentation for trusted host integration, evidence projections, replay assumptions, and current limits.
