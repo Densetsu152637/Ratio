@@ -304,6 +304,50 @@ fn run_with_prompt(p: &Arc<Prepared>, name: &str, h: &Arc<ScriptedHost>) -> Fini
 }
 
 #[test]
+fn a_host_that_declines_commitments_records_an_unsupported_result() {
+    let p = support::prepared(SRC);
+    let inner = host();
+    let tape = Arc::new(TapeHost::record(
+        Arc::new(ratio_eval::host::NoHost),
+        RecordOptions::new([7; 32]).expect("a key"),
+    ));
+    let eval = start(&p, "propose_and_read", Arc::clone(&tape) as Arc<dyn Host>, &inner)
+        .expect("starts")
+        .with_tape(Arc::clone(&tape) as Arc<dyn Tape>);
+    let live = shown(&p, &support::with_timeout(move || ratio_eval::block_on(eval)));
+    assert!(live.starts_with("raise Unsupported"), "{live}");
+    assert!(live.contains("commitments.propose"), "{live}");
+
+    // A capable replay host must preserve the recorded refusal.
+    let replay = Arc::new(
+        TapeHost::replay(
+            Arc::clone(&inner) as Arc<dyn Host>,
+            &tape.tape(),
+            ReplayOptions::default(),
+        )
+        .expect("loads"),
+    );
+    let eval = start(&p, "propose_and_read", Arc::clone(&replay) as Arc<dyn Host>, &inner)
+        .expect("starts")
+        .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
+    let again = shown(&p, &support::with_timeout(move || ratio_eval::block_on(eval)));
+    assert_eq!(again, live);
+    assert!(replay.divergence().is_none());
+    assert!(inner.commitment_store().journal().is_empty());
+}
+
+#[test]
+fn commitment_scope_is_checked_when_the_host_declines_commitments() {
+    let p = support::prepared(SRC);
+    let inner = host();
+    let eval = start(&p, "widen_refused", Arc::new(ratio_eval::host::NoHost), &inner)
+        .expect("starts");
+    let out = shown(&p, &support::with_timeout(move || ratio_eval::block_on(eval)));
+    assert!(out.starts_with("raise Denied"), "{out}");
+    assert!(out.contains("commitments"), "{out}");
+}
+
+#[test]
 fn every_operation_is_taped_and_replays() {
     let p = support::prepared(SRC);
     let inner = host();
