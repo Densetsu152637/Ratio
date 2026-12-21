@@ -7,17 +7,22 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ratio_eval::control::SessionStore;
 use ratio_eval::frame::{Card, FrameCtx, Location, Scope};
-use ratio_eval::host::{EffectKey, Host, ModelCard, ToolClass, ToolInvocation, ToolOutcome};
+use ratio_eval::host::{
+    ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, EffectKey,
+    FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
+    ModelResponse, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+    WallClock,
+};
 use ratio_eval::scripted::{Behaviour, ScriptedHost};
 use ratio_eval::tape::{
     RecordMode, RecordOptions, ReplayOptions, Resolution, Resolver, ResumeOptions, Tape,
     TapeError, TapeHost, TapeSink,
 };
-use ratio_eval::{CancelToken, Evaluation, Limits, Outcome, Prepared, Value};
+use ratio_eval::{CancelToken, Evaluation, Labels, Limits, Outcome, Prepared, Value};
 
 const KEY: [u8; 32] = [17; 32];
 const SEEDS: [u64; 2] = [3, 17];
@@ -83,7 +88,7 @@ const SEQUENTIAL_KINDS: &[&str] = &[
     "out",
 ];
 
-struct ObservedReads(Vec<String>);
+struct ObservedReads(Vec<EffectKey>);
 
 impl Resolver for ObservedReads {
     fn tool(
@@ -93,7 +98,7 @@ impl Resolver for ObservedReads {
         call: &ToolInvocation,
     ) -> Resolution<ToolOutcome> {
         assert_eq!(&*call.tool, "read_file");
-        if self.0.contains(&key.to_string()) {
+        if self.0.contains(key) {
             Resolution::Unknown
         } else {
             Resolution::Reissue
@@ -104,17 +109,17 @@ impl Resolver for ObservedReads {
 #[derive(Clone)]
 struct Line {
     text: String,
-    tools_started: Vec<String>,
+    tools_started: Vec<EffectKey>,
 }
 
 struct Journal {
-    host: Arc<ScriptedHost>,
+    host: Arc<AuditedHost>,
     lines: Mutex<Vec<Line>>,
-    inherited_starts: Vec<String>,
+    inherited_starts: Vec<EffectKey>,
 }
 
 impl Journal {
-    fn new(host: &Arc<ScriptedHost>, prefix: &[Line]) -> Self {
+    fn new(host: &Arc<AuditedHost>, prefix: &[Line]) -> Self {
         Self {
             host: Arc::clone(host),
             lines: Mutex::new(prefix.to_vec()),
@@ -132,7 +137,7 @@ impl Journal {
 impl TapeSink for Journal {
     fn append(&self, text: &str) -> Result<(), TapeError> {
         let mut tools_started = self.inherited_starts.clone();
-        tools_started.extend(self.host.seen().into_iter().map(|call| call.key));
+        tools_started.extend(self.host.starts());
         self.lines.lock().expect("journal").push(Line {
             text: text.to_owned(),
             tools_started,
@@ -141,7 +146,148 @@ impl TapeSink for Journal {
     }
 }
 
-fn host() -> Arc<ScriptedHost> {
+struct AuditedHost {
+    inner: Arc<ScriptedHost>,
+    starts: Mutex<Vec<EffectKey>>,
+}
+
+impl AuditedHost {
+    fn starts(&self) -> Vec<EffectKey> {
+        self.starts.lock().expect("tool audit").clone()
+    }
+}
+
+impl Host for AuditedHost {
+    fn generate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        Arc::clone(&self.inner).generate(frame, cx, req)
+    }
+
+    fn embed(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        texts: Vec<Labelled<String>>,
+        model: Option<ModelRef>,
+    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        Arc::clone(&self.inner).embed(frame, cx, texts, model)
+    }
+
+    fn count_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
+    }
+
+    fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
+        self.inner.resolve_model(frame, model)
+    }
+
+    fn call_tool(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        call: ToolInvocation,
+    ) -> HostFuture<Result<ToolOutcome, HostError>> {
+        // The scheduler can drop the returned future before polling it.
+        self.starts.lock().expect("tool audit").push(cx.key.clone());
+        Arc::clone(&self.inner).call_tool(frame, cx, call)
+    }
+
+    fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
+        self.inner.tool_class(frame, tool)
+    }
+
+    fn offers_ratio_tools(&self) -> bool {
+        self.inner.offers_ratio_tools()
+    }
+
+    fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool {
+        self.inner.is_secret_path(frame, path)
+    }
+
+    fn source_labels(&self, frame: &FrameCtx, builtin: &str, args: &[(Arc<str>, Value)]) -> Labels {
+        self.inner.source_labels(frame, builtin, args)
+    }
+
+    fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError> {
+        self.inner.conversation(frame, which)
+    }
+
+    fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError> {
+        self.inner.conversation_digest(frame, conv)
+    }
+
+    fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<Labels, HostError> {
+        self.inner.conversation_labels(frame, conv)
+    }
+
+    fn chat(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        req: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        Arc::clone(&self.inner).chat(frame, cx, conv, req)
+    }
+
+    fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
+        self.inner.open_frame(parent, child)
+    }
+
+    fn close_frame(&self, frame: &FrameCtx, outcome: FrameOutcome) {
+        self.inner.close_frame(frame, outcome);
+    }
+
+    fn operate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        Arc::clone(&self.inner).operate(frame, cx, op)
+    }
+
+    fn approve(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ApprovalRequest,
+    ) -> HostFuture<Result<bool, HostError>> {
+        Arc::clone(&self.inner).approve(frame, cx, req)
+    }
+
+    fn now(&self) -> Instant {
+        self.inner.now()
+    }
+
+    fn wall_clock(&self) -> WallClock {
+        self.inner.wall_clock()
+    }
+
+    fn seed(&self) -> [u8; 32] {
+        self.inner.seed()
+    }
+
+    fn timer(&self, at: Instant) -> HostFuture<()> {
+        self.inner.timer(at)
+    }
+
+    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
+        self.inner.emit(frame, event)
+    }
+}
+
+fn host() -> Arc<AuditedHost> {
     let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
     host.instant_timer().tool(
         "read_file",
@@ -157,23 +303,26 @@ fn host() -> Arc<ScriptedHost> {
             ..Card::default()
         },
     });
-    host
+    Arc::new(AuditedHost {
+        inner: host,
+        starts: Mutex::new(Vec::new()),
+    })
 }
 
 fn evaluation(
     program: &Arc<Prepared>,
     entry: &str,
-    host: &ScriptedHost,
+    host: &AuditedHost,
     tape: &Arc<TapeHost>,
 ) -> Evaluation {
-    host.load(program);
+    host.inner.load(program);
     ratio_eval::evaluate_with(
         Arc::clone(program),
         program.find("main.ratio", entry).expect("fixture entry"),
         Vec::new(),
         Limits::default(),
         CancelToken::new(),
-        &host.session(),
+        &host.inner.session(),
         Arc::clone(tape) as Arc<dyn Host>,
     )
     .expect("evaluation starts")
@@ -214,13 +363,11 @@ fn checkpoints(lines: &[Line], kind: &str) -> Vec<usize> {
     cuts
 }
 
-fn assert_started_once(before: &[String], after: &ScriptedHost) {
-    // Each fixture uses one package. Within that package the scripted key's
-    // frame, branch, node index and occurrence identify a single effect.
+fn assert_started_once(before: &[EffectKey], after: &AuditedHost) {
     let mut starts: BTreeSet<_> = before.iter().cloned().collect();
     assert_eq!(starts.len(), before.len(), "duplicate in recording");
-    for call in after.seen() {
-        assert!(starts.insert(call.key), "duplicate tool start after cut");
+    for key in after.starts() {
+        assert!(starts.insert(key), "duplicate tool start after cut");
     }
 }
 
@@ -239,7 +386,7 @@ impl Fixture {
         }
     }
 
-    fn run(&self, host: &ScriptedHost, tape: &Arc<TapeHost>) {
+    fn run(&self, host: &AuditedHost, tape: &Arc<TapeHost>) {
         assert_eq!(tape.divergence(), None, "before {}", self.entry);
         returned(
             &self.program,
@@ -250,7 +397,7 @@ impl Fixture {
         assert_eq!(tape.divergence(), None, "after {}", self.entry);
     }
 
-    fn start_recording(host: &Arc<ScriptedHost>, journal: &Arc<Journal>) -> Arc<TapeHost> {
+    fn start_recording(host: &Arc<AuditedHost>, journal: &Arc<Journal>) -> Arc<TapeHost> {
         Arc::new(TapeHost::record_to(
             Arc::clone(host) as Arc<dyn Host>,
             RecordOptions::new(KEY)
@@ -260,13 +407,13 @@ impl Fixture {
         ))
     }
 
-    fn record(&self, host: &Arc<ScriptedHost>) -> Vec<Line> {
+    fn record(&self, host: &Arc<AuditedHost>) -> Vec<Line> {
         let journal = Arc::new(Journal::new(host, &[]));
         self.run(host, &Self::start_recording(host, &journal));
         journal.lines()
     }
 
-    fn resume(&self, prefix: &[Line], seed: u64) -> (Vec<Line>, Arc<ScriptedHost>) {
+    fn resume(&self, prefix: &[Line], seed: u64) -> (Vec<Line>, Arc<AuditedHost>) {
         self.resume_after(prefix, seed, Duration::ZERO)
     }
 
@@ -275,7 +422,7 @@ impl Fixture {
         prefix: &[Line],
         seed: u64,
         since_start: Duration,
-    ) -> (Vec<Line>, Arc<ScriptedHost>) {
+    ) -> (Vec<Line>, Arc<AuditedHost>) {
         let host = host();
         let journal = Arc::new(Journal::new(&host, prefix));
         let recorded_starts = &prefix.last().expect("nonempty prefix").tools_started;
@@ -324,19 +471,27 @@ impl Fixture {
         );
         // The divergence checks in run also check the Complete-mode verification.
         self.run(&host, &replay);
-        assert!(host.seen().is_empty(), "replay started a live tool");
-        assert!(host.events().is_empty(), "replay emitted live output");
-        assert_eq!(host.count_calls(), 0, "replay consulted the tokenizer");
+        assert!(host.starts().is_empty(), "replay started a live tool");
+        assert!(host.inner.events().is_empty(), "replay emitted live output");
+        assert_eq!(host.inner.count_calls(), 0, "replay consulted the tokenizer");
     }
 }
 
 fn check_kinds(fixture: &Fixture, recorded: &[Line], kinds: &[&str]) {
-    let end = &recorded.last().expect("terminal line").text;
+    let terminal = recorded.last().expect("terminal line");
+    let end = &terminal.text;
     assert!(end.starts_with(r#"{"end":"#));
     for &kind in kinds {
         let matching_cuts = checkpoints(recorded, kind);
         for &cut in &matching_cuts {
             let (joined, live) = fixture.resume(&recorded[..cut], SEEDS[0]);
+            if terminal.tools_started.is_empty() {
+                assert!(
+                    live.starts().is_empty(),
+                    "{} started a tool after {kind} cut {cut}",
+                    fixture.entry
+                );
+            }
             assert_eq!(
                 &joined.last().expect("terminal line").text,
                 end,
@@ -356,7 +511,7 @@ fn check_kinds(fixture: &Fixture, recorded: &[Line], kinds: &[&str]) {
                 .filter(|line| event(&line.text) == Some("out"))
                 .count();
             assert_eq!(
-                live.events().len(),
+                live.inner.events().len(),
                 original_outputs - prefix_outputs,
                 "{kind}"
             );
@@ -370,8 +525,8 @@ fn sequential_non_entry_lines_bridge_to_live_execution() {
     let fixture = Fixture::new(SEQUENTIAL, "main", "55");
     let recording_host = host();
     let recorded = fixture.record(&recording_host);
-    assert_eq!(recording_host.seen().len(), 2);
-    assert_eq!(recording_host.events().len(), 2);
+    assert_eq!(recording_host.starts().len(), 2);
+    assert_eq!(recording_host.inner.events().len(), 2);
     check_kinds(&fixture, &recorded, SEQUENTIAL_KINDS);
 
     // Restart again after an output that was appended by the first continuation.
@@ -380,9 +535,9 @@ fn sequential_non_entry_lines_bridge_to_live_execution() {
     let further_cut = checkpoints(&joined, "out")[1];
     assert!(further_cut > cut + 1);
     let (resumed_again, live_again) = fixture.resume(&joined[..further_cut], SEEDS[1]);
-    assert_eq!(live.seen().len(), 1, "the suffix starts its read");
-    assert!(live_again.seen().is_empty(), "second resume reissued a read");
-    assert!(live_again.events().is_empty(), "second resume repeated output");
+    assert_eq!(live.starts().len(), 1, "the suffix starts its read");
+    assert!(live_again.starts().is_empty(), "second resume reissued a read");
+    assert!(live_again.inner.events().is_empty(), "second resume repeated output");
     assert_eq!(checkpoints(&resumed_again, "resume").len(), 2);
     assert_eq!(
         resumed_again.last().unwrap().text,
@@ -408,7 +563,7 @@ fn parallel_decision_lines_survive_the_join() {
     for &(entry, kinds, expected) in cases {
         let fixture = Fixture::new(DECISIONS, entry, expected);
         let recording_host = host();
-        recording_host.jitter(42);
+        recording_host.inner.jitter(42);
         let recorded = fixture.record(&recording_host);
         check_kinds(&fixture, &recorded, kinds);
     }
@@ -419,7 +574,7 @@ fn skipped_race_branch_never_starts_after_its_cut() {
     let fixture = Fixture::new(SKIP, "main", r#""winner""#);
     let recording_host = host();
     let recorded = fixture.record(&recording_host);
-    assert!(recording_host.seen().is_empty());
+    assert!(recording_host.starts().is_empty());
     check_kinds(&fixture, &recorded, &["skipped", "steps"]);
 }
 
@@ -427,7 +582,7 @@ fn skipped_race_branch_never_starts_after_its_cut() {
 fn timeout_produced_by_downtime_is_consumed_on_second_resume() {
     let fixture = Fixture::new(TIMEOUT, "main", "2");
     let original_host = host();
-    original_host.frozen_timer();
+    original_host.inner.frozen_timer();
     let journal = Arc::new(Journal::new(&original_host, &[]));
     let tape = Fixture::start_recording(&original_host, &journal);
     let mut evaluation = evaluation(&fixture.program, fixture.entry, &original_host, &tape);
