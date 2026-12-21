@@ -25,8 +25,8 @@ use crate::plist::List;
 use crate::pmap::Map;
 
 mod image;
-pub use image::Image;
 pub(crate) use image::IMAGE_TOKEN;
+pub use image::Image;
 
 /// How deeply values may nest (lists of lists, records of records, closures capturing
 /// closures). Deeper values are refused with `Invalid`, so walking, comparing and dropping a

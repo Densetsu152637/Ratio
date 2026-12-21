@@ -3205,7 +3205,11 @@ impl Tape for TapeHost {
         let stored = match result {
             Ok(v) => {
                 let scrubbed = if builtin == "session.turn"
-                    && !req.frame.scope.sees.has(crate::frame::SeesItem::Attachments)
+                    && !req
+                        .frame
+                        .scope
+                        .sees
+                        .has(crate::frame::SeesItem::Attachments)
                 {
                     crate::args::hidden_turn_attachments(&crate::heap::Heap::unmetered(), v)
                         .map_err(|_| "could not hide attachments in the session turn".to_owned())?

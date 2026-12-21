@@ -74,9 +74,9 @@ impl ScriptedHost {
         match (media, has_images) {
             (ModelMedia::Text, false) => Ok(()),
             (ModelMedia::Images, true) if self.images.load(Ordering::SeqCst) => Ok(()),
-            (ModelMedia::Text, true) => {
-                Err(HostError::unsupported("image inputs require image dispatch"))
-            }
+            (ModelMedia::Text, true) => Err(HostError::unsupported(
+                "image inputs require image dispatch",
+            )),
             (ModelMedia::Images, true) => {
                 Err(HostError::unsupported("scripted images are disabled"))
             }

@@ -66,7 +66,13 @@ pub(super) fn render(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtError> {
     };
     if !r.system.is_empty() {
         let l = r.system.iter().fold(Labels::NONE, |a, p| a | p.labels);
-        push(cx, crate::prompt::Role::System, r.system_text(), &r.system, l)?;
+        push(
+            cx,
+            crate::prompt::Role::System,
+            r.system_text(),
+            &r.system,
+            l,
+        )?;
     }
     for m in &r.messages {
         push(cx, m.role, m.text(), &m.parts, m.labels())?;

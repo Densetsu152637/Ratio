@@ -136,7 +136,8 @@ fn read_feature(item: &J, width: u32, height: u32) -> Result<Feature, VisionErro
         width: integer(region, "width")?,
         height: integer(region, "height")?,
     };
-    if !extent_fits(region.x, region.width, width) || !extent_fits(region.y, region.height, height) {
+    if !extent_fits(region.x, region.width, width) || !extent_fits(region.y, region.height, height)
+    {
         return Err(VisionError::InvalidObservation);
     }
     Ok(Feature {
