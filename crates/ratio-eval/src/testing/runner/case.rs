@@ -23,7 +23,7 @@ pub(in crate::testing) fn test_scope() -> Scope {
 /// What one evaluation of a test gave.
 pub(in crate::testing) struct Ran {
     pub(in crate::testing) shown: String,
-    raised: Option<(String, Option<String>, Option<String>)>,
+    pub(in crate::testing) raised: Option<(String, Option<String>, Option<String>)>,
     pub(in crate::testing) steps: u64,
 }
 
