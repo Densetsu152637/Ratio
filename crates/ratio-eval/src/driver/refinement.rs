@@ -6,9 +6,7 @@ use crate::commitments::refinement::{self, BEGIN, COMMIT, VerifiedBegin};
 use crate::error::RtError;
 use crate::frame::{Amounts, FrameCtx};
 use crate::host::bridge::{self, Call};
-use crate::host::{
-    DeniedBy, Guard, Host, HostError, HostFuture, ModelRequest, ModelResponse, Operation,
-};
+use crate::host::{DeniedBy, EffectCtx, Guard, Host, HostError, HostFuture, ModelRequest, Operation};
 use crate::machine::EffectRequest;
 use crate::value::Value;
 
@@ -31,24 +29,19 @@ pub(super) fn check_capabilities(frame: &FrameCtx, op: &Operation) -> Result<(),
 }
 
 pub(super) fn locked_model_future(
-    future: HostFuture<Result<ModelResponse, HostError>>,
+    host: &Guard,
+    frame: FrameCtx,
+    cx: EffectCtx,
+    request: ModelRequest,
 ) -> HostFuture<Answer> {
+    let future = host.generate_locked(frame, cx, request);
     Box::pin(async move {
-        match future.await {
-            Ok(response) => locked_model_answer(&response),
-            Err(error) => Answer {
-                result: Err(error),
-                actual: Amounts::default(),
-            },
+        let (result, usage) = future.await;
+        Answer {
+            result,
+            actual: usage.map_or_else(Amounts::default, usage_charge),
         }
     })
-}
-
-fn locked_model_answer(response: &ModelResponse) -> Answer {
-    Answer {
-        result: bridge::locked_response_value(response),
-        actual: usage_charge(response),
-    }
 }
 
 impl Scheduler {
@@ -176,18 +169,67 @@ impl Scheduler {
 
 #[cfg(test)]
 mod tests {
-    use super::locked_model_answer;
-    use crate::host::{Finish, Labelled, Mechanism, ModelResponse, Usage};
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::block_on;
+    use crate::frame::{Session, stack::FrameStack};
+    use crate::host::{EffectKey, Finish, Labelled, ModelRef, ToolCall, Usage};
     use crate::labels::Labels;
+    use crate::machine::CancelToken;
+    use crate::scripted::{Scripted, ScriptedHost};
+
+    fn locked_request() -> (FrameCtx, EffectCtx, ModelRequest) {
+        let frame = FrameStack::new(&Session::default(), 100).top().ctx.clone();
+        let cx = EffectCtx {
+            key: EffectKey {
+                frame: Arc::clone(&frame.path),
+                branch: Arc::from(""),
+                site: ([0; 32], 1),
+                occurrence: 0,
+            },
+            cancel: CancelToken::new(),
+            deadline: None,
+        };
+        let request = ModelRequest {
+            builtin: Arc::from("model.generate_refined"),
+            model: ModelRef(Arc::from("default")),
+            rendered: Arc::default(),
+            max_tokens: Some(100),
+            options: vec![(
+                Arc::from(bridge::REFINEMENT_OPTION),
+                Value::text(&"0".repeat(64)),
+            )],
+            schema: Some(Arc::from("{}")),
+            require_schema: true,
+            attempt: 0,
+            temperature: None,
+            logprobs: false,
+            raw: false,
+            secret: false,
+            thinking_cap: Some(0),
+        };
+        (frame, cx, request)
+    }
+
+    fn scripted_host(frame: &FrameCtx) -> Arc<ScriptedHost> {
+        let host = Arc::new(ScriptedHost::new(&frame.path, (*frame.scope).clone()));
+        host.claim_grammar();
+        host
+    }
+
+    fn run_locked(response: Scripted) -> Answer {
+        let (frame, cx, request) = locked_request();
+        let inner = scripted_host(&frame);
+        inner.script(response);
+        let guard = Guard::new(inner);
+        block_on(locked_model_future(&guard, frame, cx, request))
+    }
 
     #[test]
     fn locked_completion_records_stop_and_no_tool_calls() {
-        let response = ModelResponse {
-            text: Labelled::new("{}".to_owned(), Labels::NONE),
-            constrained: Some(Mechanism::Grammar),
-            ..ModelResponse::default()
-        };
-        let record = locked_model_answer(&response)
+        let response = Scripted::text("{}", Labels::NONE);
+        let record = run_locked(response)
             .result
             .expect("completed constrained reply");
         assert!(
@@ -202,19 +244,75 @@ mod tests {
     }
 
     #[test]
+    fn locked_completion_refuses_tool_calls_with_their_reported_cost() {
+        let response = Scripted {
+            usage: Some(Usage {
+                input_tokens: 11,
+                output_tokens: 5,
+                cost: 23,
+            }),
+            tool_calls: vec![ToolCall::new(
+                "tool-id",
+                "forbidden-tool",
+                Labelled::plain(r#"{"private":"arguments"}"#.to_owned()),
+            )],
+            ..Scripted::text("{}", Labels::NONE)
+        };
+        let (frame, cx, request) = locked_request();
+        let inner = scripted_host(&frame);
+        inner.script(response.clone()).script(response);
+        let guard = Arc::new(Guard::new(inner));
+        let answer = block_on(locked_model_future(
+            &guard,
+            frame.clone(),
+            cx.clone(),
+            request.clone(),
+        ));
+        assert!(matches!(
+            answer.result,
+            Err(HostError::ModelFailed { message })
+                if message.value == "locked generation did not finish normally without tool calls"
+        ));
+        assert_eq!(answer.actual.tokens, 16);
+        assert_eq!(answer.actual.cost, 23);
+        assert_eq!(answer.actual.model_calls, 1);
+        assert!(matches!(
+            block_on(guard.generate(frame, cx, request)),
+            Err(HostError::ModelFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn locked_generation_preserves_the_guard_secrecy_check() {
+        let (frame, cx, mut request) = locked_request();
+        let inner = scripted_host(&frame);
+        let guard = Guard::new(Arc::clone(&inner) as Arc<dyn Host>);
+        request.options.push((
+            Arc::from("opts"),
+            Value::text("secret").with_labels(Labels::source(0)),
+        ));
+        let answer = block_on(locked_model_future(&guard, frame, cx, request));
+        assert!(matches!(
+            answer.result,
+            Err(HostError::Denied { by: DeniedBy::Secrecy, .. })
+        ));
+        assert_eq!(answer.actual.model_calls, 0);
+        assert!(inner.model_calls().is_empty());
+    }
+
+    #[test]
     fn locked_completion_charges_usage_when_finish_is_invalid() {
         for finish in [Finish::MaxTokens, Finish::Cancelled, Finish::ToolCalls] {
-            let response = ModelResponse {
+            let response = Scripted {
                 finish,
-                constrained: Some(Mechanism::Grammar),
-                usage: Usage {
+                usage: Some(Usage {
                     input_tokens: 7,
                     output_tokens: 3,
                     cost: 2,
-                },
-                ..ModelResponse::default()
+                }),
+                ..Scripted::text("{}", Labels::NONE)
             };
-            let answer = locked_model_answer(&response);
+            let answer = run_locked(response);
             assert!(answer.result.is_err(), "unexpected success for {finish:?}");
             assert_eq!(answer.actual.tokens, 10);
             assert_eq!(answer.actual.cost, 2);

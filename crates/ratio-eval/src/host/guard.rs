@@ -23,7 +23,7 @@ use super::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
     EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
     ModelResponse, OpFamily, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation,
-    ToolOutcome,
+    ToolOutcome, Usage,
 };
 use crate::commitments::refinement::{self, BEGIN, COMMIT, Snapshot};
 use crate::frame::{FrameCtx, Location, check_within};
@@ -375,6 +375,29 @@ impl Guard {
             return Err(refusal(&format!("the hosted model `{}`", req.model.0)));
         }
         Ok(())
+    }
+
+    /// Generates a locked reply for the scheduler. Usage reported by the host is retained
+    /// when validation refuses its reply. Only a validated tape value crosses this boundary.
+    pub(crate) fn generate_locked(
+        &self,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        mut req: ModelRequest,
+    ) -> HostFuture<(Result<Value, HostError>, Option<Usage>)> {
+        if let Err(error) = self.check_model(&frame, &mut req) {
+            return Box::pin(async move { (Err(error), None) });
+        }
+        let reply = Arc::clone(&self.inner).generate(frame, cx, req);
+        Box::pin(async move {
+            match reply.await {
+                Ok(reply) => (
+                    super::bridge::locked_response_value(&reply),
+                    Some(reply.usage),
+                ),
+                Err(error) => (Err(error), None),
+            }
+        })
     }
 
     /// `model.count_tokens` of a conversation (an engine operation): a labelled conversation (or
