@@ -74,8 +74,10 @@ fn invalid(message: impl Into<String>) -> HostError {
 mod checkpoint;
 #[cfg(test)]
 mod clock_tests;
+mod golden_updates;
 mod ledger;
 
+use golden_updates::GoldenUpdates;
 use ledger::{Attempts, History, Kind};
 
 /// A scripted tool result (`eval.script_tool`).
@@ -135,7 +137,7 @@ pub struct TestingHost {
     p: Arc<Prepared>,
     files: TestFiles,
     update_golden: bool,
-    simulated_goldens: Option<Mutex<HashMap<String, String>>>,
+    golden_updates: Option<Mutex<GoldenUpdates>>,
     audit: Option<Arc<Attempts>>,
     prompt_history: Option<History>,
     replaying_prefix: AtomicBool,
@@ -187,7 +189,7 @@ impl TestingHost {
             p: Arc::clone(p),
             files,
             update_golden,
-            simulated_goldens: None,
+            golden_updates: None,
             audit: None,
             prompt_history: None,
             replaying_prefix: AtomicBool::new(false),
@@ -650,26 +652,23 @@ impl TestingHost {
     }
 
     /// `eval.golden(name, value)` in a test.
-    fn golden(&self, args: &[(Arc<str>, Value)]) -> Result<Value, HostError> {
+    fn golden(&self, key: &EffectKey, args: &[(Arc<str>, Value)]) -> Result<Value, HostError> {
         let name = arg(args, "name")
             .and_then(Value::as_text)
             .unwrap_or_default();
-        let value = files::normalise(
-            arg(args, "value")
-                .and_then(Value::as_text)
-                .unwrap_or_default(),
-        );
-        if let Some(goldens) = &self.simulated_goldens {
-            if !files::valid_name(name) || !matches!(&self.files, TestFiles::Disk { .. }) {
-                return Err(invalid("cannot simulate this golden update"));
-            }
-            lock(goldens).insert(name.to_owned(), value);
+        let value = arg(args, "value")
+            .and_then(Value::as_text)
+            .unwrap_or_default();
+        let write = || files::write_golden(&self.files, name, &files::normalise(value));
+        if let Some(updates) = &self.golden_updates {
+            lock(updates).apply(key, name, value, write)?;
             return Ok(Value::bool(true));
         }
         if self.update_golden {
-            files::write_golden(&self.files, name, &value)?;
+            write()?;
             return Ok(Value::bool(true));
         }
+        let value = files::normalise(value);
         let matched = match files::golden(&self.files, name)? {
             Some(expected) if expected == value => true,
             Some(expected) => {
@@ -727,7 +726,7 @@ impl TestingHost {
     }
 
     /// The engine operations a test answers itself; `None` for the rest.
-    fn own_operation(&self, op: &Operation) -> Option<Result<Value, HostError>> {
+    fn own_operation(&self, key: &EffectKey, op: &Operation) -> Option<Result<Value, HostError>> {
         if let Some(r) = self.headless_operation(op) {
             return Some(r);
         }
@@ -736,7 +735,7 @@ impl TestingHost {
             "eval.script_model" => self.script_model(args),
             "eval.script_tool" => self.script_tool(args),
             "eval.fixture" => self.fixture(args),
-            "eval.golden" => self.golden(args),
+            "eval.golden" => self.golden(key, args),
             // The testing host's tool set is the tools the test has scripted: a tool is there
             // once `eval.script_tool` names it (an empty list of results suffices), and no
             // other is. Deterministic, and set by the test alone.
@@ -1068,7 +1067,7 @@ impl Host for TestingHost {
         };
         self.start(&cx.key, kind);
         let answer = self
-            .own_operation(&op)
+            .own_operation(&cx.key, &op)
             .unwrap_or_else(|| self.inner.operation_answer(&frame, &op));
         if let Some(audit) = &self.audit {
             if question {
