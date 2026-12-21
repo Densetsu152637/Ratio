@@ -226,6 +226,7 @@ impl Machine {
             bases: vec![0],
             base: 0,
             mode: Mode::Done,
+            resuming: self.resuming,
             consts: self.consts.clone(),
             prompts: Vec::new(),
             heap: self.heap.clone(),

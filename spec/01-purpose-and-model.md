@@ -183,6 +183,14 @@ and replay compares it, so a divergence in an output-only effect is caught at th
 input-bearing effect or at the end of the turn. A tape recorded with `--ratio-tape-mode full`
 also holds a digest-only entry for each output-only effect, which replay checks where it happens.
 
+**Streaming a recording.** A host using `TapeHost::record_to` supplies a `TapeSink`. Ratio
+sends the header first, then lines in recording order, with each blob sent before its first
+reference. A sink acknowledges each line synchronously after it can survive process restart.
+The scheduler supplies an admission or issue line before starting the associated host call.
+If the sink rejects a line or recording reaches its size limit, Ratio sends no more lines to
+that sink and the turn continues. `TapeHost::resumable()` reports whether a sink has accepted
+the header and all streamed lines so far and the recording is neither headless nor truncated.
+
 **The turn sequence.** In record mode the tape host gives every **scheduling event** of a turn one
 number from a single turn-global sequence, in the order the events happen:
 
@@ -374,6 +382,15 @@ program.
 stage may instead **resume by replay**: re-run the entry with the recorded tape until the tape
 runs out, which rebuilds the interpreter state exactly, then continue live. This is possible
 only because of R3; it is listed in chapter 10 as an optional stage.
+
+The library can preflight a proposed resume from a version 10 journal prefix. It checks
+that the prefix has no end or truncation marker, matches the requested recording mode,
+and was recorded with its response bodies available. The same ledger and event checks
+apply as in complete replay, but an open admission, drain or cache wait may remain at
+the cut. Preflight refuses a turn whose wall cap is exhausted, using the greater of the
+host's elapsed time including downtime and the latest timed event on the tape. It
+reports the calls open at the cut and prepares the continuation in memory. Execution
+and the switch to live effects are gated on the scheduler's resume support.
 
 **Subagents.** A subagent spawned with a Ratio harness is an ordinary engine subagent
 (`docs/03-agent-engine.md#reactive-delegation`): it has a task id, events, an agent record and a

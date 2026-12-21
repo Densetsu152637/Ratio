@@ -96,7 +96,10 @@ pub use ratio_eval::host_tests;
 pub use ratio_eval::scripted::ScriptedHost;
 /// Stage 11a: the effect tape: record a turn, replay it verified against the tape alone.
 pub use ratio_eval::tape;
-pub use ratio_eval::tape::{RESUMES_TAPE_VERSIONS, TAPE_VERSION, TapeHost};
+pub use ratio_eval::tape::{
+    ApprovalResolution, InterruptedAnswer, RESUMES_TAPE_VERSIONS, Resolution, Resolver,
+    ResumeError, ResumeOptions, TAPE_VERSION, TapeHost, TapeSink,
+};
 pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 
 /// Stage 11b: `control`'s run time (`par_fold`, single-flight `cached`, `memo` and `once`),

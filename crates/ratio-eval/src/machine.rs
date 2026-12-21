@@ -97,6 +97,7 @@ pub struct Machine {
     bases: Vec<usize>,
     base: usize,
     mode: Mode,
+    resuming: bool,
     consts: Vec<Option<Value>>,
     prompts: Vec<Vec<Section>>,
     heap: Heap,

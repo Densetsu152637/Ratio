@@ -73,6 +73,7 @@ impl Machine {
             bases: Vec::new(),
             base: 0,
             mode: Mode::Done,
+            resuming: false,
             consts,
             prompts: Vec::new(),
             heap: Heap::with_limit(limits.heap),
@@ -286,6 +287,22 @@ impl Machine {
         }
     }
 
+    /// Tells the machine whether the scheduler is replaying a resume prefix.
+    pub(crate) fn set_resuming(&mut self, resuming: bool) {
+        self.resuming = resuming;
+    }
+
+    /// Releases a suspended frame after the scheduler crosses the replay barrier.
+    pub fn resume_frame_open(&mut self) {
+        if self.resuming {
+            return;
+        }
+        self.mode = match std::mem::replace(&mut self.mode, Mode::Done) {
+            Mode::FrameOpen(_, opening) => Mode::OpenFrame(opening),
+            mode => mode,
+        };
+    }
+
     /// Runs until the next checkpoint, effect, construct or the end.
     pub fn run(&mut self) -> Suspend {
         let arc = Arc::clone(&self.p);
@@ -299,7 +316,9 @@ impl Machine {
             if let Some(node) = self.fenced.take() {
                 return Suspend::Fence(node);
             }
-            if self.yield_due {
+            if self.yield_due
+                || (matches!(self.mode, Mode::OpenFrame(_)) && self.cancel.is_cancelled())
+            {
                 self.yield_due = false;
                 if let Some(suspend) = self.checkpoint() {
                     return suspend;
@@ -326,6 +345,13 @@ impl Machine {
                     self.frames.flush(self.steps);
                     return Suspend::Control(crate::control::ControlRequest(req));
                 }
+                Mode::FrameOpen(path, opening) => {
+                    self.credit.settle();
+                    self.frames.flush(self.steps);
+                    self.mode = Mode::FrameOpen(path.clone(), opening);
+                    return Suspend::FrameOpen(path);
+                }
+                Mode::OpenFrame(opening) => self.finish_open_frame(*opening),
                 Mode::Wait(w) => {
                     if let Some(suspend) = self.run_wait(w) {
                         return suspend;
