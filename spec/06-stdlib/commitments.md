@@ -94,3 +94,20 @@ Every `commitments` operation is an input-bearing effect: the request, with the 
 the interpreter added, is digested, and the host's answer is taped as the host gave it. In replay
 the program gets the same `Commitment` values without asking a host, and a request that differs
 (a changed key, statement or epoch) diverges.
+
+## Model refinement receipts
+
+Phase-one `model.generate_as` refinement uses a separate host-attested receipt protocol; it is
+not a `commitments` write and does not expose a tool. After projecting the free fields, the host
+resolves the literal selectors against an authoritative snapshot and returns a receipt bound to
+the frame, effect identity, selected fields and targets, and the historical snapshot request
+digest. The constrained model request is bound to the locked model specification and exact
+snapshot object schema. Its decoded replacements and the historical journal outcome are also
+bound to the receipt.
+
+The host must authenticate a successful journal result before any `Superseded` result is
+returned. Replacement writes use atomic compare-and-set; if every selected value is kept, no
+write occurs. A result may be replayed only from the recorded receipt and journal outcome for
+the same request. Replay never falls through to a live host operation, including lenient replay.
+The runtime path is still under integration, so this describes the intended phase-one contract,
+not a claim of live availability.

@@ -14,6 +14,35 @@ a hosted model without a configured price is refused under a cost cap.
 | --- | --- | --- | --- | --- |
 | `model.generate` | `(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str>` | Renders `p` (chapter 05) into a request of its own, without touching any conversation, and returns the reply text | `ModelFailed`, `Timeout`, `Invalid` (empty prompt) | `model ×1` |
 | `model.generate_as` | `<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T>` | Structured generation against `T`'s schema, using the strongest mechanism the backend has, then validation; repairs up to `opts.repairs` (default 2). A `Quote` in `T` is checked against the prompt's evidence (`opts.quote`; chapter 05, "Quoted fields") | `SchemaMismatch`, `ModelFailed`, `Invalid` (a `Quote` in `T` with no evidence to check it against, or a bad `opts.quote`) | `model ×1..1+repairs` |
+
+### Host-attested refinement (phase one)
+
+`model.generate_as::<T>(p, refine: {field: selector, ...})` can ask the host to
+resolve selected fields against an authoritative snapshot. The argument is named and
+may follow `p` and `opts`; there is no positional third argument. The piped form is
+`p |> model.generate_as::<T>(refine: {field: selector, ...})`. `T` must be a concrete
+record. The literal `refine` record is nonempty and has unique explicit field names;
+each selected name must identify a required, top-level, nonsecret field of `T`.
+
+Selectors are literal prelude values, for example
+`RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } }`, or the
+corresponding `RefineTarget.Path` / `RefineTarget.Identifier`. Each target is an
+explicit `KeyTarget.Key` with a nonempty constant name, and targets cannot repeat.
+Computed, spread, or aliased selectors are refused. Decision fields must be `Int`
+or a unit enum with at least two variants; Path and Identifier fields must be `Str`.
+Unsupported field types, including `Quote` fields, fail before any effect.
+
+The result marks selected fields as `Locked<F>` and leaves all other fields subject
+to the usual untrusted result labels. `Locked<F>` is the nominal enum
+`Kept { value: F } | Superseded { value: Untrusted<F>, basis: Untrusted<[Str]> }`.
+`Kept` means the host confirmed the generated value equals its snapshot; `Superseded`
+contains the model's replacement and evidence basis. Programs extract either case by
+matching the enum. It has no constructors and is not a schema encoding accepted from
+the model: the host and interpreter create it after resolving the request. This form
+offers no tools and is a separate structured call, not conversation or tool dispatch.
+
+This contract is in integration; phase M8 remains held. It does not change ordinary
+generation, and documentation here makes no claim of live runtime availability.
 | `model.generate_rated` | `<T>(p: Prompt, opts: GenOpts = {}) -> Rated<T>` | `model.generate_as::<T>` with log probabilities asked: `{ value: Untrusted<T>, confidence?: Float, model: Str, usage: Usage, attempts: Int }`. `confidence` is the length-normalised probability `exp(mean logprob)` over the tokens of the reply that validated (repairs' tokens excluded); for a unit-only enum `T` it is the label confidence of `model.classify` (below); `none` when the reply has no usable tokens. `model` is the resolved model (from the user's model table, trusted); `usage` sums every call, repairs included (`cached_tokens` 0, `reasoning_tokens` none and `duration` 0 s, which the host does not report); `attempts` counts the calls. `quotes` is present when `T` holds a `Quote` and says what its check did to the reply that was returned (chapter 05, "Quoted fields") | `SchemaMismatch`, `ModelFailed`, `Invalid` (as `generate_as`) | `model ×1..1+repairs` |
 | `model.generate_n` | `(p: Prompt, n: Int, opts: GenOpts = {}) -> [Untrusted<Str>]` | `n` independent samples (the backend's `n` when it supports it, else `n` calls run in parallel within the frame's width); results in sample order. Temperature defaults to 0.8 when the frame sets none | `ModelFailed` (any sample), `Invalid` (`n` < 1 or > 64) | `model ×n` |
 | `model.complete` | `(text: Str, opts: GenOpts = {}) -> Untrusted<Str>` | Raw text completion without a chat template, for endpoints with a completions route (local llama.cpp, vLLM). A raw completion has no channel separation, so its text is an instruction position: trusted text only | `Unsupported`, `ModelFailed` | `model ×1` |
