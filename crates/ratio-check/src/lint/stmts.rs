@@ -74,11 +74,15 @@ impl Checker<'_> {
         let f = self.ex(st, value);
         Self::bind(st, pattern.span, f);
         self.bind_fn_value(st, pattern.span, value);
-        if st.collect
-            && matches!(pattern.kind, PatternKind::Name(_))
+        if matches!(pattern.kind, PatternKind::Name(_))
             && let Some(local) = self.pattern_local(st, pattern.span)
         {
-            self.remember_gate_binding(st, local, value);
+            if st.collect {
+                self.remember_gate_binding(st, local, value);
+            }
+            if self.is_gate_round(st, value) {
+                st.gate_round_records.insert(local);
+            }
         }
         if matches!(pattern.kind, PatternKind::Name(_))
             && let Some(m) = self.maker_call(st, value)

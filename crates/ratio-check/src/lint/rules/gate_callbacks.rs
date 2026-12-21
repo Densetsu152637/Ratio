@@ -17,7 +17,7 @@ mod specialize;
 
 type Bits = (Dep, Dep);
 
-/// Additional work in one reporting walk. Exhaustion conservatively counts as stated.
+/// Additional work in one reporting walk. Exhaustion leaves the gate's result unknown.
 const MAX_GATE_VISITS: usize = 4_096;
 const MAX_GATE_CAPTURE_BYTES: usize = 128 * 1024;
 
@@ -41,26 +41,22 @@ pub(in crate::lint) enum GateValue {
 #[derive(Clone, Copy, Default, Eq, Hash, PartialEq)]
 struct GateInput {
     param: Option<Bits>,
-    /// The round counter's original flow before the score was joined into the parameter.
-    counter: Option<Bits>,
+    /// A stated field can be the optional score, but the round counter is engine-computed.
+    clean_counter: bool,
 }
 
 impl GateInput {
     fn from_param(param: Bits) -> Self {
         Self {
             param: Some(param),
-            counter: None,
+            clean_counter: false,
         }
     }
 
-    fn with_score(self, score: Flow) -> Self {
-        if score.choice().is_empty() {
-            return self;
-        }
-        let (s, q) = self.param.unwrap_or((Dep::STATED, Dep::STATED));
+    fn stopping_round(score: Flow) -> Self {
         Self {
-            param: Some((s | score.s, q | score.q)),
-            counter: Some((s, q)),
+            param: Some(score.bits()),
+            clean_counter: !score.choice().is_empty(),
         }
     }
 }
@@ -113,10 +109,22 @@ impl Checker<'_> {
             return;
         };
         let mut memo = std::mem::take(&mut st.gate_memo);
-        let input = self.gate_input(st, call, (builtin, name, field), row, &mut memo);
-        let flow = self.gate_argument_result(st, arg, GateQuery { field, input }, &mut memo);
+        let flow = if st.unsettled {
+            None
+        } else {
+            self.gate_input(st, call, (builtin, name, field), row, &mut memo)
+                .and_then(|input| {
+                    self.gate_argument_result(st, arg, GateQuery { field, input }, &mut memo)
+                })
+        };
         st.gate_memo = memo;
-        st.stated_callbacks.insert(Key::from(arg.span), stated(flow));
+        let key = Key::from(arg.span);
+        if let Some(flow) = flow {
+            st.stated_callbacks.insert(key, stated(flow));
+        } else {
+            st.gate_budget_exhausted = true;
+            st.stated_callbacks.remove(&key);
+        }
     }
 
     fn gate_input(
@@ -126,7 +134,7 @@ impl Checker<'_> {
         (builtin, name, field): ((&str, &str), &str, Option<&str>),
         row: Option<Row>,
         memo: &mut GateMemo,
-    ) -> GateInput {
+    ) -> Option<GateInput> {
         let from_row = match row {
             Some(Row::Callbacks(callbacks, _)) => callbacks
                 .iter()
@@ -137,21 +145,25 @@ impl Checker<'_> {
             _ => GateInput::default(),
         };
         match builtin {
-            ("think", "best_of") => gate_argument(call, "sample").map_or(from_row, |arg| {
+            ("think", "best_of") => gate_argument(call, "sample").map_or(Some(from_row), |arg| {
                 let query = GateQuery {
                     field: None,
                     input: GateInput::default(),
                 };
-                GateInput::from_param(self.gate_argument_result(st, arg, query, memo).bits())
+                self.gate_argument_result(st, arg, query, memo)
+                    .map(|sample| GateInput::from_param(sample.bits()))
             }),
-            ("think", "until") => gate_argument(call, "score").map_or(from_row, |arg| {
-                let query = GateQuery {
-                    field: None,
-                    input: from_row,
-                };
-                from_row.with_score(self.gate_argument_result(st, arg, query, memo))
-            }),
-            _ => from_row,
+            ("think", "until") => gate_argument(call, "score")
+                .map_or(Some(Flow::CLEAN), |arg| {
+                    let query = GateQuery {
+                        field: None,
+                        input: from_row,
+                    };
+                    self.gate_argument_result(st, arg, query, memo)
+                })
+                .map(GateInput::stopping_round),
+            ("think", "refine") => Some(GateInput::stopping_round(Flow::CLEAN)),
+            _ => Some(from_row),
         }
     }
 
@@ -161,7 +173,10 @@ impl Checker<'_> {
         arg: &Expr,
         query: GateQuery,
         memo: &mut GateMemo,
-    ) -> Flow {
+    ) -> Option<Flow> {
+        if memo.visits_left == 0 {
+            return None;
+        }
         let value = self.gate_value(arg, 0, &mut memo.capture_bytes);
         self.gate_result(st, &value, query, 0, memo)
     }
@@ -248,27 +263,21 @@ impl Checker<'_> {
         query: GateQuery,
         depth: usize,
         memo: &mut GateMemo,
-    ) -> Flow {
+    ) -> Option<Flow> {
         if depth >= self.max_depth || memo.visits_left == 0 {
-            return Flow::stated(false);
+            return None;
         }
         memo.visits_left -= 1;
         match value {
-            GateValue::Absent => Flow::CLEAN,
+            GateValue::Absent => Some(Flow::CLEAN),
             GateValue::Closure { key, body } => {
                 self.gate_closure_result(st, *key, body.as_deref(), query.input, memo)
             }
             GateValue::Named(span) => self.gate_named_result(st, *span, query, depth + 1, memo),
-            GateValue::List(items) => {
-                let mut flow = Flow::CLEAN;
-                for item in items {
-                    if memo.visits_left == 0 {
-                        return Flow::stated(false);
-                    }
-                    flow |= self.gate_result(st, item, query, depth + 1, memo);
-                }
-                flow
-            }
+            GateValue::List(items) => items.iter().try_fold(Flow::CLEAN, |acc, item| {
+                self.gate_result(st, item, query, depth + 1, memo)
+                    .map(|flow| acc | flow)
+            }),
             GateValue::Record { fields, spread } => {
                 if let Some((_, value)) = fields.iter().find(|(name, _)| Some(*name) == query.field) {
                     let query = GateQuery {
@@ -277,12 +286,12 @@ impl Checker<'_> {
                     };
                     self.gate_result(st, value, query, depth + 1, memo)
                 } else {
-                    spread.as_deref().map_or(Flow::CLEAN, |value| {
+                    spread.as_deref().map_or(Some(Flow::CLEAN), |value| {
                         self.gate_result(st, value, query, depth + 1, memo)
                     })
                 }
             }
-            GateValue::Unknown => Flow::stated(false),
+            GateValue::Unknown => None,
         }
     }
 
@@ -293,20 +302,20 @@ impl Checker<'_> {
         query: GateQuery,
         depth: usize,
         memo: &mut GateMemo,
-    ) -> Flow {
+    ) -> Option<Flow> {
         if let Some(Res::Local(local)) = self.table_of(st.module).res.get(&Key::from(span))
             && let Some(value) = st.gate_bindings.get(local)
         {
             let key = (*local, query);
             if let Some(known) = memo.bindings.get(&key) {
-                return *known;
+                return Some(*known);
             }
-            let flow = self.gate_result(st, value, query, depth, memo);
+            let flow = self.gate_result(st, value, query, depth, memo)?;
             memo.bindings.insert(key, flow);
-            flow
+            Some(flow)
         } else {
             let params = query.input.param.as_ref().map(std::slice::from_ref);
-            self.cb_named_result(st, span, params)
+            Some(self.cb_named_result(st, span, params))
         }
     }
 }

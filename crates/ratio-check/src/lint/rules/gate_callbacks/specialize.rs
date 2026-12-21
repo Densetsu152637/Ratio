@@ -19,36 +19,34 @@ impl Checker<'_> {
         body: Option<&Expr>,
         input: GateInput,
         memo: &mut GateMemo,
-    ) -> Flow {
+    ) -> Option<Flow> {
         if !st.closure_flow.contains_key(&key) {
-            return Flow::stated(false);
+            return None;
         }
         let Some(param) = input.param else {
-            return Self::cb_closure_result(st, key);
+            return Some(Self::cb_closure_result(st, key));
         };
-        if input.counter.is_none()
+        if !input.clean_counter
             && st.cb_params.get(&key).and_then(|params| params.first()) == Some(&param)
         {
-            return Self::cb_closure_result(st, key);
+            return Some(Self::cb_closure_result(st, key));
         }
         let cache_key = (key, input);
         if let Some(known) = memo.closures.get(&cache_key) {
-            return *known;
+            return Some(*known);
         }
-        let Some(body) = body.filter(|_| !st.unsettled && memo.walks_left > 0) else {
-            return Flow::stated(false);
-        };
+        let body = body.filter(|_| memo.walks_left > 0)?;
         let mut scratch = gate_state(st, key);
         scratch.cb_known.insert(key);
         scratch.cb_params.insert(key, vec![param]);
-        if let Some((s, q)) = input.counter
+        if input.clean_counter
             && let Some(local) = self.round_param(st, body)
         {
-            scratch.gate_round_counter = Some((local, Flow { d: false, s, q }));
+            scratch.gate_round_records.insert(local);
         }
-        let flow = self.walk_gate_closure(&mut scratch, body, key, &mut memo.walks_left);
+        let flow = self.walk_gate_closure(&mut scratch, body, key, &mut memo.walks_left)?;
         memo.closures.insert(cache_key, flow);
-        flow
+        Some(flow)
     }
 
     fn walk_gate_closure(
@@ -57,7 +55,7 @@ impl Checker<'_> {
         body: &Expr,
         key: (usize, usize),
         walks_left: &mut usize,
-    ) -> Flow {
+    ) -> Option<Flow> {
         for _ in 0..MAX_ROUNDS {
             if *walks_left == 0 {
                 break;
@@ -66,10 +64,10 @@ impl Checker<'_> {
             scratch.changed_s = false;
             self.ex(scratch, body);
             if !scratch.changed_s {
-                return Self::cb_closure_result(scratch, key);
+                return Some(Self::cb_closure_result(scratch, key));
             }
         }
-        Flow::stated(false)
+        None
     }
 
     fn round_param(&self, st: &St<'_>, body: &Expr) -> Option<LocalId> {
