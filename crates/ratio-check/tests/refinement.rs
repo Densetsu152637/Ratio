@@ -1,8 +1,6 @@
 //! Behavioural coverage for R-HL/S9 constrained generation.
 use ratio_check::{Checked, Code};
-use ratio_names::{
-    Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
-};
+use ratio_names::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
 
 fn check(source: &str) -> Checked {
     let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
