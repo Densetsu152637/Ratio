@@ -10,6 +10,9 @@ use super::{
 use crate::host::{Host, HostError, WallClock};
 use crate::scripted::ScriptCheckpoint;
 
+#[cfg(test)]
+mod prompt_tests;
+
 #[derive(Clone)]
 pub(super) struct Checkpoint {
     pub(super) attempts: History,
