@@ -112,6 +112,57 @@ fn trust_after_reviews(p: Prompt) -> Result<Str> {
 }
 
 #[test]
+fn uncalled_function_body_guards_only_its_own_effect() {
+    let source = r#"
+fn write_without_calling(p: Prompt, file: Str) -> () {
+  let body_review = result(|| model.generate(p))
+  let _ = fn() -> () {
+    let _ = body_review?
+    let _ = tools.write_file(file, "inside")
+  }
+  let _ = tools.write_file(file, "outside")
+}
+"#;
+
+    let checked = check(source);
+    assert_guard_warning(
+        &checked,
+        Code::ModelGuard,
+        last_key(source, r#"tools.write_file(file, "inside")"#),
+    );
+    assert_eq!(
+        checked.tables[0].model_guard_spans,
+        HashSet::from([last_key(source, "body_review?")])
+    );
+}
+
+#[test]
+fn uncalled_function_default_does_not_guard_outer_trust() {
+    let source = r#"
+fn trust_after_outer_review(p: Prompt) -> Result<Str> {
+  let outer_review = result(|| model.generate(p))
+  let default_review = result(|| model.generate(p))
+  result(|| {
+    let note = outer_review?
+    let _ = fn(value: Untrusted<Str> = default_review?) -> Untrusted<Str> { value }
+    trust(note, because: "outer review passed")
+  })
+}
+"#;
+
+    let checked = check(source);
+    assert_guard_warning(
+        &checked,
+        Code::ModelTrust,
+        last_key(source, r#"trust(note, because: "outer review passed")"#),
+    );
+    assert_eq!(
+        checked.tables[0].model_guard_spans,
+        HashSet::from([last_key(source, "outer_review?")])
+    );
+}
+
+#[test]
 fn choices_record_formalise_calls_and_unreassigned_locals() {
     let source = r"
 fn compare(p: Prompt) -> (Int, Int, Int) {
