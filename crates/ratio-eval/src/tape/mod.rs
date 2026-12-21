@@ -1834,7 +1834,7 @@ pub trait Tape: Send + Sync {
         ))
     }
 
-    /// Peeks at a reservation's recorded completion without consuming it.
+    /// Peeks at the latest admission's completion without consuming it.
     fn prefix_completed(&self, key: &str) -> Option<Amounts> {
         let _ = key;
         None
@@ -2138,9 +2138,9 @@ struct Loaded {
     /// The parsed sequence number of each event.
     event_sequences: Vec<u64>,
     admissions: HashMap<String, Decision>,
-    /// What each admission held and each completion charged, by key: what a replay holds and
-    /// charges on its own ledgers.
+    /// What the latest admission held, by reservation key.
     held: HashMap<String, Amounts>,
+    /// What that admission charged, if it completed.
     completed: HashMap<String, Amounts>,
     /// The frame (or cascade node) each admission and refusal names, by key.
     admitted_in: HashMap<String, String>,
@@ -4443,6 +4443,7 @@ fn index_ledger(l: &mut Loaded, ev: &Event) {
             l.admissions.insert(key.clone(), Decision::Admit(*max));
             l.admitted_in.insert(key.clone(), frame.clone());
             l.held.insert(key.clone(), held.0);
+            l.completed.remove(key);
         }
         Event::Complete { key, actual } => {
             l.completed.insert(key.clone(), actual.0);

@@ -1703,9 +1703,12 @@ impl Scheduler {
 
     /// What a completion under `key` charges: `live`, what the call reported (record, or no
     /// tape); in replay, what the tape recorded, whatever the replaying host reports (its
-    /// replayed answers carry no usage). A completion the tape does not have diverges.
+    /// replayed answers carry no usage). A plain replay diverges on a missing completion.
+    /// During resume, recording the completion consumes the prefix line or buffers it
+    /// if the cut fell before it.
     pub(super) fn charged(&self, key: &str, live: Amounts) -> Amounts {
         match self.tape.as_ref().filter(|t| t.replaying()) {
+            Some(t) if t.resuming() => t.prefix_completed(key).unwrap_or(live),
             Some(t) => t.completed_named(key).unwrap_or(live),
             None => live,
         }

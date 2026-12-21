@@ -141,7 +141,8 @@ impl TapeHost {
         let Some(loaded) = self.loaded().filter(|_| self.resume.is_some()) else {
             return;
         };
-        // Consume every stage event for this call, including give-backs before the last wait.
+        // Leave completions to charge restoration, refusal give-backs, and settlement.
+        // A zero completion can be a terminal charge as well as an earlier give-back.
         for event in &loaded.events {
             match event {
                 Event::Admit { key: item, .. } | Event::Refuse { key: item, .. }
@@ -156,11 +157,6 @@ impl TapeHost {
                 }
                 Event::Wait { key: item } if open::base(item) == key => {
                     self.consume("wait", item, |_| true);
-                }
-                Event::Complete { key: item, actual }
-                    if open::base(item) == key && actual.0 == crate::frame::Amounts::default() =>
-                {
-                    self.consume("complete", item, |candidate| matches!(candidate, Event::Complete {actual, ..} if actual.0 == crate::frame::Amounts::default()));
                 }
                 _ => {}
             }
@@ -340,12 +336,15 @@ fn historical_charges<'a>(
 ) -> Vec<(usize, &'a str, crate::frame::Amounts)> {
     let mut later_admission = std::collections::HashSet::new();
     let mut completions = std::collections::HashMap::new();
-    let mut before_reissue = false;
+    let mut earlier_attempt = false;
     let mut charges = Vec::new();
     for (index, event) in events.iter().enumerate().rev() {
         match event {
             Event::Interrupted { key: named, how } if named == key && how == "reissued" => {
-                before_reissue = true;
+                earlier_attempt = true;
+            }
+            Event::Wait { key: named } if open::base(named) == key => {
+                earlier_attempt = true;
             }
             Event::Complete { key: named, actual } if open::base(named) == key => {
                 completions.insert(named.as_str(), (index, actual.0));
@@ -355,7 +354,7 @@ fn historical_charges<'a>(
                 // An interrupted hold can be settled after the reissue marker. Use its
                 // matching Admit's position to identify the attempt that incurred the charge.
                 if let Some((index, actual)) = completions.remove(named.as_str())
-                    && (include_latest || before_reissue || earlier_admission)
+                    && (include_latest || earlier_attempt || earlier_admission)
                 {
                     charges.push((index, named.as_str(), actual));
                 }
