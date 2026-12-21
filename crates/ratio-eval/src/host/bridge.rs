@@ -806,7 +806,10 @@ mod tests {
 
     #[test]
     fn refinement_operations_have_private_arguments_and_commit_drains() {
-        for (builtin, expected) in [(BEGIN, &["fields"][..]), (COMMIT, &["receipt", "answer"][..])] {
+        for (builtin, expected) in [
+            (BEGIN, &["fields"][..]),
+            (COMMIT, &["receipt", "answer"][..]),
+        ] {
             let req = effect(
                 builtin,
                 expected.iter().map(|_| Some(Value::unit())).collect(),

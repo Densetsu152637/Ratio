@@ -319,7 +319,12 @@ pub(crate) trait Job: Send + std::fmt::Debug {
     fn start(&mut self, cx: &mut Cx<'_>, c: &Ctx) -> Result<Next, RtError>;
     fn reply(&mut self, cx: &mut Cx<'_>, c: &Ctx, r: Reply) -> Result<Next, RtError>;
     /// An authenticated refinement snapshot from the host.
-    fn began(&mut self, _cx: &mut Cx<'_>, c: &Ctx, _started: VerifiedBegin) -> Result<Next, RtError> {
+    fn began(
+        &mut self,
+        _cx: &mut Cx<'_>,
+        c: &Ctx,
+        _started: VerifiedBegin,
+    ) -> Result<Next, RtError> {
         Err(util::invalid(
             c,
             "an unexpected refinement begin",

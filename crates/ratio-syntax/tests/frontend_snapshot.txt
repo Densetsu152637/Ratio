@@ -2517,6 +2517,13 @@ eval/lists-are-persistent.ratio@1/3 tokens=b7d6a0a988b5b774 tree=45c21c79bd797ea
 eval/lists-are-persistent.ratio@2/3 tokens=99c0403533bd84a3 tree=41d582ca6c0918a2 dump=91e8ccc4c8b4ee7c print=d4ad78f888f90646
   lex L0014 Span { start: 112, end: 112, line: 2, col: 48, end_line: 2, end_col: 48 } `{` is never closed
   parse L0014 Span { start: 112, end: 112, line: 2, col: 48, end_line: 2, end_col: 48 } `{` is never closed
+eval/loop-guard.ratio tokens=63f312b78c365e9c tree=d60b30a404bc147e dump=c50411b9ca713a5e print=93eb68b3d924dd12
+eval/loop-guard.ratio@1/3 tokens=14535057f8b7fba5 tree=e6b6bb7f06474b61 dump=a6fa309a4bc144db print=cbf29ce484222325
+eval/loop-guard.ratio@2/3 tokens=0c5d7ffbd55215c4 tree=a807594ab69e3928 dump=b29ec6677a2d0470 print=a8f27915907b6ffd
+  lex L0014 Span { start: 500, end: 500, line: 9, col: 3, end_line: 9, end_col: 3 } `[` is never closed
+  lex L0014 Span { start: 463, end: 463, line: 7, col: 21, end_line: 7, end_col: 21 } `{` is never closed
+  parse L0014 Span { start: 463, end: 463, line: 7, col: 21, end_line: 7, end_col: 21 } `{` is never closed
+  parse L0014 Span { start: 500, end: 500, line: 9, col: 3, end_line: 9, end_col: 3 } `[` is never closed
 eval/loops.ratio tokens=b8263177cfbac7cc tree=3c211a74eea657e8 dump=2539fea34e69e5ae print=e526a8e655f468e4
 eval/loops.ratio@1/3 tokens=d9c34f736d29140c tree=fb7ae30c5ff41f26 dump=79e8414c05de588d print=5d263bb9eb74c89b
   lex L0014 Span { start: 82, end: 82, line: 2, col: 45, end_line: 2, end_col: 45 } `{` is never closed
@@ -5842,6 +5849,10 @@ types/ok-shadow-passage.ratio tokens=a7880e8335a45e89 tree=cbfb9923b9419051 dump
 types/ok-shadow-passage.ratio@1/3 tokens=3e190565d48e0c41 tree=90c06ce96580fe53 dump=a6fa309a4bc144db print=cbf29ce484222325
 types/ok-shadow-passage.ratio@2/3 tokens=df140e38577fa4a3 tree=b30864f5ecc9d2a0 dump=2f3f39afe7ab76bb print=3a5aabf62c7835f9
   parse P0001 Span { start: 207, end: 207, line: 7, col: 14, end_line: 7, end_col: 14 } expected `{` starting the variants of an enum, found the end of the line
+types/ok-stream-loop-guard.ratio tokens=367c9bb4015a2fcb tree=0f5e06c762460231 dump=b9d354f4694e1dc7 print=d450951945c04abe
+types/ok-stream-loop-guard.ratio@1/3 tokens=c62ca03172f2a245 tree=e2e5740b19eca373 dump=a6fa309a4bc144db print=cbf29ce484222325
+types/ok-stream-loop-guard.ratio@2/3 tokens=8f296360100f9330 tree=2bc2de194cd68244 dump=08be6335205ae4e8 print=2328a1815db41cc6
+  parse P0001 Span { start: 263, end: 263, line: 6, col: 20, end_line: 6, end_col: 20 } expected `{` starting a block, found the end of the file
 types/options.ratio tokens=7787b42a1f4bd565 tree=37447de7762e90b8 dump=2a7fa811f6abad0e print=af04b1941263f67d
 types/options.ratio@1/3 tokens=3a9b574514e62981 tree=2d5e27669c3c4ab9 dump=3a449d03b41d5674 print=8ed6223b38238d4f
   parse P0001 Span { start: 174, end: 175, line: 13, col: 23, end_line: 13, end_col: 24 } expected `{` starting a block, found `-`

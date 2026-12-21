@@ -14,7 +14,7 @@ host-owned turn, frame and exact effect, checks exact targets and performs an at
 compare-and-set. This is an API and runtime contract; it records no model experiment or training.
 
 **Changes in draft 0.53.** The `commitments` primitive (R-HL/S8): shared findings, decisions and
-questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins (522 in all);
+questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins (523 in all);
 no new checker code (`C0058` covers a stated key target); `TAPE_VERSION` stays 10 and the IR
 version 2.
 
@@ -33,6 +33,15 @@ version 2.
   prelude grew, so closure and program hashes (and with them suite scorer hashes) change, as for
   any standard-library addition; a `Sees` record holds one more optional field (24 bytes more
   heap where a program builds one).
+
+**Also in draft 0.53.** A loop guard for visible text (R-RT/LOOPV): `think.loop_guard(n, k)`, a
+pure built-in whose result is a function for `model.stream`'s `until`. The loop guard adds no grammar, host, tape or IR change.
+
+- Chapter 06, *think*, *The loop detector*: the one definition of a text loop (words, windows, the
+  trailing n-gram holding `k` times anywhere in the text), evaluated incrementally against the stream's own text buffer, with charges for scanned bytes
+  and exact window checks; LOOP-GUARD (Imperium-AI #523) is a separate
+  tool-call rule.
+- **Compatibility.** Additive: `think.loop_guard` is a new name; no existing program changes.
 
 **Changes in draft 0.52.** The Lite dialect (R-HL/S10A): `meta { dialect: lite }` admits 40
 built-ins and refuses every other with the new checker code `C0065`; `ratio doc --dialect lite`

@@ -46,7 +46,11 @@ pub(super) fn refinement_job(c: &Ctx) -> Result<Box<dyn Job>, RtError> {
     let labels = util::args_labels(&c.args);
     let ([base, _], [Some(prompt), opts, Some(_)]) = (c.type_args.as_slice(), c.args.as_slice())
     else {
-        return Err(util::invalid(c, "invalid refinement call arguments", labels));
+        return Err(util::invalid(
+            c,
+            "invalid refinement call arguments",
+            labels,
+        ));
     };
     let quote_options = opts.as_ref().and_then(|opts| opts.field("quote"));
     if quote::holds_quote(&c.p, *base) || quote_options.is_some_and(|value| !value.is_none()) {

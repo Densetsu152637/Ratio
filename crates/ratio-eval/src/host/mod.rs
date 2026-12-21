@@ -63,8 +63,8 @@ pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_scrip
 pub(crate) use tools::read_results as tools_read_results;
 pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, answered_in, tool_calls_in};
 
-pub use crate::frame::Structured;
 use crate::commitments::refinement::Snapshot;
+pub use crate::frame::Structured;
 use crate::frame::{Card, FrameCtx, Location};
 use crate::labels::Labels;
 use crate::machine::CancelToken;

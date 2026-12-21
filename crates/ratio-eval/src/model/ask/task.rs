@@ -190,7 +190,10 @@ impl ModelTask {
     }
 
     fn refinement_host(&mut self, step: HostStep) -> Result<TaskStep, RtError> {
-        self.st = match (&*step.builtin, self.is_refinement() && step.site == self.c.site) {
+        self.st = match (
+            &*step.builtin,
+            self.is_refinement() && step.site == self.c.site,
+        ) {
             (BEGIN, true) => St::BeginningRefinement,
             (COMMIT, true) => St::CommittingRefinement,
             _ => {

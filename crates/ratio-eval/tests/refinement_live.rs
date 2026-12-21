@@ -46,8 +46,7 @@ fn mixed() -> { count: Locked<Int>, mode: Locked<Mode>, note: Untrusted<Str> } {
 
 const KEEP: &str = r#"{"count":4,"mode":"fast"}"#;
 const FREE: &str = r#"{"note":"Use the tested setting."}"#;
-const REPLACE: &str =
-    r#"{"count":4,"mode":{"supersede_value":"careful","basis":["tool:report"]}}"#;
+const REPLACE: &str = r#"{"count":4,"mode":{"supersede_value":"careful","basis":["tool:report"]}}"#;
 
 const KEPT_RESULT: &str =
     r#"{"count":{"kind":"kept","value":4},"mode":{"kind":"kept","value":"fast"}}"#;
@@ -89,7 +88,11 @@ fn all_locked_generates_once_and_kept_values_do_not_write() {
     assert_returned(&program, &finished, KEPT_RESULT);
     assert_eq!(host.store().journal().len(), initial);
     let trace = host.seen();
-    let [Seen::Begin(begin), Seen::VerifyBegin(verified), Seen::Locked(locked)] = trace.as_slice()
+    let [
+        Seen::Begin(begin),
+        Seen::VerifyBegin(verified),
+        Seen::Locked(locked),
+    ] = trace.as_slice()
     else {
         panic!("expected begin, verification and one locked model call: {trace:?}");
     };
@@ -257,9 +260,16 @@ fn assert_mixed_requests(host: &RefinementHost) {
     assert!(free.schema.is_none());
     assert_eq!(free.thinking_cap, Some(512));
     assert_eq!(digest_option(free), None);
-    assert!(free.options.iter().all(|(name, _)| name.as_ref() != "refine"));
+    assert!(
+        free.options
+            .iter()
+            .all(|(name, _)| name.as_ref() != "refine")
+    );
     let free_text = request_text(&free.rendered);
-    assert!(free_text.contains(r#""note":{"type":"string"}"#), "{free_text}");
+    assert!(
+        free_text.contains(r#""note":{"type":"string"}"#),
+        "{free_text}"
+    );
     assert!(!free_text.contains(r#""count":"#), "{free_text}");
     assert!(!free_text.contains(r#""mode":"#), "{free_text}");
     assert!(!free_text.contains(CITATION), "{free_text}");
@@ -269,7 +279,12 @@ fn assert_mixed_requests(host: &RefinementHost) {
 fn assert_locked(request: &ModelRequest, citation: &str) {
     assert_eq!(request.thinking_cap, Some(0));
     assert!(request.require_schema);
-    assert!(request.options.iter().all(|(name, _)| name.as_ref() != "refine"));
+    assert!(
+        request
+            .options
+            .iter()
+            .all(|(name, _)| name.as_ref() != "refine")
+    );
     let digest = digest_option(request).expect("snapshot digest on the locked request");
     assert_eq!(digest.len(), 64);
     let schema = request.schema.as_deref().expect("locked schema");
@@ -305,12 +320,18 @@ fn assert_replacement(host: &RefinementHost, initial: usize) {
 }
 
 fn assert_row(row: &Value, key: &str, status: &str, epoch: i64) {
-    assert_eq!(row.field("key").as_ref().and_then(Value::as_text), Some(key));
+    assert_eq!(
+        row.field("key").as_ref().and_then(Value::as_text),
+        Some(key)
+    );
     assert_eq!(
         row.field("status").as_ref().and_then(Value::as_text),
         Some(status)
     );
-    assert_eq!(row.field("epoch").and_then(|value| value.as_int()), Some(epoch));
+    assert_eq!(
+        row.field("epoch").and_then(|value| value.as_int()),
+        Some(epoch)
+    );
 }
 
 fn assert_locked_record(tape: &str, key: &EffectKey) {

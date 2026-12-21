@@ -47,7 +47,10 @@ fn supersession_waits_for_commit() {
     };
     assert_eq!(&*step.builtin, COMMIT);
     assert_eq!(step.site, 7);
-    assert_eq!(step.args[0].as_ref().and_then(Value::as_text), Some("begin"));
+    assert_eq!(
+        step.args[0].as_ref().and_then(Value::as_text),
+        Some("begin")
+    );
     assert_eq!(step.args[0].as_ref().unwrap().quick(), Labels::NONE);
     assert_eq!(step.args[1].as_ref().unwrap().quick(), labels);
     let Stage::Commit(result) = job.stage else {
