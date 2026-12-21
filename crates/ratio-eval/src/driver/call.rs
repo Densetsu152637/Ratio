@@ -62,24 +62,26 @@ fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
 impl Scheduler {
     pub(super) fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
-        if self.replay_due(id).is_some()
-            && !self.tape.as_ref().is_some_and(|tape| {
-                self.resuming() && tape.prefix_is_open(&req.key().to_string())
-            })
-        {
-            // In replay a call cancelled at this point never starts. If it had started when
-            // recorded, its outcome is on the tape, verified against the entries when the
-            // tape was loaded; if it had not (it waited behind the fence), there is none.
-            if self.resuming()
-                && let Err(error) =
-                    self.replay_closed_cancelled_admission(id, &req, &bridge::classify(&req))
-            {
-                self.resume(id, Err(error));
+        let discarded_answer = if self.replay_due(id).is_some() {
+            let (open, discarded_answer) = self
+                .tape
+                .as_ref()
+                .filter(|tape| tape.resuming())
+                .map_or((false, false), |tape| {
+                    let key = req.key().to_string();
+                    (
+                        tape.prefix_is_open(&key),
+                        tape.prefix_end_outcome(&key).as_deref() == Some("drained"),
+                    )
+                });
+            if !open && !discarded_answer {
+                self.deliver_closed_replay_call(id, &req);
                 return;
             }
-            self.deliver_replay(id);
-            return;
-        }
+            discarded_answer
+        } else {
+            false
+        };
         // A once-per-site warning is made once per evaluation; a repeat answers `()`.
         if req.model.as_ref().is_some_and(|m| m.once) && !self.warned.insert(req.site) {
             self.resume(id, Ok(Value::unit()));
@@ -89,6 +91,12 @@ impl Scheduler {
             return;
         }
         if req.builtin.starts_with("commitments.") && !self.commitments_request(id, &mut req) {
+            return;
+        }
+        if discarded_answer {
+            // The recorded digest uses the prepared request, including any derived
+            // operation arguments. Validation leaves the discarded result on the tape.
+            self.deliver_closed_replay_call(id, &req);
             return;
         }
         let call = bridge::classify(&req);
