@@ -134,7 +134,7 @@ fn a_two_batch_embed_retries_only_after_the_competing_flight_completes() {
     assert_eq!(embed, given_back);
     assert_eq!(embed, waiting);
     assert_eq!(host.flight_count(), 1);
-    assert!(host.embeddings().is_empty());
+    assert_eq!(host.embeddings(), Vec::<Vec<String>>::new());
     assert_eq!(
         host.release_wakes(),
         0,
@@ -208,7 +208,7 @@ fn assert_self_only_refusal(session: &Session) {
     assert_eq!(error.kind(&program), "Budget");
     assert_eq!(error.budget(&program).as_deref(), Some("tokens"));
     assert_eq!(host.flight_count(), 0);
-    assert!(host.embeddings().is_empty());
+    assert_eq!(host.embeddings(), Vec::<Vec<String>>::new());
 
     let recording = tape.tape();
     let events = admission_events(&recording);
@@ -258,7 +258,7 @@ fn cancelling_a_waiting_embed_releases_the_competing_flight_and_closes_the_tape(
     };
     assert_eq!(error.kind(&program), "Cancelled");
     assert_eq!(host.flight_count(), 1);
-    assert!(host.embeddings().is_empty());
+    assert_eq!(host.embeddings(), Vec::<Vec<String>>::new());
     assert_eq!(host.release_wakes(), 1);
 
     let recording = tape.tape();

@@ -186,7 +186,8 @@ fn assert_complete_replay(program: &Arc<Prepared>, lines: &[String], original: &
     assert_eq!(evaluate(program, &inner, &replay), original);
     assert!(replay.divergence().is_none());
     assert!(!replay.live());
-    assert!(journal.0.lock().expect("journal lock").is_empty());
+    let appended = journal.0.lock().expect("journal lock");
+    assert_eq!(*appended, Vec::<String>::new());
 }
 
 #[test]
