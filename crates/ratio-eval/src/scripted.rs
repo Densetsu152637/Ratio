@@ -282,6 +282,8 @@ struct Record {
     created: bool,
 }
 
+type OperationHandler = dyn Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync;
+
 /// The host's state.
 #[derive(Default)]
 struct State {
@@ -299,6 +301,7 @@ struct State {
     /// Engine operations received whole (their rendered prompt arguments included).
     operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    operation_handler: Option<Arc<OperationHandler>>,
     /// The commitments store (R-HL/S8): what `commitments.*` is answered from when no answer
     /// is queued for it.
     commitments: crate::commitments::store::Store,
@@ -599,6 +602,16 @@ impl ScriptedHost {
             .entry(builtin.to_owned())
             .or_default()
             .push_back(answer);
+        self
+    }
+
+    /// Set a live fallback for operations without a queued or built-in scripted answer.
+    /// The handler runs outside the scripted host's state lock.
+    pub fn operation_handler(
+        &self,
+        handler: impl Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync + 'static,
+    ) -> &Self {
+        lock(&self.st).operation_handler = Some(Arc::new(handler));
         self
     }
 
@@ -1784,10 +1797,13 @@ impl Host for ScriptedHost {
             match answer {
                 Some(Ok(v)) => Ok(v),
                 Some(Err(m)) => Err(HostError::Invalid { message: m }),
-                None => Err(HostError::unsupported(format!(
-                    "no scripted answer for `{}`",
-                    op.builtin
-                ))),
+                None => {
+                    let handler = lock(&self.st).operation_handler.clone();
+                    if let Some(answer) = handler.and_then(|handler| handler(&frame, &op)) {
+                        return answer;
+                    }
+                    Err(HostError::unsupported(format!("no scripted answer for `{}`", op.builtin)))
+                }
             }
         })
     }

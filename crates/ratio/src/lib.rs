@@ -383,6 +383,7 @@ pub mod suite {
 /// model's `run_harness` arguments decoded through the parameter schemas.
 pub mod authored;
 pub mod behavioral_diff;
+pub mod candidate;
 pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 
 /// The draft of the specification (`spec/` in this repository) this release implements.

@@ -509,6 +509,11 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
 @local fn trust_sites() -> [Site] {}
 @effect(write) @tool(write_harness) @secrecy_sink fn author(name: Str, source: Untrusted<Str>, description: Untrusted<Str>) -> AuthoredVersion {}
 @local fn authored() -> [AuthoredVersion] {}
+@local fn harness_knobs(name: Untrusted<Str>) -> Json {}
+@effect(write) @secrecy_sink fn propose_overlay(name: Untrusted<Str>, values: Json, hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int {}
+@effect(write) @secrecy_sink fn propose_tool(name: Untrusted<Str>, source: Untrusted<Str>) -> Int {}
+@effect(write) @secrecy_sink fn propose_patch(name: Untrusted<Str>, ops: [{ at: Untrusted<Str>, replace: Untrusted<Str> }], hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int {}
+@local fn candidate_status(id: Int) -> Json {}
 @pure fn site() -> Site {}
 @local fn can(tool: Str, arguments: Json = {}) -> Decision {}
 @local fn tools() -> [ToolInfo] {}

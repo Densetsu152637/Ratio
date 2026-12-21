@@ -1,0 +1,67 @@
+//! Host-side routing of candidate operations to a session-owned store.
+
+use std::sync::{Mutex, MutexGuard};
+
+use crate::frame::FrameCtx;
+use crate::host::{HostError, Operation};
+use crate::Value;
+
+use super::ops::{OperationContext, arity, dispatch};
+use super::{Candidate, CandidateId, CandidateStore, HeldOutAggregates};
+
+/// Resolves candidate permissions and checked inputs using the host's frame records.
+///
+/// The authority rejects frames outside this session and selects only bases the
+/// frame may review. Use the frame path to look up the host's own frame record.
+pub trait CandidateAuthority: Send + Sync {
+    fn context(&self, frame: &FrameCtx) -> Option<OperationContext<'_>>;
+}
+
+/// Keep one dispatcher per host session and route its candidate operations here.
+pub struct CandidateSession<A> {
+    authority: A,
+    store: Mutex<CandidateStore>,
+}
+
+impl<A: CandidateAuthority> CandidateSession<A> {
+    pub fn new(authority: A) -> Self {
+        Self { authority, store: Mutex::default() }
+    }
+
+    /// Handle a candidate operation during evaluation. Other operations return
+    /// `None` so the host can pass them to its ordinary dispatcher.
+    ///
+    /// Execute patch canaries in an isolated evaluator. They must not re-enter
+    /// this session's candidate dispatcher.
+    pub fn operate(
+        &self,
+        frame: &FrameCtx,
+        operation: &Operation,
+    ) -> Option<Result<Value, HostError>> {
+        arity(&operation.builtin)?;
+        let Some(context) = self.authority.context(frame) else {
+            return Some(Err(HostError::NotFound {
+                message: "candidate session or authorized frame unavailable".into(),
+            }));
+        };
+        Some(self.store().and_then(|mut store| dispatch(&mut store, operation, &context)))
+    }
+
+    /// Return an immutable snapshot for the trusted review surface.
+    pub fn review(&self, id: CandidateId) -> Result<Option<Candidate>, HostError> {
+        Ok(self.store()?.review(id).cloned())
+    }
+
+    /// Attach aggregate counts from the trusted held-out evaluator.
+    pub fn record_held_out(&self, id: CandidateId, totals: HeldOutAggregates) -> Result<(), HostError> {
+        self.store()?
+            .record_held_out(id, totals)
+            .map_err(|_| HostError::Invalid { message: "candidate evidence was refused".into() })
+    }
+
+    fn store(&self) -> Result<MutexGuard<'_, CandidateStore>, HostError> {
+        self.store.lock().map_err(|_| HostError::Invalid {
+            message: "candidate session store unavailable".into(),
+        })
+    }
+}
