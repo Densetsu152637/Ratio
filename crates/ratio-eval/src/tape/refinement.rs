@@ -91,14 +91,16 @@ impl TapeHost {
         if matches!(entry.res, Res::Error(_) | Res::ErrorBlob { .. }) {
             return Ok(());
         }
-        let Call::Op(op) = bridge::classify(req) else {
-            return Err(format!(
-                "the cancelled call at `{key}` is not a refinement operation"
-            ));
+        let call = bridge::classify(req);
+        let (builtin, args) = match &call {
+            Call::Op(op) if private_operation(op) => (&op.builtin, bridge::op_digest_args(op)),
+            Call::Model(model) if locked_request(model) => {
+                (&model.builtin, bridge::model_digest_args(model))
+            }
+            _ => return Err(format!("the cancelled call at `{key}` is not a refinement")),
         };
-        let args = bridge::op_digest_args(&op);
         let digest = self.digest(
-            &super::codec::request_text(&op.builtin, &args),
+            &super::codec::request_text(builtin, &args),
             args.iter()
                 .any(|(_, value)| crate::sink::check(value).is_err()),
         );
@@ -108,13 +110,17 @@ impl TapeHost {
             ));
         }
         // The ordinary host future never starts at a recorded cancellation point.
-        let Some(Ok(Ok(receipt))) = self.entry_body(loaded, entry, &name, false) else {
+        let Some(Ok(Ok(value))) = self.entry_body(loaded, entry, &name, false) else {
             return Err(format!(
                 "the cancelled refinement at `{key}` has no usable success entry"
             ));
         };
-        self.verify_refinement_answer(&req.frame, &key, op, &receipt)
-            .map_err(|reason| format!("the cancelled refinement effect at `{key}`: {reason}"))
+        let verified = match call {
+            Call::Op(op) => self.verify_refinement_answer(&req.frame, &key, op, &value),
+            Call::Model(model) if model.schema.is_some() && locked_response_record(&value) => Ok(()),
+            _ => Err("invalid locked reply"),
+        };
+        verified.map_err(|reason| format!("the cancelled refinement effect at `{key}`: {reason}"))
     }
 
     pub(super) fn replay_locked_response(
@@ -163,14 +169,13 @@ mod tests {
     use crate::commitments::refinement::{Atom, Locked, Untrusted, commit_args};
     use crate::frame::{FrameKind, FrameOrigin, Ledgers, Scope, Settings};
     use crate::host::{Host, NoHost};
+    use crate::model::{CallKind, ModelSpec};
     use crate::tape::{Entry, Loaded, Mode, ReplayOptions, Tape, blake3, codec};
 
     use super::{COMMIT, EffectCtx, EffectRequest, FrameCtx, HostError, Res, TapeHost, Value};
     use super::{Call, bridge, locked_response_record};
 
     fn commit_request() -> EffectRequest {
-        let scope = Scope::session();
-        let (ledgers, node) = Ledgers::new(scope.budget, scope.width.max(1));
         let answer = [(
             "mode".to_owned(),
             Locked::Superseded {
@@ -179,9 +184,15 @@ mod tests {
             },
         )]
         .into();
+        effect_request(COMMIT, commit_args("begin-1", &answer))
+    }
+
+    fn effect_request(builtin: &str, args: Vec<Option<Value>>) -> EffectRequest {
+        let scope = Scope::session();
+        let (ledgers, node) = Ledgers::new(scope.budget, scope.width.max(1));
         EffectRequest {
-            builtin: Arc::from(COMMIT),
-            args: commit_args("begin-1", &answer),
+            builtin: Arc::from(builtin),
+            args,
             site: ([0; 32], 1),
             loc: ratio_ir::Loc::default(),
             frame: FrameCtx {
@@ -260,6 +271,59 @@ mod tests {
         let tape = replay(loaded, true);
         let reason = tape.verify_cancelled_refinement(&req).unwrap_err();
         assert!(reason.contains("unverified commit receipt"), "{reason}");
+    }
+
+    #[test]
+    fn cancelled_locked_success_needs_the_exact_request_and_valid_completion() {
+        let mut req = effect_request("model.generate_refined", vec![]);
+        let mut spec = ModelSpec::control(CallKind::Generate);
+        spec.schema = Some(Arc::from("{}"));
+        spec.refinement_digest = Some([7; 32]);
+        req.model = Some(Arc::new(spec));
+        let Call::Model(model) = bridge::classify(&req) else {
+            panic!("expected a locked model request");
+        };
+        let args = bridge::model_digest_args(&model);
+        let digest = blake3(codec::request_text(&model.builtin, &args).as_bytes()).hex();
+        let replay_with = |lenient: bool, req_digest: &str, finish: &str| {
+            let value = Value::record(vec![
+                ("text", Value::text("{}")),
+                ("mechanism", Value::text("grammar")),
+                ("~finish", Value::text(finish)),
+                ("~tool_calls", Value::int(0)),
+            ])
+            .unwrap();
+            let mut loaded = Loaded::default();
+            loaded.entries.insert(
+                req.key().to_string(),
+                Entry {
+                    req: req_digest.to_owned(),
+                    res: Res::Value(codec::encode(&value, true).unwrap()),
+                    stream: false,
+                },
+            );
+            replay(loaded, lenient)
+        };
+        for lenient in [false, true] {
+            assert!(
+                replay(Loaded::default(), lenient)
+                    .verify_cancelled_refinement(&req)
+                    .is_ok()
+            );
+            assert!(
+                replay_with(lenient, &digest, "stop")
+                    .verify_cancelled_refinement(&req)
+                    .is_ok()
+            );
+            let error = replay_with(lenient, &digest, "length")
+                .verify_cancelled_refinement(&req)
+                .unwrap_err();
+            assert!(error.contains("invalid locked reply"), "{error}");
+            let error = replay_with(lenient, "wrong digest", "stop")
+                .verify_cancelled_refinement(&req)
+                .unwrap_err();
+            assert!(error.contains("differs from the tape"), "{error}");
+        }
     }
 
     #[test]

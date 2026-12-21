@@ -1697,11 +1697,13 @@ pub trait Tape: Send + Sync {
         req: &EffectRequest,
         result: &Result<Value, HostError>,
     ) -> Result<(), String>;
-    /// Checks authoritative evidence for a cancelled private refinement's historical success.
+    /// Verifies historical refinement successes when cancellation skips the host future.
+    /// Private operations must match the host journal, and locked model replies must have
+    /// constrained completion metadata for the rebuilt request.
     ///
     /// # Errors
     ///
-    /// When the tape cannot verify a historical success against the host journal.
+    /// On missing or mismatched evidence for a historical success.
     fn verify_cancelled_refinement(&self, req: &EffectRequest) -> Result<(), String> {
         Err(format!(
             "the tape cannot verify cancelled refinement at `{}`",
