@@ -316,8 +316,10 @@ struct Scheduler {
     tasks: Tasks,
     /// Tasks waiting for a slot, by `(class, order)`: class 0 for a parked task resuming
     /// (ahead of every other waiter), 1 for an eligible new branch, and 2 for a branch
-    /// without prefix evidence waiting for the live switch. Then program order.
+    /// without prefix evidence waiting for the live switch. Class 3 holds ready tasks
+    /// that have reached their local prefix frontier. Then program order.
     queue: BTreeMap<(u8, Vec<u32>), TaskId>,
+    draining_resume_frontier: bool,
     fence: Arc<Fence>,
     drains: Vec<Drain>,
     cancel: CancelToken,
@@ -403,6 +405,7 @@ impl Evaluation {
                 host: guard,
                 tasks: Tasks::with_root(root),
                 queue,
+                draining_resume_frontier: false,
                 fence,
                 drains: Vec::new(),
                 cancel,
@@ -886,7 +889,33 @@ impl Scheduler {
         true
     }
 
-    /// Switch only after the tape is exhausted and replay answers already in flight settle.
+    fn park_resume_frontier(&mut self, id: TaskId) {
+        self.release_slot(id);
+        self.tasks[id].state = State::NeedSlot(None);
+        self.queue.insert((3, self.tasks[id].order.clone()), id);
+    }
+
+    fn resume_frontier_has_slot(&self) -> bool {
+        self.tasks.iter().skip(1).any(|task| task.slot.is_some())
+    }
+
+    /// Finish the ready branches in program order before settling interrupted calls.
+    fn begin_resume_frontier_drain(&mut self) {
+        for id in 0..self.tasks.len() {
+            if matches!(self.tasks[id].state, State::Ready) {
+                self.park_resume_frontier(id);
+            }
+        }
+        let frontier = self.queue.split_off(&(3, Vec::new()));
+        self.queue.extend(
+            frontier
+                .into_iter()
+                .map(|((_, order), id)| ((0, order), id)),
+        );
+        self.draining_resume_frontier = true;
+    }
+
+    /// Switch once the tape and its witnessed continuations have settled.
     fn try_resume_switch(&mut self) -> bool {
         let Some(tape) = self.tape.clone().filter(|tape| tape.resuming()) else {
             return false;
@@ -894,7 +923,19 @@ impl Scheduler {
         if self.abort.is_some()
             || tape.divergence().is_some()
             || tape.first_unreached().is_some()
-            || self.resume_inflight()
+            || !self.resume_quiescent()
+        {
+            return false;
+        }
+        if !self.draining_resume_frontier {
+            self.begin_resume_frontier_drain();
+        }
+        if self.resume_frontier_has_slot()
+            || self
+                .queue
+                .iter()
+                .take_while(|((class, _), _)| *class == 0)
+                .any(|(_, &id)| id != 0)
         {
             return false;
         }
@@ -924,6 +965,7 @@ impl Scheduler {
             return true;
         }
 
+        self.draining_resume_frontier = false;
         // Once live, branches without prefix evidence have normal new-branch priority.
         let waiting = self.queue.split_off(&(2, Vec::new()));
         self.queue
@@ -1247,12 +1289,18 @@ impl Scheduler {
     /// Starts or resumes waiting tasks, resuming ones first and then in branch-path order,
     /// while slots are free.
     fn admit(&mut self) -> bool {
+        let draining = self.draining_resume_frontier;
+        if draining && self.resume_frontier_has_slot() {
+            return false;
+        }
         let mut progressed = false;
+        let first_waiting_class = if draining { 1 } else { 2 };
         let keys: Vec<_> = self
             .queue
-            .keys()
-            .take_while(|(class, _)| *class < 2)
-            .cloned()
+            .iter()
+            .take_while(|((class, _), _)| *class < first_waiting_class)
+            .filter(|(_, id)| !draining || **id != 0)
+            .map(|(key, _)| key.clone())
             .collect();
         for key in keys {
             let Some(&id) = self.queue.get(&key) else {
@@ -1275,6 +1323,9 @@ impl Scheduler {
                 self.resume_parked(id, r);
             } else if self.tasks[id].machine.is_none() {
                 self.start_branch(id);
+            }
+            if draining {
+                break;
             }
         }
         progressed
@@ -1360,14 +1411,13 @@ impl Scheduler {
                 continue;
             }
             let resuming = self.resuming();
-            if resuming
-                && !self.resume_inflight()
-                && self
-                    .tape
-                    .as_ref()
-                    .is_some_and(|tape| tape.first_unreached().is_none())
-            {
-                break;
+            if self.draining_resume_frontier && id == 0 {
+                continue;
+            }
+            if resuming && !self.draining_resume_frontier && !self.resume_branch_pending(id) {
+                self.park_resume_frontier(id);
+                ran = true;
+                continue;
             }
 
             ran = true;
@@ -1427,6 +1477,19 @@ impl Scheduler {
         (ran, yielded)
     }
 
+    fn resume_branch_pending(&self, id: TaskId) -> bool {
+        let task = &self.tasks[id];
+        // A fold step can finish without a line of its own and unlock the next delivery.
+        let branch = if task.fold_step {
+            task.parent.map_or(task, |parent| &self.tasks[parent])
+        } else {
+            task
+        };
+        self.tape
+            .as_ref()
+            .is_none_or(|tape| tape.resume_has_branch(&branch.label))
+    }
+
     fn resume_progress(&self, id: TaskId) -> u64 {
         self.tape
             .as_ref()
@@ -1477,6 +1540,9 @@ impl Scheduler {
             Suspend::Yield => {
                 if self.replay_due(id).is_some() {
                     self.deliver_replay(id);
+                }
+                if self.draining_resume_frontier {
+                    self.park_for_resume(id, Suspend::Yield);
                 }
                 return true;
             }

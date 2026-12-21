@@ -1,6 +1,6 @@
 //! Exact consumption of verified prefix lines during resume replay.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 
 use super::{Event, Loaded, Res, event_fields, json};
 
@@ -10,7 +10,7 @@ pub(super) struct PrefixCursor {
     lines: HashMap<String, usize>,
     events: HashMap<(&'static str, String), Vec<(usize, usize)>>,
     progress: HashMap<String, u64>,
-    evidence_paths: BTreeSet<String>,
+    pending_paths: BTreeMap<String, usize>,
     pub(super) buffer: Vec<Event>,
     pub(super) frames: Vec<super::resume_runtime::ResumeFrame>,
     pub(super) started: Option<std::time::Instant>,
@@ -35,7 +35,7 @@ impl PrefixCursor {
                             .or_default()
                             .push((line, event_index));
                         cursor.pending.insert(line, format!("{event} {key}"));
-                        cursor.evidence_paths.insert(key.replace('|', "/"));
+                        cursor.track_path(key);
                     }
                     event_index += 1;
                 }
@@ -47,7 +47,7 @@ impl PrefixCursor {
                     cursor.pending.insert(line, name.clone());
                     cursor.lines.insert(name, line);
                     if kind != "blob" {
-                        cursor.evidence_paths.insert(key.replace('|', "/"));
+                        cursor.track_path(key);
                     }
                     break;
                 }
@@ -75,14 +75,15 @@ impl PrefixCursor {
     }
 
     pub(super) fn has_branch(&self, path: &str) -> bool {
-        if self.evidence_paths.contains(path) {
+        let path = path.replace('|', "/");
+        if self.pending_paths.contains_key(&path) {
             return true;
         }
         let descendants = format!("{path}/");
-        self.evidence_paths
+        self.pending_paths
             .range(descendants.clone()..)
             .next()
-            .is_some_and(|key| key.starts_with(&descendants))
+            .is_some_and(|(key, _)| key.starts_with(&descendants))
     }
 
     pub(super) fn progress(&self, branch: &str) -> u64 {
@@ -103,7 +104,7 @@ impl PrefixCursor {
             && self.pending.remove(&line).is_some()
             && kind != "blob"
         {
-            self.advance(&branch_for_key(key));
+            self.advance(key);
         }
     }
 
@@ -123,7 +124,7 @@ impl PrefixCursor {
             return false;
         };
         self.pending.remove(line);
-        self.advance(&branch_for_key(key));
+        self.advance(key);
         true
     }
 
@@ -146,7 +147,7 @@ impl PrefixCursor {
             .and_then(|items| items.iter().find(|(_, found)| *found == index))
             && self.pending.remove(line).is_some()
         {
-            self.advance(&branch_for_key(key));
+            self.advance(key);
         }
     }
 
@@ -155,8 +156,19 @@ impl PrefixCursor {
         loaded.event_sequences.get(index).copied()
     }
 
-    fn advance(&mut self, branch: &str) {
-        *self.progress.entry(branch.to_owned()).or_default() += 1;
+    fn track_path(&mut self, key: &str) {
+        *self.pending_paths.entry(key.replace('|', "/")).or_default() += 1;
+    }
+
+    fn advance(&mut self, key: &str) {
+        if let Entry::Occupied(mut path) = self.pending_paths.entry(key.replace('|', "/")) {
+            if *path.get() == 1 {
+                path.remove();
+            } else {
+                *path.get_mut() -= 1;
+            }
+        }
+        *self.progress.entry(branch_for_key(key).into_owned()).or_default() += 1;
     }
 }
 
