@@ -5,7 +5,7 @@ use super::{ITEM_WORDS, Parser, point};
 use crate::ast::{
     Attribute, Block, ConstDecl, EnumDecl, FnDecl, HarnessDecl, Ident, Import, ImportPath, Item,
     ItemKind, ObligationDecl, Param, PromptDecl, SourceName, StateDecl, StmtKind, StringLit,
-    TestDecl, Type, TypeDecl, Variant,
+    TestDecl, TuneDecl, Type, TypeDecl, Variant,
 };
 use crate::diag::Code;
 use crate::token::{BraceKind, Contextual, Keyword, TokenKind};
@@ -37,6 +37,7 @@ impl Parser {
             TokenKind::Keyword(Keyword::Type) => ItemKind::Type(self.type_decl()),
             TokenKind::Keyword(Keyword::Enum) => ItemKind::Enum(self.enum_decl()),
             TokenKind::Keyword(Keyword::Const) => ItemKind::Const(self.const_decl()),
+            TokenKind::Ident(word) if word == "tune" => ItemKind::Const(self.tune_decl()),
             TokenKind::Keyword(Keyword::Fn) => ItemKind::Fn(self.fn_decl()),
             TokenKind::Keyword(Keyword::Harness) => ItemKind::Harness(self.harness_decl(false)),
             TokenKind::Contextual(Contextual::Tool) => ItemKind::Harness(self.harness_decl(true)),
@@ -323,7 +324,37 @@ impl Parser {
         let before = self.holes.len();
         let value = self.expr();
         let value = self.capture(before, value);
-        ConstDecl { name, ty, value }
+        ConstDecl {
+            name,
+            ty,
+            value,
+            tune: None,
+        }
+    }
+
+    fn tune_decl(&mut self) -> ConstDecl {
+        self.bump();
+        let evolvable = self.eat(&TokenKind::LParen);
+        if evolvable {
+            let marker = self.ident("the evolvable marker");
+            if marker.name != "evolvable" {
+                self.expected("the evolvable marker");
+            }
+            self.close(&TokenKind::RParen, "the closing parenthesis");
+        }
+        let name = self.ident("a tunable name");
+        self.expect(&TokenKind::Colon, "a colon before the tunable type");
+        let ty = Some(self.ty());
+        self.expect(&TokenKind::Keyword(Keyword::In), "in before the range");
+        let range = self.expr();
+        self.expect(&TokenKind::Eq, "an equals sign before the default");
+        let value = self.expr();
+        ConstDecl {
+            name,
+            ty,
+            value,
+            tune: Some(TuneDecl { evolvable, range }),
+        }
     }
 
     fn fn_decl(&mut self) -> FnDecl {

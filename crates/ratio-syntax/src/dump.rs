@@ -251,6 +251,11 @@ impl Dump {
             ItemKind::Const(decl) => self.node("const", |d| {
                 d.name(&decl.name);
                 d.opt(decl.ty.as_ref(), Self::ty);
+                if let Some(tune) = &decl.tune {
+                    d.node(if tune.evolvable { "evolvable" } else { "tune" }, |d| {
+                        d.expr(&tune.range);
+                    });
+                }
                 d.expr(&decl.value);
             }),
             ItemKind::Fn(decl) => self.fn_decl(decl),

@@ -139,6 +139,8 @@ pub enum ItemKind {
     /// A constant: evaluated once, on first use.
     Const {
         value: Expr,
+        /// Checked tune contract, when declared by the author.
+        tune: Option<ratio_check::tune::Tune>,
         /// The constant's frame size (a constant may bind locals in blocks).
         slots: u32,
     },

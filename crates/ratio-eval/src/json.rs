@@ -324,16 +324,32 @@ struct Parser<'a> {
     i: usize,
     heap: &'a Heap,
     labels: Labels,
+    reject_duplicate_keys: bool,
 }
 
 /// Parses JSON text; every node carries `labels`. The error names the line and column.
 pub(crate) fn parse(heap: &Heap, text: &str, labels: Labels) -> Result<Value, Fault> {
+    parse_with_policy(heap, text, labels, false)
+}
+
+/// Parse JSON for a schema where duplicate names would make the document ambiguous.
+pub(crate) fn parse_unique(heap: &Heap, text: &str) -> Result<Value, Fault> {
+    parse_with_policy(heap, text, Labels::NONE, true)
+}
+
+fn parse_with_policy(
+    heap: &Heap,
+    text: &str,
+    labels: Labels,
+    reject_duplicate_keys: bool,
+) -> Result<Value, Fault> {
     crate::work::add(text.len() as u64);
     let mut p = Parser {
         s: text.as_bytes(),
         i: 0,
         heap,
         labels,
+        reject_duplicate_keys,
     };
     p.ws();
     let v = p.value()?;
@@ -507,6 +523,9 @@ impl Parser<'_> {
                 let name = key.as_text().unwrap_or("").to_owned();
                 crate::work::add(2 * crate::work::len_cost(&name));
                 if let Some(&at) = seen.get(&name) {
+                    if self.reject_duplicate_keys {
+                        return Err(self.fail("duplicate JSON field"));
+                    }
                     entries[at].1 = v;
                 } else {
                     if entries.len() as u64 >= crate::value::MAX_ELEMS {
