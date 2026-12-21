@@ -27,6 +27,7 @@
 mod decl;
 pub mod guarantees;
 mod guard;
+mod tune_guards;
 mod walk;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -111,12 +112,19 @@ impl Checker<'_> {
                 .or_default()
                 .push(m);
         }
+        let tune_deps = self.tune_dependencies(&modules);
         for (package, ms) in by_package {
-            self.package_obligations(results, &package, &ms);
+            self.package_obligations(results, &package, &ms, &tune_deps);
         }
     }
 
-    fn package_obligations(&mut self, results: &Results, package: &str, ms: &[ModuleId]) {
+    fn package_obligations(
+        &mut self,
+        results: &Results,
+        package: &str,
+        ms: &[ModuleId],
+        tune_deps: &std::collections::HashSet<ItemRef>,
+    ) {
         let mut obs: Vec<Ob> = Vec::new();
         for &m in ms {
             obs.extend(self.read_obligations(m));
@@ -129,6 +137,9 @@ impl Checker<'_> {
         }
         let canary = self.canary(ms);
         self.check_tunes(ms, canary.is_some());
+        if !tune_deps.is_empty() {
+            self.check_tune_guards(results, ms, tune_deps);
+        }
         if obs.is_empty() && invariants.is_empty() && exemptions.is_empty() && canary.is_none() {
             return;
         }
@@ -337,7 +348,7 @@ impl Checker<'_> {
                 if allows(item, "obligation_guard") {
                     continue;
                 }
-                let f = self.guard_lint(results, m, item, &checks, &deciders);
+                let f = self.guard_lint(results, m, item, &checks, &deciders, &std::collections::HashSet::new());
                 for span in &f.model_gates {
                     verdict.assumed.push(format!(
                         "a gate decided by a model call at {}:{}:{}",

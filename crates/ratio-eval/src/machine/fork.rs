@@ -227,6 +227,7 @@ impl Machine {
             base: 0,
             mode: Mode::Done,
             consts: self.consts.clone(),
+            overlay_pin: self.overlay_pin,
             prompts: Vec::new(),
             heap: self.heap.clone(),
             limits: self.limits,

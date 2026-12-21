@@ -73,6 +73,7 @@ impl Machine {
             base: 0,
             mode: Mode::Done,
             consts,
+            overlay_pin: None,
             prompts: Vec::new(),
             heap: Heap::with_limit(limits.heap),
             limits,
@@ -117,6 +118,32 @@ impl Machine {
         // an entry harness's frame is opened through the host like any other.
         m.start = Some((func, given.into()));
         Ok(m)
+    }
+
+    pub(crate) fn install_overlay(
+        &mut self,
+        approved: &crate::overlay::ApprovedOverlay,
+    ) -> Result<(), StartError> {
+        let overlay = approved.overlay();
+        let (func, _) = self.start.as_ref().ok_or(StartError::OverlayMismatch)?;
+        let module = self.p.node(self.p.funcs[*func as usize].body).loc.module as usize;
+        let package = &self.p.modules[module].0;
+        if package.as_ref() != overlay.package()
+            || !self.p.closures.iter().any(|(name, hash)| {
+                name == package && *hash == overlay.pin().closure_hash
+            })
+        {
+            return Err(StartError::OverlayMismatch);
+        }
+        for (name, value) in overlay.values() {
+            let index = self.p.tunes.get(&(package.to_string(), name.clone()))
+                .ok_or(StartError::OverlayMismatch)?;
+            self.consts[*index as usize] = Some(
+                value.to_runtime_value(&self.heap).map_err(|_| StartError::OverlayTooLarge)?,
+            );
+        }
+        self.overlay_pin = Some(overlay.pin());
+        Ok(())
     }
 
     /// The steps charged so far.

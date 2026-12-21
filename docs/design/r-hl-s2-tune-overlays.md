@@ -14,6 +14,12 @@ Comparing pins treats a changed value as a different identity. `Overlay::rebase`
 whether an existing overlay needs re-evaluation on the new closure or must be dropped.
 The validated overlay continues to identify its original closure.
 
-This implementation exposes validation and identity. Runtime installation, prompt data
-rendering, approval enforcement and tape integration are pending. The Aedile and Consul
-conversions and H2 grid experiment are pending.
+A host supplies the exact approved pin to `ApprovedOverlay::new` and runs the prepared
+entry with `evaluate_with_overlay`. The evaluator binds the overlay to the entry's package
+and closure, seeds the chosen constant values, and leaves metadata settings untouched.
+Evolvable string tunables have the static type `Untrusted<Str>` at use sites. They can be
+rendered as prompt data. The checker follows declaration references into invariant and obligation checks and refuses
+known tune-dependent configurations, deciding guards and refusal or audited trust paths.
+Tapes record the closure and overlay hashes and replay checks them
+against the selected overlay. The Aedile and Consul conversions and H2 grid experiment
+are pending.

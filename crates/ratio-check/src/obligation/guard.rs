@@ -42,6 +42,7 @@ pub(super) struct Found {
     pub(super) warnings: Vec<(Span, String)>,
     /// Gates decided by a model call (for the verdict's `assumed` list).
     pub(super) model_gates: Vec<Span>,
+    pub(super) tune_failures: Vec<Span>,
 }
 
 /// The state of the lint over one item.
@@ -55,6 +56,8 @@ struct Lint<'c, 'a> {
     constants: HashSet<LocalId>,
     capturing: HashSet<LocalId>,
     models: HashSet<LocalId>,
+    tune_deps: &'c HashSet<ItemRef>,
+    tuned_locals: HashSet<LocalId>,
     found: Found,
 }
 
@@ -106,6 +109,7 @@ impl Checker<'_> {
         item: &ast::Item,
         checks: &[ItemRef],
         deciders: &[usize],
+        tune_deps: &HashSet<ItemRef>,
     ) -> Found {
         let mut l = Lint {
             ck: self,
@@ -116,9 +120,12 @@ impl Checker<'_> {
             constants: HashSet::new(),
             capturing: HashSet::new(),
             models: HashSet::new(),
+            tune_deps,
+            tuned_locals: HashSet::new(),
             found: Found {
                 warnings: Vec::new(),
                 model_gates: Vec::new(),
+                tune_failures: Vec::new(),
             },
         };
         match &item.kind {
@@ -129,6 +136,9 @@ impl Checker<'_> {
                 l.block(&d.body);
             }
             ItemKind::Harness(d) => {
+                if let Some(config) = &d.config {
+                    l.tune_config(config);
+                }
                 if let Some(w) = &d.where_ {
                     l.block(w);
                 }
@@ -158,6 +168,9 @@ impl Lint<'_, '_> {
                         let l = *l;
                         if self.constant(value) {
                             self.constants.insert(l);
+                        }
+                        if self.tuned(value) {
+                            self.tuned_locals.insert(l);
                         }
                         if matches!(
                             bare(value).kind,
@@ -195,6 +208,9 @@ impl Lint<'_, '_> {
     }
 
     fn gate(&mut self, c: &Expr, decides: bool) {
+        if decides {
+            self.refuse_tuned(c);
+        }
         if !decides || self.calls_check(c) {
             return;
         }
@@ -221,6 +237,35 @@ impl Lint<'_, '_> {
                  rule can read; cover the effects it guards with an effect-kind obligation"
                     .to_owned(),
             ));
+        }
+    }
+
+    fn tuned(&self, expr: &Expr) -> bool {
+        if self.tune_deps.is_empty() {
+            return false;
+        }
+        let mut found = false;
+        visit(expr, &mut |child| {
+            found |= match self.res(child) {
+                Some(Res::Item(item)) => self.tune_deps.contains(item),
+                Some(Res::Local(local)) => self.tuned_locals.contains(local),
+                _ => false,
+            };
+        });
+        found
+    }
+
+    fn refuse_tuned(&mut self, expr: &Expr) {
+        if self.tuned(expr) {
+            self.found.tune_failures.push(expr.span);
+        }
+    }
+
+    fn tune_config(&mut self, config: &ast::RecordLit) {
+        for field in &config.fields {
+            if let ast::FieldInit::Field { value, .. } | ast::FieldInit::Spread(value) = field {
+                self.refuse_tuned(value);
+            }
         }
     }
 
@@ -375,7 +420,12 @@ impl Lint<'_, '_> {
                         self.gate(c, decides);
                         self.expr(c);
                     }
-                    Condition::Let { value, .. } => self.expr(value),
+                    Condition::Let { value, .. } => {
+                        if decides {
+                            self.refuse_tuned(value);
+                        }
+                        self.expr(value);
+                    }
                 }
                 self.block(then);
                 match else_.as_deref() {
@@ -391,16 +441,27 @@ impl Lint<'_, '_> {
                         self.gate(c, decides);
                         self.expr(c);
                     }
-                    Condition::Let { value, .. } => self.expr(value),
+                    Condition::Let { value, .. } => {
+                        if decides {
+                            self.refuse_tuned(value);
+                        }
+                        self.expr(value);
+                    }
                 }
                 self.block(body);
             }
             ExprKind::Block(b) | ExprKind::Do(b) | ExprKind::Loop(b) => self.block(b),
             ExprKind::For { iter, body, .. } => {
+                if self.decides(body) {
+                    self.refuse_tuned(iter);
+                }
                 self.expr(iter);
                 self.block(body);
             }
             ExprKind::Repeat { count, body } => {
+                if self.decides(body) {
+                    self.refuse_tuned(count);
+                }
                 self.expr(count);
                 self.block(body);
             }
@@ -421,9 +482,15 @@ impl Lint<'_, '_> {
                     self.expr(&a.body);
                 }
             }
-            ExprKind::FnExpr { body, .. }
-            | ExprKind::With { body, .. }
-            | ExprKind::WithTimeout { body, .. } => self.block(body),
+            ExprKind::With { config, body } => {
+                self.tune_config(config);
+                self.block(body);
+            }
+            ExprKind::WithOverride { call, config } => {
+                self.tune_config(config);
+                self.expr(call);
+            }
+            ExprKind::FnExpr { body, .. } | ExprKind::WithTimeout { body, .. } => self.block(body),
             ExprKind::Closure { body, .. } | ExprKind::Implicit { body, .. } => self.expr(body),
             ExprKind::Par(xs) | ExprKind::Race(xs) => {
                 for x in xs {

@@ -257,9 +257,16 @@ impl Checker<'_> {
         let ty = match &decl.ty {
             Some(t) => {
                 let t = self.lower_type(r.origin, &[], t);
-                self.set_sig(r, ItemSig::Const(Lazy::Done(t)));
+                let exposed = if decl.tune.as_ref().is_some_and(|tune| tune.evolvable)
+                    && t == TypeId::STR
+                {
+                    TypeId::UNTRUSTED_STR
+                } else {
+                    t
+                };
+                self.set_sig(r, ItemSig::Const(Lazy::Done(exposed)));
                 self.expect(&mut b, &decl.value, t);
-                t
+                exposed
             }
             None => self.expr(&mut b, &decl.value, None),
         };

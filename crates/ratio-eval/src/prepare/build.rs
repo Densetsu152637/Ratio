@@ -156,6 +156,7 @@ fn skeleton(program: &ir::Program, enums: Vec<PEnum>, rt: Runtime) -> Prepared {
         rt,
         by_name: HashMap::new(),
         by_package: HashMap::new(),
+        tunes: HashMap::new(),
         root: program.packages.first().map(|pk| pk.name.clone()),
         states: HashMap::new(),
         digests: std::sync::Mutex::new(HashMap::new()),
@@ -221,6 +222,9 @@ impl Preparer<'_> {
                     (m.package.clone(), m.path.clone(), item.name.clone()),
                     index,
                 );
+                if matches!(&item.kind, ir::ItemKind::Const { tune: Some(tune), .. } if tune.evolvable) {
+                    self.out.tunes.insert((m.package.clone(), item.name.clone()), index);
+                }
                 let _ = module;
                 self.out.items.push(PItem { kind });
             }

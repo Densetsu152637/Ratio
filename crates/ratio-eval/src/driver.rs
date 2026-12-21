@@ -414,7 +414,8 @@ impl Evaluation {
     pub fn with_tape(mut self, tape: Arc<dyn Tape>) -> Evaluation {
         let root = self.machine().frame().clone();
         tape.program(self.machine().prepared());
-        tape.turn_start(self.s.host.seed(), &root);
+        let overlay = self.machine().overlay_pin;
+        tape.turn_start_with_overlay(self.s.host.seed(), &root, overlay);
         // A replay's frames open with the rooms the recording's did.
         if tape.replaying()
             && let Some(m) = self.s.tasks[0].machine.as_mut()

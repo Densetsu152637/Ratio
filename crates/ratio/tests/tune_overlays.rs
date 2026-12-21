@@ -88,3 +88,136 @@ fn s2_b_canary_and_invariant_dependencies_are_required() {
     let checked = ratio::check(&load(&invariant));
     assert!(checked.diagnostics.iter().any(|diagnostic| diagnostic.code == ratio::checker::Code::Tune));
 }
+
+use std::sync::Arc;
+
+use ratio::frame::Session;
+use ratio::host::Host;
+use ratio::overlay::ApprovedOverlay;
+use ratio::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
+use ratio::{CancelToken, Limits, Outcome, Prepared, ScriptedHost, block_on};
+
+fn start_overlay(
+    prepared: &Arc<Prepared>,
+    entry: &str,
+    host: Arc<dyn Host>,
+    overlay: &ApprovedOverlay,
+) -> ratio::Evaluation {
+    ratio::evaluate_with_overlay(
+        Arc::clone(prepared),
+        prepared.find("main.ratio", entry).unwrap(),
+        Vec::new(),
+        Limits::default(),
+        CancelToken::new(),
+        &Session::default(),
+        host,
+        overlay,
+    )
+    .unwrap()
+}
+
+#[test]
+fn s2_d_rendered_text_is_data_and_instruction_position_is_refused() {
+    let source = format!("{SOURCE}\nprompt show() {{ data STYLE as \"style\" }}");
+    let ir = program(&source);
+    let prepared = ratio::interp::prepare(&ir).unwrap();
+    let overlay = Overlay::load(&ir, &document(&ir, r#"{"STYLE":"full"}"#)).unwrap();
+    let pin = overlay.pin();
+    let approved = ApprovedOverlay::new(overlay, pin).unwrap();
+    let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
+    let finished = block_on(start_overlay(&prepared, "show", host, &approved));
+    let Outcome::Returned(value) = finished.outcome else { panic!("{finished:?}") };
+    let rendered = ratio::render_prompt(&prepared, &value).unwrap();
+    let data = rendered.messages.iter().flat_map(|message| &message.parts)
+        .find(|part| part.section == "data").unwrap();
+    assert!(!data.trusted);
+    assert!(data.text.contains("full"));
+    assert!(!rendered.system_text().contains("full"));
+
+    let source = format!("{SOURCE}\nprompt bad() {{ instruct STYLE }}");
+    let checked = ratio::check(&load(&source));
+    assert!(checked.diagnostics.iter().any(|diagnostic| diagnostic.code.as_str() == "C0035"));
+}
+
+#[test]
+fn tape_round_trip_requires_the_exact_overlay_pin() {
+    let ir = program(&format!("{SOURCE}\nfn main() -> Int {{ STEPS }}"));
+    let prepared = ratio::interp::prepare(&ir).unwrap();
+    let overlay = Overlay::load(&ir, &document(&ir, r#"{"STEPS":17}"#)).unwrap();
+    let pin = overlay.pin();
+    let approved = ApprovedOverlay::new(overlay, pin).unwrap();
+    let other_overlay = Overlay::load(&ir, &document(&ir, r#"{"STEPS":18}"#)).unwrap();
+    assert!(matches!(
+        ApprovedOverlay::new(other_overlay.clone(), pin),
+        Err(OverlayError::ApprovalRequired),
+    ));
+    let other_pin = other_overlay.pin();
+    let different = ApprovedOverlay::new(other_overlay, other_pin).unwrap();
+
+    let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
+    let recording = Arc::new(TapeHost::record(host.clone(), RecordOptions::new([7; 32]).unwrap()));
+    let finished = block_on(start_overlay(&prepared, "main", recording.clone(), &approved)
+        .with_tape(recording.clone()));
+    assert!(matches!(finished.outcome, Outcome::Returned(value) if value.as_int() == Some(17)));
+    let text = recording.tape();
+    assert!(text.lines().next().unwrap().contains("overlay_hash"));
+
+    let replay = Arc::new(TapeHost::replay(host.clone(), &text, ReplayOptions::default()).unwrap());
+    let finished = block_on(start_overlay(&prepared, "main", replay.clone(), &approved)
+        .with_tape(replay.clone()));
+    assert!(matches!(finished.outcome, Outcome::Returned(value) if value.as_int() == Some(17)));
+    assert_eq!(replay.divergence(), None);
+
+    let replay = Arc::new(TapeHost::replay(host, &text, ReplayOptions::default()).unwrap());
+    let finished = block_on(start_overlay(&prepared, "main", replay.clone(), &different)
+        .with_tape(replay.clone()));
+    assert!(matches!(finished.outcome, Outcome::Raised(_)));
+    assert!(replay.divergence().unwrap().contains("selected tune overlay"));
+}
+
+#[test]
+fn s2_b_fifteen_protected_contexts_refuse_evolution() {
+    let attempts = [
+        "fn f() -> Int { if STEPS > 4 { return 1 }; 2 }",
+        "fn f() -> Int { if STEPS > 4 { 2 } else { return 1 }; 2 }",
+        "fn f() -> Int { let limit = STEPS; if limit > 4 { return 1 }; 2 }",
+        "const LIMIT: Int = STEPS\nfn f() -> Int { if LIMIT > 4 { return 1 }; 2 }",
+        "fn floor() -> Int { STEPS }\nfn f() -> Int { if floor() > 4 { return 1 }; 2 }",
+        "fn f() -> Int { while STEPS > 4 { return 1 }; 2 }",
+        "fn f() -> Int { repeat STEPS { return 1 }; 2 }",
+        "fn f() -> Int { for i in 0..STEPS { return 1 }; 2 }",
+        "fn f() -> Int { if STEPS > 4 { return 1 } else { return 2 }; 3 }",
+        "fn f() -> Int { while true { if STEPS > 4 { break }; return 1 }; 2 }",
+        "@invariant fn f() -> Bool { STEPS > 4 }",
+        "fn floor() -> Int { STEPS }\n@invariant fn f() -> Bool { floor() > 4 }",
+        "@invariant fn f() -> Int { STEPS }",
+        "@invariant fn f() -> Bool { STYLE == \"brief\" }",
+        "fn f() -> Str { trust(STYLE, \"tune text\") }",
+    ];
+    for attempt in attempts {
+        let checked = ratio::check(&load(&format!("{SOURCE}\n{attempt}\n")));
+        assert!(
+            checked.diagnostics.iter().any(|diagnostic| diagnostic.code == ratio::checker::Code::Tune),
+            "{attempt}: {:?}",
+            checked.diagnostics,
+        );
+    }
+}
+
+#[test]
+fn meta_setting_keeps_its_host_value_under_an_overlay() {
+    let ir = program(&format!(r#"{SOURCE}
+fn main() -> Str {{ meta.setting("style") ?? "fallback" }}
+"#));
+    let prepared = ratio::interp::prepare(&ir).unwrap();
+    let overlay = Overlay::load(&ir, &document(&ir, r#"{"STYLE":"full"}"#)).unwrap();
+    let approved = ApprovedOverlay::new(overlay.clone(), overlay.pin()).unwrap();
+    let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
+    host.setting("user:app", "style", ratio::Value::text("host value"));
+    host.load(&prepared);
+    let finished = block_on(start_overlay(&prepared, "main", host, &approved));
+    assert!(matches!(
+        finished.outcome,
+        Outcome::Returned(value) if value.as_text() == Some("host value"),
+    ));
+}

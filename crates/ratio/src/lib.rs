@@ -78,7 +78,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// reservation ([`frame::Ledgers`]), the frame context every effect carries
 /// ([`frame::FrameCtx`]), and evaluation in a host's session ([`evaluate_in`],
 /// [`frame::Session`]).
-pub use ratio_eval::{evaluate_in, frame};
+pub use ratio_eval::{evaluate_in, evaluate_with_overlay, frame};
 
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]

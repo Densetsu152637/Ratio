@@ -24,6 +24,33 @@ pub enum TuneValue {
     Text(String),
 }
 
+impl TuneValue {
+    pub(crate) fn to_runtime_value(&self, heap: &crate::Heap) -> Result<Value, crate::Fault> {
+        match self {
+            Self::Int(value) => Ok(Value::int(*value)),
+            Self::Text(value) => Value::new_text(heap, value.clone()),
+        }
+    }
+}
+
+/// An overlay selected by the host under its exact approved pin.
+#[derive(Clone, Debug)]
+pub struct ApprovedOverlay(Overlay);
+
+impl ApprovedOverlay {
+    /// Match a loaded overlay against the host's previously approved identity.
+    pub fn new(overlay: Overlay, approved: Pin) -> Result<Self, OverlayError> {
+        if overlay.pin() != approved {
+            return Err(OverlayError::ApprovalRequired);
+        }
+        Ok(Self(overlay))
+    }
+
+    pub(crate) fn overlay(&self) -> &Overlay {
+        &self.0
+    }
+}
+
 /// An overlay whose values fit the declarations in its pinned closure.
 #[derive(Clone, Debug)]
 pub struct Overlay {
@@ -39,6 +66,7 @@ pub enum OverlayError {
     InvalidDocument,
     PackageMismatch,
     ClosureMismatch,
+    ApprovalRequired,
     UnknownTune(String),
     OutsideRange(String),
 }
@@ -110,6 +138,11 @@ impl Overlay {
             Ok(_) => Rebase::NeedsReevaluation,
             Err(reason) => Rebase::Dropped(reason),
         }
+    }
+
+    /// The package whose entry can use this overlay.
+    pub fn package(&self) -> &str {
+        &self.package
     }
 
     /// The exact pair to use for approval.

@@ -157,6 +157,26 @@ pub fn evaluate_with(
         .map(|m| Evaluation::with_host(m, host))
 }
 
+/// Starts a hosted execution with a host-approved overlay for the prepared entry closure.
+///
+/// The host must obtain the exact approved pin from its native approval flow before creating
+/// an approved overlay.
+#[allow(clippy::too_many_arguments, reason = "matches evaluate_with plus the selected overlay")]
+pub fn evaluate_with_overlay(
+    prepared: Arc<Prepared>,
+    entry: Entry,
+    args: Vec<Value>,
+    limits: Limits,
+    cancel: CancelToken,
+    session: &frame::Session,
+    host: Arc<dyn host::Host>,
+    overlay: &overlay::ApprovedOverlay,
+) -> Result<Evaluation, StartError> {
+    let mut evaluation = evaluate_with(prepared, entry, args, limits, cancel, session, host)?;
+    evaluation.machine().install_overlay(overlay)?;
+    Ok(evaluation)
+}
+
 /// The value as compact JSON, without its type (as the conformance runner prints results):
 /// records and maps as objects, lists and tuples as arrays, variants by `snake_case` name.
 #[must_use]
