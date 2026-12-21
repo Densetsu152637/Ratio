@@ -135,7 +135,8 @@ fn check_path(file: Str, change: Str) -> Bool {
     assert!(
         checked.diagnostics.iter().any(|diagnostic| {
             diagnostic.code == ratio::checker::Code::Tune
-                && diagnostic.message == "an invariant or obligation check reads this evolvable tune"
+                && diagnostic.message
+                    == "an invariant or obligation check reads this evolvable tune"
         }),
         "{:?}",
         checked.diagnostics,
