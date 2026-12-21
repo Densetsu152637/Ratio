@@ -151,13 +151,13 @@ fn assert_returned(program: &Prepared, finished: &Finished, expected: &str) {
 #[test]
 fn rejected_append_stops_each_private_stage_before_launch() {
     let program = support::prepared(PROGRAM);
-    let cases: [(Append, &[Append]); 4] = [
-        (Append::Header, &[]),
-        (Append::Begin, &[]),
-        (Append::Admit, &[Append::Begin]),
-        (Append::Commit, &[Append::Begin, Append::Admit]),
+    let cases: [(Append, usize, &[Append]); 4] = [
+        (Append::Header, 0, &[]),
+        (Append::Begin, 0, &[]),
+        (Append::Admit, 1, &[Append::Begin]),
+        (Append::Commit, 1, &[Append::Begin, Append::Admit]),
     ];
-    for (rejected, expected_calls) in cases {
+    for (rejected, expected_attempts, expected_calls) in cases {
         let host = refinement_host(&program);
         let initial = host.store().journal().len();
         let sink = Arc::new(Sink::rejecting(rejected));
@@ -171,6 +171,7 @@ fn rejected_append_stops_each_private_stage_before_launch() {
 
         sink.assert_stopped_at(rejected);
         assert!(!tape.resumable());
+        assert_eq!(host.private_attempts(), expected_attempts, "{rejected:?}");
         assert_eq!(
             private_calls(&host).as_slice(),
             expected_calls,
@@ -198,6 +199,7 @@ fn truncated_stream_stops_private_launch() {
     assert!(tape.truncated());
     sink.assert_stopped_at(Append::Header);
     assert!(!tape.resumable());
+    assert_eq!(host.private_attempts(), 0);
     assert!(host.seen().is_empty());
     assert_eq!(host.store().journal().len(), initial);
     assert_launch_failed(&program, &finished);
@@ -215,6 +217,7 @@ fn resumed_stream_rejects_a_fresh_begin_if_its_issue_cannot_be_stored() {
     ));
     let finished = run(&program, &original, &recorder);
     assert_returned(&program, &finished, REPLACED);
+    assert_eq!(original.private_attempts(), 2);
     let lines = baseline.attempts.lock().expect("sink attempts");
     let begin = lines
         .iter()
@@ -250,6 +253,7 @@ fn resumed_stream_rejects_a_fresh_begin_if_its_issue_cannot_be_stored() {
     assert_eq!(tape.divergence(), None);
     sink.assert_stopped_at(Append::Begin);
     assert!(!tape.resumable());
+    assert_eq!(host.private_attempts(), 0);
     assert!(host.seen().is_empty());
     assert_eq!(host.store().journal().len(), initial);
     assert_launch_failed(&program, &failed);
@@ -264,6 +268,7 @@ fn in_memory_refinement_still_launches_once_per_stage() {
     let (finished, _) = refinement::record(&program, "main", &host);
 
     assert_returned(&program, &finished, REPLACED);
+    assert_eq!(host.private_attempts(), 2);
     assert_eq!(
         private_calls(&host),
         [Append::Begin, Append::Admit, Append::Commit]
@@ -299,6 +304,7 @@ fn main() -> Str {
     assert_returned(&program, &finished, r#""done""#);
     sink.assert_stopped_at(Append::Admit);
     assert!(!tape.resumable());
+    assert_eq!(host.private_attempts(), 0);
     assert_eq!(host.scripted.seen().len(), 1);
     let recording = tape.tape();
     assert!(recording.lines().any(|line| line.starts_with(r#"{"e":"#)));
