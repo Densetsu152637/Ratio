@@ -79,7 +79,10 @@ fn workflow_agent_extracts_a_plain_report_on_an_older_host() {
     };
     assert_eq!(report.field("title").unwrap().as_text(), Some("reviewed"));
     assert_eq!(report.field("count").unwrap().as_int(), Some(2));
-    assert_eq!(host.seen().len(), 1);
+    assert!(host.seen().is_empty());
+    let calls = host.model_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(&*calls[0].builtin, "model.extract");
 
     assert_portable_delegation(&prepared, &host);
     assert_portable_progress(&prepared, &host);
