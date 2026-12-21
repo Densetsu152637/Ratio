@@ -18,8 +18,7 @@ rounds. The package runs under the caller's Ratio frame and its host's permissio
   `added: 0`, or after `max_rounds`.
 
 Use a concrete report type at the agent call site. `agent` supplies the host spawn options to
-the callback and emits start and finish events around it. The example is illustrative and was
-not executed in this handoff.
+the callback and emits start and finish events around it.
 
 ```ratio
 import std:workflow
@@ -89,6 +88,11 @@ for the tape validation rules.
 
 For tape format, prefix verification, interrupted-call reconciliation and restart behavior,
 see [Decision R3: determinism and replay](../01-purpose-and-model.md#decision-r3-determinism-and-replay)
-and [streaming tape recording](../10-implementation.md#streaming-tape-recording). Interrupted
-agent calls follow the [delegation recovery rules](agents.md#recovering-interrupted-delegation-answers).
-Sink failure or an unknown task record makes continuation unavailable.
+and [streaming tape recording](../10-implementation.md#streaming-tape-recording). Replaying a
+completed tape reuses recorded workflow and report completions. An interrupted, unconfirmed
+call is different: the host reconciliation matcher covers plain `agents.spawn` and
+`agents.join` only ([delegation recovery rules](agents.md#recovering-interrupted-delegation-answers)).
+It does not establish outcomes for typed `agents.spawn_as` or `agents.join_as`, or for the
+portable `agents.delegate_report` fallback (`agents.delegate` followed by `model.extract`).
+This page makes no restart guarantee for an unresolved call on those paths. A sink failure or
+unknown task record also makes continuation unavailable.
