@@ -14,7 +14,8 @@ const SOURCE: &str = r#"fn main() -> Int { model.count_tokens("x").tokens }"#;
 
 // Hand-built from 02c6957, the parent of the version 10 change. The count is
 // the first occurrence at IR site 2. Version 9 records its answer without an
-// issue event. The digests cover the named request and the reply text `ok:37`.
+// issue event and only child branches record a steps event. The request digest
+// covers model "default" and text "x". The end digest covers the reply `ok:37`.
 const V9_TAPE: &str = concat!(
     r#"{"tape":9,"ratio":"0.7.0","ir":2,"mode":"default","headless":false,"#,
     r#""seed":"2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a","#,
@@ -23,8 +24,6 @@ const V9_TAPE: &str = concat!(
     "\n",
     r#"{"e":"turn/e2#0","q":"003854cd5a61ace94442ff5edcffd3c0c7a86a6393d7f649dae97d372bce5adc","#,
     r#""v":["r",{"method":["s","exact"],"tokens":["i",37]}]}"#,
-    "\n",
-    r#"{"seq":1,"ev":"steps","branch":"turn","steps":5}"#,
     "\n",
     r#"{"end":"557c14389abd273e37247180493ed3d9576cd9995a468c239d1e1f65b9b0af3a"}"#,
     "\n",
