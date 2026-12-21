@@ -59,6 +59,8 @@ mod control;
 mod resume_approval;
 mod resume_barrier;
 mod resume_decisions;
+mod resume_reissue;
+mod resume_resolve;
 mod stream;
 mod tasks;
 
@@ -224,9 +226,13 @@ impl ForkRun {
 enum DeferredSuspension {
     Dispatch(Suspend),
     Call(EffectRequest),
+    Reissue(EffectRequest),
+    Answer(EffectRequest, Result<Value, HostError>),
     OpenCall {
         request: EffectRequest,
-        reservations: Vec<Reservation>,
+        call: Call,
+        reservations: Vec<(String, Reservation)>,
+        cancel_scope: Option<u32>,
     },
 }
 
@@ -830,13 +836,22 @@ impl Scheduler {
         &mut self,
         id: TaskId,
         request: EffectRequest,
-        reservations: Vec<Reservation>,
+        call: Call,
+        reservations: Vec<(String, Reservation)>,
     ) {
+        let cancels = &self.tasks[id];
+        let cancel_scope = if cancels.cancelled {
+            Some(0)
+        } else {
+            cancels.scope_cancel
+        };
         self.park_resume_wait(
             id,
             DeferredSuspension::OpenCall {
                 request,
+                call,
                 reservations,
+                cancel_scope,
             },
         );
     }
@@ -848,7 +863,9 @@ impl Scheduler {
     }
 
     fn release_resume_parked(&mut self, id: TaskId) -> bool {
-        if !matches!(self.tasks[id].state, State::ResumeWait) {
+        if !matches!(self.tasks[id].state, State::ResumeWait)
+            || matches!(self.tasks[id].resume_wait, Some(DeferredSuspension::OpenCall { .. }))
+        {
             return false;
         }
         self.tasks[id].state = State::NeedSlot(None);
@@ -868,22 +885,6 @@ impl Scheduler {
         {
             return false;
         }
-        if let Some((request, reservations)) = self.tasks.iter().find_map(|task| {
-            match &task.resume_wait {
-                Some(DeferredSuspension::OpenCall { request, reservations }) => {
-                    Some((request, reservations))
-                }
-                _ => None,
-            }
-        }) {
-            let message = format!(
-                "cannot switch while interrupted effect `{}` has no resolution ({} reservations)",
-                request.key(),
-                reservations.len()
-            );
-            self.abort = Some(self.diverged(0, &message, Loc::default()));
-            return true;
-        }
         if let Err(message) = tape.switch_live() {
             self.abort = Some(self.diverged(0, &message, Loc::default()));
             return true;
@@ -899,6 +900,14 @@ impl Scheduler {
         }
 
         self.apply_resume_decisions();
+        if self.abort.is_some() {
+            return true;
+        }
+        if let Err(message) = self.resolve_parked_resume_calls() {
+            self.abort = Some(self.diverged(0, &message, Loc::default()));
+            return true;
+        }
+        self.deliver_resume_answers();
         if self.abort.is_some() {
             return true;
         }
@@ -927,6 +936,29 @@ impl Scheduler {
             self.release_resume_parked(id);
         }
         true
+    }
+
+    /// Apply recovered results at the switch. Setting a machine's result does
+    /// not run the machine; the task still waits to regain width.
+    fn deliver_resume_answers(&mut self) {
+        for id in 0..self.tasks.len() {
+            match self.tasks[id].resume_wait.take() {
+                Some(DeferredSuspension::Answer(request, result)) => {
+                    self.finish_effect_answer(id, &request, result);
+                    self.tasks[id].state = State::ResumeWait;
+                }
+                Some(wait @ DeferredSuspension::OpenCall { .. }) => {
+                    self.tasks[id].resume_wait = Some(wait);
+                    self.abort = Some(self.diverged(
+                        id,
+                        "an interrupted call was left unresolved at the switch",
+                        Loc::default(),
+                    ));
+                    return;
+                }
+                wait => self.tasks[id].resume_wait = wait,
+            }
+        }
     }
 
     /// Admissions and ready slices have already been tried. Only an actual
@@ -1300,8 +1332,12 @@ impl Scheduler {
 
             ran = true;
             match self.tasks[id].resume_wait.take() {
-                Some(DeferredSuspension::Call(request)) => {
+                Some(DeferredSuspension::Call(request) | DeferredSuspension::Reissue(request)) => {
                     self.restart_parked_call(id, request, cx);
+                    continue;
+                }
+                Some(DeferredSuspension::Answer(request, result)) => {
+                    self.finish_effect_answer(id, &request, result);
                     continue;
                 }
                 Some(DeferredSuspension::Dispatch(Suspend::FrameOpen(_))) if !resuming => {
@@ -1316,7 +1352,12 @@ impl Scheduler {
                 }
                 Some(wait @ DeferredSuspension::OpenCall { .. }) => {
                     self.park_resume_wait(id, wait);
-                    continue;
+                    self.abort = Some(self.diverged(
+                        id,
+                        "an interrupted call was queued before resolution",
+                        Loc::default(),
+                    ));
+                    break;
                 }
                 None => {}
             }
@@ -1679,10 +1720,19 @@ impl Scheduler {
             self.abort = Some(self.diverged(id, &msg, loc));
             return;
         }
+        self.finish_effect_answer(id, &f.req, result);
+    }
+
+    fn finish_effect_answer(
+        &mut self,
+        id: TaskId,
+        req: &EffectRequest,
+        result: Result<Value, HostError>,
+    ) {
         // A plain `model.chat` was taped as the host's reply facts: the program gets the
         // `ModelReply` built from them.
         let result = match result {
-            Ok(v) if &*f.req.builtin == "model.chat" => {
+            Ok(v) if &*req.builtin == "model.chat" => {
                 let reply = bridge::value_response(&v);
                 let model = v
                     .field("model")
@@ -1690,27 +1740,27 @@ impl Scheduler {
                     .unwrap_or_default();
                 crate::ratio_tools::note_repeats(
                     self.machine_of(id).shared(),
-                    &f.req,
+                    req,
                     &reply.tool_calls,
                 );
                 crate::model::chat_reply_value(self.machine_of(id).prepared(), &reply, &model)
             }
             // A typed tool answer (`HOST_API_VERSION` 5) was taped as the host gave it: the
             // program gets its `ToolResult`s, paired with the calls by id.
-            Ok(v) if returns_tool_result(&f.req.builtin) => self.tool_answer(id, &f.req, v),
+            Ok(v) if returns_tool_result(&req.builtin) => self.tool_answer(id, req, v),
             // A commitments answer was taped as the host gave it: the program gets its
             // `Commitment`s, those outside the frame's read keys dropped (R-HL/S8).
-            Ok(v) if f.req.builtin.starts_with("commitments.") => {
+            Ok(v) if req.builtin.starts_with("commitments.") => {
                 crate::commitments::program_value(
                     self.machine_of(id).prepared(),
-                    &f.req.frame.scope.commitments,
-                    &f.req.builtin,
+                    &req.frame.scope.commitments,
+                    &req.builtin,
                     &v,
                 )
             }
             other => other,
         };
-        let r = result.map_err(|e| self.rt(id, e, loc));
+        let r = result.map_err(|e| self.rt(id, e, req.loc));
         self.resume(id, r);
     }
 
@@ -2261,8 +2311,27 @@ impl Scheduler {
     }
 
     fn cancel_resume_suspension(&mut self, id: TaskId, scope: u32) -> bool {
-        if self.tasks[id].resume_wait.take().is_none() {
+        if let Some(DeferredSuspension::OpenCall { cancel_scope, .. }) =
+            self.tasks[id].resume_wait.as_mut()
+        {
+            // A branch cancellation supersedes any narrower scope. Keep the call and its
+            // reservations until the switch records its interrupted outcome.
+            if cancel_scope.is_none() || scope == 0 {
+                *cancel_scope = Some(scope);
+            }
+            return true;
+        }
+        let Some(wait) = self.tasks[id].resume_wait.take() else {
             return false;
+        };
+        if let DeferredSuspension::Reissue(request) = wait {
+            // The preceding attempt was charged at the switch. This fresh attempt
+            // never reached admission or issuance.
+            self.record(Event::Ended {
+                key: request.key().to_string(),
+                outcome: "withdrawn".to_owned(),
+                digest: None,
+            });
         }
         if let Some(machine) = self.tasks[id].machine.as_mut() {
             machine.set_resuming(false);
