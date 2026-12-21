@@ -134,9 +134,9 @@ fn mixed_generates_free_first_and_replays_one_authenticated_write() {
     assert_mixed_requests(&host);
     assert_locked_record(&tape, locked);
 
-    let (played, player) = replay(&program, "mixed", &host, &tape, ReplayOptions::default());
-    assert_returned(&program, &played, REPLACED_RESULT);
-    assert_eq!(player.divergence(), None);
+    let (replayed, tape_host) = replay(&program, "mixed", &host, &tape, ReplayOptions::default());
+    assert_returned(&program, &replayed, REPLACED_RESULT);
+    assert_eq!(tape_host.divergence(), None);
     assert_replacement(&host, initial);
     assert_eq!(host.scripted.model_calls().len(), 2);
 
@@ -190,27 +190,27 @@ fn wrong_turn_cannot_reuse_a_success_receipt_even_with_the_same_path() {
     assert_returned(&program, &live, KEPT_RESULT);
 
     let unrelated = host.another_turn(&program);
-    let (played, player) = replay(
+    let (replayed, tape_host) = replay(
         &program,
         "all_locked",
         &unrelated,
         &tape,
         ReplayOptions::default(),
     );
-    assert_raised(&program, &played, "Replay");
+    assert_raised(&program, &replayed, "Replay");
     assert!(
-        player
+        tape_host
             .divergence()
             .is_some_and(|why| why.contains("unverified begin receipt"))
     );
     let original = host.seen();
-    let played = unrelated.seen();
-    let ([Seen::Begin(begin), ..], [Seen::VerifyBegin(replayed)]) =
-        (original.as_slice(), played.as_slice())
+    let unrelated_trace = unrelated.seen();
+    let ([Seen::Begin(begin), ..], [Seen::VerifyBegin(verified)]) =
+        (original.as_slice(), unrelated_trace.as_slice())
     else {
-        panic!("expected replay to attempt verification only: {played:?}");
+        panic!("expected replay to attempt verification only: {unrelated_trace:?}");
     };
-    assert_eq!(begin, replayed);
+    assert_eq!(begin, verified);
     assert!(unrelated.scripted.model_calls().is_empty());
     assert_eq!(unrelated.store().journal().len(), initial);
 }
@@ -219,7 +219,7 @@ fn wrong_turn_cannot_reuse_a_success_receipt_even_with_the_same_path() {
 fn invalid_locked_answers_cannot_reach_commit() {
     let program = support::prepared(PROGRAM);
     for reply in [
-        r#"{}"#,
+        "{}",
         r#"{"count":4,"mode":{"supersede_value":"careful","basis":["tool:invented"]}}"#,
     ] {
         let host = RefinementHost::new(&program, scope(), CITATION);

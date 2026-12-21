@@ -237,14 +237,14 @@ fn f(p: Prompt) -> () {
 #[test]
 fn selectors_must_be_genuine_explicit_literal_targets() {
     assert_codes(
-        r#"
+        r"
 type Reply = { mode: Int }
 fn f(p: Prompt, key: Str) -> { mode: Locked<Int> } {
   model.generate_as::<Reply>(p, refine: {
     mode: RefineTarget.Decision { target: KeyTarget.Key { name: key } }
   })
 }
-"#,
+",
         &[Code::Arguments],
     );
     assert_codes(
@@ -275,12 +275,12 @@ fn f(p: Prompt) -> () {
 #[test]
 fn computed_repeated_and_duplicate_selectors_are_refused() {
     assert_codes(
-        r#"
+        r"
 type Reply = { mode: Int }
 fn f(p: Prompt, fields: Map<Str, RefineTarget>) -> { mode: Locked<Int> } {
   model.generate_as::<Reply>(p, refine: fields)
 }
-"#,
+",
         &[Code::Arguments],
     );
     assert_codes(
@@ -421,9 +421,9 @@ fn f(p: Prompt) -> () {
 #[test]
 fn locked_types_cannot_cross_tool_argument_boundaries() {
     assert_codes(
-        r#"
+        r"
 pub tool send_locked(value: Locked<Int>) -> () {}
-"#,
+",
         &[Code::ToolDecl],
     );
 }
@@ -431,19 +431,19 @@ pub tool send_locked(value: Locked<Int>) -> () {}
 #[test]
 fn locked_cannot_be_reintroduced_through_model_or_json_decoding() {
     for source in [
-        r#"
+        r"
 type Reply = { value: Locked<Int> }
 fn f(p: Prompt) -> () {
   let ignored = model.generate_as::<Reply>(p)
   ()
 }
-"#,
-        r#"
+",
+        r"
 fn f(j: Json) -> () {
   let ignored = json.decode::<Locked<Int>>(j)
   ()
 }
-"#,
+",
     ] {
         assert_codes(source, &[Code::NotSchemaable]);
     }
@@ -452,11 +452,11 @@ fn f(j: Json) -> () {
 #[test]
 fn ordinary_generation_keeps_its_existing_untrusted_result() {
     assert_clean(
-        r#"
+        r"
 type Reply = { mode: Int, note: Str }
 fn ordinary(p: Prompt) -> Untrusted<Reply> {
   model.generate_as::<Reply>(p)
 }
-"#,
+",
     );
 }
