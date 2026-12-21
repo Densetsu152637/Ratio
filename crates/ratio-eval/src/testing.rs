@@ -1123,6 +1123,9 @@ impl Host for TestingHost {
 
 // ---- the runner ----
 
+mod cuts;
+mod journal;
+
 /// How [`run`] runs a package's tests.
 #[derive(Clone, Debug)]
 pub struct TestOptions {
@@ -1475,14 +1478,18 @@ fn run_one(
         r.message = Some(message);
     };
     // Record.
-    let host = Arc::new(TestingHost::new(
-        p,
-        &root,
-        test_scope(),
-        seed,
-        opts.files.clone(),
-        opts.update_golden,
-    ));
+    let host = Arc::new(
+        TestingHost::new(
+            p,
+            &root,
+            test_scope(),
+            seed,
+            opts.files.clone(),
+            opts.update_golden,
+        )
+        .tracked(),
+    );
+    let journal = Arc::new(journal::Journal::new(&host, ""));
     let Ok(record_opts) = RecordOptions::new(TAPE_KEY) else {
         fail(
             &mut result,
@@ -1492,9 +1499,10 @@ fn run_one(
         );
         return result;
     };
-    let tape = Arc::new(TapeHost::record(
+    let tape = Arc::new(TapeHost::record_to(
         Arc::clone(&host) as Arc<dyn Host>,
         record_opts,
+        Arc::clone(&journal) as Arc<dyn crate::tape::TapeSink>,
     ));
     let finished = match evaluate(p, case.entry, opts.limits, &host, &tape) {
         Ok(f) => f,
@@ -1514,29 +1522,6 @@ fn run_one(
     }
     let report = host.report();
     let unconsumed = host.unconsumed();
-    // Replay, under a permuted completion order, against a fresh testing host.
-    let permute = u64::from_le_bytes(seed[8..16].try_into().unwrap_or([3; 8])) | 1;
-    let replayed = {
-        let fresh = Arc::new(TestingHost::new(
-            p,
-            &root,
-            test_scope(),
-            seed,
-            opts.files.clone(),
-            false,
-        ));
-        TapeHost::replay(
-            Arc::clone(&fresh) as Arc<dyn Host>,
-            &text,
-            ReplayOptions {
-                permute: Some(permute),
-                ..ReplayOptions::default()
-            },
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|t| evaluate(p, case.entry, opts.limits, &fresh, &Arc::new(t)))
-        .map(|f| ran(p, &f))
-    };
     // The outcome: the script first (it explains the errors it causes), then an uncaught error,
     // the goldens, the expectations, the unused script, and the replay.
     if let Some(why) = report.failures.first() {
@@ -1568,29 +1553,17 @@ fn run_one(
             format!("{unconsumed} scripted replies or tool results were not used"),
         );
     }
-    let divergence = match &replayed {
-        Err(e) => Some(format!("its replay did not run: {e}")),
-        Ok(r)
-            if r.raised.as_ref().is_some_and(|(k, _, _)| k == "Replay")
-                && recorded
-                    .raised
-                    .as_ref()
-                    .is_none_or(|(k, _, _)| k != "Replay") =>
-        {
-            Some(format!("its replay diverged: {}", r.shown))
+    if result.outcome == TestOutcome::Passed {
+        let probes = cuts::Probes {
+            program: p,
+            case,
+            options: opts,
+            root: &root,
+            seed,
+        };
+        if let Err(why) = probes.check(&text, &journal, &host.checkpoint(), &recorded) {
+            fail(&mut result, TestOutcome::Failed, "nondeterministic", why);
         }
-        Ok(r) if r.shown != recorded.shown => Some(format!(
-            "its replay ended differently: recorded `{}`, replayed `{}`",
-            recorded.shown, r.shown
-        )),
-        Ok(r) if r.steps != recorded.steps => Some(format!(
-            "its replay took {} steps, the recording {}",
-            r.steps, recorded.steps
-        )),
-        Ok(_) => None,
-    };
-    if let (TestOutcome::Passed, Some(why)) = (result.outcome, divergence) {
-        fail(&mut result, TestOutcome::Failed, "nondeterministic", why);
     }
     result
 }
