@@ -27,9 +27,9 @@ use crate::tables::{ItemRef, Key, ModuleTable, Origin};
 use crate::types::{EnumId, ParamId, TypeId, Types};
 
 mod declare;
-mod slots;
 mod lower;
 mod names;
+mod slots;
 
 /// A parsed built-in source and its names.
 pub(crate) struct StdModule {

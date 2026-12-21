@@ -177,7 +177,11 @@ impl Machine {
     pub(super) fn enter_slot(&mut self, p: &Prepared, selected: u32, args: CallArgs, loc: Loc) {
         let Some(PItemKind::Func(func)) = p.items.get(selected as usize).map(|item| &item.kind)
         else {
-            return self.invalid("a delegation slot has no selected harness", Labels::NONE, loc);
+            return self.invalid(
+                "a delegation slot has no selected harness",
+                Labels::NONE,
+                loc,
+            );
         };
         self.enter(p, *func, args, &[], loc);
     }

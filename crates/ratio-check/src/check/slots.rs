@@ -22,10 +22,16 @@ impl Checker<'_> {
                     continue;
                 };
                 if self.is_authored(module) {
-                    self.invalid_slot(origin, &slot.name, "only user or standard packages can declare slots");
+                    self.invalid_slot(
+                        origin,
+                        &slot.name,
+                        "only user or standard packages can declare slots",
+                    );
                     continue;
                 }
-                let Some(protocol) = self.scope_item(origin, &slot.protocol.name).and_then(Result::ok)
+                let Some(protocol) = self
+                    .scope_item(origin, &slot.protocol.name)
+                    .and_then(Result::ok)
                 else {
                     self.invalid_slot(origin, &slot.protocol, "unknown protocol");
                     continue;
@@ -49,26 +55,38 @@ impl Checker<'_> {
                     self.invalid_slot(origin, &slot.name, "unknown default harness");
                     continue;
                 };
-                let compatible = matches!(self.item(default).kind, ItemKind::Harness(_))
-                    && self.fn_sig(default).is_some_and(|sig| {
-                        sig.ret == ret && sig.params.len() == params.len()
-                            && sig.params.iter().zip(&params).all(|(a, b)| {
-                                a.name == b.name && a.ty == b.ty && !a.has_default
-                            })
-                    });
+                let compatible =
+                    matches!(self.item(default).kind, ItemKind::Harness(_))
+                        && self.fn_sig(default).is_some_and(|sig| {
+                            sig.ret == ret
+                                && sig.params.len() == params.len()
+                                && sig.params.iter().zip(&params).all(|(a, b)| {
+                                    a.name == b.name && a.ty == b.ty && !a.has_default
+                                })
+                        });
                 if !compatible {
-                    self.invalid_slot(origin, &slot.name, "the default harness does not implement the protocol");
+                    self.invalid_slot(
+                        origin,
+                        &slot.name,
+                        "the default harness does not implement the protocol",
+                    );
                     continue;
                 }
                 let sig = FnSig {
                     type_params: Vec::new(),
-                    by_name: params.iter().enumerate().map(|(i, p)| (p.name.clone(), i)).collect(),
+                    by_name: params
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (p.name.clone(), i))
+                        .collect(),
                     params,
                     ret: result,
                     kind: FnKind::Harness,
                     traits: Traits::default(),
                 };
-                let ty = self.types.harness(sig.params.iter().map(|p| p.ty).collect(), result);
+                let ty = self
+                    .types
+                    .harness(sig.params.iter().map(|p| p.ty).collect(), result);
                 self.set_sig(ItemRef { origin, index }, ItemSig::Fn(Rc::new(sig)));
                 self.table(module).items[index] = Some(ty);
                 self.table(module).slot_defaults.insert(index, default);
@@ -79,9 +97,9 @@ impl Checker<'_> {
     fn slot_default(&self, origin: Origin, path: &[Ident]) -> Option<ItemRef> {
         match path {
             [name] => self.scope_item(origin, &name.name)?.ok(),
-            [module, member] => {
-                self.member_item(self.module_of(origin, &module.name)?, &member.name)?.ok()
-            }
+            [module, member] => self
+                .member_item(self.module_of(origin, &module.name)?, &member.name)?
+                .ok(),
             _ => None,
         }
     }

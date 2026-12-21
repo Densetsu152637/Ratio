@@ -37,17 +37,26 @@ impl Loaded {
         {
             return Err(CompositionError::WrongSource);
         }
-        let mut indices: HashMap<_, _> = self.modules.iter().enumerate().map(|(i, module)| {
-            ((&module.package, &module.path), ModuleId(i))
-        }).collect();
+        let mut indices: HashMap<_, _> = self
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(i, module)| ((&module.package, &module.path), ModuleId(i)))
+            .collect();
         let mut next = self.modules.len();
-        let mapping: Vec<_> = candidate.modules.iter().map(|module| {
-            *indices.entry((&module.package, &module.path)).or_insert_with(|| {
-                let id = ModuleId(next);
-                next += 1;
-                id
+        let mapping: Vec<_> = candidate
+            .modules
+            .iter()
+            .map(|module| {
+                *indices
+                    .entry((&module.package, &module.path))
+                    .or_insert_with(|| {
+                        let id = ModuleId(next);
+                        next += 1;
+                        id
+                    })
             })
-        }).collect();
+            .collect();
         let packages: HashSet<_> = indices.keys().map(|(package, _)| *package).collect();
         if next > limits.max_modules || packages.len() > limits.max_packages {
             return Err(CompositionError::LimitExceeded);
@@ -56,7 +65,9 @@ impl Loaded {
         for (module, id) in candidate.modules.iter().zip(mapping.iter().copied()) {
             let mut remapped = module.clone();
             for target in remapped.imports.values_mut() {
-                *target = *mapping.get(target.0).ok_or(CompositionError::InvalidImport)?;
+                *target = *mapping
+                    .get(target.0)
+                    .ok_or(CompositionError::InvalidImport)?;
             }
             if let Some(existing) = modules.get(id.0) {
                 if existing.source != remapped.source
@@ -75,7 +86,11 @@ impl Loaded {
         for (module, scope) in modules.iter_mut().zip(scopes) {
             module.scope = scope;
         }
-        let loaded = Self { modules, entry: self.entry, diagnostics };
+        let loaded = Self {
+            modules,
+            entry: self.entry,
+            diagnostics,
+        };
         if !loaded.is_clean() {
             return Err(CompositionError::UncleanLoad);
         }
@@ -86,8 +101,12 @@ impl Loaded {
 fn validate_edges(modules: &[LoadedModule]) -> Result<(), CompositionError> {
     for module in modules {
         for target in module.imports.values() {
-            let other = modules.get(target.0).ok_or(CompositionError::InvalidImport)?;
-            if module.package != other.package && !module.package.source.may_import(&other.package.source) {
+            let other = modules
+                .get(target.0)
+                .ok_or(CompositionError::InvalidImport)?;
+            if module.package != other.package
+                && !module.package.source.may_import(&other.package.source)
+            {
                 return Err(CompositionError::InvalidImport);
             }
         }

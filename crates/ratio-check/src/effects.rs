@@ -159,7 +159,10 @@ impl Checker<'_> {
         let mut found: Vec<(Origin, Span, String)> = Vec::new();
         for (r, log) in &self.logs {
             for (callee, span) in &log.in_until {
-                let harness = matches!(self.item(*callee).kind, ItemKind::Harness(_) | ItemKind::Slot(_));
+                let harness = matches!(
+                    self.item(*callee).kind,
+                    ItemKind::Harness(_) | ItemKind::Slot(_)
+                );
                 if harness || impure.contains(callee) {
                     let name = crate::check::item_name(&self.item(*callee).kind)
                         .map_or_else(String::new, |i| i.name.clone());
@@ -193,7 +196,7 @@ impl Checker<'_> {
                 // A later selection may write state even if the default does not.
                 if matches!(self.item(*callee).kind, ItemKind::Slot(_)) && writers.insert(*callee) {
                     work.push(*callee);
-                    }
+                }
             }
             if !log.state_writes.is_empty() && writers.insert(*r) {
                 work.push(*r);

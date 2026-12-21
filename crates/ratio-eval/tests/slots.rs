@@ -8,9 +8,7 @@ use ratio_eval::frame::Scope;
 use ratio_eval::host::FrameOutcome;
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::{CancelToken, Limits, Outcome, Prepared, SlotSelectionError};
-use ratio_names::{
-    Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
-};
+use ratio_names::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
 
 const SOURCE: &str = r#"
 meta { canary: "verify" }
@@ -73,12 +71,14 @@ fn a_slot_result_cannot_be_returned_as_trusted_text() {
     assert!(loaded.is_clean());
     let checked = ratio_check::check(&loaded);
     assert!(
-        checked.diagnostics.iter().any(|d| d.code == ratio_check::Code::Mismatch),
+        checked
+            .diagnostics
+            .iter()
+            .any(|d| d.code == ratio_check::Code::Mismatch),
         "{:?}",
         checked.diagnostics
     );
 }
-
 
 fn authored_candidate_program() -> Arc<Prepared> {
     let mut registry = MemoryRegistry::new();
@@ -108,8 +108,7 @@ pub harness authored_failure(input: Str) -> Str with { context: fresh } {
         registry.add_file(&id, path.clone(), text.as_bytes().to_vec());
     }
     let builtin = MemoryRegistry::new();
-    let loaded = Loader::new(&registry, &builtin)
-        .load(&QualifiedName::parse("user:app").unwrap());
+    let loaded = Loader::new(&registry, &builtin).load(&QualifiedName::parse("user:app").unwrap());
     assert!(
         loaded.is_clean(),
         "{:?} {:?}",
@@ -143,7 +142,11 @@ fn authored_substitution_returns_through_the_child_frame() {
         panic!("authored implementation did not return");
     };
     assert_eq!(ratio_eval::to_json_text(&program, &value), r#""authored""#);
-    assert!(host.opened().iter().any(|path| path.starts_with("turn/authored_verify@")));
+    assert!(
+        host.opened()
+            .iter()
+            .any(|path| path.starts_with("turn/authored_verify@"))
+    );
     assert!(host.closed().iter().any(|(path, outcome)| {
         path.starts_with("turn/authored_verify@") && matches!(outcome, FrameOutcome::Returned)
     }));

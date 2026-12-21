@@ -24,11 +24,15 @@ impl Prepared {
         slot: (&str, &str, &str),
         candidate: (&str, &str, &str),
     ) -> Result<(), SlotSelectionError> {
-        let slot = self.slot_item_index(slot).ok_or(SlotSelectionError::UnknownSlot)?;
+        let slot = self
+            .slot_item_index(slot)
+            .ok_or(SlotSelectionError::UnknownSlot)?;
         let PItemKind::Slot { default, .. } = self.items[slot as usize].kind else {
             return Err(SlotSelectionError::UnknownSlot);
         };
-        let candidate = self.slot_item_index(candidate).ok_or(SlotSelectionError::UnknownHarness)?;
+        let candidate = self
+            .slot_item_index(candidate)
+            .ok_or(SlotSelectionError::UnknownHarness)?;
         let incumbent = self.signatures.get(&default);
         let replacement = self.signatures.get(&candidate);
         if !incumbent.zip(replacement).is_some_and(|(a, b)| {
@@ -44,6 +48,8 @@ impl Prepared {
     }
 
     fn slot_item_index(&self, (package, path, name): (&str, &str, &str)) -> Option<u32> {
-        self.by_package.get(&(package.to_owned(), path.to_owned(), name.to_owned())).copied()
+        self.by_package
+            .get(&(package.to_owned(), path.to_owned(), name.to_owned()))
+            .copied()
     }
 }
