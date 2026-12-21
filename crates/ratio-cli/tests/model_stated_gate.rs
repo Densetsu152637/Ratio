@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, Output};
 
 const SOURCE: &str = r#"type Reply = { confidence: Float }
 
@@ -31,6 +31,25 @@ fn no_gate() -> Int {
 
 struct Package(PathBuf);
 
+impl Package {
+    fn new(name: &str) -> Self {
+        let name = format!("{name}-{}", process::id());
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        fs::create_dir(&dir).expect("create lint package directory");
+        Self(dir)
+    }
+
+    fn lint(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ratio"))
+            .current_dir(&self.0)
+            .args(["lint", "--json"])
+            .args(args)
+            .arg(".")
+            .output()
+            .expect("the ratio binary runs")
+    }
+}
+
 impl Drop for Package {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.0.join("main.ratio"));
@@ -41,10 +60,7 @@ impl Drop for Package {
 
 #[test]
 fn gate_levels_respect_cli_config_and_item_allows() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("model-stated-gate-{}", process::id()));
-    fs::create_dir(&dir).expect("create lint package directory");
-    let package = Package(dir);
+    let package = Package::new("model-stated-gate-precedence");
     fs::write(package.0.join("main.ratio"), SOURCE).expect("write lint fixture");
     fs::write(
         package.0.join("ratio-lint.json"),
@@ -59,16 +75,14 @@ fn gate_levels_respect_cli_config_and_item_allows() {
         (&["--warn", "W0201"][..], 0, "warn", &[5, 11, 17][..]),
         (&["--allow", "model_stated_gate"][..], 0, "allow", &[][..]),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_ratio"))
-            .current_dir(&package.0)
-            .args(["lint", "--json"])
-            .args(args)
-            .arg(".")
-            .output()
-            .expect("the ratio binary runs");
+        let output = package.lint(args);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(exit), "{args:?}: {stdout}{stderr}");
+        assert_eq!(
+            output.status.code(),
+            Some(exit),
+            "{args:?}: {stdout}{stderr}"
+        );
         assert!(stderr.is_empty(), "{args:?}: {stderr}");
 
         let gates: Vec<_> = stdout
@@ -78,7 +92,10 @@ fn gate_levels_respect_cli_config_and_item_allows() {
         assert_eq!(gates.len(), expected_lines.len(), "{args:?}: {stdout}");
         for (gate, line) in gates.iter().zip(expected_lines) {
             assert!(gate.contains(&format!("\"line\":{line},")), "{args:?}: {gate}");
-            assert!(gate.contains(&format!("\"level\":\"{level}\"")), "{args:?}: {gate}");
+            assert!(
+                gate.contains(&format!("\"level\":\"{level}\"")),
+                "{args:?}: {gate}"
+            );
         }
 
         let unused: Vec<_> = stdout
@@ -93,4 +110,28 @@ fn gate_levels_respect_cli_config_and_item_allows() {
             "{args:?}: {unused:?}"
         );
     }
+}
+
+#[test]
+fn gate_callback_budget_exhaustion_is_reported_once() {
+    let package = Package::new("model-stated-gate-budget");
+    let mut source = String::from(
+        r#"fn check_many() -> CheckReport {
+  let clean: Check<Int> = { name: "passes", run: |n: Int| n > 0 }
+  think.check(1, [
+"#,
+    );
+    // Reuse one check to exceed the callback-provenance budget with a small source file.
+    source.push_str(&"    clean,\n".repeat(4096));
+    source.push_str("    clean\n  ])\n}\n");
+    fs::write(package.0.join("main.ratio"), source).expect("write lint budget fixture");
+
+    let output = package.lint(&["--deny", "model_stated_gate"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(!stdout.contains(r#""code":"W0201""#), "{stdout}");
+    let budget_diagnostics = stdout.matches(r#""code":"W0903""#).count();
+    assert_eq!(budget_diagnostics, 1, "{stdout}");
 }
