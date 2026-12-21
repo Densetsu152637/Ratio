@@ -70,6 +70,7 @@
 //! ([`Host::source_labels`]): replay can add labels, never remove them.
 
 pub(crate) mod codec;
+mod floor;
 #[cfg(test)]
 mod floor_tests;
 pub(crate) mod json;
@@ -90,7 +91,7 @@ mod variant_tests;
 pub use resolver::{ApprovalResolution, InterruptedAnswer, Resolution, Resolver};
 pub use resume::{ResumeError, ResumeOptions};
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -4661,20 +4662,6 @@ fn event_at(i: usize) -> String {
     format!("event {}", i + 1)
 }
 
-fn is_floor_model(call: &ModelCall) -> bool {
-    call.max_tokens == Some(1) && call.min_reply == crate::frame::MIN_REPLY_TOKENS
-}
-
-/// Checks the canonical keys of a floor batch without splitting the frame path.
-fn floor_key_matches(key: &str, base: &str, batch_index: usize) -> bool {
-    if batch_index == 0 {
-        key == base
-    } else {
-        open::reservation_suffix(key)
-            .is_some_and(|(stem, suffix)| stem == base && suffix == batch_index.to_string())
-    }
-}
-
 /// What `verify` rebuilds while it walks the turn sequence: the ledgers its frame events
 /// open, the reservations its admissions hold, and the checkers of its cache and record
 /// events.
@@ -4687,12 +4674,7 @@ struct Walk<'a> {
     /// refusal is its frame's first) and that frame's path (its calls' own frame).
     cap_nodes: HashMap<&'a str, (NodeId, NodeId, &'a str)>,
     held: HashMap<&'a str, crate::frame::Reservation>,
-    /// A self-only floor refusal owes a zero completion for each provisional admit.
-    floor_givebacks: VecDeque<&'a str>,
-    /// A cut after a refusal can defer the missing give-backs into the resume buffer.
-    floor_givebacks_deferred: bool,
-    /// Admit event indices proved never issued by an exact give-back then wait.
-    returned_for_wait: HashSet<usize>,
+    floor: floor::FloorVerification<'a>,
     caches: crate::control::graph::Verifier,
     folds: HashMap<&'a str, HashSet<u32>>,
     fit_keys: HashSet<&'a str>,
@@ -4712,9 +4694,7 @@ impl<'a> Walk<'a> {
             nodes,
             cap_nodes: HashMap::new(),
             held: HashMap::new(),
-            floor_givebacks: VecDeque::new(),
-            floor_givebacks_deferred: false,
-            returned_for_wait: HashSet::new(),
+            floor: floor::FloorVerification::default(),
             caches: crate::control::graph::Verifier::default(),
             folds: HashMap::new(),
             fit_keys: HashSet::new(),
@@ -4804,34 +4784,6 @@ impl<'a> Walk<'a> {
             | Event::Resume { .. }
             | Event::Interrupted { .. }
             | Event::Honoured { .. } => Ok(()),
-        }
-    }
-
-    fn check_floor_giveback(&mut self, i: usize, event: &Event) -> Result<(), String> {
-        let Some(&expected) = self.floor_givebacks.front() else {
-            return Ok(());
-        };
-        match event {
-            Event::Complete { key, actual }
-                if key == expected && actual.0 == Amounts::default() =>
-            {
-                self.floor_givebacks.pop_front();
-                Ok(())
-            }
-            Event::Resume { .. } => {
-                self.floor_givebacks_deferred = true;
-                Ok(())
-            }
-            _ if self.floor_givebacks_deferred
-                && !matches!(event, Event::Complete { key, .. }
-                    if self.floor_givebacks.contains(&key.as_str())) =>
-            {
-                Ok(())
-            }
-            _ => Err(format!(
-                "{}: expected a zero give-back of `{expected}`",
-                event_at(i)
-            )),
         }
     }
 
@@ -5032,107 +4984,6 @@ impl<'a> Walk<'a> {
             return Err(format!("{}: `{key}` admitted twice", event_at(i)));
         }
         Ok(())
-    }
-
-    /// A blocked batch emits its admits, the matching zero completions, then its wait.
-    /// Recognize that exact sequence so a cancelled waiter can finish without an answer.
-    fn record_floor_wait(&mut self, i: usize, base: &str) {
-        let count = self.l.events[..i]
-            .iter()
-            .rev()
-            .take_while(|ev| {
-                matches!(ev, Event::Complete { key, actual }
-                    if open::base(key) == base && actual.0 == Amounts::default())
-            })
-            .count();
-        if count == 0 || self.l.entry_at.contains_key(base) {
-            return;
-        }
-        let givebacks = i - count;
-        let Some(start) = givebacks.checked_sub(count) else {
-            return;
-        };
-        let Event::Admit {
-            frame,
-            model: Some(call),
-            ..
-        } = &self.l.events[start]
-        else {
-            return;
-        };
-        if !is_floor_model(call) {
-            return;
-        }
-        let exact = self.l.events[start..givebacks]
-            .iter()
-            .zip(&self.l.events[givebacks..i])
-            .enumerate()
-            .all(|(j, (admit, complete))| {
-                matches!((admit, complete),
-                    (Event::Admit { key, frame: at, model: Some(model), .. },
-                     Event::Complete { key: returned, .. })
-                    if key == returned && at == frame && model == call
-                        && floor_key_matches(key, base, j)
-                        && !self.l.entry_at.contains_key(key.as_str()))
-            });
-        if exact {
-            self.returned_for_wait.extend(start..givebacks);
-        }
-    }
-
-    /// A floor batch's own provisional holds are recorded as ordinary admits immediately
-    /// before its refusal. Only discount a contiguous, canonical sequence of those holds,
-    /// whose amounts and frame have already been checked by `admit`.
-    fn floor_refusal(
-        &mut self,
-        i: usize,
-        key: &str,
-        frame: &str,
-        node: NodeId,
-        call: &ModelCall,
-    ) -> Option<crate::frame::Refused> {
-        if !is_floor_model(call)
-            || !self.floor_givebacks.is_empty()
-            || self.l.entry_at.contains_key(key)
-        {
-            return None;
-        }
-        let (base, suffix) = open::reservation_suffix(key)?;
-        let count: u32 = suffix.parse().ok()?;
-        if count == 0 || count.to_string() != suffix {
-            return None;
-        }
-        let start = i.checked_sub(count as usize)?;
-        let batch = &self.l.events[start..i];
-        for (j, event) in batch.iter().enumerate() {
-            let Event::Admit {
-                key,
-                frame: at,
-                model: Some(model),
-                ..
-            } = event
-            else {
-                return None;
-            };
-            if !floor_key_matches(key, base, j)
-                || at != frame
-                || model != call
-                || !self.held.contains_key(key.as_str())
-                || self.l.entry_at.contains_key(key.as_str())
-            {
-                return None;
-            }
-        }
-        let refused = self.ledgers.verify_floor_refusal(node, call, count)?;
-        self.floor_givebacks_deferred = false;
-        self.floor_givebacks.extend(batch.iter().filter_map(|event| {
-            if let Event::Admit { key, .. } = event {
-                Some(key.as_str())
-            } else {
-                None
-            }
-        }));
-        Some(refused)
     }
 
     /// A refusal must have been one: the same admission is refused now, by the same budget, in
@@ -5344,7 +5195,7 @@ fn check_calls_closed(
             && !l.entries.contains_key(open::base(key))
             && !l.ended.contains_key(open::base(key))
             && !v10.calls().refused_after_admit(key)
-            && !walk.returned_for_wait.contains(&i)
+            && !walk.returned_for_floor_wait(i)
         {
             return Err(format!("`{key}` has neither an answer nor an outcome"));
         }
