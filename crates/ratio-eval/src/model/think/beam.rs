@@ -144,6 +144,11 @@ impl Task for Beam {
             }
             Resume::Raised(e) => Err(e),
             Resume::Charged => Err(bad(cx, "beam search resumed out of order", Labels::NONE)),
+            Resume::RefinementBegan(_) => Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                )),
         }
     }
 }

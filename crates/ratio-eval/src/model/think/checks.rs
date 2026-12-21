@@ -66,6 +66,13 @@ impl Task for Checks {
             }
             Resume::Raised(e) => self.record(cx, false, e.value)?,
             Resume::Start | Resume::Charged => {}
+            Resume::RefinementBegan(_) => {
+                return Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                ));
+            }
         }
         if let Some(c) = self.todo.pop_front() {
             let run = c.field("run").unwrap_or_default();

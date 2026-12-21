@@ -91,6 +91,11 @@ impl Task for Refine {
             Resume::Value(v) => v,
             Resume::Raised(e) => return Err(e),
             Resume::Charged => return Err(bad(cx, "refine resumed out of order", Labels::NONE)),
+            Resume::RefinementBegan(_) => return Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                )),
         };
         match std::mem::replace(&mut self.st, RefineSt::Critique) {
             RefineSt::Critique => {
