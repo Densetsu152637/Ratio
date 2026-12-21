@@ -60,7 +60,10 @@ impl fmt::Display for CanaryFailure {
             Self::UnexpectedFixture(id) => write!(formatter, "unexpected canary fixture {id}"),
             Self::FixtureFailed(id) => write!(formatter, "canary fixture {id} failed"),
             Self::CapabilityExpanded(id) => {
-                write!(formatter, "canary fixture {id} observed expanded capabilities")
+                write!(
+                    formatter,
+                    "canary fixture {id} observed expanded capabilities"
+                )
             }
         }
     }

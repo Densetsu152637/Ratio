@@ -57,7 +57,11 @@ mod tests {
     #[test]
     fn s5_d_deterministic_grades_never_fall_back() {
         let cases = [
-            (DeterministicGrader::Exact("match".to_owned()), "match", true),
+            (
+                DeterministicGrader::Exact("match".to_owned()),
+                "match",
+                true,
+            ),
             (
                 DeterministicGrader::Exact("match".to_owned()),
                 "mismatch",
@@ -115,7 +119,10 @@ mod tests {
             panic!("no model has been pinned")
         }
         assert_eq!(grade("output", None, None, unexpected), None);
-        assert_eq!(grade("output", None, Some((" ", "Rubric")), unexpected), None);
+        assert_eq!(
+            grade("output", None, Some((" ", "Rubric")), unexpected),
+            None
+        );
         assert_eq!(
             grade("output", None, Some(("judge-v1", "Rubric")), |_| None),
             None,

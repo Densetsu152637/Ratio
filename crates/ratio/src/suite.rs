@@ -26,7 +26,8 @@ pub use grader::{DeterministicGrader, JudgePrompt};
 pub use host_binding::{EvaluationLab, HostLabServices, JudgeRequest, LabCandidate};
 pub use legacy::*;
 pub use projection::{
-    CaseEvidence, CaseVisibility, PassRate, ProposerView, UserView, VariantAggregate, VariantEvidence,
+    CaseEvidence, CaseVisibility, PassRate, ProposerView, UserView, VariantAggregate,
+    VariantEvidence,
 };
 pub use replay::{ReplayArm, ReplayError, ReplayInputs, ReplayPair, replay_pair};
 pub use runner::{RunMeasurement, evaluate};

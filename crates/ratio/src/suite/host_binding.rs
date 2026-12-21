@@ -83,7 +83,9 @@ impl<'base, S: LabServices> EvaluationLab<'base, S> {
             &self.config,
             LabVersions {
                 baseline: Version { ..self.baseline },
-                candidate: Version { ..candidate.checked },
+                candidate: Version {
+                    ..candidate.checked
+                },
                 overlay: candidate.overlay,
                 prediction: candidate.prediction.clone(),
             },
@@ -111,7 +113,9 @@ impl<'base, S: LabServices> EvaluationLab<'base, S> {
             &self.config,
             &LabVersions {
                 baseline: Version { ..self.baseline },
-                candidate: Version { ..candidate.checked },
+                candidate: Version {
+                    ..candidate.checked
+                },
                 overlay: candidate.overlay,
                 prediction: None,
             },
