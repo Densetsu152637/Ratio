@@ -74,6 +74,12 @@ pub(crate) enum LambdaBody<'x> {
     },
 }
 
+/// Builtins that source code may not name directly.
+enum InternalBuiltin {
+    Comprehension,
+    Refinement,
+}
+
 /// What a call's callee is.
 enum Callable {
     /// A declaration with a signature.
@@ -243,25 +249,25 @@ impl Checker<'_> {
     }
 
     /// Reports declarations reserved for compiler-generated calls.
-    fn internal_builtin(&mut self, b: &Body, r: ItemRef, span: Span) -> bool {
+    fn internal_builtin(&mut self, b: &Body, r: ItemRef, span: Span) -> Option<InternalBuiltin> {
         let Origin::Std(s) = r.origin else {
-            return false;
+            return None;
         };
-        let Some(name) = item_name(&self.item(r).kind) else {
-            return false;
-        };
-        let message = match (self.std[s].name, name.name.as_str()) {
-            ("list", "comprehend") => {
+        let name = item_name(&self.item(r).kind)?;
+        let (builtin, message) = match (self.std[s].name, name.name.as_str()) {
+            ("list", "comprehend") => (
+                InternalBuiltin::Comprehension,
                 "`list.comprehend` is internal (what a comprehension with `if` clauses lowers \
-                 to): write `[e for x in xs if c]`"
-            }
-            ("model", refinement::HIDDEN_REFINEMENT) => {
-                "`model.generate_refined` is internal: use `model.generate_as` with a named `refine` argument"
-            }
-            _ => return false,
+                 to): write `[e for x in xs if c]`",
+            ),
+            ("model", refinement::HIDDEN_REFINEMENT) => (
+                InternalBuiltin::Refinement,
+                "`model.generate_refined` is internal: use `model.generate_as` with a named `refine` argument",
+            ),
+            _ => return None,
         };
         self.report(b.origin(), Code::InternalBuiltin, span, message.to_owned());
-        true
+        Some(builtin)
     }
 
     fn no_signature(&mut self, origin: Origin, span: Span, name: &str) -> TypeId {
@@ -422,7 +428,7 @@ impl Checker<'_> {
         let Some(sig) = self.fn_sig(r) else {
             return TypeId::ERROR;
         };
-        if self.internal_builtin(b, r, span) {
+        if self.internal_builtin(b, r, span).is_some() {
             return TypeId::ERROR;
         }
         self.dialect_use(origin, r, span);

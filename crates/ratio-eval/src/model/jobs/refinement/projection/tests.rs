@@ -12,8 +12,8 @@ use crate::{CancelToken, Prepared};
 
 const SOURCE: &str = r#"
 enum Mode { FastPath, Careful }
-type Reply = { count: Int, mode: Mode, @len(1, 4) note: Str, extra?: Int }
-type Free = { @len(1, 4) note: Str, extra?: Int }
+type Reply = { count: Int, mode: Mode, @pattern(r"^.{1,4}$") note: Str, extra?: Int }
+type Free = { @pattern(r"^.{1,4}$") note: Str, extra?: Int }
 
 fn ordinary() -> Json { json.schema::<Free>() }
 
@@ -219,7 +219,7 @@ fn free_schema_uses_only_unselected_fields_and_matches_ordinary_schema() {
     let (schema, work) = super::free(&c, &fields).unwrap().unwrap();
     let free = type_index(&c.p, &["extra", "note"], |_| true);
     assert_eq!(schema, crate::schema::schema_text(&c.p, free).0.unwrap());
-    assert!(schema.contains(r#""minLength":1,"maxLength":4"#));
+    assert!(schema.contains(r#""pattern":"^.{1,4}$""#));
     assert!(schema.contains(r#""required":["note"],"additionalProperties":false"#));
     assert!(!schema.contains("count"));
     assert!(!schema.contains("mode"));

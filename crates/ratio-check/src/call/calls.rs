@@ -14,7 +14,7 @@ use crate::tables::{ArgSource, CallInfo, ItemRef, Key, LocalId, Origin, Res, Sug
 use crate::types::{ParamId, Ty, TypeId};
 
 use super::sig::CallSite;
-use super::{Callable, SArg, carries_data, stage_receiver};
+use super::{Callable, InternalBuiltin, SArg, carries_data, stage_receiver};
 
 /// What a call is given besides its callee: the written type arguments and arguments, and the
 /// type expected of the call.
@@ -173,7 +173,11 @@ impl Checker<'_> {
         if let Some(r) = found
             && let Some(sig) = self.fn_sig(r)
         {
-            if self.internal_builtin(b, r, callee.span) {
+            // Comprehension callbacks still need contextual typing for this diagnostic.
+            if matches!(
+                self.internal_builtin(b, r, callee.span),
+                Some(InternalBuiltin::Refinement)
+            ) {
                 return Callable::Value(TypeId::ERROR);
             }
             self.dialect_use(b.origin(), r, callee.span);
@@ -287,7 +291,10 @@ impl Checker<'_> {
         let Some(sig) = self.fn_sig(r) else {
             return TypeId::ERROR;
         };
-        if self.internal_builtin(b, r, name.span) {
+        if matches!(
+            self.internal_builtin(b, r, name.span),
+            Some(InternalBuiltin::Refinement)
+        ) {
             return TypeId::ERROR;
         }
         self.dialect_use(b.origin(), r, name.span);

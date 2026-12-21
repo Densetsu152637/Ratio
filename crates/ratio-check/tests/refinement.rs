@@ -12,8 +12,13 @@ fn check(source: &str) -> Checked {
         .load(&QualifiedName::parse("user:app").unwrap());
     assert!(
         loaded.is_clean(),
-        "source should load: {:?}",
-        loaded.diagnostics
+        "source should load: {:?}, syntax: {:?}",
+        loaded.diagnostics,
+        loaded
+            .modules
+            .iter()
+            .flat_map(|module| &module.syntax)
+            .collect::<Vec<_>>()
     );
     let checked = ratio_check::check(&loaded);
     assert!(
@@ -96,7 +101,7 @@ fn refinement_limits_selected_fields_to_thirty_two() {
             .join(", ");
         format!(
             "type Reply = {{ {record} }}\nfn f(p: Prompt) -> () {{\n\
-             let ignored = model.generate_as::<Reply>(p, refine: {{ {selectors} }})\n()\n}}"
+             let ignored = model.generate_as::<Reply>(p, refine: {{ {selectors} }})\n}}"
         )
     };
 
@@ -114,7 +119,6 @@ fn f(p: Prompt) -> () {{
   let ignored = model.generate_as::<Reply>(p, refine: {{
     {field}: RefineTarget.Decision {{ target: KeyTarget.Key {{ name: "count" }} }}
   }})
-  ()
 }}
 "#
         )
@@ -133,7 +137,6 @@ fn f(p: Prompt) -> () {{
   let ignored = model.generate_as::<Reply>(p, refine: {{
     mode: RefineTarget.Decision {{ target: KeyTarget.Key {{ name: "mode" }} }}
   }})
-  ()
 }}
 "#
     )
@@ -189,7 +192,6 @@ fn f(p: Prompt) -> () {
   let ignored = model.generate_as::<Reply>(p, refine: {
     mode: RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } }
   })
-  ()
 }
 "#,
         &[Code::Mismatch],
@@ -202,7 +204,6 @@ fn f(p: Prompt) -> () {
   let ignored = model.generate_as::<Reply>(p, refine: {
     one: RefineTarget.Decision { target: KeyTarget.Key { name: "one" } }
   })
-  ()
 }
 "#,
         &[Code::Mismatch],
@@ -214,7 +215,6 @@ fn f(p: Prompt) -> () {
   let ignored = model.generate_as::<Reply>(p, refine: {
     secret: RefineTarget.Decision { target: KeyTarget.Key { name: "secret" } }
   })
-  ()
 }
 "#,
         &[Code::Secret],
@@ -227,7 +227,6 @@ fn f(p: Prompt) -> () {
     mode: RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } },
     path: RefineTarget.Path { target: KeyTarget.Key { name: "path" } }
   })
-  ()
 }
 "#,
         &[Code::Mismatch],
@@ -253,7 +252,6 @@ type Reply = { mode: Int }
 fn f(p: Prompt) -> () {
   let selector = RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } }
   let ignored = model.generate_as::<Reply>(p, refine: { mode: selector })
-  ()
 }
 "#,
         &[Code::Arguments],
@@ -265,7 +263,6 @@ fn f(p: Prompt) -> () {
   let ignored = model.generate_as::<Reply>(p, refine: {
     mode: RefineTarget.Decision { target: KeyTarget.Key { name: "" } }
   })
-  ()
 }
 "#,
         &[Code::Arguments],
@@ -291,7 +288,6 @@ fn f(p: Prompt) -> () {
     mode: RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } },
     mode: RefineTarget.Path { target: KeyTarget.Key { name: "mode" } }
   })
-  ()
 }
 "#,
         &[Code::Arguments],
@@ -305,7 +301,6 @@ fn f(p: Prompt) -> () {
   }, refine: {
     mode: RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } }
   })
-  ()
 }
 "#,
         &[Code::Arguments],
@@ -322,7 +317,6 @@ fn f(p: Prompt) -> () {
     mode: RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } },
     path: RefineTarget.Path { target: KeyTarget.Key { name: "mode" } }
   })
-  ()
 }
 "#,
         &[Code::Arguments],
@@ -399,7 +393,6 @@ fn f(p: Prompt) -> () {
   let ignored = model.generate_as::<Reply>(p, refine: {
     quote: RefineTarget.Identifier { target: KeyTarget.Key { name: "quote" } }
   })
-  ()
 }
 "#,
         &[Code::QuoteNoEvidence],
@@ -411,7 +404,6 @@ fn f(p: Prompt) -> () {
   let ignored = model.generate_refined::<Reply>(p, {}, {
     mode: RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } }
   })
-  ()
 }
 "#,
         &[Code::InternalBuiltin],
@@ -435,13 +427,11 @@ fn locked_cannot_be_reintroduced_through_model_or_json_decoding() {
 type Reply = { value: Locked<Int> }
 fn f(p: Prompt) -> () {
   let ignored = model.generate_as::<Reply>(p)
-  ()
 }
 ",
         r"
 fn f(j: Json) -> () {
   let ignored = json.decode::<Locked<Int>>(j)
-  ()
 }
 ",
     ] {

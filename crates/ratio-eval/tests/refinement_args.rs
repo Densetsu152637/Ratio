@@ -7,8 +7,8 @@ use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 fn genuine_locks_are_refused_in_external_harness_arguments() {
     let p = support::prepared(
         r"
-enum Holder<T> { Value { item: T } }
-enum Wrapper<T> { Value { item: Holder<T> } }
+type Holder<T> = Fold<T>
+type Wrapper<T> = Fold<Holder<T>>
 
 pub harness direct(value: Locked<Int>) -> Int { 1 }
 pub harness nested(value: { items: [Locked<Int>] }) -> Int { 1 }
