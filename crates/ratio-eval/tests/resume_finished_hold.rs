@@ -65,7 +65,7 @@ fn host() -> Arc<ScriptedHost> {
         name: Arc::from("m"),
         location: Location::Local,
         card: Card {
-            max_output: Some(200),
+            max_output: Some(1024),
             window: Some(8000),
             local: true,
             ..Card::default()
@@ -103,7 +103,7 @@ fn answers_after_the_completion_cut_without_reacquiring_the_model_slot() {
     let program = support::prepared(
         r#"
 fn main() -> Untrusted<Str> {
-  with { budget: { model_calls: 1, tokens: 96 } } {
+  with { budget: { model_calls: 1, tokens: 512 } } {
     model.generate(prompt { task "Answer." }, opts: { model: "m" })
   }
 }
@@ -122,7 +122,7 @@ fn main() -> Untrusted<Str> {
     let calls = original_host.model_calls();
     assert_eq!(calls.len(), 1);
     let original_max = calls[0].max_tokens.expect("budget-clipped maximum");
-    assert!(original_max < 96);
+    assert!((256..512).contains(&original_max));
 
     let recorded = recording.tape();
     let prefix: Vec<_> = recorded
