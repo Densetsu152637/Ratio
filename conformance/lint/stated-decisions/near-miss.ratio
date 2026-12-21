@@ -1,0 +1,24 @@
+// expect: lint-ok
+// near-miss: W0201
+
+type Review = { flag: Bool }
+enum Topic { Work, Personal }
+enum Route { Accept, Archive }
+
+fn metadata(p: Prompt) -> { flag: Bool } {
+  let r = model.generate_as::<Review>(p)
+  { flag: r.flag }
+}
+
+fn computed_verdict() -> { pass: Bool } {
+  let score = formal.eval::<Bool>(expr, "1 > 0", {})
+  { pass: score.value }
+}
+
+fn route(p: Prompt) -> Route {
+  let topic = model.generate_as::<Topic>(p)
+  match topic {
+    Topic.Work => Route.Accept,
+    Topic.Personal => Route.Archive,
+  }
+}
