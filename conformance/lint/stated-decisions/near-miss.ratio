@@ -37,3 +37,14 @@ fn formalise_status(p: Prompt) -> Attempt {
     Failed { .. } => Attempt.Retry,
   }
 }
+
+fn flags_map(p: Prompt) -> Map<Str, Bool> {
+  let reply = model.generate_as::<Review>(p)
+  { ok: reply.flag }
+}
+
+fn discarded_choice(p: Prompt) -> Attempt {
+  let reply = model.generate_as::<Review>(p)
+  let _ = if reply.flag { Attempt.Accept } else { Attempt.Retry }
+  Attempt.Retry
+}
