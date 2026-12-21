@@ -101,7 +101,8 @@ pub use value::{Fault, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
 ///
 /// # Errors
 ///
-/// When `entry` is not a function the core interpreter can run, or the arguments do not fit.
+/// When `entry` is not a function the core interpreter can run, the arguments do not fit,
+/// or the program requires a host that supports typed subagent reports.
 pub fn evaluate(
     prepared: Arc<Prepared>,
     entry: Entry,
@@ -109,7 +110,14 @@ pub fn evaluate(
     limits: Limits,
     cancel: CancelToken,
 ) -> Result<Evaluation, StartError> {
-    Machine::new(prepared, entry, args, limits, cancel).map(Evaluation::new)
+    evaluate_in(
+        prepared,
+        entry,
+        args,
+        limits,
+        cancel,
+        &frame::Session::default(),
+    )
 }
 
 /// Starts an evaluation of `entry` with `args` in a session the host describes (its scope and
@@ -127,6 +135,7 @@ pub fn evaluate_in(
     cancel: CancelToken,
     session: &frame::Session,
 ) -> Result<Evaluation, StartError> {
+    require_typed_report_host(&prepared, &host::NoHost)?;
     Machine::with_session(prepared, entry, args, limits, cancel, session).map(Evaluation::new)
 }
 
@@ -137,7 +146,8 @@ pub fn evaluate_in(
 ///
 /// # Errors
 ///
-/// As [`evaluate`].
+/// When the entry or arguments are invalid, or the host lacks a capability the program
+/// requires for Ratio tools or typed subagent reports.
 pub fn evaluate_with(
     prepared: Arc<Prepared>,
     entry: Entry,
@@ -152,11 +162,16 @@ pub fn evaluate_with(
     if !prepared.tools.is_empty() && !host.offers_ratio_tools() {
         return Err(StartError::RatioTools);
     }
+    require_typed_report_host(&prepared, host.as_ref())?;
+    Machine::with_session(prepared, entry, args, limits, cancel, session)
+        .map(|m| Evaluation::with_host(m, host))
+}
+
+fn require_typed_report_host(prepared: &Prepared, host: &dyn host::Host) -> Result<(), StartError> {
     if prepared.needs_typed_agent_reports() && !host.offers_typed_agent_reports() {
         return Err(StartError::TypedAgentReports);
     }
-    Machine::with_session(prepared, entry, args, limits, cancel, session)
-        .map(|m| Evaluation::with_host(m, host))
+    Ok(())
 }
 
 /// The value as compact JSON, without its type (as the conformance runner prints results):

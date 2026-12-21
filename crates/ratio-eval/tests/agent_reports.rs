@@ -134,6 +134,33 @@ fn refusal_at_load_and_repair_exhaustion() {
 }
 
 #[test]
+fn both_hostless_evaluation_constructors_refuse_typed_reports_at_load() {
+    let prepared = support::prepared(SOURCE);
+    let entry = prepared.find("main.ratio", "direct").expect("entry");
+    assert!(matches!(
+        ratio_eval::evaluate(
+            Arc::clone(&prepared),
+            entry,
+            vec![],
+            Limits::default(),
+            CancelToken::new(),
+        ),
+        Err(StartError::TypedAgentReports)
+    ));
+    assert!(matches!(
+        ratio_eval::evaluate_in(
+            prepared,
+            entry,
+            vec![],
+            Limits::default(),
+            CancelToken::new(),
+            &ratio_eval::frame::Session::default(),
+        ),
+        Err(StartError::TypedAgentReports)
+    ));
+}
+
+#[test]
 fn denied_requests_never_reach_the_host() {
     let p = support::prepared(SOURCE);
     let cases = [
