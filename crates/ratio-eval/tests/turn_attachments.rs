@@ -20,7 +20,7 @@ pub harness inspect(turn: Turn) -> Reply with {
   let title = meta.frame().title
   let entry_count = list.len(turn.attachments)
   let session_count = list.len(current.attachments)
-  { text: "${title}|${turn.message}|${entry_count}|${current.message}|${session_count}", status: done }
+  { text: "{title}|{turn.message}|{entry_count}|{current.message}|{session_count}", status: done }
 }
 "#;
 
