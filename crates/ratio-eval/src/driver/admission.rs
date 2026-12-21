@@ -46,6 +46,12 @@ fn replayed_calls(call: &Call) -> Option<u64> {
     }
 }
 
+/// Admission either permits a call to continue or hands off an open prefix attempt.
+pub(super) enum AdmittedReservations {
+    Ready(Vec<Reservation>),
+    Interrupted(Vec<(String, Reservation)>),
+}
+
 impl Scheduler {
     /// Admits a call by reservation (live), or takes the recorded decision (replay). A model
     /// request gets its effective `max_tokens`; a tool call that makes `n` calls
@@ -58,7 +64,7 @@ impl Scheduler {
         call: &mut Call,
         input: u64,
         cap: Option<&CapNode>,
-    ) -> Result<Vec<Reservation>, Blocked> {
+    ) -> Result<AdmittedReservations, Blocked> {
         // Only a model call (`generate`) is a cascade's attempt.
         let cap = cap.filter(|_| matches!(call, Call::Model(_)));
         let a = Admit {
@@ -70,7 +76,7 @@ impl Scheduler {
         if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
             return self.admit_replayed(t.as_ref(), &a, call);
         }
-        match call {
+        let reservations = match call {
             Call::Tool(_, n) => self.admit_tools(&a, *n),
             // An embedding is ⌈n / 16⌉ model calls (chapter 06, `model.embed`), each admitted
             // for its share of the input and one output token. A compaction (`context.compact`,
@@ -84,7 +90,8 @@ impl Scheduler {
             | Call::Unknown(_)
             | Call::StreamNext
             | Call::StreamCancel => Ok(Vec::new()),
-        }
+        }?;
+        Ok(AdmittedReservations::Ready(reservations))
     }
 
     // ---- replay: the recorded decisions ----
@@ -94,7 +101,7 @@ impl Scheduler {
         t: &dyn Tape,
         a: &Admit<'_>,
         call: &mut Call,
-    ) -> Result<Vec<Reservation>, Blocked> {
+    ) -> Result<AdmittedReservations, Blocked> {
         let key = a.key.to_string();
         if t.resuming() {
             t.consume_prefix_admission(&key);
@@ -110,10 +117,15 @@ impl Scheduler {
             self.replay_open_cap(t, a, cap).map_err(Refusal)?;
         }
         let Some(n) = replayed_calls(call) else {
-            return Ok(Vec::new());
+            return Ok(if open {
+                AdmittedReservations::Interrupted(Vec::new())
+            } else {
+                AdmittedReservations::Ready(Vec::new())
+            });
         };
+        self.replay_earlier_charges(t, a, open || (!answered && !refused))?;
         if !answered && !refused && !open {
-            return Ok(Vec::new());
+            return Ok(AdmittedReservations::Ready(Vec::new()));
         }
         if open && t.prefix_admitted_count(&key) as u64 > n {
             return Err(Refusal(self.diverged(
@@ -122,7 +134,81 @@ impl Scheduler {
                 Loc::default(),
             )));
         }
-        self.replay_holds(t, a, call, n, !answered && !refused)
+        if open {
+            self.replay_open_holds(t, a, call, n)
+                .map(AdmittedReservations::Interrupted)
+        } else {
+            self.replay_holds(t, a, call, n).map(AdmittedReservations::Ready)
+        }
+    }
+
+    fn replay_earlier_charges(
+        &self,
+        tape: &dyn Tape,
+        admission: &Admit<'_>,
+        include_latest: bool,
+    ) -> Result<(), Blocked> {
+        let hold_on = admission
+            .cap
+            .and_then(CapNode::node)
+            .unwrap_or(admission.frame.node);
+        let ledgers = &admission.frame.ledgers;
+        for (key, actual) in tape.replayed_charges(&admission.key.to_string(), include_latest) {
+            if actual == Amounts::default() {
+                continue;
+            }
+            let error = || {
+                Refusal(self.diverged(
+                    admission.id,
+                    &format!("the tape's completed reservation of `{key}` cannot be charged"),
+                    Loc::default(),
+                ))
+            };
+            let reservation = ledgers.hold(hold_on, actual, None).ok_or_else(&error)?;
+            ledgers
+                .complete(&reservation, actual)
+                .map_err(|_| error())?;
+        }
+        Ok(())
+    }
+
+    fn replay_open_holds(
+        &self,
+        t: &dyn Tape,
+        a: &Admit<'_>,
+        call: &mut Call,
+        n: u64,
+    ) -> Result<Vec<(String, Reservation)>, Blocked> {
+        let hold_on = a.cap.and_then(CapNode::node).unwrap_or(a.frame.node);
+        let mut held = Vec::new();
+        for index in 0..n {
+            let key = a.sub_key(index);
+            let outstanding = t.prefix_held(&key);
+            let needs_recorded_max = index == 0
+                && model_max_tokens(call).is_some()
+                && t.prefix_completed(&key).is_some()
+                && t.admission_named(&key).is_some();
+            if !outstanding && !needs_recorded_max {
+                continue;
+            }
+            let reservation = match self.replay_hold(t, a, call, hold_on, index) {
+                Ok(reservation) => reservation,
+                Err(error) => {
+                    for (_, reservation) in held {
+                        let _ = a.frame.ledgers.cancel(&reservation);
+                    }
+                    return Err(Refusal(error));
+                }
+            };
+            if outstanding {
+                held.push((key, reservation));
+            } else {
+                // Its actual charge was rebuilt before the outstanding holds. Reconstruct
+                // this admission only to check its identity and recover effective max_tokens.
+                let _ = a.frame.ledgers.cancel(&reservation);
+            }
+        }
+        Ok(held)
     }
 
     fn replay_holds(
@@ -131,16 +217,12 @@ impl Scheduler {
         a: &Admit<'_>,
         call: &mut Call,
         n: u64,
-        open: bool,
     ) -> Result<Vec<Reservation>, Blocked> {
         // The replay holds what the recording held, and (`complete`) charges what it
         // charged, so its ledgers are the recording's at every point. A cascade's attempt
         // holds on its node (and so its ancestors), as recorded.
         let hold_on = a.cap.and_then(CapNode::node).unwrap_or(a.frame.node);
         (0..n).try_fold(Vec::new(), |mut held, i| {
-            if open && !t.prefix_held(&a.sub_key(i)) {
-                return Ok(held);
-            }
             match self.replay_hold(t, a, call, hold_on, i) {
                 Ok(r) => {
                     held.push(r);

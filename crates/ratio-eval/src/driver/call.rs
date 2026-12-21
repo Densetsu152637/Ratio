@@ -6,6 +6,7 @@ use std::task::{Context, Poll};
 
 use ratio_ir::Loc;
 
+use super::admission::AdmittedReservations;
 use super::Blocked::{Refusal, Wait};
 use super::{
     Answer, InFlight, Pending, Scheduler, State, TaskId, answer, embed_calls, embed_input,
@@ -61,7 +62,11 @@ fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
 impl Scheduler {
     pub(super) fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
-        if self.replay_due(id).is_some() {
+        if self.replay_due(id).is_some()
+            && !self.tape.as_ref().is_some_and(|tape| {
+                self.resuming() && tape.prefix_is_open(&req.key().to_string())
+            })
+        {
             // In replay a call cancelled at this point never starts. If it had started when
             // recorded, its outcome is on the tape, verified against the entries when the
             // tape was loaded; if it had not (it waited behind the fence), there is none.
@@ -249,7 +254,10 @@ impl Scheduler {
             cap.as_deref(),
         );
         let reservations = match admitted {
-            Ok(r) => r,
+            Ok(AdmittedReservations::Ready(reservations)) => reservations,
+            Ok(AdmittedReservations::Interrupted(reservations)) => {
+                return self.park_replayed_open(id, req, call, reservations);
+            }
             Err(Wait(epoch)) => {
                 return self.wait_for_admission(id, req, call, class, cx, (epoch, input));
             }
@@ -280,8 +288,7 @@ impl Scheduler {
         let tape = self.tape.as_ref().expect("resume has a tape");
         let key = admitted.key.to_string();
         let answered = tape.prefix_has_entry(&key);
-        let open = tape.prefix_is_open(&key);
-        if (answered || tape.prefix_open_issued(&key).is_some())
+        if answered
             && let Some(event) = crate::tape::issue_event(&admitted.key, &admitted.call)
             && !tape.consume_prefix_event(&event)
         {
@@ -294,10 +301,40 @@ impl Scheduler {
         }
         if answered {
             self.launch(id, req, class, admitted, cx);
-        } else if open {
-            self.park_open_for_resume(id, req, admitted.reservations);
         } else {
             self.park_call_for_resume(id, req);
+        }
+    }
+
+    fn park_replayed_open(
+        &mut self,
+        id: TaskId,
+        req: EffectRequest,
+        call: Call,
+        reservations: Vec<(String, Reservation)>,
+    ) {
+        let tape = self.tape.as_ref().expect("an open prefix call has a tape");
+        let key = req.key();
+        if tape.prefix_open_issued(&key.to_string()).is_some()
+            && !crate::tape::issue_event(&key, &call)
+                .is_some_and(|event| tape.consume_prefix_event(&event))
+        {
+            for (_, reservation) in reservations {
+                let _ = req.frame.ledgers.cancel(&reservation);
+            }
+            let error = self.diverged(id, &format!("the tape's issue of `{key}` differs"), req.loc);
+            self.resume(id, Err(error));
+            return;
+        }
+        let cancellation = self.replay_due(id);
+        self.park_open_for_resume(id, req, call, reservations);
+        if let Some(scope) = cancellation {
+            self.consume_resume_cancellation(id, scope);
+            if scope == 0 {
+                self.tasks[id].cancelled = true;
+                self.cancel_children(id);
+            }
+            self.cancel_resume_suspension(id, scope);
         }
     }
 
