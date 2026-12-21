@@ -18,6 +18,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::commitments::{CommitmentCaps, KeySet};
+
 #[cfg(debug_assertions)]
 thread_local! {
     /// Debug builds: the elementary comparisons frame opening made on this thread.
@@ -807,6 +809,9 @@ pub struct Scope {
     /// Whether frames may write memory (the root agent's turn only).
     pub memory_writes: bool,
     pub context: Context,
+    /// The commitment keys the frame may read (`sees: { commitments }`) and write (its
+    /// `commitments` capability; R-HL/S8).
+    pub commitments: CommitmentCaps,
 }
 
 impl Scope {
@@ -829,6 +834,7 @@ impl Scope {
             attended: true,
             memory_writes: true,
             context: Context::Main,
+            commitments: CommitmentCaps::all(),
         }
     }
 }
@@ -850,6 +856,10 @@ pub struct Request {
     pub context: Option<Context>,
     pub sees: SeesPatch,
     pub attended: Option<bool>,
+    /// `sees: { commitments }`: the commitment keys asked for reading.
+    pub commitment_reads: Option<KeySet>,
+    /// `commitments`: the commitment keys asked for writing.
+    pub commitment_writes: Option<KeySet>,
 }
 
 impl Request {
@@ -884,6 +894,8 @@ impl Request {
             context: overrides.context.or(declared.context),
             sees: SeesPatch { set, clear },
             attended: overrides.attended.or(declared.attended),
+            commitment_reads: overrides.commitment_reads.or(declared.commitment_reads),
+            commitment_writes: overrides.commitment_writes.or(declared.commitment_writes),
         }
     }
 }
@@ -904,6 +916,7 @@ pub enum Dimension {
     Attended,
     MemoryWrites,
     Context,
+    Commitments,
 }
 
 impl Dimension {
@@ -924,6 +937,7 @@ impl Dimension {
             Dimension::Attended => "attended",
             Dimension::MemoryWrites => "memory_writes",
             Dimension::Context => "context",
+            Dimension::Commitments => "commitments",
         }
     }
 }
@@ -1002,6 +1016,47 @@ fn attenuate_sees(
         ));
     }
     Ok(Sees(base.union(request.sees.set).0 & !request.sees.clear.0).meet(parent.sees))
+}
+
+/// The commitment keys a frame keeps (R-HL/S8): reads as `sees` (its kind's and context's
+/// default, replaced by a request within the parent's), writes as tools (the parent's, or a
+/// request within them). A request for a key the parent lacks is refused, never dropped.
+fn attenuate_commitments(
+    parent: &Scope,
+    request: &Request,
+    kind: FrameKind,
+    context: Context,
+) -> Result<CommitmentCaps, Refusal> {
+    let reads = match &request.commitment_reads {
+        Some(asked) => {
+            if let Some(k) = asked.first_outside(&parent.commitments.reads) {
+                return Err(denied(
+                    Dimension::Sees,
+                    format!("the caller does not see the commitment key `{k}`"),
+                ));
+            }
+            asked.clone()
+        }
+        None => match (kind, context) {
+            (FrameKind::Entry | FrameKind::Block, _) | (FrameKind::Harness, Context::Fork) => {
+                parent.commitments.reads.clone()
+            }
+            (FrameKind::Harness, _) => KeySet::none(),
+        },
+    };
+    let writes = match &request.commitment_writes {
+        Some(asked) => {
+            if let Some(k) = asked.first_outside(&parent.commitments.writes) {
+                return Err(denied(
+                    Dimension::Commitments,
+                    format!("the caller may not write the commitment key `{k}`"),
+                ));
+            }
+            asked.clone()
+        }
+        None => parent.commitments.writes.clone(),
+    };
+    Ok(CommitmentCaps { reads, writes })
 }
 
 /// The depth limit, width and heap limit a frame keeps: the request's, at most the parent's.
@@ -1090,6 +1145,7 @@ pub fn attenuate(
     let budget = request.budget.meet(&parent.budget).meet(room);
     let context = attenuate_context(parent, request, kind)?;
     let sees = attenuate_sees(parent, request, kind, context)?;
+    let commitments = attenuate_commitments(parent, request, kind, context)?;
     if request.attended == Some(true) && !parent.attended {
         return Err(denied(
             Dimension::Attended,
@@ -1113,6 +1169,7 @@ pub fn attenuate(
         attended,
         memory_writes: parent.memory_writes,
         context,
+        commitments,
     })
 }
 
@@ -1174,6 +1231,14 @@ pub fn check_within(parent: &Scope, child: &Scope, kind: FrameKind) -> Result<()
         (
             child.context != Context::Main || main_allowed(parent, kind),
             Dimension::Context,
+        ),
+        (
+            child.commitments.reads.within(&parent.commitments.reads),
+            Dimension::Sees,
+        ),
+        (
+            child.commitments.writes.within(&parent.commitments.writes),
+            Dimension::Commitments,
         ),
     ];
     if let Some((_, d)) = checks.iter().find(|(ok, _)| !ok) {

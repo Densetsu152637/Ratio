@@ -127,12 +127,13 @@ impl Checker<'_> {
                 format!(
                     "this argument holds a `Quote` or `Computed` a model's choice or \
                      statement decided, and `{callee_name}`'s parameter `{pname}` reaches \
-                     an input of a formal evaluation"
+                     an input of a formal evaluation or a commitment key"
                 )
             } else {
                 format!(
                     "this argument is a value a model stated, and `{callee_name}`'s \
-                     parameter `{pname}` reaches an input of a formal evaluation"
+                     parameter `{pname}` reaches an input of a formal evaluation or a \
+                     commitment key"
                 )
             };
             Self::input(st, if quote { haystack } else { value }, at, &what);
@@ -331,9 +332,31 @@ impl Checker<'_> {
                 self.formal_inputs(st, call, false);
             }
             ("think", "formalise") => self.formal_inputs(st, call, true),
+            ("commitments", "propose") => Self::key_input(st, call, "target"),
+            ("commitments", "read") => Self::key_input(st, call, "keys"),
             _ => {}
         }
         (s, q)
+    }
+
+    /// A commitment key target (R-HL/S8, chapter 06 `commitments`): the interpreter derives
+    /// keys from declared targets, never from model text, so a stated target, even one passed
+    /// through `trust`, is `C0058`; a parameter bit makes the parameter reach one.
+    fn key_input(st: &mut St<'_>, call: &Call<'_>, name: &str) {
+        let Some(i) = Self::param_named(call.sig, name) else {
+            return;
+        };
+        let f = call.param(i);
+        let dep = f.s | f.q;
+        if dep.is_stated() && st.collect {
+            st.stated_errors.push((
+                Self::arg_span(call, i),
+                "the commitment key target is a value a model or another agent stated: a key is \
+                 derived from a declared target, never from model text"
+                    .to_owned(),
+            ));
+        }
+        st.reach |= dep.params();
     }
 
     /// A callback row's source.

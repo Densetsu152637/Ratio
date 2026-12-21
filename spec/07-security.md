@@ -208,7 +208,7 @@ whatever the checker saw:
 
 | Tier | Authority | Approval |
 | --- | --- | --- |
-| **Contained** (default) | The caller's frame attenuated further: tools only from the read set (`read_file`, `list_dir`, `glob`, `grep`, `memory_search`, `memory_read`, `search_sessions`); mode `plan`; no network, browser, MCP, command, write, delegation, memory-write, user-interaction or pseudo-tools; `sees` empty unless the caller grants items it has, and never `secrets`; the model **pinned to the caller's current model**, with provider-side tools (hosted web search, code execution, file search and similar) turned off; budget at most `ratio.authored.contained_budget` (default 50k tokens, 20 model calls, 2 minutes) and at most the caller's | None |
+| **Contained** (default) | The caller's frame attenuated further: tools only from the read set (`read_file`, `list_dir`, `glob`, `grep`, `memory_search`, `memory_read`, `search_sessions`); mode `plan`; no network, browser, MCP, command, write, delegation, memory-write, user-interaction or pseudo-tools; no commitment keys to write (`commitments` empty); `sees` empty unless the caller grants items it has (commitment keys included), and never `secrets`; the model **pinned to the caller's current model**, with provider-side tools (hosted web search, code execution, file search and similar) turned off; budget at most `ratio.authored.contained_budget` (default 50k tokens, 20 model calls, 2 minutes) and at most the caller's | None |
 | **Caller** | At most the caller's frame: its tools, mode, rules, paths, location, `sees` (never `secrets`) and budget, attenuated as any harness call | The user approves **this closure hash at this authority** (below) |
 
 A route that cannot turn provider-side tools off (an endpoint that always searches, a model whose
@@ -513,6 +513,22 @@ replayed as recorded and verified against the limit (chapter 04).
   tools can still leave in a search query (`docs/05-tools-and-isolation.md#built-in-tools`);
   structuring frames (read without network, act with network on derived results) remains the
   harness author's tool.
+
+### Commitments
+
+A commitment (chapter 06, `commitments`) is text one frame or agent leaves for others, so it is a
+channel injected text could travel through. Three rules close it:
+
+- **Keys come from code.** The interpreter derives every key from a declared `KeyTarget` and
+  normalises it; the checker refuses a target a model or another agent stated (`C0058`), even
+  after `trust`, so a model cannot choose which key it writes, invent synonyms to split an
+  owner's claim, or read a key by naming it.
+- **Authority attenuates.** Reads need `sees: { commitments }` and writes the `commitments`
+  capability, both at most the caller's and checked again by the host (`check_within`); the host's
+  store keeps one owner per decision key, so a second writer cannot silently overrule a decision.
+- **Statements are data.** A statement read back is `Untrusted<Str>` and every Ratio write is
+  stored tainted `untrusted`; no statement becomes trusted without `trust`, and the writes are
+  secrecy sinks. Every operation is on the tape.
 
 ## Threat model
 

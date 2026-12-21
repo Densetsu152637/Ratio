@@ -1365,6 +1365,16 @@ impl Scheduler {
             // A typed tool answer (`HOST_API_VERSION` 5) was taped as the host gave it: the
             // program gets its `ToolResult`s, paired with the calls by id.
             Ok(v) if returns_tool_result(&f.req.builtin) => self.tool_answer(id, &f.req, v),
+            // A commitments answer was taped as the host gave it: the program gets its
+            // `Commitment`s, those outside the frame's read keys dropped (R-HL/S8).
+            Ok(v) if f.req.builtin.starts_with("commitments.") => {
+                crate::commitments::program_value(
+                    self.machine_of(id).prepared(),
+                    &f.req.frame.scope.commitments,
+                    &f.req.builtin,
+                    &v,
+                )
+            }
             other => other,
         };
         let r = result.map_err(|e| self.rt(id, e, loc));

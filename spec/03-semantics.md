@@ -260,7 +260,9 @@ that number into a "computed" one (`formal.eval(expr, "x", { x: reply.total })`)
 tracks which values are **stated**: written by a model or another agent. `C0058` refuses a
 stated value as an input of a formal evaluation: an operand of `formal.eval` or
 `think.formalise`, the haystack of a `Quote` operand, an element of `consts`, the `object` of
-`formal.eval` (a string interpolating a stated number is stated), or `via`. Stated is
+`formal.eval` (a string interpolating a stated number is stated), or `via`; and a commitment
+key target (chapter 06, `commitments`): keys are derived from declared targets, never from model
+text, so a stated target is refused even after `trust`. Stated is
 provenance, not trust: no trust decision reads it, a `Computed` is never an argument of `trust`,
 `as_task` or `declassify`, and the guarded-effect lint (`C0039`, `C0053`) treats a `Computed` a
 model's object made as derived, exactly as before. It is computed by the same walk as the lint's

@@ -12,6 +12,7 @@ module has its own page.
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
 | `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents | 20 |
 | `memory` | [memory.md](memory.md) | Memory entries by scope, and session search | 12 |
+| `commitments` | [commitments.md](commitments.md) | Shared findings, decisions and questions on keys the interpreter derives; one owner per decision key, compare and set, append-only | 4 |
 | `context` | [context.md](context.md) | Conversations, transcripts, pins, compaction, notices, token budgets, safe points, large inputs | 35 |
 | `session` | [session.md](session.md) | The user, approvals, notifications, plans, checkpoints, branches | 22 |
 | `state` | [session.md](session.md#state-package-state) | The package's declared state | 4 |
@@ -19,7 +20,7 @@ module has its own page.
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
 | `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **518** |
+| **Total** | | | **522** |
 
 ## How entries are written
 
@@ -42,6 +43,7 @@ Each built-in has one row:
 | `model` | One or more model calls (the row says how many). Charged to `tokens`, `cost` and `model_calls`; subject to the frame's model location. Never asks, except that a session budget configured to ask before spending asks as it does for any model call |
 | `tool:<name>` | Dispatched as (or, for a **pseudo-tool** in italics such as `tool:`*`session_checkpoint`*, decided as if it were) Imperium's tool `<name>` through the engine's own path: permission profile, frame tool set, rules (deny over ask over allow), safety floor, permission mode, `tool.before` and `tool.after` hooks, approval, events. Decided exactly as a model's direct call of that tool would be; reads run without asking unless a rule says otherwise |
 | `user` | Talks to the person: only in attended frames; in an unattended frame it raises `Denied { by: unattended }` or, where noted, uses the recommendation |
+| `commitments.write` | A commitments write: only on keys the frame's `commitments` capability holds (attenuated like tools, chapter 04); otherwise `Denied { by: attenuation }` |
 | `memory.write` | A memory write: only in frames of the root agent's turn, under the scope's `memory.write.<scope>` policy (`ask` by default); refused in plan mode |
 | `delegate` | Creates or controls engine subagents; always together with the `tool:` name of the corresponding Imperium tool, and subject to Imperium's delegation limits (today: root only, depth 1) |
 | `meta` | Reads the registry or the frame's own description; loading a harness by name is subject to the trust rules of chapter 03 |
@@ -178,12 +180,14 @@ enum Finish { stop, tool_calls, length, content_filter, cancelled }
 
 // Frames (chapter 04)
 type Sees = { turn?: Bool, attachments?: Bool, plan?: Bool, memory_environment?: Bool,
-              memory_index?: Bool, agents?: Bool, system_default?: Bool, state?: Bool, secrets?: Bool }
+              memory_index?: Bool, agents?: Bool, system_default?: Bool, state?: Bool, secrets?: Bool,
+              commitments?: CommitmentView }   // CommitmentView: chapter 06, `commitments`
 // chapter 04, "The configuration record": written without `..` (C0047)
 type HarnessConfig = { model?: ModelRef, effort?: Effort, thinking?: Thinking, sampling?: Sampling,
                        tools?: ToolSet, permissions?: PermissionRequest, budget?: Budget,
                        limits?: Limits, context?: ContextMode, sees?: Sees, system?: TrustedPrompt,
-                       system_append?: TrustedPrompt, title?: Str, attended?: Bool }
+                       system_append?: TrustedPrompt, title?: Str, attended?: Bool,
+                       commitments?: CommitmentView }
 
 // Tools
 // ToolName: a tool's name, checked against the universe; ToolSet: a set of names and patterns

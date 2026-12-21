@@ -1,0 +1,22 @@
+// expect: check-error C0058 at 12:23
+// expect: check-error C0058 at 16:20
+// expect: check-error C0058 at 21:12
+
+// A commitment key is derived from a declared target, never from model text (chapter 06,
+// `commitments`): a target a model stated is refused directly, after `trust`, in a read, and
+// through a parameter that reaches a key. A constant target checks cleanly.
+
+fn declared(p: Prompt) -> Commitment {
+  let s = model.generate(p)
+  commitments.propose(KeyTarget.Key { name: "auth.token_format" }, decision, s)
+  commitments.propose(KeyTarget.Key { name: trust(s, "looks like a key") }, finding, s)
+}
+fn read_stated(p: Prompt) -> [Commitment] {
+  let k = trust(model.generate(p), "looks like a key")
+  commitments.read([KeyTarget.Symbol { name: k }])
+}
+fn read_one(name: Str) -> [Commitment] { commitments.read([KeyTarget.Key { name: name }]) }
+fn via(p: Prompt) -> [Commitment] {
+  let k = trust(model.generate(p), "looks like a key")
+  read_one(k)
+}

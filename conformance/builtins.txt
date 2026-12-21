@@ -24,6 +24,10 @@ agents.ask	(agent: Str, question: Untrusted<Str>, timeout: Duration = 300s) -> U
 agents.knowledge	(query: Str? = none) -> [KnowledgeCard]	tool:list_knowledge_agents	-
 agents.keep_as_knowledge	(task: Task<Report>, topic: Str) -> KnowledgeCard	delegate, tool:keep_as_knowledge	-
 agents.retire_knowledge	(task: Task<Report>) -> ()	delegate, tool:keep_as_knowledge	-
+commitments.read	(keys: [KeyTarget]? = none) -> [Commitment]	sees:commitments	-
+commitments.propose	(target: KeyTarget, kind: CommitmentKind, statement: Untrusted<Str>, basis: [Untrusted<Str>] = []) -> Commitment	commitments.write	-
+commitments.cas	(id: Str, expect_epoch: Int, status: CommitmentStatus) -> Commitment	commitments.write	-
+commitments.supersede	(id: Str, new: Untrusted<Str>) -> Commitment	commitments.write	-
 context.current	() -> Conversation	engine	-
 context.main	() -> Conversation	engine	-
 context.new	(system: TrustedPrompt? = none) -> Conversation	engine	-
