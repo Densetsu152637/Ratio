@@ -8,7 +8,7 @@ use ratio_syntax::ast::{BinaryOp, ConstDecl, Expr, ExprKind, ItemKind, Lit, Unar
 use crate::check::Checker;
 use crate::{Code, EnumDef, Origin, Ty, TypeId, Types, snake_case};
 
-/// Maximum length and number of explicit alternatives of a list tunable.
+/// Maximum enum choice count, list alternative count, and items in each list alternative.
 pub const MAX_LIST_CHOICES: usize = 64;
 
 /// A tunable constant's admissible inputs and model proposal opt-in.
@@ -25,6 +25,7 @@ pub enum Literal {
     Text(String),
 }
 
+/// The declared scalar element type of a bounded list tune.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Element {
     Int,

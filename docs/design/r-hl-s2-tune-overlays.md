@@ -5,7 +5,7 @@
 `meta { canary: "suite" }`. Int ranges follow Ratio's exclusive `..` and inclusive
 `..=` conventions. A Str range is a list of plain string choices. A unit enum uses
 a list of declared variants, such as `tune METHOD: Method in [quick, thorough] = quick`.
-An overlay writes the enum variant using its JSON name.
+An overlay writes the enum variant using its JSON name. An enum range admits up to 64 choices.
 
 A list range enumerates complete, ordered choices, such as
 `tune ORDER: [Method] in [[quick], [thorough, quick]] = [quick]`. List items may be

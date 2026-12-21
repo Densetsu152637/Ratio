@@ -229,7 +229,7 @@ tune(evolvable) METHOD: Method in [quick, thorough] = quick
 tune(evolvable) ORDER: [Method] in [[quick], [quick, thorough], [thorough, quick]] = [quick]
 tune(evolvable) LABELS: [Str] in [[], ["first", "second"]] = []
 tune(evolvable) COUNTS: [Int] in [[1, 2], [3]] = [3]
-fn main() -> (Method, [Method]) { (METHOD, ORDER) }
+fn main() -> (Method, [Method], [Untrusted<Str>], [Int]) { (METHOD, ORDER, LABELS, COUNTS) }
 "#;
 
 #[test]
@@ -270,22 +270,35 @@ fn enum_and_list_overlays_validate_and_preserve_sequence_order() {
 }
 
 #[test]
-fn enum_and_list_values_are_materialized_as_the_declared_types() {
+fn enum_and_list_values_are_materialized_as_the_declared_types_on_record_and_replay() {
     let ir = program(CHOICES);
     let prepared = ratio::interp::prepare(&ir).unwrap();
     let overlay = Overlay::load(
         &ir,
-        &document(&ir, r#"{"METHOD":"thorough","ORDER":["thorough","quick"]}"#),
+        &document(
+            &ir,
+            r#"{"METHOD":"thorough","ORDER":["thorough","quick"],"LABELS":["first","second"],"COUNTS":[1,2]}"#,
+        ),
     ).unwrap();
     let pin = overlay.pin();
     let approved = ApprovedOverlay::new(overlay, pin).unwrap();
     let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
-    let finished = block_on(start_overlay(&prepared, "main", host, &approved));
-    let Outcome::Returned(value) = finished.outcome else { panic!("{finished:?}") };
-    assert_eq!(
-        ratio::interp::to_json_text(&prepared, &value),
-        r#"["thorough",["thorough","quick"]]"#,
+    let recording = Arc::new(TapeHost::record(host.clone(), RecordOptions::new([7; 32]).unwrap()));
+    let recorded = block_on(
+        start_overlay(&prepared, "main", recording.clone(), &approved).with_tape(recording.clone()),
     );
+    let replay = Arc::new(TapeHost::replay(host, &recording.tape(), ReplayOptions::default()).unwrap());
+    let played = block_on(
+        start_overlay(&prepared, "main", replay.clone(), &approved).with_tape(replay.clone()),
+    );
+    assert_eq!(replay.divergence(), None);
+    for finished in [recorded, played] {
+        let Outcome::Returned(value) = finished.outcome else { panic!("{finished:?}") };
+        assert_eq!(
+            ratio::interp::to_json_text(&prepared, &value),
+            r#"["thorough",["thorough","quick"],["first","second"],[1,2]]"#,
+        );
+    }
 }
 
 #[test]
