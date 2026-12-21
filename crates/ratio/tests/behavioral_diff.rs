@@ -212,10 +212,17 @@ fn typed_overlay_review_compares_enum_and_ordered_list_defaults() {
             )
         })
         .collect();
-    assert_eq!(values, [
-        ("COUNTS", "[-1]", "[2, 3]"),
-        ("LABELS", "[]", r#"["first", "second"]"#),
-        ("METHOD", r#""quick""#, r#""thorough""#),
-        ("ORDER", r#"["quick", "thorough"]"#, r#"["thorough", "quick"]"#),
-    ]);
+    assert_eq!(
+        values,
+        [
+            ("COUNTS", "[-1]", "[2, 3]"),
+            ("LABELS", "[]", r#"["first", "second"]"#),
+            ("METHOD", r#""quick""#, r#""thorough""#),
+            (
+                "ORDER",
+                r#"["quick", "thorough"]"#,
+                r#"["thorough", "quick"]"#
+            ),
+        ]
+    );
 }

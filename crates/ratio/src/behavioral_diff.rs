@@ -195,7 +195,8 @@ fn tools(ir: &BTreeSet<String>, summary: &HarnessCheck) -> BTreeSet<String> {
 }
 
 fn protected(guarantees: &[String]) -> BTreeSet<String> {
-    guarantees.iter()
+    guarantees
+        .iter()
         .filter(|text| text.starts_with("invariant ") || text.starts_with("obligation "))
         .cloned()
         .collect()
