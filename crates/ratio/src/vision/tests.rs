@@ -199,12 +199,8 @@ fn labels_must_identify_the_image_and_its_coordinates() {
         Err(VisionError::ImageMismatch),
     );
     let reply = observation_body(image.sha256(), "");
-    assert!(
-        parse_image_labels(&image, reply.as_bytes())
-            .unwrap()
-            .features
-            .is_empty()
-    );
+    let observation = parse_image_labels(&image, reply.as_bytes()).unwrap();
+    assert_eq!(observation.features, [] as [ratio_eval::vision::Feature; 0]);
 }
 
 #[test]
