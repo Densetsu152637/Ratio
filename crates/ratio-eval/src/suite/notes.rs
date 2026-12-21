@@ -413,6 +413,9 @@ mod tests {
         .unwrap();
         assert_eq!(response.text.value, "chat");
         assert_eq!(inner.image_model_calls().len(), 3);
-        assert!(host.notes().scores.is_empty(), "notes should have no scores");
+        assert!(
+            host.notes().scores.is_empty(),
+            "notes should have no scores"
+        );
     }
 }
