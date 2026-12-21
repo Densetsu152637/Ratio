@@ -443,6 +443,20 @@ impl Machine {
         self.dispatch(p, node, f, args);
     }
 
+    fn reject_opening_effect(&mut self, p: &Prepared, name: &str, loc: Loc) {
+        let error = raise(
+            p,
+            Kind::Invalid,
+            &format!(
+                "`{name}` in a harness's parameter defaults or configuration, \
+                             which run before its frame opens and must be effect-free"
+            ),
+            Labels::NONE,
+            loc,
+        );
+        self.fail(error);
+    }
+
     /// The `Effect` arm of [`Machine::finish`].
     fn finish_effect(
         &mut self,
@@ -457,28 +471,12 @@ impl Machine {
         let loc = n.loc;
         let args = arrange(order, vals).into_vec();
         if self.opening > 0 {
-            let e = raise(
-                p,
-                Kind::Invalid,
-                &format!(
-                    "`{name}` in a harness's parameter defaults or configuration, \
-                             which run before its frame opens and must be effect-free"
-                ),
-                Labels::NONE,
-                loc,
-            );
-            return self.fail(e);
+            return self.reject_opening_effect(p, name, loc);
         }
         #[cfg(all(test, feature = "r6-token-pilot"))]
         let (pilot_name, args) = match checked_token::route(name, args) {
             Ok(routed) => routed,
-            Err(labels) => {
-                return self.invalid(
-                    "checked write or edit needs a matching argument proof",
-                    labels,
-                    loc,
-                );
-            }
+            Err(labels) => return self.invalid(checked_token::PROOF_REQUIRED, labels, loc),
         };
         #[cfg(all(test, feature = "r6-token-pilot"))]
         let name = &pilot_name;
