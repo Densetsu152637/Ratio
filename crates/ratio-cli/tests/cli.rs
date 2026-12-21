@@ -146,7 +146,7 @@ fn diff_refuses_invalid_overlay_without_a_report() {
         overlay.to_str().unwrap(),
     ]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stdout(&output).is_empty());
+    assert_eq!(stdout(&output), "");
     assert!(
         stderr(&output).contains("ClosureMismatch"),
         "{}",
