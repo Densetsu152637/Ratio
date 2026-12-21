@@ -1,6 +1,6 @@
 //! FM-8 gates expressed in user code.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ratio_check::{EnumId, Key, LocalId, ModuleTable, PatRes, Res, Ty};
 use ratio_syntax::Span;
@@ -36,8 +36,6 @@ pub(super) fn decisions(input: &Input<'_>, item: &Item, work: &mut u64) -> Vec<S
         initializers: HashMap::new(),
         decision_sites: HashMap::new(),
         callables: Vec::new(),
-        guarded_regions: HashSet::new(),
-        guards: Vec::new(),
         loop_regions: HashMap::new(),
         loops: Vec::new(),
         spans: Vec::new(),
@@ -68,8 +66,6 @@ struct Decisions<'input, 'module, 'budget> {
     initializers: HashMap<LocalId, Key>,
     decision_sites: HashMap<Key, Vec<Span>>,
     callables: Vec<Span>,
-    guarded_regions: HashSet<Key>,
-    guards: Vec<Span>,
     loop_regions: HashMap<Key, Option<Key>>,
     loops: Vec<(Span, Option<Key>)>,
     spans: Vec<Span>,
@@ -110,6 +106,10 @@ impl Decisions<'_, '_, '_> {
             .stated
             .get(&Key::from(span))
             .is_some_and(|flow| flow.value)
+    }
+
+    fn stated_selection(&self, key: Key) -> bool {
+        self.table.stated_selections.contains(&key)
     }
 
     fn bool_at(&self, span: Span) -> bool {
@@ -176,12 +176,6 @@ impl Decisions<'_, '_, '_> {
         }
     }
 
-    fn guard_region(&mut self, span: Span, stated: bool) {
-        if stated {
-            self.guarded_regions.insert(Key::from(span));
-        }
-    }
-
     fn enter_region(&mut self, span: Span) {
         while self
             .callables
@@ -189,16 +183,6 @@ impl Decisions<'_, '_, '_> {
             .is_some_and(|&body| !contains(body, span))
         {
             self.callables.pop();
-        }
-        while self
-            .guards
-            .last()
-            .is_some_and(|&guard| !contains(guard, span))
-        {
-            self.guards.pop();
-        }
-        if self.guarded_regions.remove(&Key::from(span)) {
-            self.guards.push(span);
         }
         while self.loops.last().is_some_and(|&(body, _)| !contains(body, span)) {
             self.loops.pop();
@@ -242,14 +226,6 @@ impl Decisions<'_, '_, '_> {
             let exit = corresponding_exit(then_value.into_iter().chain(other_value));
             self.note_decision(key, span, exit);
         }
-        self.guard_region(then.span, stated);
-        if let Some(other) = other {
-            let span = match other {
-                Else::If(expr) => expr.span,
-                Else::Block(block) => block.span,
-            };
-            self.guard_region(span, stated);
-        }
         let selects =
             stated && then_value.is_none_or(yields) && other_value.is_none_or(yields);
         Source::Paths(
@@ -281,7 +257,6 @@ impl Decisions<'_, '_, '_> {
                 .as_ref()
                 .is_some_and(|guard| self.stated_condition(guard));
             let selects = selects_arm || stated_guard;
-            self.guard_region(arm.body.span, selects);
             paths.push(Link::new(&arm.body, multiple_values && selects));
         }
         let exit = if opposite_outcomes {
@@ -467,12 +442,6 @@ impl Decisions<'_, '_, '_> {
         })
     }
 
-    fn guarded_return(&self) -> bool {
-        self.guards
-            .last()
-            .is_some_and(|&guard| self.own_region(guard))
-    }
-
     fn source(&mut self, expr: &Expr) -> Option<Source> {
         let key = Key::from(expr.span);
         let source = match &expr.kind {
@@ -500,7 +469,9 @@ impl Decisions<'_, '_, '_> {
             }
             ExprKind::If { cond, then, else_ } => self.if_expr(key, cond, then, else_.as_deref()),
             ExprKind::Match { scrutinee, arms } => self.match_expr(key, scrutinee, arms),
-            ExprKind::Try { body, catch } => self.try_source(body, catch),
+            ExprKind::Try { body, catch } => {
+                self.try_source(body, catch, self.stated_selection(key))
+            }
             ExprKind::WithTimeout { body, else_, .. } => Source::Paths(
                 tail(body)
                     .into_iter()
@@ -513,17 +484,17 @@ impl Decisions<'_, '_, '_> {
         Some(source)
     }
 
-    fn try_source(&mut self, body: &Block, catch: &Catch) -> Source {
+    fn try_source(&mut self, body: &Block, catch: &Catch, chosen: bool) -> Source {
         let mut paths: Vec<_> = tail(body)
             .into_iter()
-            .map(|value| Link::new(value, false))
+            .map(|value| Link::new(value, chosen))
             .collect();
         match catch {
             Catch::Bind { body, .. } => {
-                paths.extend(tail(body).map(|value| Link::new(value, false)));
+                paths.extend(tail(body).map(|value| Link::new(value, chosen)));
             }
             Catch::Arms(arms) if charge(self.work, arms.len() as u64) => {
-                paths.extend(arms.iter().map(|arm| Link::new(&arm.body, false)));
+                paths.extend(arms.iter().map(|arm| Link::new(&arm.body, chosen)));
             }
             Catch::Arms(_) => {}
         }
@@ -535,9 +506,9 @@ impl Decisions<'_, '_, '_> {
         self.own_region(body).then_some(target).flatten()
     }
 
-    fn break_value(&mut self, value: &Expr) {
+    fn break_value(&mut self, key: Key, value: &Expr) {
         if let Some(target) = self.active_loop() {
-            let edge = Link::new(value, self.guarded_return());
+            let edge = Link::new(value, self.stated_selection(key));
             if let Some(Source::Paths(paths)) = self.sources.get_mut(&target) {
                 paths.push(edge);
             }
@@ -592,7 +563,7 @@ impl Visit for Decisions<'_, '_, '_> {
                 self.read_scorer_ok(expr, object);
             }
             ExprKind::Return(Some(value)) => {
-                let chosen = self.guarded_return();
+                let chosen = self.stated_selection(key);
                 let needed = if self.callables.is_empty() {
                     FIELD_BITS | BRANCH_DECISIONS
                 } else {
@@ -600,7 +571,7 @@ impl Visit for Decisions<'_, '_, '_> {
                 };
                 self.returned.push((Link::new(value, chosen), needed));
             }
-            ExprKind::Break(Some(value)) => self.break_value(value),
+            ExprKind::Break(Some(value)) => self.break_value(key, value),
             ExprKind::Loop(body) => {
                 self.loop_regions.insert(Key::from(body.span), Some(key));
                 self.sources.insert(key, Source::Paths(Vec::new()));
