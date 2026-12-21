@@ -2,6 +2,7 @@ use super::{
     Atom, Binding, Evidence, Field, Origin, Shape, Snapshot, Trust, Visible, accepts,
     validate_inputs,
 };
+use crate::commitments::{TargetKind, derive_key};
 
 fn binding() -> Binding {
     Binding {
@@ -105,10 +106,11 @@ fn validates_independent_scalar_shapes() {
 fn refuses_invalid_choice_domains_and_values() {
     for choices in [
         vec![],
+        vec!["a".to_owned()],
         vec!["a".to_owned(), "a".to_owned()],
         vec!["a".to_owned(), "é".repeat(65)],
         (0..65).map(|index| index.to_string()).collect(),
-        vec!["b".to_owned()],
+        vec!["b".to_owned(), "c".to_owned()],
     ] {
         let field = Binding {
             shape: Shape::Choice(choices),
@@ -146,10 +148,30 @@ fn bounds_inputs_and_requires_eligible_evidence() {
         },
     );
     assert!(validate_inputs(&bindings[..1], &visible).is_err());
-    for key in ["".to_owned(), "bad\nkey".to_owned(), "é".repeat(65)] {
-        let visible = Visible::from([("entry-0".to_owned(), commitment_evidence(&key))]);
+    for key in ["", "bad\nkey"] {
+        let visible = Visible::from([("entry-0".to_owned(), commitment_evidence(key))]);
         assert!(validate_inputs(&bindings[..1], &visible).is_err());
     }
+}
+
+#[test]
+fn commitment_keys_use_s8_limits_independent_of_evidence_ids() {
+    let bindings = [binding()];
+    for key_bytes in [129, 256] {
+        let path = "a".repeat(key_bytes - TargetKind::Path.prefix().len());
+        let key = derive_key(TargetKind::Path, &path).unwrap();
+        assert_eq!(key.len(), key_bytes);
+
+        let visible = Visible::from([("entry-0".to_owned(), commitment_evidence(&key))]);
+        assert!(validate_inputs(&bindings, &visible).is_ok());
+
+        let oversized_id = Visible::from([(key, tool_evidence())]);
+        assert!(validate_inputs(&bindings, &oversized_id).is_err());
+    }
+
+    let oversized_key = format!("path:{}", "a".repeat(252));
+    let visible = Visible::from([("entry-0".to_owned(), commitment_evidence(&oversized_key))]);
+    assert!(validate_inputs(&bindings, &visible).is_err());
 }
 
 #[test]
