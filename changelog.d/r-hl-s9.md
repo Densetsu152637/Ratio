@@ -2,4 +2,4 @@
 section: Added
 ---
 
-- Added the `model.generate_refined<T>` runtime path. It generates unselected fields, then asks a trusted host to verify selected commitments against evidence and conditionally commit replacements. The path requires Host API v9 refinement operations, durable receipt checks, and a model backend that enforces the locked schema and zero thinking cap. Prompt-authored structural auto-format sections are omitted on both stages; each stage uses its own schema.
+- `model.generate_refined<T>` generates free fields first, then checks selected commitments against visible evidence. A trusted host verifies receipts and stages proposed replacements. Resuming an interrupted call requires recorded evidence before the host can reuse its result. The model backend must enforce the locked schema and a zero thinking cap. Each stage supplies its own schema and omits prompt-authored structural formatting.
