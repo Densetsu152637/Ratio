@@ -451,8 +451,8 @@ impl Checker<'_> {
                     module,
                     span,
                     "a function whose parameter reaches an input of a formal \
-                     evaluation cannot be named as a value: its calls' arguments \
-                     cannot be checked for values a model stated"
+                     evaluation or a commitment key cannot be named as a value: its calls' \
+                     arguments cannot be checked for values a model stated"
                         .to_owned(),
                 ));
             }

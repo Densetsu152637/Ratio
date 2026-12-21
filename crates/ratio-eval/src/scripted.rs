@@ -299,6 +299,9 @@ struct State {
     /// Engine operations received whole (their rendered prompt arguments included).
     operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    /// The commitments store (R-HL/S8): what `commitments.*` is answered from when no answer
+    /// is queued for it.
+    commitments: crate::commitments::store::Store,
     /// `[harness.settings."<package>"]` of the user's and the environment's configuration, by
     /// `(package, key)`: what `meta.setting` is answered from (a key not listed is unset).
     settings: HashMap<(String, String), Value>,
@@ -581,6 +584,12 @@ impl ScriptedHost {
     pub fn card(&self, card: ModelCard) -> &Self {
         lock(&self.st).cards.insert(card.name.to_string(), card);
         self
+    }
+
+    /// The commitments store as it stands (its journal and owners).
+    #[must_use]
+    pub fn commitment_store(&self) -> crate::commitments::store::Store {
+        lock(&self.st).commitments.clone()
     }
 
     /// Queues an answer for an engine operation.
@@ -1721,7 +1730,7 @@ impl Host for ScriptedHost {
 
     fn operate(
         self: Arc<Self>,
-        _: FrameCtx,
+        frame: FrameCtx,
         _: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
@@ -1756,6 +1765,11 @@ impl Host for ScriptedHost {
                     };
                     let set = st.settings.get(&(text("package"), text("key")));
                     Some(Ok(set.cloned().unwrap_or_else(Value::none)))
+                }
+                // The store answers for the frame the host recorded, never a program's word.
+                None if op.builtin.starts_with("commitments.") && !refuse => {
+                    let answered = st.commitments.operate(&frame.path, &op);
+                    return Box::pin(async move { answered });
                 }
                 queued => queued,
             }

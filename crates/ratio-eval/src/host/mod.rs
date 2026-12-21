@@ -73,7 +73,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 7);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 8);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -130,7 +130,18 @@ use crate::value::Value;
 /// answers with every result, the answered ones exactly as given, in any order. A request
 /// with no Ratio tool and a dispatch with no `answered` are digested as before, so every
 /// earlier tape replays.
-pub const HOST_API_VERSION: u32 = 7;
+///
+/// Version 8 (R-HL/S8) adds the `commitments` operations ([`OpFamily::Commitments`]) and a
+/// frame's commitment authority ([`Scope::commitments`](crate::frame::Scope), the keys it may
+/// read and write, which [`check_within`](crate::frame::check_within) checks). Each request
+/// carries the keys the interpreter derived (`key` for `propose`, `derived_keys` for `read`,
+/// `none` meaning every key; `writable` for `cas` and `supersede`), the kind or status as
+/// text (`kind_name`, `status_name`) and a write's `taint`; the host's store keeps the rules of
+/// chapter 06 (append-only, one owner per decision key, compare and set on the key's epoch),
+/// takes the author from its own record of the frame, and answers entries as records of text
+/// ([`crate::commitments::store`] is the reference). No earlier request changes, so every
+/// earlier tape replays.
+pub const HOST_API_VERSION: u32 = 8;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -817,6 +828,8 @@ pub struct ChatRequest {
 pub enum OpFamily {
     Agents,
     Memory,
+    /// `commitments.*` (`HOST_API_VERSION` 8, R-HL/S8).
+    Commitments,
     Session,
     Context,
     Eval,
@@ -832,6 +845,7 @@ impl OpFamily {
         match builtin.split('.').next().unwrap_or("") {
             "agents" => OpFamily::Agents,
             "memory" => OpFamily::Memory,
+            "commitments" => OpFamily::Commitments,
             "session" => OpFamily::Session,
             "context" => OpFamily::Context,
             "eval" => OpFamily::Eval,

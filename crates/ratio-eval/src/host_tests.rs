@@ -215,6 +215,7 @@ pub fn narrow_scope() -> Scope {
         attended: false,
         memory_writes: false,
         context: Ctx::Fresh,
+        commitments: crate::commitments::CommitmentCaps::default(),
     }
 }
 

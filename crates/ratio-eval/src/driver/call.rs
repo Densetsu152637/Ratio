@@ -76,6 +76,9 @@ impl Scheduler {
         if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
+        if req.builtin.starts_with("commitments.") && !self.commitments_request(id, &mut req) {
+            return;
+        }
         let call = bridge::classify(&req);
         if matches!(call, Call::StreamNext | Call::StreamCancel) {
             self.stream_control(id, &call, req.loc);
@@ -136,6 +139,24 @@ impl Scheduler {
         } else {
             self.resume(id, Ok(Value::none()));
             false
+        }
+    }
+
+    /// Prepares a `commitments` request (chapter 06, `commitments`; R-HL/S8): its key targets
+    /// are derived into keys and checked against the frame's `sees` and `commitments`, and the
+    /// derived keys, writable keys, enum names and taint are added. Returns whether the request
+    /// goes on to the host; when it does not, the branch has been resumed with the error.
+    fn commitments_request(&mut self, id: TaskId, req: &mut EffectRequest) -> bool {
+        let caps = req.frame.scope.commitments.clone();
+        let prepared = self.machine_of(id).prepared();
+        match crate::commitments::prepare(prepared, &caps, &req.builtin, &mut req.args) {
+            Ok(()) => true,
+            Err(refused) => {
+                let loc = req.loc;
+                let e = self.rt(id, refused.into_host_error(), loc);
+                self.resume(id, Err(e));
+                false
+            }
         }
     }
 
