@@ -14,8 +14,8 @@ Fixes #
 
 <!-- Tick one box and delete the other. -->
 
-- [ ] Node PR. Base is the current `release/<version>` train branch. Cheap CI only.
-- [ ] Train PR. Base is `experimental`. Runs the expensive suites.
+- [ ] Node PR. Base is the current `release/<version>` train branch. Eligible nodes run quick CI.
+- [ ] Train PR. Base is the train's integration target, `main` or `experimental`. Runs full CI.
 
 ## Changes
 
@@ -23,7 +23,9 @@ Fixes #
 
 ## Validation
 
-<!-- Node PR: list the cheap CI jobs that ran (for example `docs`, `license` and `workflows`) and their result. Train PR: list the expensive jobs that ran (for example `rust`, `conformance` and `msrv`, plus the `CI gate (experimental)` result) and their result. -->
+<!-- Report the checks selected by CI and their results. Quick CI covers Rust format, Clippy and Cargo metadata plus docs, license and workflow checks. Full CI includes Rust on Linux, Windows and macOS, conformance and MSRV. Include the result of `CI gate` or `CI gate (experimental)`, according to the base. -->
+
+<!-- Quick CI applies to ordinary nodes when the base includes the release-train CI policy. Security and full-CI labels, sensitive paths, version metadata, build or workflow changes, integration heads and an unreadable policy or diff require full CI. -->
 
 <!-- Checks not run, and why: name each one and the reason. -->
 
@@ -33,7 +35,7 @@ Fixes #
 
 ## Checklist
 
-- [ ] Base is the current `release/<version>` train branch for a node PR, or `experimental` for a train PR
+- [ ] Base is the current `release/<version>` train branch for a node PR, or the train's `main` or `experimental` integration target for a train PR
 - [ ] Affected docs are updated, or the PR says why none need it
 - [ ] No secrets, tokens, keys or private paths are in the diff or the description
 - [ ] If this is a security PR, the description names the OS coverage it needs and the result on each
