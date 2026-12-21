@@ -246,6 +246,8 @@ struct HeldOutput {
 struct Task {
     resume_wait: Option<DeferredSuspension>,
     resume_new_scopes: HashSet<u32>,
+    /// The construct the recorded parent cancellation reached while parked.
+    resume_cancelled_fork: Option<Arc<str>>,
     machine: Option<Machine>,
     parent: Option<TaskId>,
     index: u32,
@@ -284,6 +286,7 @@ impl Task {
         Task {
             resume_wait: None,
             resume_new_scopes: HashSet::new(),
+            resume_cancelled_fork: None,
             machine,
             parent,
             index,
@@ -888,6 +891,18 @@ impl Scheduler {
             || self.resume_inflight()
         {
             return false;
+        }
+        // Keep recorded children runnable while consuming the prefix. If their
+        // construct is still parked at the cut, defer its cancellation before
+        // the tape switches so no unfinished child is released to live work.
+        for id in 0..self.tasks.len() {
+            let task = &mut self.tasks[id];
+            let cancelled = task.resume_cancelled_fork.take();
+            if let (Some(cancelled), Some(fork)) = (cancelled, task.fork.as_ref())
+                && cancelled == fork.id
+            {
+                self.cancel_children(id);
+            }
         }
         if let Err(message) = tape.switch_live() {
             self.abort = Some(self.diverged(0, &message, Loc::default()));
@@ -1894,6 +1909,9 @@ impl Scheduler {
                 self.tasks[id].scope_cancel = Some(scope);
             }
             None => {}
+        }
+        if self.resuming() && due.is_some() {
+            self.tasks[id].resume_cancelled_fork = Some(Arc::clone(&fork_id));
         }
         self.tasks[id].fork = Some(ForkRun {
             info,
