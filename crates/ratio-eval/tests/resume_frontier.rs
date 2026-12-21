@@ -103,7 +103,7 @@ fn resume(program: &Arc<Prepared>, prefix: &str, seed: u64) -> String {
         )
         .expect("both replies form a valid resume prefix"),
     );
-    assert!(tape.open_calls().is_empty());
+    assert_eq!(tape.open_calls(), [] as [String; 0]);
     evaluate(program, &host, &tape);
     assert!(tape.live(), "permutation {seed} crossed the barrier");
     assert!(host.seen().is_empty(), "neither read should run again");
