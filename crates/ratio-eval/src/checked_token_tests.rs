@@ -260,9 +260,10 @@ test "unrelated" { assert(true) }
         ratio_ir::lower(&loaded, &checked),
         ratio_ir::lower_tests(&loaded, &checked),
     ] {
-        assert!(
-            matches!(result, Err(ratio_ir::LowerError::Internal(_))),
-            "{result:?}"
-        );
+        let error = result.expect_err("ordinary functions must refuse R6 token lowering");
+        let ratio_ir::LowerError::Internal(reason) = error else {
+            panic!("unexpected lowering error: {error:?}");
+        };
+        assert_eq!(reason, "the R6 token pilot has no executable lowering");
     }
 }
