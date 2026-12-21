@@ -162,7 +162,10 @@ fn resume(program: &Arc<Prepared>, recording: &str, denied_key: &str, seed: u64)
     assert!(open.iter().any(|key| key == join_key), "{open:?}");
     assert!(open.iter().all(|key| key != denied_key), "{open:?}");
     assert_outer_catch(program, &host, &tape);
-    assert!(tape.live(), "the pending cleanup crossed the resume barrier");
+    assert!(
+        tape.live(),
+        "the pending cleanup crossed the resume barrier"
+    );
     assert_eq!(
         host.operations()
             .iter()

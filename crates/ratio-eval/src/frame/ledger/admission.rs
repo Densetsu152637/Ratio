@@ -44,7 +44,8 @@ impl Ledgers {
     /// Checks that the named limiter is a current, configured cap enclosing the caller.
     pub(crate) fn is_agent_cap_on_path(&self, caller: NodeId, limiter: NodeId) -> bool {
         let tree = self.tree();
-        tree.get(limiter).is_some_and(|node| node.agents_left.is_some())
+        tree.get(limiter)
+            .is_some_and(|node| node.agents_left.is_some())
             && tree
                 .open_path(caller)
                 .is_some_and(|path| path.contains(&limiter.index))

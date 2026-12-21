@@ -123,6 +123,9 @@ fn assert_portable_progress(prepared: &Prepared, host: &ScriptedHost) {
     ] {
         assert!(degraded.contains(expected), "{expected} in {degraded}");
     }
-    assert!(finished.contains(r#""kind":"agent_finished""#), "{finished}");
+    assert!(
+        finished.contains(r#""kind":"agent_finished""#),
+        "{finished}"
+    );
     assert!(finished.contains(r#""status":"done""#), "{finished}");
 }
