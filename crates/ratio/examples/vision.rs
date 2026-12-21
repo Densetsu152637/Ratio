@@ -88,9 +88,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (prepared, entry) = prepare()?;
 
     let mut scope = Scope::session();
-    scope.sees = Sees::NONE
-        .with(SeesItem::Turn)
-        .with(SeesItem::Attachments);
+    scope.sees = Sees::NONE.with(SeesItem::Turn).with(SeesItem::Attachments);
     let host = Arc::new(ScriptedHost::new("turn", scope));
     host.card(ModelCard {
         name: Arc::from("local-vision"),
@@ -102,7 +100,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             ..Card::default()
         },
     });
-    host.enable_images().reply(MODEL_LABELS, ratio::Labels::NONE);
+    host.enable_images()
+        .reply(MODEL_LABELS, ratio::Labels::NONE);
     let FrameOrigin::Harness {
         package,
         entry_hash,
@@ -139,9 +138,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             );
         }
         Outcome::Raised(error) => {
-            let message = error
-                .message()
-                .unwrap_or_else(|| error.kind(&prepared));
+            let message = error.message().unwrap_or_else(|| error.kind(&prepared));
             return Err(io::Error::other(message).into());
         }
     }
@@ -198,13 +195,15 @@ fn turn_value(image: Value, byte_count: i64) -> Result<Value, Box<dyn Error>> {
         ("message", Value::text("Label this image.")),
         (
             "payloads",
-            Value::list(Vec::new())
-                .map_err(|fault| io::Error::other(format!("could not build payload list: {fault:?}")))?,
+            Value::list(Vec::new()).map_err(|fault| {
+                io::Error::other(format!("could not build payload list: {fault:?}"))
+            })?,
         ),
         (
             "attachments",
-            Value::list(vec![attachment])
-                .map_err(|fault| io::Error::other(format!("could not build attachment list: {fault:?}")))?,
+            Value::list(vec![attachment]).map_err(|fault| {
+                io::Error::other(format!("could not build attachment list: {fault:?}"))
+            })?,
         ),
         ("index", Value::int(0)),
         ("resumed", Value::bool(false)),
@@ -231,9 +230,11 @@ fn prepare() -> Result<(Arc<ratio::Prepared>, ratio::interp::Entry), Box<dyn Err
     }
     let checked = ratio::check(&loaded);
     if !checked.is_clean() {
-        return Err(
-            io::Error::other(format!("Ratio check diagnostics: {:?}", checked.diagnostics)).into(),
-        );
+        return Err(io::Error::other(format!(
+            "Ratio check diagnostics: {:?}",
+            checked.diagnostics
+        ))
+        .into());
     }
     let program = ratio::lower(&loaded, &checked)?;
     let prepared = ratio::prepare(&program)?;
