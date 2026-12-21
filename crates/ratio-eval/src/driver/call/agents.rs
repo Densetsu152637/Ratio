@@ -8,7 +8,7 @@ use crate::frame::FrameCtx;
 use crate::host::EffectKey;
 use crate::host::bridge::{self, Call};
 use crate::machine::EffectRequest;
-use crate::model::agent_reports::spawn_count;
+use crate::model::agent_reports::{SpawnCount, spawn_count};
 use crate::tape::Event;
 
 impl Scheduler {
@@ -56,8 +56,10 @@ impl Scheduler {
         let Call::Op(operation) = call else {
             return Ok(());
         };
-        let Some(count) = spawn_count(operation) else {
-            return Ok(());
+        let count = match spawn_count(operation) {
+            Some(SpawnCount::Known(count)) => Some(count),
+            Some(SpawnCount::Unknown) => None,
+            None => return Ok(()),
         };
         // Prefix reconstruction already charged this logical spawn before parking it.
         if !self.reissuing.is_empty() && self.reissuing.contains(&key.to_string()) {

@@ -14,7 +14,10 @@ pub(super) fn check_conflicts(loaded: &Loaded) -> Result<(), String> {
     for (i, event) in loaded.events.iter().enumerate() {
         if let Event::AgentRefuse { key, .. } = event {
             if !seen.insert(key.as_str()) {
-                return Err(format!("{}: duplicate agent refusal at `{key}`", event_at(i)));
+                return Err(format!(
+                    "{}: duplicate agent refusal at `{key}`",
+                    event_at(i)
+                ));
             }
         } else if let Some(key) = competing_key(event).filter(|key| refused(key)) {
             return Err(format!(
@@ -31,7 +34,9 @@ pub(super) fn check_conflicts(loaded: &Loaded) -> Result<(), String> {
         .filter(|key| refused(key))
         .min()
     {
-        return Err(format!("an effect entry at `{key}` conflicts with an agent refusal"));
+        return Err(format!(
+            "an effect entry at `{key}` conflicts with an agent refusal"
+        ));
     }
     Ok(())
 }

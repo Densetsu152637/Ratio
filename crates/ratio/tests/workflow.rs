@@ -197,10 +197,10 @@ fn the_workflow_carries_options_and_emits_progress() {
     assert_eq!(
         events,
         [
-            r#"{"schema":"workflow.event/1","run":"run","kind":"phase","phase":"inspect"}"#,
-            r#"{"schema":"workflow.event/1","run":"run","kind":"log","text":"review starting"}"#,
-            r#"{"schema":"workflow.event/1","kind":"agent_started","run":"run","phase":"inspect","label":"runtime","profile":"critic"}"#,
-            r#"{"schema":"workflow.event/1","kind":"agent_finished","run":"run","phase":"inspect","label":"runtime","profile":"critic","status":"done"}"#,
+            r#"{"kind":"phase","phase":"inspect","run":"run","schema":"workflow.event/1"}"#,
+            r#"{"kind":"log","run":"run","schema":"workflow.event/1","text":"review starting"}"#,
+            r#"{"kind":"agent_started","label":"runtime","phase":"inspect","profile":"critic","run":"run","schema":"workflow.event/1"}"#,
+            r#"{"kind":"agent_finished","label":"runtime","phase":"inspect","profile":"critic","run":"run","schema":"workflow.event/1","status":"done"}"#,
         ]
     );
 }
