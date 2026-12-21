@@ -155,7 +155,11 @@ impl Checker<'_> {
             BinaryOp::Eq | BinaryOp::Ne => {
                 let l = self.expr(b, lhs, None);
                 let r = self.expr(b, rhs, Some(l));
-                if self.join_at(b, e.span, l, r).is_none() {
+                // Comparison checks compatibility and produces only a Bool.
+                let erased_before = std::mem::take(&mut self.types.erased_harness);
+                let joined = self.types.join(&mut self.memo, l, r);
+                self.types.erased_harness = erased_before;
+                if joined.is_none() {
                     let (l, r) = (self.types.display(l), self.types.display(r));
                     self.report(
                         b.origin(),

@@ -636,6 +636,7 @@ fn one(s: Str) -> Int {
         "if c { h } else { f }",
         "match c { true => h, false => f }",
         "[h, f][0]",
+        "[f, h][0]",
         "([h] + [f])[0]",
     ];
     for body in bodies {
@@ -649,7 +650,27 @@ fn one(s: Str) -> Int {
             errs.iter().any(|e| e.contains("C0062")),
             "`{body}` must be refused as a harness flow: {errs:?}\n{source}"
         );
+        if let Some(list) = body.strip_suffix("[0]").filter(|list| list.starts_with('[')) {
+            assert!(
+                checked.diagnostics.iter().any(|diag| {
+                    diag.code == Code::ObligationUnmet
+                        && source.get(diag.span.start..diag.span.end) == Some(list)
+                }),
+                "the harness flow must be attributed to the whole list: {errs:?}"
+            );
+        }
     }
+    for comparison in ["h == f", "f == h", "h != f", "f != h"] {
+        let source = format!(
+            "{head}fn go(h: harness(Str) -> Int, f: fn(Str) -> Int) -> Bool {{ {comparison} }}\n"
+        );
+        let errs = errors(&check(&source));
+        assert!(
+            errs.is_empty(),
+            "`{comparison}` must compare cleanly: {errs:?}"
+        );
+    }
+
     // The same joins of two functions are not harness flows.
     let ok = format!(
         "{head}fn go(f: fn(Str) -> Int, c: Bool) -> Int {{\n  let g = if c {{ f }} else {{ one }}\n  g(\"x\")\n}}\n"
