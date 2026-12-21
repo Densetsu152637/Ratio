@@ -1081,6 +1081,26 @@ fn read_expected(path: &str) -> String {
         .replace('\r', "")
 }
 
+/// Resolve the fixture's scorer identity from a separate lowering, so the report
+/// still has to name the exact scorer closure after a framing revision.
+fn expected_with_scorer(report: &str, scorer: &str) -> String {
+    let package = ratio::PackageId::new(
+        ratio::Source::User,
+        ratio::PackageName::parse("main").unwrap(),
+    );
+    let entry = ratio::RelPath::parse("main.ratio").unwrap();
+    let mut registry = ratio::MemoryRegistry::new();
+    registry.set_entry(&package, entry.clone());
+    registry.add_file(&package, entry, fs::read(repo().join(scorer)).unwrap());
+    let builtin = ratio::MemoryRegistry::new();
+    let name = ratio::QualifiedName::parse("user:main").unwrap();
+    let loaded = ratio::Loader::new(&registry, &builtin).load(&name);
+    let lowered = ratio::lower(&loaded, &ratio::check(&loaded)).unwrap();
+    let expected = read_expected(report);
+    assert_eq!(expected.matches("<scorer-closure>").count(), 1);
+    expected.replace("<scorer-closure>", &lowered.packages[0].closure_hash_hex())
+}
+
 #[test]
 fn scored_suites_give_their_expected_reports() {
     // `--host scripted` is the default, spelled out.
@@ -1097,7 +1117,13 @@ fn scored_suites_give_their_expected_reports() {
     let judged = format!("{SUITES}/judged/evals");
     let harness = format!("{SUITES}/harness");
     let report = eval_json(&["--harness", &harness, &format!("{judged}/suite.json")]);
-    assert_eq!(report, read_expected(&format!("{judged}/expected.json")));
+    assert_eq!(
+        report,
+        expected_with_scorer(
+            &format!("{judged}/expected.json"),
+            &format!("{SUITES}/judged/main.ratio"),
+        )
+    );
     assert!(
         report.contains("\"cost\":0,\"model_calls\":1")
             && report.contains("\"scoring\":{\"model_calls\":1,\"tokens\":40,\"cost\":400}")
@@ -1111,7 +1137,13 @@ fn scored_suites_give_their_expected_reports() {
     // differs by what the scorer saw (`Denied { by: rule }`, another kind, no error).
     let kinds = format!("{SUITES}/error-kinds/evals");
     let report = eval_json(&["--harness", &harness, &format!("{kinds}/suite.json")]);
-    assert_eq!(report, read_expected(&format!("{kinds}/expected.json")));
+    assert_eq!(
+        report,
+        expected_with_scorer(
+            &format!("{kinds}/expected.json"),
+            &format!("{SUITES}/error-kinds/main.ratio"),
+        )
+    );
     for tokens in ["112", "223", "334"] {
         assert!(
             report.contains(&format!(
@@ -1133,7 +1165,10 @@ fn scored_suites_give_their_expected_reports() {
         ]);
         assert_eq!(
             report,
-            read_expected(&format!("{SUITES}/bad-scorer/{name}.expected.json"))
+            expected_with_scorer(
+                &format!("{SUITES}/bad-scorer/{name}.expected.json"),
+                &format!("{SUITES}/bad-scorer/main.ratio"),
+            )
         );
         assert!(
             report.contains(what) && report.contains("\"score\":null"),
