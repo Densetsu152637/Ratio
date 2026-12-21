@@ -121,6 +121,8 @@ impl Guard {
     }
 }
 
+type ModuleBindings = Vec<(usize, usize, LocalId)>;
+
 /// The lint's state over one item.
 #[allow(
     clippy::struct_excessive_bools,
@@ -131,6 +133,8 @@ struct St<'r> {
     results: &'r Results,
     /// Every binding of the module, by its pattern's span start.
     binds: &'r [(usize, usize, LocalId)],
+    /// Binding tables of all checked modules, for analyzing imported stopping callbacks.
+    module_bindings: &'r [ModuleBindings],
     global: &'r Global,
     /// The module's package, by its first module.
     package: usize,
@@ -229,14 +233,15 @@ impl<'r> St<'r> {
     fn new(
         module: ModuleId,
         results: &'r Results,
-        binds: &'r [(usize, usize, LocalId)],
+        module_bindings: &'r [ModuleBindings],
         global: &'r Global,
         package: usize,
     ) -> Self {
         St {
             module,
             results,
-            binds,
+            binds: &module_bindings[module.0],
+            module_bindings,
             global,
             package,
             derived: HashSet::new(),
@@ -600,7 +605,7 @@ impl Checker<'_> {
     }
 
     /// Every binding of each checked module, sorted by its pattern's span.
-    fn all_binds(&self) -> Vec<Vec<(usize, usize, LocalId)>> {
+    fn all_binds(&self) -> Vec<ModuleBindings> {
         (0..self.loaded.modules.len())
             .map(|m| {
                 if !self.checked[m] {
@@ -636,13 +641,7 @@ impl Checker<'_> {
     /// Walks one item until its locals settle; with `collect`, once more to report.
     fn walk<'r>(&self, cx: &WalkCx<'r>, module: ModuleId, index: usize, collect: bool) -> St<'r> {
         let item = &self.module(module).ast.items[index];
-        let mut st = St::new(
-            module,
-            cx.results,
-            &cx.binds[module.0],
-            cx.global,
-            cx.packages[module.0],
-        );
+        let mut st = St::new(module, cx.results, cx.binds, cx.global, cx.packages[module.0]);
         self.settle(&mut st, item);
         if collect {
             st.collect = true;
@@ -707,7 +706,7 @@ impl Checker<'_> {
 struct WalkCx<'r> {
     results: &'r Results,
     /// Every checked module's bindings, by module.
-    binds: &'r [Vec<(usize, usize, LocalId)>],
+    binds: &'r [ModuleBindings],
     global: &'r Global,
     packages: &'r [usize],
 }
