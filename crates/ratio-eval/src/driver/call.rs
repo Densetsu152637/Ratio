@@ -7,6 +7,7 @@ use std::task::{Context, Poll};
 use ratio_ir::Loc;
 
 use super::Blocked::{Refusal, Wait};
+use super::admission::AdmittedReservations;
 use super::{
     Answer, InFlight, Pending, Scheduler, State, TaskId, answer, embed_calls, embed_input,
     embeddings_value, is_compaction, model_ref, rated_value, requires_schema,
@@ -61,7 +62,11 @@ fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
 impl Scheduler {
     pub(super) fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
-        if self.replay_due(id).is_some() {
+        if self.replay_due(id).is_some()
+            && !self.tape.as_ref().is_some_and(|tape| {
+                self.resuming() && tape.prefix_is_open(&req.key().to_string())
+            })
+        {
             // In replay a call cancelled at this point never starts. If it had started when
             // recorded, its outcome is on the tape, verified against the entries when the
             // tape was loaded; if it had not (it waited behind the fence), there is none.
@@ -84,6 +89,16 @@ impl Scheduler {
             self.stream_control(id, &call, req.loc);
             return;
         }
+        self.start_classified(id, req, call, cx);
+    }
+
+    fn start_classified(
+        &mut self,
+        id: TaskId,
+        req: EffectRequest,
+        call: Call,
+        cx: &mut Context<'_>,
+    ) {
         let class = bridge::class_of(&*self.host, &req.frame, &call);
         // A later drain-class call waits behind the fence before it starts (except in
         // `defer` blocks, and `tools.command_stop`).
@@ -202,7 +217,7 @@ impl Scheduler {
         let frame = req.frame.clone();
         let loc = req.loc;
         let input_bearing = call.input_bearing();
-        let mut call = match self.screen(&frame, call) {
+        let mut call = match self.screen(id, &frame, call) {
             Screened::Go(call) => call,
             Screened::Done(r) => return self.answer_now(id, loc, r),
         };
@@ -239,7 +254,10 @@ impl Scheduler {
             cap.as_deref(),
         );
         let reservations = match admitted {
-            Ok(r) => r,
+            Ok(AdmittedReservations::Ready(reservations)) => reservations,
+            Ok(AdmittedReservations::Interrupted(reservations)) => {
+                return self.park_replayed_open(id, req, call, reservations);
+            }
             Err(Wait(epoch)) => {
                 return self.wait_for_admission(id, req, call, class, cx, (epoch, input));
             }
@@ -252,7 +270,84 @@ impl Scheduler {
             input: input.unwrap_or(0),
             input_bearing,
         };
-        self.launch(id, req, class, admitted, cx);
+        if self.resuming() {
+            self.route_resumed_call(id, req, class, admitted, cx);
+        } else {
+            self.launch(id, req, class, admitted, cx);
+        }
+    }
+
+    fn route_resumed_call(
+        &mut self,
+        id: TaskId,
+        req: EffectRequest,
+        class: ToolClass,
+        admitted: Admitted,
+        cx: &mut Context<'_>,
+    ) {
+        let tape = self.tape.as_ref().expect("resume has a tape");
+        let key = admitted.key.to_string();
+        let answered = tape.prefix_has_entry(&key);
+        if answered
+            && let Some(event) = crate::tape::issue_event(&admitted.key, &admitted.call)
+            && !tape.consume_prefix_event(&event)
+        {
+            for reservation in &admitted.reservations {
+                let _ = req.frame.ledgers.cancel(reservation);
+            }
+            let error = self.diverged(id, &format!("the tape's issue of `{key}` differs"), req.loc);
+            self.resume(id, Err(error));
+            return;
+        }
+        if answered {
+            self.launch(id, req, class, admitted, cx);
+        } else {
+            self.park_call_for_resume(id, req);
+        }
+    }
+
+    fn park_replayed_open(
+        &mut self,
+        id: TaskId,
+        req: EffectRequest,
+        call: Call,
+        reservations: Vec<(String, Reservation)>,
+    ) {
+        let tape = self.tape.as_ref().expect("an open prefix call has a tape");
+        let key = req.key();
+        // An earlier attempt may have an Issue even when the current one never reached
+        // the host (the cut fell between recording Reissue and the fresh Issue).
+        let matched_issue = crate::tape::issue_event(&key, &call)
+            .is_some_and(|event| tape.consume_prefix_event(&event));
+        if !matched_issue && tape.prefix_open_issued(&key.to_string()).is_some() {
+            for (_, reservation) in reservations {
+                let _ = req.frame.ledgers.cancel(&reservation);
+            }
+            let error = self.diverged(id, &format!("the tape's issue of `{key}` differs"), req.loc);
+            self.resume(id, Err(error));
+            return;
+        }
+        let cancellation = self.replay_due(id);
+        self.park_open_for_resume(id, req, call, reservations);
+        if let Some(scope) = cancellation {
+            self.consume_resume_cancellation(id, scope);
+            if scope == 0 {
+                self.tasks[id].cancelled = true;
+                self.cancel_children(id);
+            }
+            self.cancel_resume_suspension(id, scope);
+        }
+    }
+
+    /// Resume a parked admission. The request has already passed effect preparation.
+    pub(super) fn restart_parked_call(
+        &mut self,
+        id: TaskId,
+        req: EffectRequest,
+        cx: &mut Context<'_>,
+    ) {
+        let call = bridge::classify(&req);
+        self.start_classified(id, req, call, cx);
     }
 
     /// Sends an admitted call to the host: a stream opens its own way, any other call becomes
@@ -267,7 +362,9 @@ impl Scheduler {
     ) {
         // The write-ahead line of a call with no admission (version 10), before the host is
         // asked: a call that may have been issued always has its line on the tape.
-        if let Some(ev) = crate::tape::issue_event(&a.key, &a.call) {
+        if !self.resuming()
+            && let Some(ev) = crate::tape::issue_event(&a.key, &a.call)
+        {
             self.record(ev);
         }
         let token = CancelToken::new();
@@ -316,8 +413,13 @@ impl Scheduler {
     /// Output-only effects are checked by the guard and emitted (suppressed in replay), and
     /// a built-in the table does not know reaches no host; any other call goes on, as the
     /// guard passed it.
-    fn screen(&self, frame: &FrameCtx, call: Call) -> Screened {
+    fn screen(&mut self, id: TaskId, frame: &FrameCtx, call: Call) -> Screened {
         match call {
+            Call::Event(mut ev) if self.resuming() => {
+                let result = Guard::check_event(&mut ev)
+                    .and_then(|()| self.hold_resume_output(id, frame, ev));
+                Screened::Done(result.map(|()| Value::unit()))
+            }
             Call::Event(ev) => Screened::Done(self.emit_event(frame, ev).map(|()| Value::unit())),
             Call::Unknown(b) => Screened::Done(Err(HostError::unsupported(format!(
                 "`{b}` reaches no host: the guard has no rule for it"
@@ -329,7 +431,7 @@ impl Scheduler {
         }
     }
 
-    fn emit_event(
+    pub(super) fn emit_event(
         &self,
         frame: &FrameCtx,
         mut ev: crate::host::RatioEvent,
@@ -490,8 +592,10 @@ impl Scheduler {
                 })
             }
             Call::Chat(conv, c) => Self::chat_future(host, frame, ecx, conv, c),
-            Call::Approve(a) => answer(host.approve(frame, ecx, a), |b| {
-                (Value::bool(b), Amounts::default())
+            Call::Approve(a) => self.resume_approval(req).unwrap_or_else(|| {
+                answer(host.approve(frame, ecx, a), |b| {
+                    (Value::bool(b), Amounts::default())
+                })
             }),
             Call::Op(o) => {
                 // A compaction is charged the model call it was admitted for; the compactor's
