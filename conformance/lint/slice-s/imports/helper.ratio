@@ -1,0 +1,6 @@
+// expect: parse-ok
+
+/// Provides a count for callers that use this module.
+pub fn default_count() -> Int {
+  2
+}

@@ -1,0 +1,12 @@
+// expect: lint W0203 at 5:8
+// expect: lint W0010 at 6:1
+// only: W0010 W0203
+
+import user:lib
+import "./helper.ratio"
+
+pub fn assemble(pool: ExamplePool<Str>, question: Untrusted<Str>) -> TrustedPrompt {
+  prompt {
+    examples pool, query: question, k: lib.example_count() priority 4
+  }
+}
