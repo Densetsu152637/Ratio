@@ -147,6 +147,8 @@ pub struct ModuleTable {
     pub types: HashMap<Key, TypeId>,
     pub res: HashMap<Key, Res>,
     pub calls: HashMap<Key, CallInfo>,
+    /// Inline frame configurations and harness call overrides, keyed by record span.
+    pub inline_configs: HashMap<Key, ratio_syntax::ast::RecordLit>,
     pub coercions: HashMap<Key, Coercion>,
     pub patterns: HashMap<Key, PatRes>,
     /// The calls of the functional syntax that lower to something other than a call, by the
