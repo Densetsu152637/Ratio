@@ -1,6 +1,6 @@
 //! Outcomes of real golden writes, replayed only at matching synthetic calls.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 
 use super::{EffectKey, HostError, TestingHost, invalid, lock};
 

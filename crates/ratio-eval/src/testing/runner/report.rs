@@ -1,7 +1,5 @@
 use std::fmt::Write as _;
 
-use super::run;
-
 /// How a test ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TestOutcome {
@@ -61,7 +59,7 @@ impl TestResult {
     }
 }
 
-/// What [`run`] reports.
+/// What [`run`](crate::testing::run) reports.
 #[derive(Clone, Debug)]
 pub struct TestReport {
     pub package: String,
@@ -75,7 +73,7 @@ pub struct TestReport {
     pub failed: usize,
 }
 
-/// Why [`run`] ran nothing.
+/// Why [`run`](crate::testing::run) ran nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TestError {
     /// The program holds no package of that name.
