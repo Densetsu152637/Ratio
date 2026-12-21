@@ -323,6 +323,8 @@ struct Scheduler {
     elapsed_before: Duration,
     resume_decisions: resume_decisions::ResumeDecisions,
     resume_outputs: Vec<HeldOutput>,
+    resume_cancelled_open: Vec<resume_resolve::CancelledOpen>,
+    reissuing: HashSet<String>,
     /// The latest time recorded on the tape (`timer`, `sleep`), in microseconds since
     /// `started`.
     tape_us: u64,
@@ -406,6 +408,8 @@ impl Evaluation {
                 elapsed_before: Duration::ZERO,
                 resume_decisions: resume_decisions::ResumeDecisions::default(),
                 resume_outputs: Vec::new(),
+                resume_cancelled_open: Vec::new(),
+                reissuing: HashSet::new(),
                 tape_us: 0,
                 yields: 0,
                 abort: None,
@@ -1156,6 +1160,7 @@ impl Scheduler {
                     (true, None)
                 }
                 Poll::Ready(Err(e)) => {
+                    self.withdraw_resume_reissue(&p.req);
                     let e = self.rt(id, e, p.req.loc);
                     self.resume(id, Err(e));
                     (true, None)
@@ -1332,7 +1337,12 @@ impl Scheduler {
 
             ran = true;
             match self.tasks[id].resume_wait.take() {
-                Some(DeferredSuspension::Call(request) | DeferredSuspension::Reissue(request)) => {
+                Some(DeferredSuspension::Call(request)) => {
+                    self.restart_parked_call(id, request, cx);
+                    continue;
+                }
+                Some(DeferredSuspension::Reissue(request)) => {
+                    self.reissuing.insert(request.key().to_string());
                     self.restart_parked_call(id, request, cx);
                     continue;
                 }
@@ -1583,6 +1593,33 @@ impl Scheduler {
                 }
             }
             None => {}
+        }
+    }
+
+    /// Reconstructs a cancellation already reached on the prefix. A reparented
+    /// call keeps its holds separately while the original task unwinds.
+    fn recover_reached_resume_cancellation(&mut self, id: TaskId, scope: u32) {
+        self.consume_resume_cancellation(id, scope);
+        if scope == 0 {
+            self.tasks[id].cancelled = true;
+            self.cancel_children(id);
+        } else {
+            self.tasks[id].scopes.retain(|(s, _, _)| s.id != scope);
+        }
+
+        match self.detach_cancelled_resume_call(id, scope) {
+            Ok(true) => {
+                if let Some(machine) = self.tasks[id].machine.as_mut() {
+                    machine.cancel_branch(scope);
+                }
+                self.release_resume_parked(id);
+            }
+            Ok(false) => {
+                self.cancel_resume_suspension(id, scope);
+            }
+            Err(message) => {
+                self.abort = Some(self.diverged(id, &message, Loc::default()));
+            }
         }
     }
 
@@ -2268,6 +2305,12 @@ impl Scheduler {
     /// Cancels a started task that was in `state` (taken from it; it is `Ready` meanwhile).
     fn cancel_in_state(&mut self, id: TaskId, state: State) {
         match state {
+            State::Waiting(pending) => {
+                self.withdraw_resume_reissue(&pending.req);
+                if let Some(machine) = &mut self.tasks[id].machine {
+                    machine.cancel_branch(0);
+                }
+            }
             State::Effect(f) => self.cancel_effect(id, f, 0),
             State::Streaming => {
                 self.abandon_stream(id);
@@ -2298,9 +2341,7 @@ impl Scheduler {
                 self.requeue_resume(id, Resumption::Cache(crate::control::CacheAnswer::Fail(e)));
             }
             State::Idle => self.tasks[id].state = State::Idle,
-            State::Ready
-            | State::Waiting(_)
-            | State::Pool(_)
+            State::Ready | State::Pool(_)
             | State::Fenced(_)
             | State::Sleep(_) => {
                 if let Some(m) = &mut self.tasks[id].machine {
@@ -2327,11 +2368,7 @@ impl Scheduler {
         if let DeferredSuspension::Reissue(request) = wait {
             // The preceding attempt was charged at the switch. This fresh attempt
             // never reached admission or issuance.
-            self.record(Event::Ended {
-                key: request.key().to_string(),
-                outcome: "withdrawn".to_owned(),
-                digest: None,
-            });
+            self.record_reissue_withdrawal(request.key().to_string());
         }
         if let Some(machine) = self.tasks[id].machine.as_mut() {
             machine.set_resuming(false);
@@ -2339,6 +2376,24 @@ impl Scheduler {
             machine.cancel_branch(scope);
         }
         true
+    }
+
+    /// Closes a fresh reissue that never reached the launch handoff.
+    fn withdraw_resume_reissue(&mut self, request: &EffectRequest) -> bool {
+        let key = request.key().to_string();
+        if !self.reissuing.remove(&key) {
+            return false;
+        }
+        self.record_reissue_withdrawal(key);
+        true
+    }
+
+    fn record_reissue_withdrawal(&self, key: String) {
+        self.record(Event::Ended {
+            key,
+            outcome: "withdrawn".to_owned(),
+            digest: None,
+        });
     }
 
     /// A branch cancelled before it started ends without running.
@@ -2535,6 +2590,12 @@ impl Scheduler {
         });
         let state = std::mem::replace(&mut self.tasks[id].state, State::Ready);
         match state {
+            State::Waiting(pending) => {
+                self.withdraw_resume_reissue(&pending.req);
+                if let Some(machine) = &mut self.tasks[id].machine {
+                    machine.cancel_branch(scope.id);
+                }
+            }
             State::Effect(f) => self.cancel_effect(id, f, scope.id),
             State::Streaming => {
                 self.abandon_stream(id);
@@ -2570,9 +2631,7 @@ impl Scheduler {
                 self.queue.insert((0, order), id);
             }
             State::Idle => self.tasks[id].state = State::Idle,
-            State::Ready
-            | State::Waiting(_)
-            | State::Pool(_)
+            State::Ready | State::Pool(_)
             | State::Fenced(_)
             | State::Sleep(_) => {
                 if let Some(m) = &mut self.tasks[id].machine {
