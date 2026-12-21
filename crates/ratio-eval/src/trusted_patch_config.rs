@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use ratio_check::{Checked, Key, ModuleTable, Origin, Res};
+use ratio_names::{Loaded, LoadedModule, ModuleId};
 use ratio_syntax::ast::{Expr, ExprKind, FieldInit, HarnessDecl, ItemKind, Lit, Module, RecordLit};
 
-use super::{Refusal, item_source, words};
+use super::{Refusal, item_source};
 use crate::frame::{Folder, Mode, ToolPat};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -20,13 +22,6 @@ enum Constant {
 type Fields = BTreeMap<String, Constant>;
 
 pub(super) fn check(base: &Module, candidate: &Module, models: &BTreeSet<String>) -> Result<(), Refusal> {
-    // Inline frame configurations can depend on parameters. Refuse edits if the entry module
-    // uses them until the checker can compare every such site, including shared constants.
-    if base.to_source() != candidate.to_source()
-        && (has_inline_config(base) || has_inline_config(candidate))
-    {
-        return Err(Refusal::NonConstantConfiguration);
-    }
     for (old, new) in base.items.iter().zip(&candidate.items) {
         if let (ItemKind::Harness(old), ItemKind::Harness(new)) = (&old.kind, &new.kind) {
             let old = read_config(base, old)?;
@@ -39,24 +34,80 @@ pub(super) fn check(base: &Module, candidate: &Module, models: &BTreeSet<String>
     Ok(())
 }
 
-fn has_inline_config(module: &Module) -> bool {
-    module.items.iter().any(|item| {
-        let mut item = item.clone();
-        if let ItemKind::Harness(harness) = &mut item.kind {
-            harness.config = None;
+pub(super) fn check_inline(
+    base: &Loaded,
+    base_check: &Checked,
+    candidate: &Loaded,
+    candidate_check: &Checked,
+    models: &BTreeSet<String>,
+) -> Result<(), Refusal> {
+    let id = base.entry.ok_or(Refusal::Check)?;
+    let snapshots = |loaded: &Loaded, checked: &Checked| {
+        let entry = loaded.module(id).ok_or(Refusal::Check)?;
+        let table = checked.table(id).ok_or(Refusal::Check)?;
+        inline_snapshot(entry, id, table)
+    };
+    let (old, old_shells) = snapshots(base, base_check)?;
+    let (new, new_shells) = snapshots(candidate, candidate_check)?;
+    // Outside the configurations, keep the containing items equivalent. This binds each
+    // configuration to the same branch and call even if another site has identical fields.
+    if old_shells != new_shells || old.len() != new.len() {
+        return Err(Refusal::WidenedConfiguration);
+    }
+    if old.iter().zip(&new).any(|(a, b)| !config_within(a, b, models)) {
+        return Err(Refusal::WidenedConfiguration);
+    }
+    Ok(())
+}
+
+fn inline_snapshot(
+    entry: &LoadedModule,
+    module: ModuleId,
+    table: &ModuleTable,
+) -> Result<(Vec<Fields>, BTreeMap<usize, String>), Refusal> {
+    let mut configs = table.inline_configs.iter().collect::<Vec<_>>();
+    configs.sort_unstable_by_key(|(key, _)| **key);
+    let mut shells = BTreeMap::new();
+    let mut fields = Vec::new();
+    let mut source = entry.source.clone();
+    for (key, record) in configs.into_iter().rev() {
+        let items = &entry.ast.items;
+        let upper = items.partition_point(|item| item.span.start <= key.start);
+        let index = upper.checked_sub(1).ok_or(Refusal::Check)?;
+        if key.end > items[index].span.end || source.get(key.start..key.end).is_none() {
+            return Err(Refusal::Check);
         }
-        words(&item_source(&item)).any(|word| word == "with")
-    })
+        let mut reader = Reader {
+            module: &entry.ast,
+            harness: None,
+            resolution: Some((module, table)),
+            remaining: 8192,
+        };
+        fields.push(reader.record(record, 0)?);
+        source.replace_range(key.start..key.end, "{}");
+        shells.insert(index, String::new());
+    }
+    if !shells.is_empty() {
+        let parsed = ratio_syntax::parse(&source);
+        if !parsed.is_clean() {
+            return Err(Refusal::Check);
+        }
+        for (index, shell) in &mut shells {
+            *shell = item_source(parsed.module.items.get(*index).ok_or(Refusal::Check)?);
+        }
+    }
+    Ok((fields, shells))
 }
 
 fn read_config(module: &Module, harness: &HarnessDecl) -> Result<Fields, Refusal> {
-    let mut read = Reader { module, harness, remaining: 8192 };
+    let mut read = Reader { module, harness: Some(harness), resolution: None, remaining: 8192 };
     harness.config.as_ref().map_or_else(|| Ok(Fields::new()), |cfg| read.record(cfg, 0))
 }
 
 struct Reader<'a> {
     module: &'a Module,
-    harness: &'a HarnessDecl,
+    harness: Option<&'a HarnessDecl>,
+    resolution: Option<(ModuleId, &'a ModuleTable)>,
     remaining: usize,
 }
 
@@ -90,10 +141,23 @@ impl Reader<'_> {
             ExprKind::Lit(Lit::Str(s)) => Constant::Text(ratio_names::plain_text(s).ok_or(bad)?),
             ExprKind::Paren(inner) => self.expr(inner, depth + 1)?,
             ExprKind::Name(name) => {
-                if self.harness.params.iter().any(|p| p.name.name == name.name) {
+                if self.harness.is_some_and(|h| h.params.iter().any(|p| p.name.name == name.name)) {
                     return Err(bad);
                 }
                 let module = self.module;
+                if let Some((id, table)) = self.resolution {
+                    return match table.res.get(&Key::from(expr.span)) {
+                        Some(Res::Variant(..)) => Ok(Constant::Atom(name.name.clone())),
+                        Some(Res::Tool(tool)) => Ok(Constant::Atom(tool.clone())),
+                        Some(Res::Item(item)) if item.origin == Origin::Module(id) => {
+                            match module.items.get(item.index).map(|item| &item.kind) {
+                                Some(ItemKind::Const(decl)) => self.expr(&decl.value, depth + 1),
+                                _ => Err(bad),
+                            }
+                        }
+                        _ => Err(bad),
+                    };
+                }
                 if let Some(decl) = module.items.iter().find_map(|item| match &item.kind {
                     ItemKind::Const(decl) if decl.name.name == name.name => Some(decl),
                     _ => None,

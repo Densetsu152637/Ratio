@@ -314,6 +314,11 @@ impl Checker<'_> {
     /// (`declared`) that writes `context: main`, the configuration of an entry's own frame, and
     /// never beside `system` there (`C0046`).
     pub(crate) fn config_rules(&mut self, b: &Body, config: &ast::RecordLit, declared: bool) {
+        if !declared {
+            self.table(b.module)
+                .inline_configs
+                .insert(Key::from(config.span), config.clone());
+        }
         self.dialect_config(b, config);
         for f in &config.fields {
             if let ast::FieldInit::Spread(x) = f {

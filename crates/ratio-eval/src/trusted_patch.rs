@@ -10,6 +10,8 @@ use ratio_syntax::ast::{Item, ItemKind, Module};
 
 #[path = "trusted_patch_config.rs"]
 mod config;
+#[path = "trusted_patch_slice.rs"]
+mod slice;
 
 /// Maximum decoded proposal size in UTF-8 bytes.
 pub const MAX_PATCH_BYTES: usize = 8 * 1024;
@@ -94,14 +96,6 @@ pub fn propose_patch(
 
     let patched = canonical_replacements(&entry.ast, proposal)?;
     let source = patched.to_source();
-    let changed = source != entry.ast.to_source();
-    // A whole-closure upper bound on the backward slice. It also protects indirect calls
-    // through higher-order values and imported helpers, at the cost of refusing unrelated edits.
-    if changed && (has_trust_word(&source) || base.modules.iter().any(|m| has_trust_word(&m.source))) {
-        return Err(Refusal::TrustBoundary);
-    }
-    config::check(&entry.ast, &patched, allowed_models)?;
-
     let overlay = Overlay { registry, package: &entry.package, path: &entry.path, source: &source };
     let candidate = Loader::new(&overlay, builtin).load(&name);
     if !candidate.is_clean() || !same_dependencies(&base, &candidate) {
@@ -111,6 +105,9 @@ pub fn propose_patch(
     if !candidate_check.is_clean() {
         return Err(Refusal::Check);
     }
+    slice::check(&base, &base_check, &candidate, &candidate_check)?;
+    config::check(&entry.ast, &patched, allowed_models)?;
+    config::check_inline(&base, &base_check, &candidate, &candidate_check, allowed_models)?;
     if !ratio_check::weakenings(
         &base_check.guarantees,
         &candidate_check.guarantees,
@@ -122,10 +119,6 @@ pub fn propose_patch(
         return Err(Refusal::Canary);
     }
     Ok(Candidate { source, instruction_text_changed: instruction_changed(&entry.ast, &patched) })
-}
-
-fn has_trust_word(source: &str) -> bool {
-    words(source).any(|word| matches!(word, "trust" | "as_task" | "declassify"))
 }
 
 fn words(source: &str) -> impl Iterator<Item = &str> {

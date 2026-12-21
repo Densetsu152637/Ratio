@@ -39,3 +39,63 @@ fn replacement_is_rechecked_and_requires_canary() {
     assert_eq!(run("fn work() -> Str { 5 }", true).unwrap_err(), Refusal::Check);
     assert_eq!(run(&" ".repeat(MAX_PATCH_BYTES + 1), true).unwrap_err(), Refusal::TooLarge);
 }
+
+#[test]
+fn trust_site_keeps_its_input_dependencies() {
+    let base = registry(
+        r#"meta { version: "1.0.0" }
+fn prepare(page: Untrusted<Str>) -> Untrusted<Str> { page }
+fn reviewed(page: Untrusted<Str>) -> Str {
+  trust(prepare(page), because: "published style guide")
+}
+fn work() -> Int { 1 }
+"#,
+    );
+    let run = |at: &str, replace: &str| {
+        propose_patch(
+            &base,
+            &MemoryRegistry::new(),
+            &Proposal {
+                name: "user:app",
+                base_version: "1.0.0",
+                ops: &[PatchOp { at, replace }],
+            },
+            &BTreeSet::new(),
+            |_| true,
+        )
+    };
+
+    assert!(run("fn work", "fn work() -> Int { 2 }").is_ok());
+    assert_eq!(
+        run(
+            "fn prepare",
+            "fn prepare(page: Untrusted<Str>) -> Untrusted<Str> { let prepared = page\n prepared }",
+        ).unwrap_err(),
+        Refusal::TrustBoundary,
+    );
+}
+
+#[test]
+fn inline_frame_budget_compares_constant_values_at_the_same_site() {
+    let base = registry(
+        r#"meta { version: "1.0.0" }
+const CAP = 80
+fn work() -> Int { with { budget: { tokens: CAP } } { 1 } }
+"#,
+    );
+    let run = |replace: &str| {
+        propose_patch(
+            &base,
+            &MemoryRegistry::new(),
+            &Proposal {
+                name: "user:app",
+                base_version: "1.0.0",
+                ops: &[PatchOp { at: "const CAP", replace }],
+            },
+            &BTreeSet::new(),
+            |_| true,
+        )
+    };
+    assert!(run("const CAP = 60").is_ok());
+    assert_eq!(run("const CAP = 100").unwrap_err(), Refusal::WidenedConfiguration);
+}
