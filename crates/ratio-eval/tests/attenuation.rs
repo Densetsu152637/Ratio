@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use ratio_eval::commitments::{CommitmentCaps, KeySet};
 use ratio_eval::frame::{
     BudgetKind, Caps, Context, Dimension, Folder, FrameKind, Location, Mode, Paths, Request, Rules,
     Scope, Sees, SeesItem, SeesPatch, ToolPat, ToolRequest, ToolSet, attenuate, check_within,
@@ -100,6 +101,15 @@ fn caps(r: &mut Rng) -> Caps {
     c
 }
 
+const KEYS: [&str; 4] = ["key:a", "key:b", "path:src/a.rs", "symbol:m::f"];
+
+fn key_set(r: &mut Rng) -> KeySet {
+    if r.below(4) == 0 {
+        return KeySet::All;
+    }
+    KeySet::of((0..r.below(4)).map(|_| Arc::from(*r.pick(&KEYS[..]))))
+}
+
 fn sees(r: &mut Rng) -> Sees {
     Sees::from_bits(u16::try_from(r.below(1 << 9)).unwrap())
 }
@@ -138,6 +148,10 @@ fn scope(r: &mut Rng) -> Scope {
         attended: r.coin(),
         memory_writes: r.coin(),
         context: *r.pick(&Context::ALL),
+        commitments: CommitmentCaps {
+            reads: key_set(r),
+            writes: key_set(r),
+        },
     }
 }
 
@@ -179,6 +193,13 @@ fn request(r: &mut Rng) -> Request {
     };
     if r.coin() {
         q.attended = Some(r.coin());
+    }
+    // Rarer than the other fields: a key the parent lacks refuses the frame.
+    if r.below(5) == 0 {
+        q.commitment_reads = Some(key_set(r));
+    }
+    if r.below(5) == 0 {
+        q.commitment_writes = Some(key_set(r));
     }
     q
 }
@@ -228,6 +249,14 @@ fn assert_within(parent: &Scope, child: &Scope, seed: u64) {
     assert!(
         !child.memory_writes || parent.memory_writes,
         "memory writes ({seed})"
+    );
+    assert!(
+        child.commitments.reads.within(&parent.commitments.reads),
+        "commitment reads ({seed})"
+    );
+    assert!(
+        child.commitments.writes.within(&parent.commitments.writes),
+        "commitment writes ({seed})"
     );
 }
 
@@ -364,6 +393,20 @@ fn widen(parent: &Scope, child: &mut Scope, dim: usize) -> Option<Dimension> {
             child.memory_writes = true;
             Some(Dimension::MemoryWrites)
         }
+        13 => {
+            if parent.commitments.writes == KeySet::All {
+                return None;
+            }
+            child.commitments.writes = KeySet::All;
+            Some(Dimension::Commitments)
+        }
+        14 => {
+            if parent.commitments.reads == KeySet::All {
+                return None;
+            }
+            child.commitments.reads = KeySet::All;
+            Some(Dimension::Sees)
+        }
         _ => {
             child.context = Context::Main;
             Some(Dimension::Context)
@@ -373,7 +416,7 @@ fn widen(parent: &Scope, child: &mut Scope, dim: usize) -> Option<Dimension> {
 
 #[test]
 fn the_check_refuses_a_child_widened_in_any_dimension() {
-    let mut refused = [0u32; 14];
+    let mut refused = [0u32; 16];
     for seed in 1..=20_000u64 {
         let mut r = Rng(seed);
         let parent = scope(&mut r);
@@ -381,7 +424,7 @@ fn the_check_refuses_a_child_widened_in_any_dimension() {
         else {
             continue;
         };
-        let dim = usize::try_from(r.below(14)).unwrap();
+        let dim = usize::try_from(r.below(16)).unwrap();
         let Some(d) = widen(&parent, &mut child, dim) else {
             continue;
         };

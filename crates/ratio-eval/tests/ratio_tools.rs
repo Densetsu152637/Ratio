@@ -462,7 +462,7 @@ fn a_tool_that_offers_itself_is_bounded_by_the_depth_limit() {
 
 #[test]
 fn a_host_that_does_not_offer_ratio_tools_is_refused_at_load() {
-    const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 7);
+    const _: () = assert!(ratio_eval::host::HOST_API_VERSION >= 7);
     let p = support::prepared(SRC);
     let h = host(Vec::new(), Vec::new());
     h.refuse_ratio_tools();

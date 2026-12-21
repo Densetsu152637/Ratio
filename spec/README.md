@@ -1,10 +1,31 @@
 # The Ratio specification
 
-Version: draft 0.52 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.53 (2026-12-20). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository.
+
+**Changes in draft 0.53.** The `commitments` primitive (R-HL/S8): shared findings, decisions and
+questions on keys the interpreter derives. `HOST_API_VERSION` 8; four new built-ins (522 in all);
+no new checker code (`C0058` covers a stated key target); `TAPE_VERSION` stays 10 and the IR
+version 2.
+
+- Chapter 06, new page `commitments`: `read`, `propose`, `cas` and `supersede`; the shared types
+  `KeyTarget`, `CommitmentView`, `CommitmentKind`, `CommitmentStatus` and `Commitment`; key
+  normalisation; one owner per decision key (C2), compare and set (C3), append-only; every write
+  tainted `untrusted`. The README's module table, the `commitments.write` permission, and the
+  `commitments` fields of `Sees` and `HarnessConfig`.
+- Chapter 04: the `sees` item `commitments` (a `CommitmentView`), the configuration field
+  `commitments` (the write capability), and their row in the attenuation table.
+- Chapter 03 and chapter 10: `C0058` also refuses a commitment key target a model or another
+  agent stated, through `trust` and through a parameter that reaches one. Host API 8: the
+  `commitments` operation family and the frame's commitment authority.
+- **Compatibility.** Additive: `commitments` is a new standard module name (a local of that name
+  still shadows it) and no program's meaning changes. A package's own hash is unchanged, but the
+  prelude grew, so closure and program hashes (and with them suite scorer hashes) change, as for
+  any standard-library addition; a `Sees` record holds one more optional field (24 bytes more
+  heap where a program builds one).
 
 **Changes in draft 0.52.** The Lite dialect (R-HL/S10A): `meta { dialect: lite }` admits 40
 built-ins and refuses every other with the new checker code `C0065`; `ratio doc --dialect lite`

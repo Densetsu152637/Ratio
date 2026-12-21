@@ -34,7 +34,11 @@ impl Checker<'_> {
         let formal = |r: &ItemRef| {
             matches!(
                 self.builtin_names(*r),
-                Some(("formal", "eval") | ("think", "formalise"))
+                Some(
+                    ("formal", "eval")
+                        | ("think", "formalise")
+                        | ("commitments", "propose" | "read")
+                )
             )
         };
         self.tables.iter().enumerate().any(|(m, table)| {
