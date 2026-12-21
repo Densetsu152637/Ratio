@@ -15,6 +15,7 @@ mod overlay;
 pub use overlay::{TuningChange, overlay_diff};
 
 /// The checked IR and report for the same package version.
+#[derive(Clone, Copy)]
 pub struct Version<'a> {
     pub program: &'a Program,
     pub package: usize,
