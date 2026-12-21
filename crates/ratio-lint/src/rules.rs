@@ -944,7 +944,9 @@ pub(crate) fn run(input: &Input<'_>) -> (Vec<Raw>, bool) {
         work: 0,
     };
     visit::walk_module(&mut collect, input.module);
-    let mut spent = collect.work > MAX_WORK;
+    if collect.work > MAX_WORK {
+        return (Vec::new(), true);
+    }
     let facts = collect.facts;
     let uses = input
         .table
@@ -967,27 +969,31 @@ pub(crate) fn run(input: &Input<'_>) -> (Vec<Raw>, bool) {
         item: None,
         depth: 0,
         work: 0,
-        spent,
+        spent: false,
         seen_reasons: HashSet::new(),
         seen_model_stated_gates: HashSet::new(),
     };
-    if !spent {
-        for (i, item) in input.module.items.iter().enumerate() {
-            rules.item = Some(i);
-            rules.depth = 0;
-            rules.item_rules(item);
-            visit::walk_item(&mut rules, item);
-            if !rules.spent {
-                for span in decisions::decisions(input, item) {
-                    rules.model_stated_gate(span);
-                }
-            }
+    for (i, item) in input.module.items.iter().enumerate() {
+        rules.item = Some(i);
+        rules.depth = 0;
+        rules.item_rules(item);
+        visit::walk_item(&mut rules, item);
+        if rules.spent {
+            break;
         }
-        rules.item = None;
+        for span in decisions::decisions(input, item, &mut rules.work) {
+            rules.model_stated_gate(span);
+        }
+        if rules.work > MAX_WORK {
+            rules.spent = true;
+            break;
+        }
+    }
+    rules.item = None;
+    if !rules.spent {
         rules.locals();
     }
-    spent |= rules.spent;
     let mut out = rules.out;
     out.sort_by_key(|r| (r.span.start, r.span.end, r.code));
-    (out, spent)
+    (out, rules.spent)
 }
