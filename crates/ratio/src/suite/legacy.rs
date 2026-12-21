@@ -2,9 +2,9 @@
 use std::sync::Arc;
 
 pub use ratio_eval::suite::{
-    Comparison, EntryKind, LiveHost, LiveHosts, LiveRun, MAX_RUNS, RESAMPLES, RunHost,
-    RunResult, Scorer, ScorerSpec, Stats, Suite, SuiteReport, Summary, Task, TaskResult,
-    compare, parse_tasks, run, run_seed, scorer_seed, sign_test, wilson,
+    Comparison, EntryKind, LiveHost, LiveHosts, LiveRun, MAX_RUNS, RESAMPLES, RunHost, RunResult,
+    Scorer, ScorerSpec, Stats, Suite, SuiteReport, Summary, Task, TaskResult, compare, parse_tasks,
+    run, run_seed, scorer_seed, sign_test, wilson,
 };
 
 use crate::test::RunError;
@@ -77,9 +77,7 @@ pub fn scorer(loaded: &crate::Loaded, path: &str, function: &str) -> Result<Scor
         .iter()
         .filter(|m| m.package == name && m.path == entry_module)
         .flat_map(|m| m.items.iter().flatten())
-        .any(|i| {
-            i.name == function && i.public && matches!(i.kind, crate::ir::ItemKind::Fn(_))
-        });
+        .any(|i| i.name == function && i.public && matches!(i.kind, crate::ir::ItemKind::Fn(_)));
     if !public {
         return Err(RunError::Diagnostics(vec![format!(
             "the scorer package has no public function `{function}`"
@@ -91,9 +89,9 @@ pub fn scorer(loaded: &crate::Loaded, path: &str, function: &str) -> Result<Scor
         .find(|p| p.name == name)
         .map_or([0; 32], |p| p.closure_hash);
     let prepared = crate::prepare(&program).map_err(|e| RunError::Lower(e.to_string()))?;
-    let entry = prepared.find(&entry_module, function).ok_or_else(|| {
-        RunError::Diagnostics(vec![format!("no scorer function `{function}`")])
-    })?;
+    let entry = prepared
+        .find(&entry_module, function)
+        .ok_or_else(|| RunError::Diagnostics(vec![format!("no scorer function `{function}`")]))?;
     Ok(Scorer {
         program: prepared,
         entry,
