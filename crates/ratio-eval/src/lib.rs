@@ -44,6 +44,7 @@ mod error;
 pub mod fork;
 mod formal;
 pub mod frame;
+pub mod trusted_patch;
 mod heap;
 pub mod host;
 mod json;
