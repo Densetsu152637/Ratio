@@ -510,6 +510,10 @@ impl Checker<'_> {
         e: &Expr,
         walk: impl FnOnce(&Self, &mut St<'_>) -> Flow,
     ) {
+        if st.collect {
+            let choice = st.sguard();
+            st.gate_definition_choices.insert(span_key(e), choice);
+        }
         st.acc.push(Effects::NONE);
         st.returned.push(Flow::CLEAN);
         st.raised.push(Dep::NONE);

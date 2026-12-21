@@ -188,6 +188,12 @@ struct St<'r> {
     stated_callbacks: HashMap<Key, Stated>,
     /// Immutable local callback bindings, observed in the reporting walk.
     gate_bindings: HashMap<LocalId, rules::gate_callbacks::GateValue>,
+    /// Bounded specializations for the side table, isolated from checker diagnostics.
+    gate_memo: rules::gate_callbacks::GateMemo,
+    /// A specialized stopping callback's round counter, before joining its score.
+    gate_round_counter: Option<(LocalId, Flow)>,
+    /// Stated guard dependencies at each closure's definition in the reporting walk.
+    gate_definition_choices: HashMap<(usize, usize), Dep>,
     /// Locals bound directly from `think.formalise`, `think.answer_from` or another
     /// quote-making built-in, by `let` or `var`, and which made them: matching on them may be no
     /// stated choice ([`Checker::exempt`]), unless they are reassigned.
@@ -252,6 +258,9 @@ impl<'r> St<'r> {
             seen: HashMap::new(),
             stated_callbacks: HashMap::new(),
             gate_bindings: HashMap::new(),
+            gate_memo: rules::gate_callbacks::GateMemo::default(),
+            gate_round_counter: None,
+            gate_definition_choices: HashMap::new(),
             exempt: HashMap::new(),
             reassigned: HashSet::new(),
             clean_fields: HashMap::new(),
