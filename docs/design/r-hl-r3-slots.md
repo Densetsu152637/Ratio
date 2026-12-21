@@ -31,5 +31,10 @@ origin for the host's tier and scope checks. The caller sees an untrusted text r
 regardless of which implementation runs. Use an audited conversion in user code to
 admit the result to a trusted text position.
 
+The evaluator honors authored provenance when it is present in the prepared program.
+The standard loader's user-package import policy excludes authored packages. A host
+admission path for adding a separately checked authored package to a user program is
+still required for production authored substitution.
+
 The Aedile pilot, its three authored alternatives and S5 latency and quality measurements
 belong to HL-PILOT/2. The experiment outcome is pending.
