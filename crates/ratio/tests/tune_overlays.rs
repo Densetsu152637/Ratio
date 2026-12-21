@@ -70,6 +70,71 @@ fn s2_a_untrusted_channel_has_a_strict_value_schema() {
 }
 
 #[test]
+fn evolvable_tune_guards_are_classified_as_model_derived() {
+    let body = r#"
+harness fix(file: Str) -> () {
+    if STEPS > 4 {
+        let _ = tools.write_file(file, "fixed")
+    }
+}
+
+fn promoted(answer: Untrusted<Str>) -> Str? {
+    if STEPS > 4 {
+        return trust(answer, because: "the threshold was met")
+    }
+    none
+}
+"#;
+    let evolvable = ratio::check(&load(&format!("{SOURCE}{body}")));
+    let fixed = SOURCE.replace("tune(evolvable) STEPS", "tune STEPS");
+    let fixed = ratio::check(&load(&format!("{fixed}{body}")));
+
+    for code in [
+        ratio::checker::Code::ModelGuard,
+        ratio::checker::Code::ModelTrust,
+    ] {
+        assert!(
+            evolvable
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == code),
+            "expected {code:?} for an evolvable tune: {:?}",
+            evolvable.diagnostics,
+        );
+        assert!(
+            fixed
+                .diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != code),
+            "unexpected {code:?} for a fixed tune: {:?}",
+            fixed.diagnostics,
+        );
+    }
+}
+
+#[test]
+fn an_obligation_check_cannot_read_an_evolvable_tune() {
+    let body = r#"
+obligation before(write_file) requires check_path(file)
+
+fn minimum_steps() -> Int { STEPS }
+
+fn check_path(file: Str) -> Bool {
+    not text.is_empty(file) and minimum_steps() > 4
+}
+"#;
+    let checked = ratio::check(&load(&format!("{SOURCE}{body}")));
+    assert!(
+        checked.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == ratio::checker::Code::Tune
+                && diagnostic.message == "an invariant or obligation check reads this evolvable tune"
+        }),
+        "{:?}",
+        checked.diagnostics,
+    );
+}
+
+#[test]
 fn s2_c_pin_key_and_rebase() {
     let base = program(SOURCE);
     let first = Overlay::load(&base, &document(&base, r#"{"STEPS":17,"STYLE":"brief"}"#)).unwrap();
