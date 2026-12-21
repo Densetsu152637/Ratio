@@ -40,7 +40,7 @@ impl Checker<'_> {
         got
     }
 
-    /// [`Types::join`] of `x` and `y` at `span`. A join that takes a harness value to a
+    /// [`crate::types::Types::join`] of `x` and `y` at `span`. A join that takes a harness value to a
     /// function type (`harness <: fn`) is a flow of the harness into a plain function value, so
     /// it is noted like `mismatch_at` notes one (`C0062`).
     pub(crate) fn join_at(&mut self, b: &Body, span: Span, x: TypeId, y: TypeId) -> Option<TypeId> {

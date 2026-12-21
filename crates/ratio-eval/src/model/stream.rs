@@ -304,6 +304,8 @@ mod tests {
                 },
                 on_text: Value::unit(),
                 until: Some(Value::unit()),
+                guard: None,
+                text_charge: Charge::none(),
                 rendered: None,
                 work: 0,
                 labels: Labels::NONE,
