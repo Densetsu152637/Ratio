@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use ratio_check::tune::Range;
-use ratio_ir::{ItemKind, Package, Program};
+use ratio_check::tune::{Literal, MAX_LIST_CHOICES, Range};
+use ratio_ir::{ItemKind, Package, Program, Type};
 
 use crate::value::{Json, Repr, Value};
 
@@ -17,20 +17,54 @@ pub struct Pin {
     pub overlay_hash: Option<[u8; 32]>,
 }
 
-/// Scalar data carried through the overlay channel.
+/// Scalar and bounded list data carried through the overlay channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TuneValue {
     Int(i64),
     Text(String),
+    List(Vec<Literal>),
 }
 
 impl TuneValue {
-    pub(crate) fn to_runtime_value(&self, heap: &crate::Heap) -> Result<Value, crate::Fault> {
+    pub(crate) fn to_runtime_value(
+        &self,
+        heap: &crate::Heap,
+        prepared: &crate::Prepared,
+        ty: Option<u32>,
+    ) -> Result<Value, crate::Fault> {
+        let ty = ty.and_then(|id| prepared.types.get(id as usize));
         match self {
             Self::Int(value) => Ok(Value::int(*value)),
-            Self::Text(value) => Value::new_text(heap, value.clone()),
+            Self::Text(value) => runtime_text(heap, prepared, ty, value),
+            Self::List(items) => {
+                let Some(Type::List(element)) = ty else {
+                    return Err(crate::Fault::Invalid("invalid overlay list type".to_owned()));
+                };
+                let element = prepared.types.get(*element as usize);
+                let values = items.iter().map(|item| match item {
+                    Literal::Int(value) => Ok(Value::int(*value)),
+                    Literal::Text(value) => runtime_text(heap, prepared, element, value),
+                }).collect::<Result<Vec<_>, _>>()?;
+                Ok(Value::new_list(crate::List::from_vec(heap, values)?))
+            }
         }
     }
+}
+
+fn runtime_text(
+    heap: &crate::Heap,
+    prepared: &crate::Prepared,
+    ty: Option<&Type>,
+    text: &str,
+) -> Result<Value, crate::Fault> {
+    let Some(Type::Enum(id, _)) = ty else {
+        return Value::new_text(heap, text.to_owned());
+    };
+    let index = prepared.enums.get(*id as usize)
+        .and_then(|definition| definition.variants.iter().position(|variant| variant.json.as_ref() == text))
+        .and_then(|index| u32::try_from(index).ok())
+        .ok_or_else(|| crate::Fault::Invalid("invalid overlay enum value".to_owned()))?;
+    Value::new_variant(heap, *id, index, prepared.variant_weight(*id, index), None)
 }
 
 /// An overlay selected by the host under its exact approved pin.
@@ -107,11 +141,7 @@ impl Overlay {
         let mut values = BTreeMap::new();
         for (key, value) in members(field("values")?)? {
             let key = key.as_text().ok_or(OverlayError::InvalidDocument)?;
-            let value = match json(value)? {
-                Json::Int(value) => TuneValue::Int(*value),
-                Json::Str(value) => TuneValue::Text(value.as_str().to_owned()),
-                _ => return Err(OverlayError::OutsideRange(key.to_owned())),
-            };
+            let value = read_value(value).ok_or_else(|| OverlayError::OutsideRange(key.to_owned()))?;
             if values.insert(key.to_owned(), value).is_some() {
                 return Err(OverlayError::InvalidDocument);
             }
@@ -181,7 +211,10 @@ fn validate(
             .ok_or_else(|| OverlayError::UnknownTune(key.clone()))?;
         let matches = match (range, value) {
             (Range::Int { first, last }, TuneValue::Int(n)) => (first..=last).contains(&n),
-            (Range::Text(choices), TuneValue::Text(text)) => choices.contains(text),
+            (Range::Text(choices) | Range::Enum { choices, .. }, TuneValue::Text(text)) => {
+                choices.contains(text)
+            }
+            (Range::List { choices, .. }, TuneValue::List(items)) => choices.contains(items),
             _ => false,
         };
         if !matches {
@@ -203,11 +236,43 @@ fn hash(package: &str, closure: &str, values: &BTreeMap<String, TuneValue>) -> [
         match value {
             TuneValue::Int(number) => { let _ = write!(canonical, "{number}"); }
             TuneValue::Text(text) => crate::json::quote(text, &mut canonical),
+            TuneValue::List(items) => {
+                canonical.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        canonical.push(',');
+                    }
+                    match item {
+                        Literal::Int(number) => { let _ = write!(canonical, "{number}"); }
+                        Literal::Text(text) => crate::json::quote(text, &mut canonical),
+                    }
+                }
+                canonical.push(']');
+            }
         }
         canonical.push(',');
     }
     canonical.push('}');
     ratio_check::sha256(canonical.as_bytes())
+}
+
+fn read_value(value: &Value) -> Option<TuneValue> {
+    match json(value).ok()? {
+        Json::Int(value) => Some(TuneValue::Int(*value)),
+        Json::Str(text) => Some(TuneValue::Text(text.as_str().to_owned())),
+        Json::Array(_) => {
+            let items = value.elements()?;
+            if items.len() > MAX_LIST_CHOICES {
+                return None;
+            }
+            items.iter().map(|item| match json(item).ok()? {
+                Json::Int(value) => Some(Literal::Int(*value)),
+                Json::Str(text) => Some(Literal::Text(text.as_str().to_owned())),
+                _ => None,
+            }).collect::<Option<Vec<_>>>().map(TuneValue::List)
+        }
+        _ => None,
+    }
 }
 
 fn json(value: &Value) -> Result<&Json, OverlayError> {

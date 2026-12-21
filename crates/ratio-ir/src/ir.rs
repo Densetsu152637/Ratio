@@ -141,6 +141,8 @@ pub enum ItemKind {
         value: Expr,
         /// Checked tune contract, when declared by the author.
         tune: Option<ratio_check::tune::Tune>,
+        /// Checked type for enum and list overlay values, by index into the IR type table.
+        tune_type: Option<u32>,
         /// The constant's frame size (a constant may bind locals in blocks).
         slots: u32,
     },
