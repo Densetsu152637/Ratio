@@ -356,7 +356,12 @@ pub(crate) fn parse_refinement(text: &str) -> Result<Value, Fault> {
     )
 }
 
-fn parse_with_mode(heap: &Heap, text: &str, labels: Labels, mode: ParseMode) -> Result<Value, Fault> {
+fn parse_with_mode(
+    heap: &Heap,
+    text: &str,
+    labels: Labels,
+    mode: ParseMode,
+) -> Result<Value, Fault> {
     crate::work::add(text.len() as u64);
     let mut p = Parser {
         s: text.as_bytes(),
