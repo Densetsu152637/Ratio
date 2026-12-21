@@ -217,8 +217,11 @@ impl Checker<'_> {
     }
 
     /// The stated bits of a condition that chooses between values.
-    pub(super) fn choice_of(&self, st: &St<'_>, scrutinee: &Expr, flow: Flow) -> Dep {
+    pub(super) fn choice_of(&self, st: &mut St<'_>, scrutinee: &Expr, flow: Flow) -> Dep {
         if self.exempt(st, scrutinee) {
+            if st.collect {
+                st.exempt_choices.insert(Key::from(scrutinee.span));
+            }
             Dep::NONE
         } else {
             flow.choice()

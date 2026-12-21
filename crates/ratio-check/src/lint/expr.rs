@@ -349,9 +349,9 @@ impl Checker<'_> {
             Self::bind(st, p.pattern.span, Flow { d: true, ..f });
         }
         self.closure_body(st, e, |this, st| {
-            let outer = std::mem::take(&mut st.propagated);
+            let local = st.begin_propagation();
             let gives = this.ex(st, body);
-            st.propagated = outer;
+            st.discard_propagation(local);
             gives
         });
         Flow::CLEAN
@@ -372,7 +372,7 @@ impl Checker<'_> {
     fn ex_propagate(&self, st: &mut St<'_>, x: &Expr, span: Span) -> Flow {
         let d = self.ex(st, x);
         if d.d {
-            st.propagated.get_or_insert(span);
+            st.note_propagation(span);
         }
         let by = d.choice() | st.sguard();
         if let Some(top) = st.raised.last_mut() {
@@ -386,9 +386,9 @@ impl Checker<'_> {
         let p = Self::cb_param(st, e, 0);
         Self::bind(st, hole, Flow { d: true, ..p });
         self.closure_body(st, e, |this, st| {
-            let outer = std::mem::take(&mut st.propagated);
+            let local = st.begin_propagation();
             let gives = this.ex(st, body);
-            st.propagated = outer;
+            st.discard_propagation(local);
             gives
         });
         Flow::CLEAN

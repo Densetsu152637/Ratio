@@ -30,13 +30,11 @@ impl Checker<'_> {
 
     fn lint_stmts(&self, st: &mut St<'_>, stmts: &[&ast::Stmt]) -> Flow {
         let mut last = Flow::CLEAN;
-        let mut pushed = 0usize;
         let mut spushed = 0usize;
-        let outer = std::mem::take(&mut st.propagated);
-        let mut propagated = None;
+        let mut propagation = st.begin_propagation();
         let mut chain = Flow::CLEAN;
         for (i, stmt) in stmts.iter().enumerate() {
-            st.propagated = None;
+            st.propagated = false;
             let value = match &stmt.kind {
                 StmtKind::Bind { pattern, value } => {
                     let f = self.ex(st, value);
@@ -44,7 +42,6 @@ impl Checker<'_> {
                     // A closure's parameter, as every bound value of a chain.
                     Self::bind(st, pattern.span, Flow { d: true, ..f });
                     st.guards.push(Guard::when((f.d, f.d), value.span));
-                    pushed += 1;
                     st.sguards.push(f.choice());
                     spushed += 1;
                     Flow::CLEAN
@@ -58,22 +55,15 @@ impl Checker<'_> {
                 }
                 StmtKind::Expr(e) => self.ex(st, e),
             };
-            if let Some(span) = st.propagated {
-                st.guards.push(Guard::when((true, true), span));
-                pushed += 1;
-                propagated = Some(span);
-            }
+            st.activate_propagation(&mut propagation);
             if i + 1 == stmts.len() {
                 last = value;
             }
         }
-        for _ in 0..pushed {
-            st.guards.pop();
-        }
+        st.end_propagation(propagation);
         for _ in 0..spushed {
             st.sguards.pop();
         }
-        st.propagated = outer.or(propagated);
         // A chain block's value is decided by every bind (each `and_then` adds its receiver's
         // labels).
         last | chain
@@ -141,22 +131,13 @@ impl Checker<'_> {
     /// Expressions evaluated in order: after one holding a `?` on a derived `Result`, the rest
     /// are guarded by it, as later statements are.
     pub(super) fn siblings<'e>(&self, st: &mut St<'_>, xs: impl Iterator<Item = &'e Expr>) -> Flow {
-        let outer = std::mem::take(&mut st.propagated);
+        let mut propagation = st.begin_propagation();
         let mut d = Flow::CLEAN;
-        let mut pushed = false;
         for x in xs {
             d |= self.ex(st, x);
-            if let Some(span) = st.propagated
-                && !pushed
-            {
-                st.guards.push(Guard::when((true, true), span));
-                pushed = true;
-            }
+            st.activate_propagation(&mut propagation);
         }
-        if pushed {
-            st.guards.pop();
-        }
-        st.propagated = st.propagated.or(outer);
+        st.end_propagation(propagation);
         d
     }
 
