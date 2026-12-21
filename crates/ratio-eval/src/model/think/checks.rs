@@ -2,7 +2,7 @@
 
 use std::fmt::Debug;
 
-use super::common::{Args, at, fault, list};
+use super::common::{Args, at, bad, fault, list};
 use super::labelling::Labelling;
 use crate::builtins::{Resume, Task, TaskStep};
 use crate::error::RtError;
