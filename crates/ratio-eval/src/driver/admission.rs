@@ -228,29 +228,27 @@ impl Scheduler {
         let mut held = Vec::new();
         for index in 0..n {
             let key = a.sub_key(index);
-            let outstanding = t.prefix_held(&key);
-            let needs_recorded_max = index == 0
-                && model_max_tokens(call).is_some()
-                && t.prefix_completed(&key).is_some()
-                && t.admission_named(&key).is_some();
-            if !outstanding && !needs_recorded_max {
+            let reservation = if t.prefix_held(&key) {
+                self.replay_hold(t, a, call, hold_on, index).map(Some)
+            } else if t.prefix_completed(&key).is_some()
+                && matches!(t.admission_named(&key), Some(Decision::Admit(_)))
+            {
+                // Its charge was already restored. Recover the admission identity and
+                // effective max_tokens without recreating its reservation.
+                self.replay_admission_max(t, a, call, &key, index)
+                    .map(|_| None)
+            } else {
                 continue;
-            }
-            let reservation = match self.replay_hold(t, a, call, hold_on, index) {
-                Ok(reservation) => reservation,
+            };
+            match reservation {
+                Ok(Some(reservation)) => held.push((key, reservation)),
+                Ok(None) => {}
                 Err(error) => {
                     for (_, reservation) in held {
                         let _ = a.frame.ledgers.cancel(&reservation);
                     }
                     return Err(Refusal(error));
                 }
-            };
-            if outstanding {
-                held.push((key, reservation));
-            } else {
-                // Its actual charge was rebuilt before the outstanding holds. Reconstruct
-                // this admission only to check its identity and recover effective max_tokens.
-                let _ = a.frame.ledgers.cancel(&reservation);
             }
         }
         Ok(held)
@@ -321,29 +319,50 @@ impl Scheduler {
         hold_on: NodeId,
         i: u64,
     ) -> Result<Reservation, RtError> {
+        let key = a.sub_key(i);
+        let max = self.replay_admission_max(t, a, call, &key, i)?;
+        t.held_named(&key)
+            .and_then(|held| a.frame.ledgers.hold(hold_on, held, max))
+            .ok_or_else(|| {
+                self.diverged(
+                    a.id,
+                    &format!("the tape's admission of `{key}` cannot be held"),
+                    Loc::default(),
+                )
+            })
+    }
+
+    /// Checks the recorded admission and restores its effective max without holding budget.
+    fn replay_admission_max(
+        &self,
+        t: &dyn Tape,
+        a: &Admit<'_>,
+        call: &mut Call,
+        key: &str,
+        index: u64,
+    ) -> Result<Option<u64>, RtError> {
         let loc = Loc::default();
-        let k = a.sub_key(i);
         // The admission must name the ledgers it holds on (the load checks it too): a
         // cascade's attempt its node, since a tape that admitted it in the frame alone
         // would lift the node's caps; any other call its own frame.
         let node = a.cap.and_then(CapNode::name);
         let own = node.as_deref().unwrap_or(&*a.key.frame);
-        let named = t.admitted_in(&k);
-        match t.admission_named(&k) {
+        let named = t.admitted_in(key);
+        match t.admission_named(key) {
             Some(_) if named.as_deref() != Some(own) => Err(self.diverged(
                 a.id,
                 &if node.is_some() {
-                    format!("the tape does not admit `{k}` against its cascade node `{own}`")
+                    format!("the tape does not admit `{key}` against its cascade node `{own}`")
                 } else {
-                    format!("the tape admits `{k}` outside its frame `{own}`")
+                    format!("the tape admits `{key}` outside its frame `{own}`")
                 },
                 loc,
             )),
-            Some(Decision::Admit(_)) if i == 0 && self.card_differs(t, &k, a.frame, call) => {
+            Some(Decision::Admit(_)) if index == 0 && self.card_differs(t, key, a.frame, call) => {
                 Err(self.diverged(
                     a.id,
                     &format!(
-                        "the decoding capabilities of the model card admitted at `{k}` \
+                        "the decoding capabilities of the model card admitted at `{key}` \
                          differ from the tape's"
                     ),
                     loc,
@@ -353,27 +372,21 @@ impl Scheduler {
                 if let Some(slot) = model_max_tokens(call) {
                     *slot = max;
                 }
-                t.held_named(&k)
-                    .and_then(|h| a.frame.ledgers.hold(hold_on, h, max))
-                    .ok_or_else(|| {
-                        self.diverged(
-                            a.id,
-                            &format!("the tape's admission of `{k}` cannot be held"),
-                            loc,
-                        )
-                    })
+                Ok(max)
             }
             Some(Decision::Refuse(which)) => {
                 let mut e = self.budget(a.id, which, a.frame.node, loc);
                 if let Some(cap) = a.cap
-                    && t.cap_refused(&k)
+                    && t.cap_refused(key)
                 {
                     cap.set_refused();
                     e.class = ErrClass::Catchable;
                 }
                 Err(e)
             }
-            None => Err(self.diverged(a.id, &format!("the tape has no admission for `{k}`"), loc)),
+            None => {
+                Err(self.diverged(a.id, &format!("the tape has no admission for `{key}`"), loc))
+            }
         }
     }
 
