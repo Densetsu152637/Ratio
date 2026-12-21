@@ -161,7 +161,10 @@ pub fn evaluate_with(
 ///
 /// The host must obtain the exact approved pin from its native approval flow before creating
 /// an approved overlay.
-#[allow(clippy::too_many_arguments, reason = "matches evaluate_with plus the selected overlay")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "matches evaluate_with plus the selected overlay"
+)]
 pub fn evaluate_with_overlay(
     prepared: Arc<Prepared>,
     entry: Entry,

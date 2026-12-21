@@ -222,13 +222,16 @@ impl Preparer<'_> {
                     (m.package.clone(), m.path.clone(), item.name.clone()),
                     index,
                 );
-                if let ir::ItemKind::Const { tune: Some(tune), tune_type, .. } = &item.kind
+                if let ir::ItemKind::Const {
+                    tune: Some(tune),
+                    tune_type,
+                    ..
+                } = &item.kind
                     && tune.evolvable
                 {
-                    self.out.tunes.insert(
-                        (m.package.clone(), item.name.clone()),
-                        (index, *tune_type),
-                    );
+                    self.out
+                        .tunes
+                        .insert((m.package.clone(), item.name.clone()), (index, *tune_type));
                 }
                 let _ = module;
                 self.out.items.push(PItem { kind });

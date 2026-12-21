@@ -17,7 +17,10 @@ impl Checker<'_> {
                 if matches!(&item.kind, ItemKind::Const(decl)
                     if decl.tune.as_ref().is_some_and(|tune| tune.evolvable))
                 {
-                    tuned.insert(ItemRef { origin: Origin::Module(module), index });
+                    tuned.insert(ItemRef {
+                        origin: Origin::Module(module),
+                        index,
+                    });
                 }
             }
         }
@@ -26,16 +29,29 @@ impl Checker<'_> {
         }
         let mut reverse: HashMap<_, Vec<_>> = HashMap::new();
         for ((module, index), refs) in self.package_refs(modules) {
-            let reader = ItemRef { origin: Origin::Module(module), index };
+            let reader = ItemRef {
+                origin: Origin::Module(module),
+                index,
+            };
             for (target, index) in refs {
-                reverse.entry(ItemRef { origin: Origin::Module(target), index })
-                    .or_default().push(reader);
+                reverse
+                    .entry(ItemRef {
+                        origin: Origin::Module(target),
+                        index,
+                    })
+                    .or_default()
+                    .push(reader);
             }
         }
         let mut pending: Vec<_> = tuned.iter().copied().collect();
         while let Some(item) = pending.pop() {
             if let Some(readers) = reverse.get(&item) {
-                pending.extend(readers.iter().copied().filter(|reader| tuned.insert(*reader)));
+                pending.extend(
+                    readers
+                        .iter()
+                        .copied()
+                        .filter(|reader| tuned.insert(*reader)),
+                );
             }
         }
         tuned
@@ -55,15 +71,20 @@ impl Checker<'_> {
                 if !deps.contains(&ItemRef { origin, index }) {
                     continue;
                 }
-                let audited = results.summaries.get(&(module, index))
+                let audited = results
+                    .summaries
+                    .get(&(module, index))
                     .is_some_and(|summary| !summary.trust_sites.is_empty());
-                let refusal = refusals.iter().any(|at| item.span.start <= *at && *at < item.span.end);
+                let refusal = refusals
+                    .iter()
+                    .any(|at| item.span.start <= *at && *at < item.span.end);
                 if audited || refusal || super::decl::has_attr(item, "invariant") {
                     self.report(
                         origin,
                         Code::Tune,
                         item.span,
-                        "an evolvable tune reaches a protected trust, invariant or refusal path".to_owned(),
+                        "an evolvable tune reaches a protected trust, invariant or refusal path"
+                            .to_owned(),
                     );
                 }
                 let guard = self.guard_lint(results, module, item, &[], &deciders, deps);
@@ -72,7 +93,8 @@ impl Checker<'_> {
                         origin,
                         Code::Tune,
                         span,
-                        "an evolvable tune reaches a deciding guard, loop bound or configuration".to_owned(),
+                        "an evolvable tune reaches a deciding guard, loop bound or configuration"
+                            .to_owned(),
                     );
                 }
             }
@@ -80,13 +102,23 @@ impl Checker<'_> {
     }
 
     fn refusal_references(&self, module: ModuleId) -> Vec<usize> {
-        self.table_of(module).res.iter().filter_map(|(key, res)| {
-            let Res::Item(item @ ItemRef { origin: Origin::Std(std), .. }) = res else {
-                return None;
-            };
-            let refuses = self.std[*std].name == "tools"
-                && item_name(&self.item(*item).kind).is_some_and(|name| name.name == "refuse");
-            refuses.then_some(key.start)
-        }).collect()
+        self.table_of(module)
+            .res
+            .iter()
+            .filter_map(|(key, res)| {
+                let Res::Item(
+                    item @ ItemRef {
+                        origin: Origin::Std(std),
+                        ..
+                    },
+                ) = res
+                else {
+                    return None;
+                };
+                let refuses = self.std[*std].name == "tools"
+                    && item_name(&self.item(*item).kind).is_some_and(|name| name.name == "refuse");
+                refuses.then_some(key.start)
+            })
+            .collect()
     }
 }
