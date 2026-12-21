@@ -8,6 +8,9 @@
 //! from; `decode` gives each value the labels of the node it came from; `write` renders text
 //! whose labels the caller sets from the value's.
 
+#[cfg(test)]
+mod refinement_tests;
+
 use std::fmt::Write as _;
 
 use ratio_ir::Type;
@@ -319,21 +322,48 @@ enum Begun {
     Open(Open),
 }
 
+enum ParseMode {
+    Legacy,
+    Refinement,
+}
+
 struct Parser<'a> {
     s: &'a [u8],
     i: usize,
     heap: &'a Heap,
     labels: Labels,
+    mode: ParseMode,
 }
 
 /// Parses JSON text; every node carries `labels`. The error names the line and column.
 pub(crate) fn parse(heap: &Heap, text: &str, labels: Labels) -> Result<Value, Fault> {
+    parse_with_mode(heap, text, labels, ParseMode::Legacy)
+}
+
+const MAX_REFINEMENT_JSON_BYTES: usize = 1024 * 1024;
+
+/// Parses a host refinement reply with no secrecy labels. Refuses text over 1 MiB,
+/// duplicate decoded keys, and numbers that are not signed 64-bit integer tokens.
+pub(crate) fn parse_refinement(text: &str) -> Result<Value, Fault> {
+    if text.len() > MAX_REFINEMENT_JSON_BYTES {
+        return Err(Fault::TooLarge("refinement JSON text"));
+    }
+    parse_with_mode(
+        &Heap::with_limit(JSON_FROM_STR_HEAP),
+        text,
+        Labels::NONE,
+        ParseMode::Refinement,
+    )
+}
+
+fn parse_with_mode(heap: &Heap, text: &str, labels: Labels, mode: ParseMode) -> Result<Value, Fault> {
     crate::work::add(text.len() as u64);
     let mut p = Parser {
         s: text.as_bytes(),
         i: 0,
         heap,
         labels,
+        mode,
     };
     p.ws();
     let v = p.value()?;
@@ -503,10 +533,13 @@ impl Parser<'_> {
                 self.after_item(stack)
             }
             Some(Open::Object { entries, seen, key }) => {
-                // A repeated key: the later value wins, in the first one's place.
                 let name = key.as_text().unwrap_or("").to_owned();
                 crate::work::add(2 * crate::work::len_cost(&name));
                 if let Some(&at) = seen.get(&name) {
+                    if matches!(self.mode, ParseMode::Refinement) {
+                        return Err(self.fail("a repeated object key"));
+                    }
+                    // Ordinary JSON keeps the later value in the first key's place.
                     entries[at].1 = v;
                 } else {
                     if entries.len() as u64 >= crate::value::MAX_ELEMS {
@@ -589,6 +622,9 @@ impl Parser<'_> {
             .map_err(|_| self.fail("a malformed number"))?;
         if !float && let Ok(i) = text.parse::<i64>() {
             return self.node(Json::Int(i));
+        }
+        if matches!(self.mode, ParseMode::Refinement) {
+            return Err(self.fail("expected a signed 64-bit integer"));
         }
         match text.parse::<f64>() {
             Ok(f) if f.is_finite() => self.node(Json::Float(f)),
