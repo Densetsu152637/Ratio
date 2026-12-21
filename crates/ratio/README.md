@@ -22,6 +22,18 @@ type's JSON Schema and type digest. Stage 6 adds the Core IR of
 `ratio::interp` (`ratio::prepare`, `ratio::evaluate`, `ratio::Value` with its secrecy `Labels`,
 `ratio::Limits`; a host builds a `Json` value from JSON text with `ratio::Value::json_from_str(text,
 labels)`, by `json.parse`'s limits, untrusted as every `Json` is, with the secrecy labels it gives).
+## Harness change review
+
+`ratio::behavioral_diff::behavioral_diff` compares checked versions using the Core IR and the
+package check summaries. It returns six groups in display order, with changed system and
+instruction sections first. Prompt and other candidate-controlled text carries an untrusted tag
+for literal rendering. The report uses static fragments, so computed values are represented by
+their expressions. Rules for accepting a patch remain the responsibility of the promotion caller.
+For a validated tuning overlay, `overlay_diff` takes each changed knob's previous and proposed
+values and the placement established by the checked tuning schema.
+
+## Additional stages
+
 Stage 7 adds the `text` and `re` built-ins and the offload pool
 (`ratio::interp::Pool`, `Evaluation::offload_to`). It also names the specification draft
 (`SPEC_DRAFT`), the stage reached (`STAGE`) and its own version (`VERSION`, which `ratio
