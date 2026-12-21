@@ -1,5 +1,7 @@
 effects/T1-thought-output-is-model-derived.ratio main.ratio C0039 34:13
 effects/T1-thought-output-is-model-derived.ratio main.ratio C0053 42:12
+obligations/ok-workflow-merge.ratio main.ratio C0039 11:13
+obligations/warn-workflow-agent-gate.ratio main.ratio C0039 17:13
 taint/warn-model-guard-functional.ratio main.ratio C0039 20:57
 taint/warn-model-guard-functional.ratio main.ratio C0039 26:13
 taint/warn-model-guard-functional.ratio main.ratio C0039 33:13
