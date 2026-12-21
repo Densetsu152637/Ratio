@@ -52,12 +52,17 @@ Computed, spread, or aliased selectors are refused. Decision fields must be `Int
 or a unit enum with at least two variants; Path and Identifier fields must be `Str`.
 Unsupported field types, including `Quote` fields, fail before any effect.
 
-The wire contract limits `refine` to 32 selected fields. Field names must be ASCII
-identifiers of at most 128 bytes. A Decision enum must have 2 to 64 distinct canonical
+The checker validates the selectors before making the free-field model call; the host
+validates the begin request before reading the snapshot. The wire contract limits
+`refine` to 32 selected fields. Wire field names must be ASCII identifiers of at most
+256 bytes. A Decision enum must have 2 to 64 distinct canonical
 tags: each tag is the snake_case variant name, is an ASCII identifier of at most 128
 bytes, and contains no uppercase letters. Repeated selected fields or targets are
-refused. The host validates the sorted, unique field list, keys, and tag set before
-generation; malformed wire data is rejected before any model call or model cost.
+refused. Keys are canonicalized from the target before the call: non-path `key:` and
+`symbol:` evidence keys are limited to 128 UTF-8 bytes including the prefix, while
+canonical `path:` keys may be up to 256 bytes. The host validates the sorted, unique
+field list, keys, and tag set before snapshot access; malformed wire data is rejected
+before any model call or model cost.
 
 The result marks selected fields as `Locked<F>` and leaves all other fields subject
 to the usual untrusted result labels. `Locked<F>` is the nominal enum
