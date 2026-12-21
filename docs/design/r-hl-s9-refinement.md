@@ -1,33 +1,33 @@
-# R-HL/S9: host-attested refinement (phase one)
+# R-HL/S9: host-attested refinement
 
-Status: phase-one host contract and journal operation. This document records the implementation boundary for S9; it does not claim that source syntax, runtime wiring, or experiments are complete.
+Status: runtime contract for the S9 integration. This guide records the staged runtime path and its trust boundary; it does not claim hosted delivery, live evaluation, or completion of the remaining integration gates.
 
-## Scope
+## Audience and use
 
-S9 adds a typed host API for refining selected accepted decisions using visible evidence. The host supplies the bindings and evidence view. These are attestations made by trusted host code, not model-authored input. The model-facing schema and reply decoder are constrained by that snapshot. The existing S8 Store journal remains authoritative for decision identity, key, owner, kind, status, replacement history, and per-key epoch.
+Runtime and host implementers use this guide to preserve the S9 operation, model-request, and replay boundaries while completing the integration. The checked source interfaces and implementation are authoritative where a detail is more specific than this overview.
 
-This phase does not add working Ratio source syntax, language checker or IR wiring, model scheduling, or measured experiment results. Those belong to a later integration phase. Existing S8 behavior and APIs remain in force.
+## Runtime flow
 
-## Host inputs and trust
+`model.generate_refined<T>` is an internal, effectful runtime path. It performs free-field generation first when there are unselected fields, then asks the trusted host to begin refinement and obtains a verified snapshot. A second, locked structured generation covers the selected fields. The runtime accepts that answer only when the host-enforced schema mechanism is `Native` or `Grammar`, the response finishes as `Finish::Done`, and there are no tool calls. The answer is decoded against the snapshot before a conditional host commit; commit success is accepted only after host receipt verification. Kept values come from the verified snapshot, while model-proposed replacements and their basis remain untrusted.
 
-Each binding names a unique field and target, associates the target with its actual journal decision key and epoch, and supplies a typed value and shape. The host must establish the correlation; text parsing cannot create typed authority. A target must be an accepted, nonsuperseded stored decision with a matching visible commitment entry. Commitment citations must likewise resolve to accepted, nonsuperseded rows. If journal taint is untrusted, the host evidence must carry explicit root acceptance; accepted status alone does not attest root acceptance.
+A begin is not resumed from a raw host value. The scheduler verifies the result against the exact pending operation and frame, then passes a typed `VerifiedBegin` to the machine. The machine consumes it once while the matching effect and task are parked. An out-of-order or repeated resume fails.
 
-The evidence view is prefiltered to public, visible and eligible evidence. Any untrusted item invalidates the snapshot. Evidence identifiers and generic keys are nonempty, control-free, and at most 128 UTF-8 bytes. S8 canonical path keys may be up to 256 bytes including their prefix. Values are integer, bounded choice, ASCII identifier, or safe relative path according to their declared shape. Only Path atom values may be up to 4096 UTF-8 bytes; they use slash-separated nonempty components and reject `.`/`..`, controls, colon, and backslash. Limits apply to fields, values, schema and reply size; errors must not expose supplied text.
+The refinement selector map is consumed by the runtime. It is not sent to either model stage. Only the locked request carries the snapshot digest, in the reserved internal model option `~refinement`; the digest binds the locked request and is not a new public model-request field. Ordinary generation keeps its existing request-digest behavior.
 
-Tool arguments are never lock targets. Field names and target keys must be unique, including collisions across bindings. Schema and answer validation use the same shape rules as host validation.
+For the locked stage, `require_schema` is forced and `thinking_cap` is forced to `Some(0)`, overriding options and frame settings. The resolved model must support enforcing this cap before admission; a backend that cannot enforce it is rejected. This is a hard requirement for the locked stage, while ordinary-call thinking-cap behavior remains unchanged.
 
-## Snapshot, citations, and answer
+## Host and journal contract
 
-A snapshot is a read-only view of locked fields and visible evidence. It records each field's target, journal key, epoch, shape, and typed value. Its sorted citation set excludes every commitment whose key is among the snapshot's target keys. A snapshot with no eligible citation identifiers is rejected, so a replacement cannot cite evidence that the same batch changes. Choice domains require at least two distinct members so a valid replacement escape can differ from the locked value.
+S9 uses Host API version 9. Hosts expose dedicated, default-deny refinement operations and read-only receipt evidence. Private begin and commit operations go through `operate_refinement`; they cannot be invoked through generic host operation handling or Ratio source. The guard applies normal policy checks and the exact commitment read/write scope before forwarding.
 
-An answer covers exactly the locked fields. A field is either kept, preserving the snapshot's typed value, or superseded with a shape-valid replacement and a nonempty set of visible eligible citation IDs. A superseded value and its citation basis are explicitly untrusted. Replacement with the same value is rejected. No operation promotes replacement data to trusted evidence.
+A trusted host must bind evidence to its own turn identity, the frame, the exact effect key, the operation and the full authenticated journal result. A reusable effect key by itself is not sufficient authority. The host resolves begin targets from its trusted historical snapshot and journal, and revalidates the receipt, exact keys and targets before commit compare-and-set. The atomic commit result must be durably associated with that turn and effect. A host without a durable implementation refuses the operation.
 
-The schema is bounded, inline, and field-specific. It enumerates only eligible citation IDs and admits the exact scalar type for a kept field or the explicit supersession object. The decoder rejects duplicate JSON object keys at every depth, missing or extra fields, malformed types, fabricated or repeated citations, and noncanonical unsupported reply forms. Digest serialization is versioned, domain-separated, and length-delimited; it binds all fields and the complete visible evidence view, including origin and trust.
+Commit revalidates the current evidence and journal authority and either applies all eligible replacements atomically or none. A replacement increments the affected key's epoch, supersedes the prior accepted decision, and records the proposed value and cited basis as untrusted. Kept keys remain untouched. Replays require historical successful receipt evidence for the exact operation; tape contents alone never establish trust. Missing or invalid receipts fail closed, including in lenient replay, with no live fallback or duplicate write.
 
-## Commit and atomicity
+## Locked response tape record
 
-Commit revalidates the current host evidence view against the snapshot and rechecks journal authority, owner, accepted/nonsuperseded status, key and epoch. Any stale or changed input rejects the whole operation. All fields are validated before mutation; writes are staged so a later failure cannot partially update the journal. Each changed key receives one epoch bump, one superseded status for the prior decision, and one untrusted proposed replacement carrying the cited basis. Kept keys are untouched. The host must keep external evidence synchronized through commit and reuse the Store from which the snapshot was captured; tool evidence revisions are opaque to the Store, so synchronization is the host's responsibility.
+Only a locked request identified by `~refinement` uses the stricter response record. A validated live response records the normal constrained response facts plus explicit `~finish: "stop"` and `~tool_calls: 0`. Replay requires those facts and a constrained mechanism before converting the response; it does not infer a missing finish as success. Ordinary non-S9 response records retain their existing format.
 
-## Deferred work and claims
+## Scope and evidence
 
-This phase establishes typed contracts, schema/decode/digest behavior, and a real Store journal operation. It does not make S9 completely executable: there is no source syntax, checker/IR path, scheduler integration, or runtime model flow here. No generated data, training, benchmark, or measured quality claim is implied. The separate preregistered evaluation protocol is documentation only until run and reported with pinned artifacts and held-out custody.
+The implementation path is represented by bridge commit `a0ae962`, task commit `c2acd3b`, and machine commit `5afe35b`. These establish digest binding and locked request construction, typed begin delivery to the model task, and one-shot machine resumption. They do not by themselves establish that every host, driver, tape, and integration gate is complete. The current gate requires the host API v9 operations, exact receipt checks, response validation on every success-to-tape path including drained cancellation, and replay refusal without fallback. Complete the R-27 cut and convergence fixtures before merge. M8 and live model evaluation remain held. No training or live-evaluation result is claimed here.
