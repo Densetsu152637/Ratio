@@ -2564,6 +2564,10 @@ impl Host for TapeHost {
         Arc::clone(&self.inner).call_tool(frame, cx, call)
     }
 
+    fn offers_typed_agent_reports(&self) -> bool {
+        self.inner.offers_typed_agent_reports()
+    }
+
     fn offers_ratio_tools(&self) -> bool {
         self.inner.offers_ratio_tools()
     }
@@ -2662,7 +2666,11 @@ impl Host for TapeHost {
             let args = crate::host::bridge::op_digest_args(&op);
             return match self.answer(&cx, &op.builtin, &args, extra) {
                 Some(r) => self.replayed(r),
-                None if self.lenient() => Arc::clone(&self.inner).operate(frame, cx, op),
+                None if self.lenient()
+                    && !crate::model::agent_reports::uses_reports(&op.builtin) =>
+                {
+                    Arc::clone(&self.inner).operate(frame, cx, op)
+                }
                 None => not_recorded(&op.builtin),
             };
         }

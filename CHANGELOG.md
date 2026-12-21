@@ -3,6 +3,14 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## Next release (unreleased)
+
+### Added
+
+- Typed subagent reports (WF-R/REPORT) add `agents.spawn_as`, `agents.join_as` and
+  `agents.delegate_as` with schema validation and bounded repairs. `HOST_API_VERSION` 9 adds
+  the opt-in typed-report capability.
+
 ## 0.8.0
 
 Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:

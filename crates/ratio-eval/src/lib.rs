@@ -152,6 +152,9 @@ pub fn evaluate_with(
     if !prepared.tools.is_empty() && !host.offers_ratio_tools() {
         return Err(StartError::RatioTools);
     }
+    if prepared.needs_typed_agent_reports() && !host.offers_typed_agent_reports() {
+        return Err(StartError::TypedAgentReports);
+    }
     Machine::with_session(prepared, entry, args, limits, cancel, session)
         .map(|m| Evaluation::with_host(m, host))
 }

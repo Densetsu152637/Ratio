@@ -933,6 +933,10 @@ impl Host for TestingHost {
         Box::pin(async move { r.map(|value| ToolOutcome { value }) })
     }
 
+    fn offers_typed_agent_reports(&self) -> bool {
+        self.inner.offers_typed_agent_reports()
+    }
+
     fn offers_ratio_tools(&self) -> bool {
         self.inner.offers_ratio_tools()
     }

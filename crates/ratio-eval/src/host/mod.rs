@@ -73,7 +73,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 8);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 9);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -141,7 +141,9 @@ use crate::value::Value;
 /// takes the author from its own record of the frame, and answers entries as records of text
 /// ([`crate::commitments::store`] is the reference). No earlier request changes, so every
 /// earlier tape replays.
-pub const HOST_API_VERSION: u32 = 8;
+///
+/// Version 9 adds opt-in typed agent reports ([`Host::offers_typed_agent_reports`]).
+pub const HOST_API_VERSION: u32 = 9;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -1018,6 +1020,12 @@ pub trait Host: Send + Sync + 'static {
     /// by a host that does not (`StartError::RatioTools`). A host that wraps another answers
     /// as the inner one does.
     fn offers_ratio_tools(&self) -> bool {
+        false
+    }
+
+    /// Handles `agents.spawn_as` and `agents.join_as` with the report schema and repair limit
+    /// described in chapter 10. Hosts that wrap another forward its capability.
+    fn offers_typed_agent_reports(&self) -> bool {
         false
     }
 

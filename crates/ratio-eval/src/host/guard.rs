@@ -564,6 +564,10 @@ impl Host for Guard {
         Arc::clone(&self.inner).call_tool(frame, cx, call)
     }
 
+    fn offers_typed_agent_reports(&self) -> bool {
+        self.inner.offers_typed_agent_reports()
+    }
+
     fn offers_ratio_tools(&self) -> bool {
         self.inner.offers_ratio_tools()
     }
