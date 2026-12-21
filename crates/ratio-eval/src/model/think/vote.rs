@@ -89,6 +89,11 @@ impl Task for Keyed {
                 self.go(cx)
             }
             Resume::Raised(e) => Err(e),
+            Resume::RefinementBegan(_) => Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                )),
         }
     }
 }

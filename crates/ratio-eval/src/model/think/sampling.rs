@@ -186,6 +186,11 @@ impl Task for Sampling {
                 self.next_batch(cx)
             }
             Resume::Charged => Err(bad(cx, "sampling resumed out of order", Labels::NONE)),
+            Resume::RefinementBegan(_) => Err(bad(
+                    cx,
+                    "a refinement begin resumed an unrelated task",
+                    Labels::NONE,
+                )),
         }
     }
 }
