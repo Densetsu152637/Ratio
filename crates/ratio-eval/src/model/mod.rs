@@ -43,8 +43,8 @@ pub(crate) use quote::{
 };
 pub use spec::{CallKind, ModelSpec};
 pub(crate) use think::{
-    beam_search, best_of, check, debate, mcts, refine, self_consistency, tree_search, uncertainty,
-    until, vote,
+    beam_search, best_of, check, debate, loop_guard, mcts, refine, self_consistency, tree_search,
+    uncertainty, until, vote,
 };
 pub(crate) use util::{
     main_system, rec as util_rec, unit as util_unit, with_payload as util_payload,
