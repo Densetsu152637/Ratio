@@ -44,18 +44,19 @@ token, with no argument position for replacement operands. In source, a check's 
 can be narrowed with `if let`. Neither tuples nor tokens for other effect shapes satisfy the
 effect signature.
 
-The standard tools retain their existing signatures and R6 rules. The opt-in `r6-token-pilot`
-feature includes a test-only executable proof: test bodies can lower the four pilot symbols,
-while ordinary production lowering and non-test bodies continue to refuse them. A trusted
-synthetic fixture accepts only the exact `("notes.txt", "new")` write operands or
-`("notes.txt", "old", "new")` edit operands. Check calls return opaque tokens bound to their
-original labelled tuple; matching effects consume those tokens and pass the exact operands
-through the ordinary write/edit tool path. Mismatches return `None` from the check and cause
-no host call.
+The four checker declarations remain signatures. The standard tools retain their existing
+signatures and R6 rules. The opt-in `r6-token-pilot` feature also has a test-only executable
+proof. Test bodies can lower the four pilot symbols while ordinary production lowering and
+non-test bodies continue to refuse them.
 
-This is a fixture-scoped integration proof, not a general issuer, policy update, runtime rule
-for ordinary tools, or evidence of complete historical coverage. The feature is opt-in and
-the proof is gated to tests; it does not change production lowering or APIs.
+A trusted synthetic fixture accepts only the exact `("notes.txt", "new")` write operands or
+`("notes.txt", "old", "new")` edit operands. Check calls return opaque tokens bound to their
+original labelled tuple. Matching effects pass the exact operands through the ordinary
+write/edit tool path. Mismatches return `None` from the check and cause no host call.
+
+This fixture-scoped proof does not provide a general issuer, policy update, or runtime rule
+for ordinary tools. It does not establish complete historical coverage. The feature is opt-in
+and test-gated, with no change to production lowering or APIs.
 ## Experiment (RR6-O8)
 
 `crates/ratio-check/tests/obligations.rs` marks Apparitor's refusal path (`tools.dispatch` only

@@ -7,7 +7,7 @@ pub(crate) const MODULES: &[(&str, &str)] = &[
     (
         "r6_token",
         r"
-// Checker contracts; executable support is test-only behind r6-token-pilot.
+// These declarations are checker contracts only; lowering rejects this entire namespace.
 @pure fn check_write(path: Untrusted<Str>, content: Untrusted<Str>) -> Checked<(Untrusted<Str>, Untrusted<Str>)>? {}
 @pure fn check_edit(path: Untrusted<Str>, old: Untrusted<Str>, new: Untrusted<Str>) -> Checked<(Untrusted<Str>, Untrusted<Str>, Untrusted<Str>)>? {}
 @effect(write) fn write(token: Checked<(Untrusted<Str>, Untrusted<Str>)>) -> Written {}
