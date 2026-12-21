@@ -1795,6 +1795,12 @@ pub trait Tape: Send + Sync {
         Vec::new()
     }
 
+    /// Whether a verified interruption failed this call before its entry was stored.
+    fn prefix_interruption_failed(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
     /// Whether the open call was reparented while draining on the prefix.
     fn prefix_reparented(&self, key: &str) -> bool {
         let _ = key;
@@ -1807,12 +1813,25 @@ pub trait Tape: Send + Sync {
         None
     }
 
+    /// Whether the prefix contains the answer of a drained, discarded call.
+    fn prefix_has_discarded_answer(&self, key: &str) -> bool {
+        let _ = key;
+        false
+    }
+
     /// Consumes a verified drained result without delivering it to the program.
+    /// Returns its terminal event when the prefix stops just before that event.
     ///
     /// # Errors
     /// Returns an error if the tape has no drained result or the request does not match.
-    fn consume_prefix_discarded_answer(&self, req: &EffectRequest) -> Result<(), String> {
-        Err(format!("the tape has no drained answer for `{}`", req.key()))
+    fn consume_prefix_discarded_answer(
+        &self,
+        req: &EffectRequest,
+    ) -> Result<Option<Event>, String> {
+        Err(format!(
+            "the tape has no drained answer for `{}`",
+            req.key()
+        ))
     }
 
     /// Peeks at a reservation's recorded completion without consuming it.
@@ -3421,6 +3440,18 @@ impl Tape for TapeHost {
         self.prior_charges(key, include_latest)
     }
 
+    fn prefix_interruption_failed(&self, key: &str) -> bool {
+        let Mode::Replay(loaded, _) = &self.mode else {
+            return false;
+        };
+        self.resume.is_some()
+            && !loaded.entries.contains_key(key)
+            && loaded.events.iter().rev().find_map(|event| match event {
+                Event::Interrupted { key: named, how } if named == key => Some(how == "failed"),
+                _ => None,
+            }) == Some(true)
+    }
+
     fn prefix_reparented(&self, key: &str) -> bool {
         self.resume_open(key).is_some_and(|call| call.reparented)
     }
@@ -3429,11 +3460,24 @@ impl Tape for TapeHost {
         if !self.resuming() {
             return None;
         }
-        self.loaded()?.ended.get(key).map(|(outcome, _)| outcome.clone())
+        self.loaded()?
+            .ended
+            .get(key)
+            .map(|(outcome, _)| outcome.clone())
     }
 
-    fn consume_prefix_discarded_answer(&self, req: &EffectRequest) -> Result<(), String> {
+    fn consume_prefix_discarded_answer(
+        &self,
+        req: &EffectRequest,
+    ) -> Result<Option<Event>, String> {
         self.consume_discarded_answer(req)
+    }
+
+    fn prefix_has_discarded_answer(&self, key: &str) -> bool {
+        self.resuming()
+            && self
+                .loaded()
+                .is_some_and(|loaded| loaded.has_discarded_answer(key))
     }
 
     fn prefix_completed(&self, key: &str) -> Option<Amounts> {
@@ -5190,7 +5234,7 @@ fn verify(
     keys.extend(
         l.reparented
             .iter()
-            .filter(|key| !l.ended.contains_key(*key))
+            .filter(|key| !l.ended.contains_key(*key) && !l.entries.contains_key(*key))
             .map(String::as_str),
     );
     keys.sort_unstable();

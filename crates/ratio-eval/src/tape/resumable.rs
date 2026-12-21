@@ -84,6 +84,17 @@ impl<'a> Resumable<'a> {
                  its write-ahead line"
             ));
         }
+        if self.v10
+            && !cache
+            && self.reissued_at.contains_key(key)
+            && self.calls.current_issue_sequence(key).is_none()
+            && self.calls.admitted_since_wait(key) == 0
+            && !self.resolved.iter().any(|(resolved, _)| *resolved == key)
+        {
+            return Err(format!(
+                "the reissued entry `{key}` has no new `admit` or `issue` before it"
+            ));
+        }
         if self.owing.get(key).is_some_and(|n| *n > 0) {
             return Err(format!(
                 "the entry `{key}` precedes the completions of its interrupted reservations"

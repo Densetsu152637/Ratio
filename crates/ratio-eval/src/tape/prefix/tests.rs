@@ -12,9 +12,8 @@ const ENTRY: &str = r#"{"e":"turn/e1#0","q":"x","v":["u"]}"#;
 fn tape(lines: &[&str]) -> String {
     let ir = ratio_ir::IR_VERSION;
     let seed = "0".repeat(64);
-    let header = format!(
-        r#"{{"tape":10,"ir":{ir},"mode":"default","headless":false,"seed":"{seed}"}}"#
-    );
+    let header =
+        format!(r#"{{"tape":10,"ir":{ir},"mode":"default","headless":false,"seed":"{seed}"}}"#);
     std::iter::once(header.as_str())
         .chain(lines.iter().copied())
         .collect::<Vec<_>>()
@@ -39,7 +38,11 @@ fn valid_reissue_prefixes_keep_the_latest_verified_write_ahead_sequence() {
                 [OpenCall {
                     key: "turn/e1#0".to_owned(),
                     admitted_since_wait: 0,
-                    issue_sequence: Some(if cut == 4 { 4 } else { 1 }),
+                    issue_sequence: match cut {
+                        3 => None,
+                        4 => Some(4),
+                        _ => Some(1),
+                    },
                     reparented: false,
                 }]
             );
@@ -72,14 +75,26 @@ fn prefix_verification_rejects_corruption_and_incompatible_headers() {
         (tape(&[ISSUE, SECOND_ISSUE]), "not numbered in order"),
         (tape(&[ENTRY]), "no `admit` or `issue`"),
         (
+            tape(&[ISSUE, RESUME, REISSUED, ENTRY]),
+            "has no new `admit` or `issue`",
+        ),
+        (
             tape(&[ISSUE, RESUME, &SECOND_ISSUE.replace("4", "3")]),
             "issued twice",
         ),
         (
-            tape(&[ISSUE, RESUME, &REISSUED.replace("reissued", "failed"), ENTRY]),
+            tape(&[
+                ISSUE,
+                RESUME,
+                &REISSUED.replace("reissued", "failed"),
+                ENTRY,
+            ]),
             "ToolFailed",
         ),
-        (tape(&[without_reservation]), "completed without an admission"),
+        (
+            tape(&[without_reservation]),
+            "completed without an admission",
+        ),
         (tape(&[ISSUE, missing_body]), "missing"),
         (tape(&[r#"{"truncated":true}"#]), "size limit"),
         (tape(&[r#"{"end":"complete"}"#]), "complete"),

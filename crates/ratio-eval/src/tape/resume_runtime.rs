@@ -17,6 +17,16 @@ pub(super) enum ResumeFrame {
 }
 use super::prefix_cursor::event_key;
 
+impl Loaded {
+    pub(super) fn has_discarded_answer(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+            && match self.ended.get(key) {
+                Some((kind, _)) => kind == "drained",
+                None => self.reparented.contains(key),
+            }
+    }
+}
+
 impl TapeHost {
     pub(super) fn consume(
         &self,
@@ -159,23 +169,46 @@ impl TapeHost {
         self.consume_all("honoured", key, |_| true);
     }
 
-    pub(super) fn consume_discarded_answer(&self, req: &EffectRequest) -> Result<(), String> {
+    pub(super) fn consume_discarded_answer(
+        &self,
+        req: &EffectRequest,
+    ) -> Result<Option<Event>, String> {
         let key = req.key().to_string();
-        let loaded = self.loaded().filter(|_| self.resuming())
+        let loaded = self
+            .loaded()
+            .filter(|_| self.resuming())
             .ok_or_else(|| format!("the tape has no resume prefix for `{key}`"))?;
-        if !loaded.ended.get(&key).is_some_and(|(kind, _)| kind == "drained") {
-            return Err(format!("the tape has no drained outcome for `{key}`"));
+        if !loaded.has_discarded_answer(&key) {
+            return Err(format!("the tape has no discarded answer for `{key}`"));
         }
-        let entry = loaded.entries.get(&key)
+        let entry = loaded
+            .entries
+            .get(&key)
             .ok_or_else(|| format!("the tape has no drained answer for `{key}`"))?;
         let (builtin, args) = super::digest_args(req, &self.options().redaction_key);
-        let labelled = args.iter().any(|(_, value)| crate::sink::check(value).is_err());
+        let labelled = args
+            .iter()
+            .any(|(_, value)| crate::sink::check(value).is_err());
         let digest = self.digest(&super::codec::request_text(&builtin, &args), labelled);
         if digest != entry.req {
-            return Err(format!("the drained request at `{key}` differs from the tape"));
+            return Err(format!(
+                "the drained request at `{key}` differs from the tape"
+            ));
         }
+        let terminal = if loaded.ended.contains_key(&key) {
+            None
+        } else {
+            let discarded = self
+                .entry_body(loaded, entry, &key, false)
+                .ok_or_else(|| format!("the tape cannot read the drained answer for `{key}`"))??;
+            Some(Event::Ended {
+                key: key.clone(),
+                outcome: "drained".to_owned(),
+                digest: discarded.ok().map(|value| self.value_digest(&value)),
+            })
+        };
         self.consume_answer(loaded, &key);
-        Ok(())
+        Ok(terminal)
     }
 
     pub(super) fn check_resume_answer(
