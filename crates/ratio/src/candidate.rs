@@ -58,6 +58,12 @@ pub struct Rationale {
 }
 
 impl Rationale {
+    /// Create a rationale from a hypothesis and predicted observation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidRationale` if either string is blank after trimming or exceeds
+    /// 1024 UTF-8 bytes before trimming.
     pub fn new(hypothesis: &str, predicted_effect: &str) -> Result<Self, CandidateError> {
         fn text(value: &str) -> Result<UntrustedText, CandidateError> {
             if value.trim().is_empty() || value.len() > MAX_RATIONALE_BYTES {
@@ -136,6 +142,14 @@ pub struct CandidateStore {
 }
 
 impl CandidateStore {
+    /// Store a validated overlay and its behavioral diff as a candidate.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidTarget` if the base package is missing, `NameLimit` or
+    /// `ProposalLimit` if the session or per-name capacity is exhausted, `Overlay` if
+    /// the overlay loader rejects the document, or `InvalidComparison` if the overlay
+    /// cannot be compared against the checked base.
     pub fn propose_overlay(
         &mut self,
         base: Version<'_>,
@@ -172,6 +186,12 @@ impl CandidateStore {
     }
 
     /// Host-only result publication. A result can be attached only once.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidEvidence` if the total is zero or exceeds `i64::MAX`, or if
+    /// passing exceeds the total. Returns `UnknownCandidate` for an unknown ID and
+    /// `AlreadyEvaluated` if the candidate already has evidence.
     pub fn record_held_out(
         &mut self,
         id: CandidateId,

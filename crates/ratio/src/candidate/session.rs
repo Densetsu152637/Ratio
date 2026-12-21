@@ -54,11 +54,21 @@ impl<A: CandidateAuthority> CandidateSession<A> {
     }
 
     /// Return an immutable snapshot for the trusted review surface.
+    /// Returns `Ok(None)` if the candidate ID is unknown.
+    ///
+    /// # Errors
+    ///
+    /// Returns `HostError::Invalid` if the session store lock is poisoned.
     pub fn review(&self, id: CandidateId) -> Result<Option<Candidate>, HostError> {
         Ok(self.store()?.review(id).cloned())
     }
 
     /// Attach aggregate counts from the trusted held-out evaluator.
+    ///
+    /// # Errors
+    ///
+    /// Returns `HostError::Invalid` if the session store lock is poisoned, the counts
+    /// are invalid, the candidate ID is unknown, or evidence was already recorded.
     pub fn record_held_out(
         &self,
         id: CandidateId,

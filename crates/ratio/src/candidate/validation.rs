@@ -18,6 +18,12 @@ pub struct Knob {
     pub range: Range,
 }
 
+/// List the checked package's evolvable knobs in name order.
+///
+/// # Errors
+///
+/// Returns `InvalidTarget` if the base check reports errors or the package or one of
+/// its referenced modules is missing.
 pub fn harness_knobs(base: Version<'_>) -> Result<Vec<Knob>, CandidateError> {
     let package = base
         .program
@@ -53,6 +59,14 @@ pub fn harness_knobs(base: Version<'_>) -> Result<Vec<Knob>, CandidateError> {
 
 impl CandidateStore {
     /// Check a proposed Ratio tool in an isolated authored registry.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidTool` if the name or source fails authored validation, the source
+    /// exceeds 2 KiB, or the package cannot be checked with a closure hash and a
+    /// model-runnable tool. Returns `NameLimit` or `ProposalLimit` if the session or
+    /// per-name capacity is exhausted, and `InvalidComparison` if the behavioral diff
+    /// cannot be computed.
     pub fn propose_tool(
         &mut self,
         name: &str,
@@ -112,6 +126,13 @@ impl CandidateStore {
     }
 
     /// Validate a source patch using R2 against a stable, host-provided registry snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NameLimit` or `ProposalLimit` if the session or per-name capacity is
+    /// exhausted. Returns `Patch` if the target name is invalid or patch validation,
+    /// including the canary, refuses the proposal. Returns `InvalidComparison` if a
+    /// checked comparison cannot be made or the diff touches protected regions.
     pub fn propose_patch(
         &mut self,
         registry: &dyn Registry,
