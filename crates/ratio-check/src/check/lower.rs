@@ -187,6 +187,36 @@ impl Checker<'_> {
         self.unknown_type(origin, path, span)
     }
 
+    #[cfg(feature = "r6-token-pilot")]
+    fn pilot_checked_type(&mut self, origin: Origin, args: TypeId, span: Span) -> TypeId {
+        use crate::types::{Handle, Ty};
+
+        let handle = match self.types.get(args) {
+            Ty::Tuple(items) => match items.as_ref() {
+                [TypeId::UNTRUSTED_STR, TypeId::UNTRUSTED_STR] => Handle::CheckedWrite,
+                [
+                    TypeId::UNTRUSTED_STR,
+                    TypeId::UNTRUSTED_STR,
+                    TypeId::UNTRUSTED_STR,
+                ] => Handle::CheckedEdit,
+                _ => return self.invalid_pilot_args(origin, span),
+            },
+            _ => return self.invalid_pilot_args(origin, span),
+        };
+        self.types.handle(handle)
+    }
+
+    #[cfg(feature = "r6-token-pilot")]
+    fn invalid_pilot_args(&mut self, origin: Origin, span: Span) -> TypeId {
+        self.report(
+            origin,
+            Code::TypeArguments,
+            span,
+            "`Checked` needs the pilot's write or edit argument tuple".to_owned(),
+        );
+        TypeId::ERROR
+    }
+
     fn unknown_type(&mut self, origin: Origin, path: &[Ident], span: Span) -> TypeId {
         let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
         self.report(
@@ -230,6 +260,8 @@ impl Checker<'_> {
             return TypeId::ERROR;
         }
         match prim {
+            #[cfg(feature = "r6-token-pilot")]
+            Primitive::Checked => self.pilot_checked_type(origin, args[0], span),
             Primitive::Plain(t) => t,
             Primitive::Handle(h) => self.types.handle(h),
             Primitive::Untrusted => self.types.untrusted(args[0]),

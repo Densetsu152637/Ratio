@@ -348,6 +348,8 @@ fn open(
         Repr::Str(s) | Repr::Tool(s) => quote(cx, out, s.as_str()),
         // The digest is keyed per process: a `Verified` hashes as a fixed token.
         Repr::Verified(_) => quote(cx, out, crate::value::VERIFIED_TOKEN),
+        #[cfg(all(test, feature = "r6-token-pilot"))]
+        Repr::CheckedArgs(_) => Err(refuse(cx, "checked arguments have no canonical JSON")),
         Repr::Variant(e, i, _) => open_variant(cx, out, *e, *i, labels),
         Repr::Tuple(a) => {
             let items = a.items.to_vec();
