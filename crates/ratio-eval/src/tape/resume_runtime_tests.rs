@@ -179,12 +179,11 @@ fn a_fresh_vouch_after_a_second_cut_keeps_one_honour_marker() {
     );
 }
 
-
 #[test]
 fn discarded_drain_requires_original_request_and_consumes_the_entry() {
     use crate::Value;
-    use crate::tape::RecordOptions;
     use crate::frame::{FrameKind, FrameOrigin, Ledgers, Scope, Settings};
+    use crate::tape::RecordOptions;
 
     let scope = Scope::session();
     let (ledgers, node) = Ledgers::new(scope.budget, scope.width.max(1));
@@ -214,31 +213,80 @@ fn discarded_drain_requires_original_request_and_consumes_the_entry() {
     };
     let recording = TapeHost::record(Arc::new(NoHost), RecordOptions::new([1; 32]).unwrap());
     recording.turn_start([0; 32], &req.frame);
-    recording.record(Event::Issue { key: KEY.into(), builtin: req.builtin.to_string() });
+    recording.record(Event::Issue {
+        key: KEY.into(),
+        builtin: req.builtin.to_string(),
+    });
     let answer = Value::int(9);
     let digest = recording.value_digest(&answer);
+    recording.record(Event::Reparent {
+        key: KEY.into(),
+        owner: "turn".into(),
+    });
     recording.answered(&req, &Ok(answer)).unwrap();
-    recording.record(Event::Ended { key: KEY.into(), outcome: "drained".into(), digest: Some(digest) });
+    let before_terminal = recording.tape();
+    recording.record(Event::Ended {
+        key: KEY.into(),
+        outcome: "drained".into(),
+        digest: Some(digest.clone()),
+    });
 
-    let resumed = TapeHost::resume(
-        Arc::new(NoHost),
-        &recording.tape(),
-        ResumeOptions {
-            redaction_key: [1; 32],
-            mode: RecordMode::Default,
-            since_start: Duration::ZERO,
-            limit: None,
-            permute: None,
-        },
-        Arc::new(Unused),
-        Arc::new(Unused),
-    ).unwrap();
+    let load = |text: &str| {
+        TapeHost::resume(
+            Arc::new(NoHost),
+            text,
+            ResumeOptions {
+                redaction_key: [1; 32],
+                mode: RecordMode::Default,
+                since_start: Duration::ZERO,
+                limit: None,
+                permute: None,
+            },
+            Arc::new(Unused),
+            Arc::new(Unused),
+        )
+        .unwrap()
+    };
+    let resumed = load(&recording.tape());
     assert_eq!(resumed.prefix_end_outcome(KEY).as_deref(), Some("drained"));
     resumed.check_ended(&req.key()).unwrap();
     req.builtin = Arc::from("agents.join");
     assert!(resumed.consume_prefix_discarded_answer(&req).is_err());
     assert!(resumed.first_unreached().is_some());
     req.builtin = Arc::from("context.pending");
-    resumed.consume_prefix_discarded_answer(&req).unwrap();
+    assert!(
+        resumed
+            .consume_prefix_discarded_answer(&req)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(resumed.first_unreached(), None);
+
+    let pending = load(&before_terminal);
+    assert!(pending.open_calls().is_empty());
+    assert!(pending.prefix_has_discarded_answer(KEY));
+    assert!(pending.prefix_end_outcome(KEY).is_none());
+    pending.check_ended(&req.key()).unwrap();
+    let terminal = pending
+        .consume_prefix_discarded_answer(&req)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.first_unreached(), None);
+    assert!(
+        matches!(&terminal, Event::Ended { key, outcome, digest: Some(recorded) }
+        if key == KEY && outcome == "drained" && recorded == &digest)
+    );
+
+    let completed = format!(
+        "{before_terminal}{}\n{{\"end\":\"{}\"}}\n",
+        terminal.to_j(3).text(),
+        "0".repeat(64),
+    );
+    let completed = crate::tape::load(&completed).unwrap();
+    crate::tape::verify(
+        &completed,
+        &mut std::collections::HashMap::new(),
+        crate::tape::prefix::Verification::Complete,
+    )
+    .unwrap();
 }
