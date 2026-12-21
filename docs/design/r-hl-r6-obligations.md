@@ -59,6 +59,7 @@ write/edit tool path. Mismatches return `None` from the check and cause no host 
 This fixture-scoped proof does not provide a general issuer, policy update, or runtime rule
 for ordinary tools. It does not establish complete historical coverage. The feature is opt-in
 and test-gated, with no change to production lowering or APIs.
+
 ## Experiment (RR6-O8)
 
 `crates/ratio-check/tests/obligations.rs` marks Apparitor's refusal path (`tools.dispatch` only
