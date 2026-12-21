@@ -8,13 +8,13 @@ use crate::scripted::Scripted;
 use crate::tape::RecordOptions;
 const TAPE_KEY: [u8; 32] = [7; 32];
 const SEED: [u8; 32] = [42; 32];
-const SOURCE: &str = r#"
+const SOURCE: &str = r"
 state: { count: Int } = { count: 0 }
 fn bump(amount: Int) -> Int {
   let next = state.update(|s| { count: s.count + amount })
   next.count
 }
-"#;
+";
 
 struct Fixture {
     program: Program,
