@@ -29,8 +29,9 @@ const V9_TAPE: &str = concat!(
     "\n",
 );
 
-#[test]
-fn replays_a_version_9_token_count() {
+const HISTORICAL_STEPS_CAP: u64 = 5_000_000;
+
+fn replay_v9(tape: &str) -> (Outcome, Option<String>, Arc<ScriptedHost>) {
     let program = support::prepared(SOURCE);
     let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
     host.load(&program);
@@ -38,7 +39,7 @@ fn replays_a_version_9_token_count() {
     let replay = Arc::new(
         TapeHost::replay(
             Arc::clone(&host) as Arc<dyn Host>,
-            V9_TAPE,
+            tape,
             ReplayOptions::default(),
         )
         .expect("loads the version 9 tape"),
@@ -48,7 +49,10 @@ fn replays_a_version_9_token_count() {
         Arc::clone(&program),
         entry,
         Vec::new(),
-        Limits::default(),
+        Limits {
+            steps: HISTORICAL_STEPS_CAP,
+            ..Limits::default()
+        },
         CancelToken::new(),
         &session,
         Arc::clone(&replay) as Arc<dyn Host>,
@@ -57,8 +61,32 @@ fn replays_a_version_9_token_count() {
     .with_tape(Arc::clone(&replay) as Arc<dyn Tape>);
 
     let finished = support::with_timeout(move || ratio_eval::block_on(eval));
-    assert_eq!(replay.divergence(), None);
-    let Outcome::Returned(value) = finished.outcome else {
+    (finished.outcome, replay.divergence(), host)
+}
+
+#[test]
+fn rejects_a_version_9_tape_with_mismatched_root_caps() {
+    let (outcome, divergence, host) = replay_v9(V9_TAPE);
+    assert_eq!(
+        divergence.as_deref(),
+        Some("the tape's root caps are not the session's")
+    );
+    assert!(matches!(outcome, Outcome::Raised(_)), "{outcome:?}");
+    assert!(host.counts().is_empty());
+}
+
+#[test]
+fn replays_a_version_9_token_count() {
+    // The recorder in 02c6957 stamped the interpreter limit into the root caps.
+    let (header, body) = V9_TAPE.split_once('\n').expect("a v9 tape header");
+    let uncapped_steps = "\"steps\":null";
+    assert_eq!(header.matches(uncapped_steps).count(), 1);
+    let capped_steps = format!("\"steps\":{HISTORICAL_STEPS_CAP}");
+    let header = header.replacen(uncapped_steps, &capped_steps, 1);
+    let tape = format!("{header}\n{body}");
+    let (outcome, divergence, host) = replay_v9(&tape);
+    assert_eq!(divergence, None);
+    let Outcome::Returned(value) = outcome else {
         panic!("replay should return the recorded token count");
     };
     assert_eq!(value.as_int(), Some(37));
