@@ -2388,20 +2388,19 @@ impl TapeHost {
     /// re-emits for the live view (replay mode), rendered one event per line.
     #[must_use]
     pub fn events(&self) -> Vec<String> {
-        match self.loaded() {
-            Some(l) => l.events.iter().map(ToString::to_string).collect(),
-            None => {
-                let recording = lock(&self.rec);
-                let prefix: &[Event] = match &self.mode {
-                    Mode::Replay(loaded, _) => &loaded.events,
-                    Mode::Record(_) => &[],
-                };
-                prefix
-                    .iter()
-                    .chain(&recording.events)
-                    .map(ToString::to_string)
-                    .collect()
-            }
+        if let Some(l) = self.loaded() {
+            l.events.iter().map(ToString::to_string).collect()
+        } else {
+            let recording = lock(&self.rec);
+            let prefix: &[Event] = match &self.mode {
+                Mode::Replay(loaded, _) => &loaded.events,
+                Mode::Record(_) => &[],
+            };
+            prefix
+                .iter()
+                .chain(&recording.events)
+                .map(ToString::to_string)
+                .collect()
         }
     }
 
