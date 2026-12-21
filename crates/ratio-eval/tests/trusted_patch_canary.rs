@@ -20,8 +20,7 @@ fn work() -> Int { verify() + 1 }
 fn is_verify_call(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Call { callee, args, .. } => {
-            args.is_empty()
-                && matches!(&callee.kind, ExprKind::Name(name) if name.name == "verify")
+            args.is_empty() && matches!(&callee.kind, ExprKind::Name(name) if name.name == "verify")
         }
         ExprKind::Binary { lhs, rhs, .. } => is_verify_call(lhs) || is_verify_call(rhs),
         _ => false,
@@ -38,9 +37,9 @@ fn has_function(module: &Module, name: &str) -> bool {
 fn work_calls_verify(module: &Module) -> bool {
     module.items.iter().any(|item| {
         matches!(&item.kind, ItemKind::Fn(function) if function.name.name == "work"
-            && function.body.stmts.iter().any(|stmt| {
-                matches!(&stmt.kind, StmtKind::Expr(expr) if is_verify_call(expr))
-            }))
+        && function.body.stmts.iter().any(|stmt| {
+            matches!(&stmt.kind, StmtKind::Expr(expr) if is_verify_call(expr))
+        }))
     })
 }
 
