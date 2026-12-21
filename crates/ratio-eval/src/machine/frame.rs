@@ -104,9 +104,9 @@ impl Machine {
 
     fn open_frame(&mut self, opening: FrameOpening) {
         if self.resuming
-            && let Some(path) =
-                self.frames
-                    .pending_path(opening.kind, &opening.name, opening.site)
+            && let Some(path) = self
+                .frames
+                .pending_path(opening.kind, &opening.name, opening.site)
         {
             self.mode = Mode::FrameOpen(path, Box::new(opening));
             return;
