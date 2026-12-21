@@ -683,3 +683,78 @@ fn checked_token_requires_the_matching_proof_type_and_no_replacement_operand() {
         );
     }
 }
+
+#[cfg(feature = "r6-token-pilot")]
+#[test]
+fn write_requires_a_token_from_the_success_path() {
+    for (case, rejected, accepted) in [
+        (
+            "write after checking without extracting a successful token",
+            r"
+  let checked = r6_token.check_write(file, content)
+  let _ = r6_token.write(checked)
+",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  }
+",
+        ),
+        (
+            "an unrelated boolean does not establish check success",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if allowed {
+    let _ = r6_token.write(checked)
+  }
+",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if allowed {
+    if let token = checked {
+      let _ = r6_token.write(token)
+    }
+  }
+",
+        ),
+        (
+            "handling failure does not establish check success",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  } else {
+    let _ = "check failed"
+    let _ = r6_token.write(checked)
+  }
+",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  } else {
+    let _ = "check failed"
+  }
+",
+        ),
+    ] {
+        let wrap =
+            |body| format!("fn replace(file: Str, content: Str, allowed: Bool) -> () {{{body}}}");
+        let checked = check(&wrap(rejected));
+        let codes: Vec<_> = checked
+            .diagnostics
+            .iter()
+            .map(|finding| finding.code)
+            .filter(|code| !code.is_warning())
+            .collect();
+        assert_eq!(codes, [Code::Mismatch], "{case}: {:?}", checked.diagnostics);
+
+        let checked = check(&wrap(accepted));
+        assert!(
+            errors(&checked).is_empty(),
+            "{case}: {:?}",
+            checked.diagnostics,
+        );
+    }
+}
