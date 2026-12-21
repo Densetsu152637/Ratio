@@ -1094,6 +1094,36 @@ pub(crate) fn decode_quoted(
     ty: u32,
     mode: QuoteMode,
 ) -> Result<(Result<Value, Vec<String>>, QuoteMode), Fault> {
+    decode_with(p, heap, mode, |d| d.value(j, ty, &[], 0))
+}
+
+/// Decodes a closed record of the supplied fields using the usual field and label rules.
+/// Unknown keys and missing required fields are violations, as in [`decode`].
+pub(crate) fn decode_record_fields(
+    p: &Prepared,
+    heap: &Heap,
+    j: &Value,
+    fields: &[ratio_ir::FieldType],
+) -> Result<Result<Value, Vec<String>>, Fault> {
+    decode_with(p, heap, QuoteMode::Off, |d| {
+        let Repr::Json(node) = &j.repr else {
+            return Ok(d.bad("not JSON"));
+        };
+        crate::work::add(1);
+        let Json::Object(entries) = &node.node else {
+            return Ok(d.bad("the wrong kind of value"));
+        };
+        d.record(entries, fields, &[], 0, j.labels)
+    })
+    .map(|(r, _)| r)
+}
+
+fn decode_with(
+    p: &Prepared,
+    heap: &Heap,
+    mode: QuoteMode,
+    read: impl FnOnce(&mut Decoder<'_>) -> Result<Option<Value>, Fault>,
+) -> Result<(Result<Value, Vec<String>>, QuoteMode), Fault> {
     let mut d = Decoder {
         p,
         heap,
@@ -1102,7 +1132,7 @@ pub(crate) fn decode_quoted(
         quotes: mode,
         absent: None,
     };
-    let v = d.value(j, ty, &[], 0)?;
+    let v = read(&mut d)?;
     if v.is_none() {
         d.fatal_absent();
     }
