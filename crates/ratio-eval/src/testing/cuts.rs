@@ -48,7 +48,10 @@ impl Probes<'_> {
                 .resume(&cut, &digest, self.permute())
                 .map_err(|e| format!("restart at cut {ordinal}: {e}"))?;
             #[cfg(test)]
-            tests::observe(self.case, &cut, 1);
+            {
+                tests::observe(self.case, &cut, 1);
+                super::clock_tests::observe(self.case, &cut);
+            }
 
             if index == 0 {
                 self.resume_again(&joined, &cut, &digest)

@@ -34,6 +34,7 @@ struct State {
     cuts: Vec<(usize, Checkpoint)>,
     appended: usize,
     ended: bool,
+    pending_cache_done: bool,
     failure: Option<TapeError>,
 }
 
@@ -138,16 +139,45 @@ impl State {
             ));
         }
 
-        if !ended && sampled(ordinal) {
+        let capture = !ended && sampled(ordinal);
+        if capture || self.pending_cache_done {
             let host = host
                 .upgrade()
                 .ok_or_else(|| TapeError("the test journal lost its fixture host".into()))?;
+            let event = if line.starts_with(r#"{"seq":"#) {
+                Some(json::parse(line).map_err(TapeError)?)
+            } else {
+                None
+            };
+            let kind = event.as_ref().and_then(|event| event.str("ev"));
+            if self.pending_cache_done {
+                // Clock and cache lookup events are preceded by their own wall read in
+                // a live test evaluation. The test runner does not attach a session store,
+                // so cache hits cannot write an intervening stored-value line.
+                let next_reads_wall = matches!(
+                    kind,
+                    Some("clock" | "cache_miss" | "cache_hit" | "cache_wait" | "cache_cycle")
+                );
+                self.cuts
+                    .last_mut()
+                    .and_then(|(_, cut)| {
+                        cut.finish_cache_done(host.fixture_wall_reads(), next_reads_wall)
+                    })
+                    .ok_or_else(|| {
+                        TapeError("the test journal lost its cache wall samples".into())
+                    })?;
+            }
             // The recorder holds its lock here. The transition is atomic and the
             // checkpoint only reads fixture state, so neither can reenter it.
             if switching_live {
                 host.end_prefix_replay();
             }
-            self.cuts.push((end, host.checkpoint()));
+            if capture {
+                self.cuts.push((end, host.checkpoint()));
+            }
+            self.pending_cache_done = capture
+                && kind == Some("cache_done")
+                && event.as_ref().and_then(|event| event.str("outcome")) == Some("ok");
         }
 
         let text = Arc::make_mut(&mut self.text);
