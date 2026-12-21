@@ -2,6 +2,13 @@
 # Rust checks, shared by local development and CI.
 set -euo pipefail
 
+if [ "${1:-}" = --quick ]; then
+    cargo fmt --all --check
+    cargo metadata --locked --format-version 1 > /dev/null
+    cargo clippy --workspace --locked -- -D warnings
+    exit 0
+fi
+
 # RATIO_RUST_PACKAGES (space-separated crate names, set by CI on a pull request from
 # scripts/ci/affected.py) narrows clippy and the tests to the changed packages and their
 # dependents; empty means the whole workspace. RATIO_RUST_EVAL and RATIO_RUST_CLI ("false" skips)
