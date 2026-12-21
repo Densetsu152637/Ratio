@@ -57,7 +57,10 @@ fn fragmented_unicode_word_charges_only_appended_bytes() {
 
     let separator = "\u{2003}";
     text.push_str(separator);
-    assert_eq!(scan.advance(&heap, &text).unwrap(), (false, separator.len()));
+    assert_eq!(
+        scan.advance(&heap, &text).unwrap(),
+        (false, separator.len())
+    );
 
     let last = '\u{00e9}';
     text.push(last);
