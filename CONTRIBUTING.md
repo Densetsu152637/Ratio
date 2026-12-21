@@ -29,7 +29,7 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `mai
 | `conformance` | The conformance runner (`cargo test -p ratio-syntax --test conformance`) and the check that the corpus and the specification agree (`cargo test -p ratio-lang --test spec`) |
 | `msrv` | `cargo +1.89 check --workspace --all-targets --locked` |
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
-| `license` | `scripts/ci/check-license.py`: `LICENSE` is MIT and every crate declares MIT |
+| `license` | `scripts/ci/check-license.py`: `LICENSE` is the MIT + No AI License and every crate inherits `LicenseRef-MIT-No-AI` |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
 | `CI gate` | Passes when every job above passed (on a pull request into `experimental`, `rust` needs one green OS leg), or was skipped by the documentation fast path or because no Rust package is affected |
 
