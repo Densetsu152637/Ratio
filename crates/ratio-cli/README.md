@@ -27,7 +27,7 @@ ratio --version                 Show the ratio-lang version, spec draft and stag
 ```
 
 `ratio --version` prints `ratio <ratio-lang version> (spec draft <SPEC_DRAFT>, stage <STAGE>)`.
-`ratio lint` (stage L) and `ratio run` (a later stage) are reserved: they say so and exit 2.
+`ratio lint` (stage L) checks clean packages for lint findings. Use `ratio help lint` for options, including `--list` to show rules and `--explain <name|code>` to show one rule. `ratio run` is reserved for a later stage.
 
 ### `ratio test` and `ratio eval`
 
