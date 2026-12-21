@@ -147,10 +147,10 @@ fn mixed_generates_free_first_and_replays_one_authenticated_write() {
 }
 
 #[test]
-fn changing_visible_citations_changes_the_recorded_locked_request() {
+fn changing_tool_evidence_revision_changes_the_recorded_locked_request() {
     let program = support::prepared(PROGRAM);
-    let observe = |id: &str| {
-        let host = RefinementHost::new(&program, scope(), id);
+    let observe = |revision| {
+        let host = RefinementHost::with_tool_revision(&program, scope(), CITATION, revision);
         host.scripted.reply(KEEP, Labels::NONE);
         let (finished, tape) = record(&program, "all_locked", &host);
         assert_returned(&program, &finished, KEPT_RESULT);
@@ -158,19 +158,23 @@ fn changing_visible_citations_changes_the_recorded_locked_request() {
         let [.., Seen::Locked(locked)] = trace.as_slice() else {
             panic!("expected a locked call: {trace:?}");
         };
-        let requests = host.scripted.model_calls();
-        assert_locked(&requests[0], id);
-        (
-            locked.clone(),
-            digest_option(&requests[0]).expect("snapshot digest").to_owned(),
-            request_digest(&tape, locked).to_owned(),
-        )
+        let [request]: [ModelRequest; 1] = host
+            .scripted
+            .model_calls()
+            .try_into()
+            .expect("one locked request");
+        assert_locked(&request, CITATION);
+        let q = request_digest(&tape, locked).to_owned();
+        (locked.clone(), request, q)
     };
-    let (key, snapshot, request) = observe(CITATION);
-    let (other_key, other_snapshot, other_request) = observe("tool:replacement-report");
-    assert_eq!(key, other_key);
-    assert_ne!(snapshot, other_snapshot);
-    assert_ne!(request, other_request);
+    let (first_key, first, first_q) = observe(1);
+    let (next_key, next, next_q) = observe(2);
+
+    assert_eq!(first_key, next_key);
+    assert_eq!(first.schema, next.schema);
+    assert_eq!(first.rendered, next.rendered);
+    assert_ne!(digest_option(&first), digest_option(&next));
+    assert_ne!(first_q, next_q);
 }
 
 #[test]
