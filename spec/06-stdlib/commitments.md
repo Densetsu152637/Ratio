@@ -109,5 +109,5 @@ The host must authenticate a successful journal result before any `Superseded` r
 returned. Replacement writes use atomic compare-and-set; if every selected value is kept, no
 write occurs. A result may be replayed only from the recorded receipt and journal outcome for
 the same request. Replay never falls through to a live host operation, including lenient replay.
-The runtime path is still under integration, so this describes the intended phase-one contract,
-not a claim of live availability.
+Refinement requires a Host API v9 implementation that supports these operations.
+If an issued private operation has no recorded result, resume fails without issuing it again.
