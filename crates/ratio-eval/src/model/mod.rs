@@ -296,7 +296,7 @@ pub(crate) fn effect_task(
         loc,
         secrets,
     };
-    if agent_reports::uses_reports(builtin) {
+    if agent_reports::uses_reports(builtin) || &**builtin == "agents.delegate_report" {
         return agent_reports::start(c, heap).map(Some);
     }
     if &**builtin == "model.stream" {
