@@ -65,6 +65,7 @@ mod expr;
 mod fixpoint;
 mod funcs;
 mod items;
+mod propagation;
 mod rules;
 mod stmts;
 mod values;
@@ -138,6 +139,8 @@ struct St<'r> {
     guards: Vec<Guard>,
     /// The exact guards of sites where this walk reports `C0039` or `C0053`.
     model_guard_spans: HashSet<Key>,
+    /// Scrutinees exempted by the stated choice rule in the reporting walk.
+    exempt_choices: HashSet<Key>,
     changed: bool,
     /// Whether this walk reports (the last one).
     collect: bool,
@@ -163,7 +166,10 @@ struct St<'r> {
     /// For each enclosing closure body (and the item's own), what a `return` in it gave.
     returned: Vec<Flow>,
     /// A `?` on a derived `Result` in the statement being walked guards later statements.
-    propagated: Option<Span>,
+    propagated: bool,
+    /// Shared source keys for propagation guards, collected only on the reporting walk.
+    propagation_sites: Vec<Key>,
+    propagation_guards: Vec<propagation::PropagationGuard>,
     /// The piped value of each enclosing method stage.
     stages: Vec<Flow>,
     /// The stated bits of each local.
@@ -188,6 +194,12 @@ struct St<'r> {
     stated_callbacks: HashMap<Key, Stated>,
     /// Immutable local callback bindings, observed in the reporting walk.
     gate_bindings: HashMap<LocalId, rules::gate_callbacks::GateValue>,
+    /// Bounded specializations for the side table, isolated from checker diagnostics.
+    gate_memo: rules::gate_callbacks::GateMemo,
+    /// A specialized stopping callback's round counter, before joining its score.
+    gate_round_counter: Option<(LocalId, Flow)>,
+    /// Stated guard dependencies at each closure's definition in the reporting walk.
+    gate_definition_choices: HashMap<(usize, usize), Dep>,
     /// Locals bound directly from `think.formalise`, `think.answer_from` or another
     /// quote-making built-in, by `let` or `var`, and which made them: matching on them may be no
     /// stated choice ([`Checker::exempt`]), unless they are reassigned.
@@ -227,6 +239,7 @@ impl<'r> St<'r> {
             derived: HashSet::new(),
             guards: Vec::new(),
             model_guard_spans: HashSet::new(),
+            exempt_choices: HashSet::new(),
             changed: false,
             collect: false,
             warnings: Vec::new(),
@@ -240,7 +253,9 @@ impl<'r> St<'r> {
             closure_flow: HashMap::new(),
             fn_flow: HashMap::new(),
             returned: Vec::new(),
-            propagated: None,
+            propagated: false,
+            propagation_sites: Vec::new(),
+            propagation_guards: Vec::new(),
             stages: Vec::new(),
             stated: HashMap::new(),
             changed_s: false,
@@ -252,6 +267,9 @@ impl<'r> St<'r> {
             seen: HashMap::new(),
             stated_callbacks: HashMap::new(),
             gate_bindings: HashMap::new(),
+            gate_memo: rules::gate_callbacks::GateMemo::default(),
+            gate_round_counter: None,
+            gate_definition_choices: HashMap::new(),
             exempt: HashMap::new(),
             reassigned: HashSet::new(),
             clean_fields: HashMap::new(),
@@ -272,6 +290,7 @@ impl<'r> St<'r> {
                 .flat_map(|g| [g.subject, g.condition])
                 .flatten(),
         );
+        self.record_propagation_guards();
     }
 
     /// The enclosing conditions' stated bits, joined.
@@ -497,6 +516,7 @@ impl Checker<'_> {
                 .map(|(k, _)| (module.0, *k)),
         );
         exposed.stated_callbacks.extend(st.stated_callbacks);
+        exposed.exempt_choices.extend(st.exempt_choices);
         exposed.seen.extend(
             st.seen
                 .into_iter()
@@ -516,6 +536,7 @@ impl Checker<'_> {
             );
             table.stated_callbacks.extend(exposed.stated_callbacks);
             table.model_guard_spans.extend(exposed.model_guard_spans);
+            table.exempt_choices.extend(exposed.exempt_choices);
         }
     }
 
@@ -681,6 +702,7 @@ struct Exposed {
     seen: Vec<(Key, Flow)>,
     stated_callbacks: HashMap<Key, Stated>,
     model_guard_spans: HashSet<Key>,
+    exempt_choices: HashSet<Key>,
 }
 
 fn stated(flow: Flow) -> Stated {

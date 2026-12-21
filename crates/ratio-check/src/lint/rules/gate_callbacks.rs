@@ -6,18 +6,29 @@ use ratio_syntax::Span;
 use ratio_syntax::ast::{Expr, ExprKind, FieldInit, Lit};
 
 use crate::check::Checker;
-use crate::lint::{St, bare, span_key, stated};
+use crate::lint::{MAX_WALKS_PER_ITEM, St, bare, span_key, stated};
 use crate::stated::{Dep, Flow, Row};
 use crate::tables::{Key, LocalId, Res};
 use crate::types::Ty;
 
 use super::Call;
 
+mod specialize;
+
+type Bits = (Dep, Dep);
+
+/// Additional work in one reporting walk. Exhaustion conservatively counts as stated.
+const MAX_GATE_VISITS: usize = 4_096;
+const MAX_GATE_CAPTURE_BYTES: usize = 128 * 1024;
+
 /// The callback positions of a gate argument. Immutable locals keep this shape so we can
-/// resolve the callback itself independently of the container's data.
+/// resolve the callback independently of the container's data.
 pub(in crate::lint) enum GateValue {
     Absent,
-    Closure((usize, usize)),
+    Closure {
+        key: (usize, usize),
+        body: Option<Box<Expr>>,
+    },
     Named(Span),
     List(Vec<Self>),
     Record {
@@ -25,6 +36,60 @@ pub(in crate::lint) enum GateValue {
         spread: Option<Box<Self>>,
     },
     Unknown,
+}
+
+#[derive(Clone, Copy, Default, Eq, Hash, PartialEq)]
+struct GateInput {
+    param: Option<Bits>,
+    /// The round counter's original flow before the score was joined into the parameter.
+    counter: Option<Bits>,
+}
+
+impl GateInput {
+    fn from_param(param: Bits) -> Self {
+        Self {
+            param: Some(param),
+            counter: None,
+        }
+    }
+
+    fn with_score(self, score: Flow) -> Self {
+        if score.choice().is_empty() {
+            return self;
+        }
+        let (s, q) = self.param.unwrap_or((Dep::STATED, Dep::STATED));
+        Self {
+            param: Some((s | score.s, q | score.q)),
+            counter: Some((s, q)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct GateQuery {
+    field: Option<&'static str>,
+    input: GateInput,
+}
+
+/// Reuses the same immutable binding and closure summaries across gates with equal inputs.
+pub(in crate::lint) struct GateMemo {
+    bindings: HashMap<(LocalId, GateQuery), Flow>,
+    closures: HashMap<((usize, usize), GateInput), Flow>,
+    visits_left: usize,
+    walks_left: usize,
+    capture_bytes: usize,
+}
+
+impl Default for GateMemo {
+    fn default() -> Self {
+        Self {
+            bindings: HashMap::new(),
+            closures: HashMap::new(),
+            visits_left: MAX_GATE_VISITS,
+            walks_left: MAX_WALKS_PER_ITEM,
+            capture_bytes: MAX_GATE_CAPTURE_BYTES,
+        }
+    }
 }
 
 impl Checker<'_> {
@@ -44,27 +109,61 @@ impl Checker<'_> {
             ("think", "best_of") => ("score", None),
             _ => return,
         };
-        let Some(arg) = Self::param_named(call.sig, name)
-            .and_then(|i| Self::param_expr(call.info, i, call.args, call.receiver))
-        else {
+        let Some(arg) = gate_argument(call, name) else {
             return;
         };
-        let params: Option<Vec<_>> = match row {
+        let mut memo = std::mem::take(&mut st.gate_memo);
+        let input = self.gate_input(st, call, (builtin, name, field), row, &mut memo);
+        let flow = self.gate_argument_result(st, arg, GateQuery { field, input }, &mut memo);
+        st.gate_memo = memo;
+        st.stated_callbacks.insert(Key::from(arg.span), stated(flow));
+    }
+
+    fn gate_input(
+        &self,
+        st: &St<'_>,
+        call: &Call<'_>,
+        (builtin, name, field): ((&str, &str), &str, Option<&str>),
+        row: Option<Row>,
+        memo: &mut GateMemo,
+    ) -> GateInput {
+        let from_row = match row {
             Some(Row::Callbacks(callbacks, _)) => callbacks
                 .iter()
                 .find(|cb| cb.param == name && cb.field == field)
-                .map(|cb| {
-                    cb.params
-                        .iter()
-                        .map(|src| self.src_flow(st, call, *src).bits())
-                        .collect()
-                }),
-            _ => None,
+                .and_then(|cb| cb.params.first())
+                .map(|src| GateInput::from_param(self.src_flow(st, call, *src).bits()))
+                .unwrap_or_default(),
+            _ => GateInput::default(),
         };
-        let value = self.gate_value(arg, 0);
-        let mut cache = HashMap::new();
-        let flow = self.gate_result(st, &value, (field, params.as_deref()), 0, &mut cache);
-        st.stated_callbacks.insert(Key::from(arg.span), stated(flow));
+        match builtin {
+            ("think", "best_of") => gate_argument(call, "sample").map_or(from_row, |arg| {
+                let query = GateQuery {
+                    field: None,
+                    input: GateInput::default(),
+                };
+                GateInput::from_param(self.gate_argument_result(st, arg, query, memo).bits())
+            }),
+            ("think", "until") => gate_argument(call, "score").map_or(from_row, |arg| {
+                let query = GateQuery {
+                    field: None,
+                    input: from_row,
+                };
+                from_row.with_score(self.gate_argument_result(st, arg, query, memo))
+            }),
+            _ => from_row,
+        }
+    }
+
+    fn gate_argument_result(
+        &self,
+        st: &St<'_>,
+        arg: &Expr,
+        query: GateQuery,
+        memo: &mut GateMemo,
+    ) -> Flow {
+        let value = self.gate_value(arg, 0, &mut memo.capture_bytes);
+        self.gate_result(st, &value, query, 0, memo)
     }
 
     /// Tracks callback values in whole immutable bindings, with declaration references kept
@@ -81,11 +180,12 @@ impl Checker<'_> {
             matches!(self.types.get(info.ty), Ty::Record(_)) || self.holds_fn(info.ty, 0)
         });
         if possible_container || matches!(bare(value).kind, ExprKind::Lit(Lit::None)) {
-            st.gate_bindings.insert(local, self.gate_value(value, 0));
+            let value = self.gate_value(value, 0, &mut st.gate_memo.capture_bytes);
+            st.gate_bindings.insert(local, value);
         }
     }
 
-    fn gate_value(&self, expr: &Expr, depth: usize) -> GateValue {
+    fn gate_value(&self, expr: &Expr, depth: usize, budget: &mut usize) -> GateValue {
         if depth >= self.max_depth {
             return GateValue::Unknown;
         }
@@ -93,27 +193,36 @@ impl Checker<'_> {
         match &expr.kind {
             ExprKind::Lit(Lit::None) => GateValue::Absent,
             ExprKind::Closure { .. } | ExprKind::FnExpr { .. } | ExprKind::Implicit { .. } => {
-                GateValue::Closure(span_key(expr))
+                let body = budget
+                    .checked_sub(expr.span.end.saturating_sub(expr.span.start))
+                    .map(|remaining| {
+                        *budget = remaining;
+                        Box::new(expr.clone())
+                    });
+                GateValue::Closure {
+                    key: span_key(expr),
+                    body,
+                }
             }
             ExprKind::List(items) => GateValue::List(
                 items
                     .iter()
-                    .map(|item| self.gate_value(&item.expr, depth + 1))
+                    .map(|item| self.gate_value(&item.expr, depth + 1, budget))
                     .collect(),
             ),
-            ExprKind::Record(record) => self.gate_record(&record.fields, depth + 1),
+            ExprKind::Record(record) => self.gate_record(&record.fields, depth + 1, budget),
             _ => GateValue::Named(expr.span),
         }
     }
 
-    fn gate_record(&self, fields: &[FieldInit], depth: usize) -> GateValue {
+    fn gate_record(&self, fields: &[FieldInit], depth: usize, budget: &mut usize) -> GateValue {
         let mut callbacks = Vec::new();
         let mut spread = None;
         for field in fields {
             match field {
                 FieldInit::Field { name, value } => {
                     if let Some(name) = callback_field(&name.name) {
-                        callbacks.push((name, self.gate_value(value, depth)));
+                        callbacks.push((name, self.gate_value(value, depth, budget)));
                     }
                 }
                 FieldInit::Shorthand(name) => {
@@ -122,7 +231,7 @@ impl Checker<'_> {
                     }
                 }
                 FieldInit::Spread(value) => {
-                    spread = Some(Box::new(self.gate_value(value, depth)));
+                    spread = Some(Box::new(self.gate_value(value, depth, budget)));
                 }
             }
         }
@@ -136,46 +245,75 @@ impl Checker<'_> {
         &self,
         st: &St<'_>,
         value: &GateValue,
-        (field, params): (Option<&'static str>, Option<&[(Dep, Dep)]>),
+        query: GateQuery,
         depth: usize,
-        cache: &mut HashMap<(LocalId, Option<&'static str>), Flow>,
+        memo: &mut GateMemo,
     ) -> Flow {
-        if depth >= self.max_depth {
+        if depth >= self.max_depth || memo.visits_left == 0 {
             return Flow::stated(false);
         }
+        memo.visits_left -= 1;
         match value {
             GateValue::Absent => Flow::CLEAN,
-            GateValue::Closure(key) => Self::cb_closure_result(st, *key),
-            GateValue::Named(span) => {
-                if let Some(Res::Local(local)) = self.table_of(st.module).res.get(&Key::from(*span))
-                    && let Some(value) = st.gate_bindings.get(local)
-                {
-                    let key = (*local, field);
-                    if let Some(known) = cache.get(&key) {
-                        return *known;
-                    }
-                    let flow = self.gate_result(st, value, (field, params), depth + 1, cache);
-                    cache.insert(key, flow);
-                    flow
-                } else {
-                    self.cb_named_result(st, *span, params)
-                }
+            GateValue::Closure { key, body } => {
+                self.gate_closure_result(st, *key, body.as_deref(), query.input, memo)
             }
-            GateValue::List(items) => items.iter().fold(Flow::CLEAN, |acc, item| {
-                acc | self.gate_result(st, item, (field, params), depth + 1, cache)
-            }),
+            GateValue::Named(span) => self.gate_named_result(st, *span, query, depth + 1, memo),
+            GateValue::List(items) => {
+                let mut flow = Flow::CLEAN;
+                for item in items {
+                    if memo.visits_left == 0 {
+                        return Flow::stated(false);
+                    }
+                    flow |= self.gate_result(st, item, query, depth + 1, memo);
+                }
+                flow
+            }
             GateValue::Record { fields, spread } => {
-                if let Some((_, value)) = fields.iter().find(|(name, _)| Some(*name) == field) {
-                    self.gate_result(st, value, (None, params), depth + 1, cache)
+                if let Some((_, value)) = fields.iter().find(|(name, _)| Some(*name) == query.field) {
+                    let query = GateQuery {
+                        field: None,
+                        ..query
+                    };
+                    self.gate_result(st, value, query, depth + 1, memo)
                 } else {
                     spread.as_deref().map_or(Flow::CLEAN, |value| {
-                        self.gate_result(st, value, (field, params), depth + 1, cache)
+                        self.gate_result(st, value, query, depth + 1, memo)
                     })
                 }
             }
             GateValue::Unknown => Flow::stated(false),
         }
     }
+
+    fn gate_named_result(
+        &self,
+        st: &St<'_>,
+        span: Span,
+        query: GateQuery,
+        depth: usize,
+        memo: &mut GateMemo,
+    ) -> Flow {
+        if let Some(Res::Local(local)) = self.table_of(st.module).res.get(&Key::from(span))
+            && let Some(value) = st.gate_bindings.get(local)
+        {
+            let key = (*local, query);
+            if let Some(known) = memo.bindings.get(&key) {
+                return *known;
+            }
+            let flow = self.gate_result(st, value, query, depth, memo);
+            memo.bindings.insert(key, flow);
+            flow
+        } else {
+            let params = query.input.param.as_ref().map(std::slice::from_ref);
+            self.cb_named_result(st, span, params)
+        }
+    }
+}
+
+fn gate_argument<'a>(call: &Call<'a>, name: &str) -> Option<&'a Expr> {
+    Checker::param_named(call.sig, name)
+        .and_then(|i| Checker::param_expr(call.info, i, call.args, call.receiver))
 }
 
 fn callback_field(name: &str) -> Option<&'static str> {

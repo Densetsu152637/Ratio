@@ -165,6 +165,8 @@ pub struct ModuleTable {
     pub stated_callbacks: HashMap<Key, Stated>,
     /// Exact guard spans that account for a reported `C0039` or `C0053` in this module.
     pub model_guard_spans: HashSet<Key>,
+    /// Scrutinee spans whose tags the stated analysis exempted from choosing between values.
+    pub exempt_choices: HashSet<Key>,
 }
 
 /// What the checker's stated analysis found for an expression: whether a model or another

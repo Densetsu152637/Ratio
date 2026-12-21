@@ -378,8 +378,7 @@ impl Checker<'_> {
         branching: bool,
         (has_receiver, mut from_receiver, receiver): (bool, Flow, Option<&Expr>),
     ) -> (Flow, Vec<Flow>) {
-        let outer = std::mem::take(&mut st.propagated);
-        let mut pushed = false;
+        let mut propagation = st.begin_propagation();
         let mut d = Flow::CLEAN;
         let mut each = Vec::with_capacity(args.len());
         let mut guard_span = receiver.map(|e| e.span);
@@ -406,17 +405,9 @@ impl Checker<'_> {
             d |= x;
             each.push(x);
             // An argument after one holding a `?` on a derived `Result` runs only if it held.
-            if let Some(span) = st.propagated
-                && !pushed
-            {
-                st.guards.push(Guard::when((true, true), span));
-                pushed = true;
-            }
+            st.activate_propagation(&mut propagation);
         }
-        if pushed {
-            st.guards.pop();
-        }
-        st.propagated = st.propagated.or(outer);
+        st.end_propagation(propagation);
         (d, each)
     }
 
