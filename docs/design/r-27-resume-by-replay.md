@@ -1,9 +1,9 @@
 # Design record: resume by replay (stage 27, roadmap node R-27)
 
-Status: S1–S5 library behavior is implemented; S6 automatic test-harness work is in review.
-This record remains a design note, not specification: normative behavior is in the specification
-chapters listed under [Specification changes](#specification-changes). The S6 implementation and
-its final evidence are pending integration review. Revision 2 closes critic round 1 and builds in the owner's
+Status S1–S6 implementation is present for review. This record remains a design note, not
+specification. Normative behavior is in the specification chapters listed under
+[Specification changes](#specification-changes). Test execution results are not reported here.
+Revision 2 closes critic round 1 and builds in the owner's
 decisions OD1 to OD4 (see [Owner decisions](#owner-decisions) and [Revision 2](#revision-2-critic-round-1));
 revision 3 closes critic round 2 ([Revision 3](#revision-3-critic-round-2)); revision 4 closes
 critic round 3 ([Revision 4](#revision-4-critic-round-3)); revision 5 closes critic round 4
@@ -1050,20 +1050,21 @@ R-27 slice; the S1 format acceptance exists to make that unlikely.
 
 ## Validation: tests mapped to the stage test
 
-### S6 evidence status (draft)
+### S6 automatic test-runner checks
 
-S1–S5 provide the library mechanisms described above. S6 adds a synthetic test-runner probe; it
-does not restart a daemon and does not establish RH-16 production restart behavior. The intended
-probe records cut-local snapshots, resumes sampled unfinished prefixes with a fresh scripted host,
-checks keyed side-effect starts and terminal results, then verifies and replays the joined tape.
-It also resumes joined tapes again. Short tapes are sampled at every unfinished line; longer tapes
-use a deterministic bounded sample that retains later cuts. The joined replay uses permuted answer
-resolution. A completed tape is not counted as a restart.
+For each passing `ratio test` case, the runner journals accepted tape lines and captures a fresh
+fixture-host checkpoint at the header, which is cut one, and after every unfinished line through
+ordinal eight. It then captures after powers-of-two line ordinals. It does not cut after the
+terminal end line. Each sampled prefix is resumed with a fresh scripted host and the exact
+cut-local effect history. The probe checks scheduler reissue markers against typed effect starts,
+verified synthetic prompt
+answers, the deterministic terminal reply digest, fixture and expectation results, and golden
+update outcomes. A replay of the joined tape is checked before and after evaluation for divergence.
 
-These are acceptance targets, not verified results. The S6 code, focused tests, conformance
-coverage, actual sample counts, and any failures remain pending review against the integrated
-revision. No claim is made here that the automatic harness is shipped or that T1/T8 have passed.
-RH-16 remains a separate end-to-end daemon restart effort.
+The first resumed continuation is sampled relative to its own appended lines. The runner resumes
+once more from its first new checkpoint. This is a synthetic in-process test of the library
+resume path. It does not restart a daemon or validate RH-16. These checks are implemented in the
+runner, but their execution results are not reported here.
 
 The stage test is "restart tests: the resumed turn makes no duplicate tool calls". Ratio cannot
 restart a daemon; it simulates the cut. The **cut harness**: a recording sends lines to a sink
@@ -1075,14 +1076,14 @@ configured `Honour` or `AskLive`).
 
 | Test | Slice | Checks |
 | --- | --- | --- |
-| T1 no duplicates at any cut | S6 (S4 for model-only programs without `model.chat`, since S4 re-issues every open call) | At every sampled unfinished cut of recorded tests and `conformance/replay/` tapes: no tool or operation whose typed call key had started before the cut starts again, except an explicitly permitted policy reissue; a call not started at the cut starts at most once; deterministic terminal reply digests match the uncut recording. S6 is an automatic synthetic harness check, not evidence of daemon restart behavior. |
+| T1 no duplicate starts | S6 | For each passing runner case, every sampled prefix resumes from cut-local typed start and answer history. The resumed suffix is checked against scheduler reissue markers, fixture and expectation results, any recorded golden update outcomes, and the original terminal reply digest. This covers runner cases, not every possible tape or production restart. |
 | T2 policy matrix | S5 | Each row of the interrupted-call table times `Answer`, `Reissue`, `Unknown`: answered, re-issued exactly once, or failed with `ToolFailed`, `data.interrupted: true`, caught by a `try`. Includes `model.chat` under `Unknown`: failed, the scripted conversation not appended again; a pending approval and a pending `session.ask`: asked live after the barrier; an open count: re-issued; a two-reservation tool call of the `drain` class cut after its first `admit` (never issued) under `Unknown`: re-issued, not failed, the resolver not asked, its first hold charged, and the joined tape verifies. Results reach the program only after `live()`. |
 | T3 cancelled open calls | S5 | A call cut while its scope was being cancelled, and an outstanding drain cut while running: `ended interrupted`, charged their holds, never re-issued; the drain fence is released and a later drain call proceeds; a withdrawn approval stays withdrawn. |
 | T4 prefix vs corrupt | S3 | Every line prefix of a valid v10 tape verifies in `Prefix` mode (property over all test tapes). Refused: a sequence gap, a missing blob, an entry without `admit` or `issue` (an approval, `declassify`, `session.ask` and count entry each), a `truncated` line, a ledger mismatch, `interrupted` for a key not open, a second `admit` or `issue` without `reissued`, an interrupted completion under its hold, `honoured` for a non-approval or after-cut key, a `resume` not numbered right after its predecessor, a non-monotonic `timer` or `sleep`, a `sleep` point named twice, a v8 or v9 prefix, a headless prefix, a prefix of another mode. Open-call definition (E1): `open_calls` and verify agree on every prefix; not open: an embed's give-back followed by `wait`, a part-way `refuse` (with and without its give-back `complete` lines), a key with only `cap` or `wait`; open: a held reservation, an `issue` without entry, a key whose `complete` lines precede a missing entry, an embed's give-back cut before its `wait`; `interrupted` for a not-open key is refused. A complete tape with a part-way refusal and no entry verifies in `Complete` mode (S1). |
 | T5 caps across the join | S5 | A program at its `cost` cap with a model call open at the cut: the hold is charged, the re-issue is refused with `Budget { which: cost }`, and the scripted host's real spend never exceeds the cap. Same for `tool_calls`. |
 | T6 approvals | S4 | Honoured when every condition holds and the resolver says `Honour`: no prompt reaches the scripted host, the program gets the recorded answer, a `honoured` line follows `resume`. The honour check runs at `start_call` through `Tape::honour` and the scripted resolver receives the rebuilt `q`. Asked live (and the same answer resumes) when the resolver says `AskLive` (the default), the rebuilt digest differs (a changed summary; a `declassify` of a **different value under the same `because`**, which `ApprovalRequest` alone cannot tell apart), the resolver's journalled `q` differs from the rebuilt one, the root caps or width differ, or the entry is an error or withdrawn; a different live answer fails as `Replay` with nothing sent and no live call. Never honoured by `TapeHost::replay` in any `ReplayOptions` (rewind, branch, evaluation, lenient), nor in a full replay of a joined tape with `honoured` lines; `session.ask` never honoured. A `declassify` likewise. |
 | T7 time | S3, S4 | `time.now` before the cut equals the recorded reading and after it the live one; `since_start` at or past the root `wall` cap: `ResumeError::TimeRanOut`, nothing replayed, nothing sent; `since_start` below the prefix's largest `us` (a clock stepped back, or skewed origins): `resume.us` is at least that `us`, the joined tape verifies, and `TimeRanOut` and deadlines use `e`; a crafted `us` beyond `since_start` raises `e` (earlier limits, never later); `since_start` near the cap: `wall` runs out at the right point after the switch; a nested frame whose `wall` passed during the downtime fails at the switch; a `with timeout` scope open at the cut fires at its entry time plus its duration (at the switch if already past), a crafted `timer.us` or `sleep.us` never gives a scope or sleep more remaining time than its duration; a scope entered in the replay phase without a prefix `timer` event gets a buffered `timer` with the `resume` event's `us`, and the joined tape (with a later `timeout` for it) verifies in `Complete` mode; a sleep open at the cut ends at its `sleep` event's `us` plus its duration (at the switch if past), a sleep that finished before the cut does not wait (a sleep whose branch has a later prefix event is released before any other at quiescence), a sleep started after the cut runs its full duration from the switch; `since_start` larger than the process's `Instant` range (`checked_sub` fails) still yields correct deadlines. |
-| T8 joined tapes | S6 | Acceptance target: the joined tape replays under permuted completion order and verifies in `Complete` mode; a sampled cut of joined material can resume again without duplicate starts. Target coverage includes the listed non-entry line kinds and specialized D2/E1 admission, F1 embed, and G1 operation cases. Actual line-kind inventory, fixture coverage, seed counts, and results must be recorded from the integrated tests before this row is reported as passed. |
+| T8 joined tapes | S6 | The runner replays each joined tape under its deterministic permutation and checks divergence before and after evaluation. It resumes once more from the first sampled checkpoint in the first continuation and checks the original terminal reply digest. Focused integration tests cover sequential non-entry lines, model decisions, race and parallel decisions, skipped branches, timeout after downtime, admission boundaries, embed reissue, operation reissue, and cache contention. |
 | T15 frames after the cut | S4 | A `with budget` block (and an agent call) that opens after the cut in one `par` branch while another branch still has prefix items: no divergence for 16 `permute` seeds, the frame opens after the switch with the room the live ledgers give it, and the joined tape has its `frame` event once. For every seed the frame's caps equal the live ledgers' remaining room at the switch (not a room computed mid-replay), and its `open_work` is charged once (the branch's `steps` total equals the uncut recording's when the scripted host answers deterministically) (D3). |
 | T16 emits | S4 | `full` mode: an output on the prefix is not emitted again; a post-cut output reached before the barrier does not diverge and is emitted and recorded once after the switch. `default` mode: an emit followed by a later prefix line in its branch is not emitted again; an emit with no later prefix line is emitted at most twice in all (once before the cut, once after the switch); a post-cut emit is emitted once. An emit whose own suspension consumes a prefix `timer` line (a `with timeout` scope entered just before it, the `timer` recorded by `sync_scopes` at that suspension) and that has no later prefix line in its branch is not dropped: it is emitted after the switch (C3 ordering). An emit held by a loser that a deferred decision made before the cut cancels at the switch is dropped (D1). No emit reaches the host before `live()`. |
 | T9 barrier | S4 | Before `live()`: no sink write, and no `generate`, `call_tool`, non-user `operate`, `emit` or other output effect reaches the host (approvals asked live and `session.ask` may); an unreachable prefix entry diverges naming it. |

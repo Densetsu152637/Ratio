@@ -124,21 +124,49 @@ The recorded tape is replayed against a fresh testing host under a permuted comp
 the outcome, the step total and every recorded decision must agree, else the test fails as
 `nondeterministic` with the divergence.
 
-### Resume checks (S6 draft)
+### Resume checks
 
-The planned S6 runner extension samples unfinished tape prefixes from ordinary synthetic tests
-and the replay conformance cases, restores a fresh testing host from state captured at each cut,
-and checks that calls already started at that cut are not started again except where the resume
-policy explicitly permits reissue. It checks deterministic terminal results, verifies and replays
-joined tapes under permuted completion order, and probes a second resume from joined material.
-Short tapes are intended to sample each unfinished prefix; longer tapes use a deterministic
-bounded sample. These are in-process scripted checks: they do not restart a daemon or use real
-models, external tools, or production side effects.
+For each passing case, `ratio test` journals the recording and snapshots the testing host at the
+header, which is cut one, and after every unfinished tape line through ordinal eight, then after
+powers-of-two line ordinals. The terminal end line is not a cut. It resumes every sampled prefix
+with a fresh testing host restored from that cut's fixture state and typed effect history. The
+probe checks allowed
+reissues against recorded start markers, uses only cut-local completed scripted prompt answers,
+and keeps pending prompts live. It checks that resumed fixture scripts, expectations, golden
+updates, and the terminal reply digest match the recording.
 
-**Status:** this description is a draft pending S6 implementation and integration review. The
-automatic checks, actual sampling counts, covered line kinds, and pass/fail results are not yet
-verified on this revision. The existing replay test described above remains the current documented
-behavior until that review is complete. RH-16 daemon restart validation remains separate.
+The joined tape is replayed under a deterministic permutation with divergence checked before and
+after evaluation. For the first sampled prefix, the runner also samples the first new checkpoint
+in its continuation and resumes again. A complete recording or continuation is not itself treated
+as a restart. These are in-process synthetic checks of the Ratio library. They do not restart a
+daemon or use real models or external tools. Their presence in source does not establish a passing
+test run.
+
+The five replay conformance programs have explicit resume expectations in
+[`conformance/replay/resume-expectations.txt`](../conformance/replay/resume-expectations.txt).
+The list distinguishes all unfinished lines from boundary cuts and records expected terminal
+results and tool or operation start counts where applicable.
+
+Focused integration cases exercise boundaries that the runner sampler does not force. The
+[admission tests](../crates/ratio-eval/tests/resume_admissions.rs) cover a model waiting without a
+hold, an embed give-back before and after a wait, and a two-reservation tool refusal on each side
+of its give-back. They run three deterministic permutations and resume the joined tape again.
+The [cache tests](../crates/ratio-eval/tests/resume_cache_cuts.rs) cut after a cache wait, a
+waiter's leave, and a producer promotion. They check the cancelled waiter, promoted waiter, and a
+second resume after the first continuation appends a promotion. The
+[width tests](../crates/ratio-eval/tests/resume_width.rs) cover a nine-read fanout with widths
+one and two under seventeen odd permutation seeds, plus
+recorded race, parallel failure, and fold decisions under the same seed set. Separate runner unit
+fixtures cover wall-clock reads around cache work, an expired cache entry, and combined cache and
+clock events. These descriptions reflect the test code. Results remain unverified here.
+
+The [line-kind tests](../crates/ratio-eval/tests/resume_line_kinds.rs) cover sequential `frame`,
+`clock`, `reading`, cache, state, sleep, and output lines, then fit and select decisions, race and
+parallel decisions, skipped branches, and a timeout reached on a second resume. Dedicated cache
+and admission tests own `cache_wait`, `cache_leave`, `cache_promote`, `cap`, `refuse`, and `wait`
+contention boundaries. The model-wait, embed, tool-refusal, cache, width, and line-kind suites are
+focused integration coverage rather than a claim that every possible tape line or interleaving is
+covered. RH-16 daemon restart validation remains separate.
 
 ## `ratio eval`: scored suites
 
