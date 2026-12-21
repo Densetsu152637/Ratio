@@ -175,7 +175,11 @@ fn prelude_payload<'a>(
     if p.rt.prelude_enums.get(enum_name) != Some(&d.enum_) {
         return None;
     }
-    let variant = p.enums.get(d.enum_ as usize)?.variants.get(d.index as usize)?;
+    let variant = p
+        .enums
+        .get(d.enum_ as usize)?
+        .variants
+        .get(d.index as usize)?;
     Some((&variant.name, &d.payload))
 }
 
@@ -251,10 +255,8 @@ fn free_type_matches(
     projected: u32,
     pending: &mut Vec<(u32, u32)>,
 ) -> bool {
-    let (Some(from), Some(to)) = (
-        p.types.get(base as usize),
-        p.types.get(projected as usize),
-    ) else {
+    let (Some(from), Some(to)) = (p.types.get(base as usize), p.types.get(projected as usize))
+    else {
         return false;
     };
     match (from, to) {
@@ -351,14 +353,13 @@ fn atom_value(
 }
 
 fn choice_value(cx: &Cx<'_>, e: u32, choice: &str) -> Result<Value, Fault> {
-    let index = cx
-        .p
-        .enums
-        .get(e as usize)
-        .filter(|en| en.unit_only)
-        .and_then(|en| en.variants.iter().position(|v| &*v.json == choice))
-        .and_then(|i| u32::try_from(i).ok())
-        .ok_or_else(|| Fault::Invalid("the lock has an unknown enum choice".to_owned()))?;
+    let index =
+        cx.p.enums
+            .get(e as usize)
+            .filter(|en| en.unit_only)
+            .and_then(|en| en.variants.iter().position(|v| &*v.json == choice))
+            .and_then(|i| u32::try_from(i).ok())
+            .ok_or_else(|| Fault::Invalid("the lock has an unknown enum choice".to_owned()))?;
     Value::new_variant(cx.heap, e, index, cx.p.variant_weight(e, index), None)
 }
 

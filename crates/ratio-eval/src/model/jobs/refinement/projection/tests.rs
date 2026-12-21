@@ -133,7 +133,12 @@ fn oversized_choice_domains_are_refused_before_free_generation() {
         mode.variants[0].name = "a".repeat(129);
     });
     let invalid = fields(&long_tag).unwrap_err();
-    assert!(invalid.message().unwrap().contains("invalid or repeated refinement enum tag"));
+    assert!(
+        invalid
+            .message()
+            .unwrap()
+            .contains("invalid or repeated refinement enum tag")
+    );
 }
 
 #[test]
@@ -148,7 +153,12 @@ fn selector_count_and_names_are_bounded_before_projection() {
         Map::from_sorted(&heap, 33, &mut entries).unwrap(),
     ));
     let invalid = fields(&c).unwrap_err();
-    assert!(invalid.message().unwrap().contains("1 to 32 selected fields"));
+    assert!(
+        invalid
+            .message()
+            .unwrap()
+            .contains("1 to 32 selected fields")
+    );
 
     let name = "a".repeat(129);
     let mut entries = std::iter::once((Value::text(&name), selector(&c.p, "valid")));
@@ -156,7 +166,12 @@ fn selector_count_and_names_are_bounded_before_projection() {
         Map::from_sorted(&heap, 1, &mut entries).unwrap(),
     ));
     let invalid = fields(&c).unwrap_err();
-    assert!(invalid.message().unwrap().contains("invalid refinement field name"));
+    assert!(
+        invalid
+            .message()
+            .unwrap()
+            .contains("invalid refinement field name")
+    );
 }
 
 #[test]
@@ -179,7 +194,13 @@ fn preflight_refuses_incompatible_free_fields() {
         } else {
             note.ty = trusted_note;
         }
-        assert!(fields(&c).unwrap_err().message().unwrap().contains("base record"));
+        assert!(
+            fields(&c)
+                .unwrap_err()
+                .message()
+                .unwrap()
+                .contains("base record")
+        );
     }
 }
 
@@ -222,7 +243,9 @@ fn free_decoder_preserves_options_labels_and_ordinary_field_violations() {
     let free = type_index(&c.p, &["extra", "note"], |_| true);
     for text in [r#"{"count":42,"note":"ok"}"#, r#"{"note":5}"#, "{}"] {
         let bad = Value::json_from_str(text, labels).unwrap();
-        let violations = decode_free(&mut cx, &c, &fields, &bad).unwrap().unwrap_err();
+        let violations = decode_free(&mut cx, &c, &fields, &bad)
+            .unwrap()
+            .unwrap_err();
         let ordinary = crate::json::decode(&c.p, &heap, &bad, free).unwrap();
         assert_eq!(violations, ordinary.unwrap_err());
     }
