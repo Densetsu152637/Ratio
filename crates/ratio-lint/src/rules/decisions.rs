@@ -38,6 +38,7 @@ pub(super) fn decisions(input: &Input<'_>, item: &Item, work: &mut u64) -> Vec<S
         callables: Vec::new(),
         blocks: Vec::new(),
         alternate_values: HashSet::new(),
+        dead_values: HashSet::new(),
         loop_regions: HashMap::new(),
         loops: Vec::new(),
         spans: Vec::new(),
@@ -70,13 +71,14 @@ struct Decisions<'input, 'module, 'budget> {
     callables: Vec<Span>,
     blocks: Vec<BlockFlow>,
     alternate_values: HashSet<Key>,
+    dead_values: HashSet<Key>,
     loop_regions: HashMap<Key, Option<Key>>,
     loops: Vec<(Span, Option<Key>)>,
     spans: Vec<Span>,
 }
 
 // Separate the choice of reaching the current statement from the choice of
-// reaching its later siblings. A return inside the current statement only affects the latter.
+// reaching its later siblings. A return or break inside a statement can affect the latter.
 struct BlockFlow {
     span: Span,
     alternate: bool,
@@ -219,13 +221,13 @@ impl Decisions<'_, '_, '_> {
             .is_some_and(|block| block.alternate && self.own_region(block.span))
     }
 
-    fn select_fallthrough(&mut self) {
-        let callable = self.callables.last().copied();
+    fn reachable(&self) -> bool {
+        self.blocks.last().is_none_or(|block| block.reaches_statement)
+    }
+
+    fn select_fallthrough(&mut self, boundary: Option<Span>) {
         for block in self.blocks.iter_mut().rev() {
-            if callable.is_some_and(|scope| !contains(scope, block.span))
-                || block.later_alternate
-                || !charge(self.work, 1)
-            {
+            if boundary.is_some_and(|scope| !contains(scope, block.span)) || !charge(self.work, 1) {
                 break;
             }
             if block.reaches_statement && !block.statement_diverges {
@@ -335,7 +337,7 @@ impl Decisions<'_, '_, '_> {
                 self.spans.push(span);
                 return;
             }
-            Some(Exit::Break) => self.active_loop().unwrap_or(key),
+            Some(Exit::Break) => self.active_loop().map_or(key, |(_, target)| target),
             None => key,
         };
         self.decision_sites.entry(result).or_default().push(span);
@@ -424,6 +426,10 @@ impl Decisions<'_, '_, '_> {
         while let Some((link, demand)) = pending.pop() {
             if !charge(self.work, 1) {
                 return;
+            }
+            // Some paths were registered before the syntax walk reached a block's tail.
+            if self.dead_values.contains(&link.target) {
+                continue;
             }
             let link = Link {
                 chosen: link.chosen || self.alternate_values.contains(&link.target),
@@ -547,14 +553,18 @@ impl Decisions<'_, '_, '_> {
         Source::Paths(paths)
     }
 
-    fn active_loop(&self) -> Option<Key> {
+    fn active_loop(&self) -> Option<(Span, Key)> {
         let &(body, target) = self.loops.last()?;
-        self.own_region(body).then_some(target).flatten()
+        self.own_region(body).then_some((body, target?))
     }
 
     fn break_value(&mut self, key: Key, value: &Expr) {
-        if let Some(target) = self.active_loop() {
-            let chosen = self.stated_selection(key) || self.begins_alternate();
+        if let Some((body, target)) = self.active_loop() {
+            let exits_on_stated_choice = self.stated_selection(key);
+            let chosen = exits_on_stated_choice || self.begins_alternate();
+            if exits_on_stated_choice {
+                self.select_fallthrough(Some(body));
+            }
             let edge = Link::new(value, chosen);
             if let Some(Source::Paths(paths)) = self.sources.get_mut(&target) {
                 paths.push(edge);
@@ -567,14 +577,15 @@ impl Visit for Decisions<'_, '_, '_> {
     fn block(&mut self, block: &Block) {
         self.enter_region(block.span);
         let alternate = self.begins_alternate();
+        let reachable = self.reachable();
         self.blocks.push(BlockFlow {
             span: block.span,
             alternate,
             later_alternate: alternate,
-            reaches_statement: true,
+            reaches_statement: reachable,
             statement_diverges: false,
         });
-        if charge(self.work, 1) {
+        if charge(self.work, 1) && reachable {
             self.early_decision(block);
         }
     }
@@ -588,12 +599,23 @@ impl Visit for Decisions<'_, '_, '_> {
             StmtKind::Expr(expr) => Some(expr),
             _ => None,
         };
+        let evaluated_value = match &stmt.kind {
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::Assign { value, .. }
+            | StmtKind::Bind { value, .. } => Some(value),
+            _ => expr,
+        };
+        let diverges = evaluated_value
+            .and_then(|expr| self.table.type_at(expr.span))
+            .is_some_and(|ty| matches!(self.input.checked.types.get(ty), Ty::Never));
         if let Some(block) = self.blocks.last_mut() {
             block.reaches_statement &= !block.statement_diverges;
-            block.alternate = block.reaches_statement && block.later_alternate;
-            block.statement_diverges = expr
-                .and_then(|expr| self.table.type_at(expr.span))
-                .is_some_and(|ty| matches!(self.input.checked.types.get(ty), Ty::Never));
+            if !block.reaches_statement {
+                return;
+            }
+            block.alternate = block.later_alternate;
+            block.statement_diverges = diverges;
             if block.alternate
                 && let Some(expr) = expr
             {
@@ -614,6 +636,10 @@ impl Visit for Decisions<'_, '_, '_> {
         }
         self.enter_region(expr.span);
         let key = Key::from(expr.span);
+        if !self.reachable() {
+            self.dead_values.insert(key);
+            return false;
+        }
         if let Some(source) = self.source(expr) {
             self.sources.insert(key, source);
             return true;
@@ -638,7 +664,7 @@ impl Visit for Decisions<'_, '_, '_> {
                 let exits_on_stated_choice = self.stated_selection(key);
                 let chosen = exits_on_stated_choice || self.begins_alternate();
                 if exits_on_stated_choice {
-                    self.select_fallthrough();
+                    self.select_fallthrough(self.callables.last().copied());
                 }
                 let needed = if self.callables.is_empty() {
                     FIELD_BITS | BRANCH_DECISIONS
