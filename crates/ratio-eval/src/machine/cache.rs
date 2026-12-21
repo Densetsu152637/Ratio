@@ -63,7 +63,14 @@ impl Machine {
         let package = self.namespace_of(loc);
         let frame = Arc::clone(&self.frames.top().ctx.path);
         let overlay_hash = self.overlay_pin.and_then(|pin| pin.overlay_hash);
-        let digest_key = cache_key(kind, &package, &frame, text, &type_digest, overlay_hash.as_ref());
+        let digest_key = cache_key(
+            kind,
+            &package,
+            &frame,
+            text,
+            &type_digest,
+            overlay_hash.as_ref(),
+        );
         let at = self.at(node);
         Ok(Lookup {
             kind,

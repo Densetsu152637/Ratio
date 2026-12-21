@@ -38,13 +38,18 @@ impl TuneValue {
             Self::Text(value) => runtime_text(heap, prepared, ty, value),
             Self::List(items) => {
                 let Some(Type::List(element)) = ty else {
-                    return Err(crate::Fault::Invalid("invalid overlay list type".to_owned()));
+                    return Err(crate::Fault::Invalid(
+                        "invalid overlay list type".to_owned(),
+                    ));
                 };
                 let element = prepared.types.get(*element as usize);
-                let values = items.iter().map(|item| match item {
-                    Literal::Int(value) => Ok(Value::int(*value)),
-                    Literal::Text(value) => runtime_text(heap, prepared, element, value),
-                }).collect::<Result<Vec<_>, _>>()?;
+                let values = items
+                    .iter()
+                    .map(|item| match item {
+                        Literal::Int(value) => Ok(Value::int(*value)),
+                        Literal::Text(value) => runtime_text(heap, prepared, element, value),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 Ok(Value::new_list(crate::List::from_vec(heap, values)?))
             }
         }
@@ -60,8 +65,15 @@ fn runtime_text(
     let Some(Type::Enum(id, _)) = ty else {
         return Value::new_text(heap, text.to_owned());
     };
-    let index = prepared.enums.get(*id as usize)
-        .and_then(|definition| definition.variants.iter().position(|variant| variant.json.as_ref() == text))
+    let index = prepared
+        .enums
+        .get(*id as usize)
+        .and_then(|definition| {
+            definition
+                .variants
+                .iter()
+                .position(|variant| variant.json.as_ref() == text)
+        })
         .and_then(|index| u32::try_from(index).ok())
         .ok_or_else(|| crate::Fault::Invalid("invalid overlay enum value".to_owned()))?;
     Value::new_variant(heap, *id, index, prepared.variant_weight(*id, index), None)
@@ -128,7 +140,9 @@ impl Overlay {
             return Err(OverlayError::InvalidDocument);
         }
         let field = |name: &str| {
-            fields.iter().find(|(key, _)| key.as_text() == Some(name))
+            fields
+                .iter()
+                .find(|(key, _)| key.as_text() == Some(name))
                 .map(|(_, value)| value)
                 .ok_or(OverlayError::InvalidDocument)
         };
@@ -141,7 +155,8 @@ impl Overlay {
         let mut values = BTreeMap::new();
         for (key, value) in members(field("values")?)? {
             let key = key.as_text().ok_or(OverlayError::InvalidDocument)?;
-            let value = read_value(value).ok_or_else(|| OverlayError::OutsideRange(key.to_owned()))?;
+            let value =
+                read_value(value).ok_or_else(|| OverlayError::OutsideRange(key.to_owned()))?;
             if values.insert(key.to_owned(), value).is_some() {
                 return Err(OverlayError::InvalidDocument);
             }
@@ -187,7 +202,10 @@ impl Overlay {
 }
 
 fn find_package<'a>(program: &'a Program, name: &str) -> Result<&'a Package, OverlayError> {
-    program.packages.iter().find(|package| package.name == name)
+    program
+        .packages
+        .iter()
+        .find(|package| package.name == name)
         .ok_or(OverlayError::PackageMismatch)
 }
 
@@ -196,18 +214,21 @@ fn validate(
     package: &Package,
     values: &BTreeMap<String, TuneValue>,
 ) -> Result<(), OverlayError> {
-    let declarations: BTreeMap<_, _> = package.modules.iter()
+    let declarations: BTreeMap<_, _> = package
+        .modules
+        .iter()
         .filter_map(|module| program.modules.get(*module as usize))
         .flat_map(|module| module.items.iter().flatten())
         .filter_map(|item| match &item.kind {
-            ItemKind::Const { tune: Some(tune), .. } if tune.evolvable => {
-                Some((item.name.as_str(), &tune.range))
-            }
+            ItemKind::Const {
+                tune: Some(tune), ..
+            } if tune.evolvable => Some((item.name.as_str(), &tune.range)),
             _ => None,
         })
         .collect();
     for (key, value) in values {
-        let range = declarations.get(key.as_str())
+        let range = declarations
+            .get(key.as_str())
             .ok_or_else(|| OverlayError::UnknownTune(key.clone()))?;
         let matches = match (range, value) {
             (Range::Int { first, last }, TuneValue::Int(n)) => (first..=last).contains(&n),
@@ -234,7 +255,9 @@ fn hash(package: &str, closure: &str, values: &BTreeMap<String, TuneValue>) -> [
         crate::json::quote(key, &mut canonical);
         canonical.push(':');
         match value {
-            TuneValue::Int(number) => { let _ = write!(canonical, "{number}"); }
+            TuneValue::Int(number) => {
+                let _ = write!(canonical, "{number}");
+            }
             TuneValue::Text(text) => crate::json::quote(text, &mut canonical),
             TuneValue::List(items) => {
                 canonical.push('[');
@@ -243,7 +266,9 @@ fn hash(package: &str, closure: &str, values: &BTreeMap<String, TuneValue>) -> [
                         canonical.push(',');
                     }
                     match item {
-                        Literal::Int(number) => { let _ = write!(canonical, "{number}"); }
+                        Literal::Int(number) => {
+                            let _ = write!(canonical, "{number}");
+                        }
                         Literal::Text(text) => crate::json::quote(text, &mut canonical),
                     }
                 }
@@ -265,11 +290,15 @@ fn read_value(value: &Value) -> Option<TuneValue> {
             if items.len() > MAX_LIST_CHOICES {
                 return None;
             }
-            items.iter().map(|item| match json(item).ok()? {
-                Json::Int(value) => Some(Literal::Int(*value)),
-                Json::Str(text) => Some(Literal::Text(text.as_str().to_owned())),
-                _ => None,
-            }).collect::<Option<Vec<_>>>().map(TuneValue::List)
+            items
+                .iter()
+                .map(|item| match json(item).ok()? {
+                    Json::Int(value) => Some(Literal::Int(*value)),
+                    Json::Str(text) => Some(Literal::Text(text.as_str().to_owned())),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(TuneValue::List)
         }
         _ => None,
     }

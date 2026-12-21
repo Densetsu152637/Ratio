@@ -168,7 +168,12 @@ impl Checker<'_> {
         self.verdicts.push(verdict);
     }
 
-    fn check_tune_regions(&mut self, refs: &PackageRefs, obs: &[Ob], invariants: &[(ModuleId, usize)]) {
+    fn check_tune_regions(
+        &mut self,
+        refs: &PackageRefs,
+        obs: &[Ob],
+        invariants: &[(ModuleId, usize)],
+    ) {
         let mut pending = invariants.to_vec();
         pending.extend(obs.iter().filter_map(|ob| match ob.check.origin {
             Origin::Module(module) => Some((module, ob.check.index)),
@@ -348,7 +353,14 @@ impl Checker<'_> {
                 if allows(item, "obligation_guard") {
                     continue;
                 }
-                let f = self.guard_lint(results, m, item, &checks, &deciders, &std::collections::HashSet::new());
+                let f = self.guard_lint(
+                    results,
+                    m,
+                    item,
+                    &checks,
+                    &deciders,
+                    &std::collections::HashSet::new(),
+                );
                 for span in &f.model_gates {
                     verdict.assumed.push(format!(
                         "a gate decided by a model call at {}:{}:{}",

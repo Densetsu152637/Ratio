@@ -258,7 +258,8 @@ impl Checker<'_> {
             Some(t) => {
                 let t = self.lower_type(r.origin, &[], t);
                 let exposed = if decl.tune.as_ref().is_some_and(|tune| tune.evolvable)
-                    && (t == TypeId::STR || matches!(self.types.get(t), Ty::List(item) if *item == TypeId::STR))
+                    && (t == TypeId::STR
+                        || matches!(self.types.get(t), Ty::List(item) if *item == TypeId::STR))
                 {
                     self.types.untrusted(t)
                 } else {

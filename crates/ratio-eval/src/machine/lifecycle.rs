@@ -129,21 +129,27 @@ impl Machine {
         let module = self.p.node(self.p.funcs[*func as usize].body).loc.module as usize;
         let package = &self.p.modules[module].0;
         if package.as_ref() != overlay.package()
-            || !self.p.closures.iter().any(|(name, hash)| {
-                name == package && *hash == overlay.pin().closure_hash
-            })
+            || !self
+                .p
+                .closures
+                .iter()
+                .any(|(name, hash)| name == package && *hash == overlay.pin().closure_hash)
         {
             return Err(StartError::OverlayMismatch);
         }
         for (name, value) in overlay.values() {
-            let (index, ty) = self.p.tunes.get(&(package.to_string(), name.clone()))
+            let (index, ty) = self
+                .p
+                .tunes
+                .get(&(package.to_string(), name.clone()))
                 .ok_or(StartError::OverlayMismatch)?;
-            self.consts[*index as usize] = Some(
-                value.to_runtime_value(&self.heap, &self.p, *ty).map_err(|fault| match fault {
-                    crate::Fault::Invalid(_) => StartError::OverlayMismatch,
-                    _ => StartError::OverlayTooLarge,
-                })?,
-            );
+            self.consts[*index as usize] =
+                Some(value.to_runtime_value(&self.heap, &self.p, *ty).map_err(
+                    |fault| match fault {
+                        crate::Fault::Invalid(_) => StartError::OverlayMismatch,
+                        _ => StartError::OverlayTooLarge,
+                    },
+                )?);
         }
         self.overlay_pin = Some(overlay.pin());
         Ok(())

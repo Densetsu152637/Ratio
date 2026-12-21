@@ -7,8 +7,7 @@ fn load(source: &str) -> ratio::Loaded {
     let mut registry = MemoryRegistry::new();
     registry.set_entry(&package, entry.clone());
     registry.add_file(&package, entry, source.as_bytes().to_vec());
-    Loader::new(&registry, &MemoryRegistry::new())
-        .load(&QualifiedName::parse("user:app").unwrap())
+    Loader::new(&registry, &MemoryRegistry::new()).load(&QualifiedName::parse("user:app").unwrap())
 }
 
 fn program(source: &str) -> ratio::ir::Program {
@@ -37,14 +36,28 @@ fn s2_a_untrusted_channel_has_a_strict_value_schema() {
     let ir = program(SOURCE);
     let overlay = Overlay::load(&ir, &document(&ir, r#"{"STEPS":17,"STYLE":"brief"}"#)).unwrap();
     assert_eq!(overlay.values()["STEPS"], TuneValue::Int(17));
-    for key in ["permissions", "rules", "modes", "paths", "location", "tools", "imports", "effects", "FIXED"] {
+    for key in [
+        "permissions",
+        "rules",
+        "modes",
+        "paths",
+        "location",
+        "tools",
+        "imports",
+        "effects",
+        "FIXED",
+    ] {
         let values = format!(r#"{{"{key}":12}}"#);
         assert_eq!(
             Overlay::load(&ir, &document(&ir, &values)).unwrap_err(),
             OverlayError::UnknownTune(key.to_owned()),
         );
     }
-    for values in [r#"{"STEPS":61}"#, r#"{"STEPS":"12"}"#, r#"{"STYLE":{"instruction":"brief"}}"#] {
+    for values in [
+        r#"{"STEPS":61}"#,
+        r#"{"STEPS":"12"}"#,
+        r#"{"STYLE":{"instruction":"brief"}}"#,
+    ] {
         assert!(matches!(
             Overlay::load(&ir, &document(&ir, values)),
             Err(OverlayError::OutsideRange(_)),
@@ -60,8 +73,10 @@ fn s2_a_untrusted_channel_has_a_strict_value_schema() {
 fn s2_c_pin_key_and_rebase() {
     let base = program(SOURCE);
     let first = Overlay::load(&base, &document(&base, r#"{"STEPS":17,"STYLE":"brief"}"#)).unwrap();
-    let reordered = Overlay::load(&base, &document(&base, r#"{"STYLE":"brief","STEPS":17}"#)).unwrap();
-    let another = Overlay::load(&base, &document(&base, r#"{"STEPS":18,"STYLE":"brief"}"#)).unwrap();
+    let reordered =
+        Overlay::load(&base, &document(&base, r#"{"STYLE":"brief","STEPS":17}"#)).unwrap();
+    let another =
+        Overlay::load(&base, &document(&base, r#"{"STEPS":18,"STYLE":"brief"}"#)).unwrap();
     assert_eq!(first.pin(), reordered.pin());
     assert_ne!(first.pin(), another.pin());
 
@@ -82,11 +97,23 @@ fn s2_c_pin_key_and_rebase() {
 #[test]
 fn s2_b_canary_and_invariant_dependencies_are_required() {
     let missing = ratio::check(&load("tune(evolvable) LIMIT: Int in 1..=9 = 3"));
-    assert!(missing.diagnostics.iter().any(|diagnostic| diagnostic.code == ratio::checker::Code::Canary));
+    assert!(
+        missing
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == ratio::checker::Code::Canary)
+    );
 
-    let invariant = format!("{SOURCE}\nfn floor() -> Int {{ STEPS }}\n@invariant fn verify() -> Bool {{ floor() > 3 }}\n");
+    let invariant = format!(
+        "{SOURCE}\nfn floor() -> Int {{ STEPS }}\n@invariant fn verify() -> Bool {{ floor() > 3 }}\n"
+    );
     let checked = ratio::check(&load(&invariant));
-    assert!(checked.diagnostics.iter().any(|diagnostic| diagnostic.code == ratio::checker::Code::Tune));
+    assert!(
+        checked
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == ratio::checker::Code::Tune)
+    );
 }
 
 use std::sync::Arc;
@@ -126,17 +153,28 @@ fn s2_d_rendered_text_is_data_and_instruction_position_is_refused() {
     let approved = ApprovedOverlay::new(overlay, pin).unwrap();
     let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
     let finished = block_on(start_overlay(&prepared, "show", host, &approved));
-    let Outcome::Returned(value) = finished.outcome else { panic!("{finished:?}") };
+    let Outcome::Returned(value) = finished.outcome else {
+        panic!("{finished:?}")
+    };
     let rendered = ratio::render_prompt(&prepared, &value).unwrap();
-    let data = rendered.messages.iter().flat_map(|message| &message.parts)
-        .find(|part| part.section == "data").unwrap();
+    let data = rendered
+        .messages
+        .iter()
+        .flat_map(|message| &message.parts)
+        .find(|part| part.section == "data")
+        .unwrap();
     assert!(!data.trusted);
     assert!(data.text.contains("full"));
     assert!(!rendered.system_text().contains("full"));
 
     let source = format!("{SOURCE}\nprompt bad() {{ instruct STYLE }}");
     let checked = ratio::check(&load(&source));
-    assert!(checked.diagnostics.iter().any(|diagnostic| diagnostic.code.as_str() == "C0035"));
+    assert!(
+        checked
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code.as_str() == "C0035")
+    );
 }
 
 #[test]
@@ -155,24 +193,35 @@ fn tape_round_trip_requires_the_exact_overlay_pin() {
     let different = ApprovedOverlay::new(other_overlay, other_pin).unwrap();
 
     let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
-    let recording = Arc::new(TapeHost::record(host.clone(), RecordOptions::new([7; 32]).unwrap()));
-    let finished = block_on(start_overlay(&prepared, "main", recording.clone(), &approved)
-        .with_tape(recording.clone()));
+    let recording = Arc::new(TapeHost::record(
+        host.clone(),
+        RecordOptions::new([7; 32]).unwrap(),
+    ));
+    let finished = block_on(
+        start_overlay(&prepared, "main", recording.clone(), &approved).with_tape(recording.clone()),
+    );
     assert!(matches!(finished.outcome, Outcome::Returned(value) if value.as_int() == Some(17)));
     let text = recording.tape();
     assert!(text.lines().next().unwrap().contains("overlay_hash"));
 
     let replay = Arc::new(TapeHost::replay(host.clone(), &text, ReplayOptions::default()).unwrap());
-    let finished = block_on(start_overlay(&prepared, "main", replay.clone(), &approved)
-        .with_tape(replay.clone()));
+    let finished = block_on(
+        start_overlay(&prepared, "main", replay.clone(), &approved).with_tape(replay.clone()),
+    );
     assert!(matches!(finished.outcome, Outcome::Returned(value) if value.as_int() == Some(17)));
     assert_eq!(replay.divergence(), None);
 
     let replay = Arc::new(TapeHost::replay(host, &text, ReplayOptions::default()).unwrap());
-    let finished = block_on(start_overlay(&prepared, "main", replay.clone(), &different)
-        .with_tape(replay.clone()));
+    let finished = block_on(
+        start_overlay(&prepared, "main", replay.clone(), &different).with_tape(replay.clone()),
+    );
     assert!(matches!(finished.outcome, Outcome::Raised(_)));
-    assert!(replay.divergence().unwrap().contains("selected tune overlay"));
+    assert!(
+        replay
+            .divergence()
+            .unwrap()
+            .contains("selected tune overlay")
+    );
 }
 
 #[test]
@@ -197,7 +246,10 @@ fn s2_b_fifteen_protected_contexts_refuse_evolution() {
     for attempt in attempts {
         let checked = ratio::check(&load(&format!("{SOURCE}\n{attempt}\n")));
         assert!(
-            checked.diagnostics.iter().any(|diagnostic| diagnostic.code == ratio::checker::Code::Tune),
+            checked
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == ratio::checker::Code::Tune),
             "{attempt}: {:?}",
             checked.diagnostics,
         );
@@ -206,9 +258,11 @@ fn s2_b_fifteen_protected_contexts_refuse_evolution() {
 
 #[test]
 fn meta_setting_keeps_its_host_value_under_an_overlay() {
-    let ir = program(&format!(r#"{SOURCE}
+    let ir = program(&format!(
+        r#"{SOURCE}
 fn main() -> Str {{ meta.setting("style") ?? "fallback" }}
-"#));
+"#
+    ));
     let prepared = ratio::interp::prepare(&ir).unwrap();
     let overlay = Overlay::load(&ir, &document(&ir, r#"{"STYLE":"full"}"#)).unwrap();
     let approved = ApprovedOverlay::new(overlay.clone(), overlay.pin()).unwrap();
@@ -261,10 +315,15 @@ fn enum_and_list_overlays_validate_and_preserve_sequence_order() {
     }
 
     let narrowed = program(&CHOICES.replace(", [quick, thorough]", ""));
-    assert_eq!(overlay.rebase(&narrowed), Rebase::Dropped(OverlayError::OutsideRange("ORDER".to_owned())));
-    let equivalent = program(&CHOICES.replace("[quick, thorough] = quick", "[thorough, quick] = quick"));
+    assert_eq!(
+        overlay.rebase(&narrowed),
+        Rebase::Dropped(OverlayError::OutsideRange("ORDER".to_owned()))
+    );
+    let equivalent =
+        program(&CHOICES.replace("[quick, thorough] = quick", "[thorough, quick] = quick"));
     assert_eq!(overlay.rebase(&equivalent), Rebase::Unchanged);
-    let changed = program(&CHOICES.replace("[quick, thorough] = quick", "[quick, thorough] = thorough"));
+    let changed =
+        program(&CHOICES.replace("[quick, thorough] = quick", "[quick, thorough] = thorough"));
     assert_eq!(overlay.rebase(&changed), Rebase::NeedsReevaluation);
     assert_eq!(overlay.pin().closure_hash, ir.packages[0].closure_hash);
 }
@@ -283,22 +342,49 @@ fn enum_and_list_values_are_materialized_as_the_declared_types_on_record_and_rep
     let pin = overlay.pin();
     let approved = ApprovedOverlay::new(overlay, pin).unwrap();
     let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
-    let recording = Arc::new(TapeHost::record(host.clone(), RecordOptions::new([7; 32]).unwrap()));
+    let recording = Arc::new(TapeHost::record(
+        host.clone(),
+        RecordOptions::new([7; 32]).unwrap(),
+    ));
     let recorded = block_on(
         start_overlay(&prepared, "main", recording.clone(), &approved).with_tape(recording.clone()),
     );
-    let replay = Arc::new(TapeHost::replay(host, &recording.tape(), ReplayOptions::default()).unwrap());
+    let tape = recording.tape();
+    let replay = Arc::new(TapeHost::replay(host.clone(), &tape, ReplayOptions::default()).unwrap());
     let played = block_on(
         start_overlay(&prepared, "main", replay.clone(), &approved).with_tape(replay.clone()),
     );
     assert_eq!(replay.divergence(), None);
     for finished in [recorded, played] {
-        let Outcome::Returned(value) = finished.outcome else { panic!("{finished:?}") };
+        let Outcome::Returned(value) = finished.outcome else {
+            panic!("{finished:?}")
+        };
         assert_eq!(
             ratio::interp::to_json_text(&prepared, &value),
             r#"["thorough",["thorough","quick"],["first","second"],[1,2]]"#,
         );
     }
+
+    let reordered = Overlay::load(
+        &ir,
+        &document(
+            &ir,
+            r#"{"METHOD":"thorough","ORDER":["quick","thorough"],"LABELS":["first","second"],"COUNTS":[1,2]}"#,
+        ),
+    ).unwrap();
+    let pin = reordered.pin();
+    let approved = ApprovedOverlay::new(reordered, pin).unwrap();
+    let replay = Arc::new(TapeHost::replay(host, &tape, ReplayOptions::default()).unwrap());
+    let played = block_on(
+        start_overlay(&prepared, "main", replay.clone(), &approved).with_tape(replay.clone()),
+    );
+    assert!(matches!(played.outcome, Outcome::Raised(_)));
+    assert!(
+        replay
+            .divergence()
+            .unwrap()
+            .contains("selected tune overlay")
+    );
 }
 
 #[test]
@@ -310,7 +396,12 @@ fn complex_ranges_reject_invalid_defaults_and_payload_variants() {
         "tune PICK: [Str] in [[\"first\"]] = [\"other\"]",
     ] {
         let checked = ratio::check(&load(source));
-        assert!(checked.diagnostics.iter().any(|d| d.code == ratio::checker::Code::Tune));
+        assert!(
+            checked
+                .diagnostics
+                .iter()
+                .any(|d| d.code == ratio::checker::Code::Tune)
+        );
     }
 }
 
@@ -319,7 +410,12 @@ fn explicit_list_alternatives_and_array_values_have_size_bounds() {
     let oversized = format!("[{}]", vec!["1"; 65].join(","));
     let source = format!("tune PICK: [Int] in [{oversized}] = {oversized}");
     let checked = ratio::check(&load(&source));
-    assert!(checked.diagnostics.iter().any(|d| d.code == ratio::checker::Code::Tune));
+    assert!(
+        checked
+            .diagnostics
+            .iter()
+            .any(|d| d.code == ratio::checker::Code::Tune)
+    );
 
     let ir = program(CHOICES);
     let values = format!(r#"{{"COUNTS":{oversized}}}"#);
