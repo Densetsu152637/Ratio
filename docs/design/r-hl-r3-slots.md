@@ -31,10 +31,13 @@ origin for the host's tier and scope checks. The caller sees an untrusted text r
 regardless of which implementation runs. Use an audited conversion in user code to
 admit the result to a trusted text position.
 
-The evaluator honors authored provenance when it is present in the prepared program.
-The standard loader's user-package import policy excludes authored packages. A host
-admission path for adding a separately checked authored package to a user program is
-still required for production authored substitution.
+To select an authored harness, the host loads the user and authored packages
+independently and calls `ratio::prepare_with_authored_slot` with the authored closure
+hash the user chose. Preparation checks each load, combines their module tables,
+checks again and verifies the original fingerprints. The user and authored packages
+retain their source import restrictions. An authored candidate can share unchanged
+dependencies with the user closure, and admission refuses candidate-only Ratio tools
+that would otherwise enter the prepared program's model tool table.
 
 The Aedile pilot, its three authored alternatives and S5 latency and quality measurements
 belong to HL-PILOT/2. The experiment outcome is pending.

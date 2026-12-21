@@ -1,0 +1,224 @@
+//! Host admission of a pinned, independently checked authored delegation candidate.
+
+use std::sync::Arc;
+
+use crate::{Loaded, Prepared, interp, ir, names};
+
+/// One explicit user selection of a separately loaded authored candidate.
+pub struct AuthoredSlot<'a> {
+    /// Slot module path and declaration name in the user package.
+    pub slot: (&'a str, &'a str),
+    /// Harness module path and declaration name in the authored package.
+    pub harness: (&'a str, &'a str),
+    /// Exact authored closure previously evaluated and chosen by the host.
+    pub closure_hash: [u8; 32],
+}
+
+#[derive(Debug)]
+pub enum SlotAdmissionError {
+    InvalidLoad,
+    Lower(ir::LowerError),
+    Composition(names::CompositionError),
+    WrongCandidate,
+    FingerprintChanged,
+    AdditionalModelTools,
+    Prepare(interp::PrepareError),
+    Selection(interp::SlotSelectionError),
+}
+
+/// Prepare a user package with one explicitly selected authored slot, keeping both
+/// packages' source imports and closure fingerprints intact.
+///
+/// # Errors
+///
+/// Refuses any check failure, stale pin or changed package fingerprint, invalid
+/// composition, extra model tools from the candidate, or incompatible selection.
+pub fn prepare_with_authored_slot(
+    user: &Loaded,
+    authored: &Loaded,
+    choice: AuthoredSlot<'_>,
+    limits: names::Limits,
+) -> Result<Arc<Prepared>, SlotAdmissionError> {
+    let root = entry_name(user)?;
+    let candidate = entry_name(authored)?;
+    let independent_user = checked_lower(user)?;
+    let independent_authored = checked_lower(authored)?;
+    let pinned = independent_authored.packages.iter().any(|package| {
+        package.name == candidate && package.authored && package.closure_hash == choice.closure_hash
+    });
+    if !pinned {
+        return Err(SlotAdmissionError::WrongCandidate);
+    }
+    let loaded = user
+        .with_authored_candidate(authored, limits)
+        .map_err(SlotAdmissionError::Composition)?;
+    let combined = checked_lower(&loaded)?;
+    for package in independent_user.packages.iter().chain(&independent_authored.packages) {
+        if !combined.packages.iter().any(|joined| {
+            joined.name == package.name
+                && joined.hash == package.hash
+                && joined.closure_hash == package.closure_hash
+                && joined.authored == package.authored
+        }) {
+            return Err(SlotAdmissionError::FingerprintChanged);
+        }
+    }
+    if combined.modules.iter().any(|module| {
+        !independent_user.packages.iter().any(|p| p.name == module.package)
+            && module.items.iter().flatten().any(|item| {
+                matches!(item.kind, ir::ItemKind::Harness { tool: Some(_), .. })
+            })
+    }) {
+        return Err(SlotAdmissionError::AdditionalModelTools);
+    }
+    let mut prepared = interp::prepare(&combined).map_err(SlotAdmissionError::Prepare)?;
+    Arc::get_mut(&mut prepared)
+        .ok_or(SlotAdmissionError::InvalidLoad)?
+        .select_slot(
+            (&root, choice.slot.0, choice.slot.1),
+            (&candidate, choice.harness.0, choice.harness.1),
+        )
+        .map_err(SlotAdmissionError::Selection)?;
+    Ok(prepared)
+}
+
+fn entry_name(loaded: &Loaded) -> Result<String, SlotAdmissionError> {
+    loaded.entry.and_then(|id| loaded.module(id))
+        .map(|module| module.package.to_string())
+        .ok_or(SlotAdmissionError::InvalidLoad)
+}
+
+fn checked_lower(loaded: &Loaded) -> Result<ir::Program, SlotAdmissionError> {
+    if !loaded.is_clean() {
+        return Err(SlotAdmissionError::InvalidLoad);
+    }
+    ir::lower(loaded, &crate::check(loaded)).map_err(SlotAdmissionError::Lower)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Scope;
+    use crate::host::Host;
+    use crate::names::{Area, Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
+
+    const USER: &str = r#"
+meta { canary: "verify" }
+import std:shared
+protocol Verifier { harness verify(input: Str) -> Str }
+harness default_verify(input: Str) -> Str { shared.echo(input) }
+slot verify: protocol Verifier = default_verify
+fn main() -> Untrusted<Str> { verify("input") }
+"#;
+
+    const AUTHORED: &str = r#"
+import std:shared
+pub harness candidate(input: Str) -> Str { return shared.echo("authored:{input}") }
+pub harness wrong(input: Int) -> Str { "wrong" }
+"#;
+
+    fn add(registry: &mut MemoryRegistry, source: Source, name: &str, text: &str) {
+        let path = RelPath::parse("main.ratio").unwrap();
+        let package = PackageId::new(source, PackageName::parse(name).unwrap());
+        registry.set_entry(&package, path.clone());
+        registry.add_file(&package, path, text.as_bytes().to_vec());
+    }
+
+    fn loads(user: &str) -> (Loaded, Loaded) {
+        loads_with_shared(user, "pub fn echo(input: Str) -> Str { input }")
+    }
+
+    fn loads_with_shared(user: &str, shared: &str) -> (Loaded, Loaded) {
+        let mut registry = MemoryRegistry::new();
+        let mut builtin = MemoryRegistry::new();
+        add(&mut registry, Source::User, "app", user);
+        add(&mut registry, Source::Authored(Area::Session), "candidate", AUTHORED);
+        add(&mut builtin, Source::Std, "shared", shared);
+        let loader = Loader::new(&registry, &builtin);
+        (
+            loader.load(&QualifiedName::parse("user:app").unwrap()),
+            loader.load(&QualifiedName::parse("authored:session/candidate").unwrap()),
+        )
+    }
+
+    #[test]
+    fn an_independent_authored_closure_can_be_selected_without_a_source_import() {
+        let (user, authored) = loads(USER);
+        let pin = checked_lower(&authored).unwrap().packages[0].closure_hash;
+        let program = prepare_with_authored_slot(
+            &user,
+            &authored,
+            AuthoredSlot {
+                slot: ("main.ratio", "verify"),
+                harness: ("main.ratio", "candidate"),
+                closure_hash: pin,
+            },
+            names::Limits::default(),
+        ).unwrap();
+        let host = Arc::new(interp::scripted::ScriptedHost::new("turn", Scope::session()));
+        host.load(&program);
+        let session = host.session();
+        let eval = interp::evaluate_with(
+            Arc::clone(&program),
+            program.find_root("main.ratio", "main").unwrap(),
+            Vec::new(),
+            interp::Limits::default(),
+            interp::CancelToken::new(),
+            &session,
+            Arc::clone(&host) as Arc<dyn Host>,
+        ).unwrap();
+        let interp::Outcome::Returned(value) = interp::block_on(eval).outcome else {
+            panic!("selected authored harness did not return");
+        };
+        assert_eq!(interp::to_json_text(&program, &value), r#""authored:input""#);
+        assert!(host.opened().iter().any(|path| path.starts_with("turn/candidate@")));
+
+        let direct_import = USER.replace("import std:shared", "import std:shared\nimport authored:session/candidate");
+        assert!(!loads(&direct_import).0.is_clean());
+    }
+
+    #[test]
+    fn admission_refuses_a_stale_pin_and_a_mismatched_signature() {
+        let (user, authored) = loads(USER);
+        let resolve = |harness, closure_hash| {
+            prepare_with_authored_slot(
+                &user,
+                &authored,
+                AuthoredSlot {
+                    slot: ("main.ratio", "verify"),
+                    harness: ("main.ratio", harness),
+                    closure_hash,
+                },
+                names::Limits::default(),
+            )
+        };
+        assert!(matches!(resolve("candidate", [0; 32]), Err(SlotAdmissionError::WrongCandidate)));
+        let pin = checked_lower(&authored).unwrap().packages[0].closure_hash;
+        assert!(matches!(
+            resolve("wrong", pin),
+            Err(SlotAdmissionError::Selection(interp::SlotSelectionError::IncompatibleHarness))
+        ));
+    }
+
+    #[test]
+    fn admission_refuses_a_conflicting_shared_dependency() {
+        let (user, _) = loads(USER);
+        let (_, authored) =
+            loads_with_shared(USER, "pub fn echo(input: Str) -> Str { \"different\" }");
+        let pin = checked_lower(&authored).unwrap().packages[0].closure_hash;
+        assert!(matches!(
+            prepare_with_authored_slot(
+                &user,
+                &authored,
+                AuthoredSlot {
+                    slot: ("main.ratio", "verify"),
+                    harness: ("main.ratio", "candidate"),
+                    closure_hash: pin,
+                },
+                names::Limits::default(),
+            ),
+            Err(SlotAdmissionError::Composition(names::CompositionError::ConflictingModule))
+        ));
+    }
+}
