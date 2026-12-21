@@ -141,6 +141,7 @@ fn generate_as_preserves_prompt_order_and_returns_a_typed_region() {
                 assert_eq!((*width, *height), (1, 1));
                 Some(sha256.as_str())
             }
+            ImageCallPart::Redacted => panic!("an unlabelled prompt part was redacted"),
         })
         .collect();
     assert_eq!(ordered, [CUES[0], &ids[0], CUES[1], &ids[1], CUES[2]]);
