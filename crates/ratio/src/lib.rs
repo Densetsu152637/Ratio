@@ -114,6 +114,8 @@ pub use ratio_eval::prompt::{Rendered, render_prompt};
 pub use ratio_ir::texts;
 pub use ratio_ir::texts::{ConstText, TextKind, constant_texts};
 
+pub mod vision;
+
 /// Stage 23 (Ratio's part): the built-in packages `std:<name>` embedded from `std/`, and the
 /// registry a loader takes for them.
 pub mod builtin;
