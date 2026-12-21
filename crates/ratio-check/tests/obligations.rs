@@ -686,7 +686,7 @@ fn checked_token_requires_the_matching_proof_type_and_no_replacement_operand() {
 
 #[cfg(feature = "r6-token-pilot")]
 #[test]
-fn write_requires_a_token_from_the_success_path() {
+fn checked_token_write_requires_the_success_path() {
     for (case, rejected, accepted) in [
         (
             "write after checking without extracting a successful token",
