@@ -6,10 +6,10 @@ use std::time::Instant;
 
 use ratio_eval::frame::{Card, FrameCtx, Location};
 use ratio_eval::host::{
-    ApprovalRequest, ChatRequest, ConvId, ConvSelector, CountMethod, Countable, Digest, EffectCtx,
-    FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest,
-    ModelResponse, NoHost, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
-    Usage,
+    ApprovalRequest, CancelOutcome, ChatRequest, ConvId, ConvSelector, CountMethod, Countable,
+    Digest, EffectCtx, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
+    ModelRequest, ModelResponse, NoHost, Operation, RatioEvent, TokenCount, ToolClass, ToolInvocation,
+    ToolOutcome, Usage,
 };
 use ratio_eval::{Labels, Value};
 
@@ -52,14 +52,18 @@ impl Host for AdmissionHost {
     fn generate(
         self: Arc<Self>,
         frame: FrameCtx,
-        _: EffectCtx,
+        effect: EffectCtx,
         request: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         assert_eq!(request.max_tokens, Some(50));
         self.flights.fetch_add(1, Ordering::Relaxed);
         let release = Waker::from(Arc::clone(&self.releases));
         assert!(frame.ledgers.register_waker(frame.ledgers.releases(), &release));
-        Box::pin(poll_fn(move |_| {
+        Box::pin(poll_fn(move |context| {
+            effect.cancel.register(context.waker());
+            if effect.cancel.is_cancelled() {
+                return Poll::Ready(Err(HostError::Cancelled(CancelOutcome::Aborted)));
+            }
             if !self.reply_allowed.load(Ordering::Relaxed) {
                 return Poll::Pending;
             }
