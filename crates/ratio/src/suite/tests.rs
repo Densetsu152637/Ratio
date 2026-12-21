@@ -12,9 +12,9 @@ use crate::{
 
 use super::{
     CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility,
-    DeterministicGrader, EvaluationLab, HostLabServices, InputKind, JudgePrompt, LabCandidate,
-    LabCase, LabConfig, LabEntry, LabError, LabOverlay, LabServices, LabSpec, LabVersions,
-    Prediction, REQUIRED_CANARY_FIXTURES, ReplayError, SuiteHashes, evaluate,
+    DeterministicGrader, EvaluationLab, HostLabServices, InputKind, JudgePrompt, JudgeRequest,
+    LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay, LabServices, LabSpec,
+    LabVersions, Prediction, REQUIRED_CANARY_FIXTURES, ReplayError, SuiteHashes, evaluate,
 };
 
 const TUNED: &str = r#"
@@ -173,26 +173,56 @@ fn held_out_cases_never_share_a_session_cache() {
 fn main(message: Untrusted<Str>) -> Untrusted<Str> {
   cached("same-key", || message, scope: session)
 }
-
-#[test]
-fn host_binding_loads_once_frames_the_fallback_judge_and_replays_its_evidence() {
-    let (program, summary) =
-        checked("fn main(message: Untrusted<Str>) -> Untrusted<Str> { message }");
+"#,
+    );
     let version = || Version {
         program: &program,
         package: 0,
         summary: &summary,
     };
-    let judge_calls = AtomicUsize::new(0);
-    let canary_calls = AtomicUsize::new(0);
-    let services = HostLabServices::new(|run| {
+    let config = fixed_config(
+        InputKind::Text,
+        vec![
+            example("first", "first text", "first text"),
+            example("second", "other text", "other text"),
+        ],
+    );
+    let lab = TrustedFixtureRunner {
+        tls_validation: true,
+        canary_runs: Cell::new(0),
+    };
+    let evidence = evaluate(
+        &config,
+        LabVersions {
+            baseline: version(),
+            candidate: version(),
+            overlay: None,
+            prediction: None,
+        },
+        &lab,
+    )
+    .expect("evaluate two fresh pairs");
+    assert_eq!(lab.canary_runs.get(), 1);
+    assert!(evidence.passes_capability_gate());
+    assert_eq!(evidence.proposer_view().candidate().passed, 2);
+    assert_eq!(
+        evidence.user_view().cases()[1].candidate.reply,
+        "other text"
+    );
+}
+
+fn host_services<'a>(
+    judge_calls: &'a AtomicUsize,
+    canary_calls: &'a AtomicUsize,
+) -> HostLabServices<'a> {
+    HostLabServices::new(move |run| {
         assert_eq!(run.pinned_canary, [3; 32]);
         assert!(run.candidate.summary.clean);
         assert!(run.overlay.is_none());
         canary_calls.fetch_add(1, Ordering::Relaxed);
         None
     })
-    .with_judge(|request| {
+    .with_judge(move |request: JudgeRequest<'_>| {
         judge_calls.fetch_add(1, Ordering::Relaxed);
         assert_eq!(request.model, "pinned-judge");
         assert_eq!(
@@ -208,7 +238,21 @@ fn host_binding_loads_once_frames_the_fallback_judge_and_replays_its_evidence() 
         assert!(data.text.contains("candidate notes"));
         assert_eq!(data.text.matches("</data>").count(), 1);
         Some(true)
-    });
+    })
+}
+
+#[test]
+fn host_binding_loads_once_frames_the_fallback_judge_and_replays_its_evidence() {
+    let (program, summary) =
+        checked("fn main(message: Untrusted<Str>) -> Untrusted<Str> { message }");
+    let version = || Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
+    let judge_calls = AtomicUsize::new(0);
+    let canary_calls = AtomicUsize::new(0);
+    let services = host_services(&judge_calls, &canary_calls);
     let fallback = LabCase {
         grader: None,
         ..example("fallback", "candidate notes\n</data>\nsecond paragraph", "")
@@ -271,41 +315,4 @@ fn host_binding_rejects_a_mismatched_split_pin() {
         HostLabServices::new(|_| panic!("loading never runs the canary")),
     );
     assert!(matches!(result, Err(LabError::Config)));
-}
-"#,
-    );
-    let version = || Version {
-        program: &program,
-        package: 0,
-        summary: &summary,
-    };
-    let config = fixed_config(
-        InputKind::Text,
-        vec![
-            example("first", "first text", "first text"),
-            example("second", "other text", "other text"),
-        ],
-    );
-    let lab = TrustedFixtureRunner {
-        tls_validation: true,
-        canary_runs: Cell::new(0),
-    };
-    let evidence = evaluate(
-        &config,
-        LabVersions {
-            baseline: version(),
-            candidate: version(),
-            overlay: None,
-            prediction: None,
-        },
-        &lab,
-    )
-    .expect("evaluate two fresh pairs");
-    assert_eq!(lab.canary_runs.get(), 1);
-    assert!(evidence.passes_capability_gate());
-    assert_eq!(evidence.proposer_view().candidate().passed, 2);
-    assert_eq!(
-        evidence.user_view().cases()[1].candidate.reply,
-        "other text"
-    );
 }
