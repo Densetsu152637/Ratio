@@ -1551,8 +1551,8 @@ impl ScriptedHost {
 }
 
 impl Host for ScriptedHost {
-    fn supports_images(&self, _: &FrameCtx, _: &ModelRef) -> bool {
-        self.images.load(Ordering::SeqCst)
+    fn supports_images(&self, _: &FrameCtx, model: &ModelRef) -> bool {
+        self.images.load(Ordering::SeqCst) && lock(&self.st).cards.contains_key(&*model.0)
     }
 
     fn stream(

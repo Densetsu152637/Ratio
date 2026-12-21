@@ -57,6 +57,7 @@ impl ModelMedia {
 impl ScriptedHost {
     /// Opts into image dispatch and the mock image tokenizer for this host.
     ///
+    /// The capability query reports support for registered models only.
     /// The synthetic tokenizer charges eight tokens per image and one token per four text
     /// bytes, rounded up for the full prompt.
     pub fn enable_images(&self) -> &Self {
@@ -151,9 +152,9 @@ pub(super) fn scripted_input_tokens(rendered: &Rendered) -> u64 {
 mod tests {
     use super::*;
     use crate::driver::block_on;
-    use crate::frame::{Scope, stack::FrameStack};
+    use crate::frame::{Card, Location, Scope, stack::FrameStack};
     use crate::heap::Heap;
-    use crate::host::{CountMethod, Countable, Host};
+    use crate::host::{CountMethod, Countable, Host, ModelCard};
     use crate::labels::Labels;
     use crate::prompt::{Message, Role};
     use crate::value::Value;
@@ -192,6 +193,12 @@ mod tests {
         let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
         let frame = FrameStack::new(&host.session(), 100).top().ctx.clone();
         let model = ModelRef(Arc::from("fixture"));
+        host.card(ModelCard {
+            name: Arc::clone(&model.0),
+            location: Location::Local,
+            card: Card::default(),
+        });
+        let unknown = ModelRef(Arc::from("unknown"));
         let what = Countable::Rendered(Arc::new(image_prompt()));
         let count = || {
             block_on(Arc::clone(&host).count_image_tokens(
@@ -205,6 +212,7 @@ mod tests {
         assert!(matches!(count(), Err(HostError::Unsupported { .. })));
         host.enable_images();
         assert!(host.supports_images(&frame, &model));
+        assert!(!host.supports_images(&frame, &unknown));
         let result = count().unwrap();
         assert_eq!(result.method, CountMethod::Exact);
         assert_eq!(result.tokens, 10);
