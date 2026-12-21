@@ -159,6 +159,25 @@ impl TapeHost {
         self.consume_all("honoured", key, |_| true);
     }
 
+    pub(super) fn consume_discarded_answer(&self, req: &EffectRequest) -> Result<(), String> {
+        let key = req.key().to_string();
+        let loaded = self.loaded().filter(|_| self.resuming())
+            .ok_or_else(|| format!("the tape has no resume prefix for `{key}`"))?;
+        if !loaded.ended.get(&key).is_some_and(|(kind, _)| kind == "drained") {
+            return Err(format!("the tape has no drained outcome for `{key}`"));
+        }
+        let entry = loaded.entries.get(&key)
+            .ok_or_else(|| format!("the tape has no drained answer for `{key}`"))?;
+        let (builtin, args) = super::digest_args(req, &self.options().redaction_key);
+        let labelled = args.iter().any(|(_, value)| crate::sink::check(value).is_err());
+        let digest = self.digest(&super::codec::request_text(&builtin, &args), labelled);
+        if digest != entry.req {
+            return Err(format!("the drained request at `{key}` differs from the tape"));
+        }
+        self.consume_answer(loaded, &key);
+        Ok(())
+    }
+
     pub(super) fn check_resume_answer(
         &self,
         req: &EffectRequest,
@@ -262,9 +281,7 @@ impl TapeHost {
         ) {
             return None;
         }
-        lock(&resume.cursor)
-            .buffer
-            .push(Event::Honoured { key: named });
+        lock(&resume.cursor).record_honour(loaded, named);
         Some(answer)
     }
 

@@ -1801,6 +1801,20 @@ pub trait Tape: Send + Sync {
         false
     }
 
+    /// Peeks at a call's recorded terminal outcome without consuming it.
+    fn prefix_end_outcome(&self, key: &str) -> Option<String> {
+        let _ = key;
+        None
+    }
+
+    /// Consumes a verified drained result without delivering it to the program.
+    ///
+    /// # Errors
+    /// Returns an error if the tape has no drained result or the request does not match.
+    fn consume_prefix_discarded_answer(&self, req: &EffectRequest) -> Result<(), String> {
+        Err(format!("the tape has no drained answer for `{}`", req.key()))
+    }
+
     /// Peeks at a reservation's recorded completion without consuming it.
     fn prefix_completed(&self, key: &str) -> Option<Amounts> {
         let _ = key;
@@ -3409,6 +3423,17 @@ impl Tape for TapeHost {
 
     fn prefix_reparented(&self, key: &str) -> bool {
         self.resume_open(key).is_some_and(|call| call.reparented)
+    }
+
+    fn prefix_end_outcome(&self, key: &str) -> Option<String> {
+        if !self.resuming() {
+            return None;
+        }
+        self.loaded()?.ended.get(key).map(|(outcome, _)| outcome.clone())
+    }
+
+    fn consume_prefix_discarded_answer(&self, req: &EffectRequest) -> Result<(), String> {
+        self.consume_discarded_answer(req)
     }
 
     fn prefix_completed(&self, key: &str) -> Option<Amounts> {

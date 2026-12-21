@@ -142,3 +142,103 @@ fn ended_check_consumes_every_reparent_for_the_effect() {
     tape.check_ended(&effect).unwrap();
     assert_eq!(tape.first_unreached(), None);
 }
+
+#[test]
+fn a_fresh_vouch_after_a_second_cut_keeps_one_honour_marker() {
+    let ir = ratio_ir::IR_VERSION;
+    let seed = "0".repeat(64);
+    let mut text = format!(
+        r#"{{"tape":10,"ir":{ir},"mode":"default","headless":false,"seed":"{seed}"}}
+{{"seq":1,"ev":"issue","key":"{KEY}","b":"session.request_approval"}}
+{{"e":"{KEY}","q":"digest","v":["b",true]}}"#,
+    );
+    for (marker, us) in [(2, 1), (4, 2)] {
+        let prefix = crate::tape::prefix::load_prefix(&text, RecordMode::Default).unwrap();
+        let mut cursor = PrefixCursor::new(&text, &prefix.loaded);
+        cursor.record_honour(&prefix.loaded, KEY.to_owned());
+        cursor.consume_event(&prefix.loaded, "issue", KEY, |_| true);
+        cursor.consume_entry(&prefix.loaded, KEY);
+        assert_eq!(cursor.first_unreached(), None);
+        text.push('\n');
+        text.push_str(&Event::Resume { us }.to_j(marker).text());
+        for (offset, event) in cursor.buffer.into_iter().enumerate() {
+            text.push('\n');
+            text.push_str(&event.to_j(marker + offset as u64 + 1).text());
+        }
+    }
+    assert_eq!(text.matches(r#""ev":"honoured""#).count(), 1);
+    text.push_str(&format!("\n{{\"end\":\"{seed}\"}}"));
+    let loaded = crate::tape::load(&text).unwrap();
+    assert!(
+        crate::tape::verify(
+            &loaded,
+            &mut std::collections::HashMap::new(),
+            crate::tape::prefix::Verification::Complete,
+        )
+        .is_ok()
+    );
+}
+
+
+#[test]
+fn discarded_drain_requires_original_request_and_consumes_the_entry() {
+    use crate::Value;
+    use crate::tape::RecordOptions;
+    use crate::frame::{FrameKind, FrameOrigin, Ledgers, Scope, Settings};
+
+    let scope = Scope::session();
+    let (ledgers, node) = Ledgers::new(scope.budget, scope.width.max(1));
+    let frame = FrameCtx {
+        origin: FrameOrigin::Session,
+        path: Arc::from("turn"),
+        parent: None,
+        kind: FrameKind::Entry,
+        harness: Arc::from("turn"),
+        scope: Arc::new(scope),
+        ledgers,
+        node,
+        settings: Arc::new(Settings::default()),
+        main_system: None,
+    };
+    let mut req = EffectRequest {
+        builtin: Arc::from("context.pending"),
+        args: vec![Some(Value::int(3))],
+        site: ([0; 32], 1),
+        loc: ratio_ir::Loc::default(),
+        frame,
+        branch: String::new(),
+        occurrence: 0,
+        in_defer: false,
+        model: None,
+        ratio_tools: Vec::new(),
+    };
+    let recording = TapeHost::record(Arc::new(NoHost), RecordOptions::new([1; 32]).unwrap());
+    recording.turn_start([0; 32], &req.frame);
+    recording.record(Event::Issue { key: KEY.into(), builtin: req.builtin.to_string() });
+    let answer = Value::int(9);
+    let digest = recording.value_digest(&answer);
+    recording.answered(&req, &Ok(answer)).unwrap();
+    recording.record(Event::Ended { key: KEY.into(), outcome: "drained".into(), digest: Some(digest) });
+
+    let resumed = TapeHost::resume(
+        Arc::new(NoHost),
+        &recording.tape(),
+        ResumeOptions {
+            redaction_key: [1; 32],
+            mode: RecordMode::Default,
+            since_start: Duration::ZERO,
+            limit: None,
+            permute: None,
+        },
+        Arc::new(Unused),
+        Arc::new(Unused),
+    ).unwrap();
+    assert_eq!(resumed.prefix_end_outcome(KEY).as_deref(), Some("drained"));
+    resumed.check_ended(&req.key()).unwrap();
+    req.builtin = Arc::from("agents.join");
+    assert!(resumed.consume_prefix_discarded_answer(&req).is_err());
+    assert!(resumed.first_unreached().is_some());
+    req.builtin = Arc::from("context.pending");
+    resumed.consume_prefix_discarded_answer(&req).unwrap();
+    assert_eq!(resumed.first_unreached(), None);
+}

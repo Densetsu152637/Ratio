@@ -111,6 +111,18 @@ impl PrefixCursor {
         true
     }
 
+    /// Records a freshly vouched approval, preserving its earlier audit marker if present.
+    pub(super) fn record_honour(&mut self, loaded: &Loaded, key: String) {
+        if self.sequence(loaded, "honoured", &key).is_some() {
+            self.consume_event(loaded, "honoured", &key, |_| true);
+        } else if !self.buffer.iter().any(|event| {
+            matches!(event,
+            Event::Honoured { key: buffered } if buffered == &key)
+        }) {
+            self.buffer.push(Event::Honoured { key });
+        }
+    }
+
     pub(super) fn consume_index(&mut self, kind: &'static str, key: &str, index: usize) {
         if let Some((line, _)) = self
             .events
