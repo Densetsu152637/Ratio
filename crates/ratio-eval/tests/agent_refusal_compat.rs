@@ -188,25 +188,22 @@ fn main() -> Bool { true }
 fn reply_digest() -> Untrusted<Str> { hash.blake3("ok:true") }
 "#,
     );
-    let untaped = support::run_with(&program, "main", vec![], Limits::default());
     let digest = support::run_with(&program, "reply_digest", vec![], Limits::default());
     let Outcome::Returned(digest) = digest.outcome else {
         panic!("the fixture's reply digest must return");
     };
 
-    // The header, step total and reply footer use the R-27 layout from before
-    // agent refusals. Supply the step count and digest without a tape writer.
+    // An effect-free root turn writes only its header and reply footer. The
+    // header carries the clamped evaluation limit as its step cap.
     let text = format!(
         concat!(
             r#"{{"tape":10,"ir":2,"mode":"default","headless":false,"#,
-            r#""seed":"{seed}","root":"turn","caps":{{}},"width":16}}"#,
-            "\n",
-            r#"{{"seq":1,"ev":"steps","branch":"turn","steps":{steps}}}"#,
+            r#""seed":"{seed}","root":"turn","caps":{{"steps":{step_cap}}},"width":16}}"#,
             "\n",
             r#"{{"end":"{end}"}}"#,
         ),
         seed = "00".repeat(32),
-        steps = untaped.steps,
+        step_cap = Limits::default().clamped().steps,
         end = digest.as_text().expect("reply digest text"),
     );
     let fresh = host();
