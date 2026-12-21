@@ -690,37 +690,37 @@ fn checked_token_write_requires_the_success_path() {
     for (case, rejected, accepted) in [
         (
             "write after checking without extracting a successful token",
-            r"
+            r#"
   let checked = r6_token.check_write(file, content)
   let _ = r6_token.write(checked)
-",
-            r"
+"#,
+            r#"
   let checked = r6_token.check_write(file, content)
   if let token = checked {
     let _ = r6_token.write(token)
   }
-",
+"#,
         ),
         (
             "an unrelated boolean does not establish check success",
-            r"
+            r#"
   let checked = r6_token.check_write(file, content)
   if allowed {
     let _ = r6_token.write(checked)
   }
-",
-            r"
+"#,
+            r#"
   let checked = r6_token.check_write(file, content)
   if allowed {
     if let token = checked {
       let _ = r6_token.write(token)
     }
   }
-",
+"#,
         ),
         (
             "handling failure does not establish check success",
-            r"
+            r#"
   let checked = r6_token.check_write(file, content)
   if let token = checked {
     let _ = r6_token.write(token)
@@ -728,15 +728,15 @@ fn checked_token_write_requires_the_success_path() {
     let _ = "check failed"
     let _ = r6_token.write(checked)
   }
-",
-            r"
+"#,
+            r#"
   let checked = r6_token.check_write(file, content)
   if let token = checked {
     let _ = r6_token.write(token)
   } else {
     let _ = "check failed"
   }
-",
+"#,
         ),
     ] {
         let wrap =
