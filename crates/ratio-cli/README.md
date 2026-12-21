@@ -18,6 +18,9 @@ cargo run -p ratio-cli -- check harness.ratio      # without installing
 
 ```text
 ratio check [--json] <path>...  Check .ratio packages: parse, names, types and taint
+ratio lint [options] <path>...  Lint packages; `ratio help lint` lists options
+ratio lint --explain model_stated_gate
+                                Explain the model_stated_gate rule
 ratio test [options] <path> | --std <folder or name>
                                 Run a package's `test` blocks against the testing host
 ratio eval [options] <suite.json>
