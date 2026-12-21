@@ -223,6 +223,7 @@ impl Scheduler {
         if !matches!(self.tasks[id].state, State::CacheWait) {
             return self.deliver_replay(id);
         }
+        self.consume_resume_cancellation(id, due);
         self.leave_wait(id);
         if due == 0 {
             self.tasks[id].cancelled = true;
