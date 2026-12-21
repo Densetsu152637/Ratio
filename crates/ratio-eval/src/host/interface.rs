@@ -1,0 +1,275 @@
+//! The methods an embedding host supplies to the interpreter.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use super::{
+    ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, Digest, EffectCtx, FrameOutcome,
+    HostError, HostFuture, Labelled, ModelCard, ModelRef, ModelRequest, ModelResponse, ModelStream,
+    Operation, RatioEvent, StreamEnd, StreamItem, TokenCount, ToolClass, ToolInvocation, ToolOutcome,
+    WallClock,
+};
+use crate::frame::FrameCtx;
+use crate::labels::Labels;
+use crate::value::Value;
+
+/// The host: everything outside the interpreter (chapter 10).
+///
+/// The asynchronous methods return futures that borrow nothing ([`HostFuture`]); take what
+/// you need from `self` (an `Arc`) and the arguments into the future. Every request carries
+/// the frame it is made in ([`FrameCtx`]): a host checks its scope against **its own record**
+/// of the frame (by [`FrameCtx::path`]), never trusting it to be narrow.
+pub trait Host: Send + Sync + 'static {
+    // ---- models ----
+
+    /// A model call (`model.generate` and the other single-request built-ins).
+    fn generate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>>;
+
+    /// A streamed model call (`model.stream`). The default answers through [`Host::generate`]
+    /// and yields the whole reply as one delta.
+    fn stream(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn ModelStream> {
+        Box::new(Whole {
+            fut: Some(self.generate(frame, cx, req)),
+            end: None,
+        })
+    }
+
+    /// Embeddings of each text.
+    fn embed(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        texts: Vec<Labelled<String>>,
+        model: Option<ModelRef>,
+    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>>;
+
+    /// Counts the input tokens of `what` for `model` (asynchronously: an exact tokenizer may
+    /// be), and says how ([`TokenCount::method`]). Equal input and model give an equal count.
+    ///
+    /// Two callers, told apart by `cx`:
+    ///
+    /// - **A program's count** (`model.count_tokens`): an input-bearing effect with its own
+    ///   key, `Some(cx)`; the tape records it as a `count` entry and a replay answers it from
+    ///   there after checking its digest (of the model and what is counted).
+    /// - **Admission's count** of a model call's input: `None`. It is the call's, has no effect
+    ///   of its own and is never recorded (the admission's recorded input stands for it); a
+    ///   replay never asks it. A failure is the model call's error.
+    ///
+    /// **Host contract:** a host never sends labelled input off the machine to count it (to a
+    /// remote tokenizer or a provider's counting endpoint), whatever carries it: a labelled
+    /// `Countable` here, or a labelled conversation counted through [`Host::operate`]
+    /// (`model.count_tokens` of a conversation, `context.tokens`): it counts it locally, with
+    /// method `Calibrated` or `Estimated`. The guard refuses, before the host sees it
+    /// (`Denied { by: secrecy }`), every typed count of a secret for a hosted model (a
+    /// program's and admission's) and `model.count_tokens` of a labelled conversation for one;
+    /// `context.tokens` is held by this contract alone.
+    fn count_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>>;
+
+    /// The card of a model: its location, maximum output, window and prices.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for an unknown model.
+    fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError>;
+
+    // ---- tools ----
+
+    /// A tool call. The host checks the frame's scope and the secrecy flag before its own
+    /// checks, bounds the call by the deadline and honours the token by the tool's class.
+    fn call_tool(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        call: ToolInvocation,
+    ) -> HostFuture<Result<ToolOutcome, HostError>>;
+
+    /// A tool's cancellation class (an unlisted tool is [`ToolClass::UNLISTED`]; a server's
+    /// own read-only claim never makes a tool `abort`).
+    fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass;
+
+    /// Whether the host offers Ratio tools (`HOST_API_VERSION` 7, R-HL/S1): it sends each
+    /// [`ChatRequest::ratio_tools`] spec to the model beside the engine's tools, and answers a
+    /// dispatch that carries `answered` results ([`ToolInvocation::answered`]) by appending them
+    /// for their calls without running them. A program that declares a tool is refused at load
+    /// by a host that does not (`StartError::RatioTools`). A host that wraps another answers
+    /// as the inner one does.
+    fn offers_ratio_tools(&self) -> bool {
+        false
+    }
+
+    /// Whether `path` matches `ratio.secret_paths` (a write of secret content to such a path
+    /// is not a sink, chapter 03).
+    fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool;
+
+    /// The labels the host's source rules give a call's result (`ratio.secret_paths`, secret
+    /// commands, private memory): a replay adds them to the recorded labels, so a tape
+    /// recorded under weaker secrecy settings cannot launder a value the current ones label.
+    fn source_labels(&self, frame: &FrameCtx, builtin: &str, args: &[(Arc<str>, Value)]) -> Labels;
+
+    // ---- conversations ----
+
+    /// A conversation handle.
+    ///
+    /// # Errors
+    ///
+    /// When the frame has no such conversation.
+    fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError>;
+
+    /// The head of a conversation's chained digest, `d(k) = H(d(k−1), H(message k with its
+    /// labels))` (chapter 01), in O(1).
+    ///
+    /// # Errors
+    ///
+    /// When the conversation does not exist.
+    fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError>;
+
+    /// The labels of a conversation (chapter 03: a conversation holding a labelled message is
+    /// labelled, and a call on it is a sink as if its whole content were secret). The guard
+    /// refuses a call on a labelled conversation to a hosted model.
+    ///
+    /// # Errors
+    ///
+    /// When the conversation does not exist (the guard then treats it as labelled).
+    fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<Labels, HostError>;
+
+    /// A model call on a conversation.
+    fn chat(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        req: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>>;
+
+    // ---- frames ----
+
+    /// A frame opens below `parent`: the host verifies, against its own record of the parent
+    /// (looked up by `parent.path`, never from `parent.scope`), that `child.scope` is within
+    /// it in every dimension (`frame::check_within`), and records the child.
+    ///
+    /// **The kind is checked through `child.origin`**, filled by Ratio from the program's IR
+    /// and consistent with `child.kind`; a host verifies it against its own knowledge:
+    ///
+    /// - [`FrameOrigin::Harness`](crate::frame::FrameOrigin::Harness): a harness the host loaded
+    ///   (its package, the package's IR hash and the harness's key), named as its key says;
+    /// - [`FrameOrigin::Block`](crate::frame::FrameOrigin::Block): a `with` site the host loaded
+    ///   (`Prepared::loaded().blocks`), so a harness call passed off as a block fails whatever
+    ///   node of a loaded package it claims;
+    /// - [`FrameOrigin::Entry`](crate::frame::FrameOrigin::Entry): only the entry the host itself
+    ///   started for this session, once, at the session's path; its record goes on top of the
+    ///   session's and never replaces it, and closing it never closes the session's;
+    /// - [`FrameOrigin::Session`](crate::frame::FrameOrigin::Session) is never opened.
+    ///
+    /// The path, too: one live frame per path (the entry the host started, on its session's record, excepted), and a child's path is its parent's followed by exactly one element: any branch elements (`c<site>#<occurrence>.b<index>`), then `<harness>@s<site>#<occurrence>` naming the frame's harness, a block's site being its origin's.
+    ///
+    /// **A documented residual (in the scope of stage 24's review):** which open frame an
+    /// effect belongs to is still Ratio's word. The host finds a call's scope by its frame's
+    /// path, and Ratio says which path a call is made in; a Ratio bug that made a call in one
+    /// open frame under another's path would give it that frame's scope (never a scope wider
+    /// than some frame the host opened and checked). The ledger handle and node (the host keeps
+    /// its own budgets) and the settings (the host applies its own policy) carry no authority.
+    /// The contract suite checks every case above, the consistent forgeries included.
+    ///
+    /// # Errors
+    ///
+    /// `Denied { by: attenuation }` for a child not within its parent.
+    fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError>;
+
+    /// A frame closed.
+    fn close_frame(&self, frame: &FrameCtx, outcome: FrameOutcome);
+
+    // ---- the engine: agents, memory, session, context, eval, time ----
+
+    /// An engine operation (see [`Operation`]).
+    fn operate(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>>;
+
+    /// Asks the user. For `declassify` the answer is only whether they agreed: the
+    /// interpreter itself removes the labels, from the argument alone.
+    fn approve(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ApprovalRequest,
+    ) -> HostFuture<Result<bool, HostError>>;
+
+    // ---- recorded, authority-free ----
+
+    /// The monotonic clock deadlines are measured on.
+    fn now(&self) -> Instant;
+
+    /// The wall clock (`time.now`, `time.since`, `time.today`; stage 11b): UTC microseconds
+    /// since the Unix epoch and the local zone's offset. Every reading is recorded on the tape
+    /// and a replay takes the recorded one, so it carries no authority. The default reads the
+    /// system clock, in UTC.
+    fn wall_clock(&self) -> WallClock {
+        WallClock::system()
+    }
+
+    /// The turn's random seed, drawn once per turn and recorded.
+    fn seed(&self) -> [u8; 32];
+
+    /// A future that resolves at `at` (the scheduler's timeouts; there is no runtime here).
+    fn timer(&self, at: Instant) -> HostFuture<()>;
+
+    /// An output-only event. A host refuses a labelled `session.emit` from the secrecy flag
+    /// (a sink) and redacts labelled logs, traces and streams.
+    ///
+    /// # Errors
+    ///
+    /// `Denied { by: secrecy }` for a secret at a sink.
+    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError>;
+}
+
+/// The stream [`Host::stream`]'s default gives: the whole reply as one delta.
+struct Whole {
+    fut: Option<HostFuture<Result<ModelResponse, HostError>>>,
+    end: Option<StreamEnd>,
+}
+
+impl ModelStream for Whole {
+    fn poll_next(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<StreamItem> {
+        if let Some(end) = self.end.take() {
+            return std::task::Poll::Ready(StreamItem::End(end));
+        }
+        let Some(fut) = &mut self.fut else {
+            return std::task::Poll::Pending;
+        };
+        match fut.as_mut().poll(cx) {
+            std::task::Poll::Pending => std::task::Poll::Pending,
+            std::task::Poll::Ready(r) => {
+                self.fut = None;
+                std::task::Poll::Ready(match r {
+                    Ok(resp) => {
+                        self.end = Some(StreamEnd {
+                            usage: resp.usage,
+                            finish: resp.finish,
+                        });
+                        StreamItem::Delta(resp.text)
+                    }
+                    Err(e) => StreamItem::Failed(e, None),
+                })
+            }
+        }
+    }
+}
