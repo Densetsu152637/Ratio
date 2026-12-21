@@ -224,8 +224,12 @@ Rules:
   calls the host. The driver must record the write-ahead line before it creates the host future,
   which is the order today for `admit`; `issue` is placed the same way, for approvals and counts
   as for operations.
-- A sink error or reaching the size limit makes `resumable()` false; the turn continues exactly
-  as today. A host with an unresumable turn reports a restart as today (turn failed).
+- A sink error or reaching the size limit makes `resumable()` false. Recording continues in
+  memory, preserving the ordinary fallback. If a durable recorder was configured, or a staged
+  resume has switched to a streaming sink, the driver must also refuse any fresh private
+  `BEGIN`, locked model generation, or `COMMIT` after the sink is lost or truncated, before
+  invoking its host or model. This remains required if the host has not yet invalidated the turn.
+  A host still rejects resume after sink loss; an in-memory tape does not restore resumability.
 - `RecordOptions` stays `Copy`; the sink is a constructor argument, so the change is additive.
 
 Durability level is the sink's: process-crash durability (the line is in the operating system)
