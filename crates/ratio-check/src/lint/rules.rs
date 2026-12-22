@@ -16,6 +16,8 @@ use super::{
     Ground, SECRET_INSTANCE, St, bare, callback_exprs, literal_text, record_field, span_key,
 };
 
+pub(super) mod gate_callbacks;
+
 impl Checker<'_> {
     /// The stated bits of a call's result, checking its inputs on the way: a built-in's
     /// ([`Checker::builtin_stated`]); a declaration's summary at its arguments, after checking
@@ -169,6 +171,9 @@ impl Checker<'_> {
         let sig = call.sig;
         let row = stated::callbacks(module, name);
         let row_params = self.register_row_params(st, call, row);
+        if st.collect {
+            self.record_gate_callback(st, call, (module, name), row);
+        }
         let out = self.default_flow(st, call, &row_params);
         let (mut s, mut q) = self.result_bits(st, call, module, name, out);
         let all_stated = match row {
@@ -654,6 +659,7 @@ impl Checker<'_> {
         model_only: bool,
     ) {
         if st.collect && model_only {
+            st.record_model_guards();
             st.trust.push((
                 span,
                 format!(

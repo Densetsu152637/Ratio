@@ -64,6 +64,9 @@ pub use ratio_ir::{IR_VERSION, LowerError, lower, lower_tests};
 
 /// Stage 6: the core interpreter (the prepared form, values with secrecy labels, the
 /// evaluator of the pure language).
+mod slot_admission;
+pub use slot_admission::{AuthoredSlot, SlotAdmissionError, prepare_with_authored_slot};
+
 pub use ratio_eval as interp;
 pub use ratio_eval::{
     CancelToken, Evaluation, Finished, Labels, Limits, Outcome, Prepared, RtError, Value, block_on,

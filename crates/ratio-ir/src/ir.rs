@@ -136,6 +136,12 @@ pub enum ItemKind {
     },
     /// A prompt template: a function whose body builds a `Prompt`.
     Prompt(Func),
+    /// A checked delegation slot and its default harness (R-HL/R3).
+    Slot {
+        default: ItemId,
+        protocol: String,
+        contract: u32,
+    },
     /// A constant: evaluated once, on first use.
     Const {
         value: Expr,

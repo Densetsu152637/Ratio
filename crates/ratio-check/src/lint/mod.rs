@@ -56,7 +56,7 @@ use crate::analysis::{Effects, Results};
 use crate::check::Checker;
 use crate::diag::Code;
 use crate::stated::{Dep, Flow, StatedSummary};
-use crate::tables::{ItemRef, Key, LocalId, Origin, PatRes};
+use crate::tables::{ItemRef, Key, LocalId, Origin, PatRes, Stated};
 use crate::types::TypeId;
 
 mod arms;
@@ -65,6 +65,7 @@ mod expr;
 mod fixpoint;
 mod funcs;
 mod items;
+mod propagation;
 mod rules;
 mod stmts;
 mod values;
@@ -103,6 +104,28 @@ struct Global {
     gave_up: bool,
 }
 
+/// A guard's existing diagnostic bits and the expressions that make the choice.
+#[derive(Clone, Copy)]
+struct Guard {
+    derived: bool,
+    model_only: bool,
+    subject: Option<Key>,
+    condition: Option<Key>,
+}
+
+impl Guard {
+    fn when((derived, model_only): (bool, bool), condition: Span) -> Self {
+        Self {
+            derived,
+            model_only,
+            subject: None,
+            condition: Some(Key::from(condition)),
+        }
+    }
+}
+
+type ModuleBindings = Vec<(usize, usize, LocalId)>;
+
 /// The lint's state over one item.
 #[allow(
     clippy::struct_excessive_bools,
@@ -113,12 +136,20 @@ struct St<'r> {
     results: &'r Results,
     /// Every binding of the module, by its pattern's span start.
     binds: &'r [(usize, usize, LocalId)],
+    /// Binding tables of all checked modules, for analyzing imported stopping callbacks.
+    module_bindings: &'r [ModuleBindings],
     global: &'r Global,
     /// The module's package, by its first module.
     package: usize,
     derived: HashSet<LocalId>,
     /// The enclosing guards: whether each is derived, and whether it is model-only.
-    guards: Vec<(bool, bool)>,
+    guards: Vec<Guard>,
+    /// The exact guards of sites where this walk reports `C0039` or `C0053`.
+    model_guard_spans: HashSet<Key>,
+    /// Scrutinees exempted by the stated choice rule in the reporting walk.
+    exempt_choices: HashSet<Key>,
+    /// Implicit stated selections reached during the reporting walk.
+    stated_selections: HashSet<Key>,
     changed: bool,
     /// Whether this walk reports (the last one).
     collect: bool,
@@ -143,9 +174,11 @@ struct St<'r> {
     fn_flow: HashMap<LocalId, Flow>,
     /// For each enclosing closure body (and the item's own), what a `return` in it gave.
     returned: Vec<Flow>,
-    /// Whether the statement being walked holds a `?` on a derived `Result`: the
-    /// statements after it are guarded by it).
+    /// A `?` on a derived `Result` in the statement being walked guards later statements.
     propagated: bool,
+    /// Shared source keys for propagation guards, collected only on the reporting walk.
+    propagation_sites: Vec<Key>,
+    propagation_guards: Vec<propagation::PropagationGuard>,
     /// The piped value of each enclosing method stage.
     stages: Vec<Flow>,
     /// The stated bits of each local.
@@ -166,6 +199,17 @@ struct St<'r> {
     cb_params: HashMap<(usize, usize), Vec<(Dep, Dep)>>,
     /// Every expression's flow in the last round, by its span.
     seen: HashMap<Key, Flow>,
+    /// Gate callback results observed in the reporting walk.
+    stated_callbacks: HashMap<Key, Stated>,
+    gate_budget_exhausted: bool,
+    /// Immutable local callback bindings, observed in the reporting walk.
+    gate_bindings: HashMap<LocalId, rules::gate_callbacks::GateValue>,
+    /// Bounded specializations for the side table, isolated from checker diagnostics.
+    gate_memo: rules::gate_callbacks::GateMemo,
+    /// Locals that hold the stopping callback's round record, including immutable aliases.
+    gate_round_records: HashSet<LocalId>,
+    /// Stated guard dependencies at each closure's definition in the reporting walk.
+    gate_definition_choices: HashMap<(usize, usize), Dep>,
     /// Locals bound directly from `think.formalise`, `think.answer_from` or another
     /// quote-making built-in, by `let` or `var`, and which made them: matching on them may be no
     /// stated choice ([`Checker::exempt`]), unless they are reassigned.
@@ -192,18 +236,22 @@ impl<'r> St<'r> {
     fn new(
         module: ModuleId,
         results: &'r Results,
-        binds: &'r [(usize, usize, LocalId)],
+        module_bindings: &'r [ModuleBindings],
         global: &'r Global,
         package: usize,
     ) -> Self {
         St {
             module,
             results,
-            binds,
+            binds: &module_bindings[module.0],
+            module_bindings,
             global,
             package,
             derived: HashSet::new(),
             guards: Vec::new(),
+            model_guard_spans: HashSet::new(),
+            exempt_choices: HashSet::new(),
+            stated_selections: HashSet::new(),
             changed: false,
             collect: false,
             warnings: Vec::new(),
@@ -218,6 +266,8 @@ impl<'r> St<'r> {
             fn_flow: HashMap::new(),
             returned: Vec::new(),
             propagated: false,
+            propagation_sites: Vec::new(),
+            propagation_guards: Vec::new(),
             stages: Vec::new(),
             stated: HashMap::new(),
             changed_s: false,
@@ -227,6 +277,12 @@ impl<'r> St<'r> {
             cb_known: HashSet::new(),
             cb_params: HashMap::new(),
             seen: HashMap::new(),
+            stated_callbacks: HashMap::new(),
+            gate_budget_exhausted: false,
+            gate_bindings: HashMap::new(),
+            gate_memo: rules::gate_callbacks::GateMemo::default(),
+            gate_round_records: HashSet::new(),
+            gate_definition_choices: HashMap::new(),
             exempt: HashMap::new(),
             reassigned: HashSet::new(),
             clean_fields: HashMap::new(),
@@ -236,6 +292,24 @@ impl<'r> St<'r> {
             unsettled: false,
             stated_errors: Vec::new(),
             fn_values: Vec::new(),
+        }
+    }
+
+    /// Records the guards of an actual diagnostic, using their own spans instead of the site.
+    fn record_model_guards(&mut self) {
+        self.model_guard_spans.extend(
+            self.guards
+                .iter()
+                .flat_map(|g| [g.subject, g.condition])
+                .flatten(),
+        );
+        self.record_propagation_guards();
+    }
+
+    /// Exposes choices already tracked by stated flow without changing the flow itself.
+    fn record_selection(&mut self, span: Span, choice: Dep) {
+        if self.collect && choice.is_stated() {
+            self.stated_selections.insert(Key::from(span));
         }
     }
 
@@ -385,7 +459,7 @@ impl Checker<'_> {
             packages: &packages,
         };
         let mut found = Findings::default();
-        let mut exposed: Vec<(usize, Vec<(Key, Flow)>)> = Vec::new();
+        let mut exposed = Vec::new();
         for module in self.checked_modules() {
             let seen = self.lint_module(&cx, module, &mut found);
             exposed.push((module.0, seen));
@@ -395,21 +469,15 @@ impl Checker<'_> {
         self.report_findings(results, found);
     }
 
-    /// Walks every item of `module`, collecting what they report into `found`; returns the
-    /// expressions whose flow is stated, for the side tables.
-    fn lint_module(
-        &self,
-        cx: &WalkCx<'_>,
-        module: ModuleId,
-        found: &mut Findings,
-    ) -> Vec<(Key, Flow)> {
-        let mut seen: Vec<(Key, Flow)> = Vec::new();
+    /// Walks every item of `module`, collecting diagnostics and side-table metadata.
+    fn lint_module(&self, cx: &WalkCx<'_>, module: ModuleId, found: &mut Findings) -> Exposed {
+        let mut exposed = Exposed::default();
         for (index, item) in self.module(module).ast.items.iter().enumerate() {
             let allowed = allows_model_guard(item);
             let st = self.walk(cx, module, index, true);
-            self.collect_item(cx.global, module, st, allowed, found, &mut seen);
+            self.collect_item(cx.global, module, st, allowed, found, &mut exposed);
         }
-        seen
+        exposed
     }
 
     /// Moves what one item's last walk reported into `found`: the warnings and trust sites
@@ -422,7 +490,7 @@ impl Checker<'_> {
         st: St<'_>,
         allowed: bool,
         found: &mut Findings,
-        seen: &mut Vec<(Key, Flow)>,
+        exposed: &mut Exposed,
     ) {
         found
             .errors
@@ -431,6 +499,7 @@ impl Checker<'_> {
             .quotes
             .extend(st.quotes.into_iter().map(|(s, t, k)| (module, s, t, k)));
         if !allowed {
+            exposed.model_guard_spans.extend(st.model_guard_spans);
             found
                 .warnings
                 .extend(st.warnings.into_iter().map(|(s, w)| (module, s, w)));
@@ -466,27 +535,32 @@ impl Checker<'_> {
                 .filter(|(_, f)| f.d)
                 .map(|(k, _)| (module.0, *k)),
         );
-        seen.extend(
+        exposed.stated_callbacks.extend(st.stated_callbacks);
+        exposed.gate_budget_exhausted |= st.gate_budget_exhausted;
+        exposed.exempt_choices.extend(st.exempt_choices);
+        exposed.stated_selections.extend(st.stated_selections);
+        exposed.seen.extend(
             st.seen
                 .into_iter()
                 .filter(|(_, f)| !f.s.is_empty() || !f.q.is_empty()),
         );
     }
 
-    /// Records the stated expressions of each module in its side table.
-    fn expose_stated(&mut self, exposed: Vec<(usize, Vec<(Key, Flow)>)>) {
-        for (m, seen) in exposed {
-            let table = &mut self.tables[m].stated;
-            for (key, f) in seen {
-                table.insert(
-                    key,
-                    crate::tables::Stated {
-                        value: f.s.is_stated(),
-                        quote: f.q.is_stated(),
-                        from_params: f.s.has_params() || f.q.has_params(),
-                    },
-                );
-            }
+    /// Records the lint's findings for downstream consumers of the module side tables.
+    fn expose_stated(&mut self, exposed: Vec<(usize, Exposed)>) {
+        for (m, exposed) in exposed {
+            let table = &mut self.tables[m];
+            table.stated.extend(
+                exposed
+                    .seen
+                    .into_iter()
+                    .map(|(key, flow)| (key, stated(flow))),
+            );
+            table.stated_callbacks.extend(exposed.stated_callbacks);
+            table.gate_budget_exhausted = exposed.gate_budget_exhausted;
+            table.model_guard_spans.extend(exposed.model_guard_spans);
+            table.exempt_choices.extend(exposed.exempt_choices);
+            table.stated_selections.extend(exposed.stated_selections);
         }
     }
 
@@ -534,7 +608,7 @@ impl Checker<'_> {
     }
 
     /// Every binding of each checked module, sorted by its pattern's span.
-    fn all_binds(&self) -> Vec<Vec<(usize, usize, LocalId)>> {
+    fn all_binds(&self) -> Vec<ModuleBindings> {
         (0..self.loaded.modules.len())
             .map(|m| {
                 if !self.checked[m] {
@@ -573,7 +647,7 @@ impl Checker<'_> {
         let mut st = St::new(
             module,
             cx.results,
-            &cx.binds[module.0],
+            cx.binds,
             cx.global,
             cx.packages[module.0],
         );
@@ -641,9 +715,28 @@ impl Checker<'_> {
 struct WalkCx<'r> {
     results: &'r Results,
     /// Every checked module's bindings, by module.
-    binds: &'r [Vec<(usize, usize, LocalId)>],
+    binds: &'r [ModuleBindings],
     global: &'r Global,
     packages: &'r [usize],
+}
+
+/// Analysis findings exposed to downstream consumers for one module.
+#[derive(Default)]
+struct Exposed {
+    seen: Vec<(Key, Flow)>,
+    stated_callbacks: HashMap<Key, Stated>,
+    gate_budget_exhausted: bool,
+    model_guard_spans: HashSet<Key>,
+    exempt_choices: HashSet<Key>,
+    stated_selections: HashSet<Key>,
+}
+
+fn stated(flow: Flow) -> Stated {
+    Stated {
+        value: flow.s.is_stated(),
+        quote: flow.q.is_stated(),
+        from_params: flow.s.has_params() || flow.q.has_params(),
+    }
 }
 
 /// What the walks of every item report, by module.

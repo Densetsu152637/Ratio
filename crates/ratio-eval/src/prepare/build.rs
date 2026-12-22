@@ -238,6 +238,13 @@ impl Preparer<'_> {
                 self.out.funcs[f as usize].config = config;
                 PItemKind::Func(f)
             }
+            ir::ItemKind::Slot { default, .. } => {
+                let index = self.item_index.get(default).copied().unwrap_or(u32::MAX);
+                PItemKind::Slot {
+                    default: index,
+                    selected: index,
+                }
+            }
             ir::ItemKind::Prompt(f) => {
                 PItemKind::Func(self.func(f, FuncKind::Prompt, Arc::clone(&name)))
             }

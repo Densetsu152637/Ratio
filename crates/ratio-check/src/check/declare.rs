@@ -288,7 +288,7 @@ impl Checker<'_> {
         }
     }
 
-    fn param_sigs(
+    pub(super) fn param_sigs(
         &mut self,
         origin: Origin,
         tparams: &[(String, ParamId)],
