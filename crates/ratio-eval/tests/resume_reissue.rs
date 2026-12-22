@@ -66,9 +66,9 @@ fn reissued_embed_gives_back_a_batch_and_survives_another_partial_admission() {
     };
     let first_prefix = &original.lines[..=original_second_batch];
     assert_eq!(events(first_prefix, "admit", &key).len(), 1);
-    assert!(events(first_prefix, "complete", &key).is_empty());
-    assert!(entries(first_prefix, &key).is_empty());
-    assert!(events(first_prefix, "admit", &competing.to_string()).is_empty());
+    assert_eq!(events(first_prefix, "complete", &key).len(), 0);
+    assert_eq!(entries(first_prefix, &key).len(), 0);
+    assert_eq!(events(first_prefix, "admit", &competing.to_string()).len(), 0);
 
     let policy = Arc::new(RetryOperation::default());
     let joined = resume(
@@ -90,7 +90,7 @@ fn reissued_embed_gives_back_a_batch_and_survives_another_partial_admission() {
 
     let second_prefix = &joined.lines[..=first_prefix.len() + retried];
     assert_eq!(entries(second_prefix, &competing.to_string()).len(), 1);
-    assert!(entries(second_prefix, &key).is_empty());
+    assert_eq!(entries(second_prefix, &key).len(), 0);
     let twice = resume(
         &program,
         second_prefix,
@@ -120,7 +120,7 @@ fn reissued_embed_gives_back_a_batch_and_survives_another_partial_admission() {
         reservation_tokens(&suffix[..readmit], "complete", &key),
         [3]
     );
-    assert!(events(&suffix[..readmit], "complete", &next_batch).is_empty());
+    assert_eq!(events(&suffix[..readmit], "complete", &next_batch).len(), 0);
     assert_eq!(twice.lines.last(), original.lines.last());
     replay(&program, &twice.lines, "[17,1]");
 }
