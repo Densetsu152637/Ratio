@@ -2982,7 +2982,9 @@ impl Host for TapeHost {
         }
         if &*op.builtin == "meta.evaluate" && !self.evaluation_issue_recorded(&cx.key) {
             return Box::pin(async {
-                Err(HostError::unsupported("the evaluation could not be recorded before dispatch"))
+                Err(HostError::unsupported(
+                    "the evaluation could not be recorded before dispatch",
+                ))
             });
         }
         Arc::clone(self.resolved_host()).operate(frame, cx, op)

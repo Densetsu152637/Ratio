@@ -358,7 +358,11 @@ fn native_binding_confines_the_result_and_reuses_only_its_exact_attempt() {
     let config = spec(
         InputKind::None,
         vec![
-            example("held-out fixture", "held-out input", "private candidate reply"),
+            example(
+                "held-out fixture",
+                "held-out input",
+                "private candidate reply",
+            ),
             visible,
         ],
     );

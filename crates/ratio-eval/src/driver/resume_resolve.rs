@@ -256,12 +256,7 @@ impl Scheduler {
                     return Recovery::Fail;
                 }
                 let labels = self.host.source_labels(frame, &op.builtin, &op.args);
-                decided(
-                    resolution,
-                    Recovery::Fail,
-                    |value| value,
-                    labels,
-                )
+                decided(resolution, Recovery::Fail, |value| value, labels)
             }
             Call::Stream(_)
             | Call::Embed(..)
