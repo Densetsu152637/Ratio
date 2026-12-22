@@ -18,7 +18,7 @@
 //!
 //! The lint is heuristic; the canary suite is the backstop.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use ratio_names::ModuleId;
 use ratio_syntax::Span;
@@ -29,6 +29,8 @@ use ratio_syntax::ast::{
 use crate::analysis::{Effects, Results};
 use crate::check::{Checker, ItemSig};
 use crate::tables::{ItemRef, Key, LocalId, Origin, PatRes, Res};
+
+use super::guard_flow::{GuardFlow, ValueId};
 
 fn bare(mut e: &Expr) -> &Expr {
     while let ExprKind::Paren(inner) = &e.kind {
@@ -58,8 +60,7 @@ struct Lint<'c, 'a> {
     capturing: HashSet<LocalId>,
     models: HashSet<LocalId>,
     tune_deps: Option<&'c HashSet<ItemRef>>,
-    local_refs: HashMap<LocalId, Vec<Res>>,
-    guard_refs: Vec<(Span, Vec<Res>)>,
+    flow: GuardFlow,
     found: Found,
 }
 
@@ -123,8 +124,7 @@ impl Checker<'_> {
             capturing: HashSet::new(),
             models: HashSet::new(),
             tune_deps,
-            local_refs: HashMap::new(),
-            guard_refs: Vec::new(),
+            flow: GuardFlow::new(tune_deps.is_none_or(|deps| !deps.is_empty())),
             found: Found {
                 warnings: Vec::new(),
                 model_gates: Vec::new(),
@@ -196,10 +196,10 @@ impl Lint<'_, '_> {
                     }
                 }
                 StmtKind::Bind { value, .. } => self.expr(value),
-                StmtKind::Assign { target, value, .. } => {
+                StmtKind::Assign { target, op, value } => {
                     self.expr(target);
                     self.expr(value);
-                    self.assign_refs(target, value);
+                    self.assign_refs(target, *op, value);
                 }
                 StmtKind::Defer(body) => self.block(body),
                 StmtKind::Expr(e) => self.expr(e),
@@ -259,29 +259,32 @@ impl Lint<'_, '_> {
     fn bind_refs(&mut self, local: LocalId, value: &Expr) {
         if self.track_tune_refs() {
             let refs = self.refs(value);
-            // Keep every possible write across branches and loop iterations.
-            self.local_refs.entry(local).or_default().extend(refs);
+            self.flow.write(local, refs);
         }
     }
 
-    fn assign_refs(&mut self, target: &Expr, value: &Expr) {
+    fn assign_refs(&mut self, target: &Expr, op: ast::AssignOp, value: &Expr) {
         let mut root = target;
         while let ExprKind::Member { object, .. } | ExprKind::Index { object, .. } = &root.kind {
             root = object;
         }
-        if let Some(Res::Local(local)) = self.res(root) {
+        if self.track_tune_refs()
+            && let Some(Res::Local(local)) = self.res(root)
+        {
             let local = *local;
-            self.bind_refs(local, value);
-            if !std::ptr::eq(root, target) {
-                // An index can decide which part of the local was changed.
-                self.bind_refs(local, target);
+            let mut refs = self.refs(value);
+            // A partial or compound write also depends on the previous local value.
+            if op != ast::AssignOp::Set || !std::ptr::eq(root, target) {
+                refs.extend(self.refs(target));
             }
+            self.flow.write(local, refs);
         }
     }
 
     fn refuse_tuned(&mut self, expr: &Expr) {
         if self.track_tune_refs() {
-            self.guard_refs.push((expr.span, self.refs(expr)));
+            let refs = self.refs(expr);
+            self.flow.protect(expr.span, refs);
         }
     }
 
@@ -296,60 +299,10 @@ impl Lint<'_, '_> {
     }
 
     fn finish(mut self) -> Found {
-        let guards = std::mem::take(&mut self.guard_refs);
-        if let Some(deps) = self.tune_deps {
-            let tuned = self.tuned_locals(deps);
-            for (span, refs) in guards {
-                if refs.iter().any(|reference| match reference {
-                    Res::Item(item) => deps.contains(item),
-                    Res::Local(local) => tuned.contains(local),
-                    _ => false,
-                }) {
-                    self.found.tune_failures.push(span);
-                }
-            }
-            return self.found;
-        }
-
-        let mut pending: Vec<_> = guards.into_iter().flat_map(|(_, refs)| refs).collect();
-        while let Some(reference) = pending.pop() {
-            match reference {
-                Res::Item(item) => self.found.protected_refs.push(item),
-                Res::Local(local) => {
-                    pending.extend(self.local_refs.remove(&local).into_iter().flatten());
-                }
-                _ => {}
-            }
-        }
+        let (failures, protected) = self.flow.finish(self.tune_deps);
+        self.found.tune_failures = failures;
+        self.found.protected_refs = protected;
         self.found
-    }
-
-    fn tuned_locals(&self, deps: &HashSet<ItemRef>) -> HashSet<LocalId> {
-        let mut readers: HashMap<_, Vec<_>> = HashMap::new();
-        let mut tuned = HashSet::new();
-        for (&local, refs) in &self.local_refs {
-            for reference in refs {
-                match reference {
-                    Res::Item(item) if deps.contains(item) => {
-                        tuned.insert(local);
-                    }
-                    Res::Local(other) => readers.entry(*other).or_default().push(local),
-                    _ => {}
-                }
-            }
-        }
-        let mut pending: Vec<_> = tuned.iter().copied().collect();
-        while let Some(local) = pending.pop() {
-            if let Some(dependents) = readers.get(&local) {
-                pending.extend(
-                    dependents
-                        .iter()
-                        .copied()
-                        .filter(|&reader| tuned.insert(reader)),
-                );
-            }
-        }
-        tuned
     }
 
     fn tune_config(&mut self, config: &ast::RecordLit) {
@@ -501,77 +454,156 @@ impl Lint<'_, '_> {
         }
     }
 
+    fn control_value(&mut self, expression: &Expr) -> Option<ValueId> {
+        self.track_tune_refs()
+            .then(|| {
+                let refs = self.refs(expression);
+                self.flow.value(refs)
+            })
+    }
+
+    fn condition(&mut self, condition: &Condition, decides: bool) -> Option<ValueId> {
+        let expression = match condition {
+            Condition::Expr(expression) => {
+                self.gate(expression, decides);
+                expression
+            }
+            Condition::Let { value, .. } => {
+                if decides {
+                    self.refuse_tuned(value);
+                }
+                value
+            }
+        };
+        let control = self.control_value(expression);
+        self.expr(expression);
+        control
+    }
+
+    fn if_flow(&mut self, condition: &Condition, then: &Block, otherwise: Option<&Else>) {
+        let decides = self.decides(then)
+            || matches!(otherwise, Some(Else::Block(block)) if self.decides(block));
+        let condition = self.condition(condition, decides);
+        let start = self.flow.current;
+        let join = self.flow.block();
+        let outer = self.flow.enter_control(condition);
+        self.flow.branch(start);
+        self.block(then);
+        self.flow.link(self.flow.current, join);
+        self.flow.branch(start);
+        match otherwise {
+            Some(Else::If(expression)) => self.expr(expression),
+            Some(Else::Block(block)) => self.block(block),
+            None => {}
+        }
+        self.flow.link(self.flow.current, join);
+        self.flow.current = join;
+        self.flow.control = outer;
+    }
+
+    fn loop_flow(&mut self, header: usize, body: &Block, control: Option<ValueId>, may_skip: bool) {
+        let entry = self.flow.current;
+        let exit = self.flow.block();
+        if may_skip {
+            self.flow.link(entry, exit);
+        }
+        self.flow.branch(entry);
+        self.flow.loops.push((header, exit));
+        let outer = self.flow.enter_control(control);
+        self.block(body);
+        self.flow.control = outer;
+        self.flow.loops.pop();
+        self.flow.link(self.flow.current, header);
+        self.flow.current = exit;
+    }
+
+    fn counted_loop(&mut self, count: &Expr, body: &Block) {
+        if self.decides(body) {
+            self.refuse_tuned(count);
+        }
+        let control = self.control_value(count);
+        self.expr(count);
+        self.flow.branch(self.flow.current);
+        self.loop_flow(self.flow.current, body, control, true);
+    }
+
+    fn arm_flow(&mut self, arms: &[ast::Arm]) {
+        let start = self.flow.current;
+        let join = self.flow.block();
+        let outer = self.flow.control;
+        for arm in arms {
+            self.flow.branch(start);
+            let control = arm.guard.as_ref().and_then(|condition| {
+                let control = self.control_value(condition);
+                self.expr(condition);
+                control
+            });
+            let _ = self.flow.enter_control(control);
+            self.expr(&arm.body);
+            self.flow.link(self.flow.current, join);
+        }
+        self.flow.current = join;
+        self.flow.control = outer;
+    }
+
+    fn try_flow(&mut self, body: &Block, catch: &ast::Catch) {
+        let handler = self.flow.block();
+        let join = self.flow.block();
+        let outer = self.flow.handler.replace(handler);
+        self.flow.observe_exception();
+        self.block(body);
+        self.flow.link(self.flow.current, join);
+        self.flow.handler = outer;
+        self.flow.current = handler;
+        match catch {
+            ast::Catch::Arms(arms) => self.arm_flow(arms),
+            ast::Catch::Bind { body, .. } => self.block(body),
+        }
+        self.flow.link(self.flow.current, join);
+        self.flow.current = join;
+        self.flow.observe_exception();
+    }
+
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::If { cond, then, else_ } => {
-                let decides = self.decides(then)
-                    || matches!(else_.as_deref(), Some(Else::Block(b)) if self.decides(b));
-                match &**cond {
-                    Condition::Expr(c) => {
-                        self.gate(c, decides);
-                        self.expr(c);
-                    }
-                    Condition::Let { value, .. } => {
-                        if decides {
-                            self.refuse_tuned(value);
-                        }
-                        self.expr(value);
-                    }
-                }
-                self.block(then);
-                match else_.as_deref() {
-                    Some(Else::If(x)) => self.expr(x),
-                    Some(Else::Block(b)) => self.block(b),
-                    None => {}
-                }
-            }
+            ExprKind::If { cond, then, else_ } => self.if_flow(cond, then, else_.as_deref()),
             ExprKind::While { cond, body } => {
-                let decides = self.decides(body);
-                match &**cond {
-                    Condition::Expr(c) => {
-                        self.gate(c, decides);
-                        self.expr(c);
-                    }
-                    Condition::Let { value, .. } => {
-                        if decides {
-                            self.refuse_tuned(value);
-                        }
-                        self.expr(value);
-                    }
-                }
-                self.block(body);
+                self.flow.branch(self.flow.current);
+                let header = self.flow.current;
+                let control = self.condition(cond, self.decides(body));
+                self.loop_flow(header, body, control, true);
             }
-            ExprKind::Block(b) | ExprKind::Do(b) | ExprKind::Loop(b) => self.block(b),
-            ExprKind::For { iter, body, .. } => {
-                if self.decides(body) {
-                    self.refuse_tuned(iter);
-                }
-                self.expr(iter);
-                self.block(body);
+            ExprKind::Block(block) | ExprKind::Do(block) => self.block(block),
+            ExprKind::Loop(body) => {
+                self.flow.branch(self.flow.current);
+                self.loop_flow(self.flow.current, body, None, false);
             }
-            ExprKind::Repeat { count, body } => {
-                if self.decides(body) {
-                    self.refuse_tuned(count);
-                }
-                self.expr(count);
-                self.block(body);
+            ExprKind::For { iter, body, .. } | ExprKind::Repeat { count: iter, body } => {
+                self.counted_loop(iter, body);
             }
-            ExprKind::Try { body, catch } => {
-                self.block(body);
-                match catch {
-                    ast::Catch::Arms(arms) => {
-                        for a in arms {
-                            self.expr(&a.body);
-                        }
-                    }
-                    ast::Catch::Bind { body, .. } => self.block(body),
+            ExprKind::Break(_) | ExprKind::Continue => {
+                if let Some(&(header, exit)) = self.flow.loops.last() {
+                    let target = if matches!(e.kind, ExprKind::Continue) {
+                        header
+                    } else {
+                        exit
+                    };
+                    self.flow.link(self.flow.current, target);
+                    self.flow.current = self.flow.block();
                 }
             }
+            ExprKind::Return(_) => self.flow.current = self.flow.block(),
+            ExprKind::Raise(_) => {
+                self.flow.observe_exception();
+                self.flow.current = self.flow.block();
+            }
+            ExprKind::Try { body, catch } => self.try_flow(body, catch),
             ExprKind::Match { scrutinee, arms } => {
+                let control = self.control_value(scrutinee);
                 self.expr(scrutinee);
-                for a in arms {
-                    self.expr(&a.body);
-                }
+                let outer = self.flow.enter_control(control);
+                self.arm_flow(arms);
+                self.flow.control = outer;
             }
             ExprKind::With { config, body } => {
                 self.tune_config(config);

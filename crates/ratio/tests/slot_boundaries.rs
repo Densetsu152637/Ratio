@@ -191,12 +191,36 @@ fn main() -> Untrusted<Str> { outer("input") }
     } else {
         verdict = "fallback"
     }"#,
+        r#"var verdict: Untrusted<Str> = "initial"
+    if text.contains(outer(input), "take alternate") {
+        verdict = "allow"
+    } else {
+        verdict = "fallback"
+    }"#,
     ] {
         assert_slot_selection_checks(&source.replace("let verdict = outer(input)", verdict));
     }
+
+    let late_only = source
+        .replace(
+            "fn guarded(input: Str) -> Int",
+            "fn guarded(input: Str) -> Untrusted<Str>",
+        )
+        .replace(
+            "let verdict = outer(input)",
+            r#"var verdict: Untrusted<Str> = "initial""#,
+        )
+        .replace("return 1", r#"return "deny""#)
+        .replace(
+            "    2\n}\n\nfn main",
+            "    verdict = outer(input)\n    verdict\n}\n\nfn main",
+        );
+    let mut program = prepare_slots(&late_only);
+    select(&mut program, "outer", "tuned").unwrap();
+    assert_eq!(selected_text(&program), r#""tuned:12:input""#);
 }
 
-fn assert_slot_selection_checks(source: &str) {
+fn prepare_slots(source: &str) -> std::sync::Arc<ratio::interp::Prepared> {
     let mut registry = MemoryRegistry::new();
     register(&mut registry, Source::User, "app", source);
     let loaded = Loader::new(&registry, &MemoryRegistry::new())
@@ -204,7 +228,11 @@ fn assert_slot_selection_checks(source: &str) {
     assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
     let checked = check(&loaded);
     assert!(checked.is_clean(), "{:?}", checked.diagnostics);
-    let mut program = ratio::interp::prepare(&lower(&loaded, &checked).unwrap()).unwrap();
+    ratio::interp::prepare(&lower(&loaded, &checked).unwrap()).unwrap()
+}
+
+fn assert_slot_selection_checks(source: &str) {
+    let mut program = prepare_slots(source);
     let refused = Err(ratio::interp::SlotSelectionError::IncompatibleHarness);
 
     assert_eq!(selected_text(&program), r#""default:input""#);

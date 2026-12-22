@@ -27,6 +27,7 @@
 mod decl;
 pub mod guarantees;
 mod guard;
+mod guard_flow;
 mod slot_tunes;
 mod tune_guards;
 mod walk;

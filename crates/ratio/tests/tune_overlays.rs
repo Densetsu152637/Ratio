@@ -424,6 +424,44 @@ fn guarded() -> Int {
     2
 }
 ",
+        r"
+fn guarded() -> Int {
+    var verdict = 0
+    if STEPS > 4 {
+        verdict = 10
+    } else {
+        verdict = 1
+    }
+    if verdict > 4 {
+        return 1
+    }
+    2
+}
+",
+        r"
+fn guarded(count: Int) -> Int {
+    var verdict = 0
+    repeat count {
+        if verdict > 4 {
+            return 1
+        }
+        verdict = STEPS
+    }
+    2
+}
+",
+        r"
+fn guarded(count: Int) -> Int {
+    var verdict = STEPS
+    repeat count {
+        verdict = 0
+    }
+    if verdict > 4 {
+        return 1
+    }
+    2
+}
+",
     ];
     for guard in guards {
         assert_tune_path_refused(
@@ -431,6 +469,22 @@ fn guarded() -> Int {
             "an evolvable tune reaches a deciding guard, loop bound or configuration",
         );
     }
+}
+
+#[test]
+fn a_late_tune_assignment_does_not_change_an_earlier_guard() {
+    let body = r"
+fn guarded() -> Int {
+    var verdict = 0
+    if verdict > 4 {
+        return 1
+    }
+    verdict = STEPS
+    verdict
+}
+";
+    let checked = ratio::check(&load(&format!("{SOURCE}{body}")));
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
 }
 
 #[test]
