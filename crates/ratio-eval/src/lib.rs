@@ -76,6 +76,7 @@ pub mod tape;
 pub mod testing;
 pub mod trusted_patch;
 mod value;
+pub mod vision;
 pub mod work;
 
 #[cfg(feature = "host-tests")]
@@ -101,7 +102,7 @@ pub use pool::{
 pub use prepare::{
     Entry, LoadedPackage, LoadedProgram, PrepareError, Prepared, SlotSelectionError, prepare,
 };
-pub use value::{Fault, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
+pub use value::{Fault, Image, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
 
 /// Starts an evaluation of `entry` with `args`.
 ///

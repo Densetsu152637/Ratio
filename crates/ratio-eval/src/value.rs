@@ -29,6 +29,10 @@ mod checked;
 #[cfg(all(test, feature = "r6-token-pilot"))]
 pub(crate) use checked::{CHECKED_ARGUMENTS_DISPLAY, CheckedKind};
 
+mod image;
+pub(crate) use image::IMAGE_TOKEN;
+pub use image::Image;
+
 /// How deeply values may nest (lists of lists, records of records, closures capturing
 /// closures). Deeper values are refused with `Invalid`, so walking, comparing and dropping a
 /// value always fits a small stack (the parser's nesting limit is 256 too).
@@ -422,6 +426,7 @@ pub(crate) enum Repr {
     /// A function the interpreter made ([`NativeData`]).
     Native(Arc<NativeData>),
     Json(Arc<JsonData>),
+    Image(Image),
     Prompt(Arc<PromptData>),
     /// A tool name.
     Tool(Str),
@@ -904,6 +909,7 @@ impl Value {
     pub fn weight(&self) -> u64 {
         match &self.repr {
             Repr::Str(s) | Repr::Tool(s) => s.chars().max(1),
+            Repr::Image(_) => IMAGE_TOKEN.len() as u64,
             Repr::Verified(_) => 1,
             Repr::Variant(_, _, name_len) => u64::from(*name_len).max(1),
             _ => self.meta().map_or(1, |m| m.weight),
@@ -1218,6 +1224,7 @@ impl Value {
             | Repr::Memo(_)
             | Repr::Native(_) => "function",
             Repr::Json(_) => "Json",
+            Repr::Image(_) => "Image",
             Repr::Prompt(_) => "Prompt",
             Repr::Tool(_) => "ToolName",
             Repr::Verified(_) => "Verified",

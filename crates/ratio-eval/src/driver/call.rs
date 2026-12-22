@@ -486,6 +486,26 @@ impl Scheduler {
         }
     }
 
+    /// Refuse an image request before counting input or reserving budget if its model has no
+    /// image binding. The guard also checks at dispatch, including calls made outside this path.
+    fn check_image_binding(&self, frame: &FrameCtx, call: &Call) -> Result<(), HostError> {
+        let model = match call {
+            Call::Model(m) | Call::Stream(m) if m.rendered.has_images() => m.model.clone(),
+            Call::Count(model, Countable::Rendered(r)) if r.has_images() => model.clone(),
+            Call::Chat(_, c) if c.instructions.as_ref().is_some_and(|r| r.has_images()) => {
+                model_ref(call)
+            }
+            _ => return Ok(()),
+        };
+        if !self.host.supports_images(frame, &model) {
+            return Err(HostError::unsupported(format!(
+                "the model `{}` has no image binding",
+                model.0
+            )));
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_event(
         &self,
         frame: &FrameCtx,
@@ -808,7 +828,7 @@ impl Scheduler {
     }
 
     fn guard(&self, frame: &FrameCtx, call: Call) -> Result<Call, HostError> {
-        Ok(match call {
+        let call = match call {
             Call::Tool(mut t, n) => {
                 self.host.check_tool(frame, &mut t)?;
                 Call::Tool(t, n)
@@ -829,6 +849,8 @@ impl Scheduler {
                 Call::Op(o)
             }
             c => c,
-        })
+        };
+        self.check_image_binding(frame, &call)?;
+        Ok(call)
     }
 }
