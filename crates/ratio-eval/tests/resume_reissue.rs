@@ -68,7 +68,10 @@ fn reissued_embed_gives_back_a_batch_and_survives_another_partial_admission() {
     assert_eq!(events(first_prefix, "admit", &key).len(), 1);
     assert_eq!(events(first_prefix, "complete", &key).len(), 0);
     assert_eq!(entries(first_prefix, &key).len(), 0);
-    assert_eq!(events(first_prefix, "admit", &competing.to_string()).len(), 0);
+    assert_eq!(
+        events(first_prefix, "admit", &competing.to_string()).len(),
+        0
+    );
 
     let policy = Arc::new(RetryOperation::default());
     let joined = resume(
