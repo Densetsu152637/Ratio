@@ -82,10 +82,7 @@ impl Scheduler {
                 .filter(|tape| tape.resuming())
                 .map_or((false, false), |tape| {
                     let key = req.key().to_string();
-                    (
-                        tape.prefix_is_open(&key),
-                        tape.prefix_has_discarded_answer(&key),
-                    )
+                    (tape.prefix_is_open(&key), tape.prefix_has_entry(&key))
                 });
             if !open && !discarded_answer {
                 self.deliver_closed_replay_call(id, &req);
@@ -110,8 +107,8 @@ impl Scheduler {
             return;
         }
         if discarded_answer {
-            // The recorded digest uses the prepared request, including any derived
-            // operation arguments. Validation leaves the discarded result on the tape.
+            // An answer can commit at the same suspension where cancellation wins.
+            // Validate the prepared request and consume its entry without delivering it.
             self.deliver_closed_replay_call(id, &req);
             return;
         }

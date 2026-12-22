@@ -12,6 +12,7 @@ use super::{
     sub_key,
 };
 use crate::error::{Class as ErrClass, RtError};
+use crate::frame::ledger::FloorBlocked;
 use crate::frame::{
     Admission, Amounts, BudgetKind, FrameCtx, MIN_REPLY_TOKENS, ModelCall, NodeId, Reservation,
 };
@@ -167,11 +168,9 @@ impl Scheduler {
         let key = request.key();
         let name = key.to_string();
         let outcome = tape.prefix_end_outcome(&name);
-        let missing_terminal = if tape.prefix_has_discarded_answer(&name) {
+        let missing_terminal = if tape.prefix_has_entry(&name) {
             tape.consume_prefix_discarded_answer(request)
                 .map_err(|message| self.diverged(id, &message, request.loc))?
-        } else if tape.prefix_has_entry(&name) {
-            return Ok(());
         } else {
             None
         };
@@ -529,31 +528,46 @@ impl Scheduler {
             .resolve_model(a.frame, &name)
             .map_err(|e| Refusal(self.rt(a.id, e, loc)))?
             .card;
-        (0..calls).try_fold(Vec::new(), |mut held, i| {
-            let k = a.sub_key(i);
-            let mc = ModelCall {
-                input: input.div_ceil(calls),
-                max_tokens: Some(1),
-                card,
-                min_reply: MIN_REPLY_TOKENS,
-            };
-            match a.frame.ledgers.admit_model(a.frame.node, &mc) {
-                Admission::Admitted(r) => {
-                    self.record(Event::admit_named(&k, &a.key.frame, &r, Some(mc)));
-                    held.push(r);
-                    Ok(held)
+        let mc = ModelCall {
+            input: input.div_ceil(calls),
+            max_tokens: Some(1),
+            card,
+            min_reply: MIN_REPLY_TOKENS,
+        };
+        match a.frame.ledgers.admit_floor_batch(a.frame.node, &mc, calls) {
+            Ok(held) => {
+                for (i, r) in held.iter().enumerate() {
+                    let k = a.sub_key(i as u64);
+                    self.record(Event::admit_named(&k, &a.key.frame, r, Some(mc)));
                 }
-                Admission::Wait { epoch, .. } => {
-                    self.release_held(a, &held);
-                    Err(Wait(epoch))
-                }
-                Admission::Refused(r) => {
-                    self.record(Event::refuse_named(&k, &a.key.frame, r.which, Some(mc)));
-                    self.release_held(a, &held);
-                    Err(Refusal(self.budget(a.id, r.which, r.node, loc)))
-                }
+                Ok(held)
             }
-        })
+            Err(failure) => {
+                for (i, &(held, max)) in failure.provisional.iter().enumerate() {
+                    self.record(Event::Admit {
+                        key: a.sub_key(i as u64),
+                        frame: a.key.frame.to_string(),
+                        held: held.into(),
+                        max,
+                        model: Some(mc),
+                    });
+                }
+                if let FloorBlocked::Refused(r) = &failure.blocked {
+                    let k = a.sub_key(failure.provisional.len() as u64);
+                    self.record(Event::refuse_named(&k, &a.key.frame, r.which, Some(mc)));
+                }
+                for i in 0..failure.provisional.len() {
+                    self.record(Event::Complete {
+                        key: a.sub_key(i as u64),
+                        actual: Amounts::default().into(),
+                    });
+                }
+                Err(match failure.blocked {
+                    FloorBlocked::Wait(epoch) => Wait(epoch),
+                    FloorBlocked::Refused(r) => Refusal(self.budget(a.id, r.which, r.node, loc)),
+                })
+            }
+        }
     }
 
     /// The reservation of a model call (`generate`, `stream`, `chat`), against its cascade's

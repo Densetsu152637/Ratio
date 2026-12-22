@@ -544,6 +544,13 @@ refused (`Repeated`, or `Unknown` when it names no parameter), escaped spellings
 `ir::Signature::public` and `entry`), and parameter types with no JSON form a model could write
 (`Image`, prompts, handles, tasks, functions, ranges, tool names and sets, secrets).
 
+A multi-batch `model.embed` call checks the combined budget of its batches under one ledger
+lock. Reservations become visible together when every batch fits. If another call holds the
+budget, the embedding waits for a release. If its own batches alone exceed the binding cap,
+it receives a budget refusal. The tape still records each provisional admission and its
+zero-charge give-back on an unsuccessful attempt. Those give-backs cannot wake the waiting
+call. Cancelling a wait releases no additional embedding reservations.
+
 ## The host, the scheduler and the tape (stage 11a)
 
 **The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 9 since R-HL/S9, which adds default-deny dedicated refinement operations and read-only evidence hooks; 8, R-HL/S8, which carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`; the interpreter's half and the reference store are in [`src/commitments/`](src/commitments/mod.rs), tested in `tests/commitments.rs`); 7, R-HL/S1, which carries Ratio tools (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`, a dispatch's `answered` results; the offering and routing are in [`src/ratio_tools.rs`](src/ratio_tools.rs), tested in `tests/ratio_tools.rs`); 6, R-TC, which carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`); 5, R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
@@ -1183,6 +1190,9 @@ refused when it loads; a header with roomier root caps or another
 width diverges); `tests/json_from_str.rs` (a host's `Json` read as `json.parse` would, its
 labels on every part, its limits, and its decode untrusted);
 `conformance/eval/width-nested-fanout.ratio`; and `src/rng.rs`'s `ChaCha20` vector.
+
+The [embedding resume test](tests/resume_multi_hold.rs) checks that a second cut during a batched
+retry settles only the holds from that attempt and that the completed tape replays.
 
 The security review of stage 11a, round 1: `tests/review_11a.rs` (every model built-in guarded and
 admitted; the guard failing closed; approvals never answered from a tape; keyed digests in

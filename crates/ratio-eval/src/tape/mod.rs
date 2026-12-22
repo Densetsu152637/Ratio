@@ -74,6 +74,9 @@
 //! ([`Host::source_labels`]): replay can add labels, never remove them.
 
 pub(crate) mod codec;
+mod floor;
+#[cfg(test)]
+mod floor_tests;
 pub(crate) mod json;
 pub(crate) mod open;
 mod prefix;
@@ -1832,17 +1835,17 @@ pub trait Tape: Send + Sync {
         false
     }
 
-    /// Consumes a verified drained result without delivering it to the program.
+    /// Consumes a verified answer at a recorded cancellation without delivering it.
     /// Returns its terminal event when the prefix stops just before that event.
     ///
     /// # Errors
-    /// Returns an error if the tape has no drained result or the request does not match.
+    /// Returns an error if the tape has no answer or the request does not match.
     fn consume_prefix_discarded_answer(
         &self,
         req: &EffectRequest,
     ) -> Result<Option<Event>, String> {
         Err(format!(
-            "the tape has no drained answer for `{}`",
+            "the tape has no answer for cancelled call `{}`",
             req.key()
         ))
     }
@@ -4745,6 +4748,7 @@ struct Walk<'a> {
     /// refusal is its frame's first) and that frame's path (its calls' own frame).
     cap_nodes: HashMap<&'a str, (NodeId, NodeId, &'a str)>,
     held: HashMap<&'a str, crate::frame::Reservation>,
+    floor: floor::FloorVerification<'a>,
     caches: crate::control::graph::Verifier,
     folds: HashMap<&'a str, HashSet<u32>>,
     fit_keys: HashSet<&'a str>,
@@ -4764,6 +4768,7 @@ impl<'a> Walk<'a> {
             nodes,
             cap_nodes: HashMap::new(),
             held: HashMap::new(),
+            floor: floor::FloorVerification::default(),
             caches: crate::control::graph::Verifier::default(),
             folds: HashMap::new(),
             fit_keys: HashSet::new(),
@@ -4787,6 +4792,7 @@ impl<'a> Walk<'a> {
 
     /// Checks event `i` against the state, and moves the state on by it.
     fn step(&mut self, i: usize, ev: &'a Event) -> Result<(), String> {
+        self.check_floor_giveback(i, ev)?;
         match ev {
             Event::CacheMiss { .. }
             | Event::CacheWait { .. }
@@ -4827,6 +4833,10 @@ impl<'a> Walk<'a> {
                 by_cap,
             } => self.refuse(i, (key, frame, which), model.as_ref(), *by_cap),
             Event::Complete { key, actual } => self.complete(i, key, actual.0),
+            Event::Wait { key } => {
+                self.record_floor_wait(i, key);
+                Ok(())
+            }
             Event::Ended {
                 key,
                 outcome,
@@ -4836,7 +4846,6 @@ impl<'a> Walk<'a> {
             Event::Clock { .. }
             | Event::StateRead { .. }
             | Event::Steps { .. }
-            | Event::Wait { .. }
             | Event::CancelPoint { .. }
             | Event::Reparent { .. }
             | Event::RaceWon { .. }
@@ -5055,7 +5064,7 @@ impl<'a> Walk<'a> {
     /// the call's own frame, and (a cascade's) by the node the tape says, which is under that
     /// frame. `at` is the refused call's key, its frame and the budget that refused it.
     fn refuse(
-        &self,
+        &mut self,
         i: usize,
         at: (&str, &str, &str),
         model: Option<&ModelCall>,
@@ -5090,6 +5099,9 @@ impl<'a> Walk<'a> {
                     None
                 }
                 crate::frame::Admission::Refused(r) => Some(r),
+                crate::frame::Admission::Wait { .. } if cap.is_none() && !by_cap => {
+                    self.floor_refusal(i, key, frame, n, call)
+                }
                 crate::frame::Admission::Wait { .. } => None,
             },
         };
@@ -5242,20 +5254,22 @@ fn check_step_totals(l: &Loaded) -> Result<(), String> {
 fn check_calls_closed(
     l: &Loaded,
     v10: &resumable::Resumable<'_>,
-    held: &HashMap<&str, crate::frame::Reservation>,
+    walk: &Walk<'_>,
 ) -> Result<(), String> {
     v10.end()?;
-    if let Some(key) = held.keys().next() {
+    if let Some(key) = walk.held.keys().next() {
         return Err(format!("`{key}` was admitted but never completed"));
     }
-    for ev in &l.events {
+    for (i, ev) in l.events.iter().enumerate() {
         // The further tool calls of one effect (`key~i`, `dispatch_all`) share its answer
         // or outcome. A call refused after its last admission (a part-way refusal: `admit k`,
-        // `refuse k~1`) was never issued and records neither.
+        // `refuse k~1`) was never issued and records neither. The same holds for a floor batch
+        // that gave back every reservation before waiting and was never admitted again.
         if let Event::Admit { key, .. } = ev
             && !l.entries.contains_key(open::base(key))
             && !l.ended.contains_key(open::base(key))
             && !v10.calls().refused_after_admit(key)
+            && !walk.returned_for_floor_wait(i)
         {
             return Err(format!("`{key}` has neither an answer nor an outcome"));
         }
@@ -5310,7 +5324,7 @@ fn verify(
     if mode == Verification::Complete {
         walk.caches.end()?;
         check_step_totals(l)?;
-        check_calls_closed(l, &v10, &walk.held)?;
+        check_calls_closed(l, &v10, &walk)?;
         return Ok(Vec::new());
     }
 

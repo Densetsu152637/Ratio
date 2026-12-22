@@ -140,6 +140,9 @@ impl Scheduler {
                             .message()
                             .unwrap_or_else(|| "cannot reissue the interrupted call".to_owned())
                     })?;
+                if let Some(observe) = &self.observe_reissue {
+                    observe(request.key(), &call);
+                }
                 self.tasks[id].resume_wait = Some(DeferredSuspension::Reissue(request));
                 return Ok(());
             }

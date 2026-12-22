@@ -220,6 +220,14 @@ impl Scheduler {
         let Some(due) = self.replay_due(id) else {
             return;
         };
+        if self.resuming() && matches!(self.tasks[id].state, State::ResumeWait) {
+            // A recorded cancellation ends the parked control request before it can be
+            // dispatched again at the live switch.
+            self.caches.resume_sleeps.remove(&id);
+            self.recover_reached_resume_cancellation(id, due);
+            self.release_resume_parked(id);
+            return;
+        }
         if !matches!(self.tasks[id].state, State::CacheWait) {
             return self.deliver_replay(id);
         }
