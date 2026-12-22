@@ -7,12 +7,10 @@ rounds. The package runs under the caller's Ratio frame and its host's permissio
   order after the barrier. A branch error leaves sibling work running.
 - `pipeline(items, stages, limit: 4)` runs each item through its stages in order. Other items
   can finish their own earlier stages independently. Results are returned in item order.
-- `run(opts, body)` opens a frame with the requested budget and width within the caller's
-  caps. An omitted wall budget uses the caller's cap or five minutes if it is unlimited.
-  An omitted width uses four. `max_agents` defaults to 16 and bounds direct agent starts
-  in the run and its descendants. Every spawn debits all enclosing limits before reaching
-  the host. A limit breach raises `Budget { which: agents }`.
-  A chunk delegation with an unknown number of agents is refused in a capped scope.
+- `run(opts, body)` opens a frame with the run limits below. `max_agents` bounds direct agent
+  starts in the run and its descendants. Every spawn debits all enclosing limits before
+  reaching the host. A chunk delegation with an unknown number of agents is refused in a
+  capped scope.
 - `loop_until_dry(initial, round, max_rounds: 3, dry_after: 1)` supplies each round with its
   one-based index and the latest state. It stops when `dry_after` consecutive rounds report
   `added: 0`, or after `max_rounds`.
@@ -45,6 +43,51 @@ The data has `schema: "workflow.event/1"`, `run` and `kind`. Phase events add `p
 and log events add `text`. Agent events carry `phase`, `label` and `profile`, with a
 `status` on finish. The host receives each event with its Ratio effect key, including its
 branch path and occurrence.
+
+## Run limits
+
+A `run` whose caller states no value uses these:
+
+| Limit | `RunOpts` field | Default |
+| --- | --- | --- |
+| Agents running at once (width) | `limit` | 8 |
+| Agent starts in total | `max_agents` | 64 |
+| Tokens | `budget.tokens` | 2,000,000 |
+| Wall clock | `budget.wall` | 4 hours |
+
+An explicit value replaces the default, lower or higher. The frame still only narrows: the
+effective limit is never above what the enclosing run, frame or session allows, and a higher
+request is cut to that without an error. A nested `run` that states no value gets the defaults
+again, within the enclosing run's. `cost`, `steps`, `model_calls` and `tool_calls` have no
+default. The per-call `limit` of `parallel`, `pipeline` and the patterns below stays 4 and
+applies within the run's width.
+
+Ratio alone does not guarantee two things; both depend on the host:
+
+- **Unjoined spawns.** `agents.spawn` tasks that no branch is waiting for can run more than 8
+  at once. Ratio bounds only their number (`max_agents`); a limit on how many run together is
+  the host's.
+- **Subagent tokens.** The 2,000,000 tokens do not include what subagents spend unless the host
+  charges it against the frame's budget.
+
+At each limit:
+
+- **Width.** Further branches wait for a slot, without an error. Width counts running
+  branches, so it bounds agents started and collected in a branch, as `agent` and the
+  delegation built-ins do. An `agents.spawn` task that no branch is waiting for holds no
+  slot; only `max_agents` bounds those.
+- **Agent starts.** The next start raises `Budget { which: agents }` before the host is called.
+- **Tokens.** A model call that the remaining tokens cannot cover is not started and raises
+  `Budget { which: tokens }`. This meters the program's own model calls. A subagent's spending
+  counts only where the host carves its budget from the frame's
+  ([agents](agents.md)).
+- **Wall clock.** The limit is measured from the start of the turn. Every host call carries
+  the deadline: the host ends a call that reaches it with `Timeout`, and waits are cut there.
+  Computation that makes no host call is not interrupted by this limit.
+
+Reaching a limit discards nothing already recorded. Reports collected before it stay in the
+tape, and a recorded refusal replays as the same error, so [replay and resume](#recorded-and-interrupted-runs)
+work as they do for any other run.
 
 ## Quality patterns
 

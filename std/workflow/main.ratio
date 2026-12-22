@@ -65,6 +65,14 @@ pub fn agent_finished(opts: AgentOpts, status: Str) -> () {
 }
 
 
+// The limits of a `run` whose caller states none. They are the only copy of these numbers.
+// A frame only narrows its caller's caps, so an explicit value above a default still stays
+// within the enclosing run.
+const DEFAULT_WIDTH = 8
+const DEFAULT_MAX_AGENTS = 64
+const DEFAULT_TOKENS = 2_000_000
+const DEFAULT_WALL: Duration = 4h
+
 pub type RunOpts = {
   budget?: Budget,
   limit?: Int,
@@ -78,14 +86,14 @@ pub type Round<S> = { state: S, added: Int }
 
 pub fn run<T>(opts: RunOpts, body: fn() -> T) -> T {
   let budget = opts.budget ?? {}
-  let wall = budget.wall ?? (meta.limits().budget.wall ?? 5m)
   with {
     budget: {
-      tokens: budget.tokens, cost: budget.cost, wall,
+      tokens: budget.tokens ?? DEFAULT_TOKENS, cost: budget.cost,
+      wall: budget.wall ?? DEFAULT_WALL,
       steps: budget.steps, model_calls: budget.model_calls, tool_calls: budget.tool_calls,
     },
-    limits: { width: opts.limit ?? 4 },
-    max_agents: opts.max_agents ?? 16,
+    limits: { width: opts.limit ?? DEFAULT_WIDTH },
+    max_agents: opts.max_agents ?? DEFAULT_MAX_AGENTS,
     tools: opts.tools,
     permissions: opts.permissions,
     sees: opts.sees,
