@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use ratio_check::report::ChangeNotice;
 use ratio_names::{
-    Loaded, Loader, Lookup, PackageId, QualifiedName, Registry, RegistryError, RelPath, Source,
-    version_of,
+    Loaded, LoadedModule, Loader, Lookup, PackageId, QualifiedName, Registry, RegistryError,
+    RelPath, Source, version_of,
 };
 use ratio_syntax::ast::{Item, ItemKind, Module};
 
@@ -108,13 +108,7 @@ pub fn propose_patch(
 
     let patched = canonical_replacements(&entry.ast, proposal)?;
     let source = patched.to_source();
-    let overlay = Overlay {
-        registry,
-        package: &entry.package,
-        path: &entry.path,
-        source: &source,
-    };
-    let candidate = Loader::new(&overlay, builtin).load(&name);
+    let candidate = load_patched(registry, builtin, &name, entry, &source);
     if !candidate.is_clean() || !same_dependencies(&base, &candidate) {
         return Err(Refusal::Check);
     }
@@ -147,6 +141,25 @@ pub fn propose_patch(
         source,
         instruction_text_changed: instruction_changed(&entry.ast, &patched),
     })
+}
+
+/// Load `name` with `source` in place of its entry module, as [`propose_patch`] loads the
+/// candidate it checks. `entry` is the entry module of the base in the same registry snapshot.
+#[must_use]
+pub fn load_patched(
+    registry: &dyn Registry,
+    builtin: &dyn Registry,
+    name: &QualifiedName,
+    entry: &LoadedModule,
+    source: &str,
+) -> Loaded {
+    let overlay = Overlay {
+        registry,
+        package: &entry.package,
+        path: &entry.path,
+        source,
+    };
+    Loader::new(&overlay, builtin).load(name)
 }
 
 fn words(source: &str) -> impl Iterator<Item = &str> {

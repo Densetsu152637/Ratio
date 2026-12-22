@@ -32,7 +32,7 @@ fn compile(source: &str) -> (Program, HarnessCheck) {
         .load(&ratio::QualifiedName::parse("user:app").unwrap());
     let mut checked = ratio::check(&loaded);
     let summary = checked.harness_check(&loaded);
-    assert!(summary.clean);
+    assert!(summary.clean, "{source}: {:?}", checked.diagnostics);
     let program = ratio::lower(&loaded, &checked).expect("a clean check lowers");
     (program, summary)
 }
@@ -120,6 +120,166 @@ fn review_reports_an_effect_change_without_other_edits() {
     );
     assert!(!diff.is_empty());
     assert!(!diff.protected_regions_touched());
+}
+
+/// Compile a harness with this configuration, beside two prompts it can name.
+fn configured(config: &str) -> (Program, HarnessCheck) {
+    compile(&format!(
+        r#"
+prompt short_rules() {{ system "Be brief." }}
+prompt long_rules() {{ system "Explain each step." }}
+harness run() -> Int with {{ {config} }} {{ 1 }}
+"#
+    ))
+}
+
+#[test]
+fn a_change_to_system_append_is_an_instruction_change() {
+    let without = configured("context: main");
+    let short = configured("context: main, system_append: short_rules()");
+    let long = configured("context: main, system_append: long_rules()");
+    // Each prompt is the same in every version, so only the field can report the change.
+    for (before, after, removed, added) in [
+        (&without, &short, None, Some("short_rules")),
+        (&short, &long, Some("short_rules"), Some("long_rules")),
+        (&long, &without, Some("long_rules"), None),
+    ] {
+        let diff = behavioral_diff(version(before), version(after)).unwrap();
+        let group = &diff.groups[0];
+        assert_eq!(group.kind, GroupKind::InstructionText);
+        assert!(group.kind.flagged() && diff.instruction_text_changed());
+        for (texts, expected) in [(&group.removed, removed), (&group.added, added)] {
+            assert_eq!(texts.len(), usize::from(expected.is_some()));
+            if let Some(expected) = expected {
+                assert!(texts[0].text.contains("system_append"), "{texts:?}");
+                assert!(texts[0].text.contains(expected), "{texts:?}");
+            }
+        }
+    }
+    let same = behavioral_diff(version(&short), version(&short)).unwrap();
+    assert!(!same.instruction_text_changed());
+}
+
+/// Every configuration field with two configurations that differ in it, and the group that
+/// reports the difference. `None` lists the field as one the diff does not cover.
+const CONFIGURATION: [(&str, &str, &str, Option<GroupKind>); 16] = [
+    ("model", r#"model: "first""#, r#"model: "second""#, None),
+    ("effort", "effort: low", "effort: high", None),
+    (
+        "thinking",
+        "thinking: { budget_tokens: 1000 }",
+        "thinking: { budget_tokens: 2000 }",
+        Some(GroupKind::Budgets),
+    ),
+    (
+        "sampling",
+        "sampling: { temperature: 0.1 }",
+        "sampling: { temperature: 0.7 }",
+        None,
+    ),
+    (
+        "tools",
+        "tools: [read_file]",
+        "tools: [grep]",
+        Some(GroupKind::Tools),
+    ),
+    (
+        "permissions",
+        "permissions: { mode: plan }",
+        "permissions: { mode: ask }",
+        None,
+    ),
+    (
+        "budget",
+        "budget: { tokens: 1000 }",
+        "budget: { tokens: 2000 }",
+        Some(GroupKind::Budgets),
+    ),
+    (
+        "limits",
+        "limits: { width: 2 }",
+        "limits: { width: 3 }",
+        None,
+    ),
+    ("context", "context: fresh", "context: none", None),
+    (
+        "sees",
+        "sees: { agents: true }",
+        "sees: { agents: false }",
+        None,
+    ),
+    (
+        "system",
+        "system: short_rules()",
+        "system: long_rules()",
+        Some(GroupKind::InstructionText),
+    ),
+    (
+        "system_append",
+        "context: main, system_append: short_rules()",
+        "context: main, system_append: long_rules()",
+        Some(GroupKind::InstructionText),
+    ),
+    ("title", r#"title: "First""#, r#"title: "Second""#, None),
+    ("attended", "attended: true", "attended: false", None),
+    (
+        "commitments",
+        r#"commitments: CommitmentView.Keys { keys: [KeyTarget.Key { name: "first.key" }] }"#,
+        r#"commitments: CommitmentView.Keys { keys: [KeyTarget.Key { name: "second.key" }] }"#,
+        None,
+    ),
+    ("max_agents", "max_agents: 1", "max_agents: 2", None),
+];
+
+/// The fields of the configuration record as the checker declares them.
+fn declared_configuration() -> Vec<String> {
+    use ratio::ast::{ItemKind, TypeKind};
+
+    let prelude = ratio::parse(include_str!("../../ratio-check/src/std/prelude.ratio"));
+    assert!(prelude.is_clean(), "{:?}", prelude.diagnostics);
+    prelude
+        .module
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            ItemKind::Type(decl) if decl.name.name == "HarnessConfig" => match &decl.ty.kind {
+                TypeKind::Record(fields) => Some(fields),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the prelude declares the configuration record")
+        .iter()
+        .map(|field| field.name.name.clone())
+        .collect()
+}
+
+#[test]
+fn every_configuration_field_is_covered_or_listed_as_not_covered() {
+    let mut declared = declared_configuration();
+    let mut listed: Vec<_> = CONFIGURATION
+        .iter()
+        .map(|(name, ..)| (*name).to_owned())
+        .collect();
+    declared.sort();
+    listed.sort();
+    assert_eq!(
+        declared, listed,
+        "add a new field to the diff, or to the list of fields it does not cover"
+    );
+
+    for (name, before, after, group) in CONFIGURATION {
+        let (before, after) = (configured(before), configured(after));
+        let diff = behavioral_diff(version(&before), version(&after)).unwrap();
+        match group {
+            Some(kind) => {
+                let group = diff.groups.iter().find(|group| group.kind == kind).unwrap();
+                assert!(!group.removed.is_empty(), "{name}: {diff:?}");
+                assert!(!group.added.is_empty(), "{name}: {diff:?}");
+            }
+            None => assert!(diff.is_empty(), "{name} is covered: {diff:?}"),
+        }
+    }
 }
 
 const TUNED: &str = r#"
