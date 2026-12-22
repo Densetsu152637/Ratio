@@ -17,7 +17,7 @@
 | `meta.propose_overlay` | `(name: Untrusted<Str>, values: Json, hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int` | Stores a pending overlay pinned to the authorized base and returns a session-local candidate ID | `NotFound`, `Invalid` | `meta` |
 | `meta.propose_tool` | `(name: Untrusted<Str>, source: Untrusted<Str>) -> Int` | Checks isolated authored tool source and stores a pending candidate with a host-defined prediction | `Invalid` | `meta` |
 | `meta.propose_patch` | `(name: Untrusted<Str>, ops: [{ at: Untrusted<Str>, replace: Untrusted<Str> }], hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int` | Applies R2 rules using the host's authorized base and stores a pending patch candidate | `NotFound`, `Invalid` | `meta` |
-| `meta.candidate_status` | `(id: Int) -> Json` | Returns pending status or held-out counts for a candidate in this session | `NotFound`, `Invalid` | `meta` |
+| `meta.candidate_status` | `(id: Int) -> Json` | Returns pending status, or whether the candidate passes more held-out cases than its base. The host limits how many verdicts a session reads (chapter 11) | `NotFound`, `Invalid` | `meta` |
 
 ## The frame
 
