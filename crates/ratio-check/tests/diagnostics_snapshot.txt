@@ -100,12 +100,16 @@ effects/err-session-stream.ratio main.ratio C0066 7:3 `session.stream` makes an 
 effects/err-state-write.ratio main.ratio C0066 10:3 `state.set` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
 effects/err-state-write.ratio main.ratio C0066 15:3 `state.update` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
 lint/config/blocked-by-error.ratio main.ratio C0004 4:3 expected `Int` in the result, found `Str`
+lint/stated-gate/guard-dedupe.ratio main.ratio C0039 10:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+lint/stated-gate/guard-dedupe.ratio main.ratio C0053 26:16 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
 obligations/err-canary.ratio main.ratio C0064 7:50 `canary` names a suite with a plain, non-empty string
 obligations/err-dominance.ratio main.ratio C0062 18:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 26:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 34:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 40:14 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 48:11 `tools.dispatch` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-harness-as-fn.ratio main.ratio C0062 21:27 `a harness value` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-harness-as-fn.ratio main.ratio C0062 27:9 `a harness value` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-no-handler.ratio main.ratio C0062 19:12 the check `refuse_injected` of an obligation is inside a `try` body: a handler could swallow its failure, so it gates nothing
 obligations/err-no-handler.ratio main.ratio C0062 22:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
 obligations/err-no-handler.ratio main.ratio C0062 31:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
@@ -160,12 +164,16 @@ obligations/mut-spawn-tags.ratio main.ratio C0062 17:13 `agents.spawn` is an eff
 obligations/mut-spawn-tier.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
 obligations/mut-spawn-title.ratio main.ratio C0062 17:13 `agents.spawn` is an effect the obligation `before(agents.spawn(brief: brief)) requires reviewed(brief)` covers, and no gate of `reviewed(brief)` dominates it: its operands are not the values the check read (each must be a pinned root or a field of one, a pinned literal, or a value with no text)
 obligations/mut-thought-output-ungated.ratio main.ratio C0062 22:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
+obligations/mut-workflow-merge-removed.ratio main.ratio C0062 10:11 `agents.merge` is an effect the obligation `before(agents.merge(task: task)) requires critic_converged(task, verified)` covers, and no gate of `critic_converged(task, verified)` dominates it
+obligations/ok-workflow-merge.ratio main.ratio C0039 11:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 26:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 33:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 41:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 48:6 a constant decides this gate (a skip, a `raise`, a `tools.refuse` or an effect): a patch or an overlay could change it without touching a protected region; make the check an obligation
 obligations/warn-lint-control-dependence.ratio main.ratio C0063 56:6 a closure that captures a constant decides this gate: a patch or an overlay could change the constant without touching a protected region
-obligations/warn-lint-control-dependence.ratio main.ratio C0063 64:6 a model call decides this gate: the prompt text is the check, which no static rule can read; cover the effects it guards with an effect-kind obligation
+obligations/warn-lint-control-dependence.ratio main.ratio C0063 64:6 a model or agent result decides this gate: the instructions are the check, which no static rule can read; cover the effects it guards with an effect-kind obligation
+obligations/warn-workflow-agent-gate.ratio main.ratio C0063 13:6 a model or agent result decides this gate: the instructions are the check, which no static rule can read; cover the effects it guards with an effect-kind obligation
+obligations/warn-workflow-agent-gate.ratio main.ratio C0039 17:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
 suites/harness main.ratio C0032 8:7 `text` shadows the standard module `text`
 syntax/attribute-lines.ratio main.ratio C0004 9:3 expected `()` in the result, found `Int`
 syntax/catch-arms.ratio main.ratio C0001 5:5 no value named `a` is in scope
@@ -491,6 +499,7 @@ syntax/parse-prompts.ratio main.ratio C0001 29:17 no value named `pairs` is in s
 syntax/parse-prompts.ratio main.ratio C0001 40:3 `data` is a module, not a value; use one of its members
 syntax/parse-prompts.ratio main.ratio C0019 40:3 `data` is not a local `var`
 syntax/parse-prompts.ratio main.ratio C0001 41:3 no value named `note` is in scope
+syntax/parse-protocol-slot.ratio main.ratio C0064 9:6 a package with a delegation slot must name a canary suite
 syntax/parse-statements.ratio main.ratio C0001 7:18 no value named `point` is in scope
 syntax/parse-statements.ratio main.ratio C0001 8:25 no value named `items` is in scope
 syntax/parse-statements.ratio main.ratio C0001 16:3 no value named `point` is in scope
@@ -1057,6 +1066,8 @@ types/err-launder-two-closures.ratio main.ratio C0035 8:7 expected `fn(Untrusted
 types/err-map-key.ratio main.ratio C0027 4:9 `Float` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
 types/err-map-key.ratio main.ratio C0027 8:9 `[Str]` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
 types/err-match-too-complex.ratio main.ratio C0023 4:3 this `match` is too large to check for exhaustiveness
+types/err-meta-evaluate-suite.ratio main.ratio C0012 5:20 too many arguments: `evaluate` takes 1
+types/err-meta-evaluate-suite.ratio main.ratio C0012 9:20 `evaluate` has no parameter `suite`
 types/err-mismatch.ratio main.ratio C0004 11:3 expected `Int` in the result, found `Str`
 types/err-mismatch.ratio main.ratio C0004 19:5 expected `Int`, found `Bool`
 types/err-mismatch.ratio main.ratio C0035 23:3 expected `Str` in the result, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
@@ -1184,6 +1195,7 @@ types/err-type-arguments.ratio main.ratio C0015 15:3 a function value takes no t
 types/err-type-arity.ratio main.ratio C0003 5:9 `Map` takes 2 type arguments, not 1
 types/err-type-arity.ratio main.ratio C0003 9:9 `Result` takes 1 type argument(s), not 0
 types/err-type-arity.ratio main.ratio C0003 15:9 `Pair` takes 1 type argument(s), not 2
+types/err-type-too-deep-signature.ratio main.ratio C0022 131:1 this type is nested deeper than 128 levels
 types/err-type-too-deep.ratio main.ratio C0022 131:13 this type is nested deeper than 128 levels
 types/err-unknown-name.ratio main.ratio C0001 8:3 no value named `missing` is in scope
 types/err-unknown-name.ratio main.ratio C0001 12:11 `Str` is a type, not a value
@@ -1208,6 +1220,8 @@ types/err-verified-spread.ratio main.ratio C0056 7:54 a `Verified` cannot be spr
 types/err-where-effect.ratio main.ratio C0016 8:11 calling a function value, which may make effects, in a `where` binding (it is evaluated before the body)
 types/err-where-effect.ratio main.ratio C0016 9:11 calling `log.info` makes effects, which a `where` binding may not do (it is evaluated before the body)
 types/err-where-effect.ratio main.ratio C0016 10:11 `noisy` makes effects, so a `where` binding may not use it (it is evaluated before the body)
+types/slot-incompatible.ratio main.ratio C0068 6:6 the default harness does not implement the protocol
+types/slot-needs-canary.ratio main.ratio C0064 5:6 a package with a delegation slot must name a canary suite
 types/warn-bind-not-at-top.ratio main.ratio C0051 7:12 `<-` binds only at the top of a `do` block; here this is a comparison of `<` and `-` (write `x < -y` if that is meant)
 types/warn-shadowed-binding.ratio main.ratio C0031 4:7 `n` shadows an earlier binding
 types/warn-shadows-module.ratio main.ratio C0032 4:7 `text` shadows the standard module `text`

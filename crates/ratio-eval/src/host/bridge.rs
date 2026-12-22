@@ -14,9 +14,20 @@ use super::{
     ApprovalKind, ApprovalRequest, Countable, Labelled, ModelRef, ModelRequest, OpFamily,
     Operation, RatioEvent, ToolClass, ToolInvocation,
 };
+use crate::commitments::refinement::{BEGIN, COMMIT};
 use crate::frame::FrameCtx;
 use crate::machine::EffectRequest;
 use crate::value::Value;
+
+mod response;
+
+pub(crate) use response::{
+    answer_mechanism, chat_tape_value, finish_name, locked_response_value, response_value,
+    value_response,
+};
+
+/// The internal model option binding a locked generation request to its snapshot.
+pub(crate) const REFINEMENT_OPTION: &str = "~refinement";
 
 /// What the checker's table says about a built-in.
 #[derive(Clone, Debug, Default)]
@@ -36,7 +47,7 @@ pub(crate) struct Traits {
 fn table() -> &'static HashMap<String, Traits> {
     static TABLE: OnceLock<HashMap<String, Traits>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        ratio_check::builtin_rules()
+        ratio_check::builtin_rules_with_internal()
             .into_iter()
             .map(|r| {
                 let t = Traits {
@@ -67,9 +78,18 @@ pub(crate) fn from_user(builtin: &str) -> bool {
 /// carries the call site's package as `package` (chapter 06; the host reads
 /// `[harness.settings."<package>"]`).
 fn injected(builtin: &str, index: usize) -> Option<Arc<str>> {
+    match (builtin, index) {
+        (BEGIN, 0) => return Some(Arc::from("fields")),
+        (COMMIT, 0) => return Some(Arc::from("receipt")),
+        (COMMIT, 1) => return Some(Arc::from("answer")),
+        _ => {}
+    }
     if crate::ratio_tools::answered_index(builtin) == Some(index) {
         // A dispatch's routed calls' results (R-HL/S1, `HOST_API_VERSION` 7).
         return Some(Arc::from("answered"));
+    }
+    if let Some(name) = crate::model::agent_reports::injected(builtin, index) {
+        return Some(Arc::from(name));
     }
     if let Some(name) = crate::commitments::injected(builtin, index) {
         // The keys, writable keys, taint and enum names the interpreter adds (R-HL/S8).
@@ -266,6 +286,33 @@ pub(crate) fn model_digest_args(m: &ModelRequest) -> Vec<(Arc<str>, Value)> {
     a
 }
 
+/// Whether `server` may stand in an MCP tool name: non-empty, without `__` or `*`, and neither
+/// starting nor ending with `_`. These keep `mcp__<server>__<tool>` unambiguous: the server is
+/// everything up to the first `__` after the prefix, so no two (server, tool) pairs share a name.
+fn mcp_server_ok(server: &str) -> bool {
+    !server.is_empty()
+        && !server.contains("__")
+        && !server.contains('*')
+        && !server.starts_with('_')
+        && !server.ends_with('_')
+}
+
+/// The engine's name of `server`'s tool `tool` (`mcp__<server>__<tool>`), or `None` when the
+/// pair has no unambiguous name ([`mcp_server_ok`]; an empty tool, or one with `*`).
+pub(crate) fn mcp_name(server: &str, tool: &str) -> Option<String> {
+    (mcp_server_ok(server) && !tool.is_empty() && !tool.contains('*'))
+        .then(|| format!("mcp__{server}__{tool}"))
+}
+
+/// The (server, tool) an MCP tool name names, when it is one written by [`mcp_name`]: `None`
+/// for a name without the prefix or one no pair encodes.
+pub(crate) fn mcp_parts(name: &str) -> Option<(&str, &str)> {
+    let rest = name.strip_prefix("mcp__")?;
+    let at = rest.find("__")?;
+    let (server, tool) = (&rest[..at], &rest[at + 2..]);
+    (mcp_name(server, tool).as_deref() == Some(name)).then_some((server, tool))
+}
+
 /// The tool a `tools.*` built-in calls, or `None` for an engine read that calls none.
 fn tool_name(builtin: &str, args: &[(Arc<str>, Value)]) -> Option<String> {
     let name = builtin.strip_prefix("tools.")?;
@@ -357,6 +404,7 @@ fn operation_class(builtin: &str) -> ToolClass {
         | "meta.propose_overlay"
         | "meta.propose_tool"
         | "meta.propose_patch"
+        | COMMIT
         | "agents.merge"
         | "agents.worktree"
         | "session.update_plan"
@@ -484,6 +532,9 @@ fn op_call(req: &EffectRequest, builtin: Arc<str>, mut args: Vec<(Arc<str>, Valu
 pub(crate) fn classify(req: &EffectRequest) -> Call {
     let builtin = Arc::clone(&req.builtin);
     let b = &*builtin;
+    if matches!(b, BEGIN | COMMIT) {
+        return op_call(req, builtin, named_args(req));
+    }
     let Some(t) = traits(b) else {
         if output_only(b) {
             return event_call(req, builtin, named_args(req));
@@ -706,11 +757,23 @@ fn framed_call(
     spec: &crate::model::ModelSpec,
     builtin: Arc<str>,
     model: ModelRef,
-    args: Vec<(Arc<str>, Value)>,
+    mut args: Vec<(Arc<str>, Value)>,
 ) -> Call {
     use crate::model::CallKind;
+    let locked = spec.refinement_digest.is_some();
+    if locked && (spec.kind != CallKind::Generate || spec.schema.is_none()) {
+        return Call::Unknown(builtin);
+    }
+    if &*builtin == "model.generate_refined" {
+        // Selectors belong to the interpreter's commitment operations, not to either model call.
+        args.retain(|(name, _)| &**name != "refine");
+    }
     let max_tokens = max_tokens_of(&args);
-    let thinking_cap = thinking_cap_of(&req.frame, &args);
+    let thinking_cap = if locked {
+        Some(0)
+    } else {
+        thinking_cap_of(&req.frame, &args)
+    };
     let (dropped, mut options): (Vec<_>, Vec<_>) = args
         .into_iter()
         .partition(|(n, _)| FRAMED_INPUTS.contains(&&**n));
@@ -720,6 +783,12 @@ fn framed_call(
         .fold(crate::labels::Labels::NONE, |l, (_, v)| l | v.quick());
     if !inputs.is_empty() {
         options.push((Arc::from("~inputs"), Value::unit().with_labels(inputs)));
+    }
+    if let Some(digest) = spec.refinement_digest {
+        options.push((
+            Arc::from(REFINEMENT_OPTION),
+            Value::text(&crate::tape::hex(&digest)),
+        ));
     }
     let m = ModelRequest {
         builtin,
@@ -732,7 +801,7 @@ fn framed_call(
         temperature: spec.temperature,
         logprobs: spec.logprobs,
         raw: spec.raw,
-        require_schema: spec.require_schema,
+        require_schema: locked || spec.require_schema,
         secret: false,
         thinking_cap,
     };
@@ -744,230 +813,96 @@ fn framed_call(
     }
 }
 
-/// The value a model reply is given to the machine (and taped) as: its text, or, when it came
-/// with token log probabilities or a mechanism, `{ text, tokens?: [{ token, logprob,
-/// top: [{ token, logprob }] }], mechanism?: "native" | "grammar" }`.
-pub(crate) fn response_value(r: &super::ModelResponse) -> Value {
-    let v = tokens_value(r);
-    let Some(m) = r.constrained else {
-        return v;
-    };
-    let mut fields = vec![("mechanism", Value::text(m.name()))];
-    if v.as_text().is_some() {
-        fields.push(("text", v.clone()));
-    } else {
-        fields.push(("text", v.field("text").unwrap_or_default()));
-        fields.push(("tokens", v.field("tokens").unwrap_or_default()));
-    }
-    Value::record(fields).unwrap_or(v)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::stack::FrameStack;
+    use crate::frame::{Session, Settings};
+    use crate::host::CancelClass;
+    use crate::model::{CallKind, ModelSpec};
 
-/// The mechanism a taped or delivered model answer names (`None` when it names none).
-///
-/// # Errors
-///
-/// When it names one this library does not know.
-pub(crate) fn answer_mechanism(v: &Value) -> Result<Option<super::Mechanism>, String> {
-    if v.as_text().is_some() {
-        return Ok(None);
+    fn effect(builtin: &str, args: Vec<Option<Value>>) -> EffectRequest {
+        let frames = FrameStack::new(&Session::default(), 100);
+        EffectRequest {
+            builtin: Arc::from(builtin),
+            args,
+            site: ([0; 32], 0),
+            loc: ratio_ir::Loc::default(),
+            frame: frames.top().ctx.clone(),
+            branch: String::new(),
+            occurrence: 0,
+            in_defer: false,
+            model: None,
+            ratio_tools: Vec::new(),
+        }
     }
-    match v.field("mechanism").filter(|m| !m.is_none()) {
-        None => Ok(None),
-        Some(m) => m
-            .as_text()
-            .and_then(super::Mechanism::named)
-            .map(Some)
-            .ok_or_else(|| "a model answer names an unknown mechanism".to_owned()),
-    }
-}
 
-fn tokens_value(r: &super::ModelResponse) -> Value {
-    let text = Value::text(&r.text.value).with_labels(r.text.labels);
-    let Some(tokens) = &r.tokens else {
-        return text;
-    };
-    let tok = |t: &str, lp: f64| {
-        Value::record(vec![
-            ("logprob", Value::float(lp)),
-            ("token", Value::text(t).with_labels(r.text.labels)),
-        ])
-    };
-    let mut items = Vec::with_capacity(tokens.len());
-    for t in tokens {
-        let top: Vec<Value> = t
-            .top
-            .iter()
-            .filter_map(|(s, lp)| tok(s, *lp).ok())
-            .collect();
-        let Ok(top) = Value::list(top) else {
-            return text;
-        };
-        let Ok(rec) = Value::record(vec![
-            ("logprob", Value::float(t.logprob)),
-            ("token", Value::text(&t.token).with_labels(r.text.labels)),
-            ("top", top),
-        ]) else {
-            return text;
-        };
-        items.push(rec);
-    }
-    match Value::list(items)
-        .and_then(|l| Value::record(vec![("text", text.clone()), ("tokens", l)]))
-    {
-        Ok(v) => v,
-        Err(_) => text,
-    }
-}
-
-/// A `Finish` as the tape and the language name it (`stop`, `length`, `cancelled`).
-pub(crate) fn finish_name(f: super::Finish) -> &'static str {
-    match f {
-        super::Finish::Done => "stop",
-        super::Finish::MaxTokens => "length",
-        super::Finish::Cancelled => "cancelled",
-        super::Finish::ToolCalls => "tool_calls",
-    }
-}
-
-/// What a plain `model.chat` records: the host's reply facts, `{ text, usage: { input, output,
-/// cost }, finish, model, tool_calls? }` (`finish` a plain string; `tool_calls`, `[{ id, name,
-/// arguments }]` with the arguments as labelled JSON text, only when the reply has some, so a
-/// reply without them is taped as before), never the program's `ModelReply`, which both live
-/// and replay build from this ([`value_response`] reads it back).
-pub(crate) fn chat_tape_value(r: &super::ModelResponse, model: &str) -> Value {
-    let int = |x: u64| Value::int(i64::try_from(x).unwrap_or(i64::MAX));
-    let text = Value::text(&r.text.value).with_labels(r.text.labels);
-    let Ok(usage) = Value::record(vec![
-        ("cost", int(r.usage.cost)),
-        ("input", int(r.usage.input_tokens)),
-        ("output", int(r.usage.output_tokens)),
-    ]) else {
-        return text;
-    };
-    let mut fields = vec![
-        ("finish", Value::text(finish_name(r.finish))),
-        ("model", Value::text(model)),
-        ("text", text.clone()),
-        ("usage", usage),
-    ];
-    if !r.tool_calls.is_empty() {
-        let calls: Vec<Value> = r
-            .tool_calls
-            .iter()
-            .filter_map(|c| {
-                Value::record(vec![
-                    (
-                        "arguments",
-                        Value::text(&c.arguments.value).with_labels(c.arguments.labels),
-                    ),
-                    ("id", Value::text(&c.id)),
-                    ("name", Value::text(&c.name)),
-                ])
-                .ok()
-            })
-            .collect();
-        let Ok(calls) = Value::list(calls) else {
-            return text;
-        };
-        fields.push(("tool_calls", calls));
-    }
-    Value::record(fields).unwrap_or(text)
-}
-
-/// The tool calls a taped `model.chat` answer holds ([`chat_tape_value`]'s `tool_calls`), each
-/// call's arguments with every label read with them.
-fn taped_tool_calls(v: &Value) -> Vec<super::ToolCall> {
-    let Some(items) = v.field("tool_calls").and_then(|l| l.elements()) else {
-        return Vec::new();
-    };
-    let text = |c: &Value, name: &str| {
-        c.field(name)
-            .and_then(|x| x.as_text().map(str::to_owned))
-            .unwrap_or_default()
-    };
-    items
-        .iter()
-        .map(|c| {
-            let arguments = c.field("arguments").unwrap_or_default();
-            super::ToolCall::new(
-                &text(c, "id"),
-                &text(c, "name"),
-                Labelled::new(
-                    arguments.as_text().unwrap_or_default().to_owned(),
-                    arguments.quick(),
-                ),
-            )
-        })
-        .collect()
-}
-
-/// The token a taped answer holds with its log probability and its top alternatives.
-fn taped_logprob(i: &Value) -> super::TokenLogprob {
-    let token = |x: &Value| {
-        x.field("token")
-            .and_then(|t| t.as_text().map(str::to_owned))
-            .unwrap_or_default()
-    };
-    let logprob = |x: &Value| x.field("logprob").and_then(|l| l.as_float()).unwrap_or(0.0);
-    super::TokenLogprob {
-        token: token(i),
-        logprob: logprob(i),
-        top: i
-            .field("top")
-            .and_then(|x| x.elements())
-            .unwrap_or_default()
-            .iter()
-            .map(|e| (token(e), logprob(e)))
-            .collect(),
-    }
-}
-
-/// The reply a taped model answer holds ([`response_value`] read back).
-pub(crate) fn value_response(v: &Value) -> super::ModelResponse {
-    let (text, tokens) = if let Some(t) = v.as_text() {
-        (Labelled::new(t.to_owned(), v.quick()), None)
-    } else {
-        let t = v.field("text").unwrap_or_default();
-        let tokens = v
-            .field("tokens")
-            .and_then(|l| l.elements())
-            .map(|items| items.iter().map(taped_logprob).collect());
-        (
-            Labelled::new(t.as_text().unwrap_or_default().to_owned(), v.quick()),
-            tokens,
-        )
-    };
-    // A `model.chat` entry also holds the usage and finish the host reported; an older one (a
-    // plain text) has the defaults.
-    let usage = v
-        .field("usage")
-        .filter(|u| !u.is_none())
-        .map(|u| {
-            let n = |k: &str| {
-                u.field(k)
-                    .and_then(|x| x.as_int())
-                    .and_then(|x| u64::try_from(x).ok())
-                    .unwrap_or(0)
+    #[test]
+    fn refinement_operations_have_private_arguments_and_commit_drains() {
+        for (builtin, expected) in [
+            (BEGIN, &["fields"][..]),
+            (COMMIT, &["receipt", "answer"][..]),
+        ] {
+            let req = effect(
+                builtin,
+                expected.iter().map(|_| Some(Value::unit())).collect(),
+            );
+            let Call::Op(op) = classify(&req) else {
+                panic!("expected a private commitment operation");
             };
-            super::Usage {
-                input_tokens: n("input"),
-                output_tokens: n("output"),
-                cost: n("cost"),
-            }
-        })
-        .unwrap_or_default();
-    let finish = match v.field("finish").as_ref().and_then(Value::as_text) {
-        Some("length") => super::Finish::MaxTokens,
-        Some("cancelled") => super::Finish::Cancelled,
-        Some("tool_calls") => super::Finish::ToolCalls,
-        _ => super::Finish::Done,
-    };
-    super::ModelResponse {
-        text,
-        usage,
-        tokens,
-        finish,
-        constrained: answer_mechanism(v).ok().flatten(),
-        tool_calls: taped_tool_calls(v),
+            assert_eq!(op.family, OpFamily::Commitments);
+            assert_eq!(
+                op.args
+                    .iter()
+                    .map(|(name, _)| name.as_ref())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let [] = op.rendered.as_slice() else {
+                panic!("private commitment operation unexpectedly rendered prompt arguments");
+            };
+        }
+        assert_eq!(operation_class(BEGIN).class, CancelClass::Abort);
+        assert_eq!(operation_class(COMMIT).class, CancelClass::Drain);
+    }
+
+    #[test]
+    fn only_locked_generation_binds_snapshot_and_disables_thinking() {
+        let thinking = Value::record(vec![("budget_tokens", Value::int(51))]).unwrap();
+        let opts = Value::record(vec![("thinking", thinking.clone())]).unwrap();
+        let mut req = effect(
+            "model.generate_refined",
+            vec![None, Some(opts), Some(Value::text("private selector"))],
+        );
+        req.frame.settings = Arc::new(Settings {
+            thinking: Some(thinking),
+            ..Settings::default()
+        });
+        let mut spec = ModelSpec::control(CallKind::Generate);
+        spec.schema = Some(Arc::from("{}"));
+
+        req.model = Some(Arc::new(spec));
+        let Call::Model(free) = classify(&req) else {
+            panic!("expected the free model request");
+        };
+        assert!(arg(&free.options, "refine").is_none());
+        assert!(arg(&free.options, REFINEMENT_OPTION).is_none());
+        assert!(!free.require_schema);
+        assert_eq!(free.thinking_cap, Some(51));
+
+        Arc::get_mut(req.model.as_mut().unwrap())
+            .unwrap()
+            .refinement_digest = Some([0xab; 32]);
+        let Call::Model(locked) = classify(&req) else {
+            panic!("expected the locked model request");
+        };
+        assert!(arg(&locked.options, "refine").is_none());
+        assert!(locked.require_schema);
+        assert_eq!(locked.thinking_cap, Some(0));
+        let digest = model_digest_args(&locked);
+        assert_eq!(
+            arg(&digest, REFINEMENT_OPTION).and_then(Value::as_text),
+            Some("ab".repeat(32).as_str())
+        );
     }
 }

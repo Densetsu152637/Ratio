@@ -47,6 +47,22 @@ fn check(source: &str) -> (Checked, Vec<Code>) {
     check_within(source, Duration::from_secs(20))
 }
 
+#[test]
+fn meta_evaluate_requires_one_integer_and_returns_untrusted_text() {
+    let valid = "fn f(id: Int) -> Untrusted<Str> { meta.evaluate(id) }\n";
+    let (checked, _) = check(valid);
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+
+    for arguments in ["", "1, 2", "1, suite: \"pinned\"", "suite: \"pinned\""] {
+        let source = format!("fn f() -> Untrusted<Str> {{ meta.evaluate({arguments}) }}\n");
+        let (_, codes) = check(&source);
+        assert!(codes.contains(&Code::Arguments), "{source}: {codes:?}");
+    }
+
+    let (_, codes) = check("fn f(id: Int) -> Str { meta.evaluate(id) }\n");
+    assert!(codes.contains(&Code::Untrusted), "{codes:?}");
+}
+
 /// The byte span of the first occurrence of `needle` in `source`.
 fn span_of(source: &str, needle: &str) -> (usize, usize) {
     let start = source.find(needle).unwrap();

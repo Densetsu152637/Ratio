@@ -147,10 +147,23 @@ Host API 6 (R-TC) carries the hard thinking cap: `ModelRequest::thinking_cap` an
 backend can enforce one); a backend that cannot gets a once-per-site `log.warn`. `HOST_API_VERSION`
 6; `TAPE_VERSION` stays 10 (a version 10 tape is unchanged by the cap). Spec draft 0.49.
 
+Host API 9 adds opt-in typed agent reports and ordered image attachments. A host advertises
+`offers_typed_agent_reports` for report operations and `supports_images` for each model
+that accepts images through the image-specific generation, stream, chat and exact count
+methods. The facade exports `ratio::Image` for hosts working with the typed attachments.
+
 Host API 8 (R-HL/S8) carries the `commitments` operations: `OpFamily::Commitments`, a frame's
 commitment keys (`Scope::commitments`, checked by `check_within`), and requests carrying the keys
 the interpreter derived; a host's store keeps chapter 06's rules (append-only, one owner per
 decision key, compare and set), with `ratio_eval::commitments::store::Store` as the reference.
+
+Host API 9 (R-HL/S9) adds dedicated host hooks for commitment refinement. `Host::operate_refinement`
+is default-deny and is the only route for the private refinement operations; they never fall
+through to generic `Host::operate`. The read-only `refinement_snapshot` and
+`verify_refinement_commit` hooks are also default-deny. A supporting host binds evidence to its
+own turn, frame and exact effect, revalidates the receipt and target keys, and journals an atomic
+compare-and-set result before reporting success. `TAPE_VERSION` stays 10. No experiment or model
+training is implied by this API.
 
 Host API 7 (R-HL/S1) carries Ratio tools, harnesses declared with `tool` that a model calls as
 tools: `ChatRequest::ratio_tools` (each a `RatioTool`: name `ratio__<package>__<tool>`,

@@ -256,6 +256,15 @@ impl Checker<'_> {
             let _ = fields;
             return TypeId::ERROR;
         };
+        if self.prelude_enum("Locked") == Some(enum_id) {
+            self.report(
+                b.origin(),
+                Code::UnknownVariant,
+                span,
+                "`Locked` values can only be produced by model refinement".to_owned(),
+            );
+            return TypeId::ERROR;
+        }
         self.table(b.module)
             .res
             .insert(Key::from(span), crate::tables::Res::Variant(enum_id, index));

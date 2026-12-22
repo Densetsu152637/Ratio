@@ -136,12 +136,16 @@ struct Lowerer<'a> {
     type_ids: HashMap<TypeId, u32>,
     type_dedup: HashMap<Type, u32>,
     prog: Program,
+    slot_tune_rules: Option<std::sync::Arc<ratio_check::obligation::SlotTuneRules>>,
     depth: usize,
     max_depth: usize,
     /// The lowered piped value of each enclosing method stage, taken by its receiver.
     stages: Vec<Option<Expr>>,
     /// Whether `test` blocks are lowered (the test overlay, [`lower_tests`]).
     tests: bool,
+    /// Whether the current body belongs to a test overlay item.
+    #[cfg(feature = "r6-token-pilot")]
+    in_test_body: bool,
 }
 
 /// Lowers every module of a cleanly checked load.
@@ -185,6 +189,8 @@ fn lower_with(loaded: &Loaded, checked: &Checked, tests: bool) -> Result<Program
 fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -> Res_<Program> {
     let mut l = Lowerer {
         tests,
+        #[cfg(feature = "r6-token-pilot")]
+        in_test_body: false,
         loaded,
         checked,
         module: ModuleId(0),
@@ -193,6 +199,7 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
         type_ids: HashMap::new(),
         type_dedup: HashMap::new(),
         prog: Program::default(),
+        slot_tune_rules: checked.slot_tune_rules.clone(),
         depth: 0,
         max_depth,
         stages: Vec::new(),

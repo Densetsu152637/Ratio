@@ -1,7 +1,8 @@
 //! The version 10 rules of `verify` (stage 27, resume by replay): the write-ahead check, the
 //! `issue`, `timer`, `sleep`, `resume`, `interrupted` and `honoured` events, the `interrupted`
 //! outcome, the charging of interrupted calls and re-admission after a `resume`. `verify` feeds
-//! every entry and every event, in the tape's order, to one [`Resumable`].
+//! every entry and every event, in the tape's order, to one [`Resumable`]. A verified
+//! `agent_refuse` is terminal in `OpenCalls` and needs no reservation or resolution.
 
 use std::collections::{HashMap, HashSet};
 
@@ -234,6 +235,12 @@ impl<'a> Resumable<'a> {
                 self.interrupt(i, key, held)?;
                 match how.as_str() {
                     "reissued" => {
+                        if self.issued.get(key) == Some(&"meta.evaluate") {
+                            return Err(err(
+                                i,
+                                format!("the issued evaluation `{key}` cannot be reissued"),
+                            ));
+                        }
                         // `interrupt` checked a resume precedes: `resumes` counts it.
                         self.reissued_at.insert(key, resumes);
                         if self.calls.issued(key) {

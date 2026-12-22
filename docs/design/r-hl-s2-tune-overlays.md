@@ -28,6 +28,12 @@ and closure, seeds the chosen constant values, and leaves metadata settings unto
 Evolvable strings have the static type `Untrusted<Str>`, including elements of string list tunables. They can be
 rendered as prompt data. The checker follows declaration references into invariant and obligation checks and refuses
 known tune-dependent configurations, deciding guards and refusal or audited trust paths.
+
+Hosts can select a compatible delegation-slot replacement before evaluation. Selection also
+checks its dependencies using every effective slot target. A replacement that would put an
+evolvable tune on a protected path returns `IncompatibleHarness` and leaves the previous
+selection in place.
+
 Tapes record the closure and overlay hashes and replay checks them
 against the selected overlay. Overlay cache lookups include its hash, so an approved overlay
 cannot reuse a result cached under a different pin. The Aedile and Consul conversions and H2 grid experiment

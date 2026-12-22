@@ -565,6 +565,22 @@ impl Lowerer<'_> {
                 item: u32::try_from(r.index).unwrap_or(u32::MAX),
             }),
             Origin::Std(_) => match self.checked.builtin_name(r) {
+                #[cfg(feature = "r6-token-pilot")]
+                Some(name)
+                    if self.in_test_body
+                        && matches!(
+                            name.as_str(),
+                            "r6_token.check_write"
+                                | "r6_token.check_edit"
+                                | "r6_token.write"
+                                | "r6_token.edit"
+                        ) =>
+                {
+                    ExprKind::Builtin(name)
+                }
+                Some(name) if name.starts_with("r6_token.") => {
+                    return internal("the R6 token pilot has no executable lowering");
+                }
                 Some(name) => ExprKind::Builtin(name),
                 None => return internal("a built-in with no name"),
             },

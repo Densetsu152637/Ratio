@@ -64,10 +64,13 @@ pub use ratio_ir::{IR_VERSION, LowerError, lower, lower_tests};
 
 /// Stage 6: the core interpreter (the prepared form, values with secrecy labels, the
 /// evaluator of the pure language).
+mod slot_admission;
+pub use slot_admission::{AuthoredSlot, SlotAdmissionError, prepare_with_authored_slot};
+
 pub use ratio_eval as interp;
 pub use ratio_eval::{
-    CancelToken, Evaluation, Finished, Labels, Limits, Outcome, Prepared, RtError, Value, block_on,
-    evaluate, prepare,
+    CancelToken, Evaluation, Finished, Image, Labels, Limits, Outcome, Prepared, RtError, Value,
+    block_on, evaluate, prepare,
 };
 
 /// This library's version (the `ratio-lang` package's), as `ratio --version` prints it.
@@ -83,8 +86,10 @@ pub use ratio_eval::{evaluate_in, evaluate_with_overlay, frame};
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
-/// `const _: () = assert!(ratio::HOST_API_VERSION == 8);`; version 5 carries a model's tool
-/// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations).
+/// `const _: () = assert!(ratio::HOST_API_VERSION == 9);`; version 5 carries a model's tool
+/// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations,
+/// and version 9 opt-in typed agent reports, ordered image attachments, and dedicated host operations and evidence checks
+/// for commitment refinement).
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).
@@ -115,6 +120,8 @@ pub use ratio_eval::prompt::{Rendered, render_prompt};
 pub use ratio_eval::{overlay, prompt};
 pub use ratio_ir::texts;
 pub use ratio_ir::texts::{ConstText, TextKind, constant_texts};
+
+pub mod vision;
 
 /// Stage 23 (Ratio's part): the built-in packages `std:<name>` embedded from `std/`, and the
 /// registry a loader takes for them.
@@ -267,117 +274,7 @@ pub mod test {
     }
 }
 
-/// Slice T: scored suites and baseline comparisons ([`interp::suite`] has the
-/// rules). A host loads the package under test and the scorer's package as it loads any
-/// package; [`suite::prepare_loaded`] and [`suite::scorer`] make them runnable, and
-/// [`suite::run`] runs the suite with a host per run: scripted, replayed from tapes, or a live
-/// host of the caller's own ([`suite::RunHost::Live`]). [`suite::run_seed`] and
-/// [`suite::scorer_seed`] give the seeds a run and its scorer are seeded with.
-pub mod suite {
-    use std::sync::Arc;
-
-    pub use ratio_eval::suite::{
-        Comparison, EntryKind, LiveHost, LiveHosts, LiveRun, MAX_RUNS, RESAMPLES, RunHost,
-        RunResult, Scorer, ScorerSpec, Stats, Suite, SuiteReport, Summary, Task, TaskResult,
-        compare, parse_tasks, run, run_seed, scorer_seed, sign_test, wilson,
-    };
-
-    use crate::test::RunError;
-
-    /// Checks, lowers and prepares the package `loaded` loaded: its program, its qualified
-    /// name and its IR hash.
-    ///
-    /// # Errors
-    ///
-    /// When it does not load or check cleanly.
-    pub fn prepare_loaded(
-        loaded: &crate::Loaded,
-    ) -> Result<(Arc<crate::Prepared>, String, [u8; 32]), RunError> {
-        let (program, name) = lowered(loaded)?;
-        let hash = program
-            .packages
-            .iter()
-            .find(|p| p.name == name)
-            .map_or([0; 32], |p| p.hash);
-        let prepared = crate::prepare(&program).map_err(|e| RunError::Lower(e.to_string()))?;
-        Ok((prepared, name, hash))
-    }
-
-    fn lowered(loaded: &crate::Loaded) -> Result<(crate::ir::Program, String), RunError> {
-        let Some(entry) = loaded.entry.and_then(|e| loaded.module(e)) else {
-            return Err(RunError::Diagnostics(vec![
-                "the package's entry was not found".to_owned(),
-            ]));
-        };
-        if !loaded.is_clean() {
-            return Err(RunError::Diagnostics(
-                loaded
-                    .diagnostics
-                    .iter()
-                    .filter(|d| !d.code.is_warning())
-                    .map(ToString::to_string)
-                    .collect(),
-            ));
-        }
-        let checked = crate::check(loaded);
-        if !checked.is_clean() {
-            return Err(RunError::Diagnostics(
-                checked
-                    .diagnostics
-                    .iter()
-                    .filter(|d| !d.code.is_warning())
-                    .map(ToString::to_string)
-                    .collect(),
-            ));
-        }
-        let program = crate::lower(loaded, &checked).map_err(|e| RunError::Lower(e.to_string()))?;
-        Ok((program, entry.package.to_string()))
-    }
-
-    /// The scorer `function` of the package `loaded` loaded (`path` as the suite names it): a
-    /// public function of its entry module, pinned by the package's closure hash.
-    ///
-    /// # Errors
-    ///
-    /// When the package does not check, or has no such public function.
-    pub fn scorer(loaded: &crate::Loaded, path: &str, function: &str) -> Result<Scorer, RunError> {
-        let (program, name) = lowered(loaded)?;
-        let entry_module = loaded
-            .entry
-            .and_then(|e| loaded.module(e))
-            .map(|m| m.path.to_string())
-            .unwrap_or_default();
-        let public = program
-            .modules
-            .iter()
-            .filter(|m| m.package == name && m.path == entry_module)
-            .flat_map(|m| m.items.iter().flatten())
-            .any(|i| {
-                i.name == function && i.public && matches!(i.kind, crate::ir::ItemKind::Fn(_))
-            });
-        if !public {
-            return Err(RunError::Diagnostics(vec![format!(
-                "the scorer package has no public function `{function}`"
-            )]));
-        }
-        let hash = program
-            .packages
-            .iter()
-            .find(|p| p.name == name)
-            .map_or([0; 32], |p| p.closure_hash);
-        let prepared = crate::prepare(&program).map_err(|e| RunError::Lower(e.to_string()))?;
-        let entry = prepared.find(&entry_module, function).ok_or_else(|| {
-            RunError::Diagnostics(vec![format!("no scorer function `{function}`")])
-        })?;
-        Ok(Scorer {
-            program: prepared,
-            entry,
-            path: path.to_owned(),
-            function: function.to_owned(),
-            hash,
-        })
-    }
-}
+pub mod suite;
 
 /// Stage 21: authored harnesses (`meta.author`, `write_harness`, closure hashes) and a
 /// model's `run_harness` arguments decoded through the parameter schemas.
@@ -391,7 +288,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.53";
+pub const SPEC_DRAFT: &str = "0.54";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
 /// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are

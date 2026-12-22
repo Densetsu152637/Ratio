@@ -8,6 +8,7 @@ mod many;
 mod rank;
 mod rated;
 mod reason;
+mod refinement;
 mod reply_json;
 mod request;
 mod simple;

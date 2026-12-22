@@ -205,6 +205,7 @@ jobs:
           patch="$output/ratio-snapshot.patch"
           : > "$patch"
           for path in \
+            conformance/builtins.txt \
             crates/ratio-syntax/tests/frontend_snapshot.txt \
             crates/ratio-ir/tests/lowering_snapshot.txt \
             crates/ratio-check/tests/diagnostics_snapshot.txt \
@@ -231,6 +232,16 @@ jobs:
           name: ratio-snapshot-patch-${{ github.run_attempt }}
           path: ${{ steps.snapshot-patch.outputs.path }}
           if-no-files-found: error
+
+      - name: R6 token pilot fixtures
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        run: cargo test --locked -p ratio-check --features r6-token-pilot --test obligations checked_token_
+      - name: R6 token pilot signatures and attributes
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        run: cargo test --locked -p ratio-check --features r6-token-pilot --test signatures --test attributes
+      - name: R6 token runtime pilot fixtures
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        run: cargo test --locked -p ratio-eval --features r6-token-pilot --lib checked_token_tests
 
   # The conformance runner and the spec agreement checks, reported on their own.
   conformance:

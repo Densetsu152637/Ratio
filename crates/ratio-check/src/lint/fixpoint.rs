@@ -165,9 +165,11 @@ impl Checker<'_> {
         CallGraph { nodes, callers }
     }
 
-    /// The analysis did not settle within its budget: everything counts as stated, and every
-    /// parameter reaches an input when the program makes a formal evaluation at all.
+    /// The analysis did not settle within its budget: everything counts as stated, every
+    /// parameter reaches an input when the program makes a formal evaluation at all, and a named
+    /// prompt's sections are unknown (its quotes are stated).
     fn give_up(&self, global: &mut Global, nodes: &[(ModuleId, usize)]) {
+        global.gave_up = true;
         for (module, index) in nodes {
             let r = ItemRef {
                 origin: Origin::Module(*module),

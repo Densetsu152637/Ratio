@@ -80,7 +80,7 @@ type HarnessConfig = {
   model?: ModelRef, effort?: Effort, thinking?: Thinking, sampling?: Sampling,
   tools?: ToolSet, permissions?: PermissionRequest, budget?: Budget, limits?: Limits,
   context?: ContextMode, sees?: Sees, system?: TrustedPrompt, system_append?: TrustedPrompt,
-  title?: Str, attended?: Bool, commitments?: CommitmentView,
+  title?: Str, attended?: Bool, commitments?: CommitmentView, max_agents?: Int,
 }
 
 // Tools
@@ -144,7 +144,7 @@ enum ErrorKind {
   Question { question: Untrusted<Str>, options: [Untrusted<Str>] },
   User { tag: Str },
 }
-enum BudgetKind { tokens, cost, steps, wall, model_calls, tool_calls, depth, call_depth, heap, width }
+enum BudgetKind { tokens, cost, steps, wall, model_calls, tool_calls, depth, call_depth, heap, width, agents }
 
 // ---- Stage C: the types of the effectful modules (chapter 06). ----
 //
@@ -357,6 +357,15 @@ type SessionHit = { session_id: Str, title: Str, at: Instant, kind: Str, snippet
 // commitments (R-HL/S8): keys are derived by the interpreter from a declared target, never
 // from model text; a statement read back is untrusted, whoever wrote it.
 enum KeyTarget { Key { name: Str }, Path { path: Str }, Symbol { name: Str } }
+enum RefineTarget {
+  Decision { target: KeyTarget },
+  Path { target: KeyTarget },
+  Identifier { target: KeyTarget },
+}
+enum Locked<T> {
+  Kept { value: T },
+  Superseded { value: Untrusted<T>, basis: Untrusted<[Str]> },
+}
 enum CommitmentView { all, Keys { keys: [KeyTarget] } }
 enum CommitmentKind { finding, decision, question }
 enum CommitmentStatus { proposed, accepted, contested, superseded, stale }

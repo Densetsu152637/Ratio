@@ -75,11 +75,33 @@ fn every_owned_chapter_06_built_in_has_its_signature() {
             (f.next().unwrap(), f.next().expect("a signature column"))
         })
         .collect();
-    assert_eq!(spec.len(), 528, "chapter 06 lists 528 built-ins");
+    assert_eq!(spec.len(), 534, "chapter 06 lists 534 built-ins");
     let table: BTreeMap<String, Vec<(String, bool)>> = ratio_check::builtin_rules()
         .into_iter()
         .map(|b| (b.name, b.param_specs))
         .collect();
+    #[cfg(feature = "r6-token-pilot")]
+    let mut table = table;
+    #[cfg(feature = "r6-token-pilot")]
+    {
+        let expected: &[(&str, &[&str])] = &[
+            ("r6_token.check_write", &["path", "content"]),
+            ("r6_token.check_edit", &["path", "old", "new"]),
+            ("r6_token.write", &["token"]),
+            ("r6_token.edit", &["token"]),
+        ];
+        for &(name, parameters) in expected {
+            assert!(!spec.contains_key(name), "{name}: listed in chapter 06");
+            let actual = table
+                .remove(name)
+                .unwrap_or_else(|| panic!("{name}: no checker signature"));
+            let expected: Vec<_> = parameters
+                .iter()
+                .map(|&parameter| (parameter.to_owned(), false))
+                .collect();
+            assert_eq!(actual, expected, "{name}: pilot parameters");
+        }
+    }
     let pending = |name: &str| PENDING.iter().find(|(m, _)| *m == module(name));
 
     let mut problems = Vec::new();

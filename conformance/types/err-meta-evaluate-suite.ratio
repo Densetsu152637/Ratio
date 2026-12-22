@@ -1,0 +1,10 @@
+// expect: check-error C0012 at 5:20
+// expect: check-error C0012 at 9:20
+
+fn positional() -> Untrusted<Str> {
+  meta.evaluate(1, "operator-suite")
+}
+
+fn named() -> Untrusted<Str> {
+  meta.evaluate(1, suite: "operator-suite")
+}

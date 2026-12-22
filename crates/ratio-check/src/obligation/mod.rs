@@ -27,6 +27,8 @@
 mod decl;
 pub mod guarantees;
 mod guard;
+mod guard_flow;
+mod slot_tunes;
 mod tune_guards;
 mod walk;
 
@@ -46,6 +48,7 @@ use decl::{Kind, Ob};
 /// The declarations each item of a package refers to, keyed by item.
 type PackageRefs = HashMap<(ModuleId, usize), Vec<(ModuleId, usize)>>;
 pub use guarantees::{Guarantee, GuaranteeKind, Verdict, Weakening, assumed_changes, weakenings};
+pub use slot_tunes::{SlotRuleItem, SlotTuneRules};
 
 /// The only parameters of effect built-ins that decide nothing (N8: the rule is inverted to fail
 /// closed). Every other parameter of every callee decides what the effect does: an operand of a
@@ -112,7 +115,9 @@ impl Checker<'_> {
                 .or_default()
                 .push(m);
         }
-        let tune_deps = self.tune_dependencies(&modules);
+        let tune_seeds = self.tune_seeds(&modules);
+        self.slot_tune_rules = self.slot_tune_rules(results, &modules, &tune_seeds);
+        let tune_deps = self.tune_dependencies(&modules, tune_seeds);
         for (package, ms) in by_package {
             self.package_obligations(results, &package, &ms, &tune_deps);
         }
@@ -139,6 +144,20 @@ impl Checker<'_> {
         self.check_tunes(ms, canary.is_some());
         if !tune_deps.is_empty() {
             self.check_tune_guards(results, ms, tune_deps);
+        }
+        if canary.is_none() {
+            for &m in ms {
+                for item in self.items(Origin::Module(m)) {
+                    if let ast::ItemKind::Slot(slot) = &item.kind {
+                        self.report(
+                            Origin::Module(m),
+                            Code::Canary,
+                            slot.name.span,
+                            "a package with a delegation slot must name a canary suite".to_owned(),
+                        );
+                    }
+                }
+            }
         }
         if obs.is_empty() && invariants.is_empty() && exemptions.is_empty() && canary.is_none() {
             return;
@@ -179,6 +198,9 @@ impl Checker<'_> {
             Origin::Module(module) => Some((module, ob.check.index)),
             Origin::Std(_) => None,
         }));
+        if let Some(rules) = &mut self.slot_tune_rules {
+            rules.protect(pending.iter().copied());
+        }
         let mut seen = std::collections::HashSet::new();
         while let Some((module, index)) = pending.pop() {
             if !seen.insert((module, index)) {
@@ -359,11 +381,11 @@ impl Checker<'_> {
                     item,
                     &checks,
                     &deciders,
-                    &std::collections::HashSet::new(),
+                    Some(&std::collections::HashSet::new()),
                 );
-                for span in &f.model_gates {
+                for span in &f.result_gates {
                     verdict.assumed.push(format!(
-                        "a gate decided by a model call at {}:{}:{}",
+                        "a gate decided by a model or agent result at {}:{}:{}",
                         self.module(m).path,
                         span.line,
                         span.col

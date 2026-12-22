@@ -233,6 +233,8 @@ codes! {
     EffectClass => "C0066",
     /// An invalid tunable range, default or declaration.
     Tune => "C0067",
+    /// An invalid delegation slot or protocol contract (R-HL/R3).
+    Slot => "C0068",
 }
 
 impl Code {

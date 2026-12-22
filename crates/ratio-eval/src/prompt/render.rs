@@ -18,7 +18,7 @@
 //! | `note x` | `Note: x` |
 //! | `context t` | `t`'s messages, as prior turns |
 //! | an included `context t` | each message framed as data, labelled with its role, in place |
-//! | `image` | refused (`Unsupported`): no model card here takes images |
+//! | `image` | an ordered user-message attachment, with an optional framed label |
 //!
 //! An included prompt (an `include` section, or a built-in's `context: Prompt` argument) is
 //! rendered by framing rule 6: its `context` sections are not prior turns but framed data in
@@ -28,225 +28,31 @@
 //! content is `Invalid`. Rendering is deterministic, and [`Rendered::canonical`] is the text
 //! [`Rendered::hash`] (`model.prompt_hash`) is taken over.
 
-use std::fmt::Write as _;
+mod formatting;
 
 use ratio_ir::SectionKind;
-use ratio_ir::prompts::{EXAMPLE_INPUT, EXAMPLE_OUTPUT, FORMAT_HEAD, NOTE_PREFIX, STEPS_HEAD};
+
+pub use formatting::{Plain, example_text, format_text, note_text, render_plain, steps_text};
 
 use super::framing;
 use crate::labels::Labels;
 use crate::prepare::Prepared;
 use crate::value::{Repr, Section, Value};
 
-/// The most a rendered request may hold, in bytes.
+/// The most text and encoded image bytes a rendered request may hold.
 pub const MAX_RENDERED_BYTES: usize = crate::value::MAX_STR_BYTES;
 
-/// A message's role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Role {
-    System,
-    User,
-    Assistant,
-    Tool,
-}
+mod parts;
 
-impl Role {
-    /// The role as the wire form writes it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Role::System => "system",
-            Role::User => "user",
-            Role::Assistant => "assistant",
-            Role::Tool => "tool",
-        }
-    }
-
-    pub(crate) fn named(s: &str) -> Option<Role> {
-        Some(match s {
-            "system" => Role::System,
-            "user" => Role::User,
-            "assistant" => Role::Assistant,
-            "tool" => Role::Tool,
-            _ => return None,
-        })
-    }
-}
-
-/// One rendered section.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Part {
-    /// The section it came from (`data`, `instruct`, …; `repair` for a repair's data).
-    pub section: &'static str,
-    pub text: String,
-    /// The program's own trusted text (`false`: framed data, another agent's task, a prior
-    /// turn).
-    pub trusted: bool,
-    /// The labels of every value it was rendered from.
-    pub labels: Labels,
-}
-
-/// A rendered message.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Message {
-    pub role: Role,
-    pub parts: Vec<Part>,
-}
-
-impl Message {
-    /// The message's text: its parts joined with blank lines.
-    #[must_use]
-    pub fn text(&self) -> String {
-        join(&self.parts)
-    }
-
-    /// The union of the labels of every part.
-    #[must_use]
-    pub fn labels(&self) -> Labels {
-        self.parts.iter().fold(Labels::NONE, |l, p| l | p.labels)
-    }
-}
-
-fn join(parts: &[Part]) -> String {
-    let mut out = String::new();
-    for (i, p) in parts.iter().enumerate() {
-        if i > 0 {
-            out.push_str("\n\n");
-        }
-        out.push_str(&p.text);
-    }
-    out
-}
-
-/// What a request sends: the system message, then the prior messages and the final user
-/// message, in order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Rendered {
-    pub system: Vec<Part>,
-    pub messages: Vec<Message>,
-}
-
-impl Rendered {
-    /// The system message's text: its parts joined with blank lines.
-    #[must_use]
-    pub fn system_text(&self) -> String {
-        join(&self.system)
-    }
-
-    /// Every part's text, the system parts first, joined with blank lines.
-    #[must_use]
-    pub fn all_text(&self) -> String {
-        let mut out = String::new();
-        for p in self
-            .system
-            .iter()
-            .chain(self.messages.iter().flat_map(|m| m.parts.iter()))
-        {
-            if !out.is_empty() {
-                out.push_str(
-                    "
-
-",
-                );
-            }
-            out.push_str(&p.text);
-        }
-        out
-    }
-
-    /// The labels of every part.
-    #[must_use]
-    pub fn labels(&self) -> Labels {
-        self.messages
-            .iter()
-            .fold(join_labels(&self.system), |l, m| l | m.labels())
-    }
-
-    /// The bytes of text it holds.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.system
-            .iter()
-            .chain(self.messages.iter().flat_map(|m| m.parts.iter()))
-            .map(|p| p.text.len())
-            .sum()
-    }
-
-    /// Whether there is no message.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// The final user message (the last message, when it is the user's).
-    pub(crate) fn user_mut(&mut self) -> &mut Message {
-        if self.messages.last().is_none_or(|m| m.role != Role::User) {
-            self.messages.push(Message {
-                role: Role::User,
-                parts: Vec::new(),
-            });
-        }
-        let last = self.messages.len() - 1;
-        &mut self.messages[last]
-    }
-
-    /// The canonical form: compact JSON, `{"system":[parts],"messages":[{"role":…,"parts":[…]}]}`
-    /// with each part as `{"section":…,"trusted":…,"text":…}` (labels are not part of it:
-    /// equal prompts hash equal whatever their secrecy).
-    #[must_use]
-    pub fn canonical(&self) -> String {
-        let mut out = String::from("{\"system\":");
-        parts_json(&self.system, &mut out);
-        out.push_str(",\"messages\":[");
-        for (i, m) in self.messages.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            out.push_str("{\"role\":");
-            crate::json::quote(m.role.name(), &mut out);
-            out.push_str(",\"parts\":");
-            parts_json(&m.parts, &mut out);
-            out.push('}');
-        }
-        out.push_str("]}");
-        out
-    }
-
-    /// `sha256:` and the hex digest of [`Rendered::canonical`] (`model.prompt_hash`).
-    #[must_use]
-    pub fn hash(&self) -> String {
-        format!(
-            "sha256:{}",
-            ratio_check::hex(&ratio_check::sha256(self.canonical().as_bytes()))
-        )
-    }
-}
-
-fn join_labels(parts: &[Part]) -> Labels {
-    parts.iter().fold(Labels::NONE, |l, p| l | p.labels)
-}
-
-fn parts_json(parts: &[Part], out: &mut String) {
-    out.push('[');
-    for (i, p) in parts.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"section\":");
-        crate::json::quote(p.section, out);
-        let _ = write!(out, ",\"trusted\":{},\"text\":", p.trusted);
-        crate::json::quote(&p.text, out);
-        out.push('}');
-    }
-    out.push(']');
-}
+use parts::join;
+pub use parts::{Message, Part, Rendered, Role};
 
 /// Why a prompt does not render.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RenderError {
     /// `Invalid`: no user content, a malformed section, or over the size limit.
     Invalid(String),
-    /// `Unsupported`: an image, or a conversation handle (stage 13's).
+    /// `Unsupported`: images in a non-user transcript message, or a conversation handle.
     Unsupported(String),
 }
 
@@ -259,6 +65,7 @@ pub(crate) struct Renderer<'a> {
     /// Rendering an included prompt: every `context` section is framed as data (rule 6), not
     /// only those an `include` section marked.
     included: bool,
+    suppress_formats: bool,
 }
 
 impl<'a> Renderer<'a> {
@@ -269,18 +76,33 @@ impl<'a> Renderer<'a> {
             work: 0,
             size: 0,
             included: false,
+            suppress_formats: false,
         }
     }
 
     /// Continues an existing rendering (a repair appends to the request it repairs).
     pub(crate) fn from_rendered(p: &'a Prepared, out: Rendered) -> Renderer<'a> {
-        let size = out.len();
+        let size = out.payload_len();
         Renderer {
             p,
             out,
             work: 0,
             size,
             included: false,
+            suppress_formats: false,
+        }
+    }
+
+    /// Skips format sections in source prompts when the caller supplies the output schema.
+    pub(crate) fn without_formats(mut self) -> Self {
+        self.suppress_formats = true;
+        self
+    }
+
+    fn nested(&self) -> Self {
+        Self {
+            suppress_formats: self.suppress_formats,
+            ..Self::new(self.p)
         }
     }
 
@@ -305,6 +127,7 @@ impl<'a> Renderer<'a> {
         self.out.system.push(Part {
             section: "system",
             text: text.to_owned(),
+            image: None,
             trusted: true,
             labels,
         });
@@ -323,10 +146,27 @@ impl<'a> Renderer<'a> {
         self.out.user_mut().parts.push(Part {
             section,
             text,
+            image: None,
             trusted,
             labels,
         });
         Ok(())
+    }
+
+    fn image(&mut self, value: Option<&Value>, labels: Labels) -> Result<Part, RenderError> {
+        let image = value.and_then(Value::as_image).ok_or_else(|| {
+            RenderError::Invalid(
+                "an `image` section or message attachment must contain an Image".to_owned(),
+            )
+        })?;
+        self.grow(image.bytes().len())?;
+        Ok(Part {
+            section: "image",
+            text: String::new(),
+            image: Some(image.clone()),
+            trusted: false,
+            labels,
+        })
     }
 
     /// Adds a framed `data` block.
@@ -375,14 +215,14 @@ impl<'a> Renderer<'a> {
     /// section: [`Renderer::context`]).
     pub(crate) fn include_prompt(&mut self, v: &Value) -> Result<(), RenderError> {
         let own = v.quick();
-        let mut inner = Renderer::new(self.p);
+        let mut inner = self.nested();
         inner.included = true;
         inner.prompt(v)?;
         self.work = self.work.saturating_add(inner.work);
         for mut p in inner.out.system {
             p.labels |= own;
             p.section = "instruct";
-            self.grow(p.text.len())?;
+            self.grow(p.payload_len())?;
             self.out.user_mut().parts.push(p);
         }
         for m in inner.out.messages {
@@ -391,7 +231,7 @@ impl<'a> Renderer<'a> {
                 if m.role == Role::User {
                     // Trusted text stays trusted, framed data (an included context's turns
                     // among it) stays as it was framed.
-                    self.grow(p.text.len())?;
+                    self.grow(p.payload_len())?;
                     self.out.user_mut().parts.push(p);
                 } else {
                     // No prior turn is left when every context is framed; fail closed if one
@@ -430,6 +270,9 @@ impl<'a> Renderer<'a> {
             let labels = s.values.iter().fold(own, |l, x| l | x.quick());
             let text = |i: usize| s.values.get(i).and_then(Value::as_text);
             if let Some((_, ty)) = &s.format {
+                if self.suppress_formats {
+                    return Ok(());
+                }
                 return self.format_section(*ty);
             }
             match s.kind {
@@ -458,10 +301,11 @@ impl<'a> Renderer<'a> {
                     self.data_value(&label, &x.with_labels(own | lab))?;
                 }
                 SectionKind::Image => {
-                    return Err(RenderError::Unsupported(
-                        "an `image` section needs a model whose card says it takes images"
-                            .to_owned(),
-                    ));
+                    if let Some(label) = text(1) {
+                        self.data(label, "", labels)?;
+                    }
+                    let part = self.image(s.values.first(), labels)?;
+                    self.out.user_mut().parts.push(part);
                 }
                 SectionKind::Example => {
                     let t = example_text(text(0).unwrap_or_default(), text(1).unwrap_or_default());
@@ -509,7 +353,7 @@ impl<'a> Renderer<'a> {
     fn system_section(&mut self, value: Option<&Value>, labels: Labels) -> Result<(), RenderError> {
         match value {
             Some(x) if matches!(x.repr, Repr::Prompt(_)) => {
-                let mut inner = Renderer::new(self.p);
+                let mut inner = self.nested();
                 inner.prompt_parts(x)?;
                 self.work = self.work.saturating_add(inner.work);
                 let mut all = inner.out.system;
@@ -581,22 +425,47 @@ impl<'a> Renderer<'a> {
                 .and_then(|x| x.as_text().map(str::to_owned))
                 .unwrap_or_default();
             let l = labels | m.quick();
+            let images = self.context_images(m, role, l)?;
             if framed {
                 self.data_as("context", included_turn_label(role), &text, l)?;
+                self.out.user_mut().parts.extend(images);
                 continue;
             }
             if role == Role::System {
                 self.work = self.work.saturating_add(framing::defuse_work(&text));
             }
-            let turn = prior_turn(role, text, l);
+            let mut turn = prior_turn(role, text, l);
             // The size counted is what the message holds, framed.
             self.grow(turn.parts.iter().map(|p| p.text.len()).sum())?;
+            turn.parts.extend(images);
             self.out.messages.push(turn);
         }
         if let Some(t) = tail {
             self.out.messages.push(t);
         }
         Ok(())
+    }
+
+    /// A transcript has one text field followed by its ordered attachment list.
+    fn context_images(
+        &mut self,
+        message: &Value,
+        role: Role,
+        labels: Labels,
+    ) -> Result<Vec<Part>, RenderError> {
+        let images = message
+            .field("images")
+            .and_then(|v| v.elements())
+            .unwrap_or_default();
+        if role != Role::User && !images.is_empty() {
+            return Err(RenderError::Unsupported(
+                "images in a transcript must belong to a user message".to_owned(),
+            ));
+        }
+        images
+            .iter()
+            .map(|v| self.image(Some(v), labels | v.quick()))
+            .collect()
     }
 
     /// The rendering, refused when it has no user content.
@@ -635,125 +504,11 @@ fn prior_turn(role: Role, text: String, labels: Labels) -> Message {
         parts: vec![Part {
             section: "context",
             text,
+            image: None,
             trusted: false,
             labels,
         }],
     }
-}
-
-/// An `example` section's text.
-#[must_use]
-pub fn example_text(input: &str, output: &str) -> String {
-    format!("{EXAMPLE_INPUT}\n{input}\n{EXAMPLE_OUTPUT}\n{output}")
-}
-
-/// A `steps` section's text: the heading and the numbered steps.
-#[must_use]
-pub fn steps_text(steps: &[String]) -> String {
-    let mut t = String::from(STEPS_HEAD);
-    for (i, step) in steps.iter().enumerate() {
-        let _ = write!(t, "\n{}. {step}", i + 1);
-    }
-    t
-}
-
-/// A `note` section's text.
-#[must_use]
-pub fn note_text(note: &str) -> String {
-    format!("{NOTE_PREFIX}{note}")
-}
-
-/// A `format` section's text: the heading and the schema.
-#[must_use]
-pub fn format_text(schema: &str) -> String {
-    format!("{FORMAT_HEAD}\n{schema}")
-}
-
-/// A section of text, for rendering without a program (the framing vectors, and an engine
-/// checking its own helpers against them).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Plain {
-    System(String),
-    Instruct(String),
-    /// A `task` of `Str` or `UserText`: unframed.
-    Task(String),
-    /// A `task` that is a `Brief` from elsewhere: framed.
-    Brief(String),
-    Data {
-        label: String,
-        text: String,
-    },
-    Example(String, String),
-    Steps(Vec<String>),
-    Note(String),
-    /// A `format` section, by its schema text.
-    Format(String),
-    /// A prior message of a `context` section.
-    Context(Role, String),
-    /// A message of an included prompt's `context` section: framed as data, in place.
-    IncludedContext(Role, String),
-}
-
-/// Renders text sections by the rules [`Renderer`] follows (the same helpers, so the same
-/// text).
-///
-/// # Errors
-///
-/// `Invalid` with no user content, or over the size limit.
-pub fn render_plain(sections: &[Plain]) -> Result<Rendered, RenderError> {
-    let mut out = Rendered::default();
-    let mut size = 0usize;
-    let mut tail: Vec<Part> = Vec::new();
-    let mut prior: Vec<Message> = Vec::new();
-    let mut part = |section: &'static str, text: String, trusted: bool| {
-        size = size.saturating_add(text.len());
-        Part {
-            section,
-            text,
-            trusted,
-            labels: Labels::NONE,
-        }
-    };
-    for s in sections {
-        match s {
-            Plain::System(t) => out.system.push(part("system", t.clone(), true)),
-            Plain::Instruct(t) => tail.push(part("instruct", t.clone(), true)),
-            Plain::Task(t) => tail.push(part("task", t.clone(), true)),
-            Plain::Brief(t) => tail.push(part("task", framing::frame_task(t), false)),
-            Plain::Data { label, text } => {
-                tail.push(part("data", framing::frame_data(label, text), false));
-            }
-            Plain::Example(a, b) => tail.push(part("example", example_text(a, b), true)),
-            Plain::Steps(xs) => tail.push(part("steps", steps_text(xs), true)),
-            Plain::Note(t) => tail.push(part("note", note_text(t), true)),
-            Plain::Format(schema) => tail.push(part("format", format_text(schema), true)),
-            Plain::Context(role, t) => {
-                prior.push(prior_turn(*role, t.clone(), Labels::NONE));
-            }
-            Plain::IncludedContext(role, t) => tail.push(part(
-                "context",
-                framing::frame_data(included_turn_label(*role), t),
-                false,
-            )),
-        }
-    }
-    let prior_size: usize = prior.iter().map(|m| m.parts[0].text.len()).sum();
-    if size.saturating_add(prior_size) > MAX_RENDERED_BYTES {
-        return Err(RenderError::Invalid(format!(
-            "the rendered prompt is longer than {MAX_RENDERED_BYTES} bytes"
-        )));
-    }
-    if tail.is_empty() {
-        return Err(RenderError::Invalid(
-            "a prompt with no user-message content".to_owned(),
-        ));
-    }
-    out.messages = prior;
-    out.messages.push(Message {
-        role: Role::User,
-        parts: tail,
-    });
-    Ok(out)
 }
 
 /// A unit variant's name.
@@ -784,8 +539,8 @@ pub(crate) fn render(p: &Prepared, v: &Value) -> Result<(Rendered, u64), RenderE
     r.finish()
 }
 
-/// Renders a `Prompt` value to the messages and text a plain text request sends, without
-/// sending anything: what `model.generate`, `generate_n`, `logprobs`, `model.stream` and
+/// Renders a `Prompt` value to the messages and attachments a model request sends,
+/// without sending anything: what `model.generate`, `generate_n`, `logprobs`, `model.stream` and
 /// `model.render` render for it, by the same framing rules, so a host can show or snapshot a
 /// harness's prompt. `p` is the prepared program the value came from. The result's
 /// [`Rendered::hash`] is what `model.prompt_hash` returns for the same value.
@@ -804,8 +559,8 @@ pub(crate) fn render(p: &Prepared, v: &Value) -> Result<(Rendered, u64), RenderE
 /// # Errors
 ///
 /// [`RenderError::Invalid`] when `v` is not a prompt, holds no user content, is malformed or
-/// renders over [`MAX_RENDERED_BYTES`]; [`RenderError::Unsupported`] for an image or a
-/// conversation handle.
+/// renders over [`MAX_RENDERED_BYTES`]; [`RenderError::Unsupported`] for unsupported
+/// transcript attachments or a conversation handle.
 pub fn render_prompt(p: &Prepared, v: &Value) -> Result<Rendered, RenderError> {
     render(p, v).map(|(rendered, _work)| rendered)
 }

@@ -48,6 +48,8 @@
 
 pub(crate) mod bridge;
 mod guard;
+mod interface;
+mod models;
 mod tools;
 
 use std::fmt;
@@ -60,11 +62,17 @@ pub use crate::ratio_tools::RatioTool;
 pub(crate) use guard::Refused;
 pub use guard::{Guard, SinkRule, operation_rule, sink_rule};
 pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_script};
+pub use interface::Host;
+pub use models::{
+    ChatRequest, CountMethod, Countable, Finish, MAX_STREAM_BYTES, MAX_STREAM_DELTAS, Mechanism,
+    ModelCard, ModelRef, ModelRequest, ModelResponse, ModelStream, StreamEnd, StreamItem,
+    TokenCount, TokenLogprob, Usage,
+};
 pub(crate) use tools::read_results as tools_read_results;
 pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, answered_in, tool_calls_in};
 
+use crate::frame::FrameCtx;
 pub use crate::frame::Structured;
-use crate::frame::{Card, FrameCtx, Location};
 use crate::labels::Labels;
 use crate::machine::CancelToken;
 use crate::value::Value;
@@ -73,7 +81,7 @@ use crate::value::Value;
 /// A host asserts the version it was written for at compile time:
 ///
 /// ```
-/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 8);
+/// const _: () = assert!(ratio_eval::host::HOST_API_VERSION == 9);
 /// ```
 ///
 /// Version 2 (stage 11b) adds [`Host::wall_clock`] and [`WallClock`], and to what an evaluation
@@ -117,9 +125,10 @@ use crate::value::Value;
 ///
 /// Version 6 (R-TC) carries the hard thinking cap: [`ModelRequest::thinking_cap`] and
 /// [`ChatRequest::thinking_cap`] (the resolved `thinking.budget_tokens`), and
-/// [`Card::thinking_cap`] (the backend can enforce one). The cap is never part of a request's
-/// tape digest (a cap on the call's `opts` is digested with them already, a frame's `thinking`
-/// never was), so every tape recorded before version 6 keeps its digests and replays.
+/// [`Card::thinking_cap`](crate::frame::Card::thinking_cap) (the backend can enforce one).
+/// The cap is never part of a request's tape digest (a cap on the call's `opts` is digested
+/// with them already, a frame's `thinking` never was), so every tape recorded before version 6
+/// keeps its digests and replays.
 ///
 /// Version 7 (R-HL/S1) carries Ratio tools, harnesses declared with `tool` that a model calls
 /// as tools: [`ChatRequest::ratio_tools`] (each a [`RatioTool`]: name, description and
@@ -141,7 +150,15 @@ use crate::value::Value;
 /// takes the author from its own record of the frame, and answers entries as records of text
 /// ([`crate::commitments::store`] is the reference). No earlier request changes, so every
 /// earlier tape replays.
-pub const HOST_API_VERSION: u32 = 8;
+///
+/// Version 9 adds opt-in typed agent reports ([`Host::offers_typed_agent_reports`]), ordered
+/// image attachments in [`Part`](crate::prompt::Part), and dedicated refinement operations
+/// and read-only evidence hooks ([`Host::operate_refinement`], [`Host::refinement_snapshot`],
+/// and [`Host::verify_refinement_commit`]). An image-aware host advertises
+/// [`Host::supports_images`] for the selected model and accepts attachments through
+/// [`Host::generate_images`], [`Host::stream_images`], [`Host::chat_images`] and
+/// [`Host::count_image_tokens`]. The tape format is unchanged.
+pub const HOST_API_VERSION: u32 = 9;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
 /// contract): the drain fence waits for no call longer than this.
@@ -436,297 +453,6 @@ impl HostError {
     }
 }
 
-/// A model, by the name a program gives (`"local:qwen"`, a configured name).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ModelRef(pub Arc<str>);
-
-/// What [`Host::resolve_model`] says about a model: its location (a secrecy sink when
-/// `cloud`) and the card admission reads (maximum output, window, prices).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelCard {
-    pub name: Arc<str>,
-    pub location: Location,
-    pub card: Card,
-}
-
-/// A model request, rendered (chapter 05): the host sends exactly [`ModelRequest::rendered`],
-/// each part in the channel its trust says (the program's own text as instructions, framed
-/// data and prior turns as what they are), and nothing it builds from the program's values by
-/// itself.
-#[derive(Clone, Debug)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "independent switches of one request"
-)]
-pub struct ModelRequest {
-    /// The built-in (`model.generate`, …).
-    pub builtin: Arc<str>,
-    pub model: ModelRef,
-    /// The messages to send, framed, with each part's trust and labels.
-    pub rendered: Arc<crate::prompt::Rendered>,
-    /// The effective `max_tokens` the admission reserved (chapter 04): the host sends it.
-    pub max_tokens: Option<u64>,
-    /// The program's other arguments, by parameter name (`opts` and the built-in's own); the
-    /// inputs a built-in frames are in `rendered`, never only here.
-    pub options: Vec<(Arc<str>, Value)>,
-    /// Structured generation: the JSON Schema the reply must match. The host uses the
-    /// strongest mechanism the backend has (native schema output, constrained decoding). The
-    /// rendered request always holds the schema in its `format` part, whatever the backend;
-    /// a host that enforces the schema may leave that part out of what it sends. The
-    /// interpreter validates the reply whatever the host did. `None` for a plain call, and for
-    /// `GenOpts.decoding: prompted` (and an over-bound schema under `auto`): the schema is
-    /// then only in the prompt.
-    pub schema: Option<Arc<str>>,
-    /// `GenOpts.decoding: constrained`: the host must enforce [`ModelRequest::schema`]
-    /// by native schema output or grammar-constrained decoding, or fail **before sending**
-    /// (`Unsupported`, nothing spent), and report what it used
-    /// ([`ModelResponse::constrained`]). Never set without a schema.
-    pub require_schema: bool,
-    /// Which call of the built-in this is: 0 first, then repairs, retries and samples.
-    pub attempt: u32,
-    /// The temperature to use when neither the frame nor `opts` sets one (`generate_n`'s 0.8).
-    pub temperature: Option<f64>,
-    /// Whether token log probabilities are wanted ([`ModelResponse::tokens`]).
-    pub logprobs: bool,
-    /// A raw completion without a chat template (`model.complete`): `rendered` holds one
-    /// trusted user part, the text.
-    pub raw: bool,
-    /// Whether any part of the request is labelled.
-    pub secret: bool,
-    /// The hard cap on the call's reasoning tokens (`HOST_API_VERSION` 6, R-TC):
-    /// `opts.thinking.budget_tokens`, else the frame's `thinking` setting, `None` when neither
-    /// sets one. A host whose backend can enforce a cap ([`Card::thinking_cap`]) must not let
-    /// the model reason past it, by the backend's own control or by stopping and truncating
-    /// the reasoning; one that cannot is warned about once per site (the cap is then
-    /// advisory) and sends the call as before. Reasoning counts against `max_tokens`
-    /// whatever the cap.
-    pub thinking_cap: Option<u64>,
-}
-
-/// A generated token with its log probability and the most likely alternatives.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TokenLogprob {
-    pub token: String,
-    pub logprob: f64,
-    pub top: Vec<(String, f64)>,
-}
-
-/// Why a generation ended.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Finish {
-    /// The model stopped by itself (or at a stop sequence).
-    #[default]
-    Done,
-    /// At `max_tokens`.
-    MaxTokens,
-    /// The request was cancelled (a stream stopped by `until`, or a cancelled scope).
-    Cancelled,
-    /// The model stopped to have its tool calls run ([`ModelResponse::tool_calls`];
-    /// `HOST_API_VERSION` 5).
-    ToolCalls,
-}
-
-impl Finish {
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Finish::Done => "done",
-            Finish::MaxTokens => "max_tokens",
-            Finish::Cancelled => "cancelled",
-            Finish::ToolCalls => "tool_calls",
-        }
-    }
-
-    #[must_use]
-    pub fn named(s: &str) -> Option<Finish> {
-        Some(match s {
-            "done" => Finish::Done,
-            "max_tokens" => Finish::MaxTokens,
-            "cancelled" => Finish::Cancelled,
-            "tool_calls" => Finish::ToolCalls,
-            _ => return None,
-        })
-    }
-}
-
-/// What a model call used.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Usage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    /// Micro-units of money.
-    pub cost: u64,
-}
-
-/// How a backend enforced a structured request's schema.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Mechanism {
-    /// Native schema output.
-    Native,
-    /// Grammar-constrained decoding.
-    Grammar,
-}
-
-impl Mechanism {
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Mechanism::Native => "native",
-            Mechanism::Grammar => "grammar",
-        }
-    }
-
-    #[must_use]
-    pub fn named(s: &str) -> Option<Mechanism> {
-        Some(match s {
-            "native" => Mechanism::Native,
-            "grammar" => Mechanism::Grammar,
-            _ => return None,
-        })
-    }
-}
-
-/// A model reply.
-#[derive(Clone, Debug, Default)]
-pub struct ModelResponse {
-    pub text: Labelled<String>,
-    pub usage: Usage,
-    /// The tokens with their log probabilities, when the request asked and the backend gave
-    /// them (`None` otherwise: `model.logprobs` then raises `Unsupported`).
-    pub tokens: Option<Vec<TokenLogprob>>,
-    pub finish: Finish,
-    /// The mechanism that enforced the request's schema, `None` when none did. A host
-    /// claims one only for a request with a schema (a claim for one without is refused:
-    /// `Unsupported` live, `Replay` from a tape); a request with
-    /// [`ModelRequest::require_schema`] answered without one is refused (`Unsupported`, the call
-    /// charged as reported). A claim, never a validation: the reply is validated whatever it
-    /// says.
-    pub constrained: Option<Mechanism>,
-    /// The tool calls the model requested, in its order (`HOST_API_VERSION` 5): given to the
-    /// program as `model.chat`'s `ModelReply.tool_calls`, each with its id, name and JSON
-    /// arguments, labelled with the reply's labels and its own. Ids are non-empty and distinct
-    /// within a reply, at most [`MAX_TOOL_CALLS`] calls, and each call's arguments are JSON
-    /// text; a reply that breaks any of these fails the call (`ModelFailed`). Only a request
-    /// that offers tools (`model.chat`'s, [`ChatRequest::tools`]) may be answered with tool
-    /// calls; any other is refused (`ModelFailed`). A host reports [`Finish::ToolCalls`] when
-    /// the model stopped for them.
-    pub tool_calls: Vec<ToolCall>,
-}
-
-/// What [`Host::count_tokens`] counts.
-#[derive(Clone, Debug)]
-pub enum Countable {
-    Text(Labelled<String>),
-    /// A rendered request (a model call's input, a program's prompt).
-    Rendered(Arc<crate::prompt::Rendered>),
-}
-
-/// How a count was made (`CountMethod` in the language).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum CountMethod {
-    /// The model's own tokenizer.
-    #[default]
-    Exact,
-    /// An estimate calibrated against the model's tokenizer.
-    Calibrated,
-    /// The engine's fallback rate (one token per four bytes).
-    Estimated,
-}
-
-impl CountMethod {
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            CountMethod::Exact => "exact",
-            CountMethod::Calibrated => "calibrated",
-            CountMethod::Estimated => "estimated",
-        }
-    }
-
-    #[must_use]
-    pub fn named(s: &str) -> Option<CountMethod> {
-        Some(match s {
-            "exact" => CountMethod::Exact,
-            "calibrated" => CountMethod::Calibrated,
-            "estimated" => CountMethod::Estimated,
-            _ => return None,
-        })
-    }
-}
-
-/// What [`Host::count_tokens`] answers: the input tokens of what it counted, and how.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct TokenCount {
-    pub tokens: u64,
-    pub method: CountMethod,
-}
-
-/// The most deltas one streamed reply may have, and the most bytes of text: a host that sends
-/// more fails the call (`ModelFailed`), so a stream and its tape entry are bounded.
-pub const MAX_STREAM_DELTAS: usize = 65_536;
-pub const MAX_STREAM_BYTES: usize = crate::value::MAX_STR_BYTES;
-
-/// How a stream ended.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StreamEnd {
-    /// What the request used. For a cancelled request: what the provider reported, or, when it
-    /// reported nothing, the host's count of the text received.
-    pub usage: Usage,
-    pub finish: Finish,
-}
-
-/// What a [`ModelStream`] yields next.
-#[derive(Clone, Debug)]
-pub enum StreamItem {
-    /// The next text delta.
-    Delta(Labelled<String>),
-    /// The end: after the last delta, or once the request's token fired (`Cancelled`).
-    End(StreamEnd),
-    /// The request failed, with what it used when the host knows (else the scheduler counts
-    /// the text delivered).
-    Failed(HostError, Option<Usage>),
-}
-
-/// A streamed model reply ([`Host::stream`]). Once the request's cancellation token fires, the
-/// host ends the stream promptly with [`StreamItem::End`] (`finish: Cancelled`) and the usage of
-/// the cancelled request; it yields nothing after an `End` or a `Failed`.
-pub trait ModelStream: Send {
-    fn poll_next(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<StreamItem>;
-}
-
-/// The stream [`Host::stream`]'s default gives: the whole reply as one delta.
-struct Whole {
-    fut: Option<HostFuture<Result<ModelResponse, HostError>>>,
-    end: Option<StreamEnd>,
-}
-
-impl ModelStream for Whole {
-    fn poll_next(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<StreamItem> {
-        if let Some(end) = self.end.take() {
-            return std::task::Poll::Ready(StreamItem::End(end));
-        }
-        let Some(fut) = &mut self.fut else {
-            return std::task::Poll::Pending;
-        };
-        match fut.as_mut().poll(cx) {
-            std::task::Poll::Pending => std::task::Poll::Pending,
-            std::task::Poll::Ready(r) => {
-                self.fut = None;
-                std::task::Poll::Ready(match r {
-                    Ok(resp) => {
-                        self.end = Some(StreamEnd {
-                            usage: resp.usage,
-                            finish: resp.finish,
-                        });
-                        StreamItem::Delta(resp.text)
-                    }
-                    Err(e) => StreamItem::Failed(e, None),
-                })
-            }
-        }
-    }
-}
-
 /// A tool call: the tool's name (`read_file`, `mcp__server__tool`), the built-in that made it,
 /// the arguments by parameter name with their labels, and the per-call secrecy flag.
 #[derive(Clone, Debug)]
@@ -779,48 +505,6 @@ impl Digest {
     pub fn hex(&self) -> String {
         crate::tape::hex(&self.0)
     }
-}
-
-/// A chat request on a conversation (`model.chat`, `model.chat_as`).
-#[derive(Clone, Debug)]
-pub struct ChatRequest {
-    pub builtin: Arc<str>,
-    pub model: Option<ModelRef>,
-    pub max_tokens: Option<u64>,
-    /// The program's other arguments, by parameter name (`conv`, `tools`, `opts`). Never a
-    /// prompt: those are rendered ([`ChatRequest::instructions`]).
-    pub options: Vec<(Arc<str>, Value)>,
-    /// `model.chat_as`'s `instructions` and its `format` part, rendered by the interpreter
-    /// (chapter 05, rule 6 for an included prompt's `context` included): the host appends them to
-    /// the conversation as the user's message, each part in the channel its trust says, and
-    /// renders nothing itself. `chat_as` always sends the `format` part, even without
-    /// `instructions`. A repair's instructions are the original's with the previous reply and its
-    /// violations as data. `None` for `model.chat`, or when the rendered request is empty.
-    pub instructions: Option<Arc<crate::prompt::Rendered>>,
-    /// `model.chat_as`'s schema, as [`ModelRequest::schema`].
-    pub schema: Option<Arc<str>>,
-    /// As [`ModelRequest::require_schema`].
-    pub require_schema: bool,
-    /// Which call of the built-in this is: 0 first, then repairs.
-    pub attempt: u32,
-    pub secret: bool,
-    /// The tools the request offers the model (`HOST_API_VERSION` 5): for `model.chat`, the
-    /// program's `tools` argument met with the frame's tool set, or `None` when it passes none
-    /// (the host then offers the frame's offered set, chapter 06); `Some` of the empty set for
-    /// `model.chat_as`, which offers none. The host sends the specs of the tools it has that
-    /// the set allows ([`ToolSet::allows`](crate::frame::ToolSet::allows)), never a tool
-    /// outside the frame's scope; the set is the program's word, the specs the host's.
-    pub tools: Option<crate::frame::ToolSet>,
-    /// The hard cap on the call's reasoning tokens (`HOST_API_VERSION` 6): as
-    /// [`ModelRequest::thinking_cap`].
-    pub thinking_cap: Option<u64>,
-    /// The Ratio tools the request offers (`HOST_API_VERSION` 7, R-HL/S1): harnesses declared
-    /// with `tool`, which the host sends to the model beside the engine's tools, as function
-    /// tools with these names (all `ratio__…`), descriptions and parameter schemas. Empty for
-    /// every request but a `model.chat` whose `tools` names one; a name in it is never in
-    /// [`ChatRequest::tools`] (the engine's name won any collision before the request was
-    /// built). A host never runs one: a call to it is the interpreter's to route.
-    pub ratio_tools: Vec<RatioTool>,
 }
 
 /// Which family of engine operations an [`Operation`] belongs to.
@@ -919,234 +603,6 @@ pub enum FrameOutcome {
     Returned,
     Raised,
     Cancelled,
-}
-
-/// The host: everything outside the interpreter (chapter 10).
-///
-/// The asynchronous methods return futures that borrow nothing ([`HostFuture`]); take what
-/// you need from `self` (an `Arc`) and the arguments into the future. Every request carries
-/// the frame it is made in ([`FrameCtx`]): a host checks its scope against **its own record**
-/// of the frame (by [`FrameCtx::path`]), never trusting it to be narrow.
-pub trait Host: Send + Sync + 'static {
-    // ---- models ----
-
-    /// A model call (`model.generate` and the other single-request built-ins).
-    fn generate(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        req: ModelRequest,
-    ) -> HostFuture<Result<ModelResponse, HostError>>;
-
-    /// A streamed model call (`model.stream`). The default answers through [`Host::generate`]
-    /// and yields the whole reply as one delta.
-    fn stream(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        req: ModelRequest,
-    ) -> Box<dyn ModelStream> {
-        Box::new(Whole {
-            fut: Some(self.generate(frame, cx, req)),
-            end: None,
-        })
-    }
-
-    /// Embeddings of each text.
-    fn embed(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        texts: Vec<Labelled<String>>,
-        model: Option<ModelRef>,
-    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>>;
-
-    /// Counts the input tokens of `what` for `model` (asynchronously: an exact tokenizer may
-    /// be), and says how ([`TokenCount::method`]). Equal input and model give an equal count.
-    ///
-    /// Two callers, told apart by `cx`:
-    ///
-    /// - **A program's count** (`model.count_tokens`): an input-bearing effect with its own
-    ///   key, `Some(cx)`; the tape records it as a `count` entry and a replay answers it from
-    ///   there after checking its digest (of the model and what is counted).
-    /// - **Admission's count** of a model call's input: `None`. It is the call's, has no effect
-    ///   of its own and is never recorded (the admission's recorded input stands for it); a
-    ///   replay never asks it. A failure is the model call's error.
-    ///
-    /// **Host contract:** a host never sends labelled input off the machine to count it (to a
-    /// remote tokenizer or a provider's counting endpoint), whatever carries it: a labelled
-    /// `Countable` here, or a labelled conversation counted through [`Host::operate`]
-    /// (`model.count_tokens` of a conversation, `context.tokens`): it counts it locally, with
-    /// method `Calibrated` or `Estimated`. The guard refuses, before the host sees it
-    /// (`Denied { by: secrecy }`), every typed count of a secret for a hosted model (a
-    /// program's and admission's) and `model.count_tokens` of a labelled conversation for one;
-    /// `context.tokens` is held by this contract alone.
-    fn count_tokens(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: Option<EffectCtx>,
-        model: ModelRef,
-        what: Countable,
-    ) -> HostFuture<Result<TokenCount, HostError>>;
-
-    /// The card of a model: its location, maximum output, window and prices.
-    ///
-    /// # Errors
-    ///
-    /// `NotFound` for an unknown model.
-    fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError>;
-
-    // ---- tools ----
-
-    /// A tool call. The host checks the frame's scope and the secrecy flag before its own
-    /// checks, bounds the call by the deadline and honours the token by the tool's class.
-    fn call_tool(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        call: ToolInvocation,
-    ) -> HostFuture<Result<ToolOutcome, HostError>>;
-
-    /// A tool's cancellation class (an unlisted tool is [`ToolClass::UNLISTED`]; a server's
-    /// own read-only claim never makes a tool `abort`).
-    fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass;
-
-    /// Whether the host offers Ratio tools (`HOST_API_VERSION` 7, R-HL/S1): it sends each
-    /// [`ChatRequest::ratio_tools`] spec to the model beside the engine's tools, and answers a
-    /// dispatch that carries `answered` results ([`ToolInvocation::answered`]) by appending them
-    /// for their calls without running them. A program that declares a tool is refused at load
-    /// by a host that does not (`StartError::RatioTools`). A host that wraps another answers
-    /// as the inner one does.
-    fn offers_ratio_tools(&self) -> bool {
-        false
-    }
-
-    /// Whether `path` matches `ratio.secret_paths` (a write of secret content to such a path
-    /// is not a sink, chapter 03).
-    fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool;
-
-    /// The labels the host's source rules give a call's result (`ratio.secret_paths`, secret
-    /// commands, private memory): a replay adds them to the recorded labels, so a tape
-    /// recorded under weaker secrecy settings cannot launder a value the current ones label.
-    fn source_labels(&self, frame: &FrameCtx, builtin: &str, args: &[(Arc<str>, Value)]) -> Labels;
-
-    // ---- conversations ----
-
-    /// A conversation handle.
-    ///
-    /// # Errors
-    ///
-    /// When the frame has no such conversation.
-    fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError>;
-
-    /// The head of a conversation's chained digest, `d(k) = H(d(k−1), H(message k with its
-    /// labels))` (chapter 01), in O(1).
-    ///
-    /// # Errors
-    ///
-    /// When the conversation does not exist.
-    fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError>;
-
-    /// The labels of a conversation (chapter 03: a conversation holding a labelled message is
-    /// labelled, and a call on it is a sink as if its whole content were secret). The guard
-    /// refuses a call on a labelled conversation to a hosted model.
-    ///
-    /// # Errors
-    ///
-    /// When the conversation does not exist (the guard then treats it as labelled).
-    fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<Labels, HostError>;
-
-    /// A model call on a conversation.
-    fn chat(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        conv: ConvId,
-        req: ChatRequest,
-    ) -> HostFuture<Result<ModelResponse, HostError>>;
-
-    // ---- frames ----
-
-    /// A frame opens below `parent`: the host verifies, against its own record of the parent
-    /// (looked up by `parent.path`, never from `parent.scope`), that `child.scope` is within
-    /// it in every dimension (`frame::check_within`), and records the child.
-    ///
-    /// **The kind is checked through `child.origin`**, filled by Ratio from the program's IR
-    /// and consistent with `child.kind`; a host verifies it against its own knowledge:
-    ///
-    /// - [`FrameOrigin::Harness`](crate::frame::FrameOrigin::Harness): a harness the host loaded
-    ///   (its package, the package's IR hash and the harness's key), named as its key says;
-    /// - [`FrameOrigin::Block`](crate::frame::FrameOrigin::Block): a `with` site the host loaded
-    ///   (`Prepared::loaded().blocks`), so a harness call passed off as a block fails whatever
-    ///   node of a loaded package it claims;
-    /// - [`FrameOrigin::Entry`](crate::frame::FrameOrigin::Entry): only the entry the host itself
-    ///   started for this session, once, at the session's path; its record goes on top of the
-    ///   session's and never replaces it, and closing it never closes the session's;
-    /// - [`FrameOrigin::Session`](crate::frame::FrameOrigin::Session) is never opened.
-    ///
-    /// The path, too: one live frame per path (the entry the host started, on its session's record, excepted), and a child's path is its parent's followed by exactly one element: any branch elements (`c<site>#<occurrence>.b<index>`), then `<harness>@s<site>#<occurrence>` naming the frame's harness, a block's site being its origin's.
-    ///
-    /// **A documented residual (in the scope of stage 24's review):** which open frame an
-    /// effect belongs to is still Ratio's word. The host finds a call's scope by its frame's
-    /// path, and Ratio says which path a call is made in; a Ratio bug that made a call in one
-    /// open frame under another's path would give it that frame's scope (never a scope wider
-    /// than some frame the host opened and checked). The ledger handle and node (the host keeps
-    /// its own budgets) and the settings (the host applies its own policy) carry no authority.
-    /// The contract suite checks every case above, the consistent forgeries included.
-    ///
-    /// # Errors
-    ///
-    /// `Denied { by: attenuation }` for a child not within its parent.
-    fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError>;
-
-    /// A frame closed.
-    fn close_frame(&self, frame: &FrameCtx, outcome: FrameOutcome);
-
-    // ---- the engine: agents, memory, session, context, eval, time ----
-
-    /// An engine operation (see [`Operation`]).
-    fn operate(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        op: Operation,
-    ) -> HostFuture<Result<Value, HostError>>;
-
-    /// Asks the user. For `declassify` the answer is only whether they agreed: the
-    /// interpreter itself removes the labels, from the argument alone.
-    fn approve(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        req: ApprovalRequest,
-    ) -> HostFuture<Result<bool, HostError>>;
-
-    // ---- recorded, authority-free ----
-
-    /// The monotonic clock deadlines are measured on.
-    fn now(&self) -> Instant;
-
-    /// The wall clock (`time.now`, `time.since`, `time.today`; stage 11b): UTC microseconds
-    /// since the Unix epoch and the local zone's offset. Every reading is recorded on the tape
-    /// and a replay takes the recorded one, so it carries no authority. The default reads the
-    /// system clock, in UTC.
-    fn wall_clock(&self) -> WallClock {
-        WallClock::system()
-    }
-
-    /// The turn's random seed, drawn once per turn and recorded.
-    fn seed(&self) -> [u8; 32];
-
-    /// A future that resolves at `at` (the scheduler's timeouts; there is no runtime here).
-    fn timer(&self, at: Instant) -> HostFuture<()>;
-
-    /// An output-only event. A host refuses a labelled `session.emit` from the secrecy flag
-    /// (a sink) and redacts labelled logs, traces and streams.
-    ///
-    /// # Errors
-    ///
-    /// `Denied { by: secrecy }` for a secret at a sink.
-    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError>;
 }
 
 /// A reading of the wall clock ([`Host::wall_clock`]).

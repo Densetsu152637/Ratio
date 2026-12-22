@@ -42,6 +42,8 @@ check "a leaf crate reaches every dependent" \
   crates/ratio-syntax/src/lib.rs
 check "the lint crate reaches only the facade and the CLI" \
   "rust_packages=ratio-cli ratio-lang ratio-lint" crates/ratio-lint/src/lib.rs
+check "the CLI registry test reads the lint reference" \
+  "rust_packages=ratio-cli ratio-lang ratio-lint" crates/ratio-lint/README.md
 check "the CLI alone" "rust_packages=ratio-cli" crates/ratio-cli/src/main.rs
 check "the lint conformance step follows its crate" "rust_lint_conformance=true" crates/ratio-lint/src/lib.rs
 check "the syntax conformance step is untouched by the lint crate" "rust_syntax_conformance=false" crates/ratio-lint/src/lib.rs
