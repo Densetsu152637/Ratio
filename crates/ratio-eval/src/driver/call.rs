@@ -111,6 +111,9 @@ impl Scheduler {
         {
             return;
         }
+        if crate::context_policy::applies(&req.builtin) && !self.policy_request(id, &mut req) {
+            return;
+        }
         if discarded_answer {
             // Validate the prepared request and account for any recorded agent start
             // before taking the recorded cancellation.
@@ -206,6 +209,33 @@ impl Scheduler {
                 false
             }
         }
+    }
+
+    /// Adds an entry's section policy to an append (chapter 04, "Section policies"): a request
+    /// without a policy goes on unchanged, and a host that assembles none is never sent one, so
+    /// a policy is not silently ignored. Returns whether the request goes on to the host.
+    fn policy_request(&mut self, id: TaskId, req: &mut EffectRequest) -> bool {
+        let Some(sections) = req.frame.settings.sections.clone() else {
+            return true;
+        };
+        let loc = req.loc;
+        let refused = if !self.replaying() && !self.host.offers_context_policy() {
+            Some(HostError::unsupported(
+                "this host assembles no section policy (`context { … }`)",
+            ))
+        } else {
+            let caps = req.frame.scope.commitments.clone();
+            let prepared = self.machine_of(id).prepared();
+            crate::context_policy::prepare(prepared, &caps, &sections, &mut req.args)
+                .err()
+                .map(crate::commitments::Refused::into_host_error)
+        };
+        let Some(refused) = refused else {
+            return true;
+        };
+        let e = self.rt(id, refused, loc);
+        self.resume(id, Err(e));
+        false
     }
 
     /// A host's answer to `meta.setting`, bounded (chapter 06): `none` or text of at most

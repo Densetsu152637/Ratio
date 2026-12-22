@@ -208,7 +208,11 @@ impl Checker<'_> {
         let got = self.record_lit(b, config, Some(want), Code::RecordFields);
         self.mismatch(b, config.span, got, want);
         self.config_rules(b, config, false);
-        self.block(b, body, expected)
+        let outer = b.capped;
+        b.capped |= crate::body::caps_a_loop(config);
+        let ty = self.block(b, body, expected);
+        b.capped = outer;
+        ty
     }
 
     /// `continue`: refused outside a loop, and where a sugar's body has become a closure.

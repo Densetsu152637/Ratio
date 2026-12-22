@@ -1,0 +1,6 @@
+// expect: parse-error P0001 at 4:72
+// expect: parse-error P0001 at 6:77
+
+harness h(t: Turn) -> Reply with { context: main } context { manifest; history; turn } { t }
+
+harness g(t: Turn) -> Reply with { context: main } context { manifest; pins <= 2k; turn } { t }

@@ -1,10 +1,32 @@
 # The Ratio specification
 
-Version: draft 0.54 (2026-12-21). Status: design; stages 1 to 10, 11a, 11b and 12 of the
+Version: draft 0.55 (2026-12-23). Status: design; stages 1 to 10, 11a, 11b and 12 of the
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
 and `ratio check`) are built in this repository. This draft lists 534 built-ins.
+
+**Changes in draft 0.55.** Loops without a step cap, unfinished tasks and section policies
+(R-HL/S7). Two new checker codes (`C0069`, `C0070`), two lint rules (`W0109`, `W0110`), one
+grammar clause; no new built-in.
+
+- **Unfinished tasks** (chapter 06, `agents`). `TaskReport` and `Report` gain `unfinished?`: the
+  subagent stopped at a step cap or its loop guard with work left, and its dispatcher resumes the
+  same task. `std:default`'s `@task` entry sets it. `ratio lint` reports the same brief spawned
+  again (`W0109`).
+- **No step cap** (chapter 06, `model`). `model.loop`'s `max_steps` is `Int? = 50`, and `none` is no
+  cap, allowed only with a `guard` or a frame budget (`C0069`). `guard: { repeats, period }` stops
+  a loop that repeats itself (`LoopStop.looping`) and never counts progress as a loop.
+- **Section policies** (chapter 04). `context { manifest; memories <= 2k; …; turn }` after an
+  entry's configuration says which blocks its message is assembled from, in which order, and the
+  memory cap; the order and the cap take evolvable `tune` constants. `TaskInput` gains `keys?`.
+  `W0110` warns of an entry that never appends its turn.
+- Chapter 10: `HOST_API_VERSION` 10 (`Host::offers_context_policy`, the `policy` argument,
+  `Settings::sections`). `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
+- **Compatibility.** A host written for version 9 updates its version assertion and refuses
+  policies until it opts in. A `match` on `LoopStop` with no `_` arm needs one for `looping`. The
+  prelude grew, so closure and program hashes change, as does the hash of a package that calls
+  `model.loop` or imports `std:default`.
 
 **Changes in draft 0.54.** Host API version 9 adds ordered image attachments (chapter 05),
 opt-in typed agent reports (chapters 06 and 10), and private commitment-refinement host

@@ -26,7 +26,9 @@ pub harness task(task: TaskInput) -> Report
   let conv = context.main()
   context.append_task(conv, task)
   let r = run(conv, session.info().max_steps)
-  { text: r.text, ok: not (r.stopped is max_steps) }
+  // The dispatcher resumes an unfinished task; its conversation is kept.
+  let unfinished = r.stopped is max_steps
+  { text: r.text, ok: not unfinished, unfinished: unfinished }
 }
 
 type LoopEnd = { text: Untrusted<Str>, stopped: LoopStop }

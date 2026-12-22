@@ -296,6 +296,7 @@ impl ReportTask {
             self.c.site,
             self.c.secrets,
             None,
+            None,
             self.c.loc,
         )?
         .ok_or_else(|| invalid(&self.c, "the extraction task is unavailable", self.labels))?;

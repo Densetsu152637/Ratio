@@ -293,6 +293,10 @@ impl Host for TestingHost {
         self.inner.offers_typed_agent_reports()
     }
 
+    fn offers_context_policy(&self) -> bool {
+        self.inner.offers_context_policy()
+    }
+
     fn offers_ratio_tools(&self) -> bool {
         self.inner.offers_ratio_tools()
     }

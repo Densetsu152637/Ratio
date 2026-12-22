@@ -41,6 +41,8 @@ W0102  constant_condition    warn  syntax   none  an `if` or `while` whose condi
 W0103  identical_branches    warn  syntax   none  both branches of an `if` are the same, or a name is compared with itself
 W0105  empty_catch           warn  syntax   none  a `catch` whose handler does nothing
 W0107  unbounded_loop        warn  syntax   none  a `loop` with no way out
+W0109  respawn_unfinished    warn  syntax   none  an agent started again on the brief of a task that stopped unfinished
+W0110  turn_not_appended     warn  types    none  an entry on the main conversation that never appends its turn
 W0201  model_stated_gate     warn  derived  none  a model-stated value decides an acceptance gate
 W0202  trust_reason_trivial  warn  syntax   none  a `because:` that gives no reason
 W0203  unpinned_import       info  syntax   none  a `plugin:` or `user:` import with no version range

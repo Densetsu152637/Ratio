@@ -268,7 +268,8 @@ pub(crate) struct Fork {
 
 /// The task an effectful `model` or `think` built-in runs as, or `None` for one that is a
 /// plain host call (`model.chat`, `model.embed`, the engine reads). Frame settings let
-/// `think.needs_lookup` inspect sampling and portable delegation identify its extraction model.
+/// `think.needs_lookup` inspect sampling and portable delegation identify its extraction model;
+/// its budget says whether something but a guard ends a `model.loop` with no step cap.
 ///
 /// # Errors
 ///
@@ -284,6 +285,7 @@ pub(crate) fn effect_task(
     site: u32,
     secrets: bool,
     settings: Option<&crate::frame::Settings>,
+    budget: Option<&crate::frame::Caps>,
     loc: Loc,
 ) -> Result<Option<Box<dyn Task>>, RtError> {
     let c = Ctx {
@@ -304,7 +306,7 @@ pub(crate) fn effect_task(
         return stream::start(c, heap).map(Some);
     }
     if &**builtin == "model.loop" {
-        return agent::start(c, heap).map(Some);
+        return agent::start(c, budget).map(Some);
     }
     if &**builtin == "model.cascade" {
         return cascade::start(c, heap).map(Some);

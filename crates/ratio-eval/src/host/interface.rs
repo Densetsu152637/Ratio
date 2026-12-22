@@ -171,6 +171,16 @@ pub trait Host: Send + Sync + 'static {
         false
     }
 
+    /// Whether the host assembles the message of `context.append_turn` and
+    /// `context.append_task` from the section policy the request carries
+    /// ([`ContextPolicy::from_operation`](crate::context_policy::ContextPolicy::from_operation);
+    /// `HOST_API_VERSION` 10): the policy's sections in its order, the manifest always among
+    /// them, the memories within its cap. An append with a policy is `Unsupported` on a host
+    /// that does not. A host that wraps another answers as the inner one does.
+    fn offers_context_policy(&self) -> bool {
+        false
+    }
+
     /// Whether `path` matches `ratio.secret_paths` (a write of secret content to such a path
     /// is not a sink, chapter 03).
     fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool;
