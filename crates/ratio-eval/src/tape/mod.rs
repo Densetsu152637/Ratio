@@ -47,6 +47,7 @@
 //! {"seq":n,"ev":"sleep","branch":"<path>","effects":e,"steps":s,"us":t}   a sleep or backoff
 //! {"seq":n,"ev":"resume","us":t}                                 a resumed turn's join
 //! {"seq":n,"ev":"interrupted","key":"<key>","how":"answered"|"failed"|"reissued"}
+//! {"seq":n,"ev":"agent_refuse","key":"<key>","limiter":"<frame>"}
 //! {"seq":n,"ev":"honoured","key":"<key>"}                        a prefix approval honoured
 //! {"seq":n,"ev":"ended","key":"<key>","outcome":"interrupted"}  a cancelled open call
 //! ```
@@ -75,6 +76,7 @@
 //! Image inputs contribute their ordered identifiers through rendered requests. An effect
 //! answer containing an image cannot be recorded because replay cannot restore the image.
 
+mod agent_refusal;
 pub(crate) mod codec;
 mod floor;
 #[cfg(test)]
@@ -94,6 +96,8 @@ pub(crate) mod resume_clock;
 mod resume_runtime;
 #[cfg(test)]
 mod variant_tests;
+#[cfg(test)]
+mod workflow_tests;
 
 pub use resolver::{ApprovalResolution, InterruptedAnswer, Resolution, Resolver};
 pub use resume::{ResumeError, ResumeOptions};
@@ -342,6 +346,7 @@ fn event_fields(ev: &Event) -> Vec<&str> {
             key, frame, kind, ..
         } => vec![key, frame, kind],
         Event::Issue { key, builtin } => vec![key, builtin],
+        Event::AgentRefuse { key, limiter } => vec![key, limiter],
         Event::Timer { branch, .. } | Event::Sleep { branch, .. } => vec![branch],
         Event::Interrupted { key, how } => vec![key, how],
         Event::Honoured { key } => vec![key],
@@ -722,6 +727,11 @@ pub enum Event {
         /// The cascade node `frame` names refused it itself (not an ancestor).
         by_cap: bool,
     },
+    /// A spawn refused before issue by the configured agent cap of a frame (version 10).
+    AgentRefuse {
+        key: String,
+        limiter: String,
+    },
     Complete {
         key: String,
         actual: AmountsRec,
@@ -926,6 +936,7 @@ impl Event {
     fn since_version_10(&self) -> bool {
         match self {
             Event::Issue { .. }
+            | Event::AgentRefuse { .. }
             | Event::Timer { .. }
             | Event::Sleep { .. }
             | Event::Resume { .. }
@@ -943,6 +954,7 @@ impl Event {
             Event::Cap { .. } => "cap",
             Event::Wait { .. } => "wait",
             Event::Refuse { .. } => "refuse",
+            Event::AgentRefuse { .. } => "agent_refuse",
             Event::Complete { .. } => "complete",
             Event::Steps { .. } => "steps",
             Event::CancelPoint { .. } => "cancel",
@@ -985,6 +997,7 @@ impl Event {
             }
             Event::Wait { .. }
             | Event::Refuse { .. }
+            | Event::AgentRefuse { .. }
             | Event::Complete { .. }
             | Event::Issue { .. }
             | Event::Honoured { .. }
@@ -1079,6 +1092,10 @@ impl Event {
                 if *by_cap {
                     put(m, "by", jstr("cap"));
                 }
+            }
+            Event::AgentRefuse { key, limiter } => {
+                put(m, "key", jstr(key));
+                put(m, "limiter", jstr(limiter));
             }
             Event::Complete { key, actual } => {
                 put(m, "key", jstr(key));
@@ -1331,6 +1348,10 @@ impl Event {
                     Some(J::Str(b)) if b == "cap" => true,
                     Some(_) => return Err(r.bad()),
                 },
+            },
+            "agent_refuse" => Event::AgentRefuse {
+                key: r.s("key")?,
+                limiter: r.s("limiter")?,
             },
             "complete" => Event::Complete {
                 key: r.s("key")?,
@@ -1880,6 +1901,16 @@ pub trait Tape: Send + Sync {
     }
     /// The turn starts, with its seed and the session's frame.
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx);
+    /// The turn's exact selected tune overlay, if any.
+    fn turn_start_with_overlay(
+        &self,
+        seed: [u8; 32],
+        root: &FrameCtx,
+        overlay: Option<crate::overlay::Pin>,
+    ) {
+        let _ = overlay;
+        self.turn_start(seed, root);
+    }
     /// The prepared program the turn runs: a recording writes the enum values of host answers
     /// by their names in it, and a replay restores them in it.
     fn program(&self, program: &Arc<Prepared>) {
@@ -1935,6 +1966,19 @@ pub trait Tape: Send + Sync {
     /// opens with its recorded budgets whatever order the replay resolved its siblings in;
     /// `steps` and `wall`, which the turn sequence does not carry, are the tape's caps.
     fn frame_room(&self, path: &str) -> Option<Caps>;
+    /// The recorded outcome of spawn admission, when the tape carries issue lines.
+    /// An interrupted prefix can establish admission once an issue is present.
+    fn replayed_agent_admission(&self, _key: &EffectKey) -> Option<bool> {
+        None
+    }
+    /// The opened frame that refused this spawn, if a refusal was recorded.
+    fn replayed_agent_refusal(&self, _key: &EffectKey) -> Option<&str> {
+        None
+    }
+    /// Checks and consumes a recorded spawn refusal. A marker may be consumed only once.
+    fn consume_agent_refusal(&self, _key: &EffectKey, _limiter: &str) -> bool {
+        false
+    }
     /// The recorded cancellation point of a branch (replay).
     fn cancel_point(&self, branch: &str) -> Option<(u64, u64)>;
     /// Where a branch's timeout scope fired (replay).
@@ -2168,6 +2212,7 @@ struct Loaded {
     root: String,
     root_caps: Caps,
     root_width: u32,
+    overlay: Option<crate::overlay::Pin>,
     entries: HashMap<String, Entry>,
     /// Where each entry is among the events: the number of events before its line.
     entry_at: HashMap<String, usize>,
@@ -2184,6 +2229,9 @@ struct Loaded {
     admitted_in: HashMap<String, String>,
     /// The room each frame opens with in replay, by its path (see [`Tape::frame_room`]).
     rooms: HashMap<String, Caps>,
+    issued_operations: HashSet<String>,
+    agent_refusals: HashMap<String, String>,
+    portable_delegation_sites: HashSet<String>,
     cancels: HashMap<String, (u64, u64)>,
     timeouts: HashMap<(String, u32), (u64, u64)>,
     skipped: HashSet<(String, u32)>,
@@ -2214,6 +2262,14 @@ struct Loaded {
     cards: HashMap<String, Card>,
 }
 
+impl Loaded {
+    fn portable_delegation_site(&self, key: &EffectKey) -> bool {
+        key.to_string()
+            .rsplit_once('#')
+            .is_some_and(|(site, _)| self.portable_delegation_sites.contains(site))
+    }
+}
+
 pub use recording_sink::TapeSink;
 
 #[derive(Default)]
@@ -2238,6 +2294,7 @@ struct ReplayState {
     diverged: Option<String>,
     rng: u64,
     outputs_seen: Vec<String>,
+    agent_refusals_seen: HashSet<String>,
     /// The usage each replayed stream was taped with, by its effect key: what the replay must
     /// charge it.
     stream_usage: std::collections::HashMap<String, crate::host::Usage>,
@@ -2339,8 +2396,7 @@ impl TapeHost {
             rep: Mutex::new(ReplayState {
                 diverged,
                 rng: opts.permute.unwrap_or(0) | 1,
-                outputs_seen: Vec::new(),
-                stream_usage: std::collections::HashMap::new(),
+                ..ReplayState::default()
             }),
             resume: None,
             program: Mutex::new(None),
@@ -2543,6 +2599,17 @@ impl TapeHost {
         }
     }
 
+    fn required_answer_missing<T: Send + 'static>(
+        &self,
+        key: &EffectKey,
+        builtin: &str,
+    ) -> HostFuture<Result<T, HostError>> {
+        self.diverge(format!(
+            "no matching recorded answer for `{builtin}` at `{key}`"
+        ));
+        not_recorded(builtin)
+    }
+
     /// A replayed answer: from the entry for `cx.key`, after checking the request digest.
     fn answer(
         &self,
@@ -2728,18 +2795,20 @@ impl Host for TapeHost {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
-        if self.replaying() {
+        if let Some(loaded) = self.loaded() {
             if refinement::locked_request(&req) {
                 return self.replay_locked_response(&cx, &req);
             }
             let args = crate::host::bridge::model_digest_args(&req);
+            let portable_extract =
+                &*req.builtin == "model.extract" && loaded.portable_delegation_site(&cx.key);
             match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
                 Some(r) => {
                     let r = r.and_then(|v| self.checked_mechanism(&cx, req.schema.is_some(), v));
                     return self.replayed(r.map(|v| rated_response(&v)));
                 }
-                None if !self.lenient() => return not_recorded(&req.builtin),
-                None => {}
+                None if self.lenient() && !portable_extract => {}
+                None => return self.required_answer_missing(&cx.key, &req.builtin),
             }
         }
         let inner = Arc::clone(self.resolved_host());
@@ -3053,19 +3122,25 @@ impl Host for TapeHost {
         // The person's answers (`@user`: `session.ask`) are never taken from a tape: a crafted
         // tape could forge trusted user text. A replay asks live, under its own session's
         // rules (unattended, the host's recommendations).
-        if self.replaying() && !crate::host::bridge::from_user(&op.builtin) {
+        if let Some(loaded) = self.loaded()
+            && !crate::host::bridge::from_user(&op.builtin)
+        {
             let extra = self
                 .metadata_host()
                 .source_labels(&frame, &op.builtin, &op.args);
             let args = crate::host::bridge::op_digest_args(&op);
+            let portable_plain =
+                &*op.builtin == "agents.delegate" && loaded.portable_delegation_site(&cx.key);
             return match self.answer(&cx, &op.builtin, &args, extra) {
                 Some(r) => self.replayed(r),
                 None if self.lenient()
-                    && !crate::model::agent_reports::uses_reports(&op.builtin) =>
+                    && !crate::model::agent_reports::uses_reports(&op.builtin)
+                    && &*op.builtin != "agents.reports_available"
+                    && !portable_plain =>
                 {
                     Arc::clone(&self.inner).operate(frame, cx, op)
                 }
-                None => not_recorded(&op.builtin),
+                None => self.required_answer_missing(&cx.key, &op.builtin),
             };
         }
         if self.resuming() {
@@ -3706,7 +3781,20 @@ impl Tape for TapeHost {
     }
 
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx) {
+        self.turn_start_with_overlay(seed, root, None);
+    }
+
+    fn turn_start_with_overlay(
+        &self,
+        seed: [u8; 32],
+        root: &FrameCtx,
+        overlay: Option<crate::overlay::Pin>,
+    ) {
         if let Some(l) = self.loaded() {
+            if l.overlay != overlay {
+                self.diverge("the selected tune overlay differs from the tape's".to_owned());
+                return;
+            }
             // The load verified the tape against ledgers built from its header: the header
             // must be the replaying session's frame, or a roomier one could lift its caps.
             if l.root != *root.path {
@@ -3733,7 +3821,7 @@ impl Tape for TapeHost {
             return;
         }
         let o = self.options();
-        let header = J::Obj(vec![
+        let mut fields = vec![
             ("tape".to_owned(), J::Int(i64::from(TAPE_VERSION))),
             (
                 "ratio".to_owned(),
@@ -3756,9 +3844,15 @@ impl Tape for TapeHost {
             ("root".to_owned(), J::Str(root.path.to_string())),
             ("caps".to_owned(), caps_j(&root.scope.budget)),
             ("width".to_owned(), J::Int(i64::from(root.scope.width))),
-        ]);
+        ];
+        if let Some(pin) = overlay
+            && let Some(hash) = pin.overlay_hash
+        {
+            fields.push(("overlay_hash".to_owned(), J::Str(hex(&hash))));
+            fields.push(("overlay_base".to_owned(), J::Str(hex(&pin.closure_hash))));
+        }
         let mut r = lock(&self.rec);
-        let header = header.text();
+        let header = J::Obj(fields).text();
         if r.header.replace(header.clone()).is_some() && matches!(r.sink, SinkState::Streaming(_)) {
             // One tape host writes one turn to its sink.
             r.sink = SinkState::Lost;
@@ -3932,6 +4026,47 @@ impl Tape for TapeHost {
 
     fn frame_room(&self, path: &str) -> Option<Caps> {
         self.loaded()?.rooms.get(path).copied()
+    }
+
+    fn replayed_agent_admission(&self, key: &EffectKey) -> Option<bool> {
+        let loaded = self.loaded()?;
+        if loaded.version < 10 {
+            return None;
+        }
+        let issued = loaded.issued_operations.contains(&key.to_string());
+        // An interrupted prefix can cut before issue, leaving this decision to the scheduler.
+        (issued || !self.resuming()).then_some(issued)
+    }
+
+    fn replayed_agent_refusal(&self, key: &EffectKey) -> Option<&str> {
+        self.loaded()?
+            .agent_refusals
+            .get(&key.to_string())
+            .map(String::as_str)
+    }
+
+    fn consume_agent_refusal(&self, key: &EffectKey, limiter: &str) -> bool {
+        let key = key.to_string();
+        let matches = self
+            .loaded()
+            .and_then(|loaded| loaded.agent_refusals.get(&key))
+            .map(String::as_str)
+            == Some(limiter);
+        let consumed = matches
+            && if self.resuming() {
+                self.consume_prefix_event(&Event::AgentRefuse {
+                    key: key.clone(),
+                    limiter: limiter.to_owned(),
+                })
+            } else {
+                lock(&self.rep).agent_refusals_seen.insert(key.clone())
+            };
+        if !consumed {
+            self.diverge(format!(
+                "the agent refusal at `{key}` is missing, differs, or was already consumed"
+            ));
+        }
+        consumed
     }
 
     fn completed_named(&self, key: &str) -> Option<Amounts> {
@@ -4222,6 +4357,17 @@ impl Tape for TapeHost {
         if let Some(d) = self.divergence() {
             return Err(d);
         }
+        if !self.resuming() && !l.agent_refusals.is_empty() {
+            let replay = lock(&self.rep);
+            if let Some(key) = l
+                .agent_refusals
+                .keys()
+                .filter(|key| !replay.agent_refusals_seen.contains(*key))
+                .min()
+            {
+                return Err(format!("the agent refusal at `{key}` was not replayed"));
+            }
+        }
         match &l.reply {
             None if self.resuming() => Err("the resumed turn ended before its live switch".into()),
             Some(r) if *r == digest => Ok(()),
@@ -4271,6 +4417,7 @@ fn load_header(first: &str) -> Result<Loaded, String> {
     }
     Ok(Loaded {
         version,
+        overlay: header_overlay(&header)?,
         seed: header
             .str("seed")
             .and_then(decode_hex32)
@@ -4294,6 +4441,21 @@ fn load_header(first: &str) -> Result<Loaded, String> {
         root_width: u32::try_from(header.int("width").unwrap_or(16)).map_err(|_| "a bad width")?,
         ..Loaded::default()
     })
+}
+
+fn header_overlay(header: &J) -> Result<Option<crate::overlay::Pin>, String> {
+    match (header.get("overlay_base"), header.get("overlay_hash")) {
+        (None, None) => Ok(None),
+        (Some(J::Str(base)), Some(J::Str(overlay))) => {
+            let closure_hash = decode_hex32(base).ok_or("a bad overlay base hash")?;
+            let overlay_hash = decode_hex32(overlay).ok_or("a bad overlay hash")?;
+            Ok(Some(crate::overlay::Pin {
+                closure_hash,
+                overlay_hash: Some(overlay_hash),
+            }))
+        }
+        _ => Err("an incomplete tune overlay pin".to_owned()),
+    }
 }
 
 /// Whether the lines after one go on being read.
@@ -4608,9 +4770,19 @@ fn index(l: &mut Loaded) {
             | Event::Fit { .. }
             | Event::Select { .. }
             | Event::StateRead { .. } => index_record(l, ev),
+            Event::Issue { key, builtin } => {
+                l.issued_operations.insert(key.clone());
+                if builtin == "agents.reports_available"
+                    && let Some((site, _)) = key.rsplit_once('#')
+                {
+                    l.portable_delegation_sites.insert(site.to_owned());
+                }
+            }
+            Event::AgentRefuse { key, limiter } => {
+                l.agent_refusals.insert(key.clone(), limiter.clone());
+            }
             Event::Wait { .. }
             | Event::CacheLeave { .. }
-            | Event::Issue { .. }
             | Event::Timer { .. }
             | Event::Sleep { .. }
             | Event::Resume { .. }
@@ -4946,6 +5118,9 @@ impl<'a> Walk<'a> {
                 model,
                 by_cap,
             } => self.refuse(i, (key, frame, which), model.as_ref(), *by_cap),
+            Event::AgentRefuse { key, limiter } => {
+                agent_refusal::check_ancestry(i, key, limiter, &self.l.root, &self.nodes)
+            }
             Event::Complete { key, actual } => self.complete(i, key, actual.0),
             Event::Wait { key } => {
                 self.record_floor_wait(i, key);
@@ -5416,6 +5591,7 @@ fn verify(
     if l.reply.as_deref().is_some_and(|r| r.starts_with("seq:")) {
         return Err("the turn sequence is not numbered in order".to_owned());
     }
+    agent_refusal::check_conflicts(l)?;
     check_streams(l)?;
     let mut walk = Walk::new(l, rooms);
     // The version 10 rules, and the entries in their places among the events.

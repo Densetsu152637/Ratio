@@ -125,6 +125,8 @@ pub(crate) enum TaskStep {
     /// (`model.chat` and `tools.dispatch_all` for `model.loop`), at the task's call site, and
     /// resume with its answer.
     Host(Box<HostStep>),
+    /// Run another interpreter task and resume with its result under the same frame.
+    Subtask(Box<dyn Task>),
     /// Start a concurrent construct (stage 12) and resume with its result.
     Fork(Box<crate::model::Fork>),
     /// The `fit` decision of a `model.fit` (slice C): recorded on the tape live, compared with

@@ -1,0 +1,13 @@
+// expect: check-warning C0039 at 11:13
+
+obligation before(agents.merge(task: task)) requires critic_converged(task, verified)
+
+fn critic_converged(task: Task<Report>, verified: Bool) -> Bool {
+  verified
+}
+
+fn land(task: Task<Report>, verified: Bool) -> () {
+  if critic_converged(task, verified) {
+    let _ = agents.merge(task)
+  }
+}

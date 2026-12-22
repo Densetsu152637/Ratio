@@ -25,6 +25,7 @@ enum Begun {
 
 enum ParseMode {
     Legacy,
+    Unique,
     Refinement,
 }
 
@@ -39,6 +40,11 @@ struct Parser<'a> {
 /// Parses JSON text; every node carries `labels`. The error names the line and column.
 pub(crate) fn parse(heap: &Heap, text: &str, labels: Labels) -> Result<Value, Fault> {
     parse_with_mode(heap, text, labels, ParseMode::Legacy)
+}
+
+/// Parses JSON for a schema where duplicate names would make the document ambiguous.
+pub(crate) fn parse_unique(heap: &Heap, text: &str) -> Result<Value, Fault> {
+    parse_with_mode(heap, text, Labels::NONE, ParseMode::Unique)
 }
 
 /// Parses a host refinement reply with no secrecy labels. Refuses text over 1 MiB,
@@ -240,7 +246,7 @@ impl Parser<'_> {
                 let name = key.as_text().unwrap_or("").to_owned();
                 crate::work::add(2 * crate::work::len_cost(&name));
                 if let Some(&at) = seen.get(&name) {
-                    if matches!(self.mode, ParseMode::Refinement) {
+                    if !matches!(self.mode, ParseMode::Legacy) {
                         return Err(self.fail("a repeated object key"));
                     }
                     // Ordinary JSON keeps the later value in the first key's place.
