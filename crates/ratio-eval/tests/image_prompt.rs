@@ -177,12 +177,15 @@ fn main(left: Image, right: Image) -> Prompt {
     let host = scripted(OBSERVATION);
     host.enable_images();
     let [left, right] = pixels::images();
-    let ids = [&left, &right]
-        .map(|value| value.as_image().expect("fixture image").sha256().to_owned());
+    let ids =
+        [&left, &right].map(|value| value.as_image().expect("fixture image").sha256().to_owned());
 
     let finished = live(&prepared, [left.with_labels(support::SECRET), right], &host);
     let Outcome::Returned(fitted) = &finished.outcome else {
-        panic!("expected the fitted prompt, raised {}", raised(&prepared, &finished));
+        panic!(
+            "expected the fitted prompt, raised {}",
+            raised(&prepared, &finished)
+        );
     };
     let rendered = render_prompt(&prepared, fitted).expect("render the fitted prompt");
     assert!(!rendered.system.iter().any(|part| part.image.is_some()));
@@ -193,7 +196,14 @@ fn main(left: Image, right: Image) -> Prompt {
     let [before, left, between, right, notes, after] = message.parts.as_slice() else {
         panic!("expected two images interleaved with four text parts");
     };
-    assert_eq!([before.text.as_str(), between.text.as_str(), after.text.as_str()], CUES);
+    assert_eq!(
+        [
+            before.text.as_str(),
+            between.text.as_str(),
+            after.text.as_str()
+        ],
+        CUES
+    );
     assert!(notes.text.contains("characters omitted by model.fit]"));
     for (part, id) in [(left, &ids[0]), (right, &ids[1])] {
         let image = part.image.as_ref().expect("fitted image");
