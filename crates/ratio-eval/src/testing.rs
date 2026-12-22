@@ -30,23 +30,17 @@
 pub mod files;
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::frame::{Card, FrameCtx, Location, Scope, Sees, SeesItem, Session};
+use crate::Prepared;
+use crate::frame::{Scope, Session};
 use crate::host::{
-    ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
-    EffectKey, Finish, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
-    ModelRequest, ModelResponse, ModelStream, Operation, RatioEvent, TokenLogprob, ToolClass,
-    ToolInvocation, ToolOutcome, Usage,
+    DeniedBy, EffectKey, Finish, Host, HostError, Labelled, TokenLogprob, ToolInvocation, Usage,
 };
 use crate::labels::Labels;
-use crate::machine::Outcome;
 use crate::scripted::{Scripted, ScriptedHost};
-use crate::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use crate::value::{Repr, Value};
-use crate::{CancelToken, Entry, Limits, Prepared};
 
 pub use files::TestFiles;
 
@@ -71,6 +65,16 @@ fn invalid(message: impl Into<String>) -> HostError {
 
 // ---- the testing host ----
 
+mod checkpoint;
+#[cfg(test)]
+mod clock_tests;
+mod golden_updates;
+mod intrinsics;
+mod ledger;
+
+use golden_updates::GoldenUpdates;
+use ledger::{Attempts, History, Kind};
+
 /// A scripted tool result (`eval.script_tool`).
 #[derive(Clone, Debug)]
 struct ToolScript {
@@ -80,12 +84,15 @@ struct ToolScript {
     fingerprint: String,
 }
 
+type ToolQueues = Arc<HashMap<String, Vec<Arc<ToolScript>>>>;
+type DeclaredTools = Arc<std::collections::HashSet<String>>;
+
 #[derive(Default)]
 struct Record {
-    tools: HashMap<String, Vec<ToolScript>>,
+    tools: ToolQueues,
     /// The tools a test has scripted (`eval.script_tool`, even with no results): what
     /// `tools.has` answers `true` for.
-    declared: std::collections::HashSet<String>,
+    declared: DeclaredTools,
     expectations: Vec<(String, bool)>,
     /// Golden mismatches: the name and the diff.
     mismatches: Vec<(String, String)>,
@@ -125,6 +132,14 @@ pub struct TestingHost {
     p: Arc<Prepared>,
     files: TestFiles,
     update_golden: bool,
+    golden_updates: Option<Mutex<GoldenUpdates>>,
+    audit: Option<Arc<Attempts>>,
+    prompt_history: Option<History>,
+    replaying_prefix: AtomicBool,
+    cache_reactivation: AtomicBool,
+    wall_reads: AtomicU64,
+    after_cache_done: AtomicU64,
+    missing_prompt: AtomicBool,
     rec: Mutex<Record>,
     model_calls: AtomicU64,
     tool_calls: AtomicU64,
@@ -169,6 +184,14 @@ impl TestingHost {
             p: Arc::clone(p),
             files,
             update_golden,
+            golden_updates: None,
+            audit: None,
+            prompt_history: None,
+            replaying_prefix: AtomicBool::new(false),
+            cache_reactivation: AtomicBool::new(false),
+            wall_reads: AtomicU64::new(0),
+            after_cache_done: AtomicU64::new(0),
+            missing_prompt: AtomicBool::new(false),
             rec: Mutex::new(Record::default()),
             model_calls: AtomicU64::new(0),
             tool_calls: AtomicU64::new(0),
@@ -522,15 +545,18 @@ impl TestingHost {
                     }),
                 }
             };
-            parsed.push(ToolScript {
+            parsed.push(Arc::new(ToolScript {
                 fingerprint: format!("{ok}|{text}|{:?}", result.as_ref().err()),
                 when,
                 result,
-            });
+            }));
         }
         let mut rec = lock(&self.rec);
-        rec.declared.insert(tool.clone());
-        rec.tools.entry(tool).or_default().extend(parsed);
+        Arc::make_mut(&mut rec.declared).insert(tool.clone());
+        Arc::make_mut(&mut rec.tools)
+            .entry(tool)
+            .or_default()
+            .extend(parsed);
         Ok(Value::unit())
     }
 
@@ -549,7 +575,9 @@ impl TestingHost {
         };
         let branch = crate::host::guard_in_branch(key);
         let mut rec = lock(&self.rec);
-        let queue = rec.tools.entry(call.tool.to_string()).or_default();
+        let queue = Arc::make_mut(&mut rec.tools)
+            .entry(call.tool.to_string())
+            .or_default();
         let chosen = if branch {
             let named: Vec<usize> = (0..queue.len())
                 .filter(|&i| queue[i].when.is_some() && fits(&queue[i]))
@@ -575,7 +603,8 @@ impl TestingHost {
             (0..queue.len()).find(|&i| fits(&queue[i]))
         };
         if let Some(i) = chosen {
-            return queue.remove(i).result;
+            let script = queue.remove(i);
+            return Arc::unwrap_or_clone(script).result;
         }
         let why = if branch {
             format!(
@@ -587,167 +616,6 @@ impl TestingHost {
         };
         rec.failures.push(why.clone());
         Err(invalid(why))
-    }
-
-    /// `eval.fixture(name)` in a test.
-    fn fixture(&self, args: &[(Arc<str>, Value)]) -> Result<Value, HostError> {
-        let name = arg(args, "name")
-            .and_then(Value::as_text)
-            .unwrap_or_default();
-        let text = files::fixture(&self.files, name)?;
-        let total = self
-            .fixture_bytes
-            .fetch_add(text.len() as u64, Ordering::SeqCst)
-            .saturating_add(text.len() as u64);
-        if total > MAX_FIXTURE_TOTAL {
-            return Err(invalid(format!(
-                "a test may read at most {MAX_FIXTURE_TOTAL} bytes of fixtures in all"
-            )));
-        }
-        crate::json::parse(&crate::Heap::unmetered(), &text, Labels::NONE).map_err(|f| {
-            invalid(format!(
-                "fixture `{name}` is not JSON within the limits: {}",
-                match f {
-                    crate::value::Fault::Invalid(m) => m,
-                    crate::value::Fault::Depth => "nested too deeply".to_owned(),
-                    crate::value::Fault::TooLarge(what) => format!("too large ({what})"),
-                    crate::value::Fault::Heap => "too large".to_owned(),
-                }
-            ))
-        })
-    }
-
-    /// `eval.golden(name, value)` in a test.
-    fn golden(&self, args: &[(Arc<str>, Value)]) -> Result<Value, HostError> {
-        let name = arg(args, "name")
-            .and_then(Value::as_text)
-            .unwrap_or_default();
-        let value = files::normalise(
-            arg(args, "value")
-                .and_then(Value::as_text)
-                .unwrap_or_default(),
-        );
-        if self.update_golden {
-            files::write_golden(&self.files, name, &value)?;
-            return Ok(Value::bool(true));
-        }
-        let matched = match files::golden(&self.files, name)? {
-            Some(expected) if expected == value => true,
-            Some(expected) => {
-                let diff = files::line_diff(&expected, &value, DIFF_LINES);
-                lock(&self.rec).mismatches.push((name.to_owned(), diff));
-                false
-            }
-            None => {
-                lock(&self.rec).mismatches.push((
-                    name.to_owned(),
-                    format!("no golden file `{name}` (run with --update-golden to write it)"),
-                ));
-                false
-            }
-        };
-        Ok(Value::bool(matched))
-    }
-
-    /// The headless task's answers; `None` for what a test answers.
-    fn headless_operation(&self, op: &Operation) -> Option<Result<Value, HostError>> {
-        let task = self.headless.as_ref()?;
-        let args = &op.args;
-        let json = |text: &str| {
-            crate::json::parse(&crate::Heap::unmetered(), text, Labels::NONE)
-                .map_err(|_| invalid("a task's JSON could not be read"))
-        };
-        Some(match &*op.builtin {
-            "eval.is_headless" => Ok(Value::bool(true)),
-            "eval.task" => json(&task.raw).and_then(|raw| {
-                Value::record(vec![
-                    ("id", Value::text(&task.id)),
-                    ("raw", raw),
-                    ("text", Value::text(&task.text)),
-                ])
-                .map_err(|_| invalid("the task could not be built"))
-            }),
-            "eval.fixture" => {
-                let name = arg(args, "name")
-                    .and_then(Value::as_text)
-                    .unwrap_or_default();
-                match task.fixtures.iter().find(|(n, _)| n == name) {
-                    Some((_, text)) => json(text),
-                    None => Err(HostError::NotFound {
-                        message: format!("no fixture `{name}` in the task"),
-                    }),
-                }
-            }
-            "eval.golden" => Ok(Value::bool(true)),
-            "eval.script_model" | "eval.script_tool" => Err(invalid(format!(
-                "`{}` is available only in `test` blocks",
-                op.builtin
-            ))),
-            _ => return None,
-        })
-    }
-
-    /// The engine operations a test answers itself; `None` for the rest.
-    fn own_operation(&self, op: &Operation) -> Option<Result<Value, HostError>> {
-        if let Some(r) = self.headless_operation(op) {
-            return Some(r);
-        }
-        let args = &op.args;
-        Some(match &*op.builtin {
-            "eval.script_model" => self.script_model(args),
-            "eval.script_tool" => self.script_tool(args),
-            "eval.fixture" => self.fixture(args),
-            "eval.golden" => self.golden(args),
-            // The testing host's tool set is the tools the test has scripted: a tool is there
-            // once `eval.script_tool` names it (an empty list of results suffices), and no
-            // other is. Deterministic, and set by the test alone.
-            "tools.has" if self.headless.is_none() => {
-                let name = arg(args, "name")
-                    .and_then(Value::as_text)
-                    .unwrap_or_default();
-                Ok(Value::bool(lock(&self.rec).declared.contains(name)))
-            }
-            "eval.expect" => {
-                let cond = arg(args, "cond").and_then(Value::as_bool).unwrap_or(false);
-                let name = arg(args, "name")
-                    .and_then(Value::as_text)
-                    .unwrap_or_default()
-                    .to_owned();
-                lock(&self.rec).expectations.push((name, cond));
-                Ok(Value::bool(cond))
-            }
-            "eval.metric" => match arg(args, "value").and_then(Value::as_float) {
-                Some(v) if v.is_nan() => Err(invalid("`eval.metric` of NaN")),
-                _ => Ok(Value::unit()),
-            },
-            "eval.score" => match arg(args, "value").and_then(Value::as_float) {
-                Some(v) if (0.0..=1.0).contains(&v) => {
-                    let name = arg(args, "name")
-                        .and_then(Value::as_text)
-                        .unwrap_or_default()
-                        .to_owned();
-                    lock(&self.rec).scores.push((name, v));
-                    Ok(Value::unit())
-                }
-                _ => Err(invalid("`eval.score` takes a value in 0..1")),
-            },
-            "eval.label" => {
-                let text = |n: &str| {
-                    arg(args, n)
-                        .and_then(Value::as_text)
-                        .unwrap_or_default()
-                        .to_owned()
-                };
-                lock(&self.rec).labels.push((text("key"), text("value")));
-                Ok(Value::unit())
-            }
-            // The audited conversions: a test's own trust sites, recorded on its tape as any
-            // engine records them, and answered with the value itself (its labels kept).
-            "trust" | "as_task" => Ok(arg(args, "x").cloned().unwrap_or_else(Value::unit)),
-            "eval.task" | "eval.tape" => Ok(Value::none()),
-            "eval.is_headless" => Ok(Value::bool(false)),
-            _ => return None,
-        })
     }
 
     fn report(&self) -> Record {
@@ -841,662 +709,12 @@ fn denied_by(name: &str) -> Option<DeniedBy> {
     .find(|d| d.name() == name)
 }
 
-impl Host for TestingHost {
-    fn generate(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        req: ModelRequest,
-    ) -> HostFuture<Result<ModelResponse, HostError>> {
-        self.model_calls.fetch_add(1, Ordering::SeqCst);
-        let fut = Arc::clone(&self.inner).generate(frame, cx, req);
-        Box::pin(async move {
-            let r = fut.await;
-            if let Ok(resp) = &r {
-                self.count(resp.usage);
-            }
-            r
-        })
-    }
-
-    fn stream(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        req: ModelRequest,
-    ) -> Box<dyn ModelStream> {
-        self.model_calls.fetch_add(1, Ordering::SeqCst);
-        Arc::clone(&self.inner).stream(frame, cx, req)
-    }
-
-    fn embed(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        texts: Vec<Labelled<String>>,
-        model: Option<ModelRef>,
-    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
-        self.model_calls.fetch_add(1, Ordering::SeqCst);
-        Arc::clone(&self.inner).embed(frame, cx, texts, model)
-    }
-
-    fn count_tokens(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: Option<EffectCtx>,
-        model: ModelRef,
-        what: Countable,
-    ) -> HostFuture<Result<crate::host::TokenCount, HostError>> {
-        Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
-    }
-
-    /// The test's models: a card the script set; else a model named `local` or `local:<name>`
-    /// is a local scripted model (a secret may reach it), and any other a hosted one (a secret
-    /// never reaches it); all priced at zero (so a cost budget admits them; a scripted
-    /// `usage.cost` is what a call is charged).
-    fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
-        self.inner.resolve_model(frame, model).or_else(|_| {
-            let local = &*model.0 == "local" || model.0.starts_with("local:");
-            let card = ModelCard {
-                name: Arc::clone(&model.0),
-                location: if local {
-                    Location::Local
-                } else {
-                    Location::Cloud
-                },
-                card: Card {
-                    max_output: None,
-                    window: None,
-                    prices: Some(crate::frame::Prices {
-                        input: 0,
-                        output: 0,
-                    }),
-                    local,
-                    ..Card::default()
-                },
-            };
-            // The scripted host underneath answers the call and enforces the engine's sink
-            // from its own cards: it is given the card it would not otherwise know.
-            self.inner.card(card.clone());
-            Ok(card)
-        })
-    }
-
-    fn call_tool(
-        self: Arc<Self>,
-        _: FrameCtx,
-        cx: EffectCtx,
-        call: ToolInvocation,
-    ) -> HostFuture<Result<ToolOutcome, HostError>> {
-        self.tool_calls.fetch_add(1, Ordering::SeqCst);
-        let r = self.take_tool(&call, &cx.key);
-        Box::pin(async move { r.map(|value| ToolOutcome { value }) })
-    }
-
-    fn offers_typed_agent_reports(&self) -> bool {
-        self.inner.offers_typed_agent_reports()
-    }
-
-    fn offers_ratio_tools(&self) -> bool {
-        self.inner.offers_ratio_tools()
-    }
-
-    /// Every tool is `abort`: none runs, so none has work to drain.
-    fn tool_class(&self, _: &FrameCtx, _: &str) -> ToolClass {
-        ToolClass::abort(false)
-    }
-
-    fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool {
-        self.inner.is_secret_path(frame, path)
-    }
-
-    fn source_labels(&self, frame: &FrameCtx, builtin: &str, args: &[(Arc<str>, Value)]) -> Labels {
-        self.inner.source_labels(frame, builtin, args)
-    }
-
-    fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError> {
-        self.inner.conversation(frame, which)
-    }
-
-    fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError> {
-        self.inner.conversation_digest(frame, conv)
-    }
-
-    fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<Labels, HostError> {
-        self.inner.conversation_labels(frame, conv)
-    }
-
-    fn chat(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        conv: ConvId,
-        req: ChatRequest,
-    ) -> HostFuture<Result<ModelResponse, HostError>> {
-        self.model_calls.fetch_add(1, Ordering::SeqCst);
-        Arc::clone(&self.inner).chat(frame, cx, conv, req)
-    }
-
-    fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
-        self.inner.open_frame(parent, child)
-    }
-
-    fn close_frame(&self, frame: &FrameCtx, outcome: FrameOutcome) {
-        self.inner.close_frame(frame, outcome);
-    }
-
-    fn operate(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        op: Operation,
-    ) -> HostFuture<Result<Value, HostError>> {
-        if let Some(r) = self.own_operation(&op) {
-            return Box::pin(async move { r });
-        }
-        Arc::clone(&self.inner).operate(frame, cx, op)
-    }
-
-    fn approve(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        req: ApprovalRequest,
-    ) -> HostFuture<Result<bool, HostError>> {
-        Arc::clone(&self.inner).approve(frame, cx, req)
-    }
-
-    fn now(&self) -> std::time::Instant {
-        self.inner.now()
-    }
-
-    fn wall_clock(&self) -> crate::host::WallClock {
-        self.inner.wall_clock()
-    }
-
-    fn seed(&self) -> [u8; 32] {
-        self.inner.seed()
-    }
-
-    fn timer(&self, at: std::time::Instant) -> HostFuture<()> {
-        self.inner.timer(at)
-    }
-
-    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
-        self.inner.emit(frame, event)
-    }
-}
-
 // ---- the runner ----
 
-/// How [`run`] runs a package's tests.
-#[derive(Clone, Debug)]
-pub struct TestOptions {
-    /// Only the tests whose reported name contains this text.
-    pub filter: Option<String>,
-    /// `eval.golden` writes its file and returns `true`.
-    pub update_golden: bool,
-    /// A test also fails when a scripted reply or tool result was not used.
-    pub strict_script: bool,
-    /// Where the package's fixtures and goldens are.
-    pub files: TestFiles,
-    /// Each test's limits (chapter 07's defaults).
-    pub limits: Limits,
-    /// Keep each test's recorded tape in its result.
-    pub keep_tapes: bool,
-    /// How many tests run at once (at least 1); the report is the same for any number.
-    pub jobs: usize,
-}
+mod budget_refusal;
+mod cuts;
+mod journal;
+mod runner;
 
-impl Default for TestOptions {
-    fn default() -> Self {
-        TestOptions {
-            filter: None,
-            update_golden: false,
-            strict_script: false,
-            files: TestFiles::None,
-            limits: Limits::default(),
-            keep_tapes: false,
-            jobs: 1,
-        }
-    }
-}
-
-/// How a test ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TestOutcome {
-    Passed,
-    /// An expectation, a golden, the script or the replay failed it.
-    Failed,
-    /// It raised an error it did not catch.
-    Error,
-}
-
-impl TestOutcome {
-    /// The outcome as reports write it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            TestOutcome::Passed => "passed",
-            TestOutcome::Failed => "failed",
-            TestOutcome::Error => "error",
-        }
-    }
-}
-
-/// One test's result.
-#[derive(Clone, Debug)]
-pub struct TestResult {
-    /// `name`, or `<module path>::<name>` for a test of a module other than the entry.
-    pub name: String,
-    pub outcome: TestOutcome,
-    /// Why it did not pass: an `ErrorKind` name for an error, else `expectation`, `golden`,
-    /// `script` or `nondeterministic`.
-    pub kind: Option<String>,
-    pub steps: u64,
-    pub model_calls: u64,
-    pub tool_calls: u64,
-    pub tokens: u64,
-    pub message: Option<String>,
-    /// `file:line:column` of an uncaught error.
-    pub site: Option<String>,
-    /// The recorded tape, when kept.
-    pub tape: Option<String>,
-}
-
-/// What [`run`] reports.
-#[derive(Clone, Debug)]
-pub struct TestReport {
-    pub package: String,
-    /// The test build's hash: `sha256` over the package's IR hash and its overlay's digest, in
-    /// hexadecimal.
-    pub build_hash: String,
-    /// In module order (modules by path), then source order.
-    pub tests: Vec<TestResult>,
-    pub passed: usize,
-    /// Tests that failed or raised.
-    pub failed: usize,
-}
-
-/// Why [`run`] ran nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TestError {
-    /// The program holds no package of that name.
-    NoPackage(String),
-    /// The program could not be prepared.
-    Prepare(String),
-}
-
-impl std::fmt::Display for TestError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            TestError::NoPackage(p) => write!(f, "the program holds no package `{p}`"),
-            TestError::Prepare(m) => write!(f, "the program could not be prepared: {m}"),
-        }
-    }
-}
-
-impl std::error::Error for TestError {}
-
-fn quote(s: &str) -> String {
-    let mut out = String::new();
-    crate::json::quote(s, &mut out);
-    out
-}
-
-impl TestReport {
-    /// The report as JSON: `{ package, build_hash, tests: [{ name, outcome, kind?, steps,
-    /// model_calls, tool_calls, tokens, message?, site? }], passed, failed }`.
-    #[must_use]
-    pub fn to_json(&self) -> String {
-        let mut out = format!(
-            "{{\"package\":{},\"build_hash\":{},\"tests\":[",
-            quote(&self.package),
-            quote(&self.build_hash)
-        );
-        for (i, t) in self.tests.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            let _ = write!(
-                out,
-                "{{\"name\":{},\"outcome\":{}",
-                quote(&t.name),
-                quote(t.outcome.name())
-            );
-            if let Some(k) = &t.kind {
-                let _ = write!(out, ",\"kind\":{}", quote(k));
-            }
-            let _ = write!(
-                out,
-                ",\"steps\":{},\"model_calls\":{},\"tool_calls\":{},\"tokens\":{}",
-                t.steps, t.model_calls, t.tool_calls, t.tokens
-            );
-            if let Some(m) = &t.message {
-                let _ = write!(out, ",\"message\":{}", quote(m));
-            }
-            if let Some(s) = &t.site {
-                let _ = write!(out, ",\"site\":{}", quote(s));
-            }
-            out.push('}');
-        }
-        let _ = write!(
-            out,
-            "],\"passed\":{},\"failed\":{}}}",
-            self.passed, self.failed
-        );
-        out
-    }
-}
-
-/// One test to run.
-struct Case {
-    name: String,
-    entry: Entry,
-}
-
-/// Runs the tests of package `package` of `program` (lowered with [`ratio_ir::lower_tests`]).
-///
-/// # Errors
-///
-/// When the program holds no such package, or cannot be prepared.
-pub fn run(
-    program: &ratio_ir::Program,
-    package: &str,
-    opts: &TestOptions,
-) -> Result<TestReport, TestError> {
-    let pk = program
-        .packages
-        .iter()
-        .find(|p| p.name == package)
-        .ok_or_else(|| TestError::NoPackage(package.to_owned()))?;
-    let mut build = Vec::with_capacity(64);
-    build.extend_from_slice(&pk.hash);
-    // The closure hash folds in every package the entry imports, so editing one (a `--with`
-    // package, say) changes the build hash and with it every test's seed.
-    build.extend_from_slice(&pk.closure_hash);
-    build.extend_from_slice(&pk.overlay_hash);
-    let build_hash = ratio_check::sha256(&build);
-    let p = crate::prepare(program).map_err(|e| TestError::Prepare(e.to_string()))?;
-    let entry_module = pk.modules.first().copied();
-    let mut modules = pk.modules.clone();
-    modules.sort_by(|a, b| {
-        program.modules[*a as usize]
-            .path
-            .cmp(&program.modules[*b as usize].path)
-    });
-    let mut cases = Vec::new();
-    for m in modules {
-        let module = &program.modules[m as usize];
-        for item in module.items.iter().flatten() {
-            let Some(test) = &item.test else {
-                continue;
-            };
-            let name = if Some(m) == entry_module {
-                test.clone()
-            } else {
-                format!("{}::{test}", module.path)
-            };
-            if opts.filter.as_deref().is_some_and(|f| !name.contains(f)) {
-                continue;
-            }
-            if let Some(entry) = p.find_in(&module.package, &module.path, &item.name) {
-                cases.push(Case { name, entry });
-            }
-        }
-    }
-    let results: Vec<Mutex<Option<TestResult>>> = cases.iter().map(|_| Mutex::new(None)).collect();
-    let next = AtomicUsize::new(0);
-    let jobs = opts.jobs.clamp(1, cases.len().max(1));
-    std::thread::scope(|s| {
-        for _ in 0..jobs {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::SeqCst);
-                    let Some(case) = cases.get(i) else {
-                        break;
-                    };
-                    let r = run_one(&p, i, case, &build_hash, opts);
-                    *lock(&results[i]) = Some(r);
-                }
-            });
-        }
-    });
-    let tests: Vec<TestResult> = results
-        .into_iter()
-        .filter_map(|r| r.into_inner().unwrap_or_else(PoisonError::into_inner))
-        .collect();
-    let passed = tests
-        .iter()
-        .filter(|t| t.outcome == TestOutcome::Passed)
-        .count();
-    Ok(TestReport {
-        package: package.to_owned(),
-        build_hash: ratio_check::hex(&build_hash),
-        failed: tests.len() - passed,
-        tests,
-        passed,
-    })
-}
-
-/// The test's session scope: unattended, no budget, and `sees` only `secrets`, so a test can
-/// hold a labelled value (a reply scripted `secret: true`) and check where it may go. A test
-/// has no authority (every effect is the script's), so nothing is widened by it.
-fn test_scope() -> Scope {
-    let mut scope = Scope::session();
-    scope.attended = false;
-    scope.sees = Sees::NONE.with(SeesItem::Secrets);
-    scope
-}
-
-/// What one evaluation of a test gave.
-struct Ran {
-    shown: String,
-    raised: Option<(String, Option<String>, Option<String>)>,
-    steps: u64,
-}
-
-fn ran(p: &Prepared, f: &crate::Finished) -> Ran {
-    match &f.outcome {
-        Outcome::Returned(v) => Ran {
-            shown: format!("returned {}", crate::to_json_text(p, v)),
-            raised: None,
-            steps: f.steps,
-        },
-        Outcome::Raised(e) => {
-            let site = e.value().field("site").map(|s| {
-                format!(
-                    "{}:{}:{}",
-                    s.field("file")
-                        .and_then(|f| f.as_text().map(str::to_owned))
-                        .unwrap_or_default(),
-                    s.field("line").and_then(|l| l.as_int()).unwrap_or(0),
-                    s.field("column").and_then(|c| c.as_int()).unwrap_or(0)
-                )
-            });
-            let kind = e.kind(p);
-            Ran {
-                shown: format!("raised {kind} {}", e.message().unwrap_or_default()),
-                raised: Some((kind, e.message(), site)),
-                steps: f.steps,
-            }
-        }
-    }
-}
-
-fn evaluate(
-    p: &Arc<Prepared>,
-    entry: Entry,
-    limits: Limits,
-    host: &Arc<TestingHost>,
-    tape: &Arc<TapeHost>,
-) -> Result<crate::Finished, String> {
-    let session = host.session();
-    let eval = crate::evaluate_with(
-        Arc::clone(p),
-        entry,
-        Vec::new(),
-        limits,
-        CancelToken::new(),
-        &session,
-        Arc::clone(tape) as Arc<dyn Host>,
-    )
-    .map_err(|e| format!("the test could not start: {e:?}"))?
-    .with_tape(Arc::clone(tape) as Arc<dyn Tape>)
-    .for_tests();
-    Ok(crate::block_on(eval))
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "runs one test case through its set-up, run and check steps in order"
-)]
-fn run_one(
-    p: &Arc<Prepared>,
-    index: usize,
-    case: &Case,
-    build_hash: &[u8; 32],
-    opts: &TestOptions,
-) -> TestResult {
-    let mut seed_input = b"ratio-test".to_vec();
-    seed_input.extend_from_slice(build_hash);
-    seed_input.extend_from_slice(case.name.as_bytes());
-    let seed = ratio_check::sha256(&seed_input);
-    let root = format!("test@{index}");
-    let mut result = TestResult {
-        name: case.name.clone(),
-        outcome: TestOutcome::Passed,
-        kind: None,
-        steps: 0,
-        model_calls: 0,
-        tool_calls: 0,
-        tokens: 0,
-        message: None,
-        site: None,
-        tape: None,
-    };
-    let fail = |r: &mut TestResult, outcome: TestOutcome, kind: &str, message: String| {
-        r.outcome = outcome;
-        r.kind = Some(kind.to_owned());
-        r.message = Some(message);
-    };
-    // Record.
-    let host = Arc::new(TestingHost::new(
-        p,
-        &root,
-        test_scope(),
-        seed,
-        opts.files.clone(),
-        opts.update_golden,
-    ));
-    let Ok(record_opts) = RecordOptions::new(TAPE_KEY) else {
-        fail(
-            &mut result,
-            TestOutcome::Error,
-            "Invalid",
-            "no tape key".to_owned(),
-        );
-        return result;
-    };
-    let tape = Arc::new(TapeHost::record(
-        Arc::clone(&host) as Arc<dyn Host>,
-        record_opts,
-    ));
-    let finished = match evaluate(p, case.entry, opts.limits, &host, &tape) {
-        Ok(f) => f,
-        Err(m) => {
-            fail(&mut result, TestOutcome::Error, "Invalid", m);
-            return result;
-        }
-    };
-    let recorded = ran(p, &finished);
-    let text = tape.tape();
-    result.steps = recorded.steps;
-    result.model_calls = host.model_calls.load(Ordering::SeqCst);
-    result.tool_calls = host.tool_calls.load(Ordering::SeqCst);
-    result.tokens = host.tokens.load(Ordering::SeqCst);
-    if opts.keep_tapes {
-        result.tape = Some(text.clone());
-    }
-    let report = host.report();
-    let unconsumed = host.unconsumed();
-    // Replay, under a permuted completion order, against a fresh testing host.
-    let permute = u64::from_le_bytes(seed[8..16].try_into().unwrap_or([3; 8])) | 1;
-    let replayed = {
-        let fresh = Arc::new(TestingHost::new(
-            p,
-            &root,
-            test_scope(),
-            seed,
-            opts.files.clone(),
-            false,
-        ));
-        TapeHost::replay(
-            Arc::clone(&fresh) as Arc<dyn Host>,
-            &text,
-            ReplayOptions {
-                permute: Some(permute),
-                ..ReplayOptions::default()
-            },
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|t| evaluate(p, case.entry, opts.limits, &fresh, &Arc::new(t)))
-        .map(|f| ran(p, &f))
-    };
-    // The outcome: the script first (it explains the errors it causes), then an uncaught error,
-    // the goldens, the expectations, the unused script, and the replay.
-    if let Some(why) = report.failures.first() {
-        fail(&mut result, TestOutcome::Failed, "script", why.clone());
-    } else if let Some((kind, message, site)) = &recorded.raised {
-        result.outcome = TestOutcome::Error;
-        result.kind = Some(kind.clone());
-        result.message.clone_from(message);
-        result.site.clone_from(site);
-    } else if let Some((name, diff)) = report.mismatches.first() {
-        fail(
-            &mut result,
-            TestOutcome::Failed,
-            "golden",
-            format!("golden `{name}` differs:\n{diff}"),
-        );
-    } else if let Some((name, _)) = report.expectations.iter().find(|(_, ok)| !ok) {
-        fail(
-            &mut result,
-            TestOutcome::Failed,
-            "expectation",
-            format!("expectation `{name}` failed"),
-        );
-    } else if opts.strict_script && unconsumed > 0 {
-        fail(
-            &mut result,
-            TestOutcome::Failed,
-            "script",
-            format!("{unconsumed} scripted replies or tool results were not used"),
-        );
-    }
-    let divergence = match &replayed {
-        Err(e) => Some(format!("its replay did not run: {e}")),
-        Ok(r)
-            if r.raised.as_ref().is_some_and(|(k, _, _)| k == "Replay")
-                && recorded
-                    .raised
-                    .as_ref()
-                    .is_none_or(|(k, _, _)| k != "Replay") =>
-        {
-            Some(format!("its replay diverged: {}", r.shown))
-        }
-        Ok(r) if r.shown != recorded.shown => Some(format!(
-            "its replay ended differently: recorded `{}`, replayed `{}`",
-            recorded.shown, r.shown
-        )),
-        Ok(r) if r.steps != recorded.steps => Some(format!(
-            "its replay took {} steps, the recording {}",
-            r.steps, recorded.steps
-        )),
-        Ok(_) => None,
-    };
-    if let (TestOutcome::Passed, Some(why)) = (result.outcome, divergence) {
-        fail(&mut result, TestOutcome::Failed, "nondeterministic", why);
-    }
-    result
-}
+use runner::{Case, Ran, evaluate, ran, test_scope};
+pub use runner::{TestError, TestOptions, TestOutcome, TestReport, TestResult, run};

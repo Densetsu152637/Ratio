@@ -612,6 +612,51 @@ fn a_labelled_conversation_reaches_no_hosted_model() {
     assert!(h.model_calls().is_empty());
 }
 
+/// The guard checks the conversation the host is told: a request whose `conv` names another
+/// conversation than the call's (an unlabelled one, here) is refused before the host is asked.
+#[test]
+fn a_chat_naming_another_conversation_is_refused() {
+    let h = scripted();
+    h.label_conversation(0, Labels::source(2)).card(ModelCard {
+        name: Arc::from("hosted"),
+        location: Location::Cloud,
+        card: Card::default(),
+    });
+    let guard = Arc::new(Guard::new(dynh(&h)));
+    let cx = EffectCtx {
+        key: EffectKey {
+            frame: Arc::from("turn"),
+            branch: Arc::from(""),
+            site: ([0; 32], 1),
+            occurrence: 0,
+        },
+        cancel: CancelToken::new(),
+        deadline: None,
+    };
+    let req = ChatRequest {
+        builtin: Arc::from("model.chat"),
+        model: Some(ModelRef(Arc::from("hosted"))),
+        max_tokens: None,
+        options: vec![(Arc::from("conv"), Value::int(0))],
+        instructions: None,
+        schema: None,
+        require_schema: false,
+        attempt: 0,
+        secret: false,
+        tools: None,
+        thinking_cap: None,
+        ratio_tools: Vec::new(),
+    };
+    let r = ratio_eval::block_on(guard.chat(
+        frame("turn", None, FrameKind::Entry, "turn"),
+        cx,
+        ConvId(5),
+        req,
+    ));
+    assert!(matches!(r, Err(HostError::Invalid { .. })), "{r:?}");
+    assert!(h.model_calls().is_empty());
+}
+
 /// R1: a replay never answers a `@user` built-in from its tape: a forged `session.ask`
 /// answer is not believed; the person is asked live.
 #[test]

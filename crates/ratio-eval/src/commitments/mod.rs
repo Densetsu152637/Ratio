@@ -17,6 +17,7 @@
 //! The arguments the interpreter adds to a request (the derived keys, the writable keys and
 //! the taint) are named by [`injected`]; they are part of the request's tape digest.
 
+pub mod refinement;
 pub mod store;
 
 use std::collections::BTreeSet;

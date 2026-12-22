@@ -21,6 +21,8 @@
 //! [`Ledgers::register_waker`] wakes an async waiter, as soon as any release moves the epoch,
 //! so no release between the admission and the wait is lost. A hosted model without prices is
 //! refused under any cost cap on the path; a `local` model, or a price of 0, counts as priced.
+//! An embedding accounts for its batches together. Provisional holds count against room but
+//! cannot make the embedding wait on itself. Only a fully admitted batch takes reservations.
 //!
 //! **Completion and overshoot.** [`Ledgers::complete`] debits the actual charge on the whole
 //! path, even beyond what was reserved, and returns the overshoot: a provider that reports
@@ -42,6 +44,9 @@ use std::task::Waker;
 use super::scope::{BudgetKind, Caps};
 
 mod admission;
+mod floor;
+
+pub(crate) use floor::FloorBlocked;
 
 /// A frame's ledger node: its slot and the slot's generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -24,6 +24,11 @@ use crate::labels::Labels;
 use crate::plist::List;
 use crate::pmap::Map;
 
+#[cfg(all(test, feature = "r6-token-pilot"))]
+mod checked;
+#[cfg(all(test, feature = "r6-token-pilot"))]
+pub(crate) use checked::{CHECKED_ARGUMENTS_DISPLAY, CheckedKind};
+
 /// How deeply values may nest (lists of lists, records of records, closures capturing
 /// closures). Deeper values are refused with `Invalid`, so walking, comparing and dropping a
 /// value always fits a small stack (the parser's nesting limit is 256 too).
@@ -422,6 +427,8 @@ pub(crate) enum Repr {
     Tool(Str),
     /// A `Verified`: the proof an example passed its checks (slice X).
     Verified(Proof),
+    #[cfg(all(test, feature = "r6-token-pilot"))]
+    CheckedArgs(checked::CheckedArgs),
     /// A `Computed` (slice F): what an evaluator produced, with its kind, object, evaluator and
     /// operand names. Its fields are read, never written.
     Computed(Arc<RecordData>),
@@ -845,6 +852,8 @@ impl Value {
     pub(crate) fn for_each_child(&self, f: &mut dyn FnMut(&Value)) {
         match &self.repr {
             Repr::Tuple(a) => a.items.iter().for_each(f),
+            #[cfg(all(test, feature = "r6-token-pilot"))]
+            Repr::CheckedArgs(args) => args.tuple.items.iter().for_each(f),
             Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => r.items.iter().for_each(f),
             Repr::List(l) => l.for_each(f),
             Repr::Map(m) => m.for_each(&mut |k, v| {
@@ -874,6 +883,8 @@ impl Value {
     pub(crate) fn meta(&self) -> Option<Meta> {
         Some(match &self.repr {
             Repr::Tuple(a) => a.meta,
+            #[cfg(all(test, feature = "r6-token-pilot"))]
+            Repr::CheckedArgs(args) => args.tuple.meta,
             Repr::Record(r) | Repr::Computed(r) | Repr::Quote(r) => r.meta,
             Repr::List(l) => l.meta(),
             Repr::Map(m) => m.meta(),
@@ -923,6 +934,12 @@ impl Value {
     ) -> Result<Value, Fault> {
         let labels = self.labels;
         let mut out = match &self.repr {
+            #[cfg(all(test, feature = "r6-token-pilot"))]
+            Repr::CheckedArgs(_) => {
+                return Err(Fault::Invalid(
+                    "checked arguments cannot be declassified".to_owned(),
+                ));
+            }
             Repr::Tuple(a) => {
                 let items = a
                     .items
@@ -1204,6 +1221,8 @@ impl Value {
             Repr::Prompt(_) => "Prompt",
             Repr::Tool(_) => "ToolName",
             Repr::Verified(_) => "Verified",
+            #[cfg(all(test, feature = "r6-token-pilot"))]
+            Repr::CheckedArgs(_) => "checked arguments",
             Repr::Computed(_) => "Computed",
             Repr::Quote(_) => "Quote",
         }

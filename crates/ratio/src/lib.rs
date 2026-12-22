@@ -64,6 +64,9 @@ pub use ratio_ir::{IR_VERSION, LowerError, lower, lower_tests};
 
 /// Stage 6: the core interpreter (the prepared form, values with secrecy labels, the
 /// evaluator of the pure language).
+mod slot_admission;
+pub use slot_admission::{AuthoredSlot, SlotAdmissionError, prepare_with_authored_slot};
+
 pub use ratio_eval as interp;
 pub use ratio_eval::{
     CancelToken, Evaluation, Finished, Labels, Limits, Outcome, Prepared, RtError, Value, block_on,
@@ -78,13 +81,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// reservation ([`frame::Ledgers`]), the frame context every effect carries
 /// ([`frame::FrameCtx`]), and evaluation in a host's session ([`evaluate_in`],
 /// [`frame::Session`]).
-pub use ratio_eval::{evaluate_in, frame};
+pub use ratio_eval::{evaluate_in, evaluate_with_overlay, frame};
 
 /// Stage 11a: the host boundary. [`Host`] is the trait a host implements;
 /// [`host::Guard`] is the sink guard every evaluation wraps it in; [`host::HOST_API_VERSION`]
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
 /// `const _: () = assert!(ratio::HOST_API_VERSION == 9);`; version 5 carries a model's tool
-/// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations).
+/// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations,
+/// and version 9 opt-in typed agent reports and dedicated host operations and evidence checks
+/// for commitment refinement).
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).
@@ -108,11 +113,11 @@ pub use ratio_eval::{evaluate_with, fork, rng, scripted};
 pub use ratio_eval::control;
 pub use ratio_eval::control::SessionStore;
 
+pub use ratio_eval::prompt::{Rendered, render_prompt};
 /// Rendering a `Prompt` value without a model call ([`prompt::render_prompt`]): the messages and
 /// text a host would send, by the interpreter's own framing rules, and the constant texts of a
 /// package ([`texts::constant_texts`]) a host prints and hashes as a harness's frozen prompts.
-pub use ratio_eval::prompt;
-pub use ratio_eval::prompt::{Rendered, render_prompt};
+pub use ratio_eval::{overlay, prompt};
 pub use ratio_ir::texts;
 pub use ratio_ir::texts::{ConstText, TextKind, constant_texts};
 
@@ -389,7 +394,7 @@ pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 /// The specification and the implementation live in the same repository, so they move together:
 /// a language change edits `spec/` and the code in one pull request. A test checks that this
 /// constant matches the version line of `spec/README.md`.
-pub const SPEC_DRAFT: &str = "0.53";
+pub const SPEC_DRAFT: &str = "0.54";
 
 /// The implementation stage reached (chapter 10's table): Ratio's part of stage 23 (built-in
 /// packages), on stages 1 to 12, C and Ratio's part of 21 (stages 13 to 20 and 22 are

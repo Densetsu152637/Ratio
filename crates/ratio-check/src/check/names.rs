@@ -50,6 +50,10 @@ impl Checker<'_> {
                 None => {}
             }
         }
+        #[cfg(feature = "r6-token-pilot")]
+        if name == "r6_token" {
+            return Some(self.std_module("r6_token"));
+        }
         match prelude::lookup(name)? {
             prelude::PreludeName::Module(module) => Some(self.std_module(module)),
             prelude::PreludeName::Function(_) => None,

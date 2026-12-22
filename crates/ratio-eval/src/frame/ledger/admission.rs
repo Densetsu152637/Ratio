@@ -157,7 +157,14 @@ impl Tree {
         }
     }
 
-    fn room_along(&self, path: &[u32], input: u64, in_cost: u64, out_price: u64) -> Room {
+    fn room_along(
+        &self,
+        path: &[u32],
+        input: u64,
+        in_cost: u64,
+        out_price: u64,
+        pending: Amounts,
+    ) -> Room {
         let mut r = Room {
             out: None,
             short: None,
@@ -165,7 +172,7 @@ impl Tree {
         };
         for &i in path {
             if let Some(avail) = self.avail(i, BudgetKind::Tokens) {
-                match avail.checked_sub(input) {
+                match avail.saturating_sub(pending.tokens).checked_sub(input) {
                     Some(out) => r.bind(out, BudgetKind::Tokens, i),
                     None => {
                         r.short.get_or_insert((BudgetKind::Tokens, i));
@@ -173,7 +180,7 @@ impl Tree {
                 }
             }
             if let Some(avail) = self.avail(i, BudgetKind::Cost) {
-                match avail.checked_sub(in_cost) {
+                match avail.saturating_sub(pending.cost).checked_sub(in_cost) {
                     Some(left) => {
                         if let Some(out) = tokens_for(left, out_price) {
                             r.bind(out, BudgetKind::Cost, i);
@@ -206,6 +213,16 @@ impl Tree {
         node: NodeId,
         call: &ModelCall,
     ) -> Result<(Vec<u32>, Amounts, Option<u64>), Admission> {
+        self.model_decision_after(node, call, Amounts::default(), 0)
+    }
+
+    pub(super) fn model_decision_after(
+        &self,
+        node: NodeId,
+        call: &ModelCall,
+        pending: Amounts,
+        own_holds: u32,
+    ) -> Result<(Vec<u32>, Amounts, Option<u64>), Admission> {
         let t = self;
         let Some(path) = t.open_path(node) else {
             return Err(Admission::Refused(Refused {
@@ -214,7 +231,10 @@ impl Tree {
             }));
         };
         let prices = t.prices_for(&path, call)?;
-        if let Some(i) = t.short_of_one(&path, BudgetKind::ModelCalls) {
+        if let Some(&i) = path.iter().find(|&&i| {
+            t.avail(i, BudgetKind::ModelCalls)
+                .is_some_and(|avail| avail <= pending.model_calls)
+        }) {
             return Err(Admission::Refused(Refused {
                 which: BudgetKind::ModelCalls,
                 node: t.id(i),
@@ -225,7 +245,7 @@ impl Tree {
             out: room,
             short,
             binding,
-        } = t.room_along(&path, call.input, in_cost, prices.output);
+        } = t.room_along(&path, call.input, in_cost, prices.output, pending);
         let model_max = call
             .card
             .max_output
@@ -243,7 +263,7 @@ impl Tree {
                 .or(binding)
                 .unwrap_or((BudgetKind::Tokens, node.index));
             let at = t.id(i);
-            if t.node(i).held > 0 {
+            if t.node(i).held > own_holds {
                 return Err(Admission::Wait {
                     epoch: t.releases,
                     node: at,

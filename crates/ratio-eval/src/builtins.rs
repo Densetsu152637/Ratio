@@ -20,6 +20,8 @@
 
 mod builtin;
 mod call;
+#[cfg(all(test, feature = "r6-token-pilot"))]
+mod checked_token;
 mod class;
 mod control;
 mod data_ops;

@@ -1,0 +1,13 @@
+// expect: lint W0201 at 9:9
+// only: W0201
+
+enum Review { Positive, Negative }
+enum Attempt { Accept, Retry }
+
+fn decide(p: Prompt) -> Attempt {
+  let review = model.generate_as::<Review>(p)
+  match review {
+    Review.Positive => Attempt.Accept,
+    Review.Negative => Attempt.Retry,
+  }
+}

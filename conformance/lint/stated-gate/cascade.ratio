@@ -1,0 +1,15 @@
+// expect: lint W0201 at 9:13 level warn
+// expect: lint W0201 at 14:13
+// only: W0201
+
+type Reply = { confidence: Float }
+
+fn accept_on_confidence(p: Prompt) -> Cascaded<Reply> {
+  model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+    accept: |r| r.value.confidence >= 0.8)
+}
+
+fn accept_on_tie(p: Prompt, score: Computed<Float>) -> Cascaded<Reply> {
+  model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+    accept: |r| score.value > 0.8 or (score.value == 0.8 and r.value.confidence >= 0.9))
+}

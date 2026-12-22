@@ -409,6 +409,29 @@ impl Printer {
             ItemKind::Const(decl) => self.const_decl(decl),
             ItemKind::Fn(decl) => self.fn_decl(decl),
             ItemKind::Harness(decl) => self.harness_decl(decl),
+            ItemKind::Protocol(decl) => {
+                self.w("protocol ");
+                self.ident(&decl.name);
+                self.w(" { harness ");
+                self.ident(&decl.method);
+                self.params(&decl.params);
+                self.w(" -> ");
+                self.ty(&decl.ret);
+                self.w(" }");
+            }
+            ItemKind::Slot(decl) => {
+                self.w("slot ");
+                self.ident(&decl.name);
+                self.w(": protocol ");
+                self.ident(&decl.protocol);
+                self.w(" = ");
+                for (index, part) in decl.default.iter().enumerate() {
+                    if index > 0 {
+                        self.w(".");
+                    }
+                    self.ident(part);
+                }
+            }
             ItemKind::Prompt(decl) => {
                 self.w("prompt ");
                 self.ident(&decl.name);
@@ -438,11 +461,19 @@ impl Printer {
     }
 
     fn const_decl(&mut self, decl: &ConstDecl) {
-        self.w("const ");
+        match &decl.tune {
+            Some(tune) if tune.evolvable => self.w("tune(evolvable) "),
+            Some(_) => self.w("tune "),
+            None => self.w("const "),
+        }
         self.ident(&decl.name);
         if let Some(ty) = &decl.ty {
             self.w(": ");
             self.ty(ty);
+        }
+        if let Some(tune) = &decl.tune {
+            self.w(" in ");
+            self.expr(&tune.range);
         }
         self.w(" = ");
         self.expr(&decl.value);

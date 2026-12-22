@@ -357,6 +357,15 @@ type SessionHit = { session_id: Str, title: Str, at: Instant, kind: Str, snippet
 // commitments (R-HL/S8): keys are derived by the interpreter from a declared target, never
 // from model text; a statement read back is untrusted, whoever wrote it.
 enum KeyTarget { Key { name: Str }, Path { path: Str }, Symbol { name: Str } }
+enum RefineTarget {
+  Decision { target: KeyTarget },
+  Path { target: KeyTarget },
+  Identifier { target: KeyTarget },
+}
+enum Locked<T> {
+  Kept { value: T },
+  Superseded { value: Untrusted<T>, basis: Untrusted<[Str]> },
+}
 enum CommitmentView { all, Keys { keys: [KeyTarget] } }
 enum CommitmentKind { finding, decision, question }
 enum CommitmentStatus { proposed, accepted, contested, superseded, stale }

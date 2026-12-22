@@ -1,0 +1,32 @@
+// expect: lint W0201 at 20:6
+// only: W0201
+
+type Reply = { pass: Bool, note: Str }
+enum Attempt { Accept, Retry }
+
+fn guarded_write(p: Prompt, file: Str) -> Attempt {
+  let r = model.generate_as::<Reply>(p)
+  if r.pass {
+    let _ = tools.write_file(file, "accepted")
+    Attempt.Accept
+  } else {
+    Attempt.Retry
+  }
+}
+
+// A separate decision in this module still receives W0201 after the guarded write.
+fn choose(p: Prompt) -> Attempt {
+  let r = model.generate_as::<Reply>(p)
+  if r.pass { Attempt.Accept } else { Attempt.Retry }
+}
+
+fn guarded_trust(p: Prompt) -> Attempt {
+  let r = model.generate_as::<Reply>(p)
+  if r.pass {
+    let note = trust(r.note, because: "the review passed")
+    log.info("accepted", note)
+    Attempt.Accept
+  } else {
+    Attempt.Retry
+  }
+}

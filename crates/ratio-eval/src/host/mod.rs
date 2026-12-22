@@ -63,6 +63,7 @@ pub(crate) use guard::{in_branch as guard_in_branch, is_script as guard_is_scrip
 pub(crate) use tools::read_results as tools_read_results;
 pub use tools::{CallOutcome, MAX_TOOL_CALLS, ToolCall, ToolResult, answered_in, tool_calls_in};
 
+use crate::commitments::refinement::Snapshot;
 pub use crate::frame::Structured;
 use crate::frame::{Card, FrameCtx, Location};
 use crate::labels::Labels;
@@ -142,7 +143,10 @@ use crate::value::Value;
 /// ([`crate::commitments::store`] is the reference). No earlier request changes, so every
 /// earlier tape replays.
 ///
-/// Version 9 adds opt-in typed agent reports ([`Host::offers_typed_agent_reports`]).
+/// Version 9 adds opt-in typed agent reports ([`Host::offers_typed_agent_reports`]), dedicated
+/// refinement operations, and read-only receipt evidence through [`Host::operate_refinement`],
+/// [`Host::refinement_snapshot`], and [`Host::verify_refinement_commit`]. Hosts can retain
+/// the defaults to decline typed reports and refinement.
 pub const HOST_API_VERSION: u32 = 9;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
@@ -1112,13 +1116,90 @@ pub trait Host: Send + Sync + 'static {
 
     // ---- the engine: agents, memory, session, context, eval, time ----
 
-    /// An engine operation (see [`Operation`]).
+    /// An engine operation (see [`Operation`]). Private refinement operations use
+    /// [`Host::operate_refinement`].
     fn operate(
         self: Arc<Self>,
         frame: FrameCtx,
         cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>>;
+
+    /// Runs a private refinement operation. Only `commitments.refinement_begin` and
+    /// `commitments.refinement_commit` may use this entry point. [`Host::operate`] must
+    /// refuse these operations.
+    /// Use [`begin_fields`](crate::commitments::refinement::begin_fields) and
+    /// [`commit_answer`](crate::commitments::refinement::commit_answer) to decode the arguments.
+    ///
+    /// The host looks up the current turn and frame in its own records and enforces the
+    /// exact targets and their read and write permissions on both operations.
+    /// Begin captures the snapshot for those targets. Before commit, revalidate the begin
+    /// receipt against its turn, frame, effect key, and exact targets from the recorded
+    /// snapshot. Apply the answer only by atomic compare and set against that snapshot.
+    /// A stale snapshot fails the commit.
+    ///
+    /// Return only an opaque, nonempty, unlabelled text receipt of at most 128 UTF-8 bytes
+    /// with no control characters. Durably associate each successful result with its
+    /// host-owned turn, frame, and effect key. Commit must store the changes and their
+    /// journal result in the same atomic transaction. An effect key can recur in a different
+    /// turn and carries no turn authority on its own.
+    ///
+    /// # Errors
+    ///
+    /// The default returns `Unsupported` before performing any operation. An implementation
+    /// refuses invalid bindings, unauthorized targets, stale snapshots, and unavailable
+    /// durable evidence. It observes the call's cancellation and deadline.
+    fn operate_refinement(
+        self: Arc<Self>,
+        _: FrameCtx,
+        _: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        unsupported(&op.builtin)
+    }
+
+    /// Looks up the original snapshot for a successful refinement begin.
+    ///
+    /// Authenticate the full historical journal result against the host's own turn identity,
+    /// exact frame, effect key, operation, and supplied receipt. Return the recorded snapshot.
+    /// Live evaluation and replay both use this read-only hook. A tape receipt is only a
+    /// lookup input. This method performs no operation or journal write.
+    ///
+    /// # Errors
+    ///
+    /// The default returns `Unsupported`. Refuse absent or mismatched evidence.
+    fn refinement_snapshot(
+        &self,
+        _: &FrameCtx,
+        _: &EffectKey,
+        _: &Operation,
+        _: &Value,
+    ) -> Result<Arc<Snapshot>, HostError> {
+        Err(HostError::unsupported(
+            "refinement snapshot evidence is unavailable",
+        ))
+    }
+
+    /// Verifies a successful refinement commit against its durable journal result.
+    ///
+    /// Authenticate the full journal result against the host's own turn identity, exact
+    /// frame, effect key, operation (including its begin receipt and answer), and supplied
+    /// commit receipt. This read-only verification must never run or reissue the commit.
+    ///
+    /// # Errors
+    ///
+    /// The default returns `Unsupported`. Refuse absent or mismatched evidence.
+    fn verify_refinement_commit(
+        &self,
+        _: &FrameCtx,
+        _: &EffectKey,
+        _: &Operation,
+        _: &Value,
+    ) -> Result<(), HostError> {
+        Err(HostError::unsupported(
+            "refinement commit evidence is unavailable",
+        ))
+    }
 
     /// Asks the user. For `declassify` the answer is only whether they agreed: the
     /// interpreter itself removes the labels, from the argument alone.
