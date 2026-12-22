@@ -366,6 +366,7 @@ pub struct ScriptedHost {
     wall: std::sync::atomic::AtomicI64,
     /// Plays a host that does not offer Ratio tools (`HOST_API_VERSION` 7, R-HL/S1).
     no_ratio_tools: AtomicBool,
+    no_typed_agent_reports: AtomicBool,
 }
 
 /// The scripted wall clock's first reading: 2026-01-01T00:00:00Z.
@@ -383,6 +384,11 @@ impl ScriptedHost {
     /// refused at load.
     pub fn refuse_ratio_tools(&self) {
         self.no_ratio_tools.store(true, Ordering::SeqCst);
+    }
+
+    /// Refuses programs that use typed subagent reports.
+    pub fn refuse_typed_agent_reports(&self) {
+        self.no_typed_agent_reports.store(true, Ordering::SeqCst);
     }
 
     #[must_use]
@@ -412,6 +418,7 @@ impl ScriptedHost {
             strict: AtomicBool::new(false),
             wall: std::sync::atomic::AtomicI64::new(WALL_START),
             no_ratio_tools: AtomicBool::new(false),
+            no_typed_agent_reports: AtomicBool::new(false),
         }
     }
 
@@ -1609,6 +1616,10 @@ impl Host for ScriptedHost {
         call: ToolInvocation,
     ) -> HostFuture<Result<ToolOutcome, HostError>> {
         Box::pin(self.run_tool(frame, cx, call))
+    }
+
+    fn offers_typed_agent_reports(&self) -> bool {
+        !self.no_typed_agent_reports.load(Ordering::SeqCst)
     }
 
     fn offers_ratio_tools(&self) -> bool {
