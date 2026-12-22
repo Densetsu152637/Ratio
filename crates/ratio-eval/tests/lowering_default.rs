@@ -5,8 +5,8 @@ mod support;
 
 use std::sync::Arc;
 
-use ratio_eval::frame::Scope;
-use ratio_eval::host::Host;
+use ratio_eval::frame::{Card, Location, Scope};
+use ratio_eval::host::{Host, ModelCard};
 use ratio_eval::scripted::ScriptedHost;
 use ratio_eval::tape::{RecordOptions, ReplayOptions, Tape, TapeHost};
 use ratio_eval::{CancelToken, Finished, Labels, Limits, Outcome, Prepared, Value};
@@ -17,8 +17,24 @@ const SOURCE: &str = include_str!("../../../conformance/lowering/T7-default-unch
 /// that added `lower`: `steps N`, `output V`, then the tape as written.
 const PINNED: &str = include_str!("../../../conformance/lowering/T7-default-unchanged.tape");
 
-fn scripted(p: &Prepared) -> Arc<ScriptedHost> {
+fn host(p: &Prepared) -> Arc<ScriptedHost> {
     let h = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    h.card(ModelCard {
+        name: Arc::from("default"),
+        location: Location::Local,
+        card: Card {
+            max_output: Some(200),
+            window: Some(8000),
+            local: true,
+            ..Card::default()
+        },
+    });
+    h.load(p);
+    h
+}
+
+fn scripted(p: &Prepared) -> Arc<ScriptedHost> {
+    let h = host(p);
     h.reply(
         r#"{"step_1": "six sevens", "step_2": "42", "answer": 42}"#,
         Labels::NONE,
@@ -27,7 +43,6 @@ fn scripted(p: &Prepared) -> Arc<ScriptedHost> {
         r#"{"pass": true, "issues": [], "summary": "correct"}"#,
         Labels::NONE,
     );
-    h.load(p);
     h
 }
 
@@ -85,8 +100,7 @@ fn a_tape_recorded_before_lower_existed_replays_unchanged() {
     assert_eq!(format!("output {out}"), want_out);
     assert_eq!(entries(&text), entries(old));
 
-    let h = Arc::new(ScriptedHost::new("turn", Scope::session()));
-    h.load(&p);
+    let h = host(&p);
     let replay = Arc::new(
         TapeHost::replay(
             Arc::clone(&h) as Arc<dyn Host>,

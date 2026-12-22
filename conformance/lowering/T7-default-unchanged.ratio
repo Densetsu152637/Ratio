@@ -1,3 +1,5 @@
+// expect: check-ok
+
 fn main() -> (Int, Bool) {
   // A program that writes no `lower`: its charge, tape and output are those it had before the
   // option existed (chapter 05, "Reason free, constrain late").
