@@ -32,7 +32,7 @@ pub trait Visit {
     fn pattern(&mut self, _pattern: &Pattern) {}
     /// On a type.
     fn ty(&mut self, _ty: &Type) {}
-    /// On a function, harness, prompt or function-expression parameter.
+    /// On a function, harness, protocol method, prompt or function-expression parameter.
     fn param(&mut self, _param: &Param) {}
     /// On a field of a record literal or configuration.
     fn field_init(&mut self, _field: &FieldInit) {}
@@ -68,10 +68,13 @@ pub fn walk_item<V: Visit + ?Sized>(v: &mut V, item: &Item) {
     match &item.kind {
         // An obligation's arguments are pinned shapes, read at each check site, not
         // expressions of the module's scope (R-HL/R6).
-        ItemKind::Import(_)
-        | ItemKind::Protocol(_)
-        | ItemKind::Slot(_)
-        | ItemKind::Obligation(_) => {}
+        ItemKind::Import(_) | ItemKind::Obligation(_) => {}
+        // A slot has only identifier references, with no expression or type children.
+        ItemKind::Slot(_) => {}
+        ItemKind::Protocol(p) => {
+            walk_params(v, &p.params, 0);
+            walk_type(v, &p.ret);
+        }
         ItemKind::Type(t) => walk_type(v, &t.ty),
         ItemKind::Enum(e) => {
             for variant in &e.variants {

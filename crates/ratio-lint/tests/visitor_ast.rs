@@ -24,8 +24,8 @@ macro_rules! kinds {
 }
 
 kinds!(ItemKind, item_label, ITEMS;
-    Import(_), Type(_), Enum(_), Const(_), Fn(_), Harness(_), Prompt(_), State(_), Test(_),
-    Obligation(_),
+    Import(_), Type(_), Enum(_), Const(_), Fn(_), Protocol(_), Slot(_), Harness(_), Prompt(_),
+    State(_), Test(_), Obligation(_),
 );
 kinds!(TypeKind, type_label, TYPES;
     Error, Named { .. }, List(_), Record(_), Tuple(_), Fn { .. }, Harness { .. }, Option(_),
@@ -51,6 +51,15 @@ const SOURCE: &str = r#"
 meta { name: mark_meta_value, ..mark_meta_spread }
 import "other.ratio"
 obligation before(write_file) requires verify(pinned_argument)
+type mark_protocol_input = Str
+type mark_protocol_return = Str
+protocol Verifier {
+    harness verify(mark_protocol_param: mark_protocol_input) -> mark_protocol_return
+}
+harness protocol_default(mark_protocol_param: mark_protocol_input) -> mark_protocol_return {
+    mark_protocol_param
+}
+slot verify: protocol Verifier = protocol_default
 type Alias = Wrap<mark_generic_arg>
 type List = [mark_list_type]
 type Record = { field: mark_record_type }
@@ -171,6 +180,9 @@ impl Coverage<'_> {
 impl Visit for Coverage<'_> {
     fn item(&mut self, item: &Item) {
         self.items.insert(item_label(&item.kind));
+        if let ItemKind::Type(decl) = &item.kind {
+            self.marker(decl.name.span);
+        }
     }
 
     fn ty(&mut self, ty: &Type) {
