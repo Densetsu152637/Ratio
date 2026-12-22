@@ -1,0 +1,23 @@
+// expect: lint W0011 at 14:7
+// expect: lint W0012 at 11:56
+// expect: lint W0013 at 11:4
+// expect: lint W0014 at 15:7
+// only: W0011 W0012 W0013 W0014
+
+fn rank(count: Int) -> Int {
+  count
+}
+
+fn assemble(pool: ExamplePool<Str>, q: Untrusted<Str>, spare: Int, level: Int) -> TrustedPrompt {
+  let selected = pool
+  let search = q
+  let unused = 1
+  var current = level
+  prompt {
+    examples selected, query: search, k: {
+      var count = 1
+      count = count + 1
+      count
+    } priority rank(current)
+  }
+}

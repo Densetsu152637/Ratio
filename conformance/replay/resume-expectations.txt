@@ -1,0 +1,9 @@
+# file|unfinished cuts|expected terminal result|tool,operation starts (optional)
+# boundary = header and last unfinished line. Use settled frontiers for budget
+# or cancellation outcomes, where restarting an open call can change the outcome.
+# all = every unfinished line, including the issue and admission frontiers.
+budget-par-exhaustion.ratio|boundary|error Budget
+crafted-tape-steps.ratio|boundary|error Budget
+keys-retry-in-par-map.ratio|all|["a after 1","b after 2","c after 1"]|4,0
+meta-setting.ratio|all|["trusted text",null]|0,2
+par-sibling-cancel-points.ratio|boundary|error User

@@ -10,7 +10,7 @@ use crate::stated::{Dep, Flow, STATED_EFFECTS};
 use crate::tables::{ArgSource, CallInfo, Key, LocalId, Origin, Res};
 use crate::types::{EnumId, Ty, TypeId};
 
-use super::{MAX_FN_DEPTH, St, bare, span_key};
+use super::{Guard, MAX_FN_DEPTH, St, bare, span_key};
 
 impl Checker<'_> {
     /// Whether a value of type `t` may hold a function: a function or harness, or a list,
@@ -252,10 +252,9 @@ impl Checker<'_> {
     pub(super) fn cb_result(&self, st: &St<'_>, e: &Expr, params: Option<&[(Dep, Dep)]>) -> Flow {
         let e = bare(e);
         match &e.kind {
-            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } | ExprKind::Implicit { .. } => st
-                .closure_flow
-                .get(&span_key(e))
-                .map_or(Flow::CLEAN, |f| Flow { d: false, ..*f }),
+            ExprKind::Closure { .. } | ExprKind::FnExpr { .. } | ExprKind::Implicit { .. } => {
+                Self::cb_closure_result(st, span_key(e))
+            }
             ExprKind::List(items) => items.iter().fold(Flow::CLEAN, |acc, i| {
                 acc | self.cb_result(st, &i.expr, params)
             }),
@@ -264,8 +263,15 @@ impl Checker<'_> {
                     acc | self.cb_field_result(st, f, params)
                 })
             }
-            _ => self.cb_named_result(st, e, params),
+            _ => self.cb_named_result(st, e.span, params),
         }
+    }
+
+    /// The settled result of an inline callback, including its explicit returns.
+    pub(super) fn cb_closure_result(st: &St<'_>, key: (usize, usize)) -> Flow {
+        st.closure_flow
+            .get(&key)
+            .map_or(Flow::CLEAN, |f| Flow { d: false, ..*f })
     }
 
     /// What a field written out in a record holds, for [`Checker::cb_result`]: nothing when its
@@ -293,9 +299,14 @@ impl Checker<'_> {
 
     /// What calling a named function value returns, for [`Checker::cb_result`]: a local's flow,
     /// or a declaration's or built-in's.
-    fn cb_named_result(&self, st: &St<'_>, e: &Expr, params: Option<&[(Dep, Dep)]>) -> Flow {
+    pub(super) fn cb_named_result(
+        &self,
+        st: &St<'_>,
+        span: Span,
+        params: Option<&[(Dep, Dep)]>,
+    ) -> Flow {
         let table = self.table_of(st.module);
-        match table.res.get(&Key::from(e.span)) {
+        match table.res.get(&Key::from(span)) {
             Some(Res::Local(l)) => st
                 .fn_flow
                 .get(l)
@@ -365,18 +376,23 @@ impl Checker<'_> {
         st: &mut St<'_>,
         args: &[ast::Arg],
         branching: bool,
-        has_receiver: bool,
-        mut from_receiver: Flow,
+        (has_receiver, mut from_receiver, receiver): (bool, Flow, Option<&Expr>),
     ) -> (Flow, Vec<Flow>) {
-        let outer = std::mem::take(&mut st.propagated);
-        let mut pushed = false;
+        let mut propagation = st.begin_propagation();
         let mut d = Flow::CLEAN;
         let mut each = Vec::with_capacity(args.len());
+        let mut guard_span = receiver.map(|e| e.span);
         for (k, a) in args.iter().enumerate() {
             let callback = branching && (k > 0 || has_receiver);
             let x = if callback {
                 let r = from_receiver;
-                Self::guarded(st, (r.d, r.d), |st| {
+                let guard = Guard {
+                    derived: r.d,
+                    model_only: r.d,
+                    subject: guard_span.map(Key::from),
+                    condition: None,
+                };
+                Self::guarded(st, guard, |st| {
                     Self::sguarded(st, r.choice(), |st| self.ex(st, &a.value))
                 })
             } else {
@@ -384,19 +400,14 @@ impl Checker<'_> {
             };
             if branching && k == 0 && !has_receiver {
                 from_receiver = x;
+                guard_span = Some(a.value.span);
             }
             d |= x;
             each.push(x);
             // An argument after one holding a `?` on a derived `Result` runs only if it held.
-            if st.propagated && !pushed {
-                st.guards.push((true, true));
-                pushed = true;
-            }
+            st.activate_propagation(&mut propagation);
         }
-        if pushed {
-            st.guards.pop();
-        }
-        st.propagated |= outer;
+        st.end_propagation(propagation);
         (d, each)
     }
 
