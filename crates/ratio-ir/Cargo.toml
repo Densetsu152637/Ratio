@@ -8,6 +8,9 @@ repository.workspace = true
 publish = false
 description = "Ratio Core IR (stage 6): lowering from the checked tree, site ids, canonical serialisation and the IR hash"
 
+[features]
+r6-token-pilot = ["ratio-check/r6-token-pilot"]
+
 [dependencies]
 ratio-syntax.workspace = true
 ratio-names.workspace = true
