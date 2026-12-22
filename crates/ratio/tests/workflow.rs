@@ -28,6 +28,29 @@ fn rounds() -> [Int] {
   }, max_rounds: 8, dry_after: 2)
 }
 fn budget() -> FrameLimits { workflow.run({}, || meta.limits()) }
+fn lower_width() -> FrameLimits { workflow.run({limit: 2}, || meta.limits()) }
+fn lower_tokens() -> FrameLimits { workflow.run({budget: {tokens: 1000}}, || meta.limits()) }
+fn lower_wall() -> FrameLimits { workflow.run({budget: {wall: 1m}}, || meta.limits()) }
+fn raised() -> FrameLimits {
+  workflow.run({budget: {tokens: 3_000_000, wall: 5h}}, || meta.limits())
+}
+fn nested_raise() -> FrameLimits {
+  workflow.run({}, || workflow.run({limit: 12, budget: {tokens: 3_000_000, wall: 5h}}, || {
+    meta.limits()
+  }))
+}
+fn start(count: Int) -> Int {
+  for index in 1..=count {
+    let _ = agents.spawn("task {index}")
+  }
+  count
+}
+fn default_agents() -> [Result<Int>] {
+  workflow.run({}, || workflow.parallel([|| start(65)]))
+}
+fn lower_agents() -> [Result<Int>] {
+  workflow.run({max_agents: 2}, || workflow.parallel([|| start(3)]))
+}
 type Review = { title: Str }
 fn review() -> Untrusted<Review> {
   workflow.phase("run", "inspect")
@@ -214,7 +237,9 @@ fn dry_rounds_must_be_consecutive_and_the_run_opens_a_finite_scope() {
     let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
     let frame = ratio::interp::to_json_text(&p, &run(&p, "budget", &host));
     assert!(
-        frame.contains(r#""wall":"5m""#) && frame.contains(r#""width":4"#),
+        frame.contains(r#""wall":"4h""#)
+            && frame.contains(r#""width":8"#)
+            && frame.contains(r#""tokens":2000000"#),
         "{frame}"
     );
     let host = Arc::new(ScriptedHost::new(
@@ -229,6 +254,47 @@ fn dry_rounds_must_be_consecutive_and_the_run_opens_a_finite_scope() {
     ));
     let inherited = ratio::interp::to_json_text(&p, &run(&p, "budget", &host));
     assert!(inherited.contains(r#""wall":"8m""#), "{inherited}");
+}
+
+#[test]
+fn run_limits_take_an_explicit_value_within_the_enclosing_run() {
+    let p = prepared();
+    for (entry, expected) in [
+        ("lower_width", r#""width":2"#),
+        ("lower_tokens", r#""tokens":1000"#),
+        ("lower_wall", r#""wall":"1m""#),
+        ("raised", r#""tokens":3000000"#),
+        ("raised", r#""wall":"5h""#),
+        ("nested_raise", r#""tokens":2000000"#),
+        ("nested_raise", r#""wall":"4h""#),
+        ("nested_raise", r#""width":8"#),
+    ] {
+        let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+        let limits = ratio::interp::to_json_text(&p, &run(&p, entry, &host));
+        assert!(limits.contains(expected), "{entry}: {limits}");
+    }
+}
+
+#[test]
+fn run_refuses_the_agent_start_past_its_total() {
+    let p = prepared();
+    for (entry, total) in [("default_agents", 64), ("lower_agents", 2)] {
+        let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+        for index in 0..total {
+            host.op("agents.spawn", Ok(Value::text(&format!("task-{index}"))));
+        }
+        let settled = ratio::interp::to_json_text(&p, &run(&p, entry, &host));
+        assert!(
+            settled.contains(r#""which":"agents""#),
+            "{entry}: {settled}"
+        );
+        let started = host
+            .operations()
+            .iter()
+            .filter(|op| &*op.builtin == "agents.spawn")
+            .count();
+        assert_eq!(started, total, "{entry}");
+    }
 }
 
 #[test]
