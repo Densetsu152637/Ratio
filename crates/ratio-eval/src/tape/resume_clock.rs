@@ -57,7 +57,11 @@ impl ResumeClock {
                 }
                 Event::Steps { branch, .. }
                 | Event::CancelPoint { branch, .. }
-                | Event::TimeoutFired { branch, .. } => {
+                | Event::TimeoutFired { branch, .. }
+                | Event::CacheMiss { branch, .. }
+                | Event::CacheWait { branch, .. }
+                | Event::CacheHit { branch, .. }
+                | Event::CacheCycle { branch, .. } => {
                     later.insert(branch.as_str());
                     continue;
                 }

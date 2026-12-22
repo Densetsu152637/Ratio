@@ -30,7 +30,9 @@ const SEEDS: [u64; 2] = [3, 17];
 const SEQUENTIAL: &str = r#"
 state: { count: Int } = { count: 7 }
 
-fn remember() -> Int { cached("value", || cached("value", || 23)) }
+fn remember() -> Int {
+  cached("value", || par_map([23], |i: Int| cached("value", || i))[0])
+}
 
 fn main() -> Int {
   with { budget: { tool_calls: 5 } } {
@@ -48,10 +50,12 @@ fn main() -> Int {
 "#;
 
 const MODEL_DECISIONS: &str = r#"
+fn pass() -> Check<Example<Str>> { { name: "pass", run: |_: Example<Str>| true } }
+
 fn main() -> Bool {
   let fitted = model.fit(prompt { instruct "Answer." }, 1000, model: "m")
-  let e = { input: "sample", output: "example", tags: ["tag"] }
-  let pool = model.example_pool([e], model: "m")
+  let e = model.verify_example({ input: "sample", output: "example", tags: ["tag"] }, [pass()])
+  let pool = model.example_pool::<Str>([e], model: "m")
   let _ = model.examples(pool, "unused", k: 1, by: ExampleSelect.tagged, tags: ["tag"])
   fitted.tokens > 0
 }
@@ -333,7 +337,11 @@ fn evaluation(
 fn returned(program: &Arc<Prepared>, entry: &str, evaluation: Evaluation, expected: &str) {
     match support::with_timeout(move || ratio_eval::block_on(evaluation)).outcome {
         Outcome::Returned(value) => assert_eq!(ratio_eval::to_json_text(program, &value), expected),
-        Outcome::Raised(error) => panic!("{entry} raised {}", error.kind(program)),
+        Outcome::Raised(error) => panic!(
+            "{entry} raised {}: {}",
+            error.kind(program),
+            error.message().unwrap_or_default()
+        ),
     }
 }
 

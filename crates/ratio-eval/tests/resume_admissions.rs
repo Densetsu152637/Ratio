@@ -311,7 +311,10 @@ fn part_way_tool_refusal_keeps_its_decision_on_both_sides_of_the_giveback() {
         .expect("second reservation refused");
     assert!(keyed(&fixture.lines[refusal - 1], "admit", key));
     assert!(keyed(&fixture.lines[refusal + 1], "complete", key));
-    assert!(fixture.lines[refusal + 1].contains(r#""actual":{}"#));
+    assert!(fixture.lines[refusal + 1].contains(concat!(
+        r#""actual":{"tokens":0,"cost":0,"wall":null,"steps":0,"#,
+        r#""model_calls":0,"tool_calls":0}"#
+    )));
 
     for cut in [refusal + 1, refusal + 2] {
         for seed in SEEDS {

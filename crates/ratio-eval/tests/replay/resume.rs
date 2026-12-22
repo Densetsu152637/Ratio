@@ -309,7 +309,11 @@ struct Case<'a> {
 impl Case<'_> {
     fn check(&self, program: &Prepared, run: &Finished) {
         if let Some(error) = self.expected.strip_prefix("error ") {
-            assert_eq!(kind(program, run), error, "{}", self.name);
+            let detail = match &run.outcome {
+                ratio_eval::Outcome::Raised(error) => error.message().unwrap_or_default(),
+                ratio_eval::Outcome::Returned(_) => String::new(),
+            };
+            assert_eq!(kind(program, run), error, "{}: {detail}", self.name);
         } else {
             assert_eq!(shown(program, run), self.expected, "{}", self.name);
         }
