@@ -136,7 +136,7 @@ fn shown(p: &Prepared, f: &Finished) -> String {
         Outcome::Raised(e) => format!(
             "raise {} {}",
             e.kind(p),
-            e.budget(p).as_deref().unwrap_or_default()
+            e.budget(p).or_else(|| e.message()).unwrap_or_default()
         ),
     }
 }
