@@ -1,0 +1,14 @@
+type PixelBox = { x: Int, y: Int, width: Int, height: Int }
+type Feature = { label: Str, region: PixelBox }
+type Observation = { features: [Feature] }
+
+fn main(left: Image, right: Image) -> Json {
+  let result = model.generate_as::<Observation>(prompt {
+    instruct "Inspect the left image."
+    image left
+    task "Now inspect the right image."
+    image right
+    instruct "Return the visible region labels."
+  }, opts: { model: "m", repairs: 0 })
+  json.encode(result)
+}

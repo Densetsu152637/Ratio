@@ -8,6 +8,8 @@ agents.spawn	(brief: Untrusted<Str>, package: Str? = none, agent: Str? = none, m
 agents.spawn_as	<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Task<T>	delegate, tool:spawn_agent	-
 agents.join_as	<T>(task: Task<T>, timeout: Duration? = none) -> Untrusted<T>	delegate, tool:await_tasks	-
 agents.delegate_as	<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T>	delegate, tool:spawn_agent, tool:await_tasks	-
+agents.delegate_report	<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T>	delegate, model, tool:spawn_agent, tool:await_tasks	-
+agents.reports_available	() -> Bool	engine	-
 agents.await	(tasks: [Task<Report>], timeout: Duration? = none) -> [TaskReport]	delegate, tool:await_tasks	-
 agents.join	(task: Task<Report>, timeout: Duration? = none) -> TaskReport	delegate, tool:await_tasks	-
 agents.delegate	(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}) -> TaskReport	delegate, tool:spawn_agent	-

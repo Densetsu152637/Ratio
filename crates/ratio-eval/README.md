@@ -553,7 +553,7 @@ call. Cancelling a wait releases no additional embedding reservations.
 
 ## The host, the scheduler and the tape (stage 11a)
 
-**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 9, which adds opt-in typed agent reports via `Host::offers_typed_agent_reports` (WF-R/REPORT) and default-deny dedicated refinement operations and read-only evidence hooks (R-HL/S9); 8, R-HL/S8, which carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`; the interpreter's half and the reference store are in [`src/commitments/`](src/commitments/mod.rs), tested in `tests/commitments.rs`); 7, R-HL/S1, which carries Ratio tools (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`, a dispatch's `answered` results; the offering and routing are in [`src/ratio_tools.rs`](src/ratio_tools.rs), tested in `tests/ratio_tools.rs`); 6, R-TC, which carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`); 5, R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
+**The `Host` trait** ([`src/host/`](src/host/mod.rs), `HOST_API_VERSION` 9, which adds ordered image attachments, opt-in typed agent reports via `Host::offers_typed_agent_reports` (WF-R/REPORT) and default-deny dedicated refinement operations and read-only evidence hooks (R-HL/S9); 8, R-HL/S8, which carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`; the interpreter's half and the reference store are in [`src/commitments/`](src/commitments/mod.rs), tested in `tests/commitments.rs`); 7, R-HL/S1, which carries Ratio tools (`ChatRequest::ratio_tools`, `Host::offers_ratio_tools`, a dispatch's `answered` results; the offering and routing are in [`src/ratio_tools.rs`](src/ratio_tools.rs), tested in `tests/ratio_tools.rs`); 6, R-TC, which carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`); 5, R-HOST5, which carries a model's tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), the tools a `model.chat` offers (`ChatRequest::tools`) and typed tool results (`ToolResult` with its `CallOutcome`, in [`src/host/tools.rs`](src/host/tools.rs)) paired with their calls by id, tested in `tests/tool_calls.rs`; 4, slice D, which adds the card's decoding capabilities, `require_schema`, the reported mechanism and a typed `count_tokens`, and sends every prompt rendered; 3, stage 12, sent model requests rendered and added streaming) is everything outside
 the interpreter: model calls (`generate`, `embed`, `count_tokens`, `resolve_model`), tool calls
 (`call_tool`, `tool_class`, `is_secret_path`, `source_labels`), conversations (`conversation`,
 `conversation_digest`, `conversation_labels`, `chat`), frames (`open_frame`, `close_frame`), the engine's operations
@@ -564,6 +564,18 @@ future: the trait is object-safe (`Arc<dyn Host>`), the futures borrow nothing (
 keeps many in flight next to the machines; a host may spawn them on its runtime), and no runtime
 or `async_trait` is needed. Every asynchronous call gets an `EffectCtx`: the effect key
 (`frame path / branch path / e<node>#<occurrence>`), a cancellation token and the deadline.
+
+Version 8 carries the `commitments` operations (`OpFamily::Commitments`, `Scope::commitments`).
+The interpreter and reference store are in [`src/commitments/`](src/commitments/mod.rs), tested
+in `tests/commitments.rs`. Version 7 carries Ratio tools (`ChatRequest::ratio_tools`,
+`Host::offers_ratio_tools` and a dispatch's `answered` results), implemented in
+[`src/ratio_tools.rs`](src/ratio_tools.rs) and tested in `tests/ratio_tools.rs`. Version 6
+carries the hard thinking cap (`ModelRequest::thinking_cap`, `Card::thinking_cap`). Version 5
+carries model tool calls (`ModelResponse::tool_calls`, `Finish::ToolCalls`), offered tools
+(`ChatRequest::tools`) and typed results (`ToolResult`, `CallOutcome`) paired with calls by id.
+The types are in [`src/host/tools.rs`](src/host/tools.rs) and covered in `tests/tool_calls.rs`.
+Version 4 adds decoding capabilities, `require_schema`, the reported mechanism and a typed
+`count_tokens`, with every prompt rendered. Version 3 renders model requests and adds streaming.
 Values cross with their labels (`Value`s carry their own; text is `Labelled<String>`). How the
 machine's effects map to these calls is [`src/host/bridge.rs`](src/host/bridge.rs), read from
 the checker's table of built-ins: every `@effect(model)` built-in to `generate` (admitted by
@@ -902,9 +914,11 @@ at 200 characters, then defused. The tables are `ratio_ir::prompts`'s and are pa
 vectors. A `data` block is the data line, `<data label="…">`, the defused text
 and `</data>`; a `task` whose value is a `Brief` from elsewhere (the lowering marks it from its
 static type) is the task line, `<task from="agent">`, the text and `</task>`; non-text data is
-compact JSON; `format T` renders `T`'s JSON Schema. A prompt with no user content is `Invalid`;
-an `image` section is `Unsupported` (no card here takes images). `Rendered::canonical` is the
-text `model.prompt_hash` hashes (`sha256:`). `text.quote` frames exactly as a `data` section.
+compact JSON. `format T` renders `T`'s JSON Schema. A prompt with no user content is `Invalid`.
+An `image` section renders as an ordered user attachment and requires a model for which
+the host reports `supports_images`. Image requests use the image-specific Host methods.
+`Rendered::canonical`, which `model.prompt_hash` hashes (`sha256:`), includes ordered
+image metadata and digests without the payloads. `text.quote` frames exactly as a `data` section.
 `render_plain` renders text sections without a program, for the shared framing vectors
 (`conformance/framing/`, run by `tests/framing.rs` with adversarial property tests) and for an
 engine checking its own helpers.

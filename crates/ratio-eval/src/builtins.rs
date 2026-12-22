@@ -65,6 +65,7 @@ pub(crate) use regex::{Compiled, ReCache};
 
 // ---- stage 9: math, hash, diff, template, vec, path, url and codec (data III) ----
 mod codec;
+pub(crate) use codec::write_base64;
 mod data3;
 mod diff;
 /// Floating-point functions the pure built-ins share.

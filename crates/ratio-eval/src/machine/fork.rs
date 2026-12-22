@@ -533,10 +533,19 @@ impl Machine {
         node: LedgerNode,
         loc: Loc,
     ) -> RtError {
+        self.scoped_budget_error(which.name(), node, loc)
+    }
+
+    pub(crate) fn scoped_budget_error(
+        &self,
+        which: &'static str,
+        node: LedgerNode,
+        loc: Loc,
+    ) -> RtError {
         let mut e = raise(
             &self.p,
-            Kind::Budget(which.name()),
-            &format!("the `{}` budget ran out", which.name()),
+            Kind::Budget(which),
+            &format!("the `{which}` budget ran out"),
             Labels::NONE,
             loc,
         );

@@ -4,10 +4,12 @@ Version: draft 0.54 (2026-12-21). Status: design; stages 1 to 10, 11a, 11b and 1
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
-and `ratio check`) are built in this repository. This draft lists 527 built-ins.
+and `ratio check`) are built in this repository. This draft lists 529 built-ins.
 
-**Changes in draft 0.54.** R-HL/S9 adds private commitment-refinement host operations.
-`HOST_API_VERSION` is 9; `TAPE_VERSION` stays 10. A host defaults to denying refinement, routes
+**Changes in draft 0.54.** Host API version 9 adds ordered image attachments (chapter 05),
+opt-in typed agent reports (chapters 06 and 10), and private commitment-refinement host
+operations (R-HL/S9). The tape format stays at version 10 and the IR at version 2.
+A host defaults to denying refinement, routes
 the private operations through a dedicated method rather than generic `operate`, and may expose
 read-only snapshot and commit-verification hooks. A trusted implementation binds evidence to its
 host-owned turn, frame and exact effect, checks exact targets and performs an atomic journalled

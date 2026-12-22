@@ -69,8 +69,8 @@ pub use slot_admission::{AuthoredSlot, SlotAdmissionError, prepare_with_authored
 
 pub use ratio_eval as interp;
 pub use ratio_eval::{
-    CancelToken, Evaluation, Finished, Labels, Limits, Outcome, Prepared, RtError, Value, block_on,
-    evaluate, prepare,
+    CancelToken, Evaluation, Finished, Image, Labels, Limits, Outcome, Prepared, RtError, Value,
+    block_on, evaluate, prepare,
 };
 
 /// This library's version (the `ratio-lang` package's), as `ratio --version` prints it.
@@ -88,7 +88,7 @@ pub use ratio_eval::{evaluate_in, evaluate_with_overlay, frame};
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
 /// `const _: () = assert!(ratio::HOST_API_VERSION == 9);`; version 5 carries a model's tool
 /// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations,
-/// and version 9 opt-in typed agent reports and dedicated host operations and evidence checks
+/// and version 9 opt-in typed agent reports, ordered image attachments, and dedicated host operations and evidence checks
 /// for commitment refinement).
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
@@ -120,6 +120,8 @@ pub use ratio_eval::prompt::{Rendered, render_prompt};
 pub use ratio_eval::{overlay, prompt};
 pub use ratio_ir::texts;
 pub use ratio_ir::texts::{ConstText, TextKind, constant_texts};
+
+pub mod vision;
 
 /// Stage 23 (Ratio's part): the built-in packages `std:<name>` embedded from `std/`, and the
 /// registry a loader takes for them.

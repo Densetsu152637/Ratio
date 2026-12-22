@@ -5,7 +5,7 @@
 //! every effect. The guard refuses a labelled value at every secrecy sink before the host sees
 //! it (`Denied { by: secrecy }`), recomputes the per-call secrecy flag from the labels (never
 //! trusting a flag it was handed), redacts labelled parts of an approval's text, and checks
-//! every frame it forwards against its parent with [`check_within`] as defence in depth. The
+//! every frame it forwards against its parent with [`check_within`](crate::frame::check_within) as defence in depth. The
 //! engine enforces the same sinks again at dispatch from the flag, which catches a bug here
 //! (but not a dropped label: propagation is the interpreter's alone).
 //!
@@ -16,17 +16,16 @@
 //! guard cannot know what the engine knows, it refuses: an MCP server may be local, a model
 //! without a card may be local; a labelled value reaches none of them through the guard.
 
+mod dispatch;
+
 use std::sync::Arc;
-use std::time::Instant;
 
 use super::{
-    ApprovalRequest, ChatRequest, ConvId, ConvSelector, Countable, DeniedBy, Digest, EffectCtx,
-    EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
-    ModelRequest, ModelResponse, OpFamily, Operation, RatioEvent, TokenCount, ToolClass,
-    ToolInvocation, ToolOutcome, Usage,
+    ApprovalRequest, ChatRequest, ConvId, DeniedBy, EffectCtx, Host, HostError, HostFuture,
+    Labelled, ModelRef, ModelRequest, OpFamily, Operation, RatioEvent, ToolInvocation, Usage,
 };
-use crate::commitments::refinement::{self, BEGIN, COMMIT, Snapshot};
-use crate::frame::{FrameCtx, Location, check_within};
+use crate::commitments::refinement;
+use crate::frame::{FrameCtx, Location};
 use crate::labels::Labels;
 use crate::value::Value;
 
@@ -360,6 +359,7 @@ impl Guard {
     ///
     /// `Denied { by: secrecy }` when a labelled argument would reach a sink.
     /// `Invalid` for a malformed `meta.evaluate` request.
+    /// `Unsupported` for an operation containing rendered image parts.
     pub fn check_operation(op: &mut Operation) -> Result<(), HostError> {
         no_prompts(&op.builtin, named(&op.args))?;
         let rendered = op
@@ -372,6 +372,15 @@ impl Guard {
         }
         if &*op.builtin == "meta.evaluate" {
             Self::evaluation_candidate(op)?;
+        }
+        if op
+            .rendered
+            .iter()
+            .any(|(_, rendered)| rendered.has_images())
+        {
+            return Err(HostError::unsupported(
+                "engine operations do not transport image parts",
+            ));
         }
         Ok(())
     }
@@ -436,6 +445,20 @@ impl Guard {
             .is_some_and(|c| c.location == Location::Local)
     }
 
+    fn check_image_model(
+        &self,
+        frame: &FrameCtx,
+        model: Option<&ModelRef>,
+    ) -> Result<(), HostError> {
+        if model.is_some_and(|model| self.supports_images(frame, model)) {
+            Ok(())
+        } else {
+            Err(HostError::unsupported(
+                "the model does not support image input",
+            ))
+        }
+    }
+
     /// Whether `model` is the model the host will use for a request with `options` in `frame`,
     /// and local: the selector the host reads (`opts.model`, else the frame's `model`) must name
     /// exactly `model`, so the guard decides on the one identity the host resolves. A selector
@@ -468,6 +491,7 @@ impl Guard {
     /// # Errors
     ///
     /// `Denied { by: secrecy }` for a secret sent to a hosted model.
+    /// `Unsupported` when the request has images and the model or request type cannot take them.
     pub fn check_model(&self, frame: &FrameCtx, req: &mut ModelRequest) -> Result<(), HostError> {
         no_prompts(&req.builtin, named(&req.options))?;
         let labels = req.rendered.labels()
@@ -476,6 +500,14 @@ impl Guard {
         req.secret = !labels.is_empty();
         if req.secret && !self.is_bound_local(frame, &req.options, Some(&req.model)) {
             return Err(refusal(&format!("the hosted model `{}`", req.model.0)));
+        }
+        if req.rendered.has_images() {
+            if req.raw {
+                return Err(HostError::unsupported(
+                    "raw completions do not accept image parts",
+                ));
+            }
+            self.check_image_model(frame, Some(&req.model))?;
         }
         Ok(())
     }
@@ -593,380 +625,14 @@ impl Guard {
     }
 }
 
-/// A reply to a request that offered no tools, refused when it carries tool calls
-/// (`HOST_API_VERSION` 5): nothing could have offered the tools it names.
-fn no_tool_calls(
-    fut: HostFuture<Result<ModelResponse, HostError>>,
-    builtin: &str,
-) -> HostFuture<Result<ModelResponse, HostError>> {
-    only_tool_calls(fut, builtin, crate::frame::ToolSet::none(), Vec::new())
-}
-
-/// A reply to a request that offered the engine tools `offered` and the Ratio tools `ratio`
-/// (R-HL/S1), refused when it carries a call to any other tool: what a model was not offered is
-/// never dispatched, whatever else the frame's scope holds.
-fn only_tool_calls(
-    fut: HostFuture<Result<ModelResponse, HostError>>,
-    builtin: &str,
-    offered: crate::frame::ToolSet,
-    ratio: Vec<Arc<str>>,
-) -> HostFuture<Result<ModelResponse, HostError>> {
-    let builtin = builtin.to_owned();
-    Box::pin(async move {
-        match fut.await {
-            Ok(r)
-                if r.tool_calls
-                    .iter()
-                    .any(|c| !ratio.contains(&c.name) && !offered.allows(&c.name)) =>
-            {
-                let what = match (offered.is_empty(), ratio.is_empty()) {
-                    (true, true) => "offers no tools",
-                    (true, false) => "offers only Ratio tools",
-                    (false, _) => "offers only some tools",
-                };
-                Err(HostError::ModelFailed {
-                    message: Labelled::new(
-                        format!(
-                            "a reply to `{builtin}`, which {what}, carries a call to a tool it \
-                             did not offer"
-                        ),
-                        r.text.labels,
-                    ),
-                })
-            }
-            other => other,
-        }
-    })
-}
-
-impl Host for Guard {
-    fn generate(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        mut req: ModelRequest,
-    ) -> HostFuture<Result<ModelResponse, HostError>> {
-        if let Err(e) = self.check_model(&frame, &mut req) {
-            return refused(e);
-        }
-        // A single request offers no tools: a reply with tool calls is refused.
-        let name = req.builtin.to_string();
-        no_tool_calls(Arc::clone(&self.inner).generate(frame, cx, req), &name)
-    }
-
-    fn stream(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        mut req: ModelRequest,
-    ) -> Box<dyn super::ModelStream> {
-        if let Err(e) = self.check_model(&frame, &mut req) {
-            return Box::new(Refused(Some(e)));
-        }
-        Arc::clone(&self.inner).stream(frame, cx, req)
-    }
-
-    fn embed(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        texts: Vec<Labelled<String>>,
-        model: Option<ModelRef>,
-    ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
-        if texts.iter().any(Labelled::is_labelled) && !self.is_local(&frame, model.as_ref()) {
-            return refused(refusal("a hosted embedding model"));
-        }
-        Arc::clone(&self.inner).embed(frame, cx, texts, model)
-    }
-
-    fn count_tokens(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: Option<EffectCtx>,
-        model: ModelRef,
-        what: Countable,
-    ) -> HostFuture<Result<TokenCount, HostError>> {
-        // A count of a secret reaches no further than a model call of it could: a hosted
-        // model's count is refused, whoever asks (a program, or admission, which counts an
-        // embedding's texts before the embedding itself is checked).
-        if !self.is_local(&frame, Some(&model)) {
-            let labelled = match &what {
-                Countable::Text(t) => t.is_labelled(),
-                Countable::Rendered(r) => !r.labels().is_empty(),
-            };
-            if labelled {
-                return refused(refusal(&format!(
-                    "a count for the hosted model `{}`",
-                    model.0
-                )));
-            }
-        }
-        Arc::clone(&self.inner).count_tokens(frame, cx, model, what)
-    }
-
-    fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
-        self.inner.resolve_model(frame, model)
-    }
-
-    fn call_tool(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        mut call: ToolInvocation,
-    ) -> HostFuture<Result<ToolOutcome, HostError>> {
-        if let Err(e) = self.check_tool(&frame, &mut call) {
-            return refused(e);
-        }
-        Arc::clone(&self.inner).call_tool(frame, cx, call)
-    }
-
-    fn offers_typed_agent_reports(&self) -> bool {
-        self.inner.offers_typed_agent_reports()
-    }
-
-    fn offers_ratio_tools(&self) -> bool {
-        self.inner.offers_ratio_tools()
-    }
-
-    fn tool_class(&self, frame: &FrameCtx, tool: &str) -> ToolClass {
-        let c = self.inner.tool_class(frame, tool);
-        // A class that breaks the contract is treated as the unlisted one.
-        if c.is_bounded() {
-            c
-        } else {
-            ToolClass::UNLISTED
-        }
-    }
-
-    fn is_secret_path(&self, frame: &FrameCtx, path: &str) -> bool {
-        self.inner.is_secret_path(frame, path)
-    }
-
-    fn source_labels(&self, frame: &FrameCtx, builtin: &str, args: &[(Arc<str>, Value)]) -> Labels {
-        self.inner.source_labels(frame, builtin, args)
-    }
-
-    fn conversation(&self, frame: &FrameCtx, which: ConvSelector) -> Result<ConvId, HostError> {
-        self.inner.conversation(frame, which)
-    }
-
-    fn conversation_digest(&self, frame: &FrameCtx, conv: ConvId) -> Result<Digest, HostError> {
-        self.inner.conversation_digest(frame, conv)
-    }
-
-    fn conversation_labels(&self, frame: &FrameCtx, conv: ConvId) -> Result<Labels, HostError> {
-        self.inner.conversation_labels(frame, conv)
-    }
-
-    fn chat(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        conv: ConvId,
-        mut req: ChatRequest,
-    ) -> HostFuture<Result<ModelResponse, HostError>> {
-        // A call on a labelled conversation is a sink as if its whole content were secret; a
-        // conversation whose labels cannot be read counts as labelled.
-        if let Err(e) = Guard::check_chat(&mut req) {
-            return refused(e);
-        }
-        // The conversation the guard checks is the one the host is told: a `conv` among the
-        // request's options must name exactly it (no other conversation can be resolved from
-        // them; a value that is no conversation id is refused too).
-        let mismatched = req
-            .options
-            .iter()
-            .find(|(n, _)| &**n == "conv")
-            .is_some_and(|(_, v)| v.as_int().and_then(|c| u64::try_from(c).ok()) != Some(conv.0));
-        if mismatched {
-            return refused(HostError::Invalid {
-                message: format!(
-                    "`{}` on a conversation its `conv` does not name",
-                    req.builtin
-                ),
-            });
-        }
-        let conv_labelled = self
-            .inner
-            .conversation_labels(&frame, conv)
-            .map_or(true, |l| !l.is_empty());
-        req.secret |= conv_labelled || !frame.settings.model_labels().is_empty();
-        if req.secret && !self.is_bound_local(&frame, &req.options, req.model.as_ref()) {
-            return refused(refusal("a hosted model"));
-        }
-        // A request that names the tools it offers (`model.chat_as`'s none, or a `model.chat`'s
-        // `tools`) takes no tool calls but to those and to the Ratio tools it offers (R-HL/S1);
-        // only a request that passes no `tools` offers the frame's whole scope.
-        let offered = req.tools.clone();
-        let ratio: Vec<Arc<str>> = req
-            .ratio_tools
-            .iter()
-            .map(|t| Arc::clone(&t.name))
-            .collect();
-        let name = req.builtin.to_string();
-        let fut = Arc::clone(&self.inner).chat(frame, cx, conv, req);
-        match offered {
-            Some(offered) => only_tool_calls(fut, &name, offered, ratio),
-            None => fut,
-        }
-    }
-
-    fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
-        if !child.origin.fits(child.kind) {
-            return Err(HostError::Denied {
-                by: DeniedBy::Attenuation,
-                message: format!(
-                    "the frame `{}` has an origin that does not fit its kind",
-                    child.path
-                ),
-            });
-        }
-        if let Err(d) = check_within(&parent.scope, &child.scope, child.kind) {
-            return Err(HostError::Denied {
-                by: DeniedBy::Attenuation,
-                message: format!(
-                    "the frame `{}` is wider than its caller in `{}`",
-                    child.path,
-                    d.name()
-                ),
-            });
-        }
-        self.inner.open_frame(parent, child)
-    }
-
-    fn close_frame(&self, frame: &FrameCtx, outcome: FrameOutcome) {
-        self.inner.close_frame(frame, outcome);
-    }
-
-    fn operate(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        mut op: Operation,
-    ) -> HostFuture<Result<Value, HostError>> {
-        if matches!(&*op.builtin, BEGIN | COMMIT) {
-            return refused(HostError::Invalid {
-                message: "refinement requires the dedicated host operation".to_owned(),
-            });
-        }
-        if let Some(e) = self.refuse_script(&op.builtin, &cx.key) {
-            return refused(e);
-        }
-        if let Err(e) = self.check_conversation_count(&frame, &op) {
-            return refused(e);
-        }
-        if let Err(e) = Guard::check_operation(&mut op) {
-            return refused(e);
-        }
-        // What the person is shown (`session.ask`'s questions) shows no secret to the host.
-        if super::bridge::from_user(&op.builtin) {
-            op.args = op
-                .args
-                .iter()
-                .map(|(n, v)| (Arc::clone(n), redact(v)))
-                .collect();
-        }
-        Arc::clone(&self.inner).operate(frame, cx, op)
-    }
-
-    fn operate_refinement(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        mut op: Operation,
-    ) -> HostFuture<Result<Value, HostError>> {
-        if !matches!(&*op.builtin, BEGIN | COMMIT) {
-            return refused(HostError::Invalid {
-                message: "invalid refinement operation".to_owned(),
-            });
-        }
-        if let Err(error) = Guard::check_refinement(&frame, &mut op) {
-            return refused(error);
-        }
-        Arc::clone(&self.inner).operate_refinement(frame, cx, op)
-    }
-
-    fn refinement_snapshot(
-        &self,
-        frame: &FrameCtx,
-        key: &EffectKey,
-        op: &Operation,
-        receipt: &Value,
-    ) -> Result<Arc<Snapshot>, HostError> {
-        if &*op.builtin != BEGIN {
-            return Err(HostError::Invalid {
-                message: "snapshot evidence requires a refinement begin operation".to_owned(),
-            });
-        }
-        let mut op = op.clone();
-        Guard::check_refinement(frame, &mut op)?;
-        refinement::receipt_token(receipt).map_err(|message| HostError::Invalid { message })?;
-        self.inner.refinement_snapshot(frame, key, &op, receipt)
-    }
-
-    fn verify_refinement_commit(
-        &self,
-        frame: &FrameCtx,
-        key: &EffectKey,
-        op: &Operation,
-        receipt: &Value,
-    ) -> Result<(), HostError> {
-        if &*op.builtin != COMMIT {
-            return Err(HostError::Invalid {
-                message: "commit evidence requires a refinement commit operation".to_owned(),
-            });
-        }
-        let mut op = op.clone();
-        Guard::check_refinement(frame, &mut op)?;
-        refinement::receipt_token(receipt).map_err(|message| HostError::Invalid { message })?;
-        self.inner
-            .verify_refinement_commit(frame, key, &op, receipt)
-    }
-
-    fn approve(
-        self: Arc<Self>,
-        frame: FrameCtx,
-        cx: EffectCtx,
-        req: ApprovalRequest,
-    ) -> HostFuture<Result<bool, HostError>> {
-        if let Some(d) = &req.detail
-            && let Err(e) = no_prompts("session.request_approval", [("detail", d)])
-        {
-            return refused(e);
-        }
-        Arc::clone(&self.inner).approve(frame, cx, Guard::redact_approval(req))
-    }
-
-    fn now(&self) -> Instant {
-        self.inner.now()
-    }
-
-    fn wall_clock(&self) -> super::WallClock {
-        self.inner.wall_clock()
-    }
-
-    fn seed(&self) -> [u8; 32] {
-        self.inner.seed()
-    }
-
-    fn timer(&self, at: Instant) -> HostFuture<()> {
-        self.inner.timer(at)
-    }
-
-    fn emit(&self, frame: &FrameCtx, mut event: RatioEvent) -> Result<(), HostError> {
-        Guard::check_event(&mut event)?;
-        self.inner.emit(frame, event)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::block_on;
     use crate::commitments::CommitmentCaps;
-    use crate::commitments::refinement::{FieldSpec, Shape};
+    use crate::commitments::refinement::{BEGIN, COMMIT, FieldSpec, Shape};
     use crate::frame::{Session, stack::FrameStack};
-    use crate::host::NoHost;
+    use crate::host::{EffectKey, NoHost};
     use crate::machine::CancelToken;
 
     fn refinement_begin() -> (FrameCtx, EffectCtx, Operation) {

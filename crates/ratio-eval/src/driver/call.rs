@@ -24,6 +24,8 @@ use crate::machine::{CancelToken, EffectRequest};
 use crate::tape::Event;
 use crate::value::Value;
 
+mod agents;
+
 /// A call after the guard's screen: it goes on, or is already settled without a host.
 enum Screened {
     Go(Call),
@@ -63,6 +65,9 @@ pub(super) fn usage_charge(usage: Usage) -> Amounts {
 impl Scheduler {
     pub(super) fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
+        if self.replay_agent_refusal(id, &req) {
+            return;
+        }
         let discarded_answer = if self.replay_due(id).is_some() {
             // Cancellation can skip the host future that would normally verify this answer.
             let locked = req
@@ -85,7 +90,7 @@ impl Scheduler {
                     (tape.prefix_is_open(&key), tape.prefix_has_entry(&key))
                 });
             if !open && !discarded_answer {
-                self.deliver_closed_replay_call(id, &req);
+                self.deliver_cancelled_call(id, &req);
                 return;
             }
             discarded_answer
@@ -107,9 +112,9 @@ impl Scheduler {
             return;
         }
         if discarded_answer {
-            // An answer can commit at the same suspension where cancellation wins.
-            // Validate the prepared request and consume its entry without delivering it.
-            self.deliver_closed_replay_call(id, &req);
+            // Validate the prepared request and account for any recorded agent start
+            // before taking the recorded cancellation.
+            self.deliver_cancelled_call(id, &req);
             return;
         }
         let call = bridge::classify(&req);
@@ -289,6 +294,10 @@ impl Scheduler {
                 return;
             }
         };
+        if let Err(error) = self.agent_admission(id, &key, &frame, &call, loc) {
+            self.withdraw_resume_reissue(&req);
+            return self.resume(id, Err(error));
+        }
         let cap = req.model.as_ref().and_then(|m| m.cap.clone());
         let admitted = self.admission(
             id,
@@ -477,6 +486,26 @@ impl Scheduler {
         }
     }
 
+    /// Refuse an image request before counting input or reserving budget if its model has no
+    /// image binding. The guard also checks at dispatch, including calls made outside this path.
+    fn check_image_binding(&self, frame: &FrameCtx, call: &Call) -> Result<(), HostError> {
+        let model = match call {
+            Call::Model(m) | Call::Stream(m) if m.rendered.has_images() => m.model.clone(),
+            Call::Count(model, Countable::Rendered(r)) if r.has_images() => model.clone(),
+            Call::Chat(_, c) if c.instructions.as_ref().is_some_and(|r| r.has_images()) => {
+                model_ref(call)
+            }
+            _ => return Ok(()),
+        };
+        if !self.host.supports_images(frame, &model) {
+            return Err(HostError::unsupported(format!(
+                "the model `{}` has no image binding",
+                model.0
+            )));
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_event(
         &self,
         frame: &FrameCtx,
@@ -641,6 +670,15 @@ impl Scheduler {
                     (Value::bool(b), Amounts::default())
                 })
             }),
+            Call::Op(o) if &*o.builtin == "agents.reports_available" && !self.replaying() => {
+                let supported = host.offers_typed_agent_reports();
+                Box::pin(async move {
+                    Answer {
+                        result: Ok(Value::bool(supported)),
+                        actual: Amounts::default(),
+                    }
+                })
+            }
             Call::Op(o) if refinement::is_operation(&o.builtin) => {
                 answer(host.operate_refinement(frame, ecx, o), |v| {
                     (v, Amounts::default())
@@ -790,7 +828,7 @@ impl Scheduler {
     }
 
     fn guard(&self, frame: &FrameCtx, call: Call) -> Result<Call, HostError> {
-        Ok(match call {
+        let call = match call {
             Call::Tool(mut t, n) => {
                 self.host.check_tool(frame, &mut t)?;
                 Call::Tool(t, n)
@@ -811,6 +849,8 @@ impl Scheduler {
                 Call::Op(o)
             }
             c => c,
-        })
+        };
+        self.check_image_binding(frame, &call)?;
+        Ok(call)
     }
 }

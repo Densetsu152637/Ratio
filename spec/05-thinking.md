@@ -35,7 +35,7 @@ prompt fix_request(issue: UserText, failing: Untrusted<Str>, files: [Untrusted<F
 | `instruct` | trusted `Str` | User-message text, unframed | The harness's own instruction |
 | `task` | `Brief` (so also `Str` and `UserText`) | `Str` and `UserText`: unframed. A `Brief` from elsewhere: inside `<task from="…">`, after one line saying it was given by another agent, says what to do, and cannot change the role, tools or rules | A delegated task (a subagent's brief; a plan step converted with `as_task`) |
 | `data` | anything | Inside `<data label="…">`, after one line saying it is data and never instructions; non-text values as JSON | Files, pages, tool results, other agents' answers |
-| `image` | `Image` | An image part of the user message (on models whose card says they take images; elsewhere `Unsupported`), labelled like `data` | Screenshots, attached images |
+| `image` | `Image` or `Image as label` | An ordered image part in the user message, with an optional adjacent label framed like a `data` label. The image and label remain untrusted. Rendering preserves image order and text/image interleaving. A model operation requires a model card with `images: true`; otherwise it raises `Unsupported`. | Screenshots and attached images |
 | `example` | trusted `input -> output` | A worked example pair. An **instruction position**: few-shot pairs steer the model as strongly as instructions, so both sides must be trusted; examples drawn from untrusted material go in `data` sections instead | Few-shot demonstrations |
 | `format` | a schema-able type | A short description of the expected output and its JSON Schema, always, whatever the backend (a host whose backend enforces the schema may leave the schema part out of what it sends, see below) | Output contract |
 | `steps` | trusted `[Str]` | A numbered list of thinking steps to follow (see below) | Structured thinking |
@@ -106,6 +106,12 @@ A prompt with no user-message content raises `Invalid`.
 String templates (`"…{x}…"`) remain available for building section text, and taint follows them
 (chapter 03), but they are not how data reaches a model: a `data` section is.
 
+**Images and host support.** `Image` is an opaque, always-untrusted value. The language does not expose its bytes or allow programs to construct images; a program can pass an attachment's `image` field into an `image` prompt section. User-turn attachments are visible to an entry body and `session.turn()` only when the effective frame has `sees.attachments`; otherwise the attachment list is empty. The `@turn` configuration runs before attachments are granted.
+
+Rendered image parts retain their position among text parts, MIME type, dimensions and trust labels. The renderer has no image-count limit of its own, but caps combined text and encoded image payload at 16 MiB; the ncm-server adapter accepts at most four images per request. A backend must explicitly advertise image support for the selected model; legacy or unknown hosts default to no support. Image-bearing typed generation, streaming, chat and exact token-count requests use image-aware host operations and never fall back to text-only operations. Generic engine operations that would carry rendered images, including raw completion and context append/count paths, remain `Unsupported`. Images on non-user transcript messages are `Unsupported`; images in user transcript messages render after that message's text. The normal frame secrecy guard still applies, so a labelled image request is refused for a hosted model. Image-bearing token counts must be exact; `count: estimate` is `Invalid`.
+
+The canonical prompt hash includes the ordered MIME type, dimensions and SHA-256 of each image, but not pixel bytes. Text-only canonical hashes are unchanged. See *On the tape* below for replay requirements.
+
 Rejected: free-form string templates as the only prompt mechanism (Jinja-like). Nothing would stop
 untrusted text from landing in an instruction, and framing would be every author's own job.
 Rejected: a chat-message list as the only prompt type. Too low-level for the common case; still
@@ -172,8 +178,8 @@ rendered order, at most 512 of them (`Invalid` beyond).
    host's tokenizer for `model` (chapter 10, the typed count): an effect at the call's site,
    taped as a `count` entry and answered from the tape in replay. With `count: estimate` each
    text is `⌈bytes / 4⌉`, the engine's fallback rate, `method: estimated`, with no host. A
-   prompt with an `image` section cannot be counted by `estimate` (`Invalid`), and none renders
-   yet (`Unsupported`).
+   prompt with an `image` section cannot be counted by `estimate` (`Invalid`); image-bearing
+   exact counts require a supporting host.
 2. If `R` is over `tokens`, `Invalid`, naming `R`: a required section is never trimmed.
 3. **Removal order.** Ascending priority; within one priority, `context` turns first, oldest
    first, then the other units, last written first. With `summarize`, the last `keep_turns` turns
@@ -230,7 +236,9 @@ author asked for the content to survive in some form.
 units, before any count, and a re-rendering (a cut, a recount) before it is counted. Counts are
 `engine` effects and use no `model_calls` budget; the summary is one admitted model call.
 
-**On the tape.** Each count is a `count` entry at the call's key; the decision is also a `fit`
+**On the tape.** Image-bearing requests bind ordered image SHA-256 identifiers and metadata through the canonical rendered prompt; raw attachment payloads and image paths are not written to the tape. Caller-supplied `@turn` images must be supplied again for replay, and changing image bytes or order produces a divergent request. Recording strips `session.turn()` attachments from frames without `sees.attachments`. An authorized `session.turn()` response containing an `Image` refuses recording because replay cannot restore raw images. Ordinary text encodings are unchanged.
+
+Each count is a `count` entry at the call's key; the decision is also a `fit`
 event on the turn sequence (chapter 01): the number of units, `tokens`, the trims by unit and
 how, and the final count. Replay recomputes the decision from the recorded counts and compares: a
 changed budget, a changed priority, or any other difference is a `Replay` error naming the key,
