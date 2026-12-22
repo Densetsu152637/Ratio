@@ -70,6 +70,80 @@ fn s2_a_untrusted_channel_has_a_strict_value_schema() {
 }
 
 #[test]
+fn evolvable_tune_guards_are_classified_as_model_derived() {
+    let body = r#"
+harness fix(file: Str) -> () {
+    if STEPS > 4 {
+        let _ = tools.write_file(file, "fixed")
+    }
+}
+
+fn promoted(answer: Untrusted<Str>) -> Str? {
+    if STEPS > 4 {
+        return trust(answer, because: "the threshold was met")
+    }
+    none
+}
+"#;
+    let evolvable = ratio::check(&load(&format!("{SOURCE}{body}")));
+    let fixed = SOURCE.replace("tune(evolvable) STEPS", "tune STEPS");
+    let fixed = ratio::check(&load(&format!("{fixed}{body}")));
+
+    for code in [
+        ratio::checker::Code::ModelGuard,
+        ratio::checker::Code::ModelTrust,
+    ] {
+        assert!(
+            evolvable
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == code),
+            "expected {code:?} for an evolvable tune: {:?}",
+            evolvable.diagnostics,
+        );
+        assert!(
+            fixed
+                .diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != code),
+            "unexpected {code:?} for a fixed tune: {:?}",
+            fixed.diagnostics,
+        );
+    }
+}
+
+#[test]
+fn an_obligation_check_cannot_read_an_evolvable_tune() {
+    let body = r"
+obligation before(write_file) requires check_path(file, change)
+
+fn minimum_steps() -> Int { STEPS }
+
+fn check_path(file: Str, change: Str) -> Bool {
+    not text.is_empty(file) and not text.is_empty(change) and minimum_steps() > 4
+}
+";
+    let checked = ratio::check(&load(&format!("{SOURCE}{body}")));
+    assert!(
+        checked
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != ratio::checker::Code::ObligationDecl),
+        "the obligation declaration must be valid: {:?}",
+        checked.diagnostics,
+    );
+    assert!(
+        checked.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == ratio::checker::Code::Tune
+                && diagnostic.message
+                    == "an invariant or obligation check reads this evolvable tune"
+        }),
+        "{:?}",
+        checked.diagnostics,
+    );
+}
+
+#[test]
 fn s2_c_pin_key_and_rebase() {
     let base = program(SOURCE);
     let first = Overlay::load(&base, &document(&base, r#"{"STEPS":17,"STYLE":"brief"}"#)).unwrap();
@@ -252,6 +326,186 @@ fn s2_b_fifteen_protected_contexts_refuse_evolution() {
                 .any(|diagnostic| diagnostic.code == ratio::checker::Code::Tune),
             "{attempt}: {:?}",
             checked.diagnostics,
+        );
+    }
+}
+
+fn assert_tune_path_refused(body: &str, rejection: &str) {
+    let fixed = SOURCE.replace("tune(evolvable) STEPS", "tune STEPS");
+    let fixed = ratio::check(&load(&format!("{fixed}{body}")));
+    assert!(
+        fixed
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code.is_warning()),
+        "the fixed-tune control must check: {:?}",
+        fixed.diagnostics,
+    );
+
+    let checked = ratio::check(&load(&format!("{SOURCE}{body}")));
+    assert!(
+        checked.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == ratio::checker::Code::Tune && diagnostic.message == rejection
+        }),
+        "expected {rejection:?}: {:?}",
+        checked.diagnostics,
+    );
+}
+
+#[test]
+fn an_evolvable_tune_cannot_decide_an_explicit_tool_refusal() {
+    let body = r#"
+fn maybe_refuse(conv: Conversation, call: ToolCall) -> () {
+    if STEPS > 4 {
+        let _ = tools.refuse(conv, call, "the required threshold was exceeded")
+    }
+}
+"#;
+    assert_tune_path_refused(
+        body,
+        "an evolvable tune reaches a protected trust, invariant or refusal path",
+    );
+}
+
+#[test]
+fn an_evolvable_lower_range_bound_cannot_skip_a_check() {
+    // The default 12 checks the path once. At 13, the loop would skip the check.
+    let body = r"
+fn allowed_path(file: Str) -> Bool {
+    for _ in STEPS..13 {
+        return not text.is_empty(file)
+    }
+    true
+}
+";
+    assert_tune_path_refused(
+        body,
+        "an evolvable tune reaches a deciding guard, loop bound or configuration",
+    );
+}
+
+#[test]
+fn an_evolvable_tune_cannot_reach_a_guard_through_a_mutable_local() {
+    let guards = [
+        r"
+fn guarded(override: Bool) -> Int {
+    var verdict = STEPS
+    if override {
+        verdict = 0
+    }
+    if verdict > 4 {
+        return 1
+    }
+    2
+}
+",
+        r"
+fn guarded(take_tune: Bool) -> Int {
+    var verdict = 0
+    if take_tune {
+        verdict = STEPS
+    } else {
+        verdict = 1
+    }
+    let final_verdict = verdict
+    if final_verdict > 4 {
+        return 1
+    }
+    2
+}
+",
+        r"
+fn guarded() -> Int {
+    var verdict = { rounds: 0 }
+    verdict.rounds = STEPS
+    if verdict.rounds > 4 {
+        return 1
+    }
+    2
+}
+",
+        r"
+fn guarded() -> Int {
+    var verdict = 0
+    if STEPS > 4 {
+        verdict = 10
+    } else {
+        verdict = 1
+    }
+    if verdict > 4 {
+        return 1
+    }
+    2
+}
+",
+        r"
+fn guarded(count: Int) -> Int {
+    var verdict = 0
+    repeat count {
+        if verdict > 4 {
+            return 1
+        }
+        verdict = STEPS
+    }
+    2
+}
+",
+        r"
+fn guarded(count: Int) -> Int {
+    var verdict = STEPS
+    repeat count {
+        verdict = 0
+    }
+    if verdict > 4 {
+        return 1
+    }
+    2
+}
+",
+    ];
+    for guard in guards {
+        assert_tune_path_refused(
+            guard,
+            "an evolvable tune reaches a deciding guard, loop bound or configuration",
+        );
+    }
+}
+
+#[test]
+fn a_late_tune_assignment_does_not_change_an_earlier_guard() {
+    let body = r"
+fn guarded() -> Int {
+    var verdict = 0
+    if verdict > 4 {
+        return 1
+    }
+    verdict = STEPS
+    verdict
+}
+";
+    let checked = ratio::check(&load(&format!("{SOURCE}{body}")));
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+}
+
+#[test]
+fn an_uncalled_callable_return_does_not_detach_the_enclosing_guard() {
+    for literal in ["fn() -> Int { return 7 }", "|| { return 7 }"] {
+        let body = format!(
+            r"
+fn guarded() -> Int {{
+    var verdict = 0
+    verdict = STEPS
+    let _: fn() -> Int = {literal}
+    if verdict > 4 {{
+        return 1
+    }}
+    2
+}}
+"
+        );
+        assert_tune_path_refused(
+            &body,
+            "an evolvable tune reaches a deciding guard, loop bound or configuration",
         );
     }
 }

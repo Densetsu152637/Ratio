@@ -35,6 +35,48 @@ text at one token per four bytes. At most 65,536 deltas and 16 MiB are taken. `m
 assistant message cut in the middle of a tool call would break the pairing of calls and results.
 `Streamed` and `StreamStop` are among the shared types (README).
 
+### Host-attested refinement (phase one)
+
+`model.generate_as::<T>(p, refine: {field: selector, ...})` can ask the host to
+resolve selected fields against an authoritative snapshot. The argument is named and
+may follow `p` and `opts`; there is no positional third argument. The piped form is
+`p |> model.generate_as::<T>(refine: {field: selector, ...})`. `T` must be a concrete
+record. The literal `refine` record is nonempty and has unique explicit field names;
+each selected name must identify a required, top-level, nonsecret field of `T`.
+
+Selectors are literal prelude values, for example
+`RefineTarget.Decision { target: KeyTarget.Key { name: "mode" } }`, or the
+corresponding `RefineTarget.Path` / `RefineTarget.Identifier`. Each target is an
+explicit `KeyTarget.Key` with a nonempty constant name, and targets cannot repeat.
+Computed, spread, or aliased selectors are refused. Decision fields must be `Int`
+or a unit enum with at least two variants; Path and Identifier fields must be `Str`.
+Unsupported field types, including `Quote` fields, fail before any effect.
+
+The evaluator checks selectors and canonical keys before any generation. A failed
+preflight incurs no model cost. After the optional free-field call, the host validates
+the sorted, unique field list, keys, and tag set in the begin request before reading
+the snapshot. The wire contract limits `refine` to 32 selected fields. Field names
+must be ASCII identifiers of at most
+128 bytes. A Decision enum must have 2 to 64 distinct canonical
+tags: each tag is the snake_case variant name, is an ASCII identifier of at most 128
+bytes, and contains no uppercase letters. Repeated selected fields or targets are
+refused. Keys are canonicalized from the target before the call: non-path `key:` and
+`symbol:` evidence keys are limited to 128 UTF-8 bytes including the prefix, while
+canonical `path:` keys may be up to 256 bytes. Malformed wire data is rejected before
+snapshot access.
+
+The result marks selected fields as `Locked<F>` and leaves all other fields subject
+to the usual untrusted result labels. `Locked<F>` is the nominal enum
+`Kept { value: F } | Superseded { value: Untrusted<F>, basis: Untrusted<[Str]> }`.
+`Kept` means the host confirmed the generated value equals its snapshot; `Superseded`
+contains the model's replacement and evidence basis. Programs extract either case by
+matching the enum. It has no constructors and is not a schema encoding accepted from
+the model: the host and interpreter create it after resolving the request. This form
+offers no tools and is a separate structured call, not conversation or tool dispatch.
+
+This contract is in integration; phase M8 remains held. It does not change ordinary
+generation, and documentation here makes no claim of live runtime availability.
+
 ## Conversations and the agent loop
 
 | Built-in | Signature | Semantics | Fails with | Needs |

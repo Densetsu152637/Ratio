@@ -202,7 +202,7 @@ impl Writer<'_> {
     }
 
     /// An item named by what it is: package, module path and item name.
-    fn item_ref(&mut self, id: ItemId) {
+    pub(super) fn item_ref(&mut self, id: ItemId) {
         if let Some(report) = &mut self.behavior
             && report.prompt_depth != 0
         {

@@ -63,7 +63,7 @@ impl Task for ResultTask {
             Resume::Start => Ok(TaskStep::Invoke(self.f.clone(), CallArgs::none())),
             Resume::Value(v) => Ok(TaskStep::Done(result_value(cx, true, v)?)),
             Resume::Raised(e) => Ok(TaskStep::Done(result_value(cx, false, e.value)?)),
-            Resume::Charged => Err(raise(
+            Resume::Charged | Resume::RefinementBegan(_) => Err(raise(
                 cx.p,
                 Kind::Invalid,
                 "a task resumed out of order",
@@ -138,7 +138,7 @@ impl Task for FallbackTask {
                 }
                 Err(e)
             }
-            Resume::Charged => Err(raise(
+            Resume::Charged | Resume::RefinementBegan(_) => Err(raise(
                 cx.p,
                 Kind::Invalid,
                 "a task resumed out of order",

@@ -162,7 +162,14 @@ labelled conversation counted through `operate` (`model.count_tokens` of a conve
 refuses every count of a secret for a hosted model, admission's included (an embedding's texts
 are counted before the embedding is checked), and `model.count_tokens` of a labelled
 conversation for a hosted model, as it would a model call of it (`Denied { by: secrecy }`), so a
-count carries a secret no further than a model call could. A host keeps its counts
+count carries a secret no further than a model call could; a conversation count whose `x` is not
+a conversation id is `Invalid`. **The guard decides on the identity the host uses.** A model
+request's labels include those of the frame settings the host builds it from (`model`,
+`effort`, `thinking`, `sampling`, `system`, `system_append`), and a labelled request reaches a
+model only when the selector the host reads (`opts.model`, else the frame's `model`) names
+exactly the request's model and its card is `local`: a selector the guard cannot bind to one
+model (`ModelRef.session`, `inherit`, `Routed`) counts as hosted. A chat's `conv` option, when
+given, must name the conversation the call carries (`Invalid` otherwise). A host keeps its counts
 deterministic per text and model (a contract test: equal input, equal count), since
 `model.fit` (chapter 05, *Fitting a prompt*) decides from them, one `count` entry per unit, and
 replay checks the decision it recomputes against the tape's `fit` event. `conversation_digest` returns the head of a conversation's chained
@@ -196,7 +203,7 @@ becomes typed (above); and every prompt crosses the trait rendered (below): `Cha
 `Operation` gains `rendered` (its prompt-valued arguments, by name). The host contract suite
 checks that a `require_schema` request on a card that enforces no schema is refused before it is
 sent, that a reply to a request without a schema claims no mechanism, and that counts are
-deterministic. R-HL/S8 ships `HOST_API_VERSION` 8, the `commitments` operations (chapter 06, `commitments`): `OpFamily::Commitments`, and `Scope` gains `commitments` (a `CommitmentCaps` of read and write `KeySet`s) which `check_within` checks (reads as `sees`, writes as the dimension `commitments`). Each request carries what the interpreter derived: `key` (`propose`), `derived_keys` (`read`; `none` is every key the frame sees), `writable` (`cas`, `supersede`; `none` is every key), the enum names `kind_name` and `status_name` as text, and a write's `taint` (`untrusted`). The host's store is append-only with one owner per decision key and compare and set on the key's epoch, takes the author from its own record of the frame, and answers entries as records of text (`ratio_eval::commitments::store` is the reference); the interpreter builds the program's `Commitment`s, dropping entries outside the frame's read keys. No earlier request changes; `TAPE_VERSION` stays 10. R-HL/S1 ships `HOST_API_VERSION` 7, Ratio tools (chapter 06, `tools`, *Ratio tools*): `ChatRequest` gains `ratio_tools` (`Vec<RatioTool>`, each `{ name, description, parameters }`, the parameters a JSON Schema text), the specs a host sends beside the engine's tool specs (never a name in `ChatRequest::tools`); the trait gains `offers_ratio_tools` (default `false`), and `evaluate_with` refuses a program that declares a tool on a host that does not offer them (`StartError::RatioTools`), before anything runs; and a `tools.dispatch` or `tools.dispatch_all` whose calls include routed ones carries the argument `answered` (a typed tool answer, `ToolInvocation::answered`), whose calls the host does not run: it appends each given result for its call and answers with it unchanged among the others' (the interpreter refuses a changed or missing one, `Invalid`). The chat's request digest gains `~ratio_tools` and the dispatch's `answered`, each only when present, so every earlier tape replays; `TAPE_VERSION` stays 10. R-TC ships `HOST_API_VERSION` 6, the hard thinking cap: `ModelRequest` and `ChatRequest` gain `thinking_cap` (`Option<u64>`, the resolved `thinking.budget_tokens`) and `Card` gains `thinking_cap` (whether the backend can enforce one; a host that cannot is warned about once per site). R-HOST5 ships `HOST_API_VERSION` 5, a model's tool calls: `ModelResponse` gains
+deterministic. R-HL/S9 ships `HOST_API_VERSION` 9: private refinement begins and commits go only through default-deny `Host::operate_refinement`, never generic `operate`; default-deny read-only `refinement_snapshot` and `verify_refinement_commit` hooks verify receipts against host-owned turn identity, frame, exact effect and operation. A supporting host revalidates exact read and write targets and atomically journals the CAS result with that turn and effect before success. `TAPE_VERSION` stays 10. R-HL/S8 ships `HOST_API_VERSION` 8, the `commitments` operations (chapter 06, `commitments`): `OpFamily::Commitments`, and `Scope` gains `commitments` (a `CommitmentCaps` of read and write `KeySet`s) which `check_within` checks (reads as `sees`, writes as the dimension `commitments`). Each request carries what the interpreter derived: `key` (`propose`), `derived_keys` (`read`; `none` is every key the frame sees), `writable` (`cas`, `supersede`; `none` is every key), the enum names `kind_name` and `status_name` as text, and a write's `taint` (`untrusted`). The host's store is append-only with one owner per decision key and compare and set on the key's epoch, takes the author from its own record of the frame, and answers entries as records of text (`ratio_eval::commitments::store` is the reference); the interpreter builds the program's `Commitment`s, dropping entries outside the frame's read keys. No earlier request changes; `TAPE_VERSION` stays 10. R-HL/S1 ships `HOST_API_VERSION` 7, Ratio tools (chapter 06, `tools`, *Ratio tools*): `ChatRequest` gains `ratio_tools` (`Vec<RatioTool>`, each `{ name, description, parameters }`, the parameters a JSON Schema text), the specs a host sends beside the engine's tool specs (never a name in `ChatRequest::tools`); the trait gains `offers_ratio_tools` (default `false`), and `evaluate_with` refuses a program that declares a tool on a host that does not offer them (`StartError::RatioTools`), before anything runs; and a `tools.dispatch` or `tools.dispatch_all` whose calls include routed ones carries the argument `answered` (a typed tool answer, `ToolInvocation::answered`), whose calls the host does not run: it appends each given result for its call and answers with it unchanged among the others' (the interpreter refuses a changed or missing one, `Invalid`). The chat's request digest gains `~ratio_tools` and the dispatch's `answered`, each only when present, so every earlier tape replays; `TAPE_VERSION` stays 10. R-TC ships `HOST_API_VERSION` 6, the hard thinking cap: `ModelRequest` and `ChatRequest` gain `thinking_cap` (`Option<u64>`, the resolved `thinking.budget_tokens`) and `Card` gains `thinking_cap` (whether the backend can enforce one; a host that cannot is warned about once per site). R-HOST5 ships `HOST_API_VERSION` 5, a model's tool calls: `ModelResponse` gains
 `tool_calls` (`Vec<ToolCall>`, each `{ id, name, arguments }` with the arguments as the JSON text
 the model wrote, a `Labelled<String>`, in the model's order) and `Finish` gains `ToolCalls`;
 `ChatRequest` gains `tools` (`Option<ToolSet>`: a `model.chat`'s `tools` argument met with the
@@ -212,7 +219,9 @@ the calls' order: a result whose id no call has, two results for one call, and a
 without one, are refused (`Invalid`). A reply's calls must have non-empty, distinct ids, JSON
 arguments and number at most 1,024 (`MAX_TOOL_CALLS`), else the call fails (`ModelFailed`); the
 guard refuses (`ModelFailed`) a reply with tool calls to a request that offers no tools (every
-`ModelRequest`, and a `ChatRequest` whose `tools` is the empty set). The calls' ids, names and
+`ModelRequest`, and a `ChatRequest` whose `tools` is the empty set), and a reply to a
+`ChatRequest` that names its `tools` when a call names a tool neither that set nor its
+`ratio_tools` offers: only a request with no `tools` offers the frame's whole scope. The calls' ids, names and
 arguments carry the reply's labels and the arguments' own. A host's own value for those
 built-ins (not a typed answer) is passed on as before.
 
@@ -229,6 +238,27 @@ arguments of engine built-ins (`context.new`'s `system`, `context.append_user`'s
 arguments. The guard refuses (`Invalid`) any request that would still hand a host a `Prompt`
 value, in an argument or anywhere in the data of one. A request digest covers a rendered prompt
 by its canonical text.
+
+### Typed agent report operations (host API version 9)
+
+Hosts opt in with `offers_typed_agent_reports()`. The engine uses the same permissions and
+scope as `spawn_agent` and `await_tasks`, including the frame's tools, rules, paths, location,
+mode, sees and budget. The engine intersects a profile and spawn options with that frame.
+
+- `agents.spawn_as` supplies `brief`, optional `package`, `opts`, `repairs` and the JSON
+  `report_schema`. The host starts the task with that schema for `submit_report` and returns
+  the nonempty task ID as text.
+- `agents.join_as` supplies the task ID as `task`, optional `timeout`, `report_schema`, and
+  the zero-based `attempt`. The host waits for a submission from that task and returns a
+  JSON `Value`, preserving its labels. For an attempt after zero, forward the supplied
+  `violations` to the submitting agent as validation feedback before awaiting the next
+  submission. Match the task to the schema from its spawn and enforce its repair limit.
+  A repair request must never spawn another task.
+
+The interpreter decodes every submission using the report type's refinements and raises
+`SchemaMismatch` when the last allowed submission is invalid. It withholds feedback on
+labelled reports. Both operations are input-bearing, so complete tape replay provides the
+same submissions and validation decisions without invoking the host operations.
 
 ## What it touches in Imperium
 
@@ -834,8 +864,8 @@ the limits; `C0031`, `C0032`, `C0039`, `C0053` and `C0063` are warnings):
 
 The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
 Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker
-never reads one. Codes are never reused. `W0201` is **planned**: it is not registered, and no
-conformance file requires it, until the node that adds it lands.
+never reads one. Codes are stable and are never repurposed. A retired rule remains in the registry
+as retired and silent, so its code stays reserved and produces no findings.
 
 | Code | Lint name | Default | Diagnostic |
 | --- | --- | --- | --- |
@@ -855,13 +885,14 @@ conformance file requires it, until the node that adds it lands.
 | `W0103` | `identical_branches` | warn | Both branches of an `if` are the same text; `a == a`, `a and a` on a plain name, except `a == a` and `a != a` on a `Float` or `Float?` (the `NaN` test, chapter 02) |
 | `W0105` | `empty_catch` | warn | A `catch` whose handler is an empty block `{}` |
 | `W0107` | `unbounded_loop` | warn | A `loop` with no `break`, `return`, `raise` or `?` in it |
+| `W0201` | `model_stated_gate` | warn | a model-stated value decides an acceptance gate |
 | `W0202` | `trust_reason_trivial` | warn | `trust`, `as_task` or `declassify` whose `because:` is a literal under 8 characters, or repeats another site's literal |
 | `W0203` | `unpinned_import` | info | A `plugin:` or `user:` import with no version range |
 | `W0901` | `unused_suppression` | warn | An `@allow(lint)` argument that silenced nothing; not reported in a file whose work budget ran out |
 | `W0902` | `too_many_findings` | info | The per-file finding cap was reached; later findings are dropped |
-| `W0903` | `budget_spent` | warn | The per-file work budget ran out; the rest of the file was not linted |
+| `W0903` | `budget_spent` | warn | Some lint checks for the file were incomplete |
 
-Registered later in stage L, and not yet in this table: `W0104`, `W0106`, `W0108` and `W0201`.
+Registered later in stage L, and not yet in this table: `W0104`, `W0106` and `W0108`.
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,
@@ -942,6 +973,25 @@ package with any `P`, `N` or `C` error gets nothing more from lint and exits wit
 Otherwise lint runs its rules over every module of the named package (not the packages it
 imports).
 
+**Model-stated acceptance gates (`model_stated_gate`, `W0201`).** Warn when a value whose
+provenance says a model stated it decides an acceptance gate. Recognize only direct resolved calls
+to `model.cascade`, `think.check`, `model.verify_example`, `think.refine`, `think.until` and
+`think.best_of`, including their equivalent pipe forms. The gate argument is respectively the
+accept result, `Check.run` result, `Stop.until` result, or the actual score callback result compared
+with `good_enough`. For `think.best_of`, the sample count and other named counters are not that
+score. Also recognize a returned verdict record from a function or harness when it has a `Bool`
+field named `ok`, `pass`, `passed` or `accepted`. The lint follows local record aliases and spreads
+it can trace. A public suite scorer's direct read of its `RunRecord.ok` parameter is also a gate.
+For control flow, recognize a stated condition or selector that chooses between variants of the
+same resolved enum. The recognized outcomes are accept or accepted, and retry or escalate. The lint
+does not perform arbitrary symbolic execution. If provenance analysis of a gate callback exhausts
+its budget, W0201 omits findings it cannot establish. Independent W0201 findings already
+established remain. Model-stated provenance is independent of `Derived`/`Untrusted` flow.
+Computed-only and non-stated values are silent, but a model-authored mixed tiebreaker can still
+warn. `@allow(model_stated_gate)` and `@allow(model_guard)` on the enclosing item silence this rule.
+Deduplicate an identical `C0039` or `C0053` guard span, and emit the same W0201 site only once per
+module. Distinct sites remain separate findings.
+
 **Names and levels.** Each rule has a code in the `W` series and a snake_case lint name, which is
 the key in configuration and the argument of `@allow`. A rule is at one level: `allow` (off),
 `info`, `warn` or `deny`; the registry gives each rule's default. Only `deny` makes the exit status
@@ -1003,7 +1053,7 @@ Exit status: 0 when there is no check error, no `deny` finding and the warnings 
 abandoned; 2 for a usage error, a bad configuration, an unreadable path or an unknown name given to
 `--explain`.
 
-**Limits.** Lint is linear in the syntax tree. Each file has a work budget (`W0903` when spent, never a panic), a cap of 1000 findings (`W0902`), and the configuration is capped at 64 KiB.
+**Limits.** Lint is linear in the syntax tree. Each file has a work budget (`W0903` when spent, never a panic), a cap of 1000 findings (`W0902`), and the configuration is capped at 64 KiB. When callback provenance analysis exhausts its budget, the affected gate's W0201 result is unknown and omitted. Findings already established for independent gates remain in the output.
 
 **Conformance.** `conformance/lint/<group>/` holds one-file packages and folders as `types/`
 does. A file's header lists its findings: `// expect: lint-ok`, `// expect: lint W0004 at 7:13`

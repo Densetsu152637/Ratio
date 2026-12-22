@@ -129,6 +129,11 @@ impl Machine {
             });
             return self.drive_task(p, Resume::Start);
         }
+        if let Err(e) =
+            crate::model::agent_reports::check_authority(p, &self.frames.top().ctx, &h, loc)
+        {
+            return self.fail(e);
+        }
         let req = self.effect_request(h.builtin, h.args, h.site, loc, None);
         self.mode = Mode::Effect(req);
     }

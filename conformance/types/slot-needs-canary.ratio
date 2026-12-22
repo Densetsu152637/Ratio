@@ -1,0 +1,5 @@
+// expect: check-error C0064 at 5:6
+
+protocol Verifier { harness verify(input: Str) -> Str }
+harness std_verify(input: Str) -> Str { input }
+slot verify: protocol Verifier = std_verify

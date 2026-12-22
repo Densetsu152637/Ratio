@@ -49,6 +49,7 @@ pub struct Prepared {
     pub(super) by_name: HashMap<(String, String), u32>,
     /// As `by_name`, by package too: two packages may each have a `main.ratio`.
     pub(super) by_package: HashMap<(String, String, String), u32>,
+    pub(super) slot_tune_selection: Option<super::slots::SlotTuneSelection>,
     /// The package the program was loaded for (the first of the load): its entries are what a
     /// host selected, whatever its imports declare.
     pub(super) root: Option<String>,
@@ -87,6 +88,12 @@ pub struct LoadedProgram {
 }
 
 impl Prepared {
+    pub(crate) fn needs_typed_agent_reports(&self) -> bool {
+        self.nodes.iter().any(|node| {
+            matches!(&node.kind, PKind::Effect { name, .. } if crate::model::agent_reports::uses_reports(name))
+        })
+    }
+
     /// The origin of a harness frame entering function `func`: its package, the package's IR
     /// hash and its key (`<module path>::<name>`).
     pub(crate) fn harness_origin(&self, func: u32) -> crate::frame::FrameOrigin {

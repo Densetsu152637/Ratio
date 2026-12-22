@@ -39,6 +39,9 @@ impl Checker<'_> {
     /// a stated condition chose it); their other fields (`start`, `matches`, `object`, …) have
     /// the value's own bits too. A scorer's `run.spent` and `run.error` are not stated.
     pub(super) fn member_flow(&self, st: &St<'_>, obj: Flow, object: &Expr, field: &str) -> Flow {
+        if field == "round" && self.is_gate_round(st, object) {
+            return Flow::derived(obj.d);
+        }
         if let ExprKind::Name(_) = &bare(object).kind
             && let Some(Res::Local(l)) = self.table_of(st.module).res.get(&Key::from(object.span))
             && st
@@ -63,6 +66,15 @@ impl Checker<'_> {
         }
         let q = if own { obj.q } else { obj.s | obj.q };
         Flow { d: obj.d, s: q, q }
+    }
+
+    /// Whether this reference names the engine's round record in a specialized gate.
+    pub(super) fn is_gate_round(&self, st: &St<'_>, expr: &Expr) -> bool {
+        !st.gate_round_records.is_empty()
+            && matches!(
+                self.table_of(st.module).res.get(&Key::from(bare(expr).span)),
+                Some(Res::Local(local)) if st.gate_round_records.contains(local)
+            )
     }
 
     /// Whether a value of type `t` holds a `Quote` (with `computed`, or a `Computed`). Function

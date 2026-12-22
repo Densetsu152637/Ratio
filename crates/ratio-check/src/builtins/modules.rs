@@ -349,6 +349,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
         r"
 @effect(model) fn generate(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str> {}
 @effect(model) @schema(T) fn generate_as<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T> {}
+@effect(model) @effect(write) @schema(T) fn generate_refined<T>(p: Prompt, opts: GenOpts = {}, refine: Map<Str, RefineTarget>) -> Untrusted<T> {}
 @effect(model) fn classify<E>(input: Untrusted<Str>, opts: GenOpts = {}) -> Classified<Untrusted<E>> {}
 @effect(model) fn complete(text: Str, opts: GenOpts = {}) -> Untrusted<Str> {}
 @pure fn route(tier: Tier? = none, location: Location? = none, tags: [Str] = [], min_context: Int? = none) -> ModelRef {}
@@ -533,6 +534,9 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
         "agents",
         r"
 @effect(delegate) @tool(spawn_agent) @secrecy_sink fn spawn(brief: Untrusted<Str>, package: Str? = none, agent: Str? = none, model: ModelRef? = none, tier: Tier? = none, location: Location? = none, tags: [Str] = [], effort: Effort? = none, access: Access = read, knowledge: Str? = none, title: Str? = none, single_call: Bool = false, budget: Budget? = none) -> Task<Report> {}
+@effect(delegate) @tool(spawn_agent) @secrecy_sink @schema(T) fn spawn_as<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Task<T> {}
+@effect(delegate) @tool(await_tasks) @secrecy_sink @schema(T) fn join_as<T>(task: Task<T>, timeout: Duration? = none) -> Untrusted<T> {}
+@effect(delegate) @tool(spawn_agent) @tool(await_tasks) @secrecy_sink @schema(T) fn delegate_as<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T> {}
 @effect(delegate) @tool(steer_agent) @secrecy_sink fn steer(task: Task<Report>, text: Untrusted<Str>) -> () {}
 @effect(delegate) @tool(queue_agent) @secrecy_sink fn queue(task: Task<Report>, text: Untrusted<Str>) -> () {}
 @effect(delegate) @tool(ask_agent) @secrecy_sink fn ask(agent: Str, question: Untrusted<Str>, timeout: Duration = 300s) -> Untrusted<Str> {}
