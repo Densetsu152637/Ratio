@@ -30,7 +30,7 @@ CI (`.github/workflows/ci.yml`) runs on pull requests, merge groups, and pushes 
 | `conformance` | The conformance runner (`cargo test -p ratio-syntax --test conformance`) and the check that the corpus and the specification agree (`cargo test -p ratio-lang --test spec`) |
 | `msrv` | `cargo +1.89 check --workspace --all-targets --locked` |
 | `docs` | markdownlint over every Markdown file (`.markdownlint-cli2.jsonc`), and `scripts/ci/check-links.py` for relative links and heading anchors |
-| `license` | `scripts/ci/check-license.py`: `LICENSE` is MIT and every crate declares MIT |
+| `license` | `scripts/ci/check-license.py`: `LICENSE` is the MIT + No AI License and every crate inherits `LicenseRef-MIT-No-AI` |
 | `workflows` | actionlint (the image pinned by digest), and the runner-routing guard with its tests |
 | `quick` | Hosted Linux Rust formatting, locked Cargo metadata and workspace Clippy for ordinary release-train node pull requests |
 | `CI gate` | Requires the checks selected for this run. A release-train node must pass `quick`, docs, license and workflow checks. A full-suite run must pass every OS leg, conformance and MSRV as well as the always-run checks |
