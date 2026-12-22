@@ -1,5 +1,9 @@
 //! Resume actual journal prefixes, including cuts after the last effect reply.
 
+#[path = "resume_every_cut/audited_host.rs"]
+mod audited_host;
+#[path = "resume_every_cut/refusal.rs"]
+mod refusal;
 mod support;
 
 use std::sync::{Arc, Mutex};
@@ -161,6 +165,7 @@ fn every_unfinished_prefix_resumes_and_the_joined_journal_replays() {
         assert!(!resume.live(), "cut {cut}");
         assert_eq!(run(&program, &inner, &resume), original, "cut {cut}");
         assert!(resume.live(), "cut {cut}");
+        assert!(resume.divergence().is_none(), "cut {cut}");
         assert_eq!(
             inner.model_calls().len(),
             usize::from(cut <= reply),
@@ -181,6 +186,7 @@ fn every_unfinished_prefix_resumes_and_the_joined_journal_replays() {
                 &joined.join("\n"),
                 ReplayOptions {
                     redaction_key: Some(KEY),
+                    permute: Some(17),
                     ..ReplayOptions::default()
                 },
             )

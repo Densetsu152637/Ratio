@@ -310,6 +310,8 @@ impl Task {
     }
 }
 
+pub(crate) type ReissueObserver = Box<dyn Fn(EffectKey, &Call) + Send + Sync>;
+
 /// The scheduler.
 struct Scheduler {
     host: Arc<Guard>,
@@ -332,6 +334,7 @@ struct Scheduler {
     resume_outputs: Vec<HeldOutput>,
     resume_cancelled_open: Vec<resume_resolve::CancelledOpen>,
     reissuing: HashSet<String>,
+    observe_reissue: Option<ReissueObserver>,
     /// The latest time recorded on the tape (`timer`, `sleep`), in microseconds since
     /// `started`.
     tape_us: u64,
@@ -418,6 +421,7 @@ impl Evaluation {
                 resume_outputs: Vec::new(),
                 resume_cancelled_open: Vec::new(),
                 reissuing: HashSet::new(),
+                observe_reissue: None,
                 tape_us: 0,
                 yields: 0,
                 abort: None,
@@ -484,6 +488,12 @@ impl Evaluation {
     /// is asked. Only the test runner ([`crate::testing`]) calls it.
     pub(crate) fn for_tests(self) -> Evaluation {
         self.s.host.allow_scripts();
+        self
+    }
+
+    /// Supplies a typed observation of reissue decisions to the synthetic test runner.
+    pub(crate) fn observe_reissues(mut self, observer: ReissueObserver) -> Evaluation {
+        self.s.observe_reissue = Some(observer);
         self
     }
 

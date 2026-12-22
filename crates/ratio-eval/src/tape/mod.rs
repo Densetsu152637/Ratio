@@ -1829,17 +1829,17 @@ pub trait Tape: Send + Sync {
         false
     }
 
-    /// Consumes a verified drained result without delivering it to the program.
+    /// Consumes a verified answer at a recorded cancellation without delivering it.
     /// Returns its terminal event when the prefix stops just before that event.
     ///
     /// # Errors
-    /// Returns an error if the tape has no drained result or the request does not match.
+    /// Returns an error if the tape has no answer or the request does not match.
     fn consume_prefix_discarded_answer(
         &self,
         req: &EffectRequest,
     ) -> Result<Option<Event>, String> {
         Err(format!(
-            "the tape has no drained answer for `{}`",
+            "the tape has no answer for cancelled call `{}`",
             req.key()
         ))
     }
