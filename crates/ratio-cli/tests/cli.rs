@@ -37,6 +37,123 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn diff_compares_checked_packages_and_labels_untrusted_text() {
+    let dir = scratch("diff-versions");
+    let before = dir.join("app.ratio");
+    let after_dir = dir.join("after");
+    fs::create_dir(&after_dir).unwrap();
+    let after = after_dir.join("app.ratio");
+    let source = r#"
+prompt rules() {
+    instruct "Before."
+}
+"#;
+    fs::write(&before, source).unwrap();
+    fs::write(&after, source.replace("Before.", "After.")).unwrap();
+    let args = ["diff", before.to_str().unwrap(), after.to_str().unwrap()];
+    let output = ratio(&args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report = stdout(&output);
+    assert!(report.starts_with(
+        r#"{"groups":[{"kind":"instruction_text","flagged":true,"removed":[{"untrusted":true,"text":"#
+    ));
+    assert!(report.contains("Before."));
+    assert!(report.contains("After."));
+    assert!(report.contains(r#""empty":false,"protected_regions_touched":false"#));
+    fs::write(&after, format!("\n{source}\n")).unwrap();
+    let output = ratio(&args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains(r#""empty":true"#));
+}
+
+#[test]
+fn diff_reports_effective_values_of_a_pinned_overlay() {
+    let source = r#"
+meta { canary: "suite" }
+tune(evolvable) STYLE: Str in ["brief", "full"] = "brief"
+prompt request() {
+    instruct "Summarize the input."
+    data STYLE as "style"
+}
+"#;
+    let dir = scratch("diff-pinned-overlay");
+    let base = dir.join("app.ratio");
+    let overlay = dir.join("overlay.json");
+    fs::write(&base, source).unwrap();
+
+    let entry = ratio::RelPath::parse("app.ratio").unwrap();
+    let package = ratio::PackageId::new(
+        ratio::Source::User,
+        ratio::names::PackageName::parse("app").unwrap(),
+    );
+    let mut registry = ratio::MemoryRegistry::new();
+    registry.set_entry(&package, entry.clone());
+    registry.add_file(&package, entry, source.as_bytes().to_vec());
+    let std = ratio::StdRegistry::embedded();
+    let name = ratio::QualifiedName::parse("user:app").unwrap();
+    let loaded = ratio::Loader::new(&registry, &std).load(&name);
+    let program = ratio::lower(&loaded, &ratio::check(&loaded)).unwrap();
+    let closure = program
+        .packages
+        .iter()
+        .find(|package| package.name == "user:app")
+        .unwrap()
+        .closure_hash_hex();
+    fs::write(
+        &overlay,
+        format!(
+            r#"{{"package":"user:app","base_closure_hash":"{closure}","values":{{"STYLE":"full"}}}}"#,
+        ),
+    )
+    .unwrap();
+
+    let output = ratio(&[
+        "diff",
+        base.to_str().unwrap(),
+        "--overlay",
+        overlay.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let report = stdout(&output);
+    assert_eq!(report.lines().count(), 1);
+    assert!(report.contains(concat!(
+        r#""kind":"prompts","flagged":false,"removed":[{"untrusted":true,"text":"STYLE = \"brief\""}],"#,
+        r#""added":[{"untrusted":true,"text":"STYLE = \"full\""}]"#,
+    )));
+    assert!(report.contains(concat!(
+        r#""tuning":[{"name":{"untrusted":true,"text":"STYLE"},"#,
+        r#""before":{"untrusted":true,"text":"\"brief\""},"#,
+        r#""after":{"untrusted":true,"text":"\"full\""}}],"empty":false,"protected_regions_touched":false"#,
+    )));
+}
+
+#[test]
+fn diff_refuses_invalid_overlay_without_a_report() {
+    let dir = scratch("diff-overlay");
+    let base = dir.join("app.ratio");
+    let overlay = dir.join("overlay.json");
+    fs::write(&base, "fn f() -> Int { 1 }").unwrap();
+    fs::write(
+        &overlay,
+        r#"{"package":"user:app","base_closure_hash":"stale","values":{}}"#,
+    )
+    .unwrap();
+    let output = ratio(&[
+        "diff",
+        base.to_str().unwrap(),
+        "--overlay",
+        overlay.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("ClosureMismatch"),
+        "{}",
+        stderr(&output)
+    );
+}
+
 /// One diagnostic of `--json` output.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Diag {

@@ -156,8 +156,8 @@ impl Writer<'_> {
                 body,
                 else_,
             } => self.timeout(duration, body, else_.as_mut()),
-            ExprKind::With { config, body } => self.pair("with", config, body),
-            ExprKind::Override { call, config } => self.pair("override", call, config),
+            ExprKind::With { config, body } => self.with_config(config, body),
+            ExprKind::Override { call, config } => self.override_config(call, config),
             ExprKind::ToolName(n) => self.tool_name(n),
             ExprKind::ToolSet(x) => self.wrap_expr("tool-set", x),
         }
@@ -168,6 +168,9 @@ impl Writer<'_> {
     }
 
     fn tool_name(&mut self, name: &str) {
+        if let Some(report) = &mut self.behavior {
+            report.tools.insert(name.to_owned());
+        }
         let _ = write!(self.out, "(tool {})", quote(name));
     }
 
@@ -185,13 +188,26 @@ impl Writer<'_> {
     }
 
     fn prompt_expr(&mut self, parts: &mut [PromptPart]) {
+        let start = self.out.len();
         self.out.push_str("(prompt");
+        if let Some(report) = &mut self.behavior {
+            report.prompt_depth += 1;
+        }
         self.prompt(parts);
         self.out.push(')');
+        if let Some(report) = &mut self.behavior {
+            report.prompt_depth -= 1;
+            report.prompts.push(self.out[start..].to_owned());
+        }
     }
 
     /// An item named by what it is: package, module path and item name.
     pub(super) fn item_ref(&mut self, id: ItemId) {
+        if let Some(report) = &mut self.behavior
+            && report.prompt_depth != 0
+        {
+            report.prompt_refs.insert(id);
+        }
         let (pkg, path, items) = &self.names.modules[id.module as usize];
         let name = items
             .get(id.item as usize)
@@ -350,6 +366,9 @@ impl Writer<'_> {
 
     fn effect(&mut self, builtin: &str, args: &mut [Expr], order: &[ArgFrom], type_args: &[u32]) {
         self.used.insert(builtin.to_owned());
+        if let Some(report) = &mut self.behavior {
+            report.effects.insert(builtin.to_owned());
+        }
         let _ = write!(self.out, "(effect {}", quote(builtin));
         self.args(args, order, type_args);
         self.out.push(')');
@@ -459,11 +478,13 @@ impl Writer<'_> {
         for p in parts {
             match p {
                 RecordPart::Field(n, x) => {
+                    let start = self.out.len();
                     self.out.push_str(" (field ");
                     self.out.push_str(&quote(n));
                     self.out.push(' ');
                     self.expr(x);
                     self.out.push(')');
+                    self.config_field(n, start);
                 }
                 RecordPart::Spread(x) => {
                     self.out.push_str(" (spread ");
@@ -496,9 +517,19 @@ impl Writer<'_> {
         for p in parts {
             match p {
                 PromptPart::Section(kind, xs) => {
+                    let start = self.out.len();
                     let _ = write!(self.out, " ({}", kind.name());
                     self.exprs(xs);
                     self.out.push(')');
+                    if matches!(
+                        kind,
+                        crate::SectionKind::System | crate::SectionKind::Instruct
+                    ) && let Some(report) = &mut self.behavior
+                    {
+                        report
+                            .instructions
+                            .push(self.out[start..].trim_start().to_owned());
+                    }
                 }
                 PromptPart::Format(t, _) => {
                     let _ = write!(self.out, " (format {})", quote(t));
