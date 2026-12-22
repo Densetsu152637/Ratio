@@ -10,7 +10,7 @@ use crate::error::{Class as ErrClass, Kind, RtError, raise};
 use crate::frame::{FrameKind, FrameOrigin, Request, SeesItem, Settings};
 use crate::host::FrameOutcome;
 use crate::labels::Labels;
-use crate::prepare::{NodeId, PKind, Prepared};
+use crate::prepare::{NodeId, PKind, PatId, Prepared};
 use crate::value::Value;
 
 /// Configured frame and body, retained while a replay waits for its live phase.
@@ -25,6 +25,7 @@ pub(super) struct FrameOpening {
     lite: bool,
     body: NodeId,
     inputs: [Option<Value>; 2],
+    turn: Option<(PatId, Value)>,
 }
 
 impl Machine {
@@ -125,9 +126,30 @@ impl Machine {
             lite,
             body,
             inputs,
+            turn,
         } = opening;
         if !self.admit_frame(kind, config, &name, site, loc, (origin, lite)) {
             return;
+        }
+        if self.frame().scope.sees.has(SeesItem::Attachments)
+            && let Some((pat, turn)) = turn
+        {
+            let p = Arc::clone(&self.p);
+            match self.matches(&p, pat, &turn, loc) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.close_top(FrameOutcome::Raised);
+                    return self.invalid(
+                        "the turn does not match its parameter",
+                        turn.labels(),
+                        loc,
+                    );
+                }
+                Err(error) => {
+                    self.close_top(FrameOutcome::Raised);
+                    return self.fail(error);
+                }
+            }
         }
         if self.frame_refuses(
             &inputs.each_ref().map(Option::as_ref),
@@ -341,6 +363,11 @@ impl Machine {
             lite: p.is_lite_func(o.func),
             body: f.body,
             inputs: [declared.cloned(), o.overrides.clone()],
+            turn: o
+                .turn
+                .as_ref()
+                .zip(f.params.first())
+                .map(|(turn, (pat, _))| (*pat, turn.clone())),
         });
     }
 
@@ -371,6 +398,7 @@ impl Machine {
             lite: p.is_lite_module(n.loc.module),
             body,
             inputs: [Some(cfg.clone()), None],
+            turn: None,
         });
     }
 }

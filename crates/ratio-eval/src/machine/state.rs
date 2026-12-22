@@ -390,6 +390,9 @@ pub(super) struct Opening {
     pub(super) loc: Loc,
     pub(super) site: u32,
     pub(super) overrides: Option<Value>,
+    /// A turn's original argument, held out of configuration evaluation until the entry
+    /// frame grants attachment visibility.
+    pub(super) turn: Option<Value>,
 }
 
 #[derive(Debug)]

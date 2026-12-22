@@ -82,6 +82,7 @@ type Turn = {
 type Payload = { kind: PayloadKind, source: Str, text: Untrusted<Str> }
 enum PayloadKind { ci_log, pr_comment, issue, review, page, other }
 type Attachment = { name: Untrusted<Str>, kind: Str, text?: Untrusted<Str>, image?: Image, path?: Untrusted<Str>, bytes: Int }
+// `image` is present only for accepted PNG/JPEG attachments (4 MiB, 4,096 px/side, 8,388,608 pixels max); always untrusted.
 type Reply = { text: Untrusted<Str>, status: ReplyStatus }
 enum ReplyStatus { done, step_limit, question, stopped }
 type TaskInput = { brief: Brief, title: Untrusted<Str>, access: Access, profile?: AgentProfile, follow_up: Bool }
@@ -166,13 +167,15 @@ type Summarize = { model?: ModelRef, max_words?: Int, keep_turns?: Int }   // 15
 type ModelCard = { id: Str, spec: Str, location: Location, tier: Tier, tags: [Str], reasoning: Bool,
                    images: Bool, window?: Int, prices?: Prices, local: Bool, fits_now?: Bool,
                    card_text?: Untrusted<Str>, structured: Structured, logprobs: Bool }
-                   // ids and specs come from the user's model table
+                   // `images` is true only when the model table explicitly declares image support;
+                   // unknown or legacy host support defaults to false. ids and specs come from the user's model table
 enum Structured { json_schema, grammar }   // and `none` (a keyword, added as ContextMode's is):
                                            // what the backend can enforce of a schema
 
 // Prompts and conversations (chapter 05, context)
 // Prompt, TrustedPrompt (values); Conversation, Mark, Pin (handles); Transcript (value); Image (value)
 type Message = { role: Role, text: Untrusted<Str>, images: [Image], tool_calls: [ToolCall], tool_call_id?: Untrusted<Str> }
+// A rendered request preserves ordered text/image parts; this transcript summary exposes images separately.
 enum Role { system, user, assistant, tool }
 type ToolCall = { id: Untrusted<Str>, name: Untrusted<Str>, arguments: Json }   // written by a model
 type ToolResult = { call_id: Untrusted<Str>, name: Untrusted<Str>, outcome: Outcome, text: Untrusted<Str> }

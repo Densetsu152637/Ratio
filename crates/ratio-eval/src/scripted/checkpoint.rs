@@ -43,6 +43,7 @@ struct FixtureState {
     wall: i64,
     no_ratio_tools: bool,
     no_typed_agent_reports: bool,
+    images: bool,
 }
 
 impl ScriptedHost {
@@ -84,6 +85,7 @@ impl ScriptedHost {
             wall: self.wall.load(Ordering::SeqCst),
             no_ratio_tools: self.no_ratio_tools.load(Ordering::SeqCst),
             no_typed_agent_reports: self.no_typed_agent_reports.load(Ordering::SeqCst),
+            images: self.images.load(Ordering::SeqCst),
         }))
     }
 
@@ -120,6 +122,7 @@ impl ScriptedHost {
             .store(snapshot.lax_decoding, Ordering::SeqCst);
         self.strict.store(snapshot.strict, Ordering::SeqCst);
         self.wall.store(snapshot.wall, Ordering::SeqCst);
+        self.images.store(snapshot.images, Ordering::SeqCst);
         self.no_ratio_tools
             .store(snapshot.no_ratio_tools, Ordering::SeqCst);
         self.no_typed_agent_reports

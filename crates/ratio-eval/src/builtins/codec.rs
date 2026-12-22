@@ -62,6 +62,12 @@ pub(super) fn base64_encode(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtErr
     let out_len = encoded_len(cx, bytes.len(), 4, 3, s.labels)?;
     let _charge = charged(cx, out_len as u64)?;
     let mut out = String::with_capacity(out_len);
+    write_base64(bytes, &mut out);
+    work::add(bytes.len() as u64);
+    text_value(cx, out, s.labels)
+}
+
+pub(crate) fn write_base64(bytes: &[u8], out: &mut String) {
     for chunk in bytes.chunks(3) {
         let n = (u32::from(chunk[0]) << 16)
             | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
@@ -73,8 +79,6 @@ pub(super) fn base64_encode(cx: &mut Cx<'_>, args: &Args) -> Result<Value, RtErr
             out.push('=');
         }
     }
-    work::add(bytes.len() as u64);
-    text_value(cx, out, s.labels)
 }
 
 fn b64_value(c: u8) -> Option<u32> {

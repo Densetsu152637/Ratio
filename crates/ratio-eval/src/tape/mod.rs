@@ -73,6 +73,8 @@
 //! Values are written by [`codec`] with their labels; a replayed value carries the union of
 //! its recorded labels and those the replaying host's source rules give it
 //! ([`Host::source_labels`]): replay can add labels, never remove them.
+//! Image inputs contribute their ordered identifiers through rendered requests. An effect
+//! answer containing an image cannot be recorded because replay cannot restore the image.
 
 mod agent_refusal;
 pub(crate) mod codec;
@@ -2776,7 +2778,17 @@ fn not_recorded<T: Send + 'static>(what: &str) -> HostFuture<Result<T, HostError
     Box::pin(async move { Err(e) })
 }
 
+fn image_host_required() -> HostError {
+    HostError::Unsupported {
+        message: "the host does not support image input for this model".to_owned(),
+    }
+}
+
 impl Host for TapeHost {
+    fn supports_images(&self, frame: &FrameCtx, model: &ModelRef) -> bool {
+        self.replaying() || self.resolved_host().supports_images(frame, model)
+    }
+
     fn generate(
         self: Arc<Self>,
         frame: FrameCtx,
@@ -2790,18 +2802,32 @@ impl Host for TapeHost {
             let args = crate::host::bridge::model_digest_args(&req);
             let portable_extract =
                 &*req.builtin == "model.extract" && loaded.portable_delegation_site(&cx.key);
-            return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
+            match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
                 Some(r) => {
                     let r = r.and_then(|v| self.checked_mechanism(&cx, req.schema.is_some(), v));
-                    self.replayed(r.map(|v| rated_response(&v)))
+                    return self.replayed(r.map(|v| rated_response(&v)));
                 }
-                None if self.lenient() && !portable_extract => {
-                    Arc::clone(&self.inner).generate(frame, cx, req)
-                }
-                None => self.required_answer_missing(&cx.key, &req.builtin),
-            };
+                None if self.lenient() && !portable_extract => {}
+                None => return self.required_answer_missing(&cx.key, &req.builtin),
+            }
         }
-        Arc::clone(self.resolved_host()).generate(frame, cx, req)
+        let inner = Arc::clone(self.resolved_host());
+        if req.rendered.has_images() {
+            if inner.supports_images(&frame, &req.model) {
+                return inner.generate_images(frame, cx, req);
+            }
+            return Box::pin(async { Err(image_host_required()) });
+        }
+        inner.generate(frame, cx, req)
+    }
+
+    fn generate_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.generate(frame, cx, req)
     }
 
     fn stream(
@@ -2810,14 +2836,24 @@ impl Host for TapeHost {
         cx: EffectCtx,
         req: ModelRequest,
     ) -> Box<dyn crate::host::ModelStream> {
+        let forward = |frame, cx, req: ModelRequest| -> Box<dyn crate::host::ModelStream> {
+            let inner = Arc::clone(self.resolved_host());
+            if req.rendered.has_images() {
+                if inner.supports_images(&frame, &req.model) {
+                    return inner.stream_images(frame, cx, req);
+                }
+                return Box::new(crate::host::Refused(Some(image_host_required())));
+            }
+            inner.stream(frame, cx, req)
+        };
         if !self.replaying() {
-            return Arc::clone(self.resolved_host()).stream(frame, cx, req);
+            return forward(frame, cx, req);
         }
         let args = crate::host::bridge::model_digest_args(&req);
         let taped = match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
             Some(Ok(v)) => crate::driver::read_stream_record(&v),
             Some(Err(e)) => Ok((Vec::new(), Err(e), crate::host::Usage::default())),
-            None if self.lenient() => return Arc::clone(&self.inner).stream(frame, cx, req),
+            None if self.lenient() => return forward(frame, cx, req),
             None => Err(format!("the tape has no stream for `{}`", cx.key)),
         };
         match taped {
@@ -2842,6 +2878,15 @@ impl Host for TapeHost {
                 })))
             }
         }
+    }
+
+    fn stream_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        req: ModelRequest,
+    ) -> Box<dyn crate::host::ModelStream> {
+        self.stream(frame, cx, req)
     }
 
     fn embed(
@@ -2872,7 +2917,7 @@ impl Host for TapeHost {
         if !self.replaying() {
             // Recorded: a program's count as its `count` entry (by the scheduler, like every
             // input-bearing effect); admission's own never (its input is on `admit`).
-            return Arc::clone(self.resolved_host()).count_tokens(frame, cx, model, what);
+            return self.forward_count(frame, cx, model, what);
         }
         // In replay admission takes its recorded input and never counts: a count without an
         // effect reaching the tape is a divergence.
@@ -2896,11 +2941,19 @@ impl Host for TapeHost {
                 not_recorded("model.count_tokens")
             }
             Some(Err(e)) => self.replayed(Err(e)),
-            None if self.lenient() => {
-                Arc::clone(&self.inner).count_tokens(frame, Some(cx), model, what)
-            }
+            None if self.lenient() => self.forward_count(frame, Some(cx), model, what),
             None => not_recorded("model.count_tokens"),
         }
+    }
+
+    fn count_image_tokens(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        self.count_tokens(frame, cx, model, what)
     }
 
     fn resolve_model(&self, frame: &FrameCtx, model: &ModelRef) -> Result<ModelCard, HostError> {
@@ -2967,16 +3020,37 @@ impl Host for TapeHost {
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         if self.replaying() {
             let args = chat_args(conv, &req);
-            return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
+            match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
                 Some(r) => {
                     let r = r.and_then(|v| self.checked_mechanism(&cx, req.schema.is_some(), v));
-                    self.replayed(r.map(|v| crate::host::bridge::value_response(&v)))
+                    return self.replayed(r.map(|v| crate::host::bridge::value_response(&v)));
                 }
-                None if self.lenient() => Arc::clone(&self.inner).chat(frame, cx, conv, req),
-                None => not_recorded(&req.builtin),
-            };
+                None if !self.lenient() => return not_recorded(&req.builtin),
+                None => {}
+            }
         }
-        Arc::clone(self.resolved_host()).chat(frame, cx, conv, req)
+        let inner = Arc::clone(self.resolved_host());
+        if req.instructions.as_ref().is_some_and(|r| r.has_images()) {
+            if req
+                .model
+                .as_ref()
+                .is_some_and(|m| inner.supports_images(&frame, m))
+            {
+                return inner.chat_images(frame, cx, conv, req);
+            }
+            return Box::pin(async { Err(image_host_required()) });
+        }
+        inner.chat(frame, cx, conv, req)
+    }
+
+    fn chat_images(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        conv: ConvId,
+        req: ChatRequest,
+    ) -> HostFuture<Result<ModelResponse, HostError>> {
+        self.chat(frame, cx, conv, req)
     }
 
     fn open_frame(&self, parent: &FrameCtx, child: &FrameCtx) -> Result<(), HostError> {
@@ -3397,6 +3471,23 @@ fn digest_args(req: &EffectRequest, key: &[u8; 32]) -> (String, Vec<(Arc<str>, V
 }
 
 impl TapeHost {
+    fn forward_count(
+        &self,
+        frame: FrameCtx,
+        cx: Option<EffectCtx>,
+        model: ModelRef,
+        what: Countable,
+    ) -> HostFuture<Result<TokenCount, HostError>> {
+        let inner = Arc::clone(self.resolved_host());
+        if matches!(&what, Countable::Rendered(r) if r.has_images()) {
+            if inner.supports_images(&frame, &model) {
+                return inner.count_image_tokens(frame, cx, model, what);
+            }
+            return Box::pin(async { Err(image_host_required()) });
+        }
+        inner.count_tokens(frame, cx, model, what)
+    }
+
     /// A replayed model answer's mechanism, checked against the rebuilt request: a
     /// claim for a request that sent no schema, or a mechanism this library does not know, is a
     /// divergence at the key.
@@ -3855,6 +3946,19 @@ impl Tape for TapeHost {
         ];
         let stored = match result {
             Ok(v) => {
+                let scrubbed = if builtin == "session.turn"
+                    && !req
+                        .frame
+                        .scope
+                        .sees
+                        .has(crate::frame::SeesItem::Attachments)
+                {
+                    crate::args::hidden_turn_attachments(&crate::heap::Heap::unmetered(), v)
+                        .map_err(|_| "could not hide attachments in the session turn".to_owned())?
+                } else {
+                    None
+                };
+                let v = scrubbed.as_ref().unwrap_or(v);
                 // An answer that cannot be written fails the turn: an entry left out would
                 // only be found missing by a replay.
                 let program = self.program_of();
