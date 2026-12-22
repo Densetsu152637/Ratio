@@ -8,16 +8,11 @@ fn json(text: &str) -> Value {
 }
 
 #[test]
-fn members_keep_document_order_with_duplicate_and_escaped_keys() {
+fn a_repeated_key_keeps_its_first_place_and_its_last_value() {
     let value = json(r#"{"path":"a","pa\u0074h":"b","q\"k":1,"n":null}"#);
     assert_eq!(
         value.json_members(),
-        Some(vec![
-            ("path", Some("a")),
-            ("path", Some("b")),
-            ("q\"k", None),
-            ("n", None),
-        ])
+        Some(vec![("path", Some("b")), ("q\"k", None), ("n", None),])
     );
 }
 
