@@ -2336,6 +2336,12 @@ eval/defer-order.ratio@2/3 tokens=d5eaefbf2f7f3e53 tree=dbac7ddc25c0655f dump=70
   parse L0014 Span { start: 67, end: 67, line: 2, col: 29, end_line: 2, end_col: 29 } `{` is never closed
   parse L0014 Span { start: 242, end: 242, line: 10, col: 15, end_line: 10, end_col: 15 } `{` is never closed
   parse L0014 Span { start: 254, end: 254, line: 11, col: 11, end_line: 11, end_col: 11 } `{` is never closed
+eval/delegation-slot.ratio tokens=a722fa17a1a8186f tree=b445169c68db8342 dump=38dac7cec5bb55ae print=bb76de0ac867bf31
+eval/delegation-slot.ratio@1/3 tokens=d87175d37348ef57 tree=c144692ff7ac16e8 dump=04fc3fb6ec6800c4 print=c03ffb8a6f09aeb5
+  lex L0014 Span { start: 72, end: 72, line: 4, col: 19, end_line: 4, end_col: 19 } `{` is never closed
+  parse L0014 Span { start: 72, end: 72, line: 4, col: 19, end_line: 4, end_col: 19 } `{` is never closed
+eval/delegation-slot.ratio@2/3 tokens=ed71998cee7271ce tree=140f6fb827d3672e dump=021c2a64b371ed32 print=5d7aabd85b8d6c66
+  parse P0001 Span { start: 169, end: 169, line: 6, col: 8, end_line: 6, end_col: 8 } expected `:`, found the end of the line
 eval/durations-and-money.ratio tokens=32c7db765f0511d5 tree=9f85df1caa6c90b2 dump=8d9b0d67ae2cb539 print=2a7362d9f8ec87d3
 eval/durations-and-money.ratio@1/3 tokens=b34ec08986297a07 tree=4c51c51102c10217 dump=e414f12bac978ba4 print=28313939affefb7a
   parse P0001 Span { start: 69, end: 69, line: 2, col: 13, end_line: 2, end_col: 13 } expected a type, found the end of the file
@@ -4298,6 +4304,14 @@ syntax/parse-prompts.ratio@2/3 tokens=9b18457159e15be7 tree=b96b6e0d0c054e3a dum
   lex L0014 Span { start: 72, end: 72, line: 3, col: 52, end_line: 3, end_col: 52 } `{` is never closed
   parse L0014 Span { start: 72, end: 72, line: 3, col: 52, end_line: 3, end_col: 52 } `{` is never closed
   parse P0001 Span { start: 688, end: 692, line: 25, col: 30, end_line: 25, end_col: 34 } expected `;`, a line end or `}`, found `prio`
+syntax/parse-protocol-slot.ratio tokens=4806a256a1df4173 tree=93699b3479d88d9d dump=3cf2220c4b2a0c9a print=a5a23ef755b6c5e8
+syntax/parse-protocol-slot.ratio@1/3 tokens=79cfb7af707bae30 tree=f4d09b9082a64107 dump=a6fa309a4bc144db print=cbf29ce484222325
+  lex L0014 Span { start: 57, end: 57, line: 4, col: 17, end_line: 4, end_col: 17 } `(` is never closed
+  lex L0014 Span { start: 39, end: 39, line: 3, col: 19, end_line: 3, end_col: 19 } `{` is never closed
+  parse L0014 Span { start: 39, end: 39, line: 3, col: 19, end_line: 3, end_col: 19 } `{` is never closed
+  parse L0014 Span { start: 57, end: 57, line: 4, col: 17, end_line: 4, end_col: 17 } `(` is never closed
+syntax/parse-protocol-slot.ratio@2/3 tokens=dd260d0c7ccf6e6f tree=95b656bd594a44a3 dump=019d14392a68f428 print=29ca92f96da82bbb
+  parse P0001 Span { start: 144, end: 144, line: 7, col: 43, end_line: 7, end_col: 43 } expected `{` starting a block, found the end of the file
 syntax/parse-statements.ratio tokens=3d9de9c5fe6910b2 tree=fc734242e02e76ae dump=117c2df2fac9d402 print=72416ff7779a7ae0
 syntax/parse-statements.ratio@1/3 tokens=caf4b58e740bba4e tree=c9c6e861c54efac1 dump=6bd6026cbea7377e print=3b3b93a2098ee514
   lex L0014 Span { start: 119, end: 119, line: 8, col: 7, end_line: 8, end_col: 7 } `[` is never closed
@@ -5867,6 +5881,25 @@ types/records.ratio@1/3 tokens=dce71e7c2ccb4822 tree=14e98a0d8b539b1a dump=ba103
 types/records.ratio@2/3 tokens=d4b01c48314552c9 tree=7c104a82b95ecf68 dump=f36b2331dbe26529 print=e14e7f9cdf1393b3
   lex L0014 Span { start: 309, end: 309, line: 18, col: 22, end_line: 18, end_col: 22 } `{` is never closed
   parse L0014 Span { start: 309, end: 309, line: 18, col: 22, end_line: 18, end_col: 22 } `{` is never closed
+types/slot-implements.ratio tokens=32c73dccf5c2cd99 tree=da31c3b2f5c29925 dump=9e4a87f89a8371ef print=c8b2b532f02099f8
+types/slot-implements.ratio@1/3 tokens=5aea82b3a160bccd tree=bd3f30f4a2f95264 dump=04fc3fb6ec6800c4 print=c03ffb8a6f09aeb5
+  lex L0014 Span { start: 65, end: 65, line: 4, col: 19, end_line: 4, end_col: 19 } `{` is never closed
+  parse L0014 Span { start: 65, end: 65, line: 4, col: 19, end_line: 4, end_col: 19 } `{` is never closed
+types/slot-implements.ratio@2/3 tokens=24b6b8dd30520704 tree=e273275ac4f2fa1b dump=c32112c5caa10eeb print=0e9a2973d942e563
+  parse P0001 Span { start: 162, end: 162, line: 6, col: 12, end_line: 6, end_col: 12 } expected `:`, found the end of the line
+types/slot-incompatible.ratio tokens=53730b4b707e881b tree=be51da6f421aa7d0 dump=0b1a7c108fa5b116 print=b9822f58b6bca22f
+types/slot-incompatible.ratio@1/3 tokens=d7736a78b5998e6b tree=ba63923549911908 dump=04fc3fb6ec6800c4 print=c03ffb8a6f09aeb5
+  parse P0001 Span { start: 72, end: 72, line: 4, col: 10, end_line: 4, end_col: 10 } expected a protocol name, found the end of the line
+types/slot-incompatible.ratio@2/3 tokens=aa3fe70491b07e28 tree=8b4b7119be7bc59e dump=4c1318a979a9ee92 print=e693d989d3d6c82c
+  lex L0014 Span { start: 137, end: 137, line: 5, col: 19, end_line: 5, end_col: 19 } `(` is never closed
+  parse L0014 Span { start: 137, end: 137, line: 5, col: 19, end_line: 5, end_col: 19 } `(` is never closed
+types/slot-needs-canary.ratio tokens=88beac6a95aea18c tree=a36f1981b50d9cde dump=57894a60c43a6b22 print=dd3a65329577d550
+types/slot-needs-canary.ratio@1/3 tokens=e16dec8d24297424 tree=50ec6917aba17438 dump=a6fa309a4bc144db print=cbf29ce484222325
+  lex L0014 Span { start: 55, end: 55, line: 3, col: 19, end_line: 3, end_col: 19 } `{` is never closed
+  parse L0014 Span { start: 55, end: 55, line: 3, col: 19, end_line: 3, end_col: 19 } `{` is never closed
+  parse P0001 Span { start: 57, end: 61, line: 3, col: 21, end_line: 3, end_col: 25 } expected one harness declaration in the protocol, found `harn`
+types/slot-needs-canary.ratio@2/3 tokens=ed28ca904d6ef5cb tree=283ad8e79d034ab1 dump=e9667e45dc8f952a print=9fbbf9dffa875399
+  parse P0001 Span { start: 123, end: 123, line: 4, col: 31, end_line: 4, end_col: 31 } expected `{` starting a block, found the end of the file
 types/subtyping.ratio tokens=9785ca75b50227d2 tree=6b0321f24ebe561c dump=fdbef2623fb84d7d print=004279172e9a16ed
 types/subtyping.ratio@1/3 tokens=f01aeaaaf2a2dbb2 tree=a71bb0a9fcaf24a7 dump=8a0607e36abfae1f print=b24d24630ec3ca40
   lex L0014 Span { start: 336, end: 336, line: 28, col: 10, end_line: 28, end_col: 10 } `{` is never closed
