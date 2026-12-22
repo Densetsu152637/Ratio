@@ -239,6 +239,18 @@ arguments. The guard refuses (`Invalid`) any request that would still hand a hos
 value, in an argument or anywhere in the data of one. A request digest covers a rendered prompt
 by its canonical text.
 
+### Streaming tape recording
+
+`TapeHost::record_to` sends each line to a `TapeSink` as the evaluation records it. The sink
+must accept complete lines durably and in order. A host gets the header first, write-ahead
+lines before host effects and blobs before entries that name them. A failed append stops
+streaming while the in-memory record continues. The host must record that failure so it
+can rule out resuming from the incomplete journal after a restart. `resumable()` is true
+only while an intact, non-headless prefix is available from that sink.
+
+`tape::verify_prefix` validates a version-10 journal cut with the same per-line checks as
+whole replay and lists the effects whose answers or final outcomes have yet to be recorded.
+
 ### Typed agent report operations (host API version 9)
 
 Hosts opt in with `offers_typed_agent_reports()`. The engine uses the same permissions and
@@ -254,6 +266,12 @@ mode, sees and budget. The engine intersects a profile and spawn options with th
   `violations` to the submitting agent as validation feedback before awaiting the next
   submission. Match the task to the schema from its spawn and enforce its repair limit.
   A repair request must never spawn another task.
+
+`agents.reports_available` exposes the host capability and records the decision for replay.
+The portable `agents.delegate_report` form uses typed delegation when available. For an
+unavailable typed host, it uses `agents.delegate` with the same spawn options and passes the
+successful plain report to `model.extract` as untrusted input. The fallback's model request
+is subject to the same frame, including its location and model-call budget.
 
 The interpreter decodes every submission using the report type's refinements and raises
 `SchemaMismatch` when the last allowed submission is invalid. It withholds feedback on
@@ -482,6 +500,11 @@ little-endian bytes) and the scorer's with `ratio::suite::scorer_seed(task)`, wh
   `Replay` error naming the key. `TAPE_VERSION` 7 (slice X) adds the `select` event, a `model.examples`' (or `model.examples_framed`'s) choice under the call's key: `{ pool, n, chosen: [index, …] }`, `pool` the BLAKE3 digest of the pool chosen from (64 hex digits), `n` its size (1 to 10,000) and `chosen` the indexes taken, in the order rendered (at most 16, distinct, each below `n`). On load any other shape and a key named twice are refused; in replay the call recomputes the choice from the recorded embeddings and a difference, or no event, is a `Replay` error naming the key. `TAPE_VERSION` 8 changes the entry of a plain `model.chat`: it holds the host's reply facts, `{ text, usage: { input, output, cost }, finish, model }` with `finish` one of `stop`, `length` or `cancelled`, not the program's `ModelReply`; live and replay both build the `ModelReply` from those facts, so a replay returns the same usage and finish, and an entry that is plain text (version 7) is read as that text with zero usage and `stop`. A tape of any other version, a version 7 tape included, is refused by its version. `TAPE_VERSION` 9 (`HOST_API_VERSION` 5) records a model's tool calls and their results: a plain `model.chat` entry gains `tool_calls: [{ id, name, arguments }]` (the arguments as labelled JSON text) when the reply has some, and `finish` may be `tool_calls`; a typed `tools.dispatch`, `tools.dispatch_all` or `tools.refuse` answer is taped as the host gave it, `{ tool_results: [{ call_id, name, outcome, by?, hook?, reason?, text }] }`, and live and replay both build the program's `ToolResult`s from it. Version 9 only adds to version 8's entries, so a version 8 tape still reads and replays; any other version is refused by its version. `TAPE_VERSION` 10 (R-LOOP) writes an enum value in a host answer (one built with `Prepared::enum_value`) by its enum's and its variant's names, `["e", "<Enum>", "<variant>"]`, with the payload record after them for a variant that has one, and replay rebuilds it in the replaying program (an enum or variant the program lacks, or a payload the variant does not declare, is a `Replay` error); a recording that cannot write an answer fails the turn rather than leaving its entry out, which only a replay would find missing. Request and output digests are unchanged. A version 9 reader refuses such a tape, so the version moves; versions 8 and 9 hold no enum value and still read and replay. Version 10 is also the version of resume by replay (R-27), the two landing in it together. Stage 27 slice S1 (`TAPE_VERSION` stays 10) settles every line resume by replay needs, before 1.0 freezes the format: the write-ahead `issue` event (`{ key, b }`, `b` the built-in's name, 1 to 256 bytes of letters, digits, `_` and `.`) recorded immediately before every input-bearing call that has no admission (an operation, `session.ask` included; an approval or `declassify`; a program's count), the `timer` event (`{ branch, scope, us }`) at every `with timeout` scope entry, the `sleep` event (`{ branch, effects, steps, us }`) at every sleep or retry backoff, and the lines a resumed turn writes: `resume` (`{ us }`), `interrupted` (`{ key, how }`, `how` one of `answered`, `failed` and `reissued`), `honoured` (`{ key }`) and the `ended` outcome `interrupted` (chapter 01, *The turn sequence*, gives their rules); `us` is microseconds since the turn started, never decreasing. On load every entry but a `cache` one must follow its call's `admit` or `issue`. Versions 8 and 9 still read and replay; a version 10 line in one of them is refused; `RESUMES_TAPE_VERSIONS` (`[10]`) lists the versions a turn can be resumed from. It is separate from
   `IR_VERSION`: a tape is replayable only when both match, because its keys come from the IR and
   its encoding from the tape format.
+  WF-R/CORE adds the v10 `agent_refuse` event, with fields in order `{ key, limiter }`: the
+  canonical base effect key and the exact limiting frame path. It is written only when an
+  enclosing `max_agents` cap refuses an agent start, with no reservation or host operation.
+  This is additive within v10; readers with the event continue to read earlier v10 tapes,
+  while older v10 readers may reject a tape containing it.
 - **What Imperium records.** Every pin (`harness_changed`) records the `ratio-lang` version and
   `IR_VERSION` with the hashes, and every tape's header records the `ratio-lang` version,
   `IR_VERSION` and `TAPE_VERSION`. After a bump that changes `IR_VERSION`, every pinned package

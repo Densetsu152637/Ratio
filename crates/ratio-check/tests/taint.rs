@@ -605,6 +605,7 @@ fn every_annotated_built_in_is_refused_as_a_value_or_covered() {
         refused,
         [
             "agents.delegate_as",
+            "agents.delegate_report",
             "agents.join_as",
             "agents.spawn_as",
             "as_task",
