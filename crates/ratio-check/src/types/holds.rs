@@ -179,6 +179,33 @@ impl Types {
         false
     }
 
+    /// Whether this is the prelude's `Locked` enum, through an `Untrusted` wrapper too.
+    pub(crate) fn is_locked(&self, t: TypeId) -> bool {
+        self.locked_enum
+            .is_some_and(|id| self.as_enum(t) == Some(id))
+    }
+
+    /// Whether `t` is or contains a genuine `Locked`, including in enum payloads.
+    /// Fails closed when out of budget.
+    pub(crate) fn holds_locked(&mut self, t: TypeId) -> bool {
+        let mut seen = HashSet::new();
+        let mut work = vec![t];
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            if !self.burn() || self.is_locked(x) {
+                return true;
+            }
+            if let Some(id) = self.as_enum(x) {
+                self.push_payloads(x, id, &mut work);
+            } else {
+                work.extend(self.parts(x).into_iter().map(|(p, _)| p));
+            }
+        }
+        false
+    }
+
     /// Whether `t` is or holds a `Quote` anywhere (an enum's payloads included). Fails closed:
     /// out of budget, `true`.
     pub fn holds_quote(&mut self, t: TypeId) -> bool {

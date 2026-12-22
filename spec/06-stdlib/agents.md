@@ -67,3 +67,19 @@ recorded submissions without spawning, requesting repairs or collecting again.
 | `agents.knowledge` | `(query: Str? = none) -> [KnowledgeCard]` | The session's knowledge agents' cards, best match first (`list_knowledge_agents`); topics and sources are untrusted | `Denied` | `tool:list_knowledge_agents` |
 | `agents.keep_as_knowledge` | `(task: Task<Report>, topic: Str) -> KnowledgeCard` | Promotes an idle, read-only subagent (`keep_as_knowledge`) | `Invalid` (not promotable, with the reason), `Denied` | `delegate`, `tool:keep_as_knowledge` |
 | `agents.retire_knowledge` | `(task: Task<Report>) -> ()` | Retires a knowledge agent | `NotFound` | `delegate`, `tool:keep_as_knowledge` |
+
+## Recovering interrupted delegation answers
+
+The tape reconciliation module matches durable host evidence for interrupted
+agents.spawn and agents.join calls. Match the host session and turn, full effect key,
+write-ahead sequence number, operation and rebuilt request digest. Successive
+attempts at the same effect key have different write-ahead sequence numbers.
+
+Pass a consistent journal view covering every candidate for that attempt. A spawn
+answer requires an established task identity. A join answer requires the original
+result and labels. Current task status cannot establish the result of an earlier
+join. The host must check current access before supplying a committed answer.
+Missing, incomplete and conflicting records leave the interruption unresolved.
+
+Deliver a recovered answer only after the replay barrier and deferred cancellations.
+The matcher never invokes the host, grants permission or changes the tape format.

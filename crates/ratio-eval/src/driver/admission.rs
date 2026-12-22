@@ -6,16 +6,19 @@ use std::sync::Arc;
 use ratio_ir::Loc;
 
 use super::Blocked::{self, Refusal, Wait};
+use super::resume_reissue::complete_interrupted_holds;
 use super::{
     Scheduler, TaskId, embed_calls, is_compaction, model_floor, model_max_tokens, model_ref,
     sub_key,
 };
 use crate::error::{Class as ErrClass, RtError};
+use crate::frame::ledger::FloorBlocked;
 use crate::frame::{
     Admission, Amounts, BudgetKind, FrameCtx, MIN_REPLY_TOKENS, ModelCall, NodeId, Reservation,
 };
 use crate::host::bridge::Call;
 use crate::host::{EffectKey, Host};
+use crate::machine::EffectRequest;
 use crate::model::CapNode;
 use crate::tape::{Decision, Event, Tape};
 
@@ -46,6 +49,12 @@ fn replayed_calls(call: &Call) -> Option<u64> {
     }
 }
 
+/// Admission either permits a call to continue or hands off an open prefix attempt.
+pub(super) enum AdmittedReservations {
+    Ready(Vec<Reservation>),
+    Interrupted(Vec<(String, Reservation)>),
+}
+
 impl Scheduler {
     /// Admits a call by reservation (live), or takes the recorded decision (replay). A model
     /// request gets its effective `max_tokens`; a tool call that makes `n` calls
@@ -58,7 +67,7 @@ impl Scheduler {
         call: &mut Call,
         input: u64,
         cap: Option<&CapNode>,
-    ) -> Result<Vec<Reservation>, Blocked> {
+    ) -> Result<AdmittedReservations, Blocked> {
         // Only a model call (`generate`) is a cascade's attempt.
         let cap = cap.filter(|_| matches!(call, Call::Model(_)));
         let a = Admit {
@@ -70,7 +79,7 @@ impl Scheduler {
         if let Some(t) = self.tape.as_ref().filter(|t| t.replaying()) {
             return self.admit_replayed(t.as_ref(), &a, call);
         }
-        match call {
+        let reservations = match call {
             Call::Tool(_, n) => self.admit_tools(&a, *n),
             // An embedding is ⌈n / 16⌉ model calls (chapter 06, `model.embed`), each admitted
             // for its share of the input and one output token. A compaction (`context.compact`,
@@ -84,7 +93,8 @@ impl Scheduler {
             | Call::Unknown(_)
             | Call::StreamNext
             | Call::StreamCancel => Ok(Vec::new()),
-        }
+        }?;
+        Ok(AdmittedReservations::Ready(reservations))
     }
 
     // ---- replay: the recorded decisions ----
@@ -94,17 +104,201 @@ impl Scheduler {
         t: &dyn Tape,
         a: &Admit<'_>,
         call: &mut Call,
-    ) -> Result<Vec<Reservation>, Blocked> {
-        // A cascade's node is opened by its first call: its recorded opening must be the
-        // one this program asks for.
+    ) -> Result<AdmittedReservations, Blocked> {
+        let key = a.key.to_string();
+        if t.resuming() {
+            t.consume_prefix_admission(&key);
+        }
+        let answered = !t.resuming() || t.prefix_has_entry(&key);
+        let refused = t.resuming() && t.prefix_refused(&key);
+        let open = t.resuming() && t.prefix_is_open(&key);
+        // An absent opening belongs to a live admission after the barrier.
         if let Some(cap) = a.cap
             && cap.name().is_none()
+            && (answered || refused || open || t.cap(&key).is_some())
         {
             self.replay_open_cap(t, a, cap).map_err(Refusal)?;
         }
         let Some(n) = replayed_calls(call) else {
-            return Ok(Vec::new());
+            return Ok(if open {
+                AdmittedReservations::Interrupted(Vec::new())
+            } else {
+                AdmittedReservations::Ready(Vec::new())
+            });
         };
+        self.replay_earlier_charges(t, a, open || (!answered && !refused))
+            .map_err(Refusal)?;
+        if !answered && !refused && !open {
+            return Ok(AdmittedReservations::Ready(Vec::new()));
+        }
+        if open && t.prefix_admitted_count(&key) as u64 > n {
+            return Err(Refusal(self.diverged(
+                a.id,
+                &format!("the tape admits too many reservations for `{key}`"),
+                Loc::default(),
+            )));
+        }
+        if open {
+            self.replay_open_holds(t, a, call, n)
+                .map(AdmittedReservations::Interrupted)
+                .map_err(Refusal)
+        } else {
+            self.replay_holds(t, a, call, n)
+                .map(AdmittedReservations::Ready)
+        }
+    }
+
+    /// Unwinds a recorded cancellation after accounting for an already closed call.
+    pub(super) fn deliver_closed_replay_call(&mut self, id: TaskId, request: &EffectRequest) {
+        if let Err(error) = self.replay_closed_cancelled_admission(id, request) {
+            self.resume(id, Err(error));
+            return;
+        }
+        self.deliver_replay(id);
+    }
+
+    fn replay_closed_cancelled_admission(
+        &self,
+        id: TaskId,
+        request: &EffectRequest,
+    ) -> Result<(), RtError> {
+        let Some(tape) = self.tape.as_ref().filter(|tape| tape.resuming()) else {
+            return Ok(());
+        };
+        let key = request.key();
+        let name = key.to_string();
+        let outcome = tape.prefix_end_outcome(&name);
+        let missing_terminal = if tape.prefix_has_entry(&name) {
+            tape.consume_prefix_discarded_answer(request)
+                .map_err(|message| self.diverged(id, &message, request.loc))?
+        } else {
+            None
+        };
+        let mut call = crate::host::bridge::classify(request);
+        tape.consume_prefix_admission(&name);
+        if let Some(event) = crate::tape::issue_event(&key, &call) {
+            tape.consume_prefix_event(&event);
+        }
+        tape.check_ended(&key)
+            .map_err(|message| self.diverged(id, &message, request.loc))?;
+        let cap = request
+            .model
+            .as_ref()
+            .and_then(|spec| spec.cap.as_deref())
+            .filter(|_| matches!(call, Call::Model(_)));
+        let admission = Admit {
+            id,
+            key: &key,
+            frame: &request.frame,
+            cap,
+        };
+        if let Some(cap) = cap
+            && cap.name().is_none()
+            && tape.cap(&name).is_some()
+        {
+            self.replay_open_cap(tape.as_ref(), &admission, cap)?;
+        }
+        self.replay_earlier_charges(tape.as_ref(), &admission, true)?;
+        if let Some(ended) = missing_terminal {
+            // The switch appends the terminal event for the already verified answer.
+            // The cancelled task never receives the answer and never runs the call again.
+            self.record(ended);
+        }
+        if outcome.as_deref() == Some("interrupted")
+            && let Some(count) = replayed_calls(&call)
+        {
+            // Ended was durable before this cut, but some or all of its completions
+            // may have been lost. Settle only those still owed in the switch buffer.
+            let reservations =
+                self.replay_open_holds(tape.as_ref(), &admission, &mut call, count)?;
+            complete_interrupted_holds(&request.frame.ledgers, reservations, |event| {
+                self.record(event);
+            })
+            .map_err(|error| {
+                self.diverged(
+                    id,
+                    &format!("cannot complete the tape's interrupted effect `{name}`: {error:?}"),
+                    request.loc,
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    fn replay_earlier_charges(
+        &self,
+        tape: &dyn Tape,
+        admission: &Admit<'_>,
+        include_latest: bool,
+    ) -> Result<(), RtError> {
+        let hold_on = admission
+            .cap
+            .and_then(CapNode::node)
+            .unwrap_or(admission.frame.node);
+        let ledgers = &admission.frame.ledgers;
+        for (key, actual) in tape.replayed_charges(&admission.key.to_string(), include_latest) {
+            if actual == Amounts::default() {
+                continue;
+            }
+            let error = || {
+                self.diverged(
+                    admission.id,
+                    &format!("the tape's completed reservation of `{key}` cannot be charged"),
+                    Loc::default(),
+                )
+            };
+            let reservation = ledgers.hold(hold_on, actual, None).ok_or_else(error)?;
+            ledgers
+                .complete(&reservation, actual)
+                .map_err(|_| error())?;
+        }
+        Ok(())
+    }
+
+    fn replay_open_holds(
+        &self,
+        t: &dyn Tape,
+        a: &Admit<'_>,
+        call: &mut Call,
+        n: u64,
+    ) -> Result<Vec<(String, Reservation)>, RtError> {
+        let hold_on = a.cap.and_then(CapNode::node).unwrap_or(a.frame.node);
+        let mut held = Vec::new();
+        for index in 0..n {
+            let key = a.sub_key(index);
+            let reservation = if t.prefix_held(&key) {
+                self.replay_hold(t, a, call, hold_on, index).map(Some)
+            } else if t.prefix_completed(&key).is_some()
+                && matches!(t.admission_named(&key), Some(Decision::Admit(_)))
+            {
+                // Its charge was already restored. Recover the admission identity and
+                // effective max_tokens without recreating its reservation.
+                self.replay_admission_max(t, a, call, &key, index)
+                    .map(|_| None)
+            } else {
+                continue;
+            };
+            match reservation {
+                Ok(Some(reservation)) => held.push((key, reservation)),
+                Ok(None) => {}
+                Err(error) => {
+                    for (_, reservation) in held {
+                        let _ = a.frame.ledgers.cancel(&reservation);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(held)
+    }
+
+    fn replay_holds(
+        &self,
+        t: &dyn Tape,
+        a: &Admit<'_>,
+        call: &mut Call,
+        n: u64,
+    ) -> Result<Vec<Reservation>, Blocked> {
         // The replay holds what the recording held, and (`complete`) charges what it
         // charged, so its ledgers are the recording's at every point. A cascade's attempt
         // holds on its node (and so its ancestors), as recorded.
@@ -117,7 +311,7 @@ impl Scheduler {
                 }
                 Err(fail) => {
                     // The calls admitted before it are given back, as recorded.
-                    self.give_back_replayed(a, &held);
+                    Self::give_back_replayed(t, a, &held);
                     Err(Refusal(fail))
                 }
             }
@@ -163,29 +357,50 @@ impl Scheduler {
         hold_on: NodeId,
         i: u64,
     ) -> Result<Reservation, RtError> {
+        let key = a.sub_key(i);
+        let max = self.replay_admission_max(t, a, call, &key, i)?;
+        t.held_named(&key)
+            .and_then(|held| a.frame.ledgers.hold(hold_on, held, max))
+            .ok_or_else(|| {
+                self.diverged(
+                    a.id,
+                    &format!("the tape's admission of `{key}` cannot be held"),
+                    Loc::default(),
+                )
+            })
+    }
+
+    /// Checks the recorded admission and restores its effective max without holding budget.
+    fn replay_admission_max(
+        &self,
+        t: &dyn Tape,
+        a: &Admit<'_>,
+        call: &mut Call,
+        key: &str,
+        index: u64,
+    ) -> Result<Option<u64>, RtError> {
         let loc = Loc::default();
-        let k = a.sub_key(i);
         // The admission must name the ledgers it holds on (the load checks it too): a
         // cascade's attempt its node, since a tape that admitted it in the frame alone
         // would lift the node's caps; any other call its own frame.
         let node = a.cap.and_then(CapNode::name);
         let own = node.as_deref().unwrap_or(&*a.key.frame);
-        let named = t.admitted_in(&k);
-        match t.admission_named(&k) {
+        let named = t.admitted_in(key);
+        match t.admission_named(key) {
             Some(_) if named.as_deref() != Some(own) => Err(self.diverged(
                 a.id,
                 &if node.is_some() {
-                    format!("the tape does not admit `{k}` against its cascade node `{own}`")
+                    format!("the tape does not admit `{key}` against its cascade node `{own}`")
                 } else {
-                    format!("the tape admits `{k}` outside its frame `{own}`")
+                    format!("the tape admits `{key}` outside its frame `{own}`")
                 },
                 loc,
             )),
-            Some(Decision::Admit(_)) if i == 0 && self.card_differs(t, &k, a.frame, call) => {
+            Some(Decision::Admit(_)) if index == 0 && self.card_differs(t, key, a.frame, call) => {
                 Err(self.diverged(
                     a.id,
                     &format!(
-                        "the decoding capabilities of the model card admitted at `{k}` \
+                        "the decoding capabilities of the model card admitted at `{key}` \
                          differ from the tape's"
                     ),
                     loc,
@@ -195,36 +410,44 @@ impl Scheduler {
                 if let Some(slot) = model_max_tokens(call) {
                     *slot = max;
                 }
-                t.held_named(&k)
-                    .and_then(|h| a.frame.ledgers.hold(hold_on, h, max))
-                    .ok_or_else(|| {
-                        self.diverged(
-                            a.id,
-                            &format!("the tape's admission of `{k}` cannot be held"),
-                            loc,
-                        )
-                    })
+                Ok(max)
             }
             Some(Decision::Refuse(which)) => {
                 let mut e = self.budget(a.id, which, a.frame.node, loc);
                 if let Some(cap) = a.cap
-                    && t.cap_refused(&k)
+                    && t.cap_refused(key)
                 {
                     cap.set_refused();
                     e.class = ErrClass::Catchable;
                 }
                 Err(e)
             }
-            None => Err(self.diverged(a.id, &format!("the tape has no admission for `{k}`"), loc)),
+            None => {
+                Err(self.diverged(a.id, &format!("the tape has no admission for `{key}`"), loc))
+            }
         }
     }
 
     /// Completes, charging nothing more than recorded, what a replay held before a later
     /// admission of the same call failed.
-    fn give_back_replayed(&self, a: &Admit<'_>, held: &[Reservation]) {
+    fn give_back_replayed(t: &dyn Tape, a: &Admit<'_>, held: &[Reservation]) {
         for (j, r) in held.iter().enumerate() {
-            let charge = self.charged(&a.sub_key(j as u64), Amounts::default());
+            let key = a.sub_key(j as u64);
+            let missing = t.resuming() && t.prefix_held(&key);
+            let charge = if missing {
+                // A more recent admission can have no give-back yet even though the
+                // same subkey has a completion from the lost attempt.
+                Amounts::default()
+            } else {
+                t.completed_named(&key).unwrap_or_default()
+            };
             let _ = a.frame.ledgers.complete(r, charge);
+            if missing {
+                t.record(Event::Complete {
+                    key,
+                    actual: Amounts::default().into(),
+                });
+            }
         }
     }
 
@@ -305,31 +528,46 @@ impl Scheduler {
             .resolve_model(a.frame, &name)
             .map_err(|e| Refusal(self.rt(a.id, e, loc)))?
             .card;
-        (0..calls).try_fold(Vec::new(), |mut held, i| {
-            let k = a.sub_key(i);
-            let mc = ModelCall {
-                input: input.div_ceil(calls),
-                max_tokens: Some(1),
-                card,
-                min_reply: MIN_REPLY_TOKENS,
-            };
-            match a.frame.ledgers.admit_model(a.frame.node, &mc) {
-                Admission::Admitted(r) => {
-                    self.record(Event::admit_named(&k, &a.key.frame, &r, Some(mc)));
-                    held.push(r);
-                    Ok(held)
+        let mc = ModelCall {
+            input: input.div_ceil(calls),
+            max_tokens: Some(1),
+            card,
+            min_reply: MIN_REPLY_TOKENS,
+        };
+        match a.frame.ledgers.admit_floor_batch(a.frame.node, &mc, calls) {
+            Ok(held) => {
+                for (i, r) in held.iter().enumerate() {
+                    let k = a.sub_key(i as u64);
+                    self.record(Event::admit_named(&k, &a.key.frame, r, Some(mc)));
                 }
-                Admission::Wait { epoch, .. } => {
-                    self.release_held(a, &held);
-                    Err(Wait(epoch))
-                }
-                Admission::Refused(r) => {
-                    self.record(Event::refuse_named(&k, &a.key.frame, r.which, Some(mc)));
-                    self.release_held(a, &held);
-                    Err(Refusal(self.budget(a.id, r.which, r.node, loc)))
-                }
+                Ok(held)
             }
-        })
+            Err(failure) => {
+                for (i, &(held, max)) in failure.provisional.iter().enumerate() {
+                    self.record(Event::Admit {
+                        key: a.sub_key(i as u64),
+                        frame: a.key.frame.to_string(),
+                        held: held.into(),
+                        max,
+                        model: Some(mc),
+                    });
+                }
+                if let FloorBlocked::Refused(r) = &failure.blocked {
+                    let k = a.sub_key(failure.provisional.len() as u64);
+                    self.record(Event::refuse_named(&k, &a.key.frame, r.which, Some(mc)));
+                }
+                for i in 0..failure.provisional.len() {
+                    self.record(Event::Complete {
+                        key: a.sub_key(i as u64),
+                        actual: Amounts::default().into(),
+                    });
+                }
+                Err(match failure.blocked {
+                    FloorBlocked::Wait(epoch) => Wait(epoch),
+                    FloorBlocked::Refused(r) => Refusal(self.budget(a.id, r.which, r.node, loc)),
+                })
+            }
+        }
     }
 
     /// The reservation of a model call (`generate`, `stream`, `chat`), against its cascade's

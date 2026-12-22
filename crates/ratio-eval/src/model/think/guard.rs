@@ -8,9 +8,14 @@
 //! holds. The answer is over the whole text, wherever the repeats lie.
 //!
 //! A model stream owns its scan and appends each delta to the same text buffer. Its scan
-//! skips complete words already seen, and revisits only an unfinished word at the boundary.
-//! A direct call starts a fresh scan over the supplied text. Fingerprint hits are confirmed
-//! against word IDs so the result depends only on the text and the two parameters.
+//! interns word prefixes as characters arrive, so it only reads the appended bytes.
+//! A direct call starts a fresh scan over the supplied text. The rolling index narrows
+//! candidate windows, with an exact linear scan if confirming them would exceed the budget.
+
+#[cfg(test)]
+mod budget_tests;
+mod cursor;
+mod fallback;
 
 use std::collections::HashMap;
 
@@ -23,6 +28,8 @@ use crate::machine::Cx;
 use crate::model::NativeKind;
 use crate::ops::steps_for;
 use crate::value::Value;
+
+use self::cursor::Cursor;
 
 /// The modulus of the window fingerprints, a Mersenne prime.
 const MOD: u64 = (1 << 61) - 1;
@@ -102,7 +109,9 @@ impl Task for GuardTask {
             }
             Resume::Charged => Ok(TaskStep::Done(Value::bool(self.held).with_labels(labels))),
             Resume::Raised(e) => Err(e),
-            Resume::Value(_) => Err(bad(cx, "the loop guard resumed out of order", labels)),
+            Resume::Value(_) | Resume::RefinementBegan(_) => {
+                Err(bad(cx, "the loop guard resumed out of order", labels))
+            }
         }
     }
 }
@@ -112,15 +121,15 @@ impl Task for GuardTask {
 pub(crate) struct Scan {
     n: usize,
     k: usize,
-    /// Byte offset of the first uncommitted word in the owning text buffer.
+    /// Byte offset after the last byte processed in the owning text buffer.
     scanned: usize,
-    /// Holds charges for the word IDs, interned strings and window index.
+    cursor: Cursor,
+    /// Holds charges for the committed word IDs and window index.
     charge: Charge,
-    /// The words of the scanned text, numbered in order of first appearance.
+    /// IDs of words already terminated by whitespace.
     ids: Vec<u32>,
-    words: HashMap<Box<str>, u32>,
     /// The start (a word's position) of each window with a fingerprint.
-    windows: HashMap<Print, Vec<u32>>,
+    windows: HashMap<Print, Vec<usize>>,
     /// The fingerprint of the window ending at the last scanned word.
     print: Print,
     /// `BASES[i]` to the `n - 1`.
@@ -142,9 +151,9 @@ impl Scan {
             n,
             k,
             scanned: 0,
+            cursor: Cursor::default(),
             charge: Charge::none(),
             ids: Vec::new(),
-            words: HashMap::new(),
             windows: HashMap::new(),
             print: (0, 0),
             lead,
@@ -168,17 +177,8 @@ impl Scan {
         )
     }
 
-    fn push(&mut self, heap: &Heap, word: &str) -> Result<(), HeapExhausted> {
+    fn push(&mut self, heap: &Heap, id: u32) -> Result<(), HeapExhausted> {
         self.charge.grow(heap, cost::SLOT)?;
-        let id = if let Some(&id) = self.words.get(word) {
-            id
-        } else {
-            self.charge
-                .grow(heap, cost::MAP_NODE + cost::STR + word.len() as u64)?;
-            let id = u32::try_from(self.words.len()).unwrap_or(u32::MAX);
-            self.words.insert(word.into(), id);
-            id
-        };
         self.print = self.rolled(id);
         self.ids.push(id);
         if self.ids.len() >= self.n {
@@ -186,7 +186,7 @@ impl Scan {
             if !self.windows.contains_key(&self.print) {
                 self.charge.grow(heap, cost::MAP_NODE)?;
             }
-            let start = u32::try_from(self.ids.len() - self.n).unwrap_or(u32::MAX);
+            let start = self.ids.len() - self.n;
             self.windows.entry(self.print).or_default().push(start);
         }
         Ok(())
@@ -195,83 +195,75 @@ impl Scan {
     /// Scans a suffix of the same append-only text buffer and returns the result and work.
     /// Only the owning stream may reuse a scan across calls.
     ///
-    /// Returns a heap error if the index cannot grow. A failed scan must be dropped.
+    /// Returns a heap error if the index or fallback scratch cannot be allocated.
+    /// A failed scan must be dropped.
     pub(crate) fn advance(
         &mut self,
         heap: &Heap,
         text: &str,
     ) -> Result<(bool, usize), HeapExhausted> {
-        let rem = &text[self.scanned..];
-        let mut tail = None;
-        let mut committed = rem.len();
-        for word in rem.split_whitespace() {
-            let start = word.as_ptr() as usize - rem.as_ptr() as usize;
-            if start + word.len() == rem.len() {
-                tail = Some(word);
-                committed = start;
+        let appended = &text[self.scanned..];
+        for ch in appended.chars() {
+            if ch.is_whitespace() {
+                if let Some(id) = self.cursor.finish() {
+                    self.push(heap, id)?;
+                }
             } else {
-                self.push(heap, word)?;
+                self.cursor.feed(heap, ch)?;
             }
         }
-        self.scanned += committed;
-        let k = self.k;
-        let mut work = 0;
-        let held = match tail {
-            Some(w) if self.ids.len() + 1 >= self.n => {
-                // The word the text ends in is not complete: it counts for this call only.
-                let id = self
-                    .words
-                    .get(w)
-                    .copied()
-                    .unwrap_or_else(|| u32::try_from(self.words.len()).unwrap_or(u32::MAX));
-                let bucket = self
-                    .windows
-                    .get(&self.rolled(id))
-                    .map_or(&[][..], Vec::as_slice);
-                // The trailing window itself is one of the `k`; it is not among the scanned ones.
-                bucket.len() + 1 >= k && {
-                    let pat = &self.ids[self.ids.len() + 1 - self.n..];
-                    self.confirm(bucket, k - 1, &mut work, |words| {
-                        words.split_last() == Some((&id, pat))
-                    })
-                }
-            }
-            Some(_) => false,
-            None if self.ids.len() >= self.n => {
-                let bucket = self.windows.get(&self.print).map_or(&[][..], Vec::as_slice);
-                bucket.len() >= k && {
-                    let pat = &self.ids[self.ids.len() - self.n..];
-                    self.confirm(bucket, k, &mut work, |words| words == pat)
-                }
-            }
-            None => false,
-        };
-        Ok((held, rem.len().saturating_add(work)))
+        self.scanned = text.len();
+
+        let tail = self.cursor.pending();
+        let (held, compared) = self.indexed_repeats(tail);
+        let work = appended.len().saturating_add(compared);
+        if let Some(held) = held {
+            return Ok((held, work));
+        }
+
+        let (held, fallback_work) = fallback::repeats(heap, &self.ids, tail, self.n, self.k)?;
+        Ok((held, work.saturating_add(fallback_work)))
     }
 
-    /// Confirm fingerprint candidates exactly. Charge each candidate for the entire window.
-    fn confirm(
-        &self,
-        bucket: &[u32],
-        need: usize,
-        work: &mut usize,
-        matches: impl Fn(&[u32]) -> bool,
-    ) -> bool {
-        if need == 0 {
-            return true;
+    /// A virtual last word contributes its trailing window without committing it to the index.
+    /// Return `None` if exact confirmation would cost more than one pass over the logical words.
+    fn indexed_repeats(&self, tail: Option<u32>) -> (Option<bool>, usize) {
+        let virtual_word = usize::from(tail.is_some());
+        let word_count = self.ids.len() + virtual_word;
+        if word_count < self.n {
+            return (Some(false), 0);
         }
-        let mut seen = 0;
+
+        let mut need = self.k - virtual_word;
+        if need == 0 {
+            return (Some(true), 0);
+        }
+        let print = tail.map_or(self.print, |id| self.rolled(id));
+        let bucket = self.windows.get(&print).map_or(&[][..], Vec::as_slice);
+        if bucket.len() < need {
+            return (Some(false), 0);
+        }
+
+        let pattern = &self.ids[word_count - self.n..];
+        let mut work = 0_usize;
         for &start in bucket {
-            let start = start as usize;
-            *work = work.saturating_add(self.n);
-            if matches(&self.ids[start..start + self.n]) {
-                seen += 1;
-                if seen >= need {
-                    return true;
+            if self.n > word_count.saturating_sub(work) {
+                return (None, work);
+            }
+            work = work.saturating_add(self.n);
+            let words = &self.ids[start..start + self.n];
+            let matches = match tail {
+                Some(id) => words.split_last() == Some((&id, pattern)),
+                None => words == pattern,
+            };
+            if matches {
+                need -= 1;
+                if need == 0 {
+                    return (Some(true), work);
                 }
             }
         }
-        seen >= need
+        (Some(false), work)
     }
 }
 
@@ -360,7 +352,7 @@ mod tests {
             "the repeated pair holds, so its windows are confirmed"
         );
         // The whole text is walked, plus the words compared to confirm the hit: `k` windows
-        // of `n` words, charged like bytes (see `Scan::confirm`).
+        // of `n` words, charged like bytes (see `Scan::indexed_repeats`).
         assert_eq!(
             first,
             text.len() + 3 * 2,
@@ -372,6 +364,6 @@ mod tests {
         let (_, tail) = scan.advance(&heap, &format!("{longer}gh")).unwrap();
         assert_eq!(tail, "gh".len());
         let (_, again) = scan.advance(&heap, &format!("{longer}ghi ")).unwrap();
-        assert_eq!(again, "ghi ".len(), "an unfinished word is walked again");
+        assert_eq!(again, "i ".len(), "only the new suffix is walked");
     }
 }

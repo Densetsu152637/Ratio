@@ -8,7 +8,7 @@ use super::control::{Retry, StateOp};
 use super::fast::FastState;
 use super::fold::FoldState;
 use super::types::{CancelToken, Cx, EffectRequest};
-use crate::builtins::{Builtin, CallArgs, Class, Compiled, PureFn, Task};
+use crate::builtins::{Builtin, CallArgs, Class, Compiled, PureFn, Resume, Task};
 use crate::error::RtError;
 use crate::fork::{ForkInfo, TimeoutScope};
 use crate::frame::FrameKind;
@@ -396,6 +396,8 @@ pub(super) struct Opening {
 pub(super) enum Mode {
     Eval(NodeId),
     Ret(Value),
+    /// Verified input for the task parked on top of the stack.
+    ResumeTask(Resume),
     Unwind(Signal),
     Effect(EffectRequest),
     /// Waiting for a built-in on the pool.
@@ -404,6 +406,10 @@ pub(super) enum Mode {
     Fork(ForkInfo),
     /// A stage 11b request for the scheduler.
     Control(crate::control::ControlReq),
+    /// A frame awaiting the resume barrier.
+    FrameOpen(String, Box<super::frame::FrameOpening>),
+    /// A frame released by the scheduler after the barrier.
+    OpenFrame(Box<super::frame::FrameOpening>),
     /// A simple callback evaluated directly continues ([`K::Fast`]).
     Fast,
     Done,

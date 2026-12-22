@@ -25,14 +25,22 @@ use super::Event;
 
 /// A key's base key: without the `~i` of a call's further reservations.
 pub(crate) fn base(key: &str) -> &str {
-    key.split_once('~').map_or(key, |(b, _)| b)
+    reservation_suffix(key).map_or(key, |(base, _)| base)
+}
+
+/// Split only the final effect segment. Frame paths can contain a literal '~'.
+pub(super) fn reservation_suffix(key: &str) -> Option<(&str, &str)> {
+    let (path, effect) = key.rsplit_once('/')?;
+    let (base, suffix) = effect.split_once('~')?;
+    Some((&key[..path.len() + 1 + base.len()], suffix))
 }
 
 /// What the tape says of one call so far.
 #[derive(Clone, Debug, Default)]
-#[allow(clippy::struct_excessive_bools)] // four independent facts, each set by its own event
 struct Call<'a> {
-    issued: bool,
+    /// The actual tape sequence of the latest write-ahead event.
+    issue_sequence: Option<u64>,
+    last_reissue_sequence: u64,
     /// The ordinal of its last `admit`, `refuse` and `wait` event (0: none).
     admit: u64,
     refuse: u64,
@@ -51,7 +59,8 @@ impl Call<'_> {
     fn open(&self) -> bool {
         !self.answered
             && !self.ended
-            && (self.issued || (self.admit > 0 && self.admit > self.refuse.max(self.wait)))
+            && (self.issue_sequence.is_some()
+                || (self.admit > 0 && self.admit > self.refuse.max(self.wait)))
     }
 }
 
@@ -82,11 +91,11 @@ impl<'a> OpenCalls<'a> {
     }
 
     /// Takes the next event of the tape.
-    pub(crate) fn event(&mut self, ev: &'a Event) {
+    pub(crate) fn event(&mut self, ev: &'a Event, sequence: u64) {
         self.seen += 1;
         let n = self.seen;
         match ev {
-            Event::Issue { key, .. } => self.touch(key).issued = true,
+            Event::Issue { key, .. } => self.touch(key).issue_sequence = Some(sequence),
             Event::Admit { key, .. } => {
                 let c = self.touch(key);
                 c.admit = n;
@@ -97,6 +106,11 @@ impl<'a> OpenCalls<'a> {
                 let c = self.touch(key);
                 c.wait = n;
                 c.since_wait.clear();
+            }
+            Event::Interrupted { key, how } if how == "reissued" => {
+                let call = self.touch(key);
+                call.last_reissue_sequence = sequence;
+                call.since_wait.clear();
             }
             Event::Ended { key, .. } => self.touch(key).ended = true,
             Event::Resume { .. } => self.resumes += 1,
@@ -130,7 +144,21 @@ impl<'a> OpenCalls<'a> {
 
     /// Whether the call `key` names was issued (has an `issue` event).
     pub(crate) fn issued(&self, key: &str) -> bool {
-        self.calls.get(base(key)).is_some_and(|c| c.issued)
+        self.latest_issue_sequence(key).is_some()
+    }
+
+    /// The latest actual write-ahead sequence for the call, if it has an issue event.
+    pub(crate) fn latest_issue_sequence(&self, key: &str) -> Option<u64> {
+        self.calls
+            .get(base(key))
+            .and_then(|call| call.issue_sequence)
+    }
+
+    /// Actual issuance sequence of the current attempt, if it has been issued.
+    pub(crate) fn current_issue_sequence(&self, key: &str) -> Option<u64> {
+        let call = self.calls.get(base(key))?;
+        call.issue_sequence
+            .filter(|sequence| *sequence > call.last_reissue_sequence)
     }
 
     /// Whether the call `key` names has its entry or its `ended` event: it can never be issued
@@ -145,13 +173,6 @@ impl<'a> OpenCalls<'a> {
     /// admitted after its last `wait` event (all of them, without one). Among open calls, the
     /// replay, which knows how many the call needs, tells an issued call (all admitted) from
     /// one never issued (fewer).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "R-27 S4 and S5: the resumed run's replay classes its open calls with it"
-        )
-    )]
     pub(crate) fn admitted_since_wait(&self, key: &str) -> usize {
         self.calls.get(base(key)).map_or(0, |c| c.since_wait.len())
     }
@@ -194,6 +215,7 @@ impl<'a> OpenCalls<'a> {
 )]
 pub(crate) fn open_calls<'a>(
     events: &'a [Event],
+    event_sequences: &[u64],
     entry_at: &'a HashMap<String, usize>,
 ) -> Vec<(&'a str, usize)> {
     let mut entries: Vec<(usize, &'a str)> =
@@ -205,7 +227,7 @@ pub(crate) fn open_calls<'a>(
         while let Some((_, k)) = next.next_if(|(at, _)| *at <= i) {
             calls.entry(k);
         }
-        calls.event(ev);
+        calls.event(ev, event_sequences[i]);
     }
     for (_, k) in next {
         calls.entry(k);
@@ -219,9 +241,19 @@ pub(crate) fn open_calls<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashMap;
+
+    use super::{Event, OpenCalls, open_calls as collect_open_calls};
     use crate::frame::Amounts;
     use crate::tape::AmountsRec;
+
+    fn open_calls<'a>(
+        events: &'a [Event],
+        entries: &'a HashMap<String, usize>,
+    ) -> Vec<(&'a str, usize)> {
+        let sequences: Vec<u64> = (1..=events.len() as u64).collect();
+        collect_open_calls(events, &sequences, entries)
+    }
 
     fn admit(key: &str) -> Event {
         Event::Admit {
@@ -331,8 +363,8 @@ mod tests {
             admit(K),
         ];
         let mut c = OpenCalls::default();
-        for e in &evs {
-            c.event(e);
+        for (index, e) in evs.iter().enumerate() {
+            c.event(e, index as u64 + 1);
         }
         assert!(c.open_at_resume(K));
         c.entry(K);
@@ -340,6 +372,35 @@ mod tests {
         assert_eq!(c.open(), Vec::<&str>::new());
         assert!(c.finished(K));
         assert!(!c.open_at_resume("turn/e2#0"));
+    }
+
+    #[test]
+    fn issue_sequence_tracks_the_latest_attempt() {
+        let first = issue(K);
+        let resume = Event::Resume { us: 0 };
+        let reissued = Event::Interrupted {
+            key: K.to_owned(),
+            how: "reissued".to_owned(),
+        };
+        let second = issue(K);
+        let other = admit("turn/e2#0");
+        let mut calls = OpenCalls::default();
+        calls.event(&first, 11);
+        assert_eq!(calls.latest_issue_sequence(K), Some(11));
+
+        calls.event(&resume, 12);
+        calls.event(&reissued, 13);
+        assert_eq!(calls.current_issue_sequence(K), None);
+        assert_eq!(calls.latest_issue_sequence(K), Some(11));
+        calls.event(&second, 14);
+        assert_eq!(calls.current_issue_sequence(K), Some(14));
+        assert_eq!(calls.latest_issue_sequence(K), Some(14));
+        assert!(calls.open_at_resume(K));
+
+        calls.event(&other, 15);
+        assert!(calls.open().contains(&"turn/e2#0"));
+        assert_eq!(calls.latest_issue_sequence("turn/e2#0"), None);
+        assert_eq!(calls.latest_issue_sequence("turn/e3#0"), None);
     }
 
     #[test]

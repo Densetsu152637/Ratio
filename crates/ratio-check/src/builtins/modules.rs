@@ -3,6 +3,17 @@
 /// The standard modules the checker has signatures for: the module's name and its source.
 /// `control` holds the functions in scope without a prefix.
 pub(crate) const MODULES: &[(&str, &str)] = &[
+    #[cfg(feature = "r6-token-pilot")]
+    (
+        "r6_token",
+        r"
+// These declarations are checker contracts only; lowering rejects this entire namespace.
+@pure fn check_write(path: Untrusted<Str>, content: Untrusted<Str>) -> Checked<(Untrusted<Str>, Untrusted<Str>)>? {}
+@pure fn check_edit(path: Untrusted<Str>, old: Untrusted<Str>, new: Untrusted<Str>) -> Checked<(Untrusted<Str>, Untrusted<Str>, Untrusted<Str>)>? {}
+@effect(write) fn write(token: Checked<(Untrusted<Str>, Untrusted<Str>)>) -> Written {}
+@effect(write) fn edit(token: Checked<(Untrusted<Str>, Untrusted<Str>, Untrusted<Str>)>) -> Written {}
+",
+    ),
     (
         "control",
         r#"
@@ -338,6 +349,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
         r"
 @effect(model) fn generate(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str> {}
 @effect(model) @schema(T) fn generate_as<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T> {}
+@effect(model) @effect(write) @schema(T) fn generate_refined<T>(p: Prompt, opts: GenOpts = {}, refine: Map<Str, RefineTarget>) -> Untrusted<T> {}
 @effect(model) fn classify<E>(input: Untrusted<Str>, opts: GenOpts = {}) -> Classified<Untrusted<E>> {}
 @effect(model) fn complete(text: Str, opts: GenOpts = {}) -> Untrusted<Str> {}
 @pure fn route(tier: Tier? = none, location: Location? = none, tags: [Str] = [], min_context: Int? = none) -> ModelRef {}
