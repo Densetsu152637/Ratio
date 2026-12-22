@@ -25,8 +25,9 @@ grammar clause; no new built-in.
   `Settings::sections`). `TAPE_VERSION` stays 10 and `IR_VERSION` 2.
 - **Compatibility.** A host written for version 9 updates its version assertion and refuses
   policies until it opts in. A `match` on `LoopStop` with no `_` arm needs one for `looping`. The
-  prelude grew, so closure and program hashes change, as does the hash of a package that calls
-  `model.loop` or imports `std:default`.
+  prelude grew, so closure and program hashes change, as does the hash of a package that uses one
+  of the grown types (`TaskInput`, `Report`, `HarnessConfig`), calls `model.loop` or imports
+  `std:default`.
 
 **Changes in draft 0.54.** Host API version 9 adds ordered image attachments (chapter 05),
 opt-in typed agent reports (chapters 06 and 10), and private commitment-refinement host
