@@ -396,15 +396,24 @@ evaluate nothing: an obligation only refuses programs.
 
 ### Workflow authority
 
-An agent requested by a workflow runs within the caller's frame. The typed report host must
-apply its tools, permission rules, mode, folders, location and sees when starting or collecting
-a task. Ratio checks the spawn and collection tools, location and plan-mode write floor before
-sending the operation. Secret-labelled briefs are refused. Schema validation leaves results
-untrusted, and a conditional effect that depends on an agent report can trigger `C0063`.
+A workflow runs inside its caller's frame. The optional `RunOpts` fields `tools` (`ToolSet`),
+`permissions` (`PermissionRequest`) and `sees` (`Sees`) pass directly to the run's `with`
+block. Omitted fields inherit the caller's authority. A request for an unavailable required
+tool, a cloud model under a local-only caller or an unavailable `sees` capability raises
+`Denied { by: attenuation }`.
 
-An obligation on `agents.merge` must bind and check the task being merged. Use a guard that
-checks the task together with the evidence required by the package, with a role for the merge's
-`task` parameter.
+The caller limits the run's budget and width. Direct agent starts count against the run's
+cap and each enclosing cap. The run receives the intersection of the requested and inherited
+folders. A plan-mode frame cannot start an agent with write access.
+
+The host must enforce the effective tools, rules, mode, folders, location and visibility when
+starting an agent and collecting its report. Ratio refuses secret-labelled briefs before
+dispatch. Reports remain untrusted after schema validation. A decision based on an agent's
+report can trigger `C0063`.
+
+Bind the `task` argument in the obligation for `agents.merge`. The workflow example uses
+`critic_converged(task, verdicts)` to require at least one verdict and ensure that every
+verdict names that task and records a pass.
 
 ## Permissions
 
