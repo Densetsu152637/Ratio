@@ -21,6 +21,8 @@ field, `compactor`.
   scripts them. (#73)
 - A replayed suite keeps its `eval.score`, `eval.label` and `eval.expect` results, so a suite
   scored with `"self"` replays to the recorded report. (#50)
+- A tape that holds a `context.compact` loads again: the call was recorded as both admitted and
+  issued, which replay refuses.
 
 ## 0.9.0
 

@@ -346,6 +346,7 @@ impl Scheduler {
         let key = admitted.key.to_string();
         let answered = tape.prefix_has_entry(&key);
         if answered
+            && admitted.reservations.is_empty()
             && let Some(event) = crate::tape::issue_event(&admitted.key, &admitted.call)
             && !tape.consume_prefix_event(&event)
         {
@@ -414,7 +415,10 @@ impl Scheduler {
     ) {
         // For a call with no admission, attempt its write-ahead entry before dispatch.
         // Private refinement checks whether the recorder could retain that entry.
+        // An admitted operation (a compaction, a safe point) has its `admit` line instead: a
+        // tape refuses a call that is both admitted and issued.
         if !self.resuming()
+            && a.reservations.is_empty()
             && let Some(ev) = crate::tape::issue_event(&a.key, &a.call)
         {
             self.record(ev);
