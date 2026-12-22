@@ -34,6 +34,8 @@
 
 pub mod args;
 pub mod builtins;
+#[cfg(all(test, feature = "r6-token-pilot"))]
+mod checked_token_tests;
 pub mod commitments;
 #[cfg(test)]
 mod computed_tests;

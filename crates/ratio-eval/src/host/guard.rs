@@ -130,6 +130,12 @@ pub(crate) fn no_prompts<'a>(
     args: impl IntoIterator<Item = (&'a str, &'a Value)>,
 ) -> Result<(), HostError> {
     for (name, v) in args {
+        #[cfg(all(test, feature = "r6-token-pilot"))]
+        if v.holds_checked_arguments() {
+            return Err(HostError::Invalid {
+                message: format!("`{what}`'s `{name}` holds checked arguments"),
+            });
+        }
         if holds_prompt(v) {
             return Err(HostError::Invalid {
                 message: format!(

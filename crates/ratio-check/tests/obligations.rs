@@ -615,3 +615,146 @@ fn red_team_twenty_weakenings_of_apparitors_refusal_path_are_all_caught() {
         base.diagnostics
     );
 }
+
+#[cfg(feature = "r6-token-pilot")]
+#[test]
+fn checked_token_carries_the_effect_arguments() {
+    // The guarded write and edit shapes are from conformance/obligations/ok-dominance.ratio.
+    let source = r"
+fn replace(file: Str, content: Str) -> () {
+  if let token = r6_token.check_write(file, content) {
+    let _ = r6_token.write(token)
+  }
+}
+fn revise(file: Str, old: Str, content: Str) -> () {
+  if let token = r6_token.check_edit(file, old, content) {
+    let _ = r6_token.edit(token)
+  }
+}
+";
+    assert!(errors(&check(source)).is_empty());
+}
+
+#[cfg(feature = "r6-token-pilot")]
+#[test]
+fn checked_token_requires_the_matching_proof_type_and_no_replacement_operand() {
+    for (source, code) in [
+        (
+            "fn replace(file: Str) -> () { let _ = r6_token.write(file) }",
+            Code::Mismatch,
+        ),
+        (
+            "fn replace(file: Untrusted<Str>, body: Untrusted<Str>) -> () {
+               let _ = r6_token.write((file, body))
+             }",
+            Code::Mismatch,
+        ),
+        (
+            "fn replace(file: Str, body: Str) -> () {
+               let _ = r6_token.write(r6_token.check_write(file, body))
+             }",
+            Code::Mismatch,
+        ),
+        (
+            "fn revise(file: Str, body: Str) -> () {
+               if let token = r6_token.check_write(file, body) {
+                 let _ = r6_token.edit(token)
+               }
+             }",
+            Code::Mismatch,
+        ),
+        (
+            "fn replace(file: Str, body: Str, other: Str) -> () {
+               if let token = r6_token.check_write(file, body) {
+                 let _ = r6_token.write(token, other)
+               }
+             }",
+            Code::Arguments,
+        ),
+    ] {
+        let checked = check(source);
+        assert!(
+            checked
+                .diagnostics
+                .iter()
+                .any(|finding| finding.code == code),
+            "{source}: {:?}",
+            checked.diagnostics,
+        );
+    }
+}
+
+#[cfg(feature = "r6-token-pilot")]
+#[test]
+fn checked_token_write_requires_the_success_path() {
+    for (case, rejected, accepted) in [
+        (
+            "write after checking without extracting a successful token",
+            r"
+  let checked = r6_token.check_write(file, content)
+  let _ = r6_token.write(checked)
+",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  }
+",
+        ),
+        (
+            "an unrelated boolean does not establish check success",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if allowed {
+    let _ = r6_token.write(checked)
+  }
+",
+            r"
+  let checked = r6_token.check_write(file, content)
+  if allowed {
+    if let token = checked {
+      let _ = r6_token.write(token)
+    }
+  }
+",
+        ),
+        (
+            "handling failure does not establish check success",
+            r#"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  } else {
+    let _ = "check failed"
+    let _ = r6_token.write(checked)
+  }
+"#,
+            r#"
+  let checked = r6_token.check_write(file, content)
+  if let token = checked {
+    let _ = r6_token.write(token)
+  } else {
+    let _ = "check failed"
+  }
+"#,
+        ),
+    ] {
+        let wrap =
+            |body| format!("fn replace(file: Str, content: Str, allowed: Bool) -> () {{{body}}}");
+        let checked = check(&wrap(rejected));
+        let codes: Vec<_> = checked
+            .diagnostics
+            .iter()
+            .map(|finding| finding.code)
+            .filter(|code| !code.is_warning())
+            .collect();
+        assert_eq!(codes, [Code::Mismatch], "{case}: {:?}", checked.diagnostics);
+
+        let checked = check(&wrap(accepted));
+        assert!(
+            errors(&checked).is_empty(),
+            "{case}: {:?}",
+            checked.diagnostics,
+        );
+    }
+}

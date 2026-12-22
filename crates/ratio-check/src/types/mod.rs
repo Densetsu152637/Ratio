@@ -48,6 +48,12 @@ pub enum Handle {
     Pin,
     Artefact,
     Checkpoint,
+    /// Compiler-only proof type for the write pilot.
+    #[cfg(feature = "r6-token-pilot")]
+    CheckedWrite,
+    /// Compiler-only proof type for the edit pilot.
+    #[cfg(feature = "r6-token-pilot")]
+    CheckedEdit,
 }
 
 impl Handle {
@@ -73,6 +79,10 @@ impl Handle {
             Handle::Pin => "Pin",
             Handle::Artefact => "Artefact",
             Handle::Checkpoint => "Checkpoint",
+            #[cfg(feature = "r6-token-pilot")]
+            Handle::CheckedWrite => "Checked<(Untrusted<Str>, Untrusted<Str>)>",
+            #[cfg(feature = "r6-token-pilot")]
+            Handle::CheckedEdit => "Checked<(Untrusted<Str>, Untrusted<Str>, Untrusted<Str>)>",
         }
     }
 }
