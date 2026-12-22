@@ -467,7 +467,7 @@ refuses nesting beyond 12.
 | `C0056` | A `Verified` where nothing can check one: spread with `..`, a package's `state`, an entry's parameters or result, or a `cached`, `memo` or `once` value, also through a generic function (slice X) |
 | `C0057` | A `Computed` where nothing can check one: in `json.decode`, a model reply's type, a package's `state`, an entry's parameters or result, a `cached`, `memo` or `once` value, or spread with `..`, also through a generic function (slice F) |
 | `C0059` | A `priority` clause on a section that is never trimmed, or an integer literal priority (or a negated one) outside 1 to 9 (slice S; the number is provisional until it merges) |
-| `C0055` | A `Quote` in the result type of `model.chat_as` or `think.steps`, which have no evidence to check it against (slice G1) |
+| `C0055` | A `Quote` in the result type of `model.chat_as`, or of a `think.steps` that writes `lower: single` or is named as a function value: no evidence to check it against (slice G1) |
 | `C0065` | A built-in outside the Lite table in a file with `dialect: lite`, or a `dialect` value that is neither `lite` nor `full` (R-HL/S10A, chapter 02, *Dialects*) |
 
 ## Tests

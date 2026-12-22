@@ -604,7 +604,8 @@ impl Checker<'_> {
                 .zip(targs.iter())
                 .map(|(p, t)| (self.types.param_def(*p).name.clone(), *t))
                 .collect();
-            self.quote_call_rules(b, module, fname, &named, span);
+            let single = self.writes_single_lowering(b, site, slots);
+            self.quote_call_rules(b, module, fname, &named, single, span);
             self.verified_call_rules(b, module, fname, &named, span);
             self.computed_call_rules(b, module, fname, &named, span);
             self.formal_call_rules(b, site, (module, fname), &named, slots);

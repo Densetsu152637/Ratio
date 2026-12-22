@@ -27,3 +27,4 @@ obligations 07-security.md#obligations-and-invariants 02-syntax.md#grammar 10-im
 obligation-patches 07-security.md#obligations-and-invariants 10-implementation.md#the-conformance-suite
 effects 03-semantics.md#effect-classes 02-syntax.md#grammar 07-security.md#obligations-and-invariants 10-implementation.md#the-conformance-suite
 dialect 02-syntax.md#dialects 02-syntax.md#grammar 10-implementation.md#the-conformance-suite
+lowering 05-thinking.md#reason-free-constrain-late 10-implementation.md#the-conformance-suite

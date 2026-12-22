@@ -7,7 +7,7 @@ use super::simple::Shape::Plain;
 use super::simple::{Shape, Simple};
 use crate::error::RtError;
 use crate::labels::Labels;
-use crate::model::ask::{Ctx, Decode, Job, Out, Req};
+use crate::model::ask::{Ctx, Decode, Draft, Job, Out, Req};
 use crate::model::quote::Plan as QuotePlan;
 use crate::model::util::{self, Prompt, arg, invalid, text_of};
 use crate::prompt::RenderError;
@@ -105,7 +105,7 @@ pub(super) fn typed(
     c: &Ctx,
     kind: Shape,
     repairs: u32,
-    build: impl FnOnce(&mut Prompt<'_>) -> Result<(), RenderError>,
+    build: impl Fn(&mut Prompt<'_>) -> Result<(), RenderError>,
 ) -> Result<Box<dyn Job>, RtError> {
     let t = result_ty(c)?;
     let (schema, w) = schema(c, t)?;
@@ -114,7 +114,59 @@ pub(super) fn typed(
     rerr(c, pr.schema(&schema))?;
     let mut req = Req::json(rerr(c, pr.finish())?, schema, Decode::At(t));
     req.work += w;
+    if let Some(tokens) = lowering(c, false)? {
+        let mut free = builtin_prompt(c)?.without_formats();
+        rerr(c, build(&mut free))?;
+        req.draft = Some(draft(c, free, tokens)?);
+    }
     Ok(Box::new(Simple::new(req, kind, repairs)))
+}
+
+/// The free call of a `two_call` lowering, from its prompt without the schema.
+pub(super) fn draft(c: &Ctx, pr: Prompt<'_>, tokens: u64) -> Result<Box<Draft>, RtError> {
+    let (rendered, work) = rerr(c, pr.finish())?;
+    Ok(Box::new(Draft {
+        rendered,
+        work,
+        tokens,
+    }))
+}
+
+/// The bound of a draft when `tokens` is not written.
+const DRAFT_TOKENS: u64 = 1024;
+/// The largest bound `tokens` may set.
+const MAX_DRAFT_TOKENS: u64 = 65_536;
+
+/// How the call lowers: `Some` draft bound for `two_call`, `None` for `single`. `quoted` says
+/// the answer holds a `Quote`, which lowers as `two_call` when `lower` is not written and is
+/// refused as `single`.
+pub(super) fn lowering(c: &Ctx, quoted: bool) -> Result<Option<u64>, RtError> {
+    // Only the `think` built-ins take `lower`; another built-in's `tokens` is not a draft's.
+    if !c.builtin.starts_with("think.") {
+        return Ok(None);
+    }
+    let refused = |m: &str| invalid(c, m, util::args_labels(&c.args));
+    let two_call = match arg(c, "lower") {
+        None => quoted,
+        Some(v) => match util::variant_of(&c.p, &v) {
+            Some((_, name, _)) if name == "two_call" => true,
+            Some((_, name, _)) if name == "single" && !quoted => false,
+            _ if quoted => return Err(refused("`lower: single` cannot check a `Quote`")),
+            _ => return Err(refused("`lower` is `single` or `two_call`")),
+        },
+    };
+    let tokens = arg(c, "tokens").filter(|t| !t.is_none());
+    match (two_call, tokens) {
+        (false, None) => Ok(None),
+        (false, Some(_)) => Err(refused("`tokens` bounds the draft of `lower: two_call` only")),
+        (true, None) => Ok(Some(DRAFT_TOKENS)),
+        (true, Some(t)) => t
+            .as_int()
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|n| (1..=MAX_DRAFT_TOKENS).contains(n))
+            .map(Some)
+            .ok_or_else(|| refused("`tokens` must be an integer from 1 to 65536")),
+    }
 }
 
 /// The text-reply built-ins with a built-in prompt.

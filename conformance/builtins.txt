@@ -454,24 +454,24 @@ state.get	() -> State	sees:state	-
 state.set	(v: State) -> ()	sees:state, entry	-
 state.update	(f: fn(State) -> State) -> State	sees:state, entry	-
 state.reset	() -> ()	sees:state, entry	-
-think.steps	<A>(p: Prompt, steps: [Str], visible: Bool = true, opts: GenOpts = {}) -> Stepped<A>	model ×1..3	-
+think.steps	<A>(p: Prompt, steps: [Str], visible: Bool = true, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Stepped<A>	model ×1..3	-
 think.scratchpad	() -> Scratchpad	pure	-
 think.note	(pad: Scratchpad, text: Untrusted<Str>) -> ()	pure	-
 think.notes	(pad: Scratchpad, last: Int? = none) -> Untrusted<Str>	pure	-
 think.step_back	(question: Untrusted<Str>, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 think.until	<T>(init: T, step: fn(T) -> T, stop: Stop, score: fn(T) -> Float = none) -> Iterated<T>	as step	-
-think.plan	(goal: Untrusted<Str>, context: Prompt? = none, max_steps: Int = 8, opts: GenOpts = {}) -> Untrusted<Plan>	model ×1..3	-
-think.replan	(plan: Untrusted<Plan>, step: Untrusted<Str>, reason: Untrusted<Str>, opts: GenOpts = {}) -> Untrusted<Plan>	model ×1..3	-
-think.decompose	(task: Untrusted<Str>, max_parts: Int = 6, opts: GenOpts = {}) -> Untrusted<[Subtask]>	model ×1..3	-
-think.hypothesize	(observations: Untrusted<Str>, n: Int = 3, opts: GenOpts = {}) -> Untrusted<[Hypothesis]>	model ×1	-
-think.reflect	(trace: Untrusted<Str>, outcome: Str, opts: GenOpts = {}) -> Untrusted<Reflection>	model ×1	-
-think.rubric	(task: Untrusted<Str>, n: Int = 5, opts: GenOpts = {}) -> Untrusted<[Criterion]>	model ×1	-
-think.critique	(work: Untrusted<Str>, rubric: Str, opts: GenOpts = {}) -> Untrusted<Critique>	model ×1..3	-
+think.plan	(goal: Untrusted<Str>, context: Prompt? = none, max_steps: Int = 8, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Plan>	model ×1..3	-
+think.replan	(plan: Untrusted<Plan>, step: Untrusted<Str>, reason: Untrusted<Str>, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Plan>	model ×1..3	-
+think.decompose	(task: Untrusted<Str>, max_parts: Int = 6, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Subtask]>	model ×1..3	-
+think.hypothesize	(observations: Untrusted<Str>, n: Int = 3, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Hypothesis]>	model ×1	-
+think.reflect	(trace: Untrusted<Str>, outcome: Str, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Reflection>	model ×1	-
+think.rubric	(task: Untrusted<Str>, n: Int = 5, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<[Criterion]>	model ×1	-
+think.critique	(work: Untrusted<Str>, rubric: Str, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Critique>	model ×1..3	-
 think.revise	(work: Untrusted<Str>, critique: Untrusted<Critique>, opts: GenOpts = {}) -> Untrusted<Str>	model ×1	-
 think.refine	<T>(draft: T, critique: fn(T) -> Untrusted<Critique>, revise: fn(T, Untrusted<Critique>) -> T, stop: Stop = { max_rounds: 3 }) -> Refined<T>	as callbacks	-
-think.verify	(claim: Untrusted<Str>, evidence: [Untrusted<Str>], opts: GenOpts = {}) -> Untrusted<Verification>	model ×1..2	-
+think.verify	(claim: Untrusted<Str>, evidence: [Untrusted<Str>], opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Verification>	model ×1..2	-
 think.check	<T>(value: T, checks: [Check<T>]) -> CheckReport	as checks	-
-think.counterexample	(claim: Untrusted<Str>, context: Prompt? = none, opts: GenOpts = {}) -> Untrusted<Counterexample?>	model ×1	-
+think.counterexample	(claim: Untrusted<Str>, context: Prompt? = none, opts: GenOpts = {}, lower: Lowering = single, tokens: Int? = none) -> Untrusted<Counterexample?>	model ×1	-
 think.vote	<T>(candidates: [T], key: fn(T) -> Untrusted<Str>) -> Vote<T>	pure	-
 think.self_consistency	<T>(n: Int, sample: fn() -> T, key: fn(T) -> Untrusted<Str>, parallel: Bool = true, early_stop: Bool = false) -> Vote<T>	as sample ×n	-
 think.best_of	<T>(n: Int, sample: fn() -> T, score: fn(T) -> Float, parallel: Bool = true, early_stop: Bool = false, good_enough: Float? = none) -> Scored<T>	as callbacks ×n	-

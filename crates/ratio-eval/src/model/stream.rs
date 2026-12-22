@@ -154,6 +154,7 @@ impl StreamTask {
             refinement_digest: None,
             attempt: 0,
             temperature: None,
+            max_tokens: None,
             logprobs: false,
             raw: false,
             kind: CallKind::Stream,
