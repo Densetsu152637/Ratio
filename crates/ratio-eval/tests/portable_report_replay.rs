@@ -189,14 +189,11 @@ fn portable_resume_extracts_a_recorded_plain_report_without_relaunching() {
         )
         .expect("valid prefix with a completed plain delegate"),
     );
-    assert!(resume.open_calls().is_empty());
+    assert_eq!(resume.open_calls().len(), 0);
     assert_report_count(run(&program, &resumed, &resume, ORIGINAL_MODEL), 3);
     assert!(resume.live());
     assert_eq!(resume.divergence(), None);
-    assert!(
-        resumed.operations().is_empty(),
-        "delegate must not relaunch"
-    );
+    assert_eq!(resumed.operations().len(), 0, "delegate must not relaunch");
     let calls = resumed.model_calls();
     assert_eq!(calls.len(), 1, "unissued extraction runs once");
     assert_eq!(&*calls[0].builtin, "model.extract");
@@ -218,6 +215,6 @@ fn portable_resume_extracts_a_recorded_plain_report_without_relaunching() {
     );
     assert_report_count(run(&program, &isolated, &replay, ORIGINAL_MODEL), 3);
     assert_eq!(replay.divergence(), None);
-    assert!(isolated.operations().is_empty());
-    assert!(isolated.model_calls().is_empty());
+    assert_eq!(isolated.operations().len(), 0);
+    assert_eq!(isolated.model_calls().len(), 0);
 }

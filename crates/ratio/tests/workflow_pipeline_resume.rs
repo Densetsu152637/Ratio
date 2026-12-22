@@ -172,6 +172,6 @@ fn pipeline_resumes_after_a_committed_stage_without_redelivering_its_effects() {
 
     assert_eq!(run(&program, &replay_host, &replay), expected);
     assert!(replay.divergence().is_none());
-    assert!(replay_host.seen().is_empty());
-    assert!(replay_host.events().is_empty());
+    assert_eq!(replay_host.seen().len(), 0);
+    assert_eq!(replay_host.events().len(), 0);
 }

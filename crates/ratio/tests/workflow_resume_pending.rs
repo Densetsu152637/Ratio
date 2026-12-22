@@ -390,8 +390,9 @@ fn resume_issued(builtin: &str, evidence: Evidence) {
         assert_eq!(&*live_ops[0].builtin, JOIN);
         assert_eq!(join_task(&live_ops[0]), Some(TASK));
     } else {
-        assert!(
-            live_ops.is_empty(),
+        assert_eq!(
+            live_ops.len(),
+            0,
             "unexpected live operations after {builtin} with {evidence:?}: {live_ops:?}",
         );
     }

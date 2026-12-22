@@ -214,5 +214,5 @@ fn resume_reuses_finished_report_and_joins_the_recorded_running_task() {
     assert!(replay.divergence().is_none());
     assert_operations(&replay_host, &[]);
     assert_eq!(replay.suppressed().len(), 6);
-    assert!(replay_host.events().is_empty());
+    assert_eq!(replay_host.events().len(), 0);
 }
