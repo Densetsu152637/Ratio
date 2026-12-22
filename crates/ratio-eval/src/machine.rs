@@ -99,6 +99,7 @@ pub struct Machine {
     mode: Mode,
     resuming: bool,
     consts: Vec<Option<Value>>,
+    pub(crate) overlay_pin: Option<crate::overlay::Pin>,
     prompts: Vec<Vec<Section>>,
     heap: Heap,
     limits: Limits,
@@ -175,6 +176,10 @@ pub enum StartError {
     /// The program declares Ratio tools (R-HL/S1) and the host does not offer their schemas
     /// beside the engine's ([`crate::host::Host::offers_ratio_tools`]).
     RatioTools,
+    /// The selected overlay does not belong to the entry's prepared closure.
+    OverlayMismatch,
+    /// The overlay's runtime data does not fit the execution heap limit.
+    OverlayTooLarge,
     /// The program uses typed subagent reports and the host cannot collect them.
     TypedAgentReports,
 }
@@ -184,6 +189,8 @@ impl std::fmt::Display for StartError {
         f.write_str(match self {
             StartError::NotCallable => "the entry is not a function the core interpreter can run",
             StartError::Arguments => "the arguments do not fit the entry's parameters",
+            StartError::OverlayMismatch => "the overlay does not match the prepared entry closure",
+            StartError::OverlayTooLarge => "the overlay does not fit the execution heap limit",
             StartError::TypedAgentReports => concat!(
                 "the program uses typed subagent reports, which the host does not offer ",
                 "(HOST_API_VERSION 9)",

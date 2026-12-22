@@ -156,6 +156,11 @@ impl Checker<'_> {
     /// Why a tool parameter of type `t` cannot take a model's argument, if it cannot: the
     /// `run_harness` rules (chapter 07, "Harnesses reached by models").
     fn tool_param_problem(&mut self, t: TypeId) -> Option<String> {
+        if self.types.holds_locked(t) {
+            return Some(
+                "holds a `Locked`, which only commitment-checked refinement returns".to_owned(),
+            );
+        }
         if let Err(why) = crate::schema::schema_able(&mut self.types, t) {
             return Some(format!("has no JSON form a model could write ({why})"));
         }

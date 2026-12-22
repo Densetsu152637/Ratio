@@ -42,6 +42,9 @@ use crate::host::{
 use crate::labels::Labels;
 use crate::value::Value;
 
+mod checkpoint;
+pub(crate) use checkpoint::ScriptCheckpoint;
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -297,7 +300,8 @@ pub struct ScopeObservation {
 #[derive(Default)]
 struct State {
     tools: HashMap<String, ToolSpec>,
-    replies: VecDeque<Scripted>,
+    // Share unchanged queues across cuts and keep reply payloads shared on mutation.
+    replies: Arc<VecDeque<Arc<Scripted>>>,
     /// Calls the script could not answer, with why (the test fails on any).
     script_failures: Vec<String>,
     cards: HashMap<String, ModelCard>,
@@ -465,7 +469,8 @@ impl ScriptedHost {
 
     /// Queues a scripted reply.
     pub fn script(&self, reply: Scripted) -> &Self {
-        lock(&self.st).replies.push_back(reply);
+        let mut state = lock(&self.st);
+        Arc::make_mut(&mut state.replies).push_back(Arc::new(reply));
         self
     }
 
@@ -524,8 +529,8 @@ impl ScriptedHost {
                         .find(|&i| st.replies[i].when.is_none() && fits(&st.replies[i]))
                 })
         };
-        match chosen.and_then(|i| st.replies.remove(i)) {
-            Some(r) => Ok(r),
+        match chosen.and_then(|i| Arc::make_mut(&mut st.replies).remove(i)) {
+            Some(r) => Ok(Arc::unwrap_or_clone(r)),
             None if strict => Err(format!(
                 "no scripted reply for a call in the concurrent branch `{}`: script this call with `when` (request {}: {})",
                 key.branch,
@@ -564,10 +569,7 @@ impl ScriptedHost {
 
     /// Queues a model reply.
     pub fn reply(&self, text: &str, labels: Labels) -> &Self {
-        lock(&self.st)
-            .replies
-            .push_back(Scripted::text(text, labels));
-        self
+        self.script(Scripted::text(text, labels))
     }
 
     /// Queues a streamed reply for the next `model.stream`: its deltas, and what a cancelled
@@ -1382,6 +1384,83 @@ impl crate::host::ModelStream for ScriptedStream {
     }
 }
 
+impl ScriptedHost {
+    /// Commits and returns a scripted operation answer at invocation time, without polling.
+    pub(crate) fn operation_answer(
+        &self,
+        frame: &FrameCtx,
+        op: &Operation,
+    ) -> Result<Value, HostError> {
+        let refuse = op.secret && crate::host::operation_rule(&op.builtin) == SinkRule::Refuse;
+        // The script operations are the testing host's alone.
+        if crate::host::guard_is_script(&op.builtin) {
+            let e = HostError::Invalid {
+                message: format!(
+                    "`{}` scripts the testing host only (`ratio test`)",
+                    op.builtin
+                ),
+            };
+            let mut st = lock(&self.st);
+            st.record_scope(&op.builtin, frame);
+            st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
+            return Err(e);
+        }
+        let answer = {
+            let mut st = lock(&self.st);
+            st.record_scope(&op.builtin, frame);
+            st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
+            st.operations.push(op.clone());
+            let queued = st.ops.get_mut(&*op.builtin).and_then(VecDeque::pop_front);
+            match queued {
+                None if &*op.builtin == "meta.setting" => {
+                    let text = |name: &str| {
+                        op.args
+                            .iter()
+                            .find(|(n, _)| &**n == name)
+                            .and_then(|(_, v)| v.as_text())
+                            .unwrap_or_default()
+                            .to_owned()
+                    };
+                    let set = st.settings.get(&(text("package"), text("key")));
+                    Some(Ok(set.cloned().unwrap_or_else(Value::none)))
+                }
+                // The store answers for the frame the host recorded, never a program's word.
+                None if op.builtin.starts_with("commitments.") && !refuse => {
+                    return st.commitments.operate(&frame.path, op);
+                }
+                queued => queued,
+            }
+        };
+        if refuse {
+            return Err(HostError::secrecy(format!(
+                "the engine refuses a secret to `{}`",
+                op.builtin
+            )));
+        }
+        match answer {
+            Some(Ok(v)) => Ok(v),
+            Some(Err(m)) => Err(HostError::Invalid { message: m }),
+            None => Err(HostError::unsupported(format!(
+                "no scripted answer for `{}`",
+                op.builtin
+            ))),
+        }
+    }
+
+    /// Consumes a scripted approval at invocation time, without polling.
+    pub(crate) fn approval_answer(&self, request: ApprovalRequest) -> Result<bool, HostError> {
+        let mut state = lock(&self.st);
+        state.asked.push(request);
+        state
+            .approvals
+            .pop_front()
+            .ok_or_else(|| HostError::Denied {
+                by: DeniedBy::Unattended,
+                message: "no scripted approval".to_owned(),
+            })
+    }
+}
+
 impl Host for ScriptedHost {
     fn stream(
         self: Arc<Self>,
@@ -1783,63 +1862,7 @@ impl Host for ScriptedHost {
         _: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
-        let refuse = op.secret && crate::host::operation_rule(&op.builtin) == SinkRule::Refuse;
-        // The script operations are the testing host's alone.
-        if crate::host::guard_is_script(&op.builtin) {
-            let e = HostError::Invalid {
-                message: format!(
-                    "`{}` scripts the testing host only (`ratio test`)",
-                    op.builtin
-                ),
-            };
-            let mut st = lock(&self.st);
-            st.record_scope(&op.builtin, &frame);
-            st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
-            return Box::pin(async move { Err(e) });
-        }
-        let answer = {
-            let mut st = lock(&self.st);
-            st.record_scope(&op.builtin, &frame);
-            st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
-            st.operations.push(op.clone());
-            let queued = st.ops.get_mut(&*op.builtin).and_then(VecDeque::pop_front);
-            match queued {
-                None if &*op.builtin == "meta.setting" => {
-                    let text = |name: &str| {
-                        op.args
-                            .iter()
-                            .find(|(n, _)| &**n == name)
-                            .and_then(|(_, v)| v.as_text())
-                            .unwrap_or_default()
-                            .to_owned()
-                    };
-                    let set = st.settings.get(&(text("package"), text("key")));
-                    Some(Ok(set.cloned().unwrap_or_else(Value::none)))
-                }
-                // The store answers for the frame the host recorded, never a program's word.
-                None if op.builtin.starts_with("commitments.") && !refuse => {
-                    let answered = st.commitments.operate(&frame.path, &op);
-                    return Box::pin(async move { answered });
-                }
-                queued => queued,
-            }
-        };
-        Box::pin(async move {
-            if refuse {
-                return Err(HostError::secrecy(format!(
-                    "the engine refuses a secret to `{}`",
-                    op.builtin
-                )));
-            }
-            match answer {
-                Some(Ok(v)) => Ok(v),
-                Some(Err(m)) => Err(HostError::Invalid { message: m }),
-                None => Err(HostError::unsupported(format!(
-                    "no scripted answer for `{}`",
-                    op.builtin
-                ))),
-            }
-        })
+        Box::pin(std::future::ready(self.operation_answer(&frame, &op)))
     }
 
     fn approve(
@@ -1848,17 +1871,7 @@ impl Host for ScriptedHost {
         _: EffectCtx,
         req: ApprovalRequest,
     ) -> HostFuture<Result<bool, HostError>> {
-        let a = {
-            let mut st = lock(&self.st);
-            st.asked.push(req);
-            st.approvals.pop_front()
-        };
-        Box::pin(async move {
-            a.ok_or(HostError::Denied {
-                by: DeniedBy::Unattended,
-                message: "no scripted approval".to_owned(),
-            })
-        })
+        Box::pin(std::future::ready(self.approval_answer(req)))
     }
 
     fn now(&self) -> Instant {

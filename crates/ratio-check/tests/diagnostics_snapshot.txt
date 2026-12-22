@@ -100,12 +100,16 @@ effects/err-session-stream.ratio main.ratio C0066 7:3 `session.stream` makes an 
 effects/err-state-write.ratio main.ratio C0066 10:3 `state.set` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
 effects/err-state-write.ratio main.ratio C0066 15:3 `state.update` makes an effect that is not a model call, outside the effect class `model` declared by `effects: model`
 lint/config/blocked-by-error.ratio main.ratio C0004 4:3 expected `Int` in the result, found `Str`
+lint/stated-gate/guard-dedupe.ratio main.ratio C0039 10:13 this effect (write) is guarded only by a condition derived from model or tool output; check the decision is meant to be the model's (`@allow(model_guard)` on the item silences this)
+lint/stated-gate/guard-dedupe.ratio main.ratio C0053 26:16 this `trust` is guarded only by a condition derived from model or tool output                      (a model's confidence or answer decides the conversion); check the                      decision is meant to be the model's (`@allow(model_guard)` on the item                      silences this)
 obligations/err-canary.ratio main.ratio C0064 7:50 `canary` names a suite with a plain, non-empty string
 obligations/err-dominance.ratio main.ratio C0062 18:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 26:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 34:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 40:14 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 48:11 `tools.dispatch` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-harness-as-fn.ratio main.ratio C0062 21:27 `a harness value` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-harness-as-fn.ratio main.ratio C0062 27:9 `a harness value` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-no-handler.ratio main.ratio C0062 19:12 the check `refuse_injected` of an obligation is inside a `try` body: a handler could swallow its failure, so it gates nothing
 obligations/err-no-handler.ratio main.ratio C0062 22:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
 obligations/err-no-handler.ratio main.ratio C0062 31:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
@@ -495,6 +499,7 @@ syntax/parse-prompts.ratio main.ratio C0001 29:17 no value named `pairs` is in s
 syntax/parse-prompts.ratio main.ratio C0001 40:3 `data` is a module, not a value; use one of its members
 syntax/parse-prompts.ratio main.ratio C0019 40:3 `data` is not a local `var`
 syntax/parse-prompts.ratio main.ratio C0001 41:3 no value named `note` is in scope
+syntax/parse-protocol-slot.ratio main.ratio C0064 9:6 a package with a delegation slot must name a canary suite
 syntax/parse-statements.ratio main.ratio C0001 7:18 no value named `point` is in scope
 syntax/parse-statements.ratio main.ratio C0001 8:25 no value named `items` is in scope
 syntax/parse-statements.ratio main.ratio C0001 16:3 no value named `point` is in scope
@@ -1179,6 +1184,7 @@ types/err-system-append.ratio main.ratio C0046 22:47 `system_append` is allowed 
 types/err-system-append.ratio main.ratio C0046 24:58 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
 types/err-system-append.ratio main.ratio C0046 27:25 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
 types/err-system-append.ratio main.ratio C0046 31:18 `system_append` is allowed only in a harness's declared configuration that sets `context: main` (an entry's own frame)
+types/err-tune-default.ratio main.ratio C0067 3:1 a tune needs a compatible literal range containing its default
 types/err-tuple-arity.ratio main.ratio C0028 4:9 a tuple has at most 8 elements, this one 9
 types/err-tuple-arity.ratio main.ratio C0028 9:11 a tuple has at most 8 elements, this one 9
 types/err-type-arguments.ratio main.ratio C0015 6:3 `len` takes 1 type argument(s), not 2
@@ -1187,6 +1193,7 @@ types/err-type-arguments.ratio main.ratio C0015 15:3 a function value takes no t
 types/err-type-arity.ratio main.ratio C0003 5:9 `Map` takes 2 type arguments, not 1
 types/err-type-arity.ratio main.ratio C0003 9:9 `Result` takes 1 type argument(s), not 0
 types/err-type-arity.ratio main.ratio C0003 15:9 `Pair` takes 1 type argument(s), not 2
+types/err-type-too-deep-signature.ratio main.ratio C0022 131:1 this type is nested deeper than 128 levels
 types/err-type-too-deep.ratio main.ratio C0022 131:13 this type is nested deeper than 128 levels
 types/err-unknown-name.ratio main.ratio C0001 8:3 no value named `missing` is in scope
 types/err-unknown-name.ratio main.ratio C0001 12:11 `Str` is a type, not a value
@@ -1211,6 +1218,8 @@ types/err-verified-spread.ratio main.ratio C0056 7:54 a `Verified` cannot be spr
 types/err-where-effect.ratio main.ratio C0016 8:11 calling a function value, which may make effects, in a `where` binding (it is evaluated before the body)
 types/err-where-effect.ratio main.ratio C0016 9:11 calling `log.info` makes effects, which a `where` binding may not do (it is evaluated before the body)
 types/err-where-effect.ratio main.ratio C0016 10:11 `noisy` makes effects, so a `where` binding may not use it (it is evaluated before the body)
+types/slot-incompatible.ratio main.ratio C0068 6:6 the default harness does not implement the protocol
+types/slot-needs-canary.ratio main.ratio C0064 5:6 a package with a delegation slot must name a canary suite
 types/warn-bind-not-at-top.ratio main.ratio C0051 7:12 `<-` binds only at the top of a `do` block; here this is a comparison of `<` and `-` (write `x < -y` if that is meant)
 types/warn-shadowed-binding.ratio main.ratio C0031 4:7 `n` shadows an earlier binding
 types/warn-shadows-module.ratio main.ratio C0032 4:7 `text` shadows the standard module `text`

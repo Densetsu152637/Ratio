@@ -44,9 +44,14 @@ impl Checker<'_> {
             _ => None,
         });
         self.register_callbacks(st, info, args, receiver_expr);
-        let (walked, flows) = self.walk_args(st, args, branching, has_receiver, from_receiver);
+        let (walked, flows) = self.walk_args(
+            st,
+            args,
+            branching,
+            (has_receiver, from_receiver, receiver_expr),
+        );
         d |= walked;
-        let model_only = !st.guards.is_empty() && st.guards.iter().all(|(_, model)| *model);
+        let model_only = !st.guards.is_empty() && st.guards.iter().all(|g| g.model_only);
         let (effects, derived) = self.callee_effects(st, span, info, callee, d, model_only);
         let (effects, derived) =
             self.held_fn_contributions(st, info, args, (callee, lhs), (effects, derived));
@@ -227,6 +232,7 @@ impl Checker<'_> {
             .into_iter()
             .filter(|n| !matches!(*n, "model" | "other" | "secrecy_sink"))
             .collect();
+        st.record_model_guards();
         st.warnings.push((
             span,
             format!(

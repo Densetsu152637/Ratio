@@ -251,10 +251,26 @@ impl Dump {
             ItemKind::Const(decl) => self.node("const", |d| {
                 d.name(&decl.name);
                 d.opt(decl.ty.as_ref(), Self::ty);
+                if let Some(tune) = &decl.tune {
+                    d.node(if tune.evolvable { "evolvable" } else { "tune" }, |d| {
+                        d.expr(&tune.range);
+                    });
+                }
                 d.expr(&decl.value);
             }),
             ItemKind::Fn(decl) => self.fn_decl(decl),
             ItemKind::Harness(decl) => self.harness_decl(decl),
+            ItemKind::Protocol(decl) => self.node("protocol", |d| {
+                d.name(&decl.name);
+                d.name(&decl.method);
+                d.seq(&decl.params, Self::param);
+                d.ty(&decl.ret);
+            }),
+            ItemKind::Slot(decl) => self.node("slot", |d| {
+                d.name(&decl.name);
+                d.name(&decl.protocol);
+                d.names(&decl.default);
+            }),
             ItemKind::Prompt(decl) => self.prompt_decl(decl),
             ItemKind::State(decl) => self.state_decl(decl),
             ItemKind::Test(decl) => self.test_decl(decl),

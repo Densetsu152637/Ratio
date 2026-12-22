@@ -43,6 +43,8 @@ EXTRA_READERS = {
     # ratio-cli's test runs `ratio check README.md`; ratio-lang's test writes a README.md into a scratch
     # package (the guard below matches the literal, so it is listed too).
     "README.md": {"ratio-cli", "ratio-lang"},
+    # The CLI registry test compares the packaged lint reference with ratio lint --list.
+    "crates/ratio-lint/README.md": {"ratio-cli"},
 }
 # Packages whose tests scan the whole workspace (spawn points, manifests, `cargo metadata`): they
 # run whenever any package is affected. None of Ratio's tests do; `--check-readers` still fails when

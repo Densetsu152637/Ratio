@@ -34,6 +34,8 @@
 
 pub mod args;
 pub mod builtins;
+#[cfg(all(test, feature = "r6-token-pilot"))]
+mod checked_token_tests;
 pub mod commitments;
 #[cfg(test)]
 mod computed_tests;
@@ -54,6 +56,7 @@ pub mod model;
 #[cfg(test)]
 mod offload_tests;
 mod ops;
+pub mod overlay;
 mod plist;
 mod pmap;
 mod pool;
@@ -95,7 +98,9 @@ pub use pool::{
     JOBS_IN_FLIGHT, OFFLOAD_ELEMENTS, OFFLOAD_STEPS, OFFLOAD_TEXT_BYTES, Pool, PoolSession,
     Thresholds, Waiter,
 };
-pub use prepare::{Entry, LoadedPackage, LoadedProgram, PrepareError, Prepared, prepare};
+pub use prepare::{
+    Entry, LoadedPackage, LoadedProgram, PrepareError, Prepared, SlotSelectionError, prepare,
+};
 pub use value::{Fault, MAX_DEPTH, MAX_ELEMS, MAX_STR_BYTES, Str, Value};
 
 /// Starts an evaluation of `entry` with `args`.
@@ -160,6 +165,34 @@ pub fn evaluate_with(
     require_typed_report_host(&prepared, host.as_ref())?;
     Machine::with_session(prepared, entry, args, limits, cancel, session)
         .map(|m| Evaluation::with_host(m, host))
+}
+
+/// Starts a hosted execution with a host-approved overlay for the prepared entry closure.
+///
+/// The host must obtain the exact approved pin from its native approval flow before creating
+/// an approved overlay.
+///
+/// # Errors
+///
+/// As [`evaluate_with`]. Also returns an error if the overlay does not match the
+/// entry closure or its values exceed the execution heap limit.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "matches evaluate_with plus the selected overlay"
+)]
+pub fn evaluate_with_overlay(
+    prepared: Arc<Prepared>,
+    entry: Entry,
+    args: Vec<Value>,
+    limits: Limits,
+    cancel: CancelToken,
+    session: &frame::Session,
+    host: Arc<dyn host::Host>,
+    overlay: &overlay::ApprovedOverlay,
+) -> Result<Evaluation, StartError> {
+    let mut evaluation = evaluate_with(prepared, entry, args, limits, cancel, session, host)?;
+    evaluation.machine().install_overlay(overlay)?;
+    Ok(evaluation)
 }
 
 fn require_typed_report_host(prepared: &Prepared, host: &dyn host::Host) -> Result<(), StartError> {

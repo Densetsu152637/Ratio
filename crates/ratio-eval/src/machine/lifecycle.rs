@@ -8,7 +8,8 @@ use ratio_ir::Loc;
 use super::state::{BuiltinWork, Credit, K, Mode, Signal, Waiting};
 use super::types::{CHECKPOINT, CancelToken, EffectRequest, Limits, Outcome, Suspend, fault};
 use super::{Machine, StartError};
-use crate::builtins::ReCache;
+use crate::builtins::{ReCache, Resume};
+use crate::commitments::refinement::{BEGIN, VerifiedBegin};
 use crate::error::{Class as ErrClass, Kind, RtError, raise};
 use crate::frame::stack::{FrameStack, Session};
 use crate::frame::{FrameCtx, FrameKind};
@@ -74,6 +75,7 @@ impl Machine {
             mode: Mode::Done,
             resuming: false,
             consts,
+            overlay_pin: None,
             prompts: Vec::new(),
             heap: Heap::with_limit(limits.heap),
             limits,
@@ -118,6 +120,41 @@ impl Machine {
         // an entry harness's frame is opened through the host like any other.
         m.start = Some((func, given.into()));
         Ok(m)
+    }
+
+    pub(crate) fn install_overlay(
+        &mut self,
+        approved: &crate::overlay::ApprovedOverlay,
+    ) -> Result<(), StartError> {
+        let overlay = approved.overlay();
+        let (func, _) = self.start.as_ref().ok_or(StartError::OverlayMismatch)?;
+        let module = self.p.node(self.p.funcs[*func as usize].body).loc.module as usize;
+        let package = &self.p.modules[module].0;
+        if package.as_ref() != overlay.package()
+            || !self
+                .p
+                .closures
+                .iter()
+                .any(|(name, hash)| name == package && *hash == overlay.pin().closure_hash)
+        {
+            return Err(StartError::OverlayMismatch);
+        }
+        for (name, value) in overlay.values() {
+            let (index, ty) = self
+                .p
+                .tunes
+                .get(&(package.to_string(), name.clone()))
+                .ok_or(StartError::OverlayMismatch)?;
+            self.consts[*index as usize] =
+                Some(value.to_runtime_value(&self.heap, &self.p, *ty).map_err(
+                    |fault| match fault {
+                        crate::Fault::Invalid(_) => StartError::OverlayMismatch,
+                        _ => StartError::OverlayTooLarge,
+                    },
+                )?);
+        }
+        self.overlay_pin = Some(overlay.pin());
+        Ok(())
     }
 
     /// The steps charged so far.
@@ -185,12 +222,21 @@ impl Machine {
     /// interpreter itself removes the labels, from the argument alone, so no host can remove
     /// a label from anything else. Any other answer is refused (`Denied { by: user }` for
     /// `false`).
+    ///
+    /// Private refinement begins require verification by the scheduler.
     pub fn resume_effect(&mut self, result: Result<Value, RtError>) {
         if let Some(K::Effect) = self.ctl.last() {
             self.ctl.pop();
             let pending = self.pending.take();
             let builtin = pending.as_ref().map(|r| Arc::clone(&r.builtin));
             let result = match (pending, result) {
+                (Some(req), Ok(_)) if &*req.builtin == BEGIN => Err(raise(
+                    &self.p,
+                    Kind::Invalid,
+                    "a refinement begin requires verified host evidence",
+                    Labels::NONE,
+                    req.loc,
+                )),
                 (Some(req), Ok(answer)) if &*req.builtin == "declassify" => {
                     self.declassify(&req, &answer)
                 }
@@ -230,6 +276,27 @@ impl Machine {
                 Err(e) => Mode::Unwind(Signal::Raise(e)),
             };
         }
+    }
+
+    /// Consumes the verified begin for the parked task. The scheduler has matched the evidence
+    /// to this effect key, frame and operation before handing it to the machine.
+    pub(crate) fn resume_refinement_begin(&mut self, verified: VerifiedBegin) {
+        let pending = self.pending.take();
+        if matches!(self.mode, Mode::Done)
+            && matches!(self.ctl.as_slice(), [.., K::Task { .. }, K::Effect])
+            && pending.as_ref().is_some_and(|req| &*req.builtin == BEGIN)
+        {
+            self.ctl.pop();
+            self.mode = Mode::ResumeTask(Resume::RefinementBegan(Box::new(verified)));
+            return;
+        }
+
+        if matches!(self.ctl.last(), Some(K::Effect)) {
+            self.ctl.pop();
+        }
+        self.start = None;
+        let loc = pending.map_or_else(Loc::default, |req| req.loc);
+        self.invalid("a refinement begin resumed out of order", Labels::NONE, loc);
     }
 
     fn declassify(&self, req: &EffectRequest, answer: &Value) -> Result<Value, RtError> {
@@ -296,6 +363,7 @@ impl Machine {
             match std::mem::replace(&mut self.mode, Mode::Done) {
                 Mode::Eval(n) => self.eval(p, n),
                 Mode::Ret(v) => self.ret(p, v),
+                Mode::ResumeTask(input) => self.drive_task(p, input),
                 Mode::Unwind(s) => self.unwind(p, s),
                 Mode::Fast => self.fast_resume(p),
                 Mode::Effect(req) => {
@@ -422,5 +490,130 @@ impl Machine {
             Loc::default(),
         );
         Some(Suspend::Done(Outcome::Raised(e)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use ratio_ir::Loc;
+    use ratio_names::{
+        Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
+    };
+
+    use super::{
+        BEGIN, CancelToken, Limits, Machine, Mode, Outcome, Resume, Suspend, VerifiedBegin,
+    };
+    use crate::builtins::{Class, Task, TaskStep};
+    use crate::commitments::refinement::Snapshot;
+    use crate::error::RtError;
+    use crate::labels::Labels;
+    use crate::machine::Cx;
+    use crate::value::Value;
+
+    #[derive(Debug)]
+    struct AwaitBegin {
+        snapshot: Arc<Snapshot>,
+        result: Value,
+    }
+
+    impl Task for AwaitBegin {
+        fn resume(&mut self, _cx: &mut Cx<'_>, input: Resume) -> Result<TaskStep, RtError> {
+            let Resume::RefinementBegan(verified) = input else {
+                panic!("expected verified begin, got {input:?}");
+            };
+            assert_eq!(verified.receipt, "begin-receipt");
+            assert!(Arc::ptr_eq(&verified.snapshot, &self.snapshot));
+            Ok(TaskStep::Done(self.result.clone()))
+        }
+    }
+
+    fn wait_for_effect(builtin: &str, with_task: bool) -> (Machine, VerifiedBegin) {
+        let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+        let mut registry = MemoryRegistry::new();
+        let path = RelPath::parse("main.ratio").unwrap();
+        registry.set_entry(&package, path.clone());
+        registry.add_file(&package, path, b"fn main() -> Int { 0 }".to_vec());
+        let builtin_registry = MemoryRegistry::new();
+        let loaded = Loader::new(&registry, &builtin_registry)
+            .load(&QualifiedName::parse("user:app").unwrap());
+        let checked = ratio_check::check(&loaded);
+        let prepared = crate::prepare(&ratio_ir::lower(&loaded, &checked).unwrap()).unwrap();
+        let entry = prepared.find("main.ratio", "main").unwrap();
+        let mut machine = Machine::new(
+            prepared,
+            entry,
+            Vec::new(),
+            Limits::default(),
+            CancelToken::new(),
+        )
+        .unwrap();
+
+        // Stand in for the task just after it asks for a host operation. Snapshot verification
+        // itself is the scheduler's responsibility and is outside this machine test.
+        machine.start = None;
+        let snapshot = Arc::new(Snapshot {
+            fields: BTreeMap::new(),
+            visible: BTreeMap::new(),
+        });
+        let loc = Loc::default();
+        if with_task {
+            machine.park_task(
+                Box::new(AwaitBegin {
+                    snapshot: Arc::clone(&snapshot),
+                    result: Value::text("parked value").with_labels(Labels::source(2)),
+                }),
+                Class::Const,
+                0,
+                loc,
+            );
+        }
+        let request = machine.effect_request(Arc::from(builtin), Vec::new(), 0, loc, None);
+        machine.mode = Mode::Effect(request);
+        assert!(matches!(machine.run(), Suspend::Effect(req) if &*req.builtin == builtin));
+        (
+            machine,
+            VerifiedBegin {
+                receipt: "begin-receipt".to_owned(),
+                snapshot,
+            },
+        )
+    }
+
+    #[test]
+    fn verified_begin_resumes_its_parked_task() {
+        let (mut machine, verified) = wait_for_effect(BEGIN, true);
+        machine.resume_refinement_begin(verified);
+        let Suspend::Done(Outcome::Returned(value)) = machine.run() else {
+            panic!("the task did not return");
+        };
+        assert_eq!(value.as_text(), Some("parked value"));
+        assert_eq!(value.labels(), Labels::source(2));
+    }
+
+    #[test]
+    fn verified_begin_refuses_the_wrong_effect_or_a_missing_task() {
+        for (builtin, with_task) in [("time.now", true), (BEGIN, false)] {
+            let (mut machine, verified) = wait_for_effect(builtin, with_task);
+            machine.resume_refinement_begin(verified);
+            assert!(matches!(machine.run(), Suspend::Done(Outcome::Raised(_))));
+        }
+    }
+
+    #[test]
+    fn verified_begin_cannot_resume_the_same_effect_twice() {
+        let (mut machine, verified) = wait_for_effect(BEGIN, true);
+        machine.resume_refinement_begin(verified.clone());
+        machine.resume_refinement_begin(verified);
+        assert!(matches!(machine.run(), Suspend::Done(Outcome::Raised(_))));
+    }
+
+    #[test]
+    fn raw_begin_receipt_cannot_resume_a_waiting_task() {
+        let (mut machine, verified) = wait_for_effect(BEGIN, true);
+        machine.resume_effect(Ok(Value::text(&verified.receipt)));
+        assert!(matches!(machine.run(), Suspend::Done(Outcome::Raised(_))));
     }
 }

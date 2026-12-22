@@ -81,6 +81,8 @@ pub enum ItemKind {
     Const(ConstDecl),
     Fn(FnDecl),
     Harness(HarnessDecl),
+    Protocol(ProtocolDecl),
+    Slot(SlotDecl),
     Prompt(PromptDecl),
     State(StateDecl),
     Test(TestDecl),
@@ -148,6 +150,14 @@ pub struct ConstDecl {
     pub name: Ident,
     pub ty: Option<Type>,
     pub value: Expr,
+    pub tune: Option<TuneDecl>,
+}
+
+/// The range and opt-in marker on a typed tunable constant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TuneDecl {
+    pub evolvable: bool,
+    pub range: Box<Expr>,
 }
 
 /// A function declaration: its type parameters, parameters, return type and body.
@@ -163,6 +173,23 @@ pub struct FnDecl {
     pub body: Block,
     /// `where { let … }` after the body: `let` statements only.
     pub where_: Option<Block>,
+}
+
+/// A named interface for a harness delegation slot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProtocolDecl {
+    pub name: Ident,
+    pub method: Ident,
+    pub params: Vec<Param>,
+    pub ret: Type,
+}
+
+/// A delegation slot and the harness it uses by default.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlotDecl {
+    pub name: Ident,
+    pub protocol: Ident,
+    pub default: Vec<Ident>,
 }
 
 /// A `harness` declaration: a function-like unit that runs under a configuration record.

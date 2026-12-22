@@ -25,7 +25,14 @@ use super::Event;
 
 /// A key's base key: without the `~i` of a call's further reservations.
 pub(crate) fn base(key: &str) -> &str {
-    key.split_once('~').map_or(key, |(b, _)| b)
+    reservation_suffix(key).map_or(key, |(base, _)| base)
+}
+
+/// Split only the final effect segment. Frame paths can contain a literal '~'.
+pub(super) fn reservation_suffix(key: &str) -> Option<(&str, &str)> {
+    let (path, effect) = key.rsplit_once('/')?;
+    let (base, suffix) = effect.split_once('~')?;
+    Some((&key[..path.len() + 1 + base.len()], suffix))
 }
 
 /// What the tape says of one call so far.
