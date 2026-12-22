@@ -1,6 +1,7 @@
 //! S7 taskreport-unfinished (chapter 06, `agents`): a subagent that stops at its step cap
 //! reports `unfinished`, and the dispatcher resumes it. The program is the conformance file of
-//! that name; the host keeps the sessions, as an engine does.
+//! that name; the host keeps the sessions, as an engine does. `model_loop.rs` runs the `@task`
+//! entries that report it to their step caps.
 
 mod support;
 

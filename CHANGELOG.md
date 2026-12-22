@@ -16,7 +16,8 @@ Spec draft 0.55. `HOST_API_VERSION` goes from 9 to 10; `TAPE_VERSION` stays 10 a
 - `model.loop(max_steps: none)` (R-HL/S7) sets no step cap. It needs a `guard` or a frame `budget`,
   which the checker requires (`C0069`) and the interpreter verifies.
 - `model.loop`'s `guard: { repeats, period }` (R-HL/S7) stops a loop whose steps repeat, with
-  `stopped: looping`. It detects loops and caps nothing: a loop that makes progress runs on.
+  `stopped: looping`. It detects loops and caps nothing: a loop that makes progress runs on, and
+  a pending steering message starts the guard afresh instead of stopping the loop.
 - Section policies (R-HL/S7): `context { manifest; memories <= 2k; commitments(task.keys); pins;
   turn }` after a `@turn` or `@task` entry's configuration says which blocks its message is
   assembled from, in which order, and the token cap of the memories (`C0070` for a bad one). An

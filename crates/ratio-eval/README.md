@@ -1034,8 +1034,9 @@ site (`TaskStep::Host`), so each is admitted, permission-checked, guarded and ta
 written-out call and a replay drives the loop from those entries. It ends on a reply without
 calls (`done`) unless `context.pending(conv)` (asked then, as `std:default`'s `run` does) holds a
 steering message, which keeps it going for another step; when `until` holds after a step that
-dispatched calls (`until`); or after `max_steps` model calls (`max_steps`, the last step's calls
-answered). A host builds the enum
+dispatched calls (`until`); when the `guard` finds the steps repeating (`looping`), unless
+`context.pending(conv)`, asked then too, holds a steering message, which starts the guard afresh;
+or after `max_steps` model calls (`max_steps`, the last step's calls answered). A host builds the enum
 values engine reads return (`session.info`, `session.plan`, `context.pending`) with
 `Prepared::enum_value`; every prelude enum is in every prepared program. Tests:
 `tests/model_loop.rs` (including Imperium's Aedile harness as a fixture).

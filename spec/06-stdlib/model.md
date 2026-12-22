@@ -120,8 +120,11 @@ the calls' names and arguments, and their results' outcomes and texts. When the 
 step, or one cycle of up to `period` steps, made `repeats` times in a row, the loop stops
 (`looping`) with every call answered. A step whose arguments or results differ is progress, a poll
 whose answer changes included, and is never counted, however long the loop runs. `until` is asked
-first, and a steering message starts the guard afresh. The digest costs an interpreter step per 64
-bytes, charged only when a guard is given.
+first. Before it stops as `looping`, the loop asks `context.pending(conv)`: a pending steering
+message changes what the model is asked, so it starts the guard afresh and the loop goes on to
+another step (after the `max_steps` check), whose `model.chat` takes the message. A steering
+message that keeps the loop going past a reply without tool calls starts it afresh too. The digest
+costs an interpreter step per 64 bytes, charged only when a guard is given.
 
 ```ratio
 type LoopGuard = { repeats?: Int, period?: Int }

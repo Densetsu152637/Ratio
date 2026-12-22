@@ -7,8 +7,9 @@
 //! `context.pending(conv)` holds a steering message, which keeps it going for another step, as
 //! `std:default`'s `run` does (the next `model.chat`'s safe point takes the message); otherwise
 //! its calls go to `tools.dispatch_all` (with `concurrent`), and the loop stops when `until`
-//! holds for the reply (`until`), when the `guard` finds the steps repeating (`looping`), or
-//! after `max_steps` model calls (`max_steps`; `none` is no step cap). The calls are
+//! holds for the reply (`until`), when the `guard` finds the steps repeating (`looping`, unless
+//! `context.pending(conv)` holds a steering message, which starts the guard afresh), or after
+//! `max_steps` model calls (`max_steps`; `none` is no step cap). The calls are
 //! plain host calls made at the `model.loop` call's site ([`TaskStep::Host`]), so each is admitted,
 //! charged, permission-checked, guarded and taped exactly as the same call written in the
 //! program, and a replay drives the task through the same answers. A host needs no method of
@@ -165,8 +166,9 @@ enum St {
     Dispatch,
     /// The guard has remembered the step, and its digest is being paid for.
     Noted,
-    /// A reply without calls: `context.pending` says whether steering keeps the loop going.
-    Pending,
+    /// The loop is about to stop for this reason (`done`, a reply without calls, or `looping`):
+    /// `context.pending` says whether steering keeps it going.
+    Pending(&'static str),
     /// `until` runs on the reply.
     Until,
     Over,
@@ -212,12 +214,19 @@ impl LoopTask {
     /// After a step that dispatched calls (and `until`, when given, did not hold).
     fn next(&mut self, cx: &mut Cx<'_>) -> Result<TaskStep, RtError> {
         if self.guard.as_ref().is_some_and(LoopGuard::looping) {
-            return self.done(cx, "looping");
+            return Ok(self.stop_unless_steered("looping"));
         }
         if self.max_steps.is_some_and(|most| self.steps >= most) {
             return self.done(cx, "max_steps");
         }
         Ok(self.chat())
+    }
+
+    /// Asks `context.pending` before stopping as `stopped`: a steering message changes what the
+    /// model is asked, so it keeps the loop going.
+    fn stop_unless_steered(&mut self, stopped: &'static str) -> TaskStep {
+        self.st = St::Pending(stopped);
+        self.host("context.pending", vec![self.conv.clone()])
     }
 
     /// After a step's calls ran: `until` is asked, when given.
@@ -263,8 +272,7 @@ impl Task for LoopTask {
                     .filter(|c| c.elements().is_some_and(|e| !e.is_empty()));
                 self.last = reply;
                 let Some(calls) = calls else {
-                    self.st = St::Pending;
-                    return Ok(self.host("context.pending", vec![self.conv.clone()]));
+                    return Ok(self.stop_unless_steered("done"));
                 };
                 self.st = St::Dispatch;
                 Ok(self.host(
@@ -282,7 +290,7 @@ impl Task for LoopTask {
                 Ok(TaskStep::Charge(owed))
             }
             (St::Noted, Resume::Charged) => self.asked(cx),
-            (St::Pending, Resume::Value(pending)) => {
+            (St::Pending(stopped), Resume::Value(pending)) => {
                 self.labels |= pending.quick();
                 let steering = pending.elements().unwrap_or_default().iter().any(|p| {
                     p.field("kind")
@@ -297,7 +305,7 @@ impl Task for LoopTask {
                     }
                     return self.next(cx);
                 }
-                self.done(cx, "done")
+                self.done(cx, stopped)
             }
             (St::Until, Resume::Value(stop)) => {
                 self.labels |= stop.quick();
