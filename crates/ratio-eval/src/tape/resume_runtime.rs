@@ -174,13 +174,10 @@ impl TapeHost {
             .loaded()
             .filter(|_| self.resuming())
             .ok_or_else(|| format!("the tape has no resume prefix for `{key}`"))?;
-        if !loaded.has_discarded_answer(&key) {
-            return Err(format!("the tape has no discarded answer for `{key}`"));
-        }
         let entry = loaded
             .entries
             .get(&key)
-            .ok_or_else(|| format!("the tape has no drained answer for `{key}`"))?;
+            .ok_or_else(|| format!("the tape has no answer for cancelled call `{key}`"))?;
         let (builtin, args) = super::digest_args(req, &self.options().redaction_key);
         let labelled = args
             .iter()
@@ -188,10 +185,10 @@ impl TapeHost {
         let digest = self.digest(&super::codec::request_text(&builtin, &args), labelled);
         if digest != entry.req {
             return Err(format!(
-                "the drained request at `{key}` differs from the tape"
+                "the cancelled request at `{key}` differs from the tape"
             ));
         }
-        let terminal = if loaded.ended.contains_key(&key) {
+        let terminal = if !loaded.has_discarded_answer(&key) || loaded.ended.contains_key(&key) {
             None
         } else {
             let discarded = self
