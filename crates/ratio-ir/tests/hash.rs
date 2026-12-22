@@ -211,7 +211,7 @@ fn every_expression_has_a_distinct_site() {
             }
             ratio_ir::ItemKind::Harness { func, .. } => walk(&func.body, &mut ids, &mut effects),
             ratio_ir::ItemKind::Const { value, .. } => walk(value, &mut ids, &mut effects),
-            ratio_ir::ItemKind::State { .. } => {}
+            ratio_ir::ItemKind::State { .. } | ratio_ir::ItemKind::Slot { .. } => {}
         }
     }
     let mut sorted = ids.clone();

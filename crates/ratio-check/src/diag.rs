@@ -231,6 +231,8 @@ codes! {
     /// parameter that holds a function or a harness (chapter 03, "Effect classes";
     /// R-RT/EFFECT).
     EffectClass => "C0066",
+    /// An invalid delegation slot or protocol contract (R-HL/R3).
+    Slot => "C0068",
 }
 
 impl Code {

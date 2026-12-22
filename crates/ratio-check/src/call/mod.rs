@@ -317,7 +317,7 @@ impl Checker<'_> {
                 self.dialect_import(origin, r, ty, span);
                 ty
             }
-            ItemKind::Fn(_) | ItemKind::Harness(_) | ItemKind::Prompt(_) => {
+            ItemKind::Fn(_) | ItemKind::Harness(_) | ItemKind::Slot(_) | ItemKind::Prompt(_) => {
                 self.fn_value(b, r, expected, span, &name)
             }
             ItemKind::Type(_) | ItemKind::Enum(_) => {
@@ -332,6 +332,7 @@ impl Checker<'_> {
             ItemKind::Import(_)
             | ItemKind::State(_)
             | ItemKind::Test(_)
+            | ItemKind::Protocol(_)
             | ItemKind::Obligation(_) => TypeId::ERROR,
         }
     }

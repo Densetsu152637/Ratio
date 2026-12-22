@@ -257,8 +257,9 @@ the next free at the time of writing; it is assigned at merge.)
   `ratio-lint.json`, `--fix` and its hash rule, the command line and exit status, `conformance/lint/`).
 - Chapter 02: the naming sentence now says `ratio lint` warns on other spellings (`W0001`); the
   checker never did.
-- **Readings in this draft.** `W0201` (the rule about a model-stated number gating an accept
-  decision) is planned and not yet registered.
+- **Readings in this draft.** At draft 0.45, `W0201` (the rule about a model-stated value gating
+  an acceptance decision) was planned and not yet registered. It is now registered in chapter 10's
+  lint table; the historical status of this draft is retained here.
 - Stage L's second part is listed at the end of chapter 10's *Lint rules*: `W0006`'s fix, the
   `suggested` fixes, `W0901` for unused configuration entries and `--deny model_guard` over an
   `@allow(model_guard)` site.
