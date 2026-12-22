@@ -22,7 +22,9 @@ pub harness turn(turn: Turn) -> Reply
 }
 
 /// A subagent: one call per turn of its task (the brief, then any follow-up).
-@task
+/// `ok` says that the loop ended before its step cap; it is no verdict on the work, so the model's
+/// replies may decide it.
+@task @allow(model_stated_gate)
 pub harness task(task: TaskInput) -> Report
   with { context: main }
 {

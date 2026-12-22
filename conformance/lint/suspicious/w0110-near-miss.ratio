@@ -14,7 +14,7 @@ pub harness turn(turn: Turn) -> Reply
 }
 
 fn begin(conv: Conversation, turn: Turn) -> () {
-  conv.append_turn(turn)
+  context.append_turn(conv, turn)
 }
 
 /// Works in a fresh frame, so there is no main conversation to append to.
