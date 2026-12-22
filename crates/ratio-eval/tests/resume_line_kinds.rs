@@ -475,8 +475,8 @@ impl Fixture {
         );
         // The divergence checks in run also check the Complete-mode verification.
         self.run(&host, &replay);
-        assert!(host.starts().is_empty(), "replay started a live tool");
-        assert!(host.inner.events().is_empty(), "replay emitted live output");
+        assert_eq!(host.starts().len(), 0, "replay started a live tool");
+        assert_eq!(host.inner.events().len(), 0, "replay emitted live output");
         assert_eq!(
             host.inner.count_calls(),
             0,
@@ -494,8 +494,9 @@ fn check_kinds(fixture: &Fixture, recorded: &[Line], kinds: &[&str]) {
         for &cut in &matching_cuts {
             let (joined, live) = fixture.resume(&recorded[..cut], SEEDS[0]);
             if terminal.tools_started.is_empty() {
-                assert!(
-                    live.starts().is_empty(),
+                assert_eq!(
+                    live.starts().len(),
+                    0,
                     "{} started a tool after {kind} cut {cut}",
                     fixture.entry
                 );
@@ -544,12 +545,14 @@ fn sequential_non_entry_lines_bridge_to_live_execution() {
     assert!(further_cut > cut + 1);
     let (resumed_again, live_again) = fixture.resume(&joined[..further_cut], SEEDS[1]);
     assert_eq!(live.starts().len(), 1, "the suffix starts its read");
-    assert!(
-        live_again.starts().is_empty(),
+    assert_eq!(
+        live_again.starts().len(),
+        0,
         "second resume reissued a read"
     );
-    assert!(
-        live_again.inner.events().is_empty(),
+    assert_eq!(
+        live_again.inner.events().len(),
+        0,
         "second resume repeated output"
     );
     assert_eq!(checkpoints(&resumed_again, "resume").len(), 2);
@@ -588,7 +591,7 @@ fn skipped_race_branch_never_starts_after_its_cut() {
     let fixture = Fixture::new(SKIP, "main", r#""winner""#);
     let recording_host = host();
     let recorded = fixture.record(&recording_host);
-    assert!(recording_host.starts().is_empty());
+    assert_eq!(recording_host.starts().len(), 0);
     check_kinds(&fixture, &recorded, &["skipped", "steps"]);
 }
 

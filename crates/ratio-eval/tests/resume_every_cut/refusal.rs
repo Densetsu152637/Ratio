@@ -97,8 +97,9 @@ fn verify_complete(program: &Arc<Prepared>, lines: &[String], seed: u64) {
         tape.divergence().is_none(),
         "permuted replay for seed {seed}"
     );
-    assert!(
-        inner.starts().is_empty(),
+    assert_eq!(
+        inner.starts().len(),
+        0,
         "replay started a model for seed {seed}"
     );
 }
@@ -153,7 +154,7 @@ fn resume_after_cascade_cap_and_again_after_the_new_refusal() {
         let refuse = after_event(&joined, "refuse");
         assert!(refuse > cap + 1);
         let (twice_joined, starts) = resume(&program, &joined[..refuse], seed);
-        assert!(starts.is_empty(), "second resume for seed {seed}");
+        assert_eq!(starts.len(), 0, "second resume for seed {seed}");
         assert_eq!(
             twice_joined
                 .iter()

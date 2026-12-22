@@ -266,7 +266,7 @@ fn verify_join(
     );
     // The two divergence checks include Complete verification and runtime replay.
     assert_result(program, &host, &replay);
-    assert!(host.starts().is_empty(), "full replay started a live read");
+    assert_eq!(host.starts().len(), 0, "full replay started a live read");
 }
 
 #[test]

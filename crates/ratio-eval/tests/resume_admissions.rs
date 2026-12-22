@@ -110,7 +110,7 @@ impl Fixture {
         );
         assert_eq!(evaluate(&self.program, &host, &tape), self.result);
         assert_eq!(tape.divergence(), None, "permuted replay, seed {seed}");
-        assert!(host.starts().is_empty(), "replay started a host effect");
+        assert_eq!(host.starts().len(), 0, "replay started a host effect");
     }
 
     fn resume(

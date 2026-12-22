@@ -186,7 +186,7 @@ pub(super) fn replay(program: &Arc<Prepared>, lines: &[String], expected: &str) 
     );
     assert_eq!(tape.divergence(), None, "Complete verification failed");
     evaluate(program, &host, &tape, expected);
-    assert!(host.embeds.lock().unwrap().is_empty());
-    assert!(host.models.lock().unwrap().is_empty());
-    assert!(host.operations.lock().unwrap().is_empty());
+    assert_eq!(host.embeds.lock().unwrap().len(), 0);
+    assert_eq!(host.models.lock().unwrap().len(), 0);
+    assert_eq!(host.operations.lock().unwrap().len(), 0);
 }

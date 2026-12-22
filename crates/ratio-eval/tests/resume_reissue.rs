@@ -108,11 +108,12 @@ fn reissued_embed_gives_back_a_batch_and_survives_another_partial_admission() {
         "only the post-wait admit counts"
     );
     assert_eq!(twice.embeds.as_slice(), std::slice::from_ref(embed));
-    assert!(
-        twice.models.is_empty(),
+    assert_eq!(
+        twice.models.len(),
+        0,
         "the committed competing reply must be replayed"
     );
-    assert!(policy.0.lock().unwrap().is_empty());
+    assert_eq!(policy.0.lock().unwrap().len(), 0);
     assert_eq!(entries(&twice.lines, &key).len(), 1);
     assert_eq!(events(&twice.lines, "interrupted", &key).len(), 2);
     let suffix = &twice.lines[second_prefix.len()..];
