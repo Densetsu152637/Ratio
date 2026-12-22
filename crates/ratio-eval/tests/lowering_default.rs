@@ -76,7 +76,8 @@ fn a_tape_recorded_before_lower_existed_replays_unchanged() {
     let p = support::prepared(SOURCE);
     let (steps, out, text) = record(&p);
     let mut pinned = PINNED.splitn(3, '\n');
-    let (Some(want_steps), Some(want_out), Some(old)) = (pinned.next(), pinned.next(), pinned.next())
+    let (Some(want_steps), Some(want_out), Some(old)) =
+        (pinned.next(), pinned.next(), pinned.next())
     else {
         panic!("nothing pinned; recorded:\nsteps {steps}\noutput {out}\n{text}");
     };
