@@ -1057,6 +1057,8 @@ types/err-launder-two-closures.ratio main.ratio C0035 8:7 expected `fn(Untrusted
 types/err-map-key.ratio main.ratio C0027 4:9 `Float` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
 types/err-map-key.ratio main.ratio C0027 8:9 `[Str]` cannot be a map key (keys are `Str`, `Untrusted<Str>`, `Int`, `Bool` or a unit-only enum)
 types/err-match-too-complex.ratio main.ratio C0023 4:3 this `match` is too large to check for exhaustiveness
+types/err-meta-evaluate-suite.ratio main.ratio C0012 5:20 too many arguments: `evaluate` takes 1
+types/err-meta-evaluate-suite.ratio main.ratio C0012 9:20 `evaluate` has no parameter `suite`
 types/err-mismatch.ratio main.ratio C0004 11:3 expected `Int` in the result, found `Str`
 types/err-mismatch.ratio main.ratio C0004 19:5 expected `Int`, found `Bool`
 types/err-mismatch.ratio main.ratio C0035 23:3 expected `Str` in the result, found `Untrusted<Str>`: untrusted text cannot reach a trusted position (convert it with an audited `trust` or `as_task`, or frame it in a `data` section)
