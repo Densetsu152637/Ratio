@@ -114,7 +114,7 @@ fn promoted(answer: Untrusted<Str>) -> Str? {
 
 #[test]
 fn an_obligation_check_cannot_read_an_evolvable_tune() {
-    let body = r#"
+    let body = r"
 obligation before(write_file) requires check_path(file, change)
 
 fn minimum_steps() -> Int { STEPS }
@@ -122,7 +122,7 @@ fn minimum_steps() -> Int { STEPS }
 fn check_path(file: Str, change: Str) -> Bool {
     not text.is_empty(file) and not text.is_empty(change) and minimum_steps() > 4
 }
-"#;
+";
     let checked = ratio::check(&load(&format!("{SOURCE}{body}")));
     assert!(
         checked
@@ -370,14 +370,14 @@ fn maybe_refuse(conv: Conversation, call: ToolCall) -> () {
 #[test]
 fn an_evolvable_lower_range_bound_cannot_skip_a_check() {
     // The default 12 checks the path once. At 13, the loop would skip the check.
-    let body = r#"
+    let body = r"
 fn allowed_path(file: Str) -> Bool {
     for _ in STEPS..13 {
         return not text.is_empty(file)
     }
     true
 }
-"#;
+";
     assert_tune_path_refused(
         body,
         "an evolvable tune reaches a deciding guard, loop bound or configuration",
