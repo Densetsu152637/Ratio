@@ -185,6 +185,7 @@ impl LabServices for HostLabServices<'_> {
                 system: vec![Part {
                     section: "instruct",
                     text: prompt.instructions.to_owned(),
+                    image: None,
                     trusted: true,
                     labels: Labels::NONE,
                 }],
@@ -193,6 +194,7 @@ impl LabServices for HostLabServices<'_> {
                     parts: vec![Part {
                         section: "data",
                         text: data,
+                        image: None,
                         trusted: false,
                         labels: Labels::NONE,
                     }],
