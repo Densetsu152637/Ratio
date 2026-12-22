@@ -151,6 +151,7 @@ impl StreamTask {
             rendered: Arc::new(rendered),
             schema: None,
             require_schema: false,
+            refinement_digest: None,
             attempt: 0,
             temperature: None,
             logprobs: false,

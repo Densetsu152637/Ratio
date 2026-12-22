@@ -29,6 +29,8 @@ pub struct ModelSpec {
     pub schema: Option<Arc<str>>,
     /// `GenOpts.decoding: constrained` (slice D): the host must enforce `schema`.
     pub require_schema: bool,
+    /// The trusted snapshot digest bound to a locked request's replay identity.
+    pub(crate) refinement_digest: Option<[u8; 32]>,
     pub attempt: u32,
     pub temperature: Option<f64>,
     pub logprobs: bool,
@@ -55,6 +57,7 @@ impl ModelSpec {
             rendered: Arc::new(Rendered::default()),
             schema: None,
             require_schema: false,
+            refinement_digest: None,
             attempt: 0,
             temperature: None,
             logprobs: false,

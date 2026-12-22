@@ -180,6 +180,8 @@ impl TestingHost {
 }
 
 impl Host for TestingHost {
+    // Keep the default refinement denial. The test journal cannot attest to commitment writes.
+
     fn generate(
         self: Arc<Self>,
         frame: FrameCtx,
