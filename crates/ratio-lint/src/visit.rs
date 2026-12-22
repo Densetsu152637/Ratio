@@ -68,9 +68,8 @@ pub fn walk_item<V: Visit + ?Sized>(v: &mut V, item: &Item) {
     match &item.kind {
         // An obligation's arguments are pinned shapes, read at each check site, not
         // expressions of the module's scope (R-HL/R6).
-        ItemKind::Import(_) | ItemKind::Obligation(_) => {}
         // A slot has only identifier references, with no expression or type children.
-        ItemKind::Slot(_) => {}
+        ItemKind::Import(_) | ItemKind::Obligation(_) | ItemKind::Slot(_) => {}
         ItemKind::Protocol(p) => {
             walk_params(v, &p.params, 0);
             walk_type(v, &p.ret);
