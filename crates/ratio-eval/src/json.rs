@@ -25,7 +25,7 @@ use crate::value::{Fault, Json, MAX_DEPTH, Repr, Str, Value};
 
 pub(crate) use decoder::{QuoteMode, decode, decode_quoted, decode_record_fields};
 pub use parser::JSON_FROM_STR_HEAP;
-pub(crate) use parser::{parse, parse_refinement};
+pub(crate) use parser::{parse, parse_refinement, parse_unique};
 
 /// The deepest JSON `parse` and `decode` accept (chapter 07: 128).
 pub const MAX_JSON_DEPTH: usize = 128;
