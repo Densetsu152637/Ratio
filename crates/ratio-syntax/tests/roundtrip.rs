@@ -1322,6 +1322,7 @@ impl Gen {
                 name: id(self.rng.pick(&["LIMIT", "NAME", "C"])),
                 ty: self.opt(1, 2, |g| g.ty(2)),
                 value: self.expr(d),
+                tune: None,
             }),
             4 | 5 => {
                 let name = self.lower();

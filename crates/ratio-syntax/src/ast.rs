@@ -150,6 +150,14 @@ pub struct ConstDecl {
     pub name: Ident,
     pub ty: Option<Type>,
     pub value: Expr,
+    pub tune: Option<TuneDecl>,
+}
+
+/// The range and opt-in marker on a typed tunable constant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TuneDecl {
+    pub evolvable: bool,
+    pub range: Box<Expr>,
 }
 
 /// A function declaration: its type parameters, parameters, return type and body.
