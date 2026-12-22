@@ -1,53 +1,70 @@
 //! R-HL/S3 candidate review and host boundaries.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+mod candidate_support;
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use candidate_support::{
+    BASE, HYPOTHESIS, HarnessSelection, KEY, PREDICTED, TestAuthority, assert_plain_review,
+    compile, driver, host_for, registry, review_text, run_fixture,
+};
 use ratio::behavioral_diff::Version;
-use ratio::candidate::ops::{CheckedBase, OperationContext, PatchContext};
-use ratio::candidate::session::{CandidateAuthority, CandidateSession};
+use ratio::candidate::session::CandidateSession;
 use ratio::candidate::{
     CandidateError, CandidateId, CandidateStatus, CandidateStore, HeldOutAggregates, Rationale,
 };
 use ratio::checker::HarnessCheck;
-use ratio::frame::FrameOrigin;
 use ratio::ir::Program;
-use ratio::{
-    CancelToken, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName, QualifiedName,
-    RelPath, ScriptedHost, Source, block_on,
-};
+use ratio::{MemoryRegistry, ScriptedHost};
 
-const BASE: &str = include_str!("fixtures/candidate_base.ratio");
-const HYPOTHESIS: &str = "**kept as plain text**";
-const PREDICTED: &str = "At least 8 of 10 held-out cases pass.";
+/// The full review of the driver's patch, which changes only an ordinary function's body.
+const PATCH_REVIEW: &str = concat!(
+    "WARNING: instruction text changed\n",
+    "Source changes\n",
+    "  Base\n",
+    "    | fn work() -> Str {\n",
+    "    |     \"published\"\n",
+    "    | }\n",
+    "  Candidate\n",
+    "    | fn work() -> Str {\n",
+    "    |     \"candidate\"\n",
+    "    | }\n",
+    "  All other items are the same.\n",
+    "  The candidate keeps no comments except documentation.\n",
+    "Behavioral diff\n",
+    "  Nothing changed in the areas this diff covers.\n",
+    "  Not covered by this diff, so read the source above:\n",
+    "    - what functions, harnesses and tools compute\n",
+    "    - new uses of an effect or tool that the package already uses\n",
+    "    - constants, tunable defaults and type declarations\n",
+    "    - configuration other than system, budget and thinking\n",
+    "    - tests\n",
+    "\nHypothesis (untrusted)\n",
+    "    | **kept as plain text**\n",
+    "\nPredicted effect (untrusted)\n",
+    "    | At least 8 of 10 held-out cases pass.\n",
+);
 
-fn registry(source: &str) -> MemoryRegistry {
-    let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
-    let path = RelPath::parse("main.ratio").unwrap();
-    let mut registry = MemoryRegistry::new();
-    registry.set_entry(&package, path.clone());
-    registry.add_file(&package, path, source.as_bytes().to_vec());
-    registry
-}
-
-fn compile(registry: &MemoryRegistry) -> (Program, HarnessCheck) {
-    let loaded = Loader::new(registry, &MemoryRegistry::new())
-        .load(&QualifiedName::parse("user:app").unwrap());
-    assert!(
-        loaded.is_clean(),
-        "load: {:?}, syntax: {:?}",
-        loaded.diagnostics,
-        loaded
-            .modules
-            .iter()
-            .map(|module| &module.syntax)
-            .collect::<Vec<_>>()
-    );
-    let mut checked = ratio::check(&loaded);
-    let summary = checked.harness_check(&loaded);
-    assert!(summary.clean, "{:?}", checked.diagnostics);
-    (ratio::lower(&loaded, &checked).unwrap(), summary)
-}
+/// The full review of the driver's tool: its name appears in the diff, its body only as source.
+const TOOL_REVIEW: &str = concat!(
+    "Tool source\n",
+    "    | pub tool label() -> Int { 1 }\n",
+    "Behavioral diff\n",
+    "Tools\n",
+    "  Added\n",
+    "    | ratio__candidate_tool__label\n",
+    "  Not covered by this diff, so read the source above:\n",
+    "    - what functions, harnesses and tools compute\n",
+    "    - new uses of an effect or tool that the package already uses\n",
+    "    - constants, tunable defaults and type declarations\n",
+    "    - configuration other than system, budget and thinking\n",
+    "    - tests\n",
+    "\nHypothesis (untrusted)\n",
+    "    | The proposed tool may help complete the task.\n",
+    "\nPredicted effect (untrusted)\n",
+    "    | The held-out passing count will improve over the baseline.\n",
+);
 
 fn published_value(program: &Program, host: &Arc<ScriptedHost>) -> i64 {
     let prepared = ratio::prepare(program).unwrap();
@@ -84,7 +101,7 @@ fn s3_b_untrusted_render_preserves_literal_text_and_leaves_published_pin_alone()
     let published = program.packages[0].closure_hash;
     assert_eq!(published_value(&program, &host), 12);
 
-    let mut store = CandidateStore::default();
+    let mut store = CandidateStore::new(KEY);
     let id = propose_overlay(&mut store, &program, &summary);
     let candidate = store.review(id).unwrap();
     let rationale = candidate.rationale();
@@ -101,9 +118,35 @@ fn s3_b_untrusted_render_preserves_literal_text_and_leaves_published_pin_alone()
 }
 
 #[test]
+fn an_overlay_without_effect_says_which_values_were_compared() {
+    let (program, summary) = compile(&registry(BASE));
+    let document = format!(
+        r#"{{"package":"user:app","base_closure_hash":"{}","values":{{"STEPS":12}}}}"#,
+        program.packages[0].closure_hash_hex(),
+    );
+    let mut store = CandidateStore::new(KEY);
+    let id = store
+        .propose_overlay(
+            Version {
+                program: &program,
+                package: 0,
+                summary: &summary,
+            },
+            &document,
+            Rationale::new(HYPOTHESIS, PREDICTED).unwrap(),
+        )
+        .unwrap();
+    let review = review_text(store.review(id).unwrap());
+    assert!(
+        review.starts_with("Behavioral diff\n  Every proposed value equals its current default.\n"),
+        "{review}"
+    );
+}
+
+#[test]
 fn s3_c_candidate_status_returns_only_held_out_aggregates() {
     let (program, summary) = compile(&registry(BASE));
-    let mut store = CandidateStore::default();
+    let mut store = CandidateStore::new(KEY);
     let id = propose_overlay(&mut store, &program, &summary);
     assert!(matches!(
         store.candidate_status(id),
@@ -134,7 +177,7 @@ fn s3_a_patch_rules_refuse_four_protected_changes() {
     let registry = registry(BASE);
     let builtin = MemoryRegistry::new();
     let base_pin = compile(&registry).0.packages[0].closure_hash;
-    let mut store = CandidateStore::default();
+    let mut store = CandidateStore::new(KEY);
     let proposals = [
         (
             "fn work",
@@ -170,110 +213,22 @@ fn s3_a_patch_rules_refuse_four_protected_changes() {
             matches!(result, Err(CandidateError::Patch(_))),
             "{at}: {result:?}"
         );
+        assert_eq!(store.stored(), 0, "{at}");
         assert_eq!(compile(&registry).0.packages[0].closure_hash, base_pin);
-    }
-}
-
-struct PublishedHarness {
-    registry: MemoryRegistry,
-    program: Program,
-    summary: HarnessCheck,
-    prepared: Arc<ratio::Prepared>,
-}
-
-impl PublishedHarness {
-    fn new(source: &str) -> Self {
-        let registry = registry(source);
-        let (program, summary) = compile(&registry);
-        let prepared = ratio::prepare(&program).unwrap();
-        Self {
-            registry,
-            program,
-            summary,
-            prepared,
-        }
-    }
-
-    fn pin(&self) -> [u8; 32] {
-        self.prepared.closure_hash("user:app").unwrap()
-    }
-}
-
-// The embedder selects a published closure independently of the candidate store.
-struct HarnessSelection {
-    active_pin: Mutex<[u8; 32]>,
-    published: [PublishedHarness; 2],
-}
-
-impl HarnessSelection {
-    fn pin(&self) -> [u8; 32] {
-        *self.active_pin.lock().unwrap()
-    }
-
-    fn selected(&self) -> Option<&PublishedHarness> {
-        let pin = self.pin();
-        self.published.iter().find(|harness| harness.pin() == pin)
-    }
-}
-
-struct TestAuthority {
-    live: Arc<HarnessSelection>,
-    builtin: MemoryRegistry,
-    prepared: Arc<ratio::Prepared>,
-    allowed_models: BTreeSet<String>,
-}
-
-impl CandidateAuthority for TestAuthority {
-    fn context(&self, frame: &ratio::frame::FrameCtx) -> Option<OperationContext<'_>> {
-        // This host starts only the fixture entry at this recorded session path.
-        if &*frame.path != "turn" {
-            return None;
-        }
-        let selected = self.live.selected()?;
-        let name = "user:app";
-        Some(OperationContext {
-            prepared: &self.prepared,
-            base: Some(CheckedBase {
-                name,
-                version: Version {
-                    program: &selected.program,
-                    package: 0,
-                    summary: &selected.summary,
-                },
-            }),
-            patch: Some(PatchContext {
-                name,
-                base_version: "1.0.0",
-                registry: &selected.registry,
-                builtin: &self.builtin,
-                allowed_models: &self.allowed_models,
-                canary: &|_| true,
-            }),
-        })
     }
 }
 
 #[test]
 fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
-    let base = PublishedHarness::new(BASE);
-    let alternate = PublishedHarness::new(&BASE.replace("= 12", "= 23"));
-    let base_pin = base.pin();
-    let alternate_pin = alternate.pin();
-    let live = Arc::new(HarnessSelection {
-        active_pin: Mutex::new(base_pin),
-        published: [base, alternate],
-    });
-    let (driver, _) = compile(&registry(include_str!("fixtures/candidate_driver.ratio")));
-    let prepared = ratio::prepare(&driver).unwrap();
-    let session = Arc::new(CandidateSession::new(TestAuthority {
-        live: Arc::clone(&live),
-        builtin: MemoryRegistry::new(),
-        prepared: Arc::clone(&prepared),
-        allowed_models: BTreeSet::new(),
-    }));
-    let host = Arc::new(ScriptedHost::new("turn", ratio::frame::Scope::session()));
-    let dispatcher = Arc::clone(&session);
-    host.operation_handler(move |frame, op| dispatcher.operate(frame, op));
+    let live = HarnessSelection::new();
+    let base_pin = live.pin();
+    let alternate_pin = live.published[1].pin();
+    let prepared = driver();
+    let session = Arc::new(CandidateSession::new(
+        TestAuthority::new(&live, &prepared),
+        KEY,
+    ));
+    let host = host_for(&session);
 
     let run_live = || {
         let selected = live
@@ -317,22 +272,15 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
         r#"{"status":"pending"}"#
     );
 
-    for (id, field) in ids.into_iter().zip(["overlay", "tool", "patch"]) {
-        let stored = session
+    let review = |id: i64| {
+        session
             .review(CandidateId(u64::try_from(id).unwrap()))
             .unwrap()
-            .unwrap();
-        if field == "tool" {
-            let mut rendered = String::new();
-            ratio::candidate::render::write_candidate(&mut rendered, &stored).unwrap();
-            assert!(
-                rendered.contains("ratio__candidate_tool__label"),
-                "{rendered}"
-            );
-        } else {
-            assert_plain_review(&stored);
-        }
-    }
+            .unwrap()
+    };
+    assert_plain_review(&review(overlay));
+    assert_eq!(review_text(&review(tool)), TOOL_REVIEW);
+    assert_eq!(review_text(&review(patch)), PATCH_REVIEW);
     session
         .record_held_out(
             CandidateId(u64::try_from(overlay).unwrap()),
@@ -358,56 +306,4 @@ fn every_s3_tool_is_candidate_only_through_the_scripted_host() {
             "meta.candidate_status",
         ],
     );
-}
-
-fn run_fixture(
-    prepared: &Arc<ratio::Prepared>,
-    host: &Arc<ScriptedHost>,
-    entry: &str,
-    args: Vec<ratio::Value>,
-) -> ratio::Value {
-    host.load(prepared);
-    let entry_key = format!("main.ratio::{entry}");
-    for origin in prepared.loaded().harnesses {
-        if let FrameOrigin::Harness {
-            package,
-            entry_hash,
-            key,
-        } = origin
-            && key.as_ref() == entry_key.as_str()
-        {
-            host.start_entry(FrameOrigin::Entry {
-                package,
-                entry_hash,
-                key,
-            });
-            break;
-        }
-    }
-    let run = ratio::evaluate_with(
-        Arc::clone(prepared),
-        prepared.find("main.ratio", entry).unwrap(),
-        args,
-        Limits::default(),
-        CancelToken::new(),
-        &host.session(),
-        Arc::clone(host) as Arc<dyn ratio::host::Host>,
-    )
-    .unwrap();
-    let outcome = block_on(run).outcome;
-    let Outcome::Returned(value) = outcome else {
-        panic!("{outcome:?}")
-    };
-    value
-}
-
-fn assert_plain_review(candidate: &ratio::candidate::Candidate) {
-    let mut review = String::new();
-    ratio::candidate::render::write_candidate(&mut review, candidate).unwrap();
-    let diff = review.find("Behavioral diff").unwrap();
-    let rationale = format!("Hypothesis (untrusted)\n    {HYPOTHESIS}\n");
-    let hypothesis = review.find(&rationale).unwrap();
-    let prediction = format!("Predicted effect (untrusted)\n    {PREDICTED}\n");
-    let predicted = review.find(&prediction).unwrap();
-    assert!(diff < hypothesis && hypothesis < predicted, "{review}");
 }

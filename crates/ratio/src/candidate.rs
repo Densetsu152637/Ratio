@@ -4,21 +4,27 @@
 //! owns session isolation and supplies held-out aggregate evidence separately.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use crate::behavioral_diff::{BehavioralDiff, UntrustedText, Version, overlay_diff};
 use crate::overlay::{Overlay, OverlayError};
 
+mod identity;
 pub mod ops;
 pub mod render;
 pub mod session;
+mod source_change;
 mod validation;
+pub use identity::SessionKey;
+pub use source_change::SourceChange;
 pub use validation::{Knob, harness_knobs};
 
 const MAX_NAMES: usize = 16;
 const MAX_PER_NAME: usize = 32;
 const MAX_RATIONALE_BYTES: usize = 1024;
 
-/// A session-local lookup key, exposed to Ratio as an ordinary positive `Int`.
+/// A lookup key derived from the session key and the candidate's content, exposed to
+/// Ratio as an ordinary positive `Int` below 2^53.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct CandidateId(pub u64);
 
@@ -46,6 +52,8 @@ pub enum CandidateError {
     NameLimit,
     ProposalLimit,
     UnknownCandidate,
+    /// Another candidate in this session already has the ID this content would get.
+    IdCollision,
     InvalidEvidence,
     AlreadyEvaluated,
 }
@@ -102,6 +110,10 @@ pub enum Change {
     Patch {
         source: String,
         base_closure_hash: [u8; 32],
+        /// The items whose canonical source differs, base against candidate.
+        changes: Vec<SourceChange>,
+        /// The patch check's warning that the replacement may change instructions.
+        instruction_warning: Option<&'static str>,
     },
 }
 
@@ -135,21 +147,44 @@ impl Candidate {
     }
 }
 
-#[derive(Default)]
+struct Stored {
+    candidate: Candidate,
+    content: [u8; 32],
+    status: CandidateStatus,
+}
+
 pub struct CandidateStore {
-    candidates: BTreeMap<CandidateId, (Candidate, CandidateStatus)>,
+    key: SessionKey,
+    candidates: BTreeMap<CandidateId, Stored>,
     counts: BTreeMap<String, usize>,
 }
 
 impl CandidateStore {
+    /// An empty store whose candidate IDs are derived under `key`.
+    #[must_use]
+    pub fn new(key: SessionKey) -> Self {
+        Self {
+            key,
+            candidates: BTreeMap::new(),
+            counts: BTreeMap::new(),
+        }
+    }
+
+    /// How many distinct candidates the session holds.
+    #[must_use]
+    pub fn stored(&self) -> usize {
+        self.candidates.len()
+    }
+
     /// Store a validated overlay and its behavioral diff as a candidate.
     ///
     /// # Errors
     ///
     /// Returns `InvalidTarget` if the base package is missing, `NameLimit` or
     /// `ProposalLimit` if the session or per-name capacity is exhausted, `Overlay` if
-    /// the overlay loader rejects the document, or `InvalidComparison` if the overlay
-    /// cannot be compared against the checked base.
+    /// the overlay loader rejects the document, `InvalidComparison` if the overlay
+    /// cannot be compared against the checked base, or `IdCollision` if a different
+    /// candidate already has its ID.
     pub fn propose_overlay(
         &mut self,
         base: Version<'_>,
@@ -161,28 +196,28 @@ impl CandidateStore {
             .packages
             .get(base.package)
             .ok_or(CandidateError::InvalidTarget)?;
-        let key = self.admit(&package.name)?;
+        let target = self.admit(&package.name)?;
         let overlay = Overlay::load(base.program, document).map_err(CandidateError::Overlay)?;
         let diff = overlay_diff(base, &overlay).ok_or(CandidateError::InvalidComparison)?;
-        Ok(self.insert(
-            key,
+        self.insert(
+            target,
             Candidate {
                 name: package.name.clone(),
                 change: Change::Overlay(overlay),
                 rationale,
                 diff,
             },
-        ))
+        )
     }
 
     #[must_use]
     pub fn candidate_status(&self, id: CandidateId) -> Option<CandidateStatus> {
-        self.candidates.get(&id).map(|(_, status)| *status)
+        self.candidates.get(&id).map(|stored| stored.status)
     }
 
     #[must_use]
     pub fn review(&self, id: CandidateId) -> Option<&Candidate> {
-        self.candidates.get(&id).map(|(candidate, _)| candidate)
+        self.candidates.get(&id).map(|stored| &stored.candidate)
     }
 
     /// Host-only result publication. A result can be attached only once.
@@ -203,14 +238,14 @@ impl CandidateStore {
         {
             return Err(CandidateError::InvalidEvidence);
         }
-        let (_, status) = self
+        let stored = self
             .candidates
             .get_mut(&id)
             .ok_or(CandidateError::UnknownCandidate)?;
-        if *status != CandidateStatus::Pending {
+        if stored.status != CandidateStatus::Pending {
             return Err(CandidateError::AlreadyEvaluated);
         }
-        *status = CandidateStatus::Evaluated(aggregates);
+        stored.status = CandidateStatus::Evaluated(aggregates);
         Ok(())
     }
 
@@ -222,11 +257,29 @@ impl CandidateStore {
         }
     }
 
-    fn insert(&mut self, key: String, candidate: Candidate) -> CandidateId {
-        let id = CandidateId(self.candidates.len() as u64 + 1);
-        *self.counts.entry(key).or_default() += 1;
-        self.candidates
-            .insert(id, (candidate, CandidateStatus::Pending));
-        id
+    /// Store a candidate under the ID its content determines. An identical proposal
+    /// keeps the stored candidate and its evidence, and still counts against the limit.
+    fn insert(
+        &mut self,
+        target: String,
+        candidate: Candidate,
+    ) -> Result<CandidateId, CandidateError> {
+        let content = identity::content(&candidate);
+        let id = self.key.candidate_id(&content);
+        match self.candidates.entry(id) {
+            Entry::Occupied(stored) if stored.get().content != content => {
+                return Err(CandidateError::IdCollision);
+            }
+            Entry::Occupied(_) => {}
+            Entry::Vacant(slot) => {
+                slot.insert(Stored {
+                    candidate,
+                    content,
+                    status: CandidateStatus::Pending,
+                });
+            }
+        }
+        *self.counts.entry(target).or_default() += 1;
+        Ok(id)
     }
 }

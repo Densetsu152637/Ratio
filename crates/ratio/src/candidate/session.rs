@@ -7,7 +7,7 @@ use crate::frame::FrameCtx;
 use crate::host::{HostError, Operation};
 
 use super::ops::{OperationContext, arity, dispatch};
-use super::{Candidate, CandidateId, CandidateStore, HeldOutAggregates};
+use super::{Candidate, CandidateId, CandidateStore, HeldOutAggregates, SessionKey};
 
 /// Resolves candidate permissions and checked inputs using the host's frame records.
 ///
@@ -24,10 +24,12 @@ pub struct CandidateSession<A> {
 }
 
 impl<A: CandidateAuthority> CandidateSession<A> {
-    pub fn new(authority: A) -> Self {
+    /// Start an empty session. See [`SessionKey`] for how to choose the key, also when
+    /// resuming.
+    pub fn new(authority: A, key: SessionKey) -> Self {
         Self {
             authority,
-            store: Mutex::default(),
+            store: Mutex::new(CandidateStore::new(key)),
         }
     }
 
@@ -61,6 +63,15 @@ impl<A: CandidateAuthority> CandidateSession<A> {
     /// Returns `HostError::Invalid` if the session store lock is poisoned.
     pub fn review(&self, id: CandidateId) -> Result<Option<Candidate>, HostError> {
         Ok(self.store()?.review(id).cloned())
+    }
+
+    /// How many distinct candidates the session holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns `HostError::Invalid` if the session store lock is poisoned.
+    pub fn stored(&self) -> Result<usize, HostError> {
+        Ok(self.store()?.stored())
     }
 
     /// Attach aggregate counts from the trusted held-out evaluator.

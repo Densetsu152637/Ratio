@@ -9,7 +9,9 @@ use crate::ir::{ItemKind, Program};
 use crate::names::Area;
 use crate::{Loaded, Loader, MemoryRegistry, PackageId, QualifiedName, Registry, RelPath, Source};
 
-use super::{Candidate, CandidateError, CandidateId, CandidateStore, Change, Rationale};
+use super::{
+    Candidate, CandidateError, CandidateId, CandidateStore, Change, Rationale, source_change,
+};
 
 /// An evolvable knob from the checked package, excluding imported packages.
 #[derive(Debug)]
@@ -65,8 +67,8 @@ impl CandidateStore {
     /// Returns `InvalidTool` if the name or source fails authored validation, the source
     /// exceeds 2 KiB, or the package cannot be checked with a closure hash and a
     /// model-runnable tool. Returns `NameLimit` or `ProposalLimit` if the session or
-    /// per-name capacity is exhausted, and `InvalidComparison` if the behavioral diff
-    /// cannot be computed.
+    /// per-name capacity is exhausted, `InvalidComparison` if the behavioral diff
+    /// cannot be computed, and `IdCollision` if a different candidate already has its ID.
     pub fn propose_tool(
         &mut self,
         name: &str,
@@ -79,7 +81,7 @@ impl CandidateStore {
             return Err(CandidateError::InvalidTool);
         }
         let package = PackageId::new(Source::Authored(Area::Session), package_name.clone());
-        let key = self.admit(&package.to_string())?;
+        let target = self.admit(&package.to_string())?;
         let entry = RelPath::parse("main.ratio").map_err(|_| CandidateError::InvalidTool)?;
         let mut registry = MemoryRegistry::new();
         registry.set_entry(&package, entry.clone());
@@ -111,8 +113,8 @@ impl CandidateStore {
             return Err(CandidateError::InvalidTool);
         }
         let diff = new_tool_review(&checked).ok_or(CandidateError::InvalidComparison)?;
-        Ok(self.insert(
-            key,
+        self.insert(
+            target,
             Candidate {
                 name: checked.name,
                 change: Change::Tool {
@@ -122,7 +124,7 @@ impl CandidateStore {
                 rationale,
                 diff,
             },
-        ))
+        )
     }
 
     /// Validate a source patch using R2 against a stable, host-provided registry snapshot.
@@ -132,7 +134,8 @@ impl CandidateStore {
     /// Returns `NameLimit` or `ProposalLimit` if the session or per-name capacity is
     /// exhausted. Returns `Patch` if the target name is invalid or patch validation,
     /// including the canary, refuses the proposal. Returns `InvalidComparison` if a
-    /// checked comparison cannot be made or the diff touches protected regions.
+    /// checked comparison cannot be made or the diff touches protected regions, and
+    /// `IdCollision` if a different candidate already has its ID.
     pub fn propose_patch(
         &mut self,
         registry: &dyn Registry,
@@ -142,7 +145,7 @@ impl CandidateStore {
         canary: impl FnOnce(&Loaded) -> bool,
         rationale: Rationale,
     ) -> Result<CandidateId, CandidateError> {
-        let key = self.admit(proposal.name)?;
+        let target = self.admit(proposal.name)?;
         let qualified = QualifiedName::parse(proposal.name)
             .map_err(|_| CandidateError::Patch(trusted_patch::Refusal::WrongBase))?;
         let mut inspected_candidate = None;
@@ -152,8 +155,13 @@ impl CandidateStore {
                 inspected_candidate.is_some() && canary(loaded)
             })
             .map_err(CandidateError::Patch)?;
-        let base = Loader::new(registry, builtin).load(&qualified);
-        let base = ReviewVersion::check(&base).ok_or(CandidateError::InvalidComparison)?;
+        let loaded_base = Loader::new(registry, builtin).load(&qualified);
+        let changes = loaded_base
+            .entry
+            .and_then(|entry| loaded_base.module(entry))
+            .and_then(|entry| source_change::between(&entry.ast.to_source(), &patch.source))
+            .ok_or(CandidateError::InvalidComparison)?;
+        let base = ReviewVersion::check(&loaded_base).ok_or(CandidateError::InvalidComparison)?;
         let candidate = inspected_candidate.ok_or(CandidateError::InvalidComparison)?;
         let package = base
             .program
@@ -163,18 +171,20 @@ impl CandidateStore {
         let diff = behavioral_diff(base.version(), candidate.version())
             .filter(|diff| !diff.protected_regions_touched())
             .ok_or(CandidateError::InvalidComparison)?;
-        Ok(self.insert(
-            key,
+        self.insert(
+            target,
             Candidate {
                 name: package.name.clone(),
                 change: Change::Patch {
+                    instruction_warning: patch.instruction_warning(),
                     source: patch.source,
                     base_closure_hash: package.closure_hash,
+                    changes,
                 },
                 rationale,
                 diff,
             },
-        ))
+        )
     }
 }
 

@@ -335,7 +335,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::candidate::HeldOutAggregates;
+    use crate::candidate::{HeldOutAggregates, SessionKey};
     use crate::{Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source};
 
     fn prepared() -> Arc<Prepared> {
@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn the_model_cannot_supply_a_patch_base_version() {
         let prepared = prepared();
-        let mut store = CandidateStore::default();
+        let mut store = CandidateStore::new(SessionKey::new([7; 32]));
         let error = dispatch(
             &mut store,
             &Operation {

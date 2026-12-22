@@ -16,3 +16,9 @@ fn propose_patch() -> Int {
 }
 
 fn candidate_status(id: Int) -> Json { meta.candidate_status(id) }
+
+fn propose_in_turn() -> Str {
+  let first = propose_overlay()
+  let second = propose_patch()
+  "{first} {second}"
+}
