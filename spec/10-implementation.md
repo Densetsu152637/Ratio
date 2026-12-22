@@ -833,8 +833,8 @@ the limits; `C0031`, `C0032`, `C0039`, `C0053` and `C0063` are warnings):
 
 The lint diagnostic codes (stage L, `ratio lint`; the rules are under [Lint rules](#lint-rules)).
 Lint adds only `W` codes. A `W` finding never changes what `ratio check` accepts, and the checker
-never reads one. Codes are never reused. `W0201` is **planned**: it is not registered, and no
-conformance file requires it, until the node that adds it lands.
+never reads one. Codes are stable and are never repurposed. A retired rule remains in the registry
+as retired and silent, so its code stays reserved and produces no findings.
 
 | Code | Lint name | Default | Diagnostic |
 | --- | --- | --- | --- |
@@ -854,13 +854,14 @@ conformance file requires it, until the node that adds it lands.
 | `W0103` | `identical_branches` | warn | Both branches of an `if` are the same text; `a == a`, `a and a` on a plain name, except `a == a` and `a != a` on a `Float` or `Float?` (the `NaN` test, chapter 02) |
 | `W0105` | `empty_catch` | warn | A `catch` whose handler is an empty block `{}` |
 | `W0107` | `unbounded_loop` | warn | A `loop` with no `break`, `return`, `raise` or `?` in it |
+| `W0201` | `model_stated_gate` | warn | a model-stated value decides an acceptance gate |
 | `W0202` | `trust_reason_trivial` | warn | `trust`, `as_task` or `declassify` whose `because:` is a literal under 8 characters, or repeats another site's literal |
 | `W0203` | `unpinned_import` | info | A `plugin:` or `user:` import with no version range |
 | `W0901` | `unused_suppression` | warn | An `@allow(lint)` argument that silenced nothing; not reported in a file whose work budget ran out |
 | `W0902` | `too_many_findings` | info | The per-file finding cap was reached; later findings are dropped |
-| `W0903` | `budget_spent` | warn | The per-file work budget ran out; the rest of the file was not linted |
+| `W0903` | `budget_spent` | warn | Some lint checks for the file were incomplete |
 
-Registered later in stage L, and not yet in this table: `W0104`, `W0106`, `W0108` and `W0201`.
+Registered later in stage L, and not yet in this table: `W0104`, `W0106` and `W0108`.
 
 A single test runner runs every file with the scripted host. In stages 1 and 2 it is the syntax
 crate's runner, `crates/ratio-syntax/tests/conformance.rs`, which understands `lex-ok`,
@@ -941,6 +942,25 @@ package with any `P`, `N` or `C` error gets nothing more from lint and exits wit
 Otherwise lint runs its rules over every module of the named package (not the packages it
 imports).
 
+**Model-stated acceptance gates (`model_stated_gate`, `W0201`).** Warn when a value whose
+provenance says a model stated it decides an acceptance gate. Recognize only direct resolved calls
+to `model.cascade`, `think.check`, `model.verify_example`, `think.refine`, `think.until` and
+`think.best_of`, including their equivalent pipe forms. The gate argument is respectively the
+accept result, `Check.run` result, `Stop.until` result, or the actual score callback result compared
+with `good_enough`. For `think.best_of`, the sample count and other named counters are not that
+score. Also recognize a returned verdict record from a function or harness when it has a `Bool`
+field named `ok`, `pass`, `passed` or `accepted`. The lint follows local record aliases and spreads
+it can trace. A public suite scorer's direct read of its `RunRecord.ok` parameter is also a gate.
+For control flow, recognize a stated condition or selector that chooses between variants of the
+same resolved enum. The recognized outcomes are accept or accepted, and retry or escalate. The lint
+does not perform arbitrary symbolic execution. If provenance analysis of a gate callback exhausts
+its budget, W0201 omits findings it cannot establish. Independent W0201 findings already
+established remain. Model-stated provenance is independent of `Derived`/`Untrusted` flow.
+Computed-only and non-stated values are silent, but a model-authored mixed tiebreaker can still
+warn. `@allow(model_stated_gate)` and `@allow(model_guard)` on the enclosing item silence this rule.
+Deduplicate an identical `C0039` or `C0053` guard span, and emit the same W0201 site only once per
+module. Distinct sites remain separate findings.
+
 **Names and levels.** Each rule has a code in the `W` series and a snake_case lint name, which is
 the key in configuration and the argument of `@allow`. A rule is at one level: `allow` (off),
 `info`, `warn` or `deny`; the registry gives each rule's default. Only `deny` makes the exit status
@@ -1002,7 +1022,7 @@ Exit status: 0 when there is no check error, no `deny` finding and the warnings 
 abandoned; 2 for a usage error, a bad configuration, an unreadable path or an unknown name given to
 `--explain`.
 
-**Limits.** Lint is linear in the syntax tree. Each file has a work budget (`W0903` when spent, never a panic), a cap of 1000 findings (`W0902`), and the configuration is capped at 64 KiB.
+**Limits.** Lint is linear in the syntax tree. Each file has a work budget (`W0903` when spent, never a panic), a cap of 1000 findings (`W0902`), and the configuration is capped at 64 KiB. When callback provenance analysis exhausts its budget, the affected gate's W0201 result is unknown and omitted. Findings already established for independent gates remain in the output.
 
 **Conformance.** `conformance/lint/<group>/` holds one-file packages and folders as `types/`
 does. A file's header lists its findings: `// expect: lint-ok`, `// expect: lint W0004 at 7:13`

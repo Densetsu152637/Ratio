@@ -2985,6 +2985,168 @@ lint/fix/w0901-unused-suppression.fixed.ratio@2/3 tokens=0c6357650f9b21df tree=2
 lint/fix/w0901-unused-suppression.ratio tokens=d0eb6bc711cd40fe tree=dd851337bfe9a035 dump=fbde4c1157a057c4 print=dc73711c9fe26714
 lint/fix/w0901-unused-suppression.ratio@1/3 tokens=7d8d07183c8ee16f tree=620b0a6cd9998eaa dump=a6fa309a4bc144db print=cbf29ce484222325
 lint/fix/w0901-unused-suppression.ratio@2/3 tokens=bf422ba2bba37331 tree=79665a5140348776 dump=a6fa309a4bc144db print=cbf29ce484222325
+lint/slice-s/imports/helper.ratio tokens=c4a8056cc4dce132 tree=0f5c7a939477e039 dump=a768b4a6ad09e8f0 print=0c7181c9ab81720e
+lint/slice-s/imports/helper.ratio@1/3 tokens=05da25cee623a666 tree=fe37295f0eedfa9a dump=a6fa309a4bc144db print=cbf29ce484222325
+lint/slice-s/imports/helper.ratio@2/3 tokens=ec52acbc157f1630 tree=84aa3b97ec3eb009 dump=a6fa309a4bc144db print=cbf29ce484222325
+lint/slice-s/imports/main.ratio tokens=b7285efe9d9e5b24 tree=7aaf8aec75610c8b dump=c7153a8e77f8e3e4 print=2f5667a208b33181
+lint/slice-s/imports/main.ratio@1/3 tokens=5b9f4b28bf27aca9 tree=6778e9de8f146d11 dump=686f01b08b588109 print=c7f36bd2a232b124
+  parse P0001 Span { start: 96, end: 97, line: 6, col: 1, end_line: 6, end_col: 2 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `i`
+lint/slice-s/imports/main.ratio@2/3 tokens=872244d840b0397f tree=7aa4f1c3f0b08ddb dump=8602913b85106a2b print=ecbafab04b42389c
+  parse P0001 Span { start: 195, end: 195, line: 8, col: 75, end_line: 8, end_col: 75 } expected `{` starting a block, found the end of the file
+lint/slice-s/imports/user/lib/main.ratio tokens=4dd39dadaa5c3874 tree=c5e2834b2304dcd3 dump=830d183f87ad26e4 print=9b45e4e748722328
+lint/slice-s/imports/user/lib/main.ratio@1/3 tokens=82d7e6e1dc2aa329 tree=d34076df55afa0d4 dump=a6fa309a4bc144db print=cbf29ce484222325
+lint/slice-s/imports/user/lib/main.ratio@2/3 tokens=8981125f3923cebf tree=a555aaafb9e35fed dump=a6fa309a4bc144db print=cbf29ce484222325
+  parse P0001 Span { start: 68, end: 70, line: 4, col: 1, end_line: 4, end_col: 3 } expected an item (`fn`, `harness`, `tool`, `prompt`, `type`, `enum`, `const`, `import`, `state`, `obligation` or `test`), found `pu`
+lint/slice-s/style.ratio tokens=bc354b875b400453 tree=eb845f0718a56ce8 dump=1249ed0d10dfe319 print=97e74760a40f6532
+lint/slice-s/style.ratio@1/3 tokens=cbf6158b1bae0011 tree=5b8f7521e0a3651c dump=a6fa309a4bc144db print=cbf29ce484222325
+lint/slice-s/style.ratio@2/3 tokens=8402d3c8d209631d tree=4b06682b683aa872 dump=4c4c3166cba27b37 print=6ba815daf92411e8
+  parse P0001 Span { start: 474, end: 474, line: 13, col: 98, end_line: 13, end_col: 98 } expected `{` starting a block, found the end of the file
+lint/slice-s/suspicious.ratio tokens=8646a5d1df519525 tree=91a6e53fff06f43a dump=2e8af50e003d1647 print=cd2ccb04365d57f3
+lint/slice-s/suspicious.ratio@1/3 tokens=5cf670179c6cc0ed tree=c4ee81322fce4cc1 dump=a6fa309a4bc144db print=cbf29ce484222325
+lint/slice-s/suspicious.ratio@2/3 tokens=3ce63692f2971b18 tree=654105efd803f7dc dump=2c98172af766757e print=d3d0d569345b4247
+  lex L0014 Span { start: 413, end: 413, line: 12, col: 11, end_line: 12, end_col: 11 } `{` is never closed
+  lex L0014 Span { start: 401, end: 401, line: 11, col: 62, end_line: 11, end_col: 62 } `{` is never closed
+  lex L0014 Span { start: 338, end: 338, line: 10, col: 10, end_line: 10, end_col: 10 } `{` is never closed
+  lex L0014 Span { start: 327, end: 327, line: 9, col: 99, end_line: 9, end_col: 99 } `{` is never closed
+  parse L0014 Span { start: 327, end: 327, line: 9, col: 99, end_line: 9, end_col: 99 } `{` is never closed
+  parse L0014 Span { start: 338, end: 338, line: 10, col: 10, end_line: 10, end_col: 10 } `{` is never closed
+  parse L0014 Span { start: 401, end: 401, line: 11, col: 62, end_line: 11, end_col: 62 } `{` is never closed
+  parse L0014 Span { start: 413, end: 413, line: 12, col: 11, end_line: 12, end_col: 11 } `{` is never closed
+lint/slice-s/usage.ratio tokens=b5d7ff4d795501ac tree=c84fb84c0fe7e66c dump=753e2df0868a26c8 print=b908eb61e63bef69
+lint/slice-s/usage.ratio@1/3 tokens=cbe071b430d973b7 tree=7d2e94c99e517e03 dump=674f712dc9a6f995 print=ae90c3fc853a2ef0
+  lex L0014 Span { start: 162, end: 162, line: 7, col: 8, end_line: 7, end_col: 8 } `(` is never closed
+  parse L0014 Span { start: 162, end: 162, line: 7, col: 8, end_line: 7, end_col: 8 } `(` is never closed
+lint/slice-s/usage.ratio@2/3 tokens=4f46674595e0b7d0 tree=1c19882868ceba07 dump=7e0e42d82e164595 print=207f01961bb179f6
+  lex L0014 Span { start: 291, end: 291, line: 11, col: 97, end_line: 11, end_col: 97 } `{` is never closed
+  parse L0014 Span { start: 291, end: 291, line: 11, col: 97, end_line: 11, end_col: 97 } `{` is never closed
+lint/stated-callbacks/gates.ratio tokens=82fdca79faa47a42 tree=64e5749e3f3d2753 dump=b8ae13ba45c21a41 print=6c27f6ecc6767ec1
+lint/stated-callbacks/gates.ratio@1/3 tokens=7b5560e2231b993d tree=58bcf19570f05a39 dump=1d36bde7931578c6 print=02fb70d1c540e5b6
+  lex L0014 Span { start: 349, end: 349, line: 11, col: 24, end_line: 11, end_col: 24 } `(` is never closed
+  lex L0014 Span { start: 278, end: 278, line: 9, col: 43, end_line: 9, end_col: 43 } `{` is never closed
+  parse L0014 Span { start: 278, end: 278, line: 9, col: 43, end_line: 9, end_col: 43 } `{` is never closed
+  parse L0014 Span { start: 349, end: 349, line: 11, col: 24, end_line: 11, end_col: 24 } `(` is never closed
+lint/stated-callbacks/gates.ratio@2/3 tokens=7dff7f0046b4c2f8 tree=7224e104970122d8 dump=74193e3f911088cd print=d53ed810438b9ddb
+  lex L0014 Span { start: 663, end: 663, line: 20, col: 58, end_line: 20, end_col: 58 } `{` is never closed
+  parse L0014 Span { start: 663, end: 663, line: 20, col: 58, end_line: 20, end_col: 58 } `{` is never closed
+lint/stated-callbacks/named-stop.ratio tokens=fae6ef7e2a8b4bc0 tree=95122fadf46b5ea3 dump=4e2ac0d94b175999 print=66859cbd122b4934
+lint/stated-callbacks/named-stop.ratio@1/3 tokens=03f24b6f4dc59b3f tree=c71b6dc9049bd2a4 dump=8a878cec3d680a3d print=e30e2b2ea9a4d378
+  lex L0014 Span { start: 287, end: 287, line: 14, col: 54, end_line: 14, end_col: 54 } `{` is never closed
+  parse L0014 Span { start: 287, end: 287, line: 14, col: 54, end_line: 14, end_col: 54 } `{` is never closed
+lint/stated-callbacks/named-stop.ratio@2/3 tokens=b301a5bccb27f744 tree=6abf2ae6aa9f0d9b dump=e6cc765c6bfdc592 print=a7a95a526f75d2c7
+  lex L0014 Span { start: 627, end: 627, line: 24, col: 14, end_line: 24, end_col: 14 } `(` is never closed
+  lex L0014 Span { start: 527, end: 527, line: 21, col: 56, end_line: 21, end_col: 56 } `{` is never closed
+  parse L0014 Span { start: 527, end: 527, line: 21, col: 56, end_line: 21, end_col: 56 } `{` is never closed
+  parse L0014 Span { start: 627, end: 627, line: 24, col: 14, end_line: 24, end_col: 14 } `(` is never closed
+lint/stated-callbacks/near-miss.ratio tokens=ec2b73960334d960 tree=33df696c44ed6dbe dump=ed4c654d128c793d print=4fdf56114e53b4ab
+lint/stated-callbacks/near-miss.ratio@1/3 tokens=518b1ebe95914e40 tree=f62a645d5c31dab3 dump=25d4f278a663c33a print=37509133e2f2df3f
+  lex L0014 Span { start: 389, end: 389, line: 13, col: 16, end_line: 13, end_col: 16 } `(` is never closed
+  lex L0014 Span { start: 326, end: 326, line: 11, col: 54, end_line: 11, end_col: 54 } `{` is never closed
+  parse L0014 Span { start: 326, end: 326, line: 11, col: 54, end_line: 11, end_col: 54 } `{` is never closed
+  parse L0014 Span { start: 389, end: 389, line: 13, col: 16, end_line: 13, end_col: 16 } `(` is never closed
+  parse P0009 Span { start: 442, end: 445, line: 14, col: 5, end_line: 14, end_col: 8 } positional arguments come before named ones (rule 9 of chapter 02); name this one or move it before them
+lint/stated-callbacks/near-miss.ratio@2/3 tokens=1c4dd8d91f6ec844 tree=61e822c401bfefff dump=d0f88551f17fcfac print=056fe25e98b81904
+  lex L0014 Span { start: 866, end: 866, line: 27, col: 67, end_line: 27, end_col: 67 } `{` is never closed
+  parse L0014 Span { start: 866, end: 866, line: 27, col: 67, end_line: 27, end_col: 67 } `{` is never closed
+lint/stated-decisions/branch-verdict.ratio tokens=60262207846e26e9 tree=cd517fcf965e0ebb dump=7d511970b98634b0 print=913916e56965c934
+lint/stated-decisions/branch-verdict.ratio@1/3 tokens=16d843b0320f88a9 tree=4c7e4c9b221d418f dump=e802152686adc69b print=e66291d973b90a02
+  parse P0001 Span { start: 167, end: 167, line: 8, col: 31, end_line: 8, end_col: 31 } expected `{` starting a block, found the end of the file
+lint/stated-decisions/branch-verdict.ratio@2/3 tokens=179ea5a040be9ae6 tree=6f3554c37f0b1173 dump=01f6e5478edda8e0 print=57fda36bc375e0c9
+  lex L0014 Span { start: 319, end: 319, line: 11, col: 43, end_line: 11, end_col: 43 } `{` is never closed
+  lex L0014 Span { start: 224, end: 224, line: 9, col: 45, end_line: 9, end_col: 45 } `{` is never closed
+  lex L0014 Span { start: 178, end: 178, line: 8, col: 42, end_line: 8, end_col: 42 } `{` is never closed
+  parse L0014 Span { start: 178, end: 178, line: 8, col: 42, end_line: 8, end_col: 42 } `{` is never closed
+  parse L0014 Span { start: 224, end: 224, line: 9, col: 45, end_line: 9, end_col: 45 } `{` is never closed
+  parse L0014 Span { start: 319, end: 319, line: 11, col: 43, end_line: 11, end_col: 43 } `{` is never closed
+lint/stated-decisions/guarded-verdict.ratio tokens=66be2632ec52fd00 tree=6885ebb8c550df53 dump=a93f625857924228 print=c7f990b6299ba07a
+lint/stated-decisions/guarded-verdict.ratio@1/3 tokens=86a6429e2adb6800 tree=3939da003af3b0f4 dump=c678f9926072d8f0 print=95fb884d00662bfc
+  parse P0001 Span { start: 81, end: 81, line: 6, col: 6, end_line: 6, end_col: 6 } expected `(`, found the end of the file
+lint/stated-decisions/guarded-verdict.ratio@2/3 tokens=7a7c1ec5a2376dc8 tree=cd5641e6aa9fb8c2 dump=f289fe7b0eafc65f print=6ef3173b8345ab7f
+  lex L0014 Span { start: 122, end: 122, line: 6, col: 47, end_line: 6, end_col: 47 } `{` is never closed
+  parse L0014 Span { start: 122, end: 122, line: 6, col: 47, end_line: 6, end_col: 47 } `{` is never closed
+lint/stated-decisions/implicit-control.ratio tokens=544292657f6197fb tree=78a601f3c3f59b26 dump=5d331fb9866b4408 print=3574226a4e28b22d
+lint/stated-decisions/implicit-control.ratio@1/3 tokens=f350cbe1d9ea98c0 tree=2f2e8a3cf2391d9a dump=a3fb8a17ebaaebbd print=88e95a58b975ad29
+  lex L0014 Span { start: 153, end: 153, line: 7, col: 15, end_line: 7, end_col: 15 } `{` is never closed
+  parse L0014 Span { start: 153, end: 153, line: 7, col: 15, end_line: 7, end_col: 15 } `{` is never closed
+lint/stated-decisions/implicit-control.ratio@2/3 tokens=392cc235516d7241 tree=4b0868a43f2dbe25 dump=e205c62a55c6d537 print=9f16ee08fc8f74de
+  lex L0014 Span { start: 212, end: 212, line: 9, col: 44, end_line: 9, end_col: 44 } `{` is never closed
+  parse L0014 Span { start: 212, end: 212, line: 9, col: 44, end_line: 9, end_col: 44 } `{` is never closed
+lint/stated-decisions/match-verdict.ratio tokens=e3b5ecd9d01f1bc5 tree=911e41a371055091 dump=ff1c8dbb5d8c10ce print=245ddff9c364fd92
+lint/stated-decisions/match-verdict.ratio@1/3 tokens=52b641ee90e312ea tree=838feca27c6f33a1 dump=1bb95bb5f582170f print=e23668be9340ffa8
+  lex L0014 Span { start: 93, end: 93, line: 5, col: 14, end_line: 5, end_col: 14 } `{` is never closed
+  parse L0014 Span { start: 93, end: 93, line: 5, col: 14, end_line: 5, end_col: 14 } `{` is never closed
+lint/stated-decisions/match-verdict.ratio@2/3 tokens=c3c1c1e588ca4a97 tree=74ec9bd388530727 dump=c8b131216d6d1522 print=d8d92a94743ea00d
+  lex L0014 Span { start: 144, end: 144, line: 7, col: 33, end_line: 7, end_col: 33 } `{` is never closed
+  parse L0014 Span { start: 144, end: 144, line: 7, col: 33, end_line: 7, end_col: 33 } `{` is never closed
+lint/stated-decisions/near-miss.ratio tokens=fa9a4d1d7323729c tree=bca9d3e019df400d dump=25e94650ad72101d print=64b4cb918ec24ccd
+lint/stated-decisions/near-miss.ratio@1/3 tokens=91b180c8158f3f77 tree=1aeff34846d19791 dump=fe0f712c12f554ce print=c332ef67689b9a2e
+  lex L0014 Span { start: 388, end: 388, line: 18, col: 30, end_line: 18, end_col: 30 } `{` is never closed
+  parse L0014 Span { start: 388, end: 388, line: 18, col: 30, end_line: 18, end_col: 30 } `{` is never closed
+lint/stated-decisions/near-miss.ratio@2/3 tokens=672b051c929cf4f5 tree=eb91f9a6599c4b49 dump=2e60df67932be49b print=2c21dd528f6d616e
+  lex L0014 Span { start: 758, end: 758, line: 34, col: 43, end_line: 34, end_col: 43 } `{` is never closed
+  parse L0014 Span { start: 758, end: 758, line: 34, col: 43, end_line: 34, end_col: 43 } `{` is never closed
+  parse P0001 Span { start: 785, end: 786, line: 35, col: 26, end_line: 35, end_col: 27 } type arguments need at least one type
+lint/stated-decisions/returned-verdict.ratio tokens=f5a62ea9b1af8945 tree=efdfdc5a8f232e8f dump=e7ffc24014e4759e print=26b82e1fe2f271f1
+lint/stated-decisions/returned-verdict.ratio@1/3 tokens=5b40a2d6ca062826 tree=49a9f121443c672f dump=80d8741a47cae21a print=e5b33cde0ff16b91
+  parse P0001 Span { start: 192, end: 192, line: 9, col: 26, end_line: 9, end_col: 26 } expected `{` starting a block, found the end of the file
+lint/stated-decisions/returned-verdict.ratio@2/3 tokens=67cda1449fb6a2d1 tree=6f3d8f3e01dfd347 dump=060998fe6da80315 print=d23d37b3c0e8a232
+  lex L0014 Span { start: 336, end: 336, line: 15, col: 39, end_line: 15, end_col: 39 } `{` is never closed
+  parse L0014 Span { start: 336, end: 336, line: 15, col: 39, end_line: 15, end_col: 39 } `{` is never closed
+lint/stated-decisions/verdict-reachability.ratio tokens=84afc382660fa5bc tree=7c8daaf39d126817 dump=f5e1ce942ee790dd print=df227b7a2a72362a
+lint/stated-decisions/verdict-reachability.ratio@1/3 tokens=84bf9d5f9930fd12 tree=c2fd7f2eef349ecc dump=b9d69b3093042851 print=600a039702d8a109
+  lex L0014 Span { start: 201, end: 201, line: 9, col: 28, end_line: 9, end_col: 28 } `{` is never closed
+  parse L0014 Span { start: 201, end: 201, line: 9, col: 28, end_line: 9, end_col: 28 } `{` is never closed
+lint/stated-decisions/verdict-reachability.ratio@2/3 tokens=a8cfd133895269af tree=f584b9fa3eebc71a dump=762c77123396af44 print=0f54915dd35c831e
+  lex L0014 Span { start: 349, end: 349, line: 15, col: 43, end_line: 15, end_col: 43 } `{` is never closed
+  parse L0014 Span { start: 349, end: 349, line: 15, col: 43, end_line: 15, end_col: 43 } `{` is never closed
+lint/stated-decisions/verdict-record.ratio tokens=613a0cd47903161d tree=df2d07f2e4082a97 dump=5c97d14526268544 print=d720cd64d53470f7
+lint/stated-decisions/verdict-record.ratio@1/3 tokens=69657bb52e9f2a33 tree=f7f0b9862e6702df dump=a6fa309a4bc144db print=cbf29ce484222325
+lint/stated-decisions/verdict-record.ratio@2/3 tokens=2a59f9c6ae7883b7 tree=e6a10e35b3b01cf3 dump=6221ce8820fb3d31 print=a1179ab24419d719
+  lex L0014 Span { start: 366, end: 366, line: 13, col: 3, end_line: 13, end_col: 3 } `{` is never closed
+  lex L0014 Span { start: 321, end: 321, line: 11, col: 80, end_line: 11, end_col: 80 } `{` is never closed
+  parse L0014 Span { start: 321, end: 321, line: 11, col: 80, end_line: 11, end_col: 80 } `{` is never closed
+  parse L0014 Span { start: 366, end: 366, line: 13, col: 3, end_line: 13, end_col: 3 } `{` is never closed
+lint/stated-gate/cascade.ratio tokens=07cbbf4dd8df16eb tree=2be1e1814a745ad6 dump=66c2ccb33672362c print=c0a5bb307458bc53
+lint/stated-gate/cascade.ratio@1/3 tokens=6f1fad7de50c8df6 tree=f3c4ab1b5a3ac854 dump=412b9aa06a759707 print=09e2ca90b7a01588
+  parse P0001 Span { start: 174, end: 174, line: 7, col: 51, end_line: 7, end_col: 51 } expected `,` or `>`, found the end of the file
+lint/stated-gate/cascade.ratio@2/3 tokens=1eba4432d2451ae7 tree=e5f37c83fd68f950 dump=0a99af9f2bd915e1 print=b47c7bbd9cce0747
+  parse P0001 Span { start: 349, end: 349, line: 12, col: 57, end_line: 12, end_col: 57 } expected `{` starting a block, found the end of the file
+lint/stated-gate/guard-dedupe.ratio tokens=3ff6b72c6929f4a7 tree=a119773ec587169e dump=f1df6713769b4f2c print=7da945475035d125
+lint/stated-gate/guard-dedupe.ratio@1/3 tokens=984d2ff5e855cd86 tree=3878b554ecf997e0 dump=aade5192ba6eca40 print=89f10f637b6173d5
+  lex L0002 Span { start: 258, end: 258, line: 10, col: 36, end_line: 10, end_col: 36 } the string is not closed before the end of the line or of the source
+  lex L0014 Span { start: 251, end: 251, line: 10, col: 29, end_line: 10, end_col: 29 } `(` is never closed
+  lex L0014 Span { start: 221, end: 221, line: 9, col: 13, end_line: 9, end_col: 13 } `{` is never closed
+  lex L0014 Span { start: 167, end: 167, line: 7, col: 51, end_line: 7, end_col: 51 } `{` is never closed
+  parse L0014 Span { start: 167, end: 167, line: 7, col: 51, end_line: 7, end_col: 51 } `{` is never closed
+  parse L0014 Span { start: 221, end: 221, line: 9, col: 13, end_line: 9, end_col: 13 } `{` is never closed
+  parse L0014 Span { start: 251, end: 251, line: 10, col: 29, end_line: 10, end_col: 29 } `(` is never closed
+  parse L0002 Span { start: 258, end: 258, line: 10, col: 36, end_line: 10, end_col: 36 } the string is not closed before the end of the line or of the source
+lint/stated-gate/guard-dedupe.ratio@2/3 tokens=ae6324c8be35fa8f tree=bac0872749f264a3 dump=b4e94ca7c1655d9f print=9ea23970cfff9205
+  lex L0014 Span { start: 441, end: 441, line: 18, col: 33, end_line: 18, end_col: 33 } `{` is never closed
+  parse L0014 Span { start: 441, end: 441, line: 18, col: 33, end_line: 18, end_col: 33 } `{` is never closed
+lint/stated-gate/near-miss.ratio tokens=7af36104c1a0ec53 tree=cb0f778e8d2c643d dump=fccb573a577fc06c print=880eec0b8d443ae1
+lint/stated-gate/near-miss.ratio@1/3 tokens=91b3ff5c9eddee01 tree=6bd4a06ab12ec26f dump=0c35043f72bb783a print=4697c251921e82c6
+  lex L0014 Span { start: 141, end: 141, line: 6, col: 66, end_line: 6, end_col: 66 } `{` is never closed
+  parse L0014 Span { start: 141, end: 141, line: 6, col: 66, end_line: 6, end_col: 66 } `{` is never closed
+lint/stated-gate/near-miss.ratio@2/3 tokens=5b8d6d53a71f34dd tree=0896f7a0e0ac6803 dump=09605b9ca52ea1df print=920c5c0e8e062ca7
+  lex L0002 Span { start: 453, end: 453, line: 14, col: 52, end_line: 14, end_col: 52 } the string is not closed before the end of the line or of the source
+  lex L0014 Span { start: 437, end: 437, line: 14, col: 36, end_line: 14, end_col: 36 } `[` is never closed
+  lex L0014 Span { start: 426, end: 426, line: 14, col: 25, end_line: 14, end_col: 25 } `(` is never closed
+  lex L0014 Span { start: 400, end: 400, line: 13, col: 48, end_line: 13, end_col: 48 } `{` is never closed
+  parse L0014 Span { start: 400, end: 400, line: 13, col: 48, end_line: 13, end_col: 48 } `{` is never closed
+  parse L0014 Span { start: 426, end: 426, line: 14, col: 25, end_line: 14, end_col: 25 } `(` is never closed
+  parse L0014 Span { start: 437, end: 437, line: 14, col: 36, end_line: 14, end_col: 36 } `[` is never closed
+  parse L0002 Span { start: 453, end: 453, line: 14, col: 52, end_line: 14, end_col: 52 } the string is not closed before the end of the line or of the source
+lint/stated-gate/priority.ratio tokens=5da093383f64d915 tree=494bf9a51de57e16 dump=f348066155398249 print=19b99cb4b87975a0
+lint/stated-gate/priority.ratio@1/3 tokens=c0bd816abe2c0379 tree=4c6b22399db6b305 dump=47c25ff423fb9d7f print=c86dcac376ed4e58
+  lex L0014 Span { start: 97, end: 97, line: 6, col: 16, end_line: 6, end_col: 16 } `(` is never closed
+  parse L0014 Span { start: 97, end: 97, line: 6, col: 16, end_line: 6, end_col: 16 } `(` is never closed
+lint/stated-gate/priority.ratio@2/3 tokens=ddc523b7d96ea924 tree=93e808f99c5912da dump=dc2b43ef2d205105 print=d05c9a18a57ef6f5
+  lex L0014 Span { start: 195, end: 195, line: 8, col: 64, end_line: 8, end_col: 64 } `(` is never closed
+  lex L0014 Span { start: 130, end: 130, line: 7, col: 10, end_line: 7, end_col: 10 } `{` is never closed
+  lex L0014 Span { start: 119, end: 119, line: 6, col: 38, end_line: 6, end_col: 38 } `{` is never closed
+  parse L0014 Span { start: 119, end: 119, line: 6, col: 38, end_line: 6, end_col: 38 } `{` is never closed
+  parse L0014 Span { start: 130, end: 130, line: 7, col: 10, end_line: 7, end_col: 10 } `{` is never closed
+  parse L0014 Span { start: 195, end: 195, line: 8, col: 64, end_line: 8, end_col: 64 } `(` is never closed
 lint/style/near-miss.ratio tokens=dde2243af8e910aa tree=e9636185d96b036e dump=f356249251e3b49f print=685b4a43c5802172
 lint/style/near-miss.ratio@1/3 tokens=6d6115403e32a211 tree=5dd18f2b060a379b dump=a6fa309a4bc144db print=cbf29ce484222325
 lint/style/near-miss.ratio@2/3 tokens=f2bcffe1528b97a4 tree=d37e6717bf264130 dump=720f3e2b13e9cef5 print=75ee9fe429b04c5a

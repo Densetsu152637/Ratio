@@ -77,11 +77,13 @@ edit_doc() { echo more >> "$DOC"; }
 delete_doc() { git rm -q "$DOC"; }
 rename_doc() { git mv "$DOC" "$DOC2"; }
 edit_code() { echo more >> build.txt; }
+add_lint_reference() { mkdir -p crates/ratio-lint && echo rules > crates/ratio-lint/README.md; }
 
 docs="$(change edit_doc)"
 deleted="$(change delete_doc)"
 renamed="$(change rename_doc)"
 code="$(change edit_code)"
+lint_reference="$(change add_lint_reference)"
 
 # runs <sha> <status/conclusion>...: the CI workflow's runs on that commit.
 runs() {
@@ -170,6 +172,7 @@ expect "renamed documentation" false false pull_request "$renamed"
 
 runs "$base" completed/success
 expect "a file off the allow-list" false false pull_request "$code"
+expect "lint reference embedded in the CLI test" false false pull_request "$lint_reference"
 
 runs "$base" completed/success
 expect "push of documentation on a green base" true true push "$base" "$docs"
