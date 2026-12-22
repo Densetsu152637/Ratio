@@ -108,6 +108,8 @@ struct InFlight {
     /// timeout scope's id).
     cancelling: Option<u32>,
     input_bearing: bool,
+    /// The compactor's model calls the host reports while the call runs.
+    compactor: crate::host::CompactorMeter,
 }
 
 /// A `drain` call whose scope was cancelled, still running.
@@ -611,13 +613,35 @@ fn is_compaction(o: &crate::host::Operation) -> bool {
     &*o.builtin == "context.compact"
 }
 
+/// Whether an operation is `context.safe_point`, which runs the compactor when one is due.
+fn is_safe_point(o: &crate::host::Operation) -> bool {
+    &*o.builtin == "context.safe_point"
+}
+
+/// What a call is charged once the compactor's calls are counted. `context.compact`'s own
+/// charge is the floor of one call for the compactor itself, so the two are not added: the
+/// larger of each amount counts. Every other call made its own calls besides the compactor's.
+fn with_compactor(builtin: &str, own: Amounts, compactor: Amounts) -> Amounts {
+    let join: fn(u64, u64) -> u64 = if builtin == "context.compact" {
+        Ord::max
+    } else {
+        u64::saturating_add
+    };
+    Amounts {
+        tokens: join(own.tokens, compactor.tokens),
+        cost: join(own.cost, compactor.cost),
+        model_calls: join(own.model_calls, compactor.model_calls),
+        ..own
+    }
+}
+
 /// The model (`None`: the default) and the number of model calls a call is admitted for before
 /// it runs: an embedding's batches, and the one model call a compaction always makes. Any other
 /// call is admitted by its own rule.
 fn model_floor(call: &Call) -> Option<(Option<crate::host::ModelRef>, u64)> {
     match call {
         Call::Embed(texts, model) => Some((model.clone(), embed_calls(texts.len()))),
-        Call::Op(o) if is_compaction(o) => Some((None, 1)),
+        Call::Op(o) if is_compaction(o) || is_safe_point(o) => Some((None, 1)),
         _ => None,
     }
 }
@@ -1767,6 +1791,12 @@ impl Scheduler {
             } else {
                 actual
             };
+            // The compactor's calls are counted once, on the call's first reservation.
+            let a = if i == 0 {
+                with_compactor(&f.req.builtin, a, f.compactor.used())
+            } else {
+                a
+            };
             let a = self.charged(&sub_key(&key, i as u64), a);
             let _ = f.ledgers.complete(r, a);
             self.record(Event::Complete {
@@ -1780,7 +1810,12 @@ impl Scheduler {
     fn complete_held(&self, f: &InFlight) {
         let key = f.req.key();
         for (i, r) in f.reservations.iter().enumerate() {
-            let a = self.charged(&sub_key(&key, i as u64), r.held);
+            let held = if i == 0 {
+                with_compactor(&f.req.builtin, r.held, f.compactor.used())
+            } else {
+                r.held
+            };
+            let a = self.charged(&sub_key(&key, i as u64), held);
             let _ = f.ledgers.complete(r, a);
             self.record(Event::Complete {
                 key: sub_key(&key, i as u64),

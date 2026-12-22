@@ -22,6 +22,7 @@ struct FixtureState {
     script_failures: Vec<String>,
     cards: HashMap<String, ModelCard>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    compactions: HashMap<String, VecDeque<Vec<Usage>>>,
     commitments: Store,
     settings: HashMap<(String, String), Value>,
     approvals: VecDeque<bool>,
@@ -64,6 +65,7 @@ impl ScriptedHost {
             script_failures: state.script_failures.clone(),
             cards: state.cards.clone(),
             ops: state.ops.clone(),
+            compactions: state.compactions.clone(),
             commitments: state.commitments.clone(),
             settings: state.settings.clone(),
             approvals: state.approvals.clone(),
@@ -99,6 +101,7 @@ impl ScriptedHost {
         state.script_failures.clone_from(&snapshot.script_failures);
         state.cards.clone_from(&snapshot.cards);
         state.ops.clone_from(&snapshot.ops);
+        state.compactions.clone_from(&snapshot.compactions);
         state.commitments.clone_from(&snapshot.commitments);
         state.settings.clone_from(&snapshot.settings);
         state.approvals.clone_from(&snapshot.approvals);
@@ -231,6 +234,7 @@ mod tests {
             },
             cancel: CancelToken::new(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         };
         let operation = Operation {
             family: OpFamily::Meta,

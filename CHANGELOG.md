@@ -3,6 +3,27 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## Unreleased
+
+`HOST_API_VERSION` 10. This is a source change at the `Host` boundary: `EffectCtx` has a new
+field, `compactor`.
+
+### Changed
+
+- `context.safe_point` is admitted for one model call, because it can run the compactor. It is
+  refused when the frame has no model call left, and one that does not compact is charged nothing.
+
+### Fixed
+
+- Every model call a host reports for its compactor, with its tokens and cost, is charged to the
+  run's budgets, for `context.compact`, `context.safe_point` and implicit compaction before a
+  model call. The host reports them through `EffectCtx::compactor`; `ScriptedHost::compacts`
+  scripts them. (#73)
+- A replayed suite keeps its `eval.score`, `eval.label` and `eval.expect` results, so a suite
+  scored with `"self"` replays to the recorded report. (#50)
+- A tape that holds a `context.compact` loads again: the call was recorded as both admitted and
+  issued, which replay refuses.
+
 ## 0.9.0
 
 Spec draft 0.54. This minor release includes source changes at the `Host` boundary.

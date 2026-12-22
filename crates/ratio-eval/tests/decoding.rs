@@ -712,6 +712,7 @@ fn the_guard_refuses_a_prompt_value_in_a_request() {
         },
         cancel: CancelToken::new(),
         deadline: None,
+        compactor: ratio_eval::host::CompactorMeter::default(),
     };
     let nested = Value::record(vec![("inner", prompt.clone())]).expect("a record");
     for v in [prompt, nested] {
@@ -812,6 +813,7 @@ fn the_guard_refuses_a_secret_count_for_a_hosted_model() {
         },
         cancel: CancelToken::new(),
         deadline: None,
+        compactor: ratio_eval::host::CompactorMeter::default(),
     };
     let secret = || Countable::Text(Labelled::new("the key".to_owned(), Labels::source(0)));
     let public = || Countable::Text(Labelled::plain("words".to_owned()));

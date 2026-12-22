@@ -644,6 +644,7 @@ fn effect(n: u32, deadline: Option<Instant>) -> (EffectCtx, CancelToken) {
             },
             cancel: token.clone(),
             deadline,
+            compactor: crate::host::CompactorMeter::default(),
         },
         token,
     )
