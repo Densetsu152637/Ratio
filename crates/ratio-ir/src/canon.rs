@@ -309,6 +309,7 @@ impl<'a> Writer<'a> {
                 default,
                 protocol,
                 contract,
+                ..
             } => {
                 let _ = write!(self.out, " slot {} ", quote(protocol));
                 self.item_ref(*default);

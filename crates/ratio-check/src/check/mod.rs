@@ -245,6 +245,7 @@ pub(crate) struct Checker<'a> {
     pub(crate) derived_exprs: std::collections::HashSet<(usize, crate::tables::Key)>,
     /// Each package's guarantees (R-HL/R6).
     pub(crate) guarantees: Vec<crate::obligation::Guarantee>,
+    pub(crate) slot_tune_rules: Option<crate::obligation::SlotTuneRules>,
     /// Each package's obligation verdict (R-HL/R6).
     pub(crate) verdicts: Vec<crate::obligation::Verdict>,
 }
@@ -299,6 +300,7 @@ impl<'a> Checker<'a> {
             stated_budget: None,
             derived_exprs: std::collections::HashSet::new(),
             guarantees: Vec::new(),
+            slot_tune_rules: None,
             verdicts: Vec::new(),
         }
     }

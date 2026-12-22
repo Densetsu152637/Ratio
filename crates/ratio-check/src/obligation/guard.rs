@@ -18,7 +18,7 @@
 //!
 //! The lint is heuristic; the canary suite is the backstop.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ratio_names::ModuleId;
 use ratio_syntax::Span;
@@ -43,6 +43,7 @@ pub(super) struct Found {
     /// Gates decided by a model call (for the verdict's `assumed` list).
     pub(super) model_gates: Vec<Span>,
     pub(super) tune_failures: Vec<Span>,
+    pub(super) protected_refs: Vec<ItemRef>,
 }
 
 /// The state of the lint over one item.
@@ -56,8 +57,10 @@ struct Lint<'c, 'a> {
     constants: HashSet<LocalId>,
     capturing: HashSet<LocalId>,
     models: HashSet<LocalId>,
-    tune_deps: &'c HashSet<ItemRef>,
+    tune_deps: Option<&'c HashSet<ItemRef>>,
     tuned_locals: HashSet<LocalId>,
+    local_refs: HashMap<LocalId, Vec<Res>>,
+    protected_refs: Vec<Res>,
     found: Found,
 }
 
@@ -109,7 +112,7 @@ impl Checker<'_> {
         item: &ast::Item,
         checks: &[ItemRef],
         deciders: &[usize],
-        tune_deps: &HashSet<ItemRef>,
+        tune_deps: Option<&HashSet<ItemRef>>,
     ) -> Found {
         let mut l = Lint {
             ck: self,
@@ -122,10 +125,13 @@ impl Checker<'_> {
             models: HashSet::new(),
             tune_deps,
             tuned_locals: HashSet::new(),
+            local_refs: HashMap::new(),
+            protected_refs: Vec::new(),
             found: Found {
                 warnings: Vec::new(),
                 model_gates: Vec::new(),
                 tune_failures: Vec::new(),
+                protected_refs: Vec::new(),
             },
         };
         match &item.kind {
@@ -146,7 +152,7 @@ impl Checker<'_> {
             }
             _ => {}
         }
-        l.found
+        l.finish()
     }
 }
 
@@ -169,7 +175,9 @@ impl Lint<'_, '_> {
                         if self.constant(value) {
                             self.constants.insert(l);
                         }
-                        if self.tuned(value) {
+                        if self.tune_deps.is_none() {
+                            self.local_refs.insert(l, self.refs(value));
+                        } else if self.tuned(value) {
                             self.tuned_locals.insert(l);
                         }
                         if matches!(
@@ -241,13 +249,13 @@ impl Lint<'_, '_> {
     }
 
     fn tuned(&self, expr: &Expr) -> bool {
-        if self.tune_deps.is_empty() {
+        let Some(deps) = self.tune_deps.filter(|deps| !deps.is_empty()) else {
             return false;
-        }
+        };
         let mut found = false;
         visit(expr, &mut |child| {
             found |= match self.res(child) {
-                Some(Res::Item(item)) => self.tune_deps.contains(item),
+                Some(Res::Item(item)) => deps.contains(item),
                 Some(Res::Local(local)) => self.tuned_locals.contains(local),
                 _ => false,
             };
@@ -256,9 +264,35 @@ impl Lint<'_, '_> {
     }
 
     fn refuse_tuned(&mut self, expr: &Expr) {
-        if self.tuned(expr) {
+        if self.tune_deps.is_none() {
+            self.protected_refs.extend(self.refs(expr));
+        } else if self.tuned(expr) {
             self.found.tune_failures.push(expr.span);
         }
+    }
+
+    fn refs(&self, expr: &Expr) -> Vec<Res> {
+        let mut refs = Vec::new();
+        visit(expr, &mut |child| {
+            if let Some(res @ (Res::Item(_) | Res::Local(_))) = self.res(child) {
+                refs.push(res.clone());
+            }
+        });
+        refs
+    }
+
+    fn finish(mut self) -> Found {
+        let mut pending = std::mem::take(&mut self.protected_refs);
+        while let Some(reference) = pending.pop() {
+            match reference {
+                Res::Item(item) => self.found.protected_refs.push(item),
+                Res::Local(local) => {
+                    pending.extend(self.local_refs.remove(&local).into_iter().flatten());
+                }
+                _ => {}
+            }
+        }
+        self.found
     }
 
     fn tune_config(&mut self, config: &ast::RecordLit) {

@@ -27,6 +27,7 @@
 mod decl;
 pub mod guarantees;
 mod guard;
+mod slot_tunes;
 mod tune_guards;
 mod walk;
 
@@ -46,6 +47,7 @@ use decl::{Kind, Ob};
 /// The declarations each item of a package refers to, keyed by item.
 type PackageRefs = HashMap<(ModuleId, usize), Vec<(ModuleId, usize)>>;
 pub use guarantees::{Guarantee, GuaranteeKind, Verdict, Weakening, assumed_changes, weakenings};
+pub use slot_tunes::{SlotRuleItem, SlotTuneRules};
 
 /// The only parameters of effect built-ins that decide nothing (N8: the rule is inverted to fail
 /// closed). Every other parameter of every callee decides what the effect does: an operand of a
@@ -112,7 +114,9 @@ impl Checker<'_> {
                 .or_default()
                 .push(m);
         }
-        let tune_deps = self.tune_dependencies(&modules);
+        let tune_seeds = self.tune_seeds(&modules);
+        self.slot_tune_rules = self.slot_tune_rules(results, &modules, &tune_seeds);
+        let tune_deps = self.tune_dependencies(&modules, tune_seeds);
         for (package, ms) in by_package {
             self.package_obligations(results, &package, &ms, &tune_deps);
         }
@@ -193,6 +197,9 @@ impl Checker<'_> {
             Origin::Module(module) => Some((module, ob.check.index)),
             Origin::Std(_) => None,
         }));
+        if let Some(rules) = &mut self.slot_tune_rules {
+            rules.protect(pending.iter().copied());
+        }
         let mut seen = std::collections::HashSet::new();
         while let Some((module, index)) = pending.pop() {
             if !seen.insert((module, index)) {
@@ -373,7 +380,7 @@ impl Checker<'_> {
                     item,
                     &checks,
                     &deciders,
-                    &std::collections::HashSet::new(),
+                    Some(&std::collections::HashSet::new()),
                 );
                 for span in &f.model_gates {
                     verdict.assumed.push(format!(

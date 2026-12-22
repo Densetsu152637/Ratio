@@ -156,6 +156,7 @@ fn skeleton(program: &ir::Program, enums: Vec<PEnum>, rt: Runtime) -> Prepared {
         rt,
         by_name: HashMap::new(),
         by_package: HashMap::new(),
+        slot_tune_selection: None,
         tunes: HashMap::new(),
         root: program.packages.first().map(|pk| pk.name.clone()),
         states: HashMap::new(),
@@ -177,6 +178,7 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
         too_deep: false,
     };
     p.number_items();
+    p.out.slot_tune_selection = super::slots::SlotTuneSelection::new(program, &p.item_index);
     p.prepare_items();
     p.record_signatures();
     let tools = p.tool_decls();

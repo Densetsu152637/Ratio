@@ -105,6 +105,8 @@ pub struct Checked {
     /// Each package's guarantees: its obligations, invariants, opt-outs and canary, hashed
     /// (R-HL/R6). Compare two versions with [`weakenings`].
     pub guarantees: Vec<Guarantee>,
+    /// Checker-derived tune restrictions for selecting delegation slots in this load.
+    pub slot_tune_rules: Option<std::sync::Arc<obligation::SlotTuneRules>>,
     /// Each package's obligation verdict (R-HL/R6): what the obligation check discharged,
     /// assumed and found uncovered, for packages that declare an obligation, an invariant, an
     /// opt-out or a canary.
@@ -311,6 +313,7 @@ fn check_budgeted(
         approximate: results.approximate,
         enum_items: checker.enum_items,
         guarantees: checker.guarantees,
+        slot_tune_rules: checker.slot_tune_rules.map(std::sync::Arc::new),
         verdicts: checker.verdicts,
         summaries: results.summaries,
         effect_classes: checker.effect_classes,
@@ -414,6 +417,7 @@ pub fn check(loaded: &Loaded) -> Checked {
         approximate: false,
         enum_items: Vec::new(),
         guarantees: Vec::new(),
+        slot_tune_rules: None,
         verdicts: Vec::new(),
         summaries: HashMap::new(),
         effect_classes: HashMap::new(),

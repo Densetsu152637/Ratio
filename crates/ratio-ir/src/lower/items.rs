@@ -233,6 +233,7 @@ impl Lowerer<'_> {
             default,
             protocol: decl.protocol.name.clone(),
             contract: self.type_index(ty)?,
+            tune_rules: self.slot_tune_rules.take(),
         })
     }
 

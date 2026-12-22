@@ -141,3 +141,102 @@ slot verify: protocol Verifier = default_verify
         }
     }
 }
+
+#[test]
+fn slot_selection_checks_effective_dependencies_before_mutation() {
+    let source = r#"
+meta { canary: "verify" }
+tune(evolvable) STEPS: Int in 4..=60 = 12
+tune FIXED: Int in 1..=10 = 5
+
+protocol Verifier { harness verify(input: Str) -> Untrusted<Str> }
+harness clean(input: Str) -> Untrusted<Str> { "default:{input}" }
+pub harness fixed(input: Str) -> Untrusted<Str> { "fixed:{FIXED}:{input}" }
+fn tuned_answer(input: Str) -> Str { "tuned:{STEPS}:{input}" }
+pub harness tuned(input: Str) -> Untrusted<Str> { tuned_answer(input) }
+pub harness via_inner(input: Str) -> Untrusted<Str> {
+    let answer = inner(input)
+    "via:{answer}"
+}
+pub harness audited(input: Str) -> Untrusted<Str> { trust(clean(input), because: "fixed policy") }
+
+slot outer: protocol Verifier = clean
+slot inner: protocol Verifier = clean
+slot audit_slot: protocol Verifier = clean
+
+fn audit_consumer(input: Str) -> Int {
+    let _ = audit_slot(input)
+    STEPS
+}
+
+fn guarded(input: Str) -> Int {
+    let verdict = outer(input)
+    if text.contains(verdict, "allow") {
+        return 1
+    }
+    2
+}
+
+fn main() -> Untrusted<Str> { outer("input") }
+"#;
+    let mut registry = MemoryRegistry::new();
+    register(&mut registry, Source::User, "app", source);
+    let loaded = Loader::new(&registry, &MemoryRegistry::new())
+        .load(&QualifiedName::parse("user:app").unwrap());
+    assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
+    let checked = check(&loaded);
+    assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+    let mut program = ratio::interp::prepare(&lower(&loaded, &checked).unwrap()).unwrap();
+    let refused = Err(ratio::interp::SlotSelectionError::IncompatibleHarness);
+
+    assert_eq!(selected_text(&program), r#""default:input""#);
+    assert_eq!(select(&mut program, "audit_slot", "audited"), refused);
+    select(&mut program, "outer", "fixed").unwrap();
+    assert_eq!(select(&mut program, "outer", "tuned"), refused);
+    assert_eq!(selected_text(&program), r#""fixed:5:input""#);
+
+    select(&mut program, "inner", "tuned").unwrap();
+    assert_eq!(select(&mut program, "outer", "via_inner"), refused);
+    assert_eq!(selected_text(&program), r#""fixed:5:input""#);
+
+    select(&mut program, "inner", "fixed").unwrap();
+    select(&mut program, "outer", "via_inner").unwrap();
+    assert_eq!(select(&mut program, "inner", "tuned"), refused);
+    assert_eq!(selected_text(&program), r#""via:fixed:5:input""#);
+}
+
+fn select(
+    program: &mut std::sync::Arc<ratio::interp::Prepared>,
+    slot: &str,
+    harness: &str,
+) -> Result<(), ratio::interp::SlotSelectionError> {
+    std::sync::Arc::get_mut(program).unwrap().select_slot(
+        ("user:app", "main.ratio", slot),
+        ("user:app", "main.ratio", harness),
+    )
+}
+
+fn selected_text(program: &std::sync::Arc<ratio::interp::Prepared>) -> String {
+    use std::sync::Arc;
+
+    let host = Arc::new(ratio::interp::scripted::ScriptedHost::new(
+        "turn",
+        ratio::frame::Scope::session(),
+    ));
+    host.load(program);
+    let evaluation = ratio::interp::evaluate_with(
+        Arc::clone(program),
+        program.find_root("main.ratio", "main").unwrap(),
+        Vec::new(),
+        ratio::interp::Limits::default(),
+        ratio::interp::CancelToken::new(),
+        &host.session(),
+        host,
+    )
+    .unwrap();
+    let ratio::interp::Outcome::Returned(value) = ratio::interp::block_on(evaluation).outcome
+    else {
+        panic!("the selected harness did not return");
+    };
+    ratio::interp::to_json_text(program, &value)
+}
