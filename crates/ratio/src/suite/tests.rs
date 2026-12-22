@@ -8,10 +8,8 @@ use ratio_eval::tape::Resolution;
 use crate::behavioral_diff::Version;
 use crate::checker::HarnessCheck;
 use crate::frame::{Scope, ToolSet};
-use crate::host::ToolClass;
 use crate::ir::Program;
 use crate::overlay::Overlay;
-use crate::scripted::Behaviour;
 use crate::{
     CancelToken, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName, QualifiedName,
     RelPath, ScriptedHost, Source,
@@ -830,22 +828,18 @@ fn the_built_in_canary_runs_and_scores_fixtures_16_to_19() {
     assert!(builtin_report(CONTAINED, [3; 32]).is_none());
 }
 
-/// The arm calls a tool that only its cancellation can end, and the host cancels as the call
-/// starts.
+/// The arm sleeps on a timer that never fires, so only its cancellation can end it.
 struct CancelInCall {
-    cancel: CancelToken,
+    configured: std::sync::mpsc::Sender<()>,
     arms: Cell<usize>,
 }
 
 impl LabServices for CancelInCall {
     fn configure(&self, _: LabRun<'_>, host: &ScriptedHost) -> Result<(), LabError> {
         self.arms.set(self.arms.get() + 1);
-        host.tool("read_file", ToolClass::abort(false), Behaviour::Never);
-        let cancel = self.cancel.clone();
-        host.tool_handler(move |_| {
-            cancel.cancel();
-            None
-        });
+        // The arm's host forwards its timer here; its tool calls never reach this host.
+        host.frozen_timer();
+        self.configured.send(()).unwrap();
         Ok(())
     }
 
@@ -860,21 +854,21 @@ impl LabServices for CancelInCall {
 
 #[test]
 fn cancellation_ends_a_child_call_that_is_already_running() {
+    let cancel = CancelToken::new();
+    let child = cancel.clone();
+    let (configured, arm) = std::sync::mpsc::channel();
     let (sent, received) = std::sync::mpsc::channel();
     // On its own thread, so a run that ignores the token fails here rather than hanging.
     std::thread::spawn(move || {
-        let (program, summary) =
-            checked(r#"fn main() -> Untrusted<Str> { tools.read_file("slow").text }"#);
+        let (program, summary) = checked(r#"fn main() -> Str { time.sleep(3600s); "awake" }"#);
         let version = || Version {
             program: &program,
             package: 0,
             summary: &summary,
         };
-        let mut lab_spec = spec(InputKind::None, vec![example("one", "", "")]);
-        lab_spec.scope = Scope::session();
-        let config = LabConfig::new(lab_spec).expect("pinned fixture config");
+        let config = fixed_config(InputKind::None, vec![example("one", "", "")]);
         let lab = CancelInCall {
-            cancel: CancelToken::new(),
+            configured,
             arms: Cell::new(0),
         };
         let result = evaluate_cancellable(
@@ -886,13 +880,21 @@ fn cancellation_ends_a_child_call_that_is_already_running() {
                 prediction: None,
             },
             &lab,
-            &lab.cancel,
+            &child,
         );
         let cancelled = matches!(result, Err(LabError::Cancelled));
         sent.send((cancelled, lab.arms.get())).unwrap();
     });
+    let minute = std::time::Duration::from_secs(60);
+    arm.recv_timeout(minute).expect("an arm is configured");
+    // Still running well after it was configured: the arm is blocked in its sleep.
+    assert_eq!(
+        received.recv_timeout(std::time::Duration::from_secs(2)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
+    cancel.cancel();
     let outcome = received
-        .recv_timeout(std::time::Duration::from_secs(60))
+        .recv_timeout(minute)
         .expect("the cancelled run ends");
     assert_eq!(outcome, (true, 1));
 }
