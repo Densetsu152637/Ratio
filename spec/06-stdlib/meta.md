@@ -48,6 +48,15 @@ session, effect key and candidate. If the host loses the binding that retained t
 result, an independently verified answer from a durable host journal is required.
 Without that answer, resume fails the call.
 
+The answer says whether the capability canary passed (`canary_passed`). A missing or failed
+canary leaves only that field and the held-out case count, so no score can be read as a pass.
+Step counts and wall time are omitted, not rounded: exact totals would carry more about the
+held-out split than an aggregate verdict needs. The host records the exact values.
+
+Cancelling the operation or its session stops the evaluation and its child runs. The call ends
+as `Cancelled`; the host retains that answer for the effect key and does not evaluate again,
+and the tape carries it, so a replay has the same outcome.
+
 ## The environment
 
 | Built-in | Signature | Semantics | Fails with | Needs |

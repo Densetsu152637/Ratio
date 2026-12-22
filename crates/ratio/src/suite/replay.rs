@@ -7,7 +7,7 @@ use crate::behavioral_diff::{BehavioralDiff, Version};
 use crate::frame::Session;
 use crate::tape::{ReplayOptions, Tape, TapeError};
 use crate::test::{TestFiles, TestingHost};
-use crate::{Host, Limits, Outcome, TapeHost, Value, prepare};
+use crate::{CancelToken, Host, Limits, Outcome, TapeHost, Value, prepare};
 
 use super::runner::{
     Target, approved_overlay, entry_origin, fresh_host, input, lab_session, review_diff, run_target,
@@ -278,6 +278,7 @@ impl PreparedReplay {
             limits,
             session,
             Arc::clone(&self.tape),
+            &CancelToken::new(),
         );
         if let Some(message) = self.tape.divergence() {
             return Err(ReplayError::Tape(TapeError(message)));

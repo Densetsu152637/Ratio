@@ -295,6 +295,8 @@ struct Record {
 type OperationHandler =
     dyn Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync;
 
+type ToolHandler = dyn Fn(&ToolInvocation) -> Option<Result<Value, HostError>> + Send + Sync;
+
 /// A frame's effective authority at a scripted host boundary.
 #[derive(Clone, Debug)]
 pub struct ScopeObservation {
@@ -325,6 +327,7 @@ struct State {
     operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
     operation_handler: Option<Arc<OperationHandler>>,
+    tool_handler: Option<Arc<ToolHandler>>,
     /// The commitments store (R-HL/S8): what `commitments.*` is answered from when no answer
     /// is queued for it.
     commitments: crate::commitments::store::Store,
@@ -668,6 +671,21 @@ impl ScriptedHost {
     ) -> &Self {
         let handler: Arc<OperationHandler> = Arc::new(handler);
         let previous = lock(&self.st).operation_handler.replace(handler);
+        drop(previous);
+        self
+    }
+
+    /// Answers a call of a scripted tool from the call itself, so that a `dispatch` or
+    /// `dispatch_all` can answer with results for the calls it carries. It is asked after the
+    /// host's scope and secrecy checks, only for a tool registered with
+    /// [`ScriptedHost::tool`]; `None` keeps that tool's behaviour. It runs outside the
+    /// scripted host's state lock.
+    pub fn tool_handler(
+        &self,
+        handler: impl Fn(&ToolInvocation) -> Option<Result<Value, HostError>> + Send + Sync + 'static,
+    ) -> &Self {
+        let handler: Arc<ToolHandler> = Arc::new(handler);
+        let previous = lock(&self.st).tool_handler.replace(handler);
         drop(previous);
         self
     }
@@ -1185,9 +1203,15 @@ impl ScriptedHost {
             .and_then(|(_, v)| v.as_text())
             .unwrap_or_default()
             .to_owned();
-        let r = Arc::clone(&self)
-            .dispatch(&key, &tool, &first, spec, &cx)
-            .await;
+        let handler = lock(&self.st).tool_handler.clone();
+        let r = match handler.and_then(|handler| handler(&call)) {
+            Some(answer) => answer,
+            None => {
+                Arc::clone(&self)
+                    .dispatch(&key, &tool, &first, spec, &cx)
+                    .await
+            }
+        };
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
         if let Some(s) = lock(&self.st).seen.get_mut(index) {
             s.finished = Some(Instant::now());

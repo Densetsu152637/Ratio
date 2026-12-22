@@ -3,8 +3,8 @@
 use ratio_eval::prompt::framing::frame_data_into;
 use ratio_eval::prompt::{MAX_RENDERED_BYTES, Message, Part, Rendered, Role};
 
-use crate::Labels;
 use crate::behavioral_diff::Version;
+use crate::{CancelToken, Labels};
 
 use super::replay::replay_recorded;
 use super::{
@@ -77,7 +77,20 @@ impl<'base, S: LabServices> EvaluationLab<'base, S> {
     /// Returns a closed setup error if an arm, fixture or tape cannot be used. Grading and
     /// canary outcomes are returned in the evidence.
     pub fn evaluate(&self, candidate: &LabCandidate<'_>) -> Result<Evidence, LabError> {
-        super::evaluate(
+        self.evaluate_cancellable(candidate, &CancelToken::new())
+    }
+
+    /// [`EvaluationLab::evaluate`], stopped by `cancel`.
+    ///
+    /// # Errors
+    ///
+    /// As [`EvaluationLab::evaluate`], and [`LabError::Cancelled`] once `cancel` is set.
+    pub fn evaluate_cancellable(
+        &self,
+        candidate: &LabCandidate<'_>,
+        cancel: &CancelToken,
+    ) -> Result<Evidence, LabError> {
+        super::evaluate_cancellable(
             &self.config,
             LabVersions {
                 baseline: Version { ..self.baseline },
@@ -88,6 +101,7 @@ impl<'base, S: LabServices> EvaluationLab<'base, S> {
                 prediction: candidate.prediction.clone(),
             },
             &self.services,
+            cancel,
         )
     }
 
