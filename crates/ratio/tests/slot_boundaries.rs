@@ -70,3 +70,74 @@ pub tool extra(input: Untrusted<Str>) -> Untrusted<Str> {{ input }}
         }
     }
 }
+
+#[test]
+fn same_package_slot_defaults_propagate_evolvable_tunes_to_guards() {
+    const CONSUMER: &str = r#"
+protocol Verifier { harness verify(input: Str) -> Str }
+
+fn guarded(input: Str) -> Int {
+    if text.contains(verify(input), "allow") {
+        return 1
+    }
+    2
+}
+"#;
+    const DEFAULT: &str = r#"
+tune(evolvable) STEPS: Int in 4..=60 = 12
+pub harness default_verify(input: Str) -> Str { "{input}:{STEPS}" }
+"#;
+
+    for imported in [false, true] {
+        for evolvable in [false, true] {
+            let mut registry = MemoryRegistry::new();
+            let default_source = if evolvable {
+                DEFAULT.to_owned()
+            } else {
+                DEFAULT.replace("tune(evolvable)", "tune")
+            };
+            let source = if imported {
+                let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+                registry.add_file(
+                    &package,
+                    RelPath::parse("defaults.ratio").unwrap(),
+                    default_source.into_bytes(),
+                );
+                format!(
+                    r#"meta {{ canary: "verify" }}
+import "./defaults.ratio" as defaults
+{CONSUMER}
+slot verify: protocol Verifier = defaults.default_verify
+"#
+                )
+            } else {
+                format!(
+                    r#"meta {{ canary: "verify" }}
+{CONSUMER}
+{default_source}
+slot verify: protocol Verifier = default_verify
+"#
+                )
+            };
+            register(&mut registry, Source::User, "app", &source);
+            let loaded = Loader::new(&registry, &MemoryRegistry::new())
+                .load(&QualifiedName::parse("user:app").unwrap());
+            assert!(loaded.is_clean(), "{:?}", loaded.diagnostics);
+            let checked = check(&loaded);
+            let rejection =
+                "an evolvable tune reaches a deciding guard, loop bound or configuration";
+            if evolvable {
+                assert!(
+                    checked.diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code == ratio::checker::Code::Tune
+                            && diagnostic.message == rejection
+                    }),
+                    "imported: {imported}, diagnostics: {:?}",
+                    checked.diagnostics,
+                );
+            } else {
+                assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+            }
+        }
+    }
+}
