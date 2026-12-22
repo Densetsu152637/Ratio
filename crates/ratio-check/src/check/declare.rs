@@ -179,6 +179,9 @@ impl Checker<'_> {
                         self.types.function(params, sig.ret)
                     };
                     self.tables[m.0].items[index] = Some(ty);
+                    // The declaration's own type can pass the depth limit though each part
+                    // stays under it; report it here, where the declaration stands.
+                    self.check_limits(origin, item.span);
                 }
                 if builtin {
                     for p in &mut sig.params {

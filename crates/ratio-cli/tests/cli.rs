@@ -1082,7 +1082,7 @@ fn read_expected(path: &str) -> String {
 }
 
 #[test]
-fn scored_suites_give_their_expected_reports() {
+fn self_scored_suite_gives_its_expected_report() {
     // `--host scripted` is the default, spelled out.
     let own = format!("{SUITES}/own-scores/evals");
     let report = eval_json(&["--host", "scripted", &format!("{own}/suite.json")]);
@@ -1093,6 +1093,10 @@ fn scored_suites_give_their_expected_reports() {
     assert!(report.contains("\"reply\":\"[secret: ") && !report.contains("hush"));
     let human = ratio(&["eval", "--no-wall", &format!("{own}/suite.json")]);
     assert!(stdout(&human).contains("the run's own `eval.score`s, not an independent scorer"));
+}
+
+#[test]
+fn judged_suite_reports_scorer_spend_separately() {
     // A scorer that calls `model.judge`: its spend is reported apart from the runs'.
     let judged = format!("{SUITES}/judged/evals");
     let harness = format!("{SUITES}/harness");
@@ -1102,14 +1106,24 @@ fn scored_suites_give_their_expected_reports() {
         report.contains("\"cost\":0,\"model_calls\":1")
             && report.contains("\"scoring\":{\"model_calls\":1,\"tokens\":40,\"cost\":400}")
     );
+}
+
+#[test]
+fn secret_suite_keeps_labelled_replies_from_its_scorer() {
     // A labelled reply never reaches the scorer, and the report never holds the secret.
     let secret = format!("{SUITES}/secret");
+    let harness = format!("{SUITES}/harness");
     let report = eval_json(&["--harness", &harness, &format!("{secret}/suite.json")]);
     assert_eq!(report, read_expected(&format!("{secret}/expected.json")));
     assert!(report.contains("Denied { by: sees }") && !report.contains("hunter2"));
+}
+
+#[test]
+fn error_kind_suite_reports_scorer_usage_for_each_outcome() {
     // A scorer is given the kind a raised run failed with, payload included: the judge's usage
     // differs by what the scorer saw (`Denied { by: rule }`, another kind, no error).
     let kinds = format!("{SUITES}/error-kinds/evals");
+    let harness = format!("{SUITES}/harness");
     let report = eval_json(&["--harness", &harness, &format!("{kinds}/suite.json")]);
     assert_eq!(report, read_expected(&format!("{kinds}/expected.json")));
     for tokens in ["112", "223", "334"] {
@@ -1120,7 +1134,12 @@ fn scored_suites_give_their_expected_reports() {
             "{tokens}: {report}"
         );
     }
+}
+
+#[test]
+fn bad_scorer_suite_reports_invalid_scores_as_errors() {
     // A score outside 0..1, or NaN, makes the run an error.
+    let harness = format!("{SUITES}/harness");
     for (name, what) in [
         ("high", "the scorer gave 1.5, outside 0..1"),
         ("low", "the scorer gave -0.25, outside 0..1"),

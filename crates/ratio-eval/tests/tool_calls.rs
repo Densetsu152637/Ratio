@@ -30,6 +30,7 @@ fn refused() -> ToolResult { let c = context.current(); let reply = model.chat(c
 fn args() -> Json { let c = context.current(); let reply = model.chat(c); reply.tool_calls[0].arguments }
 fn offered() -> ModelReply { let c = context.current(); model.chat(c, tools: [read_file]) }
 fn none_offered() -> ModelReply { let c = context.current(); model.chat(c, tools: []) }
+fn looped() -> LoopResult { let c = context.current(); model.loop(c, tools: [read_file], max_steps: 1) }
 fn generated() -> Untrusted<Str> { model.generate(prompt { instruct "Answer." }) }
 "#;
 
@@ -401,6 +402,39 @@ fn a_request_offering_no_tools_refuses_tool_calls() {
         got.starts_with("raise ModelFailed") && got.contains("offers no tools"),
         "{got}"
     );
+}
+
+/// A request offering some tools takes no call to another, though the frame's scope holds it:
+/// `model.chat`'s reply and `model.loop`'s step are refused before anything is dispatched.
+#[test]
+fn a_request_offering_some_tools_refuses_calls_to_others() {
+    let p = support::prepared(SRC);
+    for entry in ["offered", "looped"] {
+        let h = host(
+            with_calls(calls()),
+            Some(Value::text("ran")),
+            Some(Value::text("refused")),
+        );
+        let got = shown(&p, &run(&p, entry, &h));
+        assert!(
+            got.starts_with("raise ModelFailed") && got.contains("offers only some tools"),
+            "{entry}: {got}"
+        );
+        assert!(
+            h.operations()
+                .iter()
+                .all(|o| !o.builtin.starts_with("tools.")),
+            "{entry}: nothing was dispatched"
+        );
+    }
+    // A reply naming only an offered tool passes.
+    let h = host(
+        with_calls(vec![call("call_a", "read_file", r#"{"path":"a.txt"}"#)]),
+        None,
+        None,
+    );
+    let got = shown(&p, &run(&p, "offered", &h));
+    assert!(!got.starts_with("raise"), "{got}");
 }
 
 #[test]

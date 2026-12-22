@@ -99,6 +99,9 @@ struct Global {
     /// one nothing reaches an input of a formal evaluation, so a summary that fails closed makes
     /// no parameter reach one (and no `C0058` floods a program that never evaluates).
     formal: bool,
+    /// Whether the fixpoint gave up: the summaries then hold no prompt sections, so a named
+    /// prompt's sections cannot be known and its quotes count as stated.
+    gave_up: bool,
 }
 
 /// A guard's existing diagnostic bits and the expressions that make the choice.
