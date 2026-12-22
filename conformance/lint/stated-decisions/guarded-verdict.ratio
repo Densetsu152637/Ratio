@@ -1,0 +1,13 @@
+// expect: lint W0201 at 9:11
+// only: W0201
+
+type Review = { pass: Bool }
+
+fn guarded_verdict(p: Prompt) -> { ok: Bool } {
+  let reply = model.generate_as::<Review>(p)
+  try {
+    { ok: reply.pass }
+  } catch _error {
+    { ok: false }
+  }
+}

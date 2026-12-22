@@ -338,6 +338,8 @@ pub struct Types {
     nodes: Vec<Node>,
     ids: HashMap<Ty, TypeId>,
     enums: Vec<EnumDef>,
+    /// The prelude's nominal commitment refinement result, if loaded.
+    pub(crate) locked_enum: Option<EnumId>,
     params: Vec<ParamDef>,
     pub(crate) vars: Vec<VarState>,
     /// Old bindings of variables bound inside a quiet relation, so a failed attempt undoes them.
@@ -355,6 +357,9 @@ pub struct Types {
     /// Units of work left for relations and substitutions; at zero, every relation holds and
     /// the checker reports `C0022` once.
     pub(crate) fuel: u64,
+    /// Set when a relation that held related a harness type to a function type: the value
+    /// stops being a harness to the checker, so the caller records the flow as a harness site.
+    pub(crate) erased_harness: bool,
 }
 
 macro_rules! fixed {
@@ -409,6 +414,7 @@ impl Types {
             nodes: Vec::new(),
             ids: HashMap::new(),
             enums: Vec::new(),
+            locked_enum: None,
             params: Vec::new(),
             vars: Vec::new(),
             trail: Vec::new(),
@@ -417,6 +423,7 @@ impl Types {
             erase_memo: HashMap::new(),
             field_meta: HashMap::new(),
             too_deep: false,
+            erased_harness: false,
             fuel: FUEL,
         };
         for ty in FIXED {

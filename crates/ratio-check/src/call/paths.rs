@@ -193,8 +193,13 @@ impl Checker<'_> {
                     .collect(),
                 Origin::Std(s) => self.std[s]
                     .scope
-                    .values()
-                    .map(|&index| ItemRef { origin, index })
+                    .iter()
+                    // Reserve refinement variants for qualified or contextual lookup. Adding
+                    // them to this fallback would make legacy bare variants such as Path ambiguous.
+                    .filter(|(name, _)| {
+                        s != 0 || !matches!(name.as_str(), "RefineTarget" | "Locked")
+                    })
+                    .map(|(_, &index)| ItemRef { origin, index })
                     .collect(),
             };
             for r in refs {

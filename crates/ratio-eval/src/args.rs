@@ -59,8 +59,8 @@ pub enum ArgumentsError {
     /// public harnesses that are not entries.
     NotReachable,
     /// A parameter's type holds trusted text, or has no JSON form a model could write (an
-    /// `Image`, a prompt, a handle, a function, a range, a secret): the harness is not
-    /// runnable by models.
+    /// `Image`, a prompt, a handle, a function, a range, a secret, or a prelude `Locked`): the
+    /// harness is not runnable by models.
     NotOfferable { param: String },
     /// The text is not one JSON object (or is over a limit while reading it).
     NotAnObject(String),
@@ -152,7 +152,7 @@ pub fn offerable(p: &Prepared, entry: Entry) -> Result<(), ArgumentsError> {
 /// Whether a model's JSON can give a value of type `ty` (with `env` binding an enum's type
 /// parameters): scalars, text, `Json`, options, lists, maps, tuples, records and enums of such
 /// types; never an `Image`, a prompt, a handle, a task, a function or harness, a range, a tool
-/// name or set, a secret, an unbound type parameter or anything unknown.
+/// name or set, a secret, a prelude `Locked`, an unbound type parameter or anything unknown.
 fn decodable(
     p: &Prepared,
     ty: u32,
@@ -191,6 +191,11 @@ fn decodable(
         Some(Type::Tuple(ts)) => ts.iter().all(|t| decodable(p, *t, env, seen, d)),
         Some(Type::Record(fields)) => fields.iter().all(|f| decodable(p, f.ty, env, seen, d)),
         Some(Type::Enum(e, args)) => {
+            if p.rt.prelude_enums.get("Locked") == Some(e) {
+                return false;
+            }
+            // Distinguish instantiations reached through another enum's type parameters.
+            let args: Vec<_> = args.iter().map(|a| resolve_in(p, *a, env)).collect();
             let key = (*e, args.clone());
             if seen.contains(&key) {
                 return true;
@@ -201,12 +206,7 @@ fn decodable(
             };
             // The arguments are the caller's types; the payloads are written in the enum's
             // own parameters.
-            let bound: Vec<(String, u32)> = en
-                .params
-                .iter()
-                .cloned()
-                .zip(args.iter().map(|a| resolve_in(p, *a, env)))
-                .collect();
+            let bound: Vec<(String, u32)> = en.params.iter().cloned().zip(args).collect();
             en.variants
                 .iter()
                 .filter_map(|v| v.payload_ty)

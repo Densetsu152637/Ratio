@@ -151,8 +151,10 @@ use crate::value::Value;
 /// ([`crate::commitments::store`] is the reference). No earlier request changes, so every
 /// earlier tape replays.
 ///
-/// Version 9 adds opt-in typed agent reports ([`Host::offers_typed_agent_reports`]) and ordered
-/// image attachments in [`Part`](crate::prompt::Part). An image-aware host advertises
+/// Version 9 adds opt-in typed agent reports ([`Host::offers_typed_agent_reports`]), ordered
+/// image attachments in [`Part`](crate::prompt::Part), and dedicated refinement operations
+/// and read-only evidence hooks ([`Host::operate_refinement`], [`Host::refinement_snapshot`],
+/// and [`Host::verify_refinement_commit`]). An image-aware host advertises
 /// [`Host::supports_images`] for the selected model and accepts attachments through
 /// [`Host::generate_images`], [`Host::stream_images`], [`Host::chat_images`] and
 /// [`Host::count_image_tokens`]. The tape format is unchanged.

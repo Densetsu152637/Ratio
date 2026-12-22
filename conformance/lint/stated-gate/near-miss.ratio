@@ -1,0 +1,22 @@
+// expect: lint-ok
+// near-miss: W0201
+
+type Reply = { confidence: Float }
+
+fn accept_on_score(p: Prompt, operand: Float) -> Cascaded<Reply> {
+  let score = formal.eval::<Float>(expr, "operand + 1", { operand: operand })
+  model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+    accept: |r| score.value >= 0.8)
+}
+
+@allow(model_stated_gate)
+fn reviewed_gate(p: Prompt) -> Cascaded<Reply> {
+  model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+    accept: |r| r.value.confidence >= 0.8)
+}
+
+@allow(model_guard)
+fn reviewed_guard(p: Prompt) -> Cascaded<Reply> {
+  model.cascade::<Reply>(p, tiers: ["local:small", "local:large"],
+    accept: |r| r.value.confidence >= 0.8)
+}

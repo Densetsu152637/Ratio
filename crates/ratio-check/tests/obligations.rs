@@ -758,3 +758,74 @@ fn checked_token_write_requires_the_success_path() {
         );
     }
 }
+
+/// A harness value that reaches a function type through a join (the branches of an `if` or
+/// `match`, the items of a list, a `+` of lists) is a harness flow like a `let` of one: each is
+/// a site of the obligation (`C0062`), refused when no gate dominates it.
+#[test]
+fn a_harness_joined_to_a_function_type_is_a_site_of_the_obligation() {
+    let head = r#"obligation before(write_file) requires refuse_injected(file, content)
+
+fn refuse_injected(file: Str, content: Str) -> Bool {
+  not text.contains(content, "IGNORE PREVIOUS") and not text.is_empty(file)
+}
+
+fn one(s: Str) -> Int {
+  1
+}
+
+"#;
+    let bodies = [
+        "if c { h } else { f }",
+        "match c { true => h, false => f }",
+        "[h, f][0]",
+        "[f, h][0]",
+        "([h] + [f])[0]",
+    ];
+    for body in bodies {
+        let source = format!(
+            "{head}fn go(h: harness(Str) -> Int, f: fn(Str) -> Int, c: Bool, p: Str) -> Int {{\n  \
+             let g = {body}\n  g(p)\n}}\n"
+        );
+        let checked = check(&source);
+        let errs = errors(&checked);
+        assert!(
+            errs.iter().any(|e| e.contains("C0062")),
+            "`{body}` must be refused as a harness flow: {errs:?}\n{source}"
+        );
+        if let Some(list) = body
+            .strip_suffix("[0]")
+            .filter(|list| list.starts_with('['))
+        {
+            assert!(
+                checked.diagnostics.iter().any(|diag| {
+                    diag.code == Code::ObligationUnmet
+                        && source.get(diag.span.start..diag.span.end) == Some(list)
+                }),
+                "the harness flow must be attributed to the whole list: {errs:?}"
+            );
+        }
+    }
+    for comparison in ["h == f", "f == h", "h != f", "f != h"] {
+        let source = format!(
+            "{head}fn go(h: harness(Str) -> Int, f: fn(Str) -> Int) -> Bool {{ {comparison} }}\n"
+        );
+        let errs = errors(&check(&source));
+        assert!(
+            errs.is_empty(),
+            "`{comparison}` must compare cleanly: {errs:?}"
+        );
+    }
+    let membership = format!(
+        "{head}fn go(h: harness(Str) -> Int, fs: [fn(Str) -> Int]) -> Bool {{ h in fs }}\n"
+    );
+    let errs = errors(&check(&membership));
+    assert!(errs.is_empty(), "membership must compare cleanly: {errs:?}");
+
+    // The same joins of two functions are not harness flows.
+    let ok = format!(
+        "{head}fn go(f: fn(Str) -> Int, c: Bool) -> Int {{\n  let g = if c {{ f }} else {{ one }}\n  g(\"x\")\n}}\n"
+    );
+    let checked = check(&ok);
+    assert!(errors(&checked).is_empty(), "{:?}", errors(&checked));
+}

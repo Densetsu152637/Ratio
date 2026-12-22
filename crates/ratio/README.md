@@ -133,6 +133,14 @@ commitment keys (`Scope::commitments`, checked by `check_within`), and requests 
 the interpreter derived; a host's store keeps chapter 06's rules (append-only, one owner per
 decision key, compare and set), with `ratio_eval::commitments::store::Store` as the reference.
 
+Host API 9 (R-HL/S9) adds dedicated host hooks for commitment refinement. `Host::operate_refinement`
+is default-deny and is the only route for the private refinement operations; they never fall
+through to generic `Host::operate`. The read-only `refinement_snapshot` and
+`verify_refinement_commit` hooks are also default-deny. A supporting host binds evidence to its
+own turn, frame and exact effect, revalidates the receipt and target keys, and journals an atomic
+compare-and-set result before reporting success. `TAPE_VERSION` stays 10. No experiment or model
+training is implied by this API.
+
 Host API 7 (R-HL/S1) carries Ratio tools, harnesses declared with `tool` that a model calls as
 tools: `ChatRequest::ratio_tools` (each a `RatioTool`: name `ratio__<package>__<tool>`,
 description, parameter schema) is sent beside the engine's specs; `Host::offers_ratio_tools`

@@ -57,6 +57,7 @@ use crate::value::Value;
 mod admission;
 mod call;
 mod control;
+mod refinement;
 mod resume_approval;
 mod resume_barrier;
 mod resume_decisions;
@@ -310,6 +311,8 @@ impl Task {
     }
 }
 
+pub(crate) type ReissueObserver = Box<dyn Fn(EffectKey, &Call) + Send + Sync>;
+
 /// The scheduler.
 struct Scheduler {
     host: Arc<Guard>,
@@ -332,6 +335,7 @@ struct Scheduler {
     resume_outputs: Vec<HeldOutput>,
     resume_cancelled_open: Vec<resume_resolve::CancelledOpen>,
     reissuing: HashSet<String>,
+    observe_reissue: Option<ReissueObserver>,
     /// The latest time recorded on the tape (`timer`, `sleep`), in microseconds since
     /// `started`.
     tape_us: u64,
@@ -418,6 +422,7 @@ impl Evaluation {
                 resume_outputs: Vec::new(),
                 resume_cancelled_open: Vec::new(),
                 reissuing: HashSet::new(),
+                observe_reissue: None,
                 tape_us: 0,
                 yields: 0,
                 abort: None,
@@ -484,6 +489,12 @@ impl Evaluation {
     /// is asked. Only the test runner ([`crate::testing`]) calls it.
     pub(crate) fn for_tests(self) -> Evaluation {
         self.s.host.allow_scripts();
+        self
+    }
+
+    /// Supplies a typed observation of reissue decisions to the synthetic test runner.
+    pub(crate) fn observe_reissues(mut self, observer: ReissueObserver) -> Evaluation {
+        self.s.observe_reissue = Some(observer);
         self
     }
 
@@ -1140,7 +1151,7 @@ impl Scheduler {
         while let Some(d) = self.drains.get_mut(i) {
             if let Poll::Ready(a) = d.call.fut.as_mut().poll(cx) {
                 let d = self.drains.swap_remove(i);
-                self.drain_done(&d, &a);
+                self.drain_done(&d, a);
                 progressed = true;
             } else if d
                 .call
@@ -1852,6 +1863,10 @@ impl Scheduler {
             if let Some(m) = &mut self.tasks[id].machine {
                 m.cancel_branch(scope);
             }
+            return;
+        }
+        if refinement::is_operation(&f.req.builtin) {
+            self.refinement_done(id, &f.req, a.result);
             return;
         }
         let result = if &*f.req.builtin == "meta.setting" {
@@ -2661,18 +2676,22 @@ impl Scheduler {
     }
 
     /// An outstanding drain finished: its reservation is completed with the actual charge.
-    fn drain_done(&mut self, d: &Drain, a: &Answer) {
+    fn drain_done(&mut self, d: &Drain, a: Answer) {
         self.fence.release(d.owner);
         self.complete(&d.call, a.actual);
         let outcome = match &a.result {
             Err(HostError::Cancelled(o)) => *o,
             _ => CancelOutcome::Drained,
         };
-        // A drained call's discarded answer (a value or a failure) is on the tape, so replay
-        // can check the outcome against it.
+        // A drained call's discarded answer is taped too. Private operation successes
+        // require the same evidence here as when a branch will adopt the answer.
+        let result = a.result.and_then(|receipt| {
+            let _ = self.verify_refinement(&d.call.req, &receipt)?;
+            Ok(receipt)
+        });
         if outcome == CancelOutcome::Drained
             && let Some(t) = &self.tape
-            && let Err(msg) = t.answered(&d.call.req, &a.result)
+            && let Err(msg) = t.answered(&d.call.req, &result)
             && !t.replaying()
             && self.abort.is_none()
         {
@@ -2680,7 +2699,7 @@ impl Scheduler {
             // divergence).
             self.abort = Some(self.fault(0, &msg));
         }
-        let digest = match &a.result {
+        let digest = match &result {
             Ok(v) => self.tape.as_ref().map(|t| t.value_digest(v)),
             Err(_) => None,
         };

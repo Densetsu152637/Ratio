@@ -8,7 +8,7 @@ use super::control::{Retry, StateOp};
 use super::fast::FastState;
 use super::fold::FoldState;
 use super::types::{CancelToken, Cx, EffectRequest};
-use crate::builtins::{Builtin, CallArgs, Class, Compiled, PureFn, Task};
+use crate::builtins::{Builtin, CallArgs, Class, Compiled, PureFn, Resume, Task};
 use crate::error::RtError;
 use crate::fork::{ForkInfo, TimeoutScope};
 use crate::frame::FrameKind;
@@ -399,6 +399,8 @@ pub(super) struct Opening {
 pub(super) enum Mode {
     Eval(NodeId),
     Ret(Value),
+    /// Verified input for the task parked on top of the stack.
+    ResumeTask(Resume),
     Unwind(Signal),
     Effect(EffectRequest),
     /// Waiting for a built-in on the pool.

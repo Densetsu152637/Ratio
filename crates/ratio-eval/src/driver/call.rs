@@ -8,6 +8,7 @@ use ratio_ir::Loc;
 
 use super::Blocked::{Refusal, Wait};
 use super::admission::AdmittedReservations;
+use super::refinement;
 use super::{
     Answer, InFlight, Pending, Scheduler, State, TaskId, answer, embed_calls, embed_input,
     embeddings_value, is_compaction, model_ref, rated_value, requires_schema,
@@ -17,7 +18,7 @@ use crate::frame::{Amounts, FrameCtx, Reservation};
 use crate::host::bridge::{self, Call};
 use crate::host::{
     CancelClass, ChatRequest, ConvId, Countable, EffectCtx, EffectKey, Guard, Host, HostError,
-    HostFuture, MAX_DRAIN, ModelRequest, ToolClass,
+    HostFuture, MAX_DRAIN, ModelRequest, ToolClass, Usage,
 };
 use crate::machine::{CancelToken, EffectRequest};
 use crate::tape::Event;
@@ -50,10 +51,10 @@ enum Counted {
 }
 
 /// What a model reply used: its tokens, cost and the one model call.
-fn usage_charge(r: &crate::host::ModelResponse) -> Amounts {
+pub(super) fn usage_charge(usage: Usage) -> Amounts {
     Amounts {
-        tokens: r.usage.input_tokens.saturating_add(r.usage.output_tokens),
-        cost: r.usage.cost,
+        tokens: usage.input_tokens.saturating_add(usage.output_tokens),
+        cost: usage.cost,
         model_calls: 1,
         ..Amounts::default()
     }
@@ -63,16 +64,25 @@ impl Scheduler {
     pub(super) fn effect(&mut self, id: TaskId, mut req: EffectRequest, cx: &mut Context<'_>) {
         self.tasks[id].state = State::Ready;
         let discarded_answer = if self.replay_due(id).is_some() {
+            // Cancellation can skip the host future that would normally verify this answer.
+            let locked = req
+                .model
+                .as_ref()
+                .is_some_and(|model| model.refinement_digest.is_some());
+            if (locked || refinement::is_operation(&req.builtin))
+                && let Some(tape) = &self.tape
+                && let Err(message) = tape.verify_cancelled_refinement(&req)
+            {
+                self.abort = Some(self.diverged(id, &message, req.loc));
+                return;
+            }
             let (open, discarded_answer) = self
                 .tape
                 .as_ref()
                 .filter(|tape| tape.resuming())
                 .map_or((false, false), |tape| {
                     let key = req.key().to_string();
-                    (
-                        tape.prefix_is_open(&key),
-                        tape.prefix_has_discarded_answer(&key),
-                    )
+                    (tape.prefix_is_open(&key), tape.prefix_has_entry(&key))
                 });
             if !open && !discarded_answer {
                 self.deliver_closed_replay_call(id, &req);
@@ -90,12 +100,15 @@ impl Scheduler {
         if &*req.builtin == "meta.setting" && !self.setting_request(id, &mut req) {
             return;
         }
-        if req.builtin.starts_with("commitments.") && !self.commitments_request(id, &mut req) {
+        if req.builtin.starts_with("commitments.")
+            && !refinement::is_operation(&req.builtin)
+            && !self.commitments_request(id, &mut req)
+        {
             return;
         }
         if discarded_answer {
-            // The recorded digest uses the prepared request, including any derived
-            // operation arguments. Validation leaves the discarded result on the tape.
+            // An answer can commit at the same suspension where cancellation wins.
+            // Validate the prepared request and consume its entry without delivering it.
             self.deliver_closed_replay_call(id, &req);
             return;
         }
@@ -239,12 +252,22 @@ impl Scheduler {
                 return self.answer_now(id, loc, r);
             }
         };
+        let locked = match &call {
+            Call::Model(m) if refinement::locked(m) => {
+                if let Some(error) = self.locked_model_refusal(id, &req, m) {
+                    self.withdraw_resume_reissue(&req);
+                    return self.resume(id, Err(error));
+                }
+                true
+            }
+            _ => false,
+        };
         if input.is_none() {
             if let Some(e) = self.decoding_refusal(id, &key, &frame, &call, loc) {
                 self.withdraw_resume_reissue(&req);
                 return self.resume(id, Err(e));
             }
-            if !self.replaying() {
+            if !locked && !self.replaying() {
                 self.warn_thinking_cap(&frame, &call, &key);
             }
         }
@@ -380,8 +403,8 @@ impl Scheduler {
         a: Admitted,
         cx: &mut Context<'_>,
     ) {
-        // The write-ahead line of a call with no admission (version 10), before the host is
-        // asked: a call that may have been issued always has its line on the tape.
+        // For a call with no admission, attempt its write-ahead entry before dispatch.
+        // Private refinement checks whether the recorder could retain that entry.
         if !self.resuming()
             && let Some(ev) = crate::tape::issue_event(&a.key, &a.call)
         {
@@ -594,6 +617,9 @@ impl Scheduler {
         ecx: EffectCtx,
         input: u64,
     ) -> Option<HostFuture<Answer>> {
+        if let Some(refusal) = self.private_launch_refusal(&call) {
+            return Some(Box::pin(std::future::ready(refusal)));
+        }
         let host = Arc::clone(&self.host);
         Some(match call {
             Call::Tool(t, n) => answer(host.call_tool(frame, ecx, t), move |o| {
@@ -635,6 +661,11 @@ impl Scheduler {
                     (Value::bool(b), Amounts::default())
                 })
             }),
+            Call::Op(o) if refinement::is_operation(&o.builtin) => {
+                answer(host.operate_refinement(frame, ecx, o), |v| {
+                    (v, Amounts::default())
+                })
+            }
             Call::Op(o) => {
                 // A compaction is charged the model call it was admitted for; the compactor's
                 // further calls (up to six) and its tokens are the host's, not reported to it.
@@ -661,6 +692,9 @@ impl Scheduler {
         ecx: EffectCtx,
         m: ModelRequest,
     ) -> HostFuture<Answer> {
+        if refinement::locked(&m) {
+            return refinement::locked_model_future(&host, frame, ecx, m);
+        }
         let rated = req.model.as_ref().is_some_and(|s| s.rated).then(|| {
             match self.host.resolve_model(&frame, &m.model) {
                 Ok(card) => card.name,
@@ -682,7 +716,7 @@ impl Scheduler {
                 }
                 v = rated_value(v, &r, model);
             }
-            (v, usage_charge(&r))
+            (v, usage_charge(r.usage))
         })
     }
 
@@ -710,7 +744,7 @@ impl Scheduler {
             } else {
                 Value::text(&r.text.value).with_labels(r.text.labels)
             };
-            (v, usage_charge(&r))
+            (v, usage_charge(r.usage))
         })
     }
 
@@ -791,6 +825,9 @@ impl Scheduler {
             }
             Call::Op(mut o) => {
                 Guard::check_operation(&mut o)?;
+                if refinement::is_operation(&o.builtin) {
+                    refinement::check_capabilities(frame, &o)?;
+                }
                 Call::Op(o)
             }
             c => c,

@@ -268,10 +268,12 @@ fn check_budgeted(
     checker.types.fuel = fuel;
     checker.internal = internal;
     checker.declare_enums();
+    checker.types.locked_enum = checker.prelude_enum("Locked");
     checker.lower_payloads();
     checker.lower_aliases();
     checker.types.compute_variance();
     checker.signatures();
+    checker.slots();
     checker.bodies();
     checker.effects();
     checker.effect_classes();
@@ -284,19 +286,28 @@ fn check_budgeted(
     checker.computed_rules();
     checker.lint(&results);
     checker.obligation_rules(&results);
-    // A budget spent after the last report still refuses the package.
-    if checker.types.fuel == 0
-        && !checker.fuel_reported
-        && let Some(entry) = loaded.entry
-    {
-        let span = loaded.modules[entry.0].ast.span;
-        checker.report(
-            tables::Origin::Module(entry),
-            Code::TooComplex,
-            span,
-            "the program's types are too large to check within the checker's work budget"
-                .to_owned(),
-        );
+    // A budget spent, or a type refused for its depth, after the last report still refuses
+    // the package: the refused type stood as the error type, which relates to every type.
+    let late = [
+        (checker.types.fuel == 0 && !checker.fuel_reported).then_some(
+            "the program's types are too large to check within the checker's work budget",
+        ),
+        std::mem::take(&mut checker.types.too_deep)
+            .then_some("a type of this package is nested deeper than the checker's depth limit"),
+    ];
+    let at = loaded
+        .entry
+        .or_else(|| (!loaded.modules.is_empty()).then_some(ModuleId(0)));
+    for message in late.into_iter().flatten() {
+        if let Some(m) = at {
+            let span = loaded.modules[m.0].ast.span;
+            checker.report(
+                tables::Origin::Module(m),
+                Code::TooComplex,
+                span,
+                message.to_owned(),
+            );
+        }
     }
     let mut diagnostics = checker.diags;
     diagnostics.sort_by_key(|d| (d.module, d.span.start, d.span.end));
@@ -461,6 +472,17 @@ pub struct BuiltinRules {
 #[doc(hidden)]
 #[must_use]
 pub fn builtin_rules() -> Vec<BuiltinRules> {
+    builtin_rules_with_internal()
+        .into_iter()
+        .filter(|rule| rule.name != "model.generate_refined")
+        .collect()
+}
+
+/// The built-in inventory including `model.generate_refined`, which is only emitted by
+/// the checker. The interpreter uses this to name its arguments and classify its effects.
+#[doc(hidden)]
+#[must_use]
+pub fn builtin_rules_with_internal() -> Vec<BuiltinRules> {
     let mut internal = Vec::new();
     let mut out = Vec::new();
     for m in check::std_modules(&mut internal).iter().skip(1) {

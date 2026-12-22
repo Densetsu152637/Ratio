@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::{Guard, Refused, no_prompts, redact, refusal, refused};
+use crate::commitments::refinement::{self, BEGIN, COMMIT, Snapshot};
 use crate::frame::{FrameCtx, check_within};
 use crate::host::{
     ApprovalRequest, ChatRequest, ConvId, ConvSelector, CountMethod, Countable, DeniedBy, Digest,
-    EffectCtx, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
+    EffectCtx, EffectKey, FrameOutcome, Host, HostError, HostFuture, Labelled, ModelCard, ModelRef,
     ModelRequest, ModelResponse, ModelStream, Operation, RatioEvent, TokenCount, ToolClass,
     ToolInvocation, ToolOutcome, WallClock, bridge,
 };
@@ -20,29 +21,37 @@ fn no_tool_calls(
     fut: HostFuture<Result<ModelResponse, HostError>>,
     builtin: &str,
 ) -> HostFuture<Result<ModelResponse, HostError>> {
-    only_tool_calls(fut, builtin, Vec::new())
+    only_tool_calls(fut, builtin, crate::frame::ToolSet::none(), Vec::new())
 }
 
-/// A reply to a request that offered no engine tool, refused when it carries a call to any tool
-/// but the Ratio tools it offered (`allowed`, R-HL/S1; none for a request that offered no
-/// tools at all).
+/// A reply to a request that offered the engine tools `offered` and the Ratio tools `ratio`
+/// (R-HL/S1), refused when it carries a call to any other tool: what a model was not offered is
+/// never dispatched, whatever else the frame's scope holds.
 fn only_tool_calls(
     fut: HostFuture<Result<ModelResponse, HostError>>,
     builtin: &str,
-    allowed: Vec<Arc<str>>,
+    offered: crate::frame::ToolSet,
+    ratio: Vec<Arc<str>>,
 ) -> HostFuture<Result<ModelResponse, HostError>> {
     let builtin = builtin.to_owned();
     Box::pin(async move {
         match fut.await {
-            Ok(r) if r.tool_calls.iter().any(|c| !allowed.contains(&c.name)) => {
-                let what = if allowed.is_empty() {
-                    "offers no tools"
-                } else {
-                    "offers only Ratio tools"
+            Ok(r)
+                if r.tool_calls
+                    .iter()
+                    .any(|c| !ratio.contains(&c.name) && !offered.allows(&c.name)) =>
+            {
+                let what = match (offered.is_empty(), ratio.is_empty()) {
+                    (true, true) => "offers no tools",
+                    (true, false) => "offers only Ratio tools",
+                    (false, _) => "offers only some tools",
                 };
                 Err(HostError::ModelFailed {
                     message: Labelled::new(
-                        format!("a reply to `{builtin}`, which {what}, carries other tool calls"),
+                        format!(
+                            "a reply to `{builtin}`, which {what}, carries a call to a tool it \
+                             did not offer"
+                        ),
                         r.text.labels,
                     ),
                 })
@@ -241,24 +250,38 @@ impl Host for Guard {
         if let Err(e) = Guard::check_chat(&mut req) {
             return refused(e);
         }
+        // The conversation the guard checks is the one the host is told: a `conv` among the
+        // request's options must name exactly it (no other conversation can be resolved from
+        // them; a value that is no conversation id is refused too).
+        let mismatched = req
+            .options
+            .iter()
+            .find(|(n, _)| &**n == "conv")
+            .is_some_and(|(_, v)| v.as_int().and_then(|c| u64::try_from(c).ok()) != Some(conv.0));
+        if mismatched {
+            return refused(HostError::Invalid {
+                message: format!(
+                    "`{}` on a conversation its `conv` does not name",
+                    req.builtin
+                ),
+            });
+        }
         let conv_labelled = self
             .inner
             .conversation_labels(&frame, conv)
             .map_or(true, |l| !l.is_empty());
-        req.secret |= conv_labelled;
-        if req.secret && !self.is_local(&frame, req.model.as_ref()) {
+        req.secret |= conv_labelled || !frame.settings.model_labels().is_empty();
+        if req.secret && !self.is_bound_local(&frame, &req.options, req.model.as_ref()) {
             return refused(refusal("a hosted model"));
         }
         let has_images = req.instructions.as_ref().is_some_and(|r| r.has_images());
         if has_images && let Err(e) = self.check_image_model(&frame, req.model.as_ref()) {
             return refused(e);
         }
-        // A request that offers no engine tool (`model.chat_as`'s, or a `model.chat` offering
-        // the empty set) takes no tool calls but to the Ratio tools it offers (R-HL/S1).
-        let offers_none = req
-            .tools
-            .as_ref()
-            .is_some_and(crate::frame::ToolSet::is_empty);
+        // A request that names the tools it offers (`model.chat_as`'s none, or a `model.chat`'s
+        // `tools`) takes no tool calls but to those and to the Ratio tools it offers (R-HL/S1);
+        // only a request that passes no `tools` offers the frame's whole scope.
+        let offered = req.tools.clone();
         let ratio: Vec<Arc<str>> = req
             .ratio_tools
             .iter()
@@ -271,10 +294,9 @@ impl Host for Guard {
         } else {
             inner.chat(frame, cx, conv, req)
         };
-        if offers_none {
-            only_tool_calls(fut, &name, ratio)
-        } else {
-            fut
+        match offered {
+            Some(offered) => only_tool_calls(fut, &name, offered, ratio),
+            None => fut,
         }
     }
 
@@ -321,6 +343,11 @@ impl Host for Guard {
         cx: EffectCtx,
         mut op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        if matches!(&*op.builtin, BEGIN | COMMIT) {
+            return refused(HostError::Invalid {
+                message: "refinement requires the dedicated host operation".to_owned(),
+            });
+        }
         if let Some(e) = self.refuse_script(&op.builtin, &cx.key) {
             return refused(e);
         }
@@ -339,6 +366,60 @@ impl Host for Guard {
                 .collect();
         }
         Arc::clone(&self.inner).operate(frame, cx, op)
+    }
+
+    fn operate_refinement(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        mut op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        if !matches!(&*op.builtin, BEGIN | COMMIT) {
+            return refused(HostError::Invalid {
+                message: "invalid refinement operation".to_owned(),
+            });
+        }
+        if let Err(error) = Guard::check_refinement(&frame, &mut op) {
+            return refused(error);
+        }
+        Arc::clone(&self.inner).operate_refinement(frame, cx, op)
+    }
+
+    fn refinement_snapshot(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<Arc<Snapshot>, HostError> {
+        if &*op.builtin != BEGIN {
+            return Err(HostError::Invalid {
+                message: "snapshot evidence requires a refinement begin operation".to_owned(),
+            });
+        }
+        let mut op = op.clone();
+        Guard::check_refinement(frame, &mut op)?;
+        refinement::receipt_token(receipt).map_err(|message| HostError::Invalid { message })?;
+        self.inner.refinement_snapshot(frame, key, &op, receipt)
+    }
+
+    fn verify_refinement_commit(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<(), HostError> {
+        if &*op.builtin != COMMIT {
+            return Err(HostError::Invalid {
+                message: "commit evidence requires a refinement commit operation".to_owned(),
+            });
+        }
+        let mut op = op.clone();
+        Guard::check_refinement(frame, &mut op)?;
+        refinement::receipt_token(receipt).map_err(|message| HostError::Invalid { message })?;
+        self.inner
+            .verify_refinement_commit(frame, key, &op, receipt)
     }
 
     fn approve(

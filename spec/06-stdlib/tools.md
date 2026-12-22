@@ -98,7 +98,7 @@ program cancels its branch (chapter 03). The host owns the table, the host contr
 | Built-in | Signature | Semantics | Fails with | Needs |
 | --- | --- | --- | --- | --- |
 | `tools.mcp_servers` | `() -> [McpServerInfo]` | The session's connected MCP servers, `{ name: Str, tools: [Untrusted<Str>], resources: Bool, prompts: Bool }`: the server name comes from the user's configuration; tool names and descriptions come from the server and are untrusted | — | `engine` |
-| `tools.mcp_call` | `(server: Str, tool: Str, arguments: Json) -> Untrusted<McpResult>` | Calls `mcp__<server>__<tool>`; `{ text, content: [Json], is_error }`. A tool-reported error raises `ToolFailed` | `NotFound`, `Denied`, `ToolFailed`, `Timeout` | `tool:mcp__<server>__<tool>` |
+| `tools.mcp_call` | `(server: Str, tool: Str, arguments: Json) -> Untrusted<McpResult>` | Calls `mcp__<server>__<tool>`; `{ text, content: [Json], is_error }`. A tool-reported error raises `ToolFailed`. The name must stand for one pair: a `server` with `__` or `*`, or starting or ending with `_`, an empty `server` or `tool`, or a `tool` with `*` is `Invalid` (so is a `tools.call_tool` name, or the name of a call given to `tools.dispatch` or `tools.dispatch_all`, with the `mcp__` prefix that no pair writes). A host takes the server to be everything up to the first `__` after the prefix, and refuses or renames a connected server whose name fails the rule above | `NotFound`, `Denied`, `ToolFailed`, `Timeout`, `Invalid` | `tool:mcp__<server>__<tool>` |
 | `tools.mcp_resources` | `(server: Str, cursor: Str? = none) -> Untrusted<McpListing>` | One page of the server's resources and templates | `NotFound`, `Denied` | `tool:mcp__<server>__resources_list` |
 | `tools.mcp_read_resource` | `(server: Str, uri: Untrusted<Str>) -> Untrusted<Str>` | A resource's text, framed by the engine as untrusted, at most 60,000 characters | `NotFound`, `Denied` | `tool:mcp__<server>__resources_read` |
 | `tools.mcp_prompts` | `(server: Str) -> Untrusted<McpListing>` | The server's prompts | `NotFound`, `Denied` | `tool:mcp__<server>__prompts_list` |
@@ -189,10 +189,10 @@ calls, under the frame it runs in.
 
 **Routing.** `tools.dispatch` and `tools.dispatch_all` (written out, or a step of `model.loop`)
 send a call to a Ratio tool only when its name is one the last `model.chat` on that
-conversation offered; every other call, a Ratio name the chat did not offer included, goes to
-the engine as before (which refuses a tool it does not have). A reply to a `model.chat` that
-offers no engine tool may call only the Ratio tools it offered (else `ModelFailed`, as for a
-request that offers no tools). For each routed call, in the calls' order:
+conversation offered; every other call goes to the engine as before (which refuses a tool it
+does not have). A reply to a `model.chat` that passes `tools` may call only the engine tools and
+the Ratio tools that `tools` offered (else `ModelFailed`, as for a request that offers no
+tools), so a Ratio name the chat did not offer never reaches the engine either. For each routed call, in the calls' order:
 
 1. its arguments are decoded deep-`Untrusted` through the tool's parameter schemas, as
    `run_harness` decodes them (an unknown, repeated or missing argument, or one that does not
