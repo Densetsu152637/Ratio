@@ -33,6 +33,10 @@ impl Parser {
             docs.extend(self.take_docs());
         }
         let kind = match self.kind() {
+            TokenKind::Ident(name) if name == "protocol" => {
+                ItemKind::Protocol(self.protocol_decl()?)
+            }
+            TokenKind::Ident(name) if name == "slot" => ItemKind::Slot(self.slot_decl()?),
             TokenKind::Keyword(Keyword::Import) => ItemKind::Import(self.import()),
             TokenKind::Keyword(Keyword::Type) => ItemKind::Type(self.type_decl()),
             TokenKind::Keyword(Keyword::Enum) => ItemKind::Enum(self.enum_decl()),
@@ -378,6 +382,55 @@ impl Parser {
             body,
             where_,
         }
+    }
+
+    fn protocol_decl(&mut self) -> Option<crate::ast::ProtocolDecl> {
+        self.bump();
+        let name = self.ident("a protocol name");
+        if !matches!(self.kind(), TokenKind::LBrace(_)) {
+            self.expected("`{` before the protocol method");
+            return None;
+        }
+        self.bump();
+        if !self.eat_kw(Keyword::Harness) {
+            self.expected("one harness declaration in the protocol");
+            return None;
+        }
+        let method = self.ident("a protocol method name");
+        let params = self.params();
+        let Some(ret) = self.ret_type() else {
+            self.expected("a protocol return type");
+            return None;
+        };
+        self.eat_semi();
+        if !self.expect(&TokenKind::RBrace, "`}` after the single protocol method") {
+            return None;
+        }
+        Some(crate::ast::ProtocolDecl {
+            name,
+            method,
+            params,
+            ret,
+        })
+    }
+
+    fn slot_decl(&mut self) -> Option<crate::ast::SlotDecl> {
+        self.bump();
+        let name = self.ident("a slot name");
+        self.expect(&TokenKind::Colon, "`:`");
+        if !matches!(self.kind(), TokenKind::Ident(word) if word == "protocol") {
+            self.expected("`protocol`");
+            return None;
+        }
+        self.bump();
+        let protocol = self.ident("a protocol name");
+        self.expect(&TokenKind::Eq, "`=`");
+        let default = self.name_path(None, "a default harness");
+        Some(crate::ast::SlotDecl {
+            name,
+            protocol,
+            default,
+        })
     }
 
     /// `harness name(…) …`, or `tool name(…) …` (`tool`: a Ratio tool, R-HL/S1).

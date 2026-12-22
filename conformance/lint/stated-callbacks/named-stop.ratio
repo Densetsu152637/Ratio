@@ -1,0 +1,34 @@
+// expect: lint W0201 at 32:11 level warn
+// only: W0201
+
+type Review = { confidence: Float }
+
+fn after_two_rounds(round: Round) -> Bool {
+  round.round >= 2
+}
+
+fn score_passes(round: Round) -> Bool {
+  (round.score ?? 0.0) >= 0.9
+}
+
+fn stop_by_named_counter(p: Prompt) -> Iterated<Int> {
+  let review = model.generate_as::<Review>(p)
+  think.until(0, step: |count| count + 1,
+    stop: { max_rounds: 3, until: after_two_rounds },
+    score: |count| review.confidence)
+}
+
+fn stop_by_aliased_counter(p: Prompt) -> Iterated<Int> {
+  let review = model.generate_as::<Review>(p)
+  let counter_check = after_two_rounds
+  think.until(0, step: |count| count + 1,
+    stop: { max_rounds: 3, until: counter_check },
+    score: |count| review.confidence)
+}
+
+fn stop_by_named_score(p: Prompt) -> Iterated<Int> {
+  let review = model.generate_as::<Review>(p)
+  think.until(0, step: |count| count + 1,
+    stop: { max_rounds: 3, until: score_passes },
+    score: |count| review.confidence)
+}

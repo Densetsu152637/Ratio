@@ -187,6 +187,15 @@ impl Checker<'_> {
         if !self.is_lite(origin) {
             return;
         }
+        if matches!(std_name, Some(("model", "generate_refined"))) {
+            self.report(
+                origin,
+                Code::Dialect,
+                span,
+                "the Lite dialect does not allow `model.generate_as` with `refine:`: it may write commitments"
+                    .to_owned(),
+            );
+        }
         if matches!(std_name, Some(("model", "loop")))
             && !params_given
                 .iter()

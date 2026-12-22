@@ -954,6 +954,26 @@ fn a_labelled_conversation_counted_for_a_hosted_model_is_refused() {
     );
 }
 
+/// A conversation's count whose conversation is not an integer id (a host's malformed handle)
+/// is refused before the host is asked, never counted unchecked.
+#[test]
+fn a_conversation_count_of_a_malformed_id_is_refused() {
+    let p = support::prepared(CONV_COUNT);
+    for id in [Value::float(7.0), Value::int(-1)] {
+        let h = decoding_host(&[]);
+        with_cloud(&h);
+        h.op("context.new", Ok(id));
+        h.op("model.count_tokens", Ok(Value::unit()));
+        let f = live(&p, &h, vec![Value::text("cloud")]);
+        assert_eq!(kind(&p, &f), "Invalid", "{}", shown(&p, &f));
+        assert!(
+            h.operations()
+                .iter()
+                .all(|o| &*o.builtin != "model.count_tokens")
+        );
+    }
+}
+
 /// A conversation's count whose `model` names no model is `Invalid`, as a typed count's is,
 /// never the frame's model.
 #[test]

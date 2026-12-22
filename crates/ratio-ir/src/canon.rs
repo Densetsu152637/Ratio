@@ -311,6 +311,17 @@ impl<'a> Writer<'a> {
                     );
                 }
             }
+            ItemKind::Slot {
+                default,
+                protocol,
+                contract,
+                ..
+            } => {
+                let _ = write!(self.out, " slot {} ", quote(protocol));
+                self.item_ref(*default);
+                self.out.push(' ');
+                self.ty(*contract);
+            }
             ItemKind::Prompt(f) => {
                 self.out.push_str(" prompt ");
                 self.func(f);

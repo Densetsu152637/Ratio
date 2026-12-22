@@ -7,7 +7,7 @@
 //! at most 256, and a work budget, as the checker's. A recursive enum is written once under
 //! `$defs` and referred to by `$ref`.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use ratio_ir::{FieldType, Type};
 
@@ -340,10 +340,10 @@ impl Writer<'_> {
     /// Finds the enums that contain themselves: every enum reachable from `t`, in the order
     /// first reached (breadth first), is recursive when a walk from its parts reaches it
     /// again.
-    fn find_recursive(&mut self, t: u32) -> Result<(), Fault> {
+    fn find_recursive(&mut self, roots: impl IntoIterator<Item = u32>) -> Result<(), Fault> {
         let mut enums: Vec<EnumKey> = Vec::new();
         let mut seen: HashSet<(u32, Env)> = HashSet::new();
-        let mut queue = std::collections::VecDeque::from([(t, Env::new())]);
+        let mut queue: VecDeque<_> = roots.into_iter().map(|t| (t, Env::new())).collect();
         while let Some((x, env)) = queue.pop_front() {
             if !seen.insert((x, env.clone())) {
                 continue;
@@ -446,18 +446,7 @@ impl Writer<'_> {
                     ("items", J::Raw("false".to_owned())),
                 ])
             }
-            Type::Record(fields) => {
-                let (props, required) = self.properties(fields, &env, d)?;
-                J::Obj(vec![
-                    ("type", J::Str("object".to_owned())),
-                    ("properties", J::Map(props)),
-                    (
-                        "required",
-                        J::Arr(required.into_iter().map(J::Str).collect()),
-                    ),
-                    ("additionalProperties", J::Raw("false".to_owned())),
-                ])
-            }
+            Type::Record(fields) => self.record(fields, &env, d)?,
             Type::Map(k, v) => self.map_body(*k, *v, &env, d)?,
             Type::Enum(e, args) => self.enum_body(*e, args, &env, d)?,
             _ => {
@@ -555,6 +544,19 @@ impl Writer<'_> {
         Ok(J::Obj(vec![("oneOf", J::Arr(cases))]))
     }
 
+    fn record(&mut self, fields: &[FieldType], env: &Env, depth: usize) -> Result<J, Fault> {
+        let (props, required) = self.properties(fields, env, depth)?;
+        Ok(J::Obj(vec![
+            ("type", J::Str("object".to_owned())),
+            ("properties", J::Map(props)),
+            (
+                "required",
+                J::Arr(required.into_iter().map(J::Str).collect()),
+            ),
+            ("additionalProperties", J::Raw("false".to_owned())),
+        ]))
+    }
+
     /// A record's properties and required names.
     #[allow(clippy::type_complexity, reason = "a pair of lists")]
     fn properties(
@@ -591,16 +593,33 @@ impl Writer<'_> {
 ///
 /// `Invalid`, when the type is not schema-able or its schema is over the bounds.
 pub(crate) fn schema_text(p: &Prepared, t: u32) -> (Result<String, Fault>, u64) {
+    schema_root(p, Root::Type(t))
+}
+
+/// Derives a closed record schema from the supplied fields and returns the work used.
+/// Only these fields contribute metadata or recursive definitions. The regular schema bounds
+/// apply, with the same errors as [`schema_text`].
+pub(crate) fn record_schema(p: &Prepared, fields: &[FieldType]) -> (Result<String, Fault>, u64) {
+    schema_root(p, Root::Record(fields))
+}
+
+#[derive(Clone, Copy)]
+enum Root<'a> {
+    Type(u32),
+    Record(&'a [FieldType]),
+}
+
+fn schema_root(p: &Prepared, root: Root<'_>) -> (Result<String, Fault>, u64) {
     // A shallow type is walked on the caller's stack. One that nests deeper than `INLINE_NEST`
     // is walked again on a thread with a large stack, as the preparation pass does (the walks
     // recurse over the type's nesting, at most 256). The work done is returned for the caller to
     // charge, on success and on failure.
-    let (r, used, deep) = schema_on(p, t, INLINE_NEST.min(MAX_SCHEMA_DEPTH));
+    let (r, used, deep) = schema_on(p, root, INLINE_NEST.min(MAX_SCHEMA_DEPTH));
     if !deep {
         return (r, used);
     }
     let (r2, used2) = crate::stack::run(|max_depth| {
-        let (r, used, _) = schema_on(p, t, MAX_SCHEMA_DEPTH.min(max_depth));
+        let (r, used, _) = schema_on(p, root, MAX_SCHEMA_DEPTH.min(max_depth));
         (r, used)
     })
     .unwrap_or_else(|| {
@@ -618,7 +637,7 @@ pub(crate) fn schema_text(p: &Prepared, t: u32) -> (Result<String, Fault>, u64) 
 const INLINE_NEST: usize = 24;
 
 /// The result, the fuel used, and whether the walk stopped for nesting deeper than `nest`.
-fn schema_on(p: &Prepared, t: u32, nest: usize) -> (Result<String, Fault>, u64, bool) {
+fn schema_on(p: &Prepared, root: Root<'_>, nest: usize) -> (Result<String, Fault>, u64, bool) {
     let mut w = Writer {
         p,
         nest,
@@ -627,7 +646,7 @@ fn schema_on(p: &Prepared, t: u32, nest: usize) -> (Result<String, Fault>, u64, 
         size: 0,
         fuel: FUEL,
     };
-    let r = write_schema(&mut w, t);
+    let r = write_schema(&mut w, root);
     // What was written, and the fuel spent reading and copying names and descriptions; the
     // bytes are charged too (a sixty-fourth of a step each), whether the derivation finished
     // or failed.
@@ -636,9 +655,20 @@ fn schema_on(p: &Prepared, t: u32, nest: usize) -> (Result<String, Fault>, u64, 
     (r, used, w.deep)
 }
 
-fn write_schema(w: &mut Writer<'_>, t: u32) -> Result<String, Fault> {
-    w.find_recursive(t)?;
-    let root = w.schema(t, &Env::new(), 0)?;
+fn write_schema(w: &mut Writer<'_>, root: Root<'_>) -> Result<String, Fault> {
+    let env = Env::new();
+    let root = match root {
+        Root::Type(t) => {
+            w.find_recursive([t])?;
+            w.schema(t, &env, 0)?
+        }
+        Root::Record(fields) => {
+            w.grow(1)?;
+            w.find_recursive(fields.iter().map(|field| field.ty))?;
+            w.grow(16)?;
+            w.record(fields, &env, 1)?
+        }
+    };
     let mut defs = Vec::new();
     for (key, name) in w.defs.clone() {
         let body = w.enum_body(key.0, &key.1, &Env::new(), 1)?;

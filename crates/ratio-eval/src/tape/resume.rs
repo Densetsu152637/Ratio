@@ -135,7 +135,6 @@ impl TapeHost {
 
         // Verification bounds the last sequence by the number of accepted lines.
         let recording = Recording {
-            durable_issues: true,
             seq: last_sequence + 1,
             bytes: prefix.len(),
             prefix_lines: prefix

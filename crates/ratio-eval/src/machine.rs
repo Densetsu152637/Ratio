@@ -180,6 +180,8 @@ pub enum StartError {
     OverlayMismatch,
     /// The overlay's runtime data does not fit the execution heap limit.
     OverlayTooLarge,
+    /// The program uses typed subagent reports and the host cannot collect them.
+    TypedAgentReports,
 }
 
 impl std::fmt::Display for StartError {
@@ -189,6 +191,10 @@ impl std::fmt::Display for StartError {
             StartError::Arguments => "the arguments do not fit the entry's parameters",
             StartError::OverlayMismatch => "the overlay does not match the prepared entry closure",
             StartError::OverlayTooLarge => "the overlay does not fit the execution heap limit",
+            StartError::TypedAgentReports => concat!(
+                "the program uses typed subagent reports, which the host does not offer ",
+                "(HOST_API_VERSION 9)",
+            ),
             StartError::RatioTools => {
                 "the program declares Ratio tools, and the host does not offer their schemas \
                  beside the engine's tools (HOST_API_VERSION 7)"

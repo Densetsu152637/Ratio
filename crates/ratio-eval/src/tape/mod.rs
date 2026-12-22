@@ -9,6 +9,10 @@
 //! first: it rebuilds the ledgers from the recorded events in sequence order and verifies
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
+//! Successful private refinement receipts additionally require read-only evidence from the
+//! host journal, including discarded successes after cancellation. Locked model replies
+//! require a recorded constrained mechanism, normal completion and no tool calls. These
+//! effects never fall through to live calls during replay.
 //!
 //! **Format** ([`TAPE_VERSION`] 10; versions 8 and 9 still read). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
@@ -70,12 +74,16 @@
 //! ([`Host::source_labels`]): replay can add labels, never remove them.
 
 pub(crate) mod codec;
+mod floor;
+#[cfg(test)]
+mod floor_tests;
 pub(crate) mod json;
 pub(crate) mod open;
 mod prefix;
 mod prefix_cursor;
 pub mod reconciliation;
 mod recording_sink;
+mod refinement;
 mod resolver;
 mod resumable;
 mod resume;
@@ -98,6 +106,7 @@ use std::time::{Duration, Instant};
 
 use json::J;
 use prefix::{OpenCall, Verification};
+use recording_sink::SinkState;
 
 use crate::frame::{
     Amounts, BudgetKind, Caps, Card, FrameCtx, Ledgers, ModelCall, NodeId, Prices, Structured,
@@ -1826,17 +1835,17 @@ pub trait Tape: Send + Sync {
         false
     }
 
-    /// Consumes a verified drained result without delivering it to the program.
+    /// Consumes a verified answer at a recorded cancellation without delivering it.
     /// Returns its terminal event when the prefix stops just before that event.
     ///
     /// # Errors
-    /// Returns an error if the tape has no drained result or the request does not match.
+    /// Returns an error if the tape has no answer or the request does not match.
     fn consume_prefix_discarded_answer(
         &self,
         req: &EffectRequest,
     ) -> Result<Option<Event>, String> {
         Err(format!(
-            "the tape has no drained answer for `{}`",
+            "the tape has no answer for cancelled call `{}`",
             req.key()
         ))
     }
@@ -1886,6 +1895,11 @@ pub trait Tape: Send + Sync {
     }
     /// Appends a scheduling event to the turn sequence (record mode).
     fn record(&self, ev: Event);
+    /// Whether a private host call may launch after recording its write-ahead event.
+    /// Streaming recorders must return false once the sink loses any part of the turn.
+    fn private_launch_available(&self) -> bool {
+        true
+    }
     /// An output-only effect (in `full` mode, a digest-only entry; in replay, checked).
     fn output(&self, ev: &RatioEvent);
     /// An input-bearing effect was answered (record mode: its entry; a drained call's
@@ -1899,6 +1913,20 @@ pub trait Tape: Send + Sync {
         req: &EffectRequest,
         result: &Result<Value, HostError>,
     ) -> Result<(), String>;
+    /// Verifies historical refinement successes when cancellation skips the host future.
+    /// Private operations must match the host journal, and locked model replies must have
+    /// constrained completion metadata for the rebuilt request.
+    ///
+    /// # Errors
+    ///
+    /// On missing or mismatched evidence for a historical success.
+    fn verify_cancelled_refinement(&self, req: &EffectRequest) -> Result<(), String> {
+        Err(format!(
+            "the tape cannot verify cancelled refinement at `{}`",
+            req.key()
+        ))
+    }
+
     /// The recorded admission under `key` (replay): an effect's key, or `key~i`.
     fn admission_named(&self, key: &str) -> Option<Decision>;
     /// The frame (or cascade node) the recorded admission or refusal of `key` names (replay).
@@ -2093,7 +2121,7 @@ pub struct ReplayOptions {
     /// it, a labelled request of a headless tape cannot be matched).
     pub redaction_key: Option<[u8; 32]>,
     /// Fall through to a live call on a request digest mismatch or a missing entry.
-    /// Evaluation calls always require a matching recorded result.
+    /// Evaluations, private refinement operations and locked replies require a usable entry.
     pub lenient: bool,
     /// Resolve effects in an order permuted by this seed (each answer waits a pseudo-random
     /// number of polls), to show replay does not depend on resolution order.
@@ -2199,9 +2227,7 @@ pub use recording_sink::TapeSink;
 
 #[derive(Default)]
 struct Recording {
-    sink: Option<Arc<dyn TapeSink>>,
-    /// A durable sink was selected, even if recording has since lost it.
-    durable_issues: bool,
+    sink: SinkState,
     /// The size limit was reached: recording stopped, and the tape refuses replay.
     truncated: bool,
     max_bytes: usize,
@@ -2261,26 +2287,21 @@ impl TapeHost {
     /// Records the turn `inner` answers.
     #[must_use]
     pub fn record(inner: Arc<dyn Host>, opts: RecordOptions) -> TapeHost {
-        Self::recording(inner, opts, None)
+        Self::recording(inner, opts, SinkState::InMemory)
     }
 
     /// Records a turn in memory while streaming its lines to a durable sink.
     #[must_use]
     pub fn record_to(inner: Arc<dyn Host>, opts: RecordOptions, sink: Arc<dyn TapeSink>) -> Self {
-        Self::recording(inner, opts, Some(sink))
+        Self::recording(inner, opts, SinkState::Streaming(sink))
     }
 
-    fn recording(
-        inner: Arc<dyn Host>,
-        opts: RecordOptions,
-        sink: Option<Arc<dyn TapeSink>>,
-    ) -> Self {
+    fn recording(inner: Arc<dyn Host>, opts: RecordOptions, sink: SinkState) -> Self {
         Self {
             inner,
             complete_resume: false,
             mode: Mode::Record(opts),
             rec: Mutex::new(Recording {
-                durable_issues: sink.is_some(),
                 sink,
                 full: opts.mode == RecordMode::Full,
                 max_bytes: opts.max_bytes,
@@ -2707,6 +2728,9 @@ impl Host for TapeHost {
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         if self.replaying() {
+            if refinement::locked_request(&req) {
+                return self.replay_locked_response(&cx, &req);
+            }
             let args = crate::host::bridge::model_digest_args(&req);
             return match self.answer(&cx, &req.builtin, &args, Labels::NONE) {
                 Some(r) => {
@@ -2842,6 +2866,10 @@ impl Host for TapeHost {
         Arc::clone(self.resolved_host()).call_tool(frame, cx, call)
     }
 
+    fn offers_typed_agent_reports(&self) -> bool {
+        self.inner.offers_typed_agent_reports()
+    }
+
     fn offers_ratio_tools(&self) -> bool {
         self.metadata_host().offers_ratio_tools()
     }
@@ -2954,6 +2982,9 @@ impl Host for TapeHost {
         cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        if refinement::private_operation(&op) {
+            return Box::pin(async { Err(refinement::private_operation_error()) });
+        }
         // The person's answers (`@user`: `session.ask`) are never taken from a tape: a crafted
         // tape could forge trusted user text. A replay asks live, under its own session's
         // rules (unattended, the host's recommendations).
@@ -2965,7 +2996,10 @@ impl Host for TapeHost {
             return match self.answer(&cx, &op.builtin, &args, extra) {
                 Some(r) => self.replayed(r),
                 // Evaluation may have run already, even if its result is unavailable here.
-                None if self.lenient() && &*op.builtin != "meta.evaluate" => {
+                None if self.lenient()
+                    && &*op.builtin != "meta.evaluate"
+                    && !crate::model::agent_reports::uses_reports(&op.builtin) =>
+                {
                     Arc::clone(&self.inner).operate(frame, cx, op)
                 }
                 None => not_recorded(&op.builtin),
@@ -2988,6 +3022,43 @@ impl Host for TapeHost {
             });
         }
         Arc::clone(self.resolved_host()).operate(frame, cx, op)
+    }
+
+    fn operate_refinement(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        if !refinement::private_operation(&op) {
+            return Box::pin(async { Err(refinement::private_operation_error()) });
+        }
+        if self.replaying() {
+            return self.replay_refinement(&frame, &cx, op);
+        }
+        Arc::clone(self.resolved_host()).operate_refinement(frame, cx, op)
+    }
+
+    fn refinement_snapshot(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<Arc<crate::commitments::refinement::Snapshot>, HostError> {
+        self.metadata_host()
+            .refinement_snapshot(frame, key, op, receipt)
+    }
+
+    fn verify_refinement_commit(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<(), HostError> {
+        self.metadata_host()
+            .verify_refinement_commit(frame, key, op, receipt)
     }
 
     fn approve(
@@ -3323,6 +3394,11 @@ impl TapeHost {
 }
 
 impl Tape for TapeHost {
+    fn private_launch_available(&self) -> bool {
+        let recording = lock(&self.rec);
+        matches!(recording.sink, SinkState::InMemory) || recording.stream_intact()
+    }
+
     fn replaying(&self) -> bool {
         self.loaded().is_some()
     }
@@ -3629,9 +3705,9 @@ impl Tape for TapeHost {
         }
         let mut r = lock(&self.rec);
         let header = J::Obj(fields).text();
-        if r.header.replace(header.clone()).is_some() {
+        if r.header.replace(header.clone()).is_some() && matches!(r.sink, SinkState::Streaming(_)) {
             // One tape host writes one turn to its sink.
-            r.sink = None;
+            r.sink = SinkState::Lost;
         }
         r.publish(&header);
     }
@@ -3753,6 +3829,10 @@ impl Tape for TapeHost {
         }
         let _ = self.push_line(J::Obj(m).text());
         Ok(())
+    }
+
+    fn verify_cancelled_refinement(&self, req: &EffectRequest) -> Result<(), String> {
+        self.check_cancelled_refinement(req)
     }
 
     fn admission_named(&self, key: &str) -> Option<Decision> {
@@ -4731,6 +4811,7 @@ struct Walk<'a> {
     /// refusal is its frame's first) and that frame's path (its calls' own frame).
     cap_nodes: HashMap<&'a str, (NodeId, NodeId, &'a str)>,
     held: HashMap<&'a str, crate::frame::Reservation>,
+    floor: floor::FloorVerification<'a>,
     caches: crate::control::graph::Verifier,
     folds: HashMap<&'a str, HashSet<u32>>,
     fit_keys: HashSet<&'a str>,
@@ -4750,6 +4831,7 @@ impl<'a> Walk<'a> {
             nodes,
             cap_nodes: HashMap::new(),
             held: HashMap::new(),
+            floor: floor::FloorVerification::default(),
             caches: crate::control::graph::Verifier::default(),
             folds: HashMap::new(),
             fit_keys: HashSet::new(),
@@ -4773,6 +4855,7 @@ impl<'a> Walk<'a> {
 
     /// Checks event `i` against the state, and moves the state on by it.
     fn step(&mut self, i: usize, ev: &'a Event) -> Result<(), String> {
+        self.check_floor_giveback(i, ev)?;
         match ev {
             Event::CacheMiss { .. }
             | Event::CacheWait { .. }
@@ -4813,6 +4896,10 @@ impl<'a> Walk<'a> {
                 by_cap,
             } => self.refuse(i, (key, frame, which), model.as_ref(), *by_cap),
             Event::Complete { key, actual } => self.complete(i, key, actual.0),
+            Event::Wait { key } => {
+                self.record_floor_wait(i, key);
+                Ok(())
+            }
             Event::Ended {
                 key,
                 outcome,
@@ -4822,7 +4909,6 @@ impl<'a> Walk<'a> {
             Event::Clock { .. }
             | Event::StateRead { .. }
             | Event::Steps { .. }
-            | Event::Wait { .. }
             | Event::CancelPoint { .. }
             | Event::Reparent { .. }
             | Event::RaceWon { .. }
@@ -5041,7 +5127,7 @@ impl<'a> Walk<'a> {
     /// the call's own frame, and (a cascade's) by the node the tape says, which is under that
     /// frame. `at` is the refused call's key, its frame and the budget that refused it.
     fn refuse(
-        &self,
+        &mut self,
         i: usize,
         at: (&str, &str, &str),
         model: Option<&ModelCall>,
@@ -5076,6 +5162,9 @@ impl<'a> Walk<'a> {
                     None
                 }
                 crate::frame::Admission::Refused(r) => Some(r),
+                crate::frame::Admission::Wait { .. } if cap.is_none() && !by_cap => {
+                    self.floor_refusal(i, key, frame, n, call)
+                }
                 crate::frame::Admission::Wait { .. } => None,
             },
         };
@@ -5228,20 +5317,22 @@ fn check_step_totals(l: &Loaded) -> Result<(), String> {
 fn check_calls_closed(
     l: &Loaded,
     v10: &resumable::Resumable<'_>,
-    held: &HashMap<&str, crate::frame::Reservation>,
+    walk: &Walk<'_>,
 ) -> Result<(), String> {
     v10.end()?;
-    if let Some(key) = held.keys().next() {
+    if let Some(key) = walk.held.keys().next() {
         return Err(format!("`{key}` was admitted but never completed"));
     }
-    for ev in &l.events {
+    for (i, ev) in l.events.iter().enumerate() {
         // The further tool calls of one effect (`key~i`, `dispatch_all`) share its answer
         // or outcome. A call refused after its last admission (a part-way refusal: `admit k`,
-        // `refuse k~1`) was never issued and records neither.
+        // `refuse k~1`) was never issued and records neither. The same holds for a floor batch
+        // that gave back every reservation before waiting and was never admitted again.
         if let Event::Admit { key, .. } = ev
             && !l.entries.contains_key(open::base(key))
             && !l.ended.contains_key(open::base(key))
             && !v10.calls().refused_after_admit(key)
+            && !walk.returned_for_floor_wait(i)
         {
             return Err(format!("`{key}` has neither an answer nor an outcome"));
         }
@@ -5296,7 +5387,7 @@ fn verify(
     if mode == Verification::Complete {
         walk.caches.end()?;
         check_step_totals(l)?;
-        check_calls_closed(l, &v10, &walk.held)?;
+        check_calls_closed(l, &v10, &walk)?;
         return Ok(Vec::new());
     }
 

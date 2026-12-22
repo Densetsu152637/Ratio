@@ -14,6 +14,7 @@
 //! with function values the interpreter makes itself ([`native`]).
 
 mod agent;
+pub(crate) mod agent_reports;
 mod answer;
 mod ask;
 mod cascade;
@@ -295,6 +296,9 @@ pub(crate) fn effect_task(
         loc,
         secrets,
     };
+    if agent_reports::uses_reports(builtin) {
+        return agent_reports::start(c, heap).map(Some);
+    }
     if &**builtin == "model.stream" {
         return stream::start(c, heap).map(Some);
     }

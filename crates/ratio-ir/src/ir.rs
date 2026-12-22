@@ -136,6 +136,15 @@ pub enum ItemKind {
     },
     /// A prompt template: a function whose body builds a `Prompt`.
     Prompt(Func),
+    /// A checked delegation slot and its default harness (R-HL/R3).
+    Slot {
+        default: ItemId,
+        protocol: String,
+        contract: u32,
+        /// Load-wide tune rules, carried by the first lowered slot when applicable.
+        /// Derived metadata, outside the canonical form.
+        tune_rules: Option<std::sync::Arc<ratio_check::obligation::SlotTuneRules>>,
+    },
     /// A constant: evaluated once, on first use.
     Const {
         value: Expr,
