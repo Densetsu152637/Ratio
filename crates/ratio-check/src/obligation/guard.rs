@@ -455,11 +455,10 @@ impl Lint<'_, '_> {
     }
 
     fn control_value(&mut self, expression: &Expr) -> Option<ValueId> {
-        self.track_tune_refs()
-            .then(|| {
-                let refs = self.refs(expression);
-                self.flow.value(refs)
-            })
+        self.track_tune_refs().then(|| {
+            let refs = self.refs(expression);
+            self.flow.value(refs)
+        })
     }
 
     fn condition(&mut self, condition: &Condition, decides: bool) -> Option<ValueId> {
