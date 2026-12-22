@@ -13,6 +13,11 @@
 | `meta.trust_sites` | `() -> [Site]` | Every `trust`, `as_task` and `declassify` site of this package and, transitively, of everything it imports or can load (what `harnesses.check` lists) | — | `meta` |
 | `meta.author` | `(name: Str, source: Untrusted<Str>, description: Untrusted<Str>) -> AuthoredVersion` | Writes a new version of an **authored** harness package to the session's authored area (chapter 07): checks it (parse, types, taint, no trust sites), pins it by IR hash and journals it; returns `{ name: "authored:session/<name>", version: Int, closure_hash, diagnostics, diffs_from_previous }`. A package with errors is stored but not loadable; harnesses with trusted parameter types are marked not runnable by models | `Invalid` (too large, bad name), `Denied` | `tool:`*`write_harness`* |
 | `meta.authored` | `() -> [AuthoredVersion]` | The authored packages of this session and environment, every version, newest first, with who wrote each (agent id) and its approval status | — | `meta` |
+| `meta.harness_knobs` | `(name: Untrusted<Str>) -> Json` | Lists the authorized harness's evolvable knobs within the result size limit | `NotFound`, `Invalid` | `meta` |
+| `meta.propose_overlay` | `(name: Untrusted<Str>, values: Json, hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int` | Stores a pending overlay pinned to the authorized base and returns a session-local candidate ID | `NotFound`, `Invalid` | `meta` |
+| `meta.propose_tool` | `(name: Untrusted<Str>, source: Untrusted<Str>) -> Int` | Checks isolated authored tool source and stores a pending candidate with a host-defined prediction | `Invalid` | `meta` |
+| `meta.propose_patch` | `(name: Untrusted<Str>, ops: [{ at: Untrusted<Str>, replace: Untrusted<Str> }], hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int` | Applies R2 rules using the host's authorized base and stores a pending patch candidate | `NotFound`, `Invalid` | `meta` |
+| `meta.candidate_status` | `(id: Int) -> Json` | Returns pending status or held-out counts for a candidate in this session | `NotFound`, `Invalid` | `meta` |
 
 ## The frame
 
