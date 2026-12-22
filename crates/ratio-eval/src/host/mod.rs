@@ -143,9 +143,10 @@ use crate::value::Value;
 /// ([`crate::commitments::store`] is the reference). No earlier request changes, so every
 /// earlier tape replays.
 ///
-/// Version 9 (R-HL/S9) adds dedicated refinement operations and read-only receipt evidence
-/// through [`Host::operate_refinement`], [`Host::refinement_snapshot`], and
-/// [`Host::verify_refinement_commit`]. Hosts can retain the defaults to decline refinement.
+/// Version 9 adds opt-in typed agent reports ([`Host::offers_typed_agent_reports`]), dedicated
+/// refinement operations, and read-only receipt evidence through [`Host::operate_refinement`],
+/// [`Host::refinement_snapshot`], and [`Host::verify_refinement_commit`]. Hosts can retain
+/// the defaults to decline typed reports and refinement.
 pub const HOST_API_VERSION: u32 = 9;
 
 /// The longest a `drain`-class tool may declare it runs once started (chapter 10, host
@@ -1023,6 +1024,12 @@ pub trait Host: Send + Sync + 'static {
     /// by a host that does not (`StartError::RatioTools`). A host that wraps another answers
     /// as the inner one does.
     fn offers_ratio_tools(&self) -> bool {
+        false
+    }
+
+    /// Handles `agents.spawn_as` and `agents.join_as` with the report schema and repair limit
+    /// described in chapter 10. Hosts that wrap another forward its capability.
+    fn offers_typed_agent_reports(&self) -> bool {
         false
     }
 

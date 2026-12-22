@@ -239,6 +239,27 @@ arguments. The guard refuses (`Invalid`) any request that would still hand a hos
 value, in an argument or anywhere in the data of one. A request digest covers a rendered prompt
 by its canonical text.
 
+### Typed agent report operations (host API version 9)
+
+Hosts opt in with `offers_typed_agent_reports()`. The engine uses the same permissions and
+scope as `spawn_agent` and `await_tasks`, including the frame's tools, rules, paths, location,
+mode, sees and budget. The engine intersects a profile and spawn options with that frame.
+
+- `agents.spawn_as` supplies `brief`, optional `package`, `opts`, `repairs` and the JSON
+  `report_schema`. The host starts the task with that schema for `submit_report` and returns
+  the nonempty task ID as text.
+- `agents.join_as` supplies the task ID as `task`, optional `timeout`, `report_schema`, and
+  the zero-based `attempt`. The host waits for a submission from that task and returns a
+  JSON `Value`, preserving its labels. For an attempt after zero, forward the supplied
+  `violations` to the submitting agent as validation feedback before awaiting the next
+  submission. Match the task to the schema from its spawn and enforce its repair limit.
+  A repair request must never spawn another task.
+
+The interpreter decodes every submission using the report type's refinements and raises
+`SchemaMismatch` when the last allowed submission is invalid. It withholds feedback on
+labelled reports. Both operations are input-bearing, so complete tape replay provides the
+same submissions and validation decisions without invoking the host operations.
+
 ## What it touches in Imperium
 
 Everything in this section is Imperium-side work: it lives in the Imperium repository and is done
