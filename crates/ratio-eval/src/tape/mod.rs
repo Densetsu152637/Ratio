@@ -1878,6 +1878,16 @@ pub trait Tape: Send + Sync {
     }
     /// The turn starts, with its seed and the session's frame.
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx);
+    /// The turn's exact selected tune overlay, if any.
+    fn turn_start_with_overlay(
+        &self,
+        seed: [u8; 32],
+        root: &FrameCtx,
+        overlay: Option<crate::overlay::Pin>,
+    ) {
+        let _ = overlay;
+        self.turn_start(seed, root);
+    }
     /// The prepared program the turn runs: a recording writes the enum values of host answers
     /// by their names in it, and a replay restores them in it.
     fn program(&self, program: &Arc<Prepared>) {
@@ -2166,6 +2176,7 @@ struct Loaded {
     root: String,
     root_caps: Caps,
     root_width: u32,
+    overlay: Option<crate::overlay::Pin>,
     entries: HashMap<String, Entry>,
     /// Where each entry is among the events: the number of events before its line.
     entry_at: HashMap<String, usize>,
@@ -3613,7 +3624,20 @@ impl Tape for TapeHost {
     }
 
     fn turn_start(&self, seed: [u8; 32], root: &FrameCtx) {
+        self.turn_start_with_overlay(seed, root, None);
+    }
+
+    fn turn_start_with_overlay(
+        &self,
+        seed: [u8; 32],
+        root: &FrameCtx,
+        overlay: Option<crate::overlay::Pin>,
+    ) {
         if let Some(l) = self.loaded() {
+            if l.overlay != overlay {
+                self.diverge("the selected tune overlay differs from the tape's".to_owned());
+                return;
+            }
             // The load verified the tape against ledgers built from its header: the header
             // must be the replaying session's frame, or a roomier one could lift its caps.
             if l.root != *root.path {
@@ -3640,7 +3664,7 @@ impl Tape for TapeHost {
             return;
         }
         let o = self.options();
-        let header = J::Obj(vec![
+        let mut fields = vec![
             ("tape".to_owned(), J::Int(i64::from(TAPE_VERSION))),
             (
                 "ratio".to_owned(),
@@ -3663,9 +3687,15 @@ impl Tape for TapeHost {
             ("root".to_owned(), J::Str(root.path.to_string())),
             ("caps".to_owned(), caps_j(&root.scope.budget)),
             ("width".to_owned(), J::Int(i64::from(root.scope.width))),
-        ]);
+        ];
+        if let Some(pin) = overlay
+            && let Some(hash) = pin.overlay_hash
+        {
+            fields.push(("overlay_hash".to_owned(), J::Str(hex(&hash))));
+            fields.push(("overlay_base".to_owned(), J::Str(hex(&pin.closure_hash))));
+        }
         let mut r = lock(&self.rec);
-        let header = header.text();
+        let header = J::Obj(fields).text();
         if r.header.replace(header.clone()).is_some() && matches!(r.sink, SinkState::Streaming(_)) {
             // One tape host writes one turn to its sink.
             r.sink = SinkState::Lost;
@@ -4165,6 +4195,7 @@ fn load_header(first: &str) -> Result<Loaded, String> {
     }
     Ok(Loaded {
         version,
+        overlay: header_overlay(&header)?,
         seed: header
             .str("seed")
             .and_then(decode_hex32)
@@ -4188,6 +4219,21 @@ fn load_header(first: &str) -> Result<Loaded, String> {
         root_width: u32::try_from(header.int("width").unwrap_or(16)).map_err(|_| "a bad width")?,
         ..Loaded::default()
     })
+}
+
+fn header_overlay(header: &J) -> Result<Option<crate::overlay::Pin>, String> {
+    match (header.get("overlay_base"), header.get("overlay_hash")) {
+        (None, None) => Ok(None),
+        (Some(J::Str(base)), Some(J::Str(overlay))) => {
+            let closure_hash = decode_hex32(base).ok_or("a bad overlay base hash")?;
+            let overlay_hash = decode_hex32(overlay).ok_or("a bad overlay hash")?;
+            Ok(Some(crate::overlay::Pin {
+                closure_hash,
+                overlay_hash: Some(overlay_hash),
+            }))
+        }
+        _ => Err("an incomplete tune overlay pin".to_owned()),
+    }
 }
 
 /// Whether the lines after one go on being read.

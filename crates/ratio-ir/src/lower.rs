@@ -136,6 +136,7 @@ struct Lowerer<'a> {
     type_ids: HashMap<TypeId, u32>,
     type_dedup: HashMap<Type, u32>,
     prog: Program,
+    slot_tune_rules: Option<std::sync::Arc<ratio_check::obligation::SlotTuneRules>>,
     depth: usize,
     max_depth: usize,
     /// The lowered piped value of each enclosing method stage, taken by its receiver.
@@ -198,6 +199,7 @@ fn lower_on(loaded: &Loaded, checked: &Checked, max_depth: usize, tests: bool) -
         type_ids: HashMap::new(),
         type_dedup: HashMap::new(),
         prog: Program::default(),
+        slot_tune_rules: checked.slot_tune_rules.clone(),
         depth: 0,
         max_depth,
         stages: Vec::new(),
