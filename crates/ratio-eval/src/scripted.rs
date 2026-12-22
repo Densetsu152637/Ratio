@@ -290,6 +290,17 @@ struct Record {
     created: bool,
 }
 
+/// A frame's effective authority at a scripted host boundary.
+#[derive(Clone, Debug)]
+pub struct ScopeObservation {
+    /// `open_frame` for an admitted frame, otherwise the operation or event builtin.
+    pub action: String,
+    /// The frame path supplied to the host.
+    pub path: String,
+    /// The effective scope supplied to the host.
+    pub scope: Arc<Scope>,
+}
+
 /// The host's state.
 #[derive(Default)]
 struct State {
@@ -321,6 +332,7 @@ struct State {
     ended: Vec<(String, CancelOutcome)>,
     events: Vec<RatioEvent>,
     opened: Vec<String>,
+    scope_trace: Option<Vec<ScopeObservation>>,
     closed: Vec<(String, FrameOutcome)>,
     sequence: HashMap<String, usize>,
     barriers: HashMap<String, Barrier>,
@@ -348,6 +360,18 @@ struct State {
     /// The main-conversation system prompts the entry frames applied, in order, each with how
     /// it was applied (replacing the host's or appended to it).
     main_systems: Vec<MainSystem>,
+}
+
+impl State {
+    fn record_scope(&mut self, action: &str, frame: &FrameCtx) {
+        if let Some(trace) = &mut self.scope_trace {
+            trace.push(ScopeObservation {
+                action: action.to_owned(),
+                path: frame.path.to_string(),
+                scope: Arc::clone(&frame.scope),
+            });
+        }
+    }
 }
 
 /// A host answering from scripts (see the module documentation).
@@ -764,6 +788,19 @@ impl ScriptedHost {
     #[must_use]
     pub fn events(&self) -> Vec<RatioEvent> {
         lock(&self.st).events.clone()
+    }
+
+    /// Records subsequent admitted frame opens, operations received, and delivered events.
+    /// Calling this again preserves the observations already recorded.
+    pub fn enable_scope_trace(&self) {
+        lock(&self.st).scope_trace.get_or_insert_with(Vec::new);
+    }
+
+    /// Returns a snapshot of the recorded scopes in observation order.
+    /// The snapshot is empty until recording is enabled and an observation is made.
+    #[must_use]
+    pub fn scope_trace(&self) -> Vec<ScopeObservation> {
+        lock(&self.st).scope_trace.clone().unwrap_or_default()
     }
 
     /// The approvals the user was asked, as the host received them.
@@ -1379,13 +1416,14 @@ impl ScriptedHost {
                     op.builtin
                 ),
             };
-            lock(&self.st)
-                .ops_seen
-                .push((op.builtin.to_string(), op.args.clone()));
+            let mut st = lock(&self.st);
+            st.record_scope(&op.builtin, frame);
+            st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
             return Err(e);
         }
         let answer = {
             let mut st = lock(&self.st);
+            st.record_scope(&op.builtin, frame);
             st.ops_seen.push((op.builtin.to_string(), op.args.clone()));
             st.operations.push(op.clone());
             let queued = st.ops.get_mut(&*op.builtin).and_then(VecDeque::pop_front);
@@ -1916,6 +1954,7 @@ impl Host for ScriptedHost {
                 created: true,
             });
         st.opened.push(child.path.to_string());
+        st.record_scope("open_frame", child);
         // An entry's replacement of, or addition to, the main conversation's system prompt,
         // applied before the turn's first model call (only an entry's own frame may carry
         // one). This host has no prompt of its own to append to: it records both as given.
@@ -1986,7 +2025,7 @@ impl Host for ScriptedHost {
         Box::pin(crate::host::sleep::Sleep::until(at))
     }
 
-    fn emit(&self, _: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
+    fn emit(&self, frame: &FrameCtx, event: RatioEvent) -> Result<(), HostError> {
         // The engine's own check: a secret at a sink (`session.emit`) is refused.
         if event.secret && crate::host::operation_rule(&event.builtin) == SinkRule::Refuse {
             return Err(HostError::secrecy(format!(
@@ -1994,7 +2033,51 @@ impl Host for ScriptedHost {
                 event.builtin
             )));
         }
-        lock(&self.st).events.push(event);
+        let mut st = lock(&self.st);
+        st.record_scope(&event.builtin, frame);
+        st.events.push(event);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScriptedHost;
+    use crate::frame::{Scope, stack::FrameStack};
+    use crate::host::{EffectKey, Host, RatioEvent};
+    use std::sync::Arc;
+
+    #[test]
+    fn scope_trace_records_only_after_opt_in() {
+        let host = ScriptedHost::new("turn", Scope::session());
+        let frames = FrameStack::new(&host.session(), 32);
+        let frame = &frames.top().ctx;
+        let event = RatioEvent {
+            builtin: Arc::from("session.emit"),
+            key: EffectKey {
+                frame: Arc::clone(&frame.path),
+                branch: Arc::from(""),
+                site: ([0; 32], 1),
+                occurrence: 0,
+            },
+            args: Vec::new(),
+            secret: false,
+        };
+
+        host.emit(frame, event.clone()).unwrap();
+        assert_eq!(host.events().len(), 1);
+        assert!(host.scope_trace().is_empty());
+
+        host.enable_scope_trace();
+        assert!(host.scope_trace().is_empty());
+        host.emit(frame, event).unwrap();
+        let trace = host.scope_trace();
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0].action, "session.emit");
+        assert_eq!(trace[0].path, "turn");
+        assert_eq!(trace[0].scope.budget.steps, Some(32));
+
+        host.enable_scope_trace();
+        assert_eq!(host.scope_trace().len(), 1);
     }
 }
