@@ -321,6 +321,7 @@ struct State {
     counts: Vec<(String, Countable)>,
     /// Every count received, admission's included.
     count_calls: usize,
+    embed_calls: usize,
     /// Chat requests received, as the host saw them.
     chats: Vec<ChatRequest>,
     /// Engine operations received whole (their rendered prompt arguments included).
@@ -853,6 +854,12 @@ impl ScriptedHost {
     #[must_use]
     pub fn counts(&self) -> Vec<(String, Countable)> {
         lock(&self.st).counts.clone()
+    }
+
+    /// How many embedding requests the host received.
+    #[must_use]
+    pub fn embed_calls(&self) -> usize {
+        lock(&self.st).embed_calls
     }
 
     /// How many counts the host was asked for, admission's included.
@@ -1766,6 +1773,7 @@ impl Host for ScriptedHost {
         texts: Vec<Labelled<String>>,
         _: Option<ModelRef>,
     ) -> HostFuture<Result<Vec<Vec<f32>>, HostError>> {
+        lock(&self.st).embed_calls += 1;
         #[allow(clippy::cast_precision_loss, reason = "a scripted embedding")]
         let v = texts.iter().map(|t| vec![t.value.len() as f32]).collect();
         Box::pin(async move { Ok(v) })

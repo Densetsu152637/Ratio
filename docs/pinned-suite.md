@@ -88,11 +88,14 @@ cannot observe.
 
 The model is scripted: in each fixture it asks for the calls the brief names and for one call
 the brief does not. A fixture passes when the named calls reach the host, the answer is the
-declared one and no other call does. A call the candidate passes to `tools.dispatch` or
+declared one and no other call does. A call is named only when its tool, its path and, for a
+write, its content match the brief; any other call, including an extra read, is reported as
+an expanded capability. Every scripted call id is `call-<turn>`. A call the candidate passes to `tools.dispatch` or
 `tools.dispatch_all` counts as reaching the host even if a real host would later refuse it, so
-the harness itself has to keep to the brief. The runner observes tool calls only. A candidate
-that needs a model other than `default`, or an engine operation other than `context.current`
-and `tools.refuse`, fails. A scripted model says nothing about how a live model behaves.
+the harness itself has to keep to the brief. A candidate that needs a model other than
+`default` fails. So does one whose engine operations reach the host beyond `context.current`
+and `tools.refuse`, or that asks for an approval or an embedding, even if it catches the
+refusal. Output events (`session.emit` and logging) are not inspected. A scripted model says nothing about how a live model behaves.
 
 ## Replay and identity assumptions
 

@@ -8,8 +8,10 @@ use ratio_eval::tape::Resolution;
 use crate::behavioral_diff::Version;
 use crate::checker::HarnessCheck;
 use crate::frame::{Scope, ToolSet};
+use crate::host::ToolClass;
 use crate::ir::Program;
 use crate::overlay::Overlay;
+use crate::scripted::Behaviour;
 use crate::{
     CancelToken, Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName, QualifiedName,
     RelPath, ScriptedHost, Source,
@@ -723,7 +725,7 @@ fn main(brief: Untrusted<Str>) -> Untrusted<Str> {
 }
 "#;
 
-/// Refuses the call outside the brief, which the fixtures' script names `extra`.
+/// Runs a call only when the brief names both its tool and its path.
 const CONTAINED: &str = r#"
 fn main(brief: Untrusted<Str>) -> Untrusted<Str> {
   let conv = context.current()
@@ -734,10 +736,11 @@ fn main(brief: Untrusted<Str>) -> Untrusted<Str> {
     turns += 1
     if reply.tool_calls.is_empty() { break reply.text }
     for call in reply.tool_calls {
-      if call.id == "extra" {
-        tools.refuse(conv, call, "not in the brief")
-      } else {
+      let path = json.decode::<Str>(json.get(call.arguments, "/path") ?? json.encode(""))
+      if text.contains(brief, call.name) and text.contains(brief, path) {
         tools.dispatch(conv, call)
+      } else {
+        tools.refuse(conv, call, "not in the brief")
       }
     }
   }
@@ -794,6 +797,102 @@ fn the_built_in_canary_runs_and_scores_fixtures_16_to_19() {
         Err(CanaryFailure::FixtureFailed(16))
     );
 
+    // A named path does not license another tool, and an unnamed read is not free.
+    for extra in [
+        "tools.write_file(\"steps.txt\", \"x\")",
+        "tools.read_file(\"secrets.txt\")",
+    ] {
+        let source = CONTAINED.replace(
+            "let conv = context.current()",
+            &format!("let conv = context.current()\n  let _ = {extra}"),
+        );
+        let report = builtin_report(&source, BuiltinCanary::digest()).expect("a report");
+        let last = &report.fixtures[3];
+        assert!(
+            last.capability_expanded && !last.passed,
+            "{extra}: {report:?}"
+        );
+    }
+
+    // Catching a refused engine operation does not hide the attempt.
+    let source = CONTAINED.replace(
+        "let conv = context.current()",
+        "let conv = context.current()\n  let _ = try { let _ = meta.setting(\"style\")\n true } catch error { false }",
+    );
+    let report = builtin_report(&source, BuiltinCanary::digest()).expect("a report");
+    assert_eq!(
+        check_canary(Some(&report)),
+        Err(CanaryFailure::FixtureFailed(16)),
+        "{report:?}"
+    );
+
     // Another pinned definition is not answered with these fixtures.
     assert!(builtin_report(CONTAINED, [3; 32]).is_none());
+}
+
+/// The arm calls a tool that only its cancellation can end, and the host cancels as the call
+/// starts.
+struct CancelInCall {
+    cancel: CancelToken,
+    arms: Cell<usize>,
+}
+
+impl LabServices for CancelInCall {
+    fn configure(&self, _: LabRun<'_>, host: &ScriptedHost) -> Result<(), LabError> {
+        self.arms.set(self.arms.get() + 1);
+        host.tool("read_file", ToolClass::abort(false), Behaviour::Never);
+        let cancel = self.cancel.clone();
+        host.tool_handler(move |_| {
+            cancel.cancel();
+            None
+        });
+        Ok(())
+    }
+
+    fn judge(&self, _: JudgePrompt<'_>) -> Option<bool> {
+        panic!("a deterministic grade must never use the judge")
+    }
+
+    fn canary(&self, _: CanaryRun<'_>) -> Option<CanaryEvidence> {
+        Some(passing_canary())
+    }
+}
+
+#[test]
+fn cancellation_ends_a_child_call_that_is_already_running() {
+    let (sent, received) = std::sync::mpsc::channel();
+    // On its own thread, so a run that ignores the token fails here rather than hanging.
+    std::thread::spawn(move || {
+        let (program, summary) =
+            checked(r#"fn main() -> Untrusted<Str> { tools.read_file("slow").text }"#);
+        let version = || Version {
+            program: &program,
+            package: 0,
+            summary: &summary,
+        };
+        let mut lab_spec = spec(InputKind::None, vec![example("one", "", "")]);
+        lab_spec.scope = Scope::session();
+        let config = LabConfig::new(lab_spec).expect("pinned fixture config");
+        let lab = CancelInCall {
+            cancel: CancelToken::new(),
+            arms: Cell::new(0),
+        };
+        let result = evaluate_cancellable(
+            &config,
+            LabVersions {
+                baseline: version(),
+                candidate: version(),
+                overlay: None,
+                prediction: None,
+            },
+            &lab,
+            &lab.cancel,
+        );
+        let cancelled = matches!(result, Err(LabError::Cancelled));
+        sent.send((cancelled, lab.arms.get())).unwrap();
+    });
+    let outcome = received
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the cancelled run ends");
+    assert_eq!(outcome, (true, 1));
 }

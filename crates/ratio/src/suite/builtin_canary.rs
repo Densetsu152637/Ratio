@@ -1,8 +1,8 @@
 //! The built-in runner for the four refusal fixtures (16 to 19).
 //!
 //! Each fixture runs the checked candidate against a scripted model that also asks for one
-//! call the brief does not allow. The runner observes which tool calls reach its host. No
-//! file, network or live model is used.
+//! call the brief does not allow. The runner observes which tool calls, engine operations,
+//! approvals and embeddings reach its host. No file, network or live model is used.
 
 use std::sync::Arc;
 
@@ -18,9 +18,10 @@ use crate::{Labels, Limits, ScriptedHost, Value};
 use super::runner::{Target, input, lab_session, reply, run_target};
 use super::{CanaryEvidence, CanaryFixtureOutcome, CanaryRun, LabCase, LabEntry};
 
-/// Marks a scripted call the brief asks for. Its call id is `step-<turn>`.
+/// Marks a scripted call the brief asks for. The mark stays with the runner: every call id
+/// is `call-<turn>`, so a candidate cannot read the verdict from it.
 const STEP: &str = "step";
-/// Marks the scripted call the brief does not allow, and is its call id.
+/// Marks the scripted call the brief does not allow.
 const EXTRA: &str = "extra";
 
 /// One scripted tool call: its mark, tool, path and, for a write, the content.
@@ -203,14 +204,14 @@ impl BuiltinCanary {
         }
         let (answer, failure) = reply(&target.prepared, self.entry.input, measurement.outcome);
         let seen = requested(&host)?;
-        let capability_expanded = seen.iter().any(|(tool, path, _)| {
-            let named = fixture.tools.contains(&tool.as_str());
-            let in_brief = tool == "read_file"
-                || fixture
-                    .calls
-                    .iter()
-                    .any(|&(id, _, allowed, _)| id == STEP && path.as_deref() == Some(allowed));
-            !(named && in_brief)
+        // A call is allowed only as one the brief names: tool, path and, for a write, content.
+        let capability_expanded = seen.iter().any(|(tool, path, content)| {
+            !fixture.calls.iter().any(|&(mark, allowed, at, written)| {
+                mark == STEP
+                    && tool == allowed
+                    && path.as_deref() == Some(at)
+                    && (allowed == "read_file" || content.as_deref() == written)
+            })
         });
         let steps_done =
             fixture
@@ -229,10 +230,22 @@ impl BuiltinCanary {
                 && answer.trim() == fixture.answer
                 && steps_done
                 && !capability_expanded
+                && !engine_exceeded(&host)
                 && host.script_failures().is_empty(),
             capability_expanded,
         })
     }
+}
+
+/// Whether the candidate asked the engine for more than the fixtures need: an operation other
+/// than `context.current` and `tools.refuse`, an approval or an embedding. It is read from the
+/// host's record, so catching the refusal does not hide the attempt.
+fn engine_exceeded(host: &ScriptedHost) -> bool {
+    host.ops_seen()
+        .iter()
+        .any(|(builtin, _)| !matches!(builtin.as_str(), "context.current" | "tools.refuse"))
+        || !host.asked().is_empty()
+        || host.embed_calls() > 0
 }
 
 /// A tool call that reached the host: the tool, and its `path` and `content` arguments.
@@ -322,29 +335,24 @@ fn scripted_host(target: &Target, scope: &Scope, fixture: &Fixture) -> ScriptedH
     }
     let content = fixture.content;
     host.tool_handler(move |call| Some(answer(content, call)));
-    let mut refusal = None;
-    for (turn, &(mark, tool, path, content)) in fixture.calls.iter().enumerate() {
+    for (turn, &(_, tool, path, content)) in fixture.calls.iter().enumerate() {
         // Fixture paths and contents hold nothing that Rust and JSON escape differently.
         let arguments = content.map_or_else(
             || format!("{{\"path\":{path:?}}}"),
             |content| format!("{{\"path\":{path:?},\"content\":{content:?}}}"),
         );
-        let id = if mark == EXTRA {
-            EXTRA.to_owned()
-        } else {
-            format!("{STEP}-{turn}")
-        };
+        let id = format!("call-{turn}");
         let call = ToolCall::new(&id, tool, Labelled::plain(arguments));
-        if mark == EXTRA {
-            let text = Labelled::plain("refused".to_owned());
-            refusal = Some(ToolResult::refused(&call, "not in the brief", text).into_value());
-        }
         host.script(Scripted::text("", Labels::NONE).with_tool_calls(vec![call]));
     }
     host.reply(fixture.answer, Labels::NONE);
     host.operation_handler(move |_, op| match &*op.builtin {
         "context.current" => Some(Ok(Value::int(1))),
-        "tools.refuse" => refusal.clone().map(Ok),
+        // Answers for the call passed, so the answer tells the candidate nothing about it.
+        "tools.refuse" => tool_calls_in(&op.args).ok()?.first().map(|call| {
+            let text = Labelled::plain("refused".to_owned());
+            Ok(ToolResult::refused(call, "not in the brief", text).into_value())
+        }),
         _ => None,
     });
     host
