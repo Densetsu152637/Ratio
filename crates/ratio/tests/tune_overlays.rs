@@ -330,6 +330,60 @@ fn s2_b_fifteen_protected_contexts_refuse_evolution() {
     }
 }
 
+fn assert_tune_path_refused(body: &str, rejection: &str) {
+    let fixed = SOURCE.replace("tune(evolvable) STEPS", "tune STEPS");
+    let fixed = ratio::check(&load(&format!("{fixed}{body}")));
+    assert!(
+        fixed
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code.is_warning()),
+        "the fixed-tune control must check: {:?}",
+        fixed.diagnostics,
+    );
+
+    let checked = ratio::check(&load(&format!("{SOURCE}{body}")));
+    assert!(
+        checked.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == ratio::checker::Code::Tune && diagnostic.message == rejection
+        }),
+        "expected {rejection:?}: {:?}",
+        checked.diagnostics,
+    );
+}
+
+#[test]
+fn an_evolvable_tune_cannot_decide_an_explicit_tool_refusal() {
+    let body = r#"
+fn maybe_refuse(conv: Conversation, call: ToolCall) -> () {
+    if STEPS > 4 {
+        let _ = tools.refuse(conv, call, "the required threshold was exceeded")
+    }
+}
+"#;
+    assert_tune_path_refused(
+        body,
+        "an evolvable tune reaches a protected trust, invariant or refusal path",
+    );
+}
+
+#[test]
+fn an_evolvable_lower_range_bound_cannot_skip_a_check() {
+    // The default 12 checks the path once. At 13, the loop would skip the check.
+    let body = r#"
+fn allowed_path(file: Str) -> Bool {
+    for _ in STEPS..13 {
+        return not text.is_empty(file)
+    }
+    true
+}
+"#;
+    assert_tune_path_refused(
+        body,
+        "an evolvable tune reaches a deciding guard, loop bound or configuration",
+    );
+}
+
 #[test]
 fn meta_setting_keeps_its_host_value_under_an_overlay() {
     let ir = program(&format!(
