@@ -260,12 +260,12 @@ fn requested(host: &ScriptedHost) -> Option<Vec<Requested>> {
         if invocation.tool == "dispatch" {
             for call in tool_calls_in(&invocation.args).ok()? {
                 let arguments = Value::json_from_str(&call.arguments.value, Labels::NONE).ok()?;
-                let entries = arguments.entries()?;
+                let members = arguments.json_members()?;
                 let text = |name: &str| {
-                    entries
+                    members
                         .iter()
-                        .find(|(key, _)| key.as_text() == Some(name))
-                        .and_then(|(_, value)| value.as_text())
+                        .find(|(key, _)| *key == name)
+                        .and_then(|(_, value)| *value)
                         .map(str::to_owned)
                 };
                 requested.push((call.name.to_string(), text("path"), text("content")));
