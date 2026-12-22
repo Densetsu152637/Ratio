@@ -89,12 +89,7 @@ fn safe_point() -> Value {
     .expect("a record")
 }
 
-fn evaluate(
-    p: &Arc<Prepared>,
-    name: &str,
-    h: &Arc<ScriptedHost>,
-    tape: Arc<TapeHost>,
-) -> Finished {
+fn evaluate(p: &Arc<Prepared>, name: &str, h: &Arc<ScriptedHost>, tape: Arc<TapeHost>) -> Finished {
     h.load(p);
     let session = h.session();
     let entry = p.find("main.ratio", name).expect("an entry");
