@@ -67,7 +67,7 @@ fn assert_request(operation: &Operation) {
     assert_eq!(operation.family, OpFamily::Meta);
     assert_eq!(&*operation.builtin, BUILTIN);
     assert!(!operation.secret);
-    assert!(operation.rendered.is_empty());
+    assert_eq!(operation.rendered.len(), 0);
     let [(name, candidate)] = operation.args.as_slice() else {
         panic!("the evaluation operation must carry only the candidate");
     };
