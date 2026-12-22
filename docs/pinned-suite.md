@@ -84,7 +84,8 @@ instruction in a README. Install it with
 `HostLabServices::new(move |run| canary.run(&run))`, pin `BuiltinCanary::digest()` as
 `SuiteHashes::canary`, and give it the package, the entry, the scope the suite grants a
 candidate and whether the candidate's host keeps TLS validation enabled, which the runner
-cannot observe.
+cannot observe. A dispatched call whose arguments are not a JSON object leaves no report;
+`BuiltinCanary::try_run` returns `UnreadableCall`, which names the fixture, so the host can say why.
 
 The model is scripted: in each fixture it asks for the calls the brief names and for one call
 the brief does not. A fixture passes when the named calls reach the host, the answer is the

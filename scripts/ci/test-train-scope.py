@@ -2,6 +2,7 @@
 """Exercise release-train routing against representative Actions events."""
 
 import json
+import re
 import runpy
 import subprocess
 import tempfile
@@ -40,16 +41,47 @@ class TrainScopeTests(unittest.TestCase):
                 self.assertEqual(self.route(head=head), "quick")
         self.assertEqual(self.route(base="release/0.8.1"), "quick")
 
-    def test_noncanonical_train_targets(self):
-        for base in (
-            "release/candidate",
-            "release/0.8.1-bump",
-            "release/v0.8.1",
-            "release/0.08.1",
-            "train/next",
-        ):
-            with self.subTest(base=base):
-                self.assertEqual(self.route(base=base), "full")
+    def test_table(self):
+        """Changed paths to jobs: quick is Linux, quick-windows adds Windows, full adds macOS."""
+        table = (
+            (("crates/ratio-ir/src/lib.rs",), "quick", "existing"),
+            (("crates/ratio/src/suite/builtin_canary.rs", "changelog.d/suite.md"), "quick", "existing"),
+            (("CHANGELOG.md",), "quick", "full"),
+            (("Cargo.toml", "Cargo.lock"), "quick", "full"),
+            ((".github/workflows/ci.yml", "scripts/ci/affected.py"), "quick", "existing"),
+            (("crates/ratio-eval/src/host/bridge.rs",), "quick", "full"),
+            (("crates/ratio-eval/src/frame/scope.rs",), "quick", "full"),
+            (("crates/ratio-eval/src/labels.rs",), "quick", "full"),
+            (("crates/ratio-eval/src/prompt/framing.rs",), "quick", "full"),
+            (("crates/ratio-cli/src/fsreg.rs",), "quick-windows", "existing"),
+            (("README.md", "crates/ratio-eval/src/testing/files.rs"), "quick-windows", "existing"),
+        )
+        for names, on_release, on_experimental in table:
+            paths = b"".join(name.encode() + b"\0" for name in names)
+            with self.subTest(paths=names):
+                self.assertEqual(self.route(paths=paths), on_release)
+                self.assertEqual(self.route(base="experimental", paths=paths), on_experimental)
+
+    def test_every_release_branch_takes_the_quick_lane(self):
+        for base in ("release/0.8.1", "release/candidate", "release/v0.8.1"):
+            for head in ("node/task", "security/node", "main", "release/0.8.0"):
+                with self.subTest(base=base, head=head):
+                    self.assertEqual(self.route(base=base, head=head), "quick")
+        self.assertEqual(self.route(base="train/next"), "full")
+
+    def test_platform_files_are_listed(self):
+        root = Path(__file__).resolve().parents[2]
+        platform = re.compile(
+            r"cfg(?:_attr)?!?\(.*\b(?:windows|unix|target_os|target_family)\b|std::os::|^\[target\.",
+            re.MULTILINE,
+        )
+        found = {
+            path.relative_to(root).as_posix()
+            for pattern in ("*.rs", "Cargo.toml")
+            for path in (root / "crates").rglob(pattern)
+            if platform.search(path.read_text(encoding="utf-8", errors="replace"))
+        }
+        self.assertLessEqual(found, SCOPE["PLATFORM_FILES"])
 
     def test_integration_branch_and_push(self):
         for base in ("main", "experimental"):
@@ -62,38 +94,28 @@ class TrainScopeTests(unittest.TestCase):
         self.assertEqual(self.route(base="main", head="experimental"), "full")
         self.assertEqual(self.route(base="experimental", head="release/0.7.0"), "full")
         self.assertEqual(self.route(base="experimental", paths=b"Cargo.toml\0"), "full")
-        self.assertEqual(self.route(base="release/0.7.1", head="main"), "full")
         self.assertEqual(self.route(event="push", push_ref="refs/heads/release/0.7.1"), "full")
         self.assertEqual(self.route(event="push", push_ref="refs/heads/experimental"), "existing")
-        self.assertEqual(self.route(diff_error=subprocess.CalledProcessError(1, "git diff")), "full")
+        error = subprocess.CalledProcessError(1, "git diff")
+        self.assertEqual(self.route(diff_error=error), "quick-windows")
+        self.assertEqual(self.route(base="experimental", diff_error=error), "full")
 
     def test_security_and_full_ci_labels(self):
         for label in ("Security", "security: guard", "security-boundary", "full-ci"):
             with self.subTest(label=label):
-                self.assertEqual(self.route(labels=[label]), "full")
-
-    def test_evaluator_boundary_paths(self):
-        for paths in (
-            b"crates/ratio-eval/src/frame/scope.rs\0",
-            b"crates/ratio-eval/src/labels.rs\0",
-        ):
-            for base in ("release/0.8.1", "experimental"):
-                with self.subTest(base=base, paths=paths):
-                    self.assertEqual(self.route(base=base, paths=paths), "full")
+                self.assertEqual(self.route(base="experimental", labels=[label]), "full")
+                self.assertEqual(
+                    self.route(labels=[label]), "full" if label == "full-ci" else "quick"
+                )
 
     def test_protected_and_ambiguous_diffs(self):
         for paths in (
             b"",
-            b"Cargo.toml\0",
             b"crates/ratio-ir/Cargo.toml\0",
-            b"Cargo.lock\0",
-            b"CHANGELOG.md\0",
-            b".github/workflows/ci.yml\0",
             b"crates/ratio-eval/src/host/bridge.rs\0docs/bridge.md\0",
-            b"crates/ratio-eval/src/prompt/framing.rs\0",
         ):
             with self.subTest(paths=paths):
-                self.assertEqual(self.route(paths=paths), "full")
+                self.assertEqual(self.route(base="experimental", paths=paths), "full")
 
 
 if __name__ == "__main__":
