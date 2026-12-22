@@ -38,7 +38,11 @@ Spec draft 0.54. This minor release includes source changes at the `Host` bounda
   workflow events, and patterns for adversarial verification, judge panels, completeness
   critics, and multimodal sweeps. `RunOpts` narrows tools, permissions, and visible context.
   The merge example checks that the critic verdict belongs to the task being merged.
-  (WF-R/CORE #116, WF-R/GUARD #118)
+  `workflow.run` without explicit values limits a run to 8 agents at once, 64 agent starts,
+  2,000,000 tokens and 4 hours. An explicit value can lower or raise a limit, within the
+  enclosing run's budget. Two limits need the host: `agents.spawn` tasks that nothing is waiting
+  for can exceed 8 at once, and subagent tokens count only when the host charges them to the
+  run's budget. (WF-R/CORE #116, WF-R/GUARD #118, WF-R/DEFAULTS #129)
 - `agents.spawn_as`, `agents.join_as`, and `agents.delegate_as` yield schema-checked reports
   with bounded repair attempts and tape replay. The portable `agents.delegate_report`
   path extracts a report from a plain delegation reply. (WF-R/REPORT #104)
@@ -99,11 +103,6 @@ Spec draft 0.54. This minor release includes source changes at the `Host` bounda
 
 ### Changed
 
-- `workflow.run` without explicit values now limits a run to 8 agents at once, 64 agent starts,
-  2,000,000 tokens and 4 hours (previously width 4, 16 starts, no token cap and 5 minutes). An
-  explicit value can lower or raise a limit, within the enclosing run's budget. Two limits need
-  the host: `agents.spawn` tasks that nothing is waiting for can exceed 8 at once, and subagent
-  tokens count only when the host charges them to the run's budget. (WF-R/DEFAULTS #129)
 - Ordinary node PRs into a release train can use quick CI. Aggregate, release, and
   security-sensitive changes use the full checks. (TRAIN-CI #98)
 
