@@ -401,6 +401,9 @@ fn operation_class(builtin: &str) -> ToolClass {
         | "commitments.propose"
         | "commitments.cas"
         | "commitments.supersede"
+        | "meta.propose_overlay"
+        | "meta.propose_tool"
+        | "meta.propose_patch"
         | COMMIT
         | "agents.merge"
         | "agents.worktree"
