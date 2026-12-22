@@ -159,10 +159,16 @@ impl Lowerer<'_> {
             // the module's private items as it was checked to.
             ast::ItemKind::Test(d) if self.tests => {
                 test = Some(ratio_names::plain_text(&d.name).unwrap_or_default());
-                (
-                    format!("test@{index}"),
-                    ItemKind::Fn(self.func(&[], &d.body, None)?),
-                )
+                #[cfg(feature = "r6-token-pilot")]
+                {
+                    self.in_test_body = true;
+                }
+                let body = self.func(&[], &d.body, None);
+                #[cfg(feature = "r6-token-pilot")]
+                {
+                    self.in_test_body = false;
+                }
+                (format!("test@{index}"), ItemKind::Fn(body?))
             }
             ast::ItemKind::Import(_)
             | ast::ItemKind::Type(_)
