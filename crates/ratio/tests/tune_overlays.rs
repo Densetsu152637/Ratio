@@ -488,6 +488,29 @@ fn guarded() -> Int {
 }
 
 #[test]
+fn an_uncalled_callable_return_does_not_detach_the_enclosing_guard() {
+    for literal in ["fn() -> Int { return 7 }", "|| { return 7 }"] {
+        let body = format!(
+            r"
+fn guarded() -> Int {{
+    var verdict = 0
+    verdict = STEPS
+    let _: fn() -> Int = {literal}
+    if verdict > 4 {{
+        return 1
+    }}
+    2
+}}
+"
+        );
+        assert_tune_path_refused(
+            &body,
+            "an evolvable tune reaches a deciding guard, loop bound or configuration",
+        );
+    }
+}
+
+#[test]
 fn meta_setting_keeps_its_host_value_under_an_overlay() {
     let ir = program(&format!(
         r#"{SOURCE}

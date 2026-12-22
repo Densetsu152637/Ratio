@@ -564,6 +564,20 @@ impl Lint<'_, '_> {
         self.flow.observe_exception();
     }
 
+    fn callable_flow(&mut self, body: impl FnOnce(&mut Self)) {
+        let declaration = self.flow.current;
+        let control = self.flow.control.take();
+        let loops = std::mem::take(&mut self.flow.loops);
+        let handler = self.flow.handler.take();
+        // Both paths start at the declaration. Later outer writes cannot change a capture.
+        self.flow.branch(declaration);
+        body(self);
+        self.flow.branch(declaration);
+        self.flow.control = control;
+        self.flow.loops = loops;
+        self.flow.handler = handler;
+    }
+
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::If { cond, then, else_ } => self.if_flow(cond, then, else_.as_deref()),
@@ -613,8 +627,11 @@ impl Lint<'_, '_> {
                 self.tune_config(config);
                 self.expr(call);
             }
-            ExprKind::FnExpr { body, .. } | ExprKind::WithTimeout { body, .. } => self.block(body),
-            ExprKind::Closure { body, .. } | ExprKind::Implicit { body, .. } => self.expr(body),
+            ExprKind::WithTimeout { body, .. } => self.block(body),
+            ExprKind::FnExpr { body, .. } => self.callable_flow(|lint| lint.block(body)),
+            ExprKind::Closure { body, .. } | ExprKind::Implicit { body, .. } => {
+                self.callable_flow(|lint| lint.expr(body));
+            }
             ExprKind::Par(xs) | ExprKind::Race(xs) => {
                 for x in xs {
                     self.expr(x);
