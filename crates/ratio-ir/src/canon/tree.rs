@@ -191,7 +191,7 @@ impl Writer<'_> {
     }
 
     /// An item named by what it is: package, module path and item name.
-    fn item_ref(&mut self, id: ItemId) {
+    pub(super) fn item_ref(&mut self, id: ItemId) {
         let (pkg, path, items) = &self.names.modules[id.module as usize];
         let name = items
             .get(id.item as usize)
