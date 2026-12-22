@@ -155,7 +155,7 @@ impl Machine {
     /// The `Item` arm of [`Machine::eval`].
     fn eval_item(&mut self, p: &Prepared, loc: Loc, i: u32) {
         match &p.items[i as usize].kind {
-            PItemKind::Func(_) => self.mode = Mode::Ret(Value::item(i)),
+            PItemKind::Func(_) | PItemKind::Slot { .. } => self.mode = Mode::Ret(Value::item(i)),
             PItemKind::Const { node: c, slots } => {
                 if let Some(v) = &self.consts[i as usize] {
                     self.mode = Mode::Ret(v.clone());

@@ -137,6 +137,7 @@ impl Lowerer<'_> {
                 ItemKind::Fn(self.func(&d.params, &d.body, d.where_.as_ref())?),
             ),
             ast::ItemKind::Harness(d) => (d.name.name.clone(), self.harness_item(d, &item.docs)?),
+            ast::ItemKind::Slot(d) => (d.name.name.clone(), self.slot_item(index, d)?),
             ast::ItemKind::Prompt(d) => (d.name.name.clone(), self.prompt_item(d)?),
             ast::ItemKind::Const(d) => {
                 let (value, slots) = self.value_item(&d.value)?;
@@ -175,6 +176,7 @@ impl Lowerer<'_> {
             | ast::ItemKind::Enum(_)
             | ast::ItemKind::Test(_)
             // An obligation is in the package's form as its guarantee line (`canon`).
+            | ast::ItemKind::Protocol(_)
             | ast::ItemKind::Obligation(_) => return Ok(None),
         };
         Ok(Some(Item {
@@ -211,6 +213,27 @@ impl Lowerer<'_> {
             description: tool_description(docs),
         });
         Ok(ItemKind::Harness { func, config, tool })
+    }
+
+    fn slot_item(&mut self, index: usize, decl: &ast::SlotDecl) -> Res_<ItemKind> {
+        let Some(default) = self.table().slot_defaults.get(&index) else {
+            return internal("a slot without a default");
+        };
+        let ratio_check::Origin::Module(module) = default.origin else {
+            return internal("a slot pointing to a builtin");
+        };
+        let default = ItemId {
+            module: u32::try_from(module.0).unwrap_or(u32::MAX),
+            item: u32::try_from(default.index).unwrap_or(u32::MAX),
+        };
+        let Some(ty) = self.table().items[index] else {
+            return internal("a slot without a type");
+        };
+        Ok(ItemKind::Slot {
+            default,
+            protocol: decl.protocol.name.clone(),
+            contract: self.type_index(ty)?,
+        })
     }
 
     fn prompt_item(&mut self, d: &ast::PromptDecl) -> Res_<ItemKind> {

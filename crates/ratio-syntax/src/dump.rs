@@ -260,6 +260,17 @@ impl Dump {
             }),
             ItemKind::Fn(decl) => self.fn_decl(decl),
             ItemKind::Harness(decl) => self.harness_decl(decl),
+            ItemKind::Protocol(decl) => self.node("protocol", |d| {
+                d.name(&decl.name);
+                d.name(&decl.method);
+                d.seq(&decl.params, Self::param);
+                d.ty(&decl.ret);
+            }),
+            ItemKind::Slot(decl) => self.node("slot", |d| {
+                d.name(&decl.name);
+                d.name(&decl.protocol);
+                d.names(&decl.default);
+            }),
             ItemKind::Prompt(decl) => self.prompt_decl(decl),
             ItemKind::State(decl) => self.state_decl(decl),
             ItemKind::Test(decl) => self.test_decl(decl),

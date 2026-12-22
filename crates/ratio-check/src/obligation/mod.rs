@@ -140,6 +140,20 @@ impl Checker<'_> {
         if !tune_deps.is_empty() {
             self.check_tune_guards(results, ms, tune_deps);
         }
+        if canary.is_none() {
+            for &m in ms {
+                for item in self.items(Origin::Module(m)) {
+                    if let ast::ItemKind::Slot(slot) = &item.kind {
+                        self.report(
+                            Origin::Module(m),
+                            Code::Canary,
+                            slot.name.span,
+                            "a package with a delegation slot must name a canary suite".to_owned(),
+                        );
+                    }
+                }
+            }
+        }
         if obs.is_empty() && invariants.is_empty() && exemptions.is_empty() && canary.is_none() {
             return;
         }
