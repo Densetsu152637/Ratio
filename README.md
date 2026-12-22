@@ -144,4 +144,4 @@ exist.
 
 ## Licence
 
-MIT; see [LICENSE](LICENSE).
+MIT + No AI License; see [LICENSE](LICENSE).
