@@ -251,10 +251,26 @@ impl Dump {
             ItemKind::Const(decl) => self.node("const", |d| {
                 d.name(&decl.name);
                 d.opt(decl.ty.as_ref(), Self::ty);
+                if let Some(tune) = &decl.tune {
+                    d.node(if tune.evolvable { "evolvable" } else { "tune" }, |d| {
+                        d.expr(&tune.range);
+                    });
+                }
                 d.expr(&decl.value);
             }),
             ItemKind::Fn(decl) => self.fn_decl(decl),
             ItemKind::Harness(decl) => self.harness_decl(decl),
+            ItemKind::Protocol(decl) => self.node("protocol", |d| {
+                d.name(&decl.name);
+                d.name(&decl.method);
+                d.seq(&decl.params, Self::param);
+                d.ty(&decl.ret);
+            }),
+            ItemKind::Slot(decl) => self.node("slot", |d| {
+                d.name(&decl.name);
+                d.name(&decl.protocol);
+                d.names(&decl.default);
+            }),
             ItemKind::Prompt(decl) => self.prompt_decl(decl),
             ItemKind::State(decl) => self.state_decl(decl),
             ItemKind::Test(decl) => self.test_decl(decl),
@@ -328,8 +344,17 @@ impl Dump {
             d.names(&decl.type_params);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
+            d.effects(decl.effects.as_ref());
             d.body(&decl.body, decl.where_.as_ref());
         });
+    }
+
+    /// `(effects CLASS)` for an item with an effect class (R-RT/EFFECT); nothing for one
+    /// without, so the dumps of programs that write none are unchanged.
+    fn effects(&mut self, class: Option<&Ident>) {
+        if let Some(class) = class {
+            self.node("effects", |d| d.name(class));
+        }
     }
 
     /// An item's body: its block, or `(where BLOCK WHERE-BLOCK)` when it has a `where`.
@@ -348,6 +373,7 @@ impl Dump {
             d.name(&decl.name);
             d.seq(&decl.params, Self::param);
             d.opt(decl.ret.as_ref(), Self::ty);
+            d.effects(decl.effects.as_ref());
             d.opt(decl.config.as_ref(), Self::record);
             d.body(&decl.body, decl.where_.as_ref());
         });

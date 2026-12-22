@@ -13,6 +13,11 @@
 | `meta.trust_sites` | `() -> [Site]` | Every `trust`, `as_task` and `declassify` site of this package and, transitively, of everything it imports or can load (what `harnesses.check` lists) | — | `meta` |
 | `meta.author` | `(name: Str, source: Untrusted<Str>, description: Untrusted<Str>) -> AuthoredVersion` | Writes a new version of an **authored** harness package to the session's authored area (chapter 07): checks it (parse, types, taint, no trust sites), pins it by IR hash and journals it; returns `{ name: "authored:session/<name>", version: Int, closure_hash, diagnostics, diffs_from_previous }`. A package with errors is stored but not loadable; harnesses with trusted parameter types are marked not runnable by models | `Invalid` (too large, bad name), `Denied` | `tool:`*`write_harness`* |
 | `meta.authored` | `() -> [AuthoredVersion]` | The authored packages of this session and environment, every version, newest first, with who wrote each (agent id) and its approval status | — | `meta` |
+| `meta.harness_knobs` | `(name: Untrusted<Str>) -> Json` | Lists the authorized harness's evolvable knobs within the result size limit | `NotFound`, `Invalid` | `meta` |
+| `meta.propose_overlay` | `(name: Untrusted<Str>, values: Json, hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int` | Stores a pending overlay pinned to the authorized base and returns a session-local candidate ID | `NotFound`, `Invalid` | `meta` |
+| `meta.propose_tool` | `(name: Untrusted<Str>, source: Untrusted<Str>) -> Int` | Checks isolated authored tool source and stores a pending candidate with a host-defined prediction | `Invalid` | `meta` |
+| `meta.propose_patch` | `(name: Untrusted<Str>, ops: [{ at: Untrusted<Str>, replace: Untrusted<Str> }], hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int` | Applies R2 rules using the host's authorized base and stores a pending patch candidate | `NotFound`, `Invalid` | `meta` |
+| `meta.candidate_status` | `(id: Int) -> Json` | Returns pending status or held-out counts for a candidate in this session | `NotFound`, `Invalid` | `meta` |
 
 ## The frame
 
@@ -25,6 +30,23 @@
 | `meta.site` | `() -> Site` | The current source position and frame path (`Site.file` and `Site.frame` are `Untrusted<Str>`) | — | `pure` |
 | `meta.permissions` | `() -> PermissionView` | `{ mode, location, paths: [Str], extra_rules: [Rule], tools: [Str] }` for this frame | — | `engine` |
 | `meta.can` | `(tool: Str, arguments: Json = {}) -> Decision` | What the engine would decide for this call now, without running it: `run`, `ask` or `refuse`, with the reason (rule, mode, floor, profile, attenuation). Hooks and auto mode's classifier are not consulted, so `run` may still become `ask` or `blocked` at dispatch | — | `engine` |
+
+## Evaluation
+
+| Built-in | Signature | Semantics | Fails with | Needs |
+| --- | --- | --- | --- | --- |
+| `meta.evaluate` | `(candidate: Int) -> Untrusted<Str>` | Evaluate a positive candidate handle authorized by the host for this session. The host pins the suite, baseline, split and services. The answer is bounded JSON text containing only held-out aggregate counts, costs and scores | `Invalid` (malformed request or unavailable result), `Denied` (authorization or secrecy), `Unsupported` (host has no binding or cannot durably issue the call), `ToolFailed` (interrupted with no confirmed result) | `meta` |
+
+A call must supply exactly one candidate handle. A suite argument is invalid in either
+form, positional or named. The interpreter sends the request through `Host::operate` as
+`OpFamily::Meta` with only `candidate`. The host must check the calling frame against
+its own scope and authorize the handle for its own session before evaluating.
+
+Replay uses the recorded answer. Resume may dispatch an unissued call once. For an
+issued call without a tape answer, recovery requires the original result for the exact
+session, effect key and candidate. If the host loses the binding that retained the
+result, an independently verified answer from a durable host journal is required.
+Without that answer, resume fails the call.
 
 ## The environment
 

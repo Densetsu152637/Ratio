@@ -5,6 +5,11 @@
 #
 # name<TAB>signature<TAB>needs<TAB>cost class (pure `data` built-ins; `-` otherwise)
 agents.spawn	(brief: Untrusted<Str>, package: Str? = none, agent: Str? = none, model: ModelRef? = none, tier: Tier? = none, location: Location? = none, tags: [Str] = [], effort: Effort? = none, access: Access = read, knowledge: Str? = none, title: Str? = none, single_call: Bool = false, budget: Budget? = none) -> Task<Report>	delegate, tool:spawn_agent	-
+agents.spawn_as	<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Task<T>	delegate, tool:spawn_agent	-
+agents.join_as	<T>(task: Task<T>, timeout: Duration? = none) -> Untrusted<T>	delegate, tool:await_tasks	-
+agents.delegate_as	<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T>	delegate, tool:spawn_agent, tool:await_tasks	-
+agents.delegate_report	<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T>	delegate, model, tool:spawn_agent, tool:await_tasks	-
+agents.reports_available	() -> Bool	engine	-
 agents.await	(tasks: [Task<Report>], timeout: Duration? = none) -> [TaskReport]	delegate, tool:await_tasks	-
 agents.join	(task: Task<Report>, timeout: Duration? = none) -> TaskReport	delegate, tool:await_tasks	-
 agents.delegate	(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}) -> TaskReport	delegate, tool:spawn_agent	-
@@ -368,6 +373,11 @@ meta.package	() -> PackageInfo	meta	-
 meta.trust_sites	() -> [Site]	meta	-
 meta.author	(name: Str, source: Untrusted<Str>, description: Untrusted<Str>) -> AuthoredVersion	tool:*write_harness*	-
 meta.authored	() -> [AuthoredVersion]	meta	-
+meta.harness_knobs	(name: Untrusted<Str>) -> Json	meta	-
+meta.propose_overlay	(name: Untrusted<Str>, values: Json, hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int	meta	-
+meta.propose_tool	(name: Untrusted<Str>, source: Untrusted<Str>) -> Int	meta	-
+meta.propose_patch	(name: Untrusted<Str>, ops: [{ at: Untrusted<Str>, replace: Untrusted<Str> }], hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int	meta	-
+meta.candidate_status	(id: Int) -> Json	meta	-
 meta.frame	() -> FrameInfo	engine	-
 meta.caller	() -> CallerInfo?	engine	-
 meta.depth	() -> Int	engine	-
@@ -375,6 +385,7 @@ meta.limits	() -> FrameLimits	engine	-
 meta.site	() -> Site	pure	-
 meta.permissions	() -> PermissionView	engine	-
 meta.can	(tool: Str, arguments: Json = {}) -> Decision	engine	-
+meta.evaluate	(candidate: Int) -> Untrusted<Str>	meta	-
 meta.tools	() -> [ToolInfo]	engine	-
 meta.models	() -> [ModelCard]	engine	-
 meta.engine	() -> EngineInfo	engine	-
@@ -473,6 +484,7 @@ think.tree_search	<N>(root: N, expand: fn(N) -> [N], score: fn(N) -> Float, is_g
 think.beam_search	<N>(init: [N], expand: fn(N) -> [N], score: fn(N) -> Float, width: Int = 3, depth: Int = 4) -> [Scored<N>]	as callbacks	-
 think.mcts	<N>(root: N, expand: fn(N) -> [N], rollout: fn(N) -> Float, iterations: Int = 32, exploration: Float = 1.4) -> SearchResult<N>	as callbacks	-
 think.confidence	(question: Untrusted<Str>, answer: Untrusted<Str>, method: ConfidenceMethod = self_report, n: Int = 5, opts: GenOpts = {}) -> Confidence	model ×1 or ×n	-
+think.loop_guard	(n: Int, k: Int) -> fn(Untrusted<Str>, Untrusted<Str>) -> Bool	pure	-
 think.uncertainty	(keys: [Untrusted<Str>]) -> Float	pure	-
 think.needs_lookup	(question: Untrusted<Str>, n: Int = 5, max_uncertainty: Float = 0.5, min_confidence: Float? = none, opts: GenOpts = {}) -> LookupNeed	model ×n	-
 think.clarify	(missing_parameter: Str, options: [Untrusted<Str>], question: Str? = none, confidence: Float? = none) -> UserText?	user	-

@@ -7,10 +7,10 @@ module has its own page.
 
 | Module | Page | What it covers | Built-ins |
 | --- | --- | --- | --- |
-| `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 33 |
-| `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages, formal objects, knowledge-gap probes | 33 |
+| `model` | [model.md](model.md) | Generation, chat, structured output, classification, extraction, judging, ranking, embeddings, tokens, routing | 37 |
+| `think` | [think.md](think.md) | Reasoning methods: steps, plans, critique, revision, verification, voting, debate, search, confidence, clarification, answering from passages, formal objects, knowledge-gap probes | 34 |
 | `tools` | [tools.md](tools.md) | One built-in per Imperium tool, plus dispatch of model-chosen calls | 50 |
-| `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents | 20 |
+| `agents` | [agents.md](agents.md) | Subagents, knowledge agents, named agents and typed reports | 25 |
 | `memory` | [memory.md](memory.md) | Memory entries by scope, and session search | 12 |
 | `commitments` | [commitments.md](commitments.md) | Shared findings, decisions and questions on keys the interpreter derives; one owner per decision key, compare and set, append-only | 4 |
 | `context` | [context.md](context.md) | Conversations, transcripts, pins, compaction, notices, token budgets, safe points, large inputs | 35 |
@@ -19,8 +19,11 @@ module has its own page.
 | `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators, formal objects (18 submodules) | 240 |
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
-| `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **522** |
+| `meta` | [meta.md](meta.md) | Introspection, harness loading, candidate proposals, and authorized evaluations | 27 |
+| **Total** | | | **534** |
+
+The [`std:workflow` package](workflow.md) composes these built-ins for settled branches,
+per-item pipelines, bounded rounds and progress events. Import it by package name.
 
 ## How entries are written
 
@@ -46,7 +49,7 @@ Each built-in has one row:
 | `commitments.write` | A commitments write: only on keys the frame's `commitments` capability holds (attenuated like tools, chapter 04); otherwise `Denied { by: attenuation }` |
 | `memory.write` | A memory write: only in frames of the root agent's turn, under the scope's `memory.write.<scope>` policy (`ask` by default); refused in plan mode |
 | `delegate` | Creates or controls engine subagents; always together with the `tool:` name of the corresponding Imperium tool, and subject to Imperium's delegation limits (today: root only, depth 1) |
-| `meta` | Reads the registry or the frame's own description; loading a harness by name is subject to the trust rules of chapter 03 |
+| `meta` | Reads the registry or frame description, loads harnesses under chapter 03's trust rules, accesses the session candidate store, or evaluates a host-authorized candidate |
 | `sees:<item>` | An ambient read of session state, allowed only when the frame's `sees` includes the item (chapter 04); otherwise `Denied { by: sees }` |
 | `entry` | Only in an entry's own frame (or a `fork` frame of it) |
 
@@ -79,6 +82,7 @@ type Turn = {
 type Payload = { kind: PayloadKind, source: Str, text: Untrusted<Str> }
 enum PayloadKind { ci_log, pr_comment, issue, review, page, other }
 type Attachment = { name: Untrusted<Str>, kind: Str, text?: Untrusted<Str>, image?: Image, path?: Untrusted<Str>, bytes: Int }
+// `image` is present only for accepted PNG/JPEG attachments (4 MiB, 4,096 px/side, 8,388,608 pixels max); always untrusted.
 type Reply = { text: Untrusted<Str>, status: ReplyStatus }
 enum ReplyStatus { done, step_limit, question, stopped }
 type TaskInput = { brief: Brief, title: Untrusted<Str>, access: Access, profile?: AgentProfile, follow_up: Bool }
@@ -163,13 +167,15 @@ type Summarize = { model?: ModelRef, max_words?: Int, keep_turns?: Int }   // 15
 type ModelCard = { id: Str, spec: Str, location: Location, tier: Tier, tags: [Str], reasoning: Bool,
                    images: Bool, window?: Int, prices?: Prices, local: Bool, fits_now?: Bool,
                    card_text?: Untrusted<Str>, structured: Structured, logprobs: Bool }
-                   // ids and specs come from the user's model table
+                   // `images` is true only when the model table explicitly declares image support;
+                   // unknown or legacy host support defaults to false. ids and specs come from the user's model table
 enum Structured { json_schema, grammar }   // and `none` (a keyword, added as ContextMode's is):
                                            // what the backend can enforce of a schema
 
 // Prompts and conversations (chapter 05, context)
 // Prompt, TrustedPrompt (values); Conversation, Mark, Pin (handles); Transcript (value); Image (value)
 type Message = { role: Role, text: Untrusted<Str>, images: [Image], tool_calls: [ToolCall], tool_call_id?: Untrusted<Str> }
+// A rendered request preserves ordered text/image parts; this transcript summary exposes images separately.
 enum Role { system, user, assistant, tool }
 type ToolCall = { id: Untrusted<Str>, name: Untrusted<Str>, arguments: Json }   // written by a model
 type ToolResult = { call_id: Untrusted<Str>, name: Untrusted<Str>, outcome: Outcome, text: Untrusted<Str> }

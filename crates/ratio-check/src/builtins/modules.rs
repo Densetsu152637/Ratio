@@ -3,6 +3,17 @@
 /// The standard modules the checker has signatures for: the module's name and its source.
 /// `control` holds the functions in scope without a prefix.
 pub(crate) const MODULES: &[(&str, &str)] = &[
+    #[cfg(feature = "r6-token-pilot")]
+    (
+        "r6_token",
+        r"
+// These declarations are checker contracts only; lowering rejects this entire namespace.
+@pure fn check_write(path: Untrusted<Str>, content: Untrusted<Str>) -> Checked<(Untrusted<Str>, Untrusted<Str>)>? {}
+@pure fn check_edit(path: Untrusted<Str>, old: Untrusted<Str>, new: Untrusted<Str>) -> Checked<(Untrusted<Str>, Untrusted<Str>, Untrusted<Str>)>? {}
+@effect(write) fn write(token: Checked<(Untrusted<Str>, Untrusted<Str>)>) -> Written {}
+@effect(write) fn edit(token: Checked<(Untrusted<Str>, Untrusted<Str>, Untrusted<Str>)>) -> Written {}
+",
+    ),
     (
         "control",
         r#"
@@ -338,6 +349,7 @@ fn once<T>(key: Str, f: fn() -> T) -> T {}
         r"
 @effect(model) fn generate(p: Prompt, opts: GenOpts = {}) -> Untrusted<Str> {}
 @effect(model) @schema(T) fn generate_as<T>(p: Prompt, opts: GenOpts = {}) -> Untrusted<T> {}
+@effect(model) @effect(write) @schema(T) fn generate_refined<T>(p: Prompt, opts: GenOpts = {}, refine: Map<Str, RefineTarget>) -> Untrusted<T> {}
 @effect(model) fn classify<E>(input: Untrusted<Str>, opts: GenOpts = {}) -> Classified<Untrusted<E>> {}
 @effect(model) fn complete(text: Str, opts: GenOpts = {}) -> Untrusted<Str> {}
 @pure fn route(tier: Tier? = none, location: Location? = none, tags: [Str] = [], min_context: Int? = none) -> ModelRef {}
@@ -504,11 +516,17 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
 @local fn harnesses(query: Str? = none) -> [HarnessInfo] {}
 @local fn has_harness(name: Untrusted<Str>) -> Bool {}
 @setting_key fn setting(key: Str) -> Str? {}
+@secrecy_sink fn evaluate(candidate: Int) -> Untrusted<Str> {}
 @pure fn signature<H>(h: H) -> Signature {}
 @local fn package() -> PackageInfo {}
 @local fn trust_sites() -> [Site] {}
 @effect(write) @tool(write_harness) @secrecy_sink fn author(name: Str, source: Untrusted<Str>, description: Untrusted<Str>) -> AuthoredVersion {}
 @local fn authored() -> [AuthoredVersion] {}
+@local fn harness_knobs(name: Untrusted<Str>) -> Json {}
+@effect(write) @secrecy_sink fn propose_overlay(name: Untrusted<Str>, values: Json, hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int {}
+@effect(write) @secrecy_sink fn propose_tool(name: Untrusted<Str>, source: Untrusted<Str>) -> Int {}
+@effect(write) @secrecy_sink fn propose_patch(name: Untrusted<Str>, ops: [{ at: Untrusted<Str>, replace: Untrusted<Str> }], hypothesis: Untrusted<Str>, predicted_effect: Untrusted<Str>) -> Int {}
+@local fn candidate_status(id: Int) -> Json {}
 @pure fn site() -> Site {}
 @local fn can(tool: Str, arguments: Json = {}) -> Decision {}
 @local fn tools() -> [ToolInfo] {}
@@ -522,6 +540,11 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
         "agents",
         r"
 @effect(delegate) @tool(spawn_agent) @secrecy_sink fn spawn(brief: Untrusted<Str>, package: Str? = none, agent: Str? = none, model: ModelRef? = none, tier: Tier? = none, location: Location? = none, tags: [Str] = [], effort: Effort? = none, access: Access = read, knowledge: Str? = none, title: Str? = none, single_call: Bool = false, budget: Budget? = none) -> Task<Report> {}
+@effect(delegate) @tool(spawn_agent) @secrecy_sink @schema(T) fn spawn_as<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Task<T> {}
+@effect(delegate) @tool(await_tasks) @secrecy_sink @schema(T) fn join_as<T>(task: Task<T>, timeout: Duration? = none) -> Untrusted<T> {}
+@effect(delegate) @tool(spawn_agent) @tool(await_tasks) @secrecy_sink @schema(T) fn delegate_as<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T> {}
+@effect(delegate) @effect(model) @tool(spawn_agent) @tool(await_tasks) @secrecy_sink @schema(T) fn delegate_report<T>(brief: Untrusted<Str>, package: Str? = none, opts: SpawnOpts = {}, repairs: Int = 2) -> Untrusted<T> {}
+@local fn reports_available() -> Bool {}
 @effect(delegate) @tool(steer_agent) @secrecy_sink fn steer(task: Task<Report>, text: Untrusted<Str>) -> () {}
 @effect(delegate) @tool(queue_agent) @secrecy_sink fn queue(task: Task<Report>, text: Untrusted<Str>) -> () {}
 @effect(delegate) @tool(ask_agent) @secrecy_sink fn ask(agent: Str, question: Untrusted<Str>, timeout: Duration = 300s) -> Untrusted<Str> {}
@@ -601,6 +624,7 @@ fn span<T>(name: Str, f: fn() -> T) -> T {}
 @pure fn beam_search<N>(init: [N], expand: fn(N) -> [N], score: fn(N) -> Float, width: Int = 3, depth: Int = 4) -> [Scored<N>] {}
 @pure fn mcts<N>(root: N, expand: fn(N) -> [N], rollout: fn(N) -> Float, iterations: Int = 32, exploration: Float = 1.4) -> SearchResult<N> {}
 @effect(model) fn confidence(question: Untrusted<Str>, answer: Untrusted<Str>, method: ConfidenceMethod = self_report, n: Int = 5, opts: GenOpts = {}) -> Confidence {}
+@pure fn loop_guard(n: Int, k: Int) -> fn(Untrusted<Str>, Untrusted<Str>) -> Bool {}
 @pure fn uncertainty(keys: [Untrusted<Str>]) -> Float {}
 @effect(model) fn needs_lookup(question: Untrusted<Str>, n: Int = 5, max_uncertainty: Float = 0.5, min_confidence: Float? = none, opts: GenOpts = {}) -> LookupNeed {}
 @user fn clarify(missing_parameter: Str, options: [Untrusted<Str>], question: Str? = none, confidence: Float? = none) -> UserText? {}

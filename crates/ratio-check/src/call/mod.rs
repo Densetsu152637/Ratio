@@ -28,6 +28,8 @@ mod audit;
 mod calls;
 mod lookup;
 mod paths;
+mod refined_result;
+mod refinement;
 mod rules;
 mod sig;
 mod values;
@@ -70,6 +72,12 @@ pub(crate) enum LambdaBody<'x> {
         kind: crate::body::ChainKind,
         end: Span,
     },
+}
+
+/// Builtins that source code may not name directly.
+enum InternalBuiltin {
+    Comprehension,
+    Refinement,
 }
 
 /// What a call's callee is.
@@ -240,24 +248,26 @@ impl Checker<'_> {
         TypeId::ERROR
     }
 
-    /// Reports (`C0052`) `list.comprehend` named in source: what comprehensions lower to.
-    fn internal_builtin(&mut self, b: &Body, r: ItemRef, span: Span) -> bool {
+    /// Reports declarations reserved for compiler-generated calls.
+    fn internal_builtin(&mut self, b: &Body, r: ItemRef, span: Span) -> Option<InternalBuiltin> {
         let Origin::Std(s) = r.origin else {
-            return false;
+            return None;
         };
-        let internal = self.std[s].name == "list"
-            && item_name(&self.item(r).kind).is_some_and(|i| i.name == "comprehend");
-        if internal {
-            self.report(
-                b.origin(),
-                Code::InternalBuiltin,
-                span,
+        let name = item_name(&self.item(r).kind)?;
+        let (builtin, message) = match (self.std[s].name, name.name.as_str()) {
+            ("list", "comprehend") => (
+                InternalBuiltin::Comprehension,
                 "`list.comprehend` is internal (what a comprehension with `if` clauses lowers \
-                 to): write `[e for x in xs if c]`"
-                    .to_owned(),
-            );
-        }
-        internal
+                 to): write `[e for x in xs if c]`",
+            ),
+            ("model", refinement::HIDDEN_REFINEMENT) => (
+                InternalBuiltin::Refinement,
+                "`model.generate_refined` is internal: use `model.generate_as` with a named `refine` argument",
+            ),
+            _ => return None,
+        };
+        self.report(b.origin(), Code::InternalBuiltin, span, message.to_owned());
+        Some(builtin)
     }
 
     fn no_signature(&mut self, origin: Origin, span: Span, name: &str) -> TypeId {
@@ -307,7 +317,7 @@ impl Checker<'_> {
                 self.dialect_import(origin, r, ty, span);
                 ty
             }
-            ItemKind::Fn(_) | ItemKind::Harness(_) | ItemKind::Prompt(_) => {
+            ItemKind::Fn(_) | ItemKind::Harness(_) | ItemKind::Slot(_) | ItemKind::Prompt(_) => {
                 self.fn_value(b, r, expected, span, &name)
             }
             ItemKind::Type(_) | ItemKind::Enum(_) => {
@@ -322,6 +332,7 @@ impl Checker<'_> {
             ItemKind::Import(_)
             | ItemKind::State(_)
             | ItemKind::Test(_)
+            | ItemKind::Protocol(_)
             | ItemKind::Obligation(_) => TypeId::ERROR,
         }
     }
@@ -376,12 +387,14 @@ impl Checker<'_> {
                 b.log
                     .direct
                     .push((span, format!("{how} `{shown}` makes effects")));
+                b.log.builtins.push((r, span));
             }
             (FnKind::Harness, _) => {
                 b.log
                     .direct
                     .push((span, format!("{how} the harness `{name}` makes effects")));
                 b.log.harnesses.push(r);
+                b.log.harness_sites.push((r, span));
                 if b.callback.last().is_some() {
                     b.log.in_until.push((r, span));
                 }
@@ -416,7 +429,7 @@ impl Checker<'_> {
         let Some(sig) = self.fn_sig(r) else {
             return TypeId::ERROR;
         };
-        if self.internal_builtin(b, r, span) {
+        if self.internal_builtin(b, r, span).is_some() {
             return TypeId::ERROR;
         }
         self.dialect_use(origin, r, span);

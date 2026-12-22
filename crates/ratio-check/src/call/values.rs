@@ -30,10 +30,18 @@ impl Checker<'_> {
             b.log
                 .direct
                 .push((span, "calling a harness makes effects".to_owned()));
+            b.log.harness_values.push(span);
             self.records.harness_calls.push((b.module, span));
         } else {
             b.log.values.push(span);
         }
+    }
+
+    /// Notes a harness value flowing where a function value is expected (`harness <: fn`):
+    /// its later calls are calls of a function value, so the flow itself is recorded as a
+    /// harness call, a site of every obligation and an effect of the item (fails closed).
+    pub(crate) fn harness_erased(&mut self, b: &Body, span: Span) {
+        self.records.harness_calls.push((b.module, span));
     }
 
     /// A call of a function value. It adds nothing to the body's effects: every function value

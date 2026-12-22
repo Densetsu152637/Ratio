@@ -1,0 +1,7 @@
+// expect: value "default"
+
+meta { canary: "verify" }
+protocol Verifier { harness verify(input: Str) -> Str }
+harness std_verify(input: Str) -> Str { "default" }
+slot verify: protocol Verifier = std_verify
+fn main() -> Untrusted<Str> { verify("input") }

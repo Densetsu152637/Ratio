@@ -5,7 +5,7 @@ use super::{ITEM_WORDS, Parser, point};
 use crate::ast::{
     Attribute, Block, ConstDecl, EnumDecl, FnDecl, HarnessDecl, Ident, Import, ImportPath, Item,
     ItemKind, ObligationDecl, Param, PromptDecl, SourceName, StateDecl, StmtKind, StringLit,
-    TestDecl, Type, TypeDecl, Variant,
+    TestDecl, TuneDecl, Type, TypeDecl, Variant,
 };
 use crate::diag::Code;
 use crate::token::{BraceKind, Contextual, Keyword, TokenKind};
@@ -33,10 +33,15 @@ impl Parser {
             docs.extend(self.take_docs());
         }
         let kind = match self.kind() {
+            TokenKind::Ident(name) if name == "protocol" => {
+                ItemKind::Protocol(self.protocol_decl()?)
+            }
+            TokenKind::Ident(name) if name == "slot" => ItemKind::Slot(self.slot_decl()?),
             TokenKind::Keyword(Keyword::Import) => ItemKind::Import(self.import()),
             TokenKind::Keyword(Keyword::Type) => ItemKind::Type(self.type_decl()),
             TokenKind::Keyword(Keyword::Enum) => ItemKind::Enum(self.enum_decl()),
             TokenKind::Keyword(Keyword::Const) => ItemKind::Const(self.const_decl()),
+            TokenKind::Ident(word) if word == "tune" => ItemKind::Const(self.tune_decl()),
             TokenKind::Keyword(Keyword::Fn) => ItemKind::Fn(self.fn_decl()),
             TokenKind::Keyword(Keyword::Harness) => ItemKind::Harness(self.harness_decl(false)),
             TokenKind::Contextual(Contextual::Tool) => ItemKind::Harness(self.harness_decl(true)),
@@ -323,7 +328,40 @@ impl Parser {
         let before = self.holes.len();
         let value = self.expr();
         let value = self.capture(before, value);
-        ConstDecl { name, ty, value }
+        ConstDecl {
+            name,
+            ty,
+            value,
+            tune: None,
+        }
+    }
+
+    fn tune_decl(&mut self) -> ConstDecl {
+        self.bump();
+        let evolvable = self.eat(&TokenKind::LParen);
+        if evolvable {
+            let marker = self.ident("the evolvable marker");
+            if marker.name != "evolvable" {
+                self.expected("the evolvable marker");
+            }
+            self.close(&TokenKind::RParen, "the closing parenthesis");
+        }
+        let name = self.ident("a tunable name");
+        self.expect(&TokenKind::Colon, "a colon before the tunable type");
+        let ty = Some(self.ty());
+        self.expect(&TokenKind::Keyword(Keyword::In), "in before the range");
+        let range = self.expr();
+        self.expect(&TokenKind::Eq, "an equals sign before the default");
+        let value = self.expr();
+        ConstDecl {
+            name,
+            ty,
+            value,
+            tune: Some(TuneDecl {
+                evolvable,
+                range: Box::new(range),
+            }),
+        }
     }
 
     fn fn_decl(&mut self) -> FnDecl {
@@ -332,6 +370,7 @@ impl Parser {
         let type_params = self.type_params();
         let params = self.params();
         let ret = self.ret_type();
+        let effects = self.effects_clause();
         let body = self.block();
         let where_ = self.where_block();
         FnDecl {
@@ -339,9 +378,59 @@ impl Parser {
             type_params,
             params,
             ret,
+            effects,
             body,
             where_,
         }
+    }
+
+    fn protocol_decl(&mut self) -> Option<crate::ast::ProtocolDecl> {
+        self.bump();
+        let name = self.ident("a protocol name");
+        if !matches!(self.kind(), TokenKind::LBrace(_)) {
+            self.expected("`{` before the protocol method");
+            return None;
+        }
+        self.bump();
+        if !self.eat_kw(Keyword::Harness) {
+            self.expected("one harness declaration in the protocol");
+            return None;
+        }
+        let method = self.ident("a protocol method name");
+        let params = self.params();
+        let Some(ret) = self.ret_type() else {
+            self.expected("a protocol return type");
+            return None;
+        };
+        self.eat_semi();
+        if !self.expect(&TokenKind::RBrace, "`}` after the single protocol method") {
+            return None;
+        }
+        Some(crate::ast::ProtocolDecl {
+            name,
+            method,
+            params,
+            ret,
+        })
+    }
+
+    fn slot_decl(&mut self) -> Option<crate::ast::SlotDecl> {
+        self.bump();
+        let name = self.ident("a slot name");
+        self.expect(&TokenKind::Colon, "`:`");
+        if !matches!(self.kind(), TokenKind::Ident(word) if word == "protocol") {
+            self.expected("`protocol`");
+            return None;
+        }
+        self.bump();
+        let protocol = self.ident("a protocol name");
+        self.expect(&TokenKind::Eq, "`=`");
+        let default = self.name_path(None, "a default harness");
+        Some(crate::ast::SlotDecl {
+            name,
+            protocol,
+            default,
+        })
     }
 
     /// `harness name(…) …`, or `tool name(…) …` (`tool`: a Ratio tool, R-HL/S1).
@@ -354,6 +443,7 @@ impl Parser {
         });
         let params = self.params();
         let ret = self.ret_type();
+        let effects = self.effects_clause();
         let config = if self.eat_kw(Keyword::With) {
             Some(self.record_lit())
         } else {
@@ -365,11 +455,27 @@ impl Parser {
             name,
             params,
             ret,
+            effects,
             config,
             body,
             where_,
             tool,
         }
+    }
+
+    /// `effects: class` after a `fn`'s or a harness's return type (R-RT/EFFECT, chapter 03
+    /// "Effect classes"). `effects` is a name the parser reads by its text when a `:` follows
+    /// it there, so it is not reserved; any class name parses and the checker refuses every
+    /// name but `model` (`C0066`).
+    fn effects_clause(&mut self) -> Option<Ident> {
+        let at_clause = matches!(self.kind(), TokenKind::Ident(word) if word == "effects")
+            && matches!(self.nth(1), TokenKind::Colon);
+        if !at_clause {
+            return None;
+        }
+        self.bump();
+        self.bump();
+        Some(self.ident("an effect class (`model`)"))
     }
 
     /// `where { let …; … }` after an item's body. The token reader makes `where` a

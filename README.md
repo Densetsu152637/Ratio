@@ -122,7 +122,7 @@ the names, is deferred until the user's account is set up for it.
 
 ```toml
 [dependencies]
-ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.8.0" }
+ratio-lang = { git = "https://github.com/Densetsu152637/Ratio", tag = "v0.9.0" }
 ```
 
 ```rust
@@ -144,4 +144,4 @@ exist.
 
 ## Licence
 
-MIT; see [LICENSE](LICENSE).
+MIT + No AI License; see [LICENSE](LICENSE).

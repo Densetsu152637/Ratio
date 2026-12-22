@@ -9,14 +9,14 @@ publish = false
 description = "Ratio's core interpreter (stage 6): the prepared form, values with secrecy labels, and the evaluator of the pure language"
 
 [features]
+# Opt-in end-to-end test-only checked-token prototype.
+r6-token-pilot = ["ratio-ir/r6-token-pilot", "ratio-check/r6-token-pilot"]
 # The host contract suite (`ratio_eval::host_tests`), for hosts in other crates to run.
 host-tests = []
 
 [dependencies]
-ratio-ir = { path = "../ratio-ir", version = "0.8.0" }
-ratio-check = { path = "../ratio-check", version = "0.8.0" }
-
-[dev-dependencies]
+ratio-ir = { path = "../ratio-ir", version = "0.9.0" }
+ratio-check = { path = "../ratio-check", version = "0.9.0" }
 ratio-syntax.workspace = true
 ratio-names.workspace = true
 

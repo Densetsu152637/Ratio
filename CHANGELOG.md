@@ -3,6 +3,143 @@
 Notable changes to the `ratio-lang` crates. Each slice's details are in `spec/README.md`
 (the draft notes) and the crates' READMEs.
 
+## 0.9.0
+
+Spec draft 0.54. This minor release includes source changes at the `Host` boundary.
+
+- Ratio 0.9.0 and later are released under the MIT + No AI License (`LicenseRef-MIT-No-AI`):
+  the MIT terms plus a condition that excludes AI vendors and use of the code to train or develop
+  AI models. See [LICENSE](LICENSE). Releases before 0.9.0 stay under the MIT licence.
+- `HOST_API_VERSION` goes from 8 to 9. Update compile-time version assertions and request
+  handling for the combined contract: opt-in typed agent reports through
+  `Host::offers_typed_agent_reports`, ordered prompt image parts and image-aware host methods,
+  and dedicated refinement operations with read-only evidence hooks. Hosts enable only the
+  optional capabilities they implement.
+- `TAPE_VERSION` stays 10 and `IR_VERSION` stays 2. Resume uses verified version 10 prefixes.
+  The format versions stay fixed while changed programs or charging rules can require
+  recapturing recordings.
+
+### Added
+
+- The static effect class `model` (R-RT/EFFECT #92, spec draft 0.52): `fn f(…) -> T effects: model`
+  and `harness h(…) -> T effects: model with { … }`. The checker allows such a body, and
+  everything it uses, only the model calls of `model` and `think` (not `think.clarify`,
+  `think.formalise` or `model.loop`), the engine reads `retry`, `cancelled`, `budget_left` and
+  `spent`, and pure computation; it refuses every other effect (`session.stream`,
+  `memory.remember`, `state` writes, `think.clarify` and `agents.spawn` among them), a parameter
+  that holds a function or a harness, a harness value call and any class but `model` (`C0066`).
+  `Checked::effect_class` exposes each `fn`'s and harness's class (`EffectClass`). Additive: no
+  existing program, IR hash, tape or host field changes; a thought's output stays model-derived
+  for `C0039` and `C0053`, and obligations apply to it unchanged.
+- `think.loop_guard(n, k)` (R-RT/LOOPV #93): a pure built-in that returns the function for
+  `model.stream`'s `until` and holds when the trailing n-gram of the text so far has reached
+  `k` occurrences. Its detector is defined in `spec/06-stdlib/think.md`.
+- `std:workflow` offers bounded `parallel`, per-item `pipeline`, `loop_until_dry`, structured
+  workflow events, and patterns for adversarial verification, judge panels, completeness
+  critics, and multimodal sweeps. `RunOpts` narrows tools, permissions, and visible context.
+  The merge example checks that the critic verdict belongs to the task being merged.
+  `workflow.run` without explicit values limits a run to 8 agents at once, 64 agent starts,
+  2,000,000 tokens and 4 hours. An explicit value can lower or raise a limit, within the
+  enclosing run's budget. Two limits need the host: `agents.spawn` tasks that nothing is waiting
+  for can exceed 8 at once, and subagent tokens count only when the host charges them to the
+  run's budget. (WF-R/CORE #116, WF-R/GUARD #118, WF-R/DEFAULTS #129)
+- `agents.spawn_as`, `agents.join_as`, and `agents.delegate_as` yield schema-checked reports
+  with bounded repair attempts and tape replay. The portable `agents.delegate_report`
+  path extracts a report from a plain delegation reply. (WF-R/REPORT #104)
+- Ordered image attachments can accompany text in prompts. Ratio checks that the selected
+  host and model support images, gates attachment scope, bounds payloads, and records
+  replay-safe image digests. (R-VISION #111)
+- Ratio streams version 10 recordings to a durable sink, with the header first and each blob
+  before its first reference. On a sink rejection during recording, the turn continues in memory
+  and loses journal resumability. Resume preflight checks the prefix, reports open calls, and
+  counts downtime against the wall cap. `TapeHost::resume` consumes the prefix before releasing
+  live effects, appends a single `resume` event, and continues the journal. It preserves
+  scheduling and cancellation decisions, restores active deadlines, and keeps completed drains'
+  recorded charges and discarded replies.
+  Unreachable prefixes fail before the switch. The resolver can supply an interrupted call's
+  answer or permit a retry. By default, Ratio retries model generation, streams, embeddings,
+  counts, and local abortable tools; uncertain chat, engine operations, and remote or draining
+  tool calls generally raise an interrupted `ToolFailed`. A cancelled open call stays cancelled,
+  and a complete tape uses strict replay. Calls cut partway through admission retry without
+  consulting the resolver. Outstanding holds are charged before readmission, never-issued work
+  can retry, and uncertain issued calls fail when no safe resolution is available. Pending user
+  requests are asked live. Reusing recorded approvals or declassifications requires resolver
+  confirmation. (R-27/S2, R-27/S3, R-27/S4, R-27/S5 #106)
+- `ratio test` resumes sampled tape prefixes with synthetic fixture state and checks joined replay
+  and a second restart. (R-27/S6 #114)
+- Trusted patch checks validate canonical candidates against the trusted configuration.
+  Ordered check summaries flag instruction text changes when edited text may serve as
+  instructions. (R-HL/R2 #100, #112)
+- Typed tune declarations and closure-bound overlays let hosts validate and pin integer, string,
+  enum, and bounded-list overrides. Evolvable tunes require a package canary, and checker
+  diagnostic `C0067` covers invalid ranges, defaults, and protected uses. (R-HL/S2 #99)
+- Harness protocols and delegation slots let a package with a canary declare a checked default
+  harness and select a signature-compatible public or independently checked authored
+  replacement. Authored replacements are pinned by closure hash and run under their own
+  package tier and scope. Slot calls return untrusted text, and authored replacements cannot
+  add model tools. (R-HL/R3 #101)
+- Session-scoped harness proposal tools create reviewable candidates without changing live
+  harnesses, registry entries, or active pins. A plain-text review shows the changed source of a
+  patch or the source of a tool, and says what its behavioral diff does not cover. Candidate IDs
+  depend on a host key and the candidate's content, so an ID recorded before a resume never
+  names a different candidate. (R-HL/S3 #115)
+- The [pinned suite API](docs/pinned-suite.md) supports reproducible candidate evaluation.
+  Opt-in `meta.evaluate(candidate)` reports held-out aggregates for a session-authorized
+  candidate. Recovery of an issued evaluation requires its original result. (R-HL/S5 #110)
+- `ratio diff` compares checked harness revisions and pinned tuning overlays. Its JSON report
+  lists instruction changes first and flags changes to invariants or obligations. (R-HL/M6 #109)
+- `model.generate_as::<T>(..., refine: {...})` generates free fields first and constrains selected
+  commitments to their accepted values or replacements supported by visible evidence. A supporting
+  backend enforces the locked schema and zero thinking cap. Replay verifies recorded results,
+  and interrupted private calls without recorded results fail without issuing again. (R-HL/S9 #107)
+- An opt-in R6 checker pilot provides a test-only executable proof for checking write and edit
+  arguments. Production lowering remains closed, and conformance checks pin the pilot signatures
+  and effects separately from the public built-ins. (R-HL/R6-TOKEN #105,
+  R-HL/R6-TOKEN/CONFORMANCE #119)
+- `ratio lint` warns when a model-stated value decides an acceptance gate. Packages can configure
+  or suppress the advisory finding. (R-L/late #121)
+- Hosted Linux CI attaches reviewable patches for failed frontend, lowering, diagnostics, and
+  guard snapshot checks. (HOSTED-SNAPSHOT #103)
+
+### Changed
+
+- Ordinary node PRs into a release train can use quick CI. Aggregate, release, and
+  security-sensitive changes use the full checks. (TRAIN-CI #98)
+
+### Fixed
+
+- `think.loop_guard` bounds work per call with incremental word scanning and an exact KMP
+  fallback. Pre-release recordings may need recapture and budget adjustment. (R-RT/LOOPV #108)
+- Multi-batch embeddings reserve budget together, so a failed batch cannot wake its own retry.
+  Embeddings that cannot fit their own batches report a budget refusal when no other reservation
+  can make room. (R-27/F1 #113)
+- The resume cancellation test waits for the scripted child to enter before firing
+  cancellation. (R-27/CANCEL-CLOCK #123)
+- Regression coverage verifies that replay preserves a host's `Unsupported` response to
+  commitments and enforces commitment scope when that host declines the operations. (R-HL/S8 #102)
+- The checker tracks harness obligations through function values. Model calls use the host's
+  selected settings, replies can request only tools offered to that call, and prompt framing
+  handles more Unicode variations in section names. (S9-SOUNDNESS #120)
+
+### Docs
+
+- Issue forms and the PR template describe bug reports, node PRs, and release-train validation.
+  (DCT-TEMPLATES #95)
+- Workflow replay guidance explains which journal evidence lets a run rejoin an agent and how
+  unresolved issued calls are handled. (WF-R/RESUME #117)
+
+### Known limits
+
+- Replaying a suite scored with `"self"` drops its `eval.score` results, so the replayed report differs. (#50)
+- A compactor's further model calls, their tokens and their cost are not charged to run budgets. (#73)
+- `meta.evaluate` returns exact aggregate step counts, a wider channel out of the held-out split than a verdict needs. (#124)
+- A `meta.evaluate` result does not keep the evaluation's evidence, so it does not show a failed canary. (#125)
+- A host cannot cancel a running pinned-suite evaluation. (#126)
+- A candidate session does not limit refused proposals or reserve room for each kind of proposal. (#127)
+- The number of held-out verdicts one session can read is not limited. (#128)
+- The behavioral diff does not cover changes to `system_append`. (#130)
+- A candidate review does not name its target and base hash; hosts must show, store and bind them. (#131)
+
 ## 0.8.0
 
 Spec drafts 0.48 to 0.53. A minor version, with breaking changes for hosts:

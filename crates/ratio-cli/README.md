@@ -18,16 +18,22 @@ cargo run -p ratio-cli -- check harness.ratio      # without installing
 
 ```text
 ratio check [--json] <path>...  Check .ratio packages: parse, names, types and taint
+ratio lint [options] <path>...  Lint packages; `ratio help lint` lists options
+ratio lint --explain model_stated_gate
+                                Explain the model_stated_gate rule
 ratio test [options] <path> | --std <folder or name>
                                 Run a package's `test` blocks against the testing host
 ratio eval [options] <suite.json>
                                 Run a scored suite against scripted replies or tapes
+ratio diff <base> <candidate>   Compare checked versions of the same package
+ratio diff <base> --overlay <overlay.json>
+                                Review tuning changes against the pinned base
 ratio help [<command>]          Show this help, or a command's
 ratio --version                 Show the ratio-lang version, spec draft and stage
 ```
 
 `ratio --version` prints `ratio <ratio-lang version> (spec draft <SPEC_DRAFT>, stage <STAGE>)`.
-`ratio lint` (stage L) and `ratio run` (a later stage) are reserved: they say so and exit 2.
+`ratio lint` (stage L) checks clean packages for lint findings. Use `ratio help lint` for options, including `--list` to show rules and `--explain <name|code>` to show one rule. `ratio run` is reserved for a later stage.
 
 ### `ratio test` and `ratio eval`
 
@@ -36,6 +42,29 @@ ratio --version                 Show the ratio-lang version, spec draft and stag
 scored suite through `ratio::suite` and compares it with a baseline report. Both are described
 in [docs/testing.md](../../docs/testing.md); `ratio help test` and `ratio help eval` list their
 options. `tests/cli.rs` runs `conformance/tests/` and `conformance/suites/` through the binary.
+
+### `ratio diff`
+
+Pass two package paths with the same package name, such as
+`ratio diff before/app after/app`. To review a tuning overlay, pass the base package
+and a JSON document containing `package`, `base_closure_hash`, and `values`. The
+command checks and lowers the package inputs, and validates overlays against the
+compiled base.
+
+Standard output contains one JSON object. The `groups` array always contains
+`instruction_text`, `effects`, `tools`, `prompts`, `budgets`, and
+`protected_regions` in that order. Each has a `kind`, a `flagged` boolean,
+and `removed` and `added` arrays. Every candidate-controlled value is a
+`{"untrusted":true,"text":"..."}` object. Render its text literally. The
+`tuning` array holds effective overlay changes with tagged `name`, `before`,
+and `after` values. The report includes `empty` and
+`protected_regions_touched` booleans. Use the latter to identify changes to
+invariants or obligations for review. A candidate eligible for promotion must
+leave those regions unchanged.
+
+Exit status 0 means the comparison succeeded, even when it found changes.
+Status 1 means the comparison was refused. Status 2 indicates usage or I/O
+failure. The command performs static review and does not run the harness.
 
 ### `ratio check`
 

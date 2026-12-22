@@ -22,6 +22,30 @@ type's JSON Schema and type digest. Stage 6 adds the Core IR of
 `ratio::interp` (`ratio::prepare`, `ratio::evaluate`, `ratio::Value` with its secrecy `Labels`,
 `ratio::Limits`; a host builds a `Json` value from JSON text with `ratio::Value::json_from_str(text,
 labels)`, by `json.parse`'s limits, untrusted as every `Json` is, with the secrecy labels it gives).
+
+## Harness change review
+
+`ratio::behavioral_diff::behavioral_diff` compares checked versions using the Core IR and the
+package check summaries. It returns six groups in display order, with changed system and
+instruction sections first. Prompt and other candidate-controlled text carries an untrusted tag
+for literal rendering. The report uses static fragments, so computed values are represented by
+their expressions. Rules for accepting a patch remain the responsibility of the promotion caller.
+`overlay_diff` accepts an S2 overlay loaded against the checked version's exact closure. It
+reports overrides that differ from the declared defaults in `tuning`. Direct uses of those
+values in lowered prompt expressions also appear in the prompts group.
+
+```rust
+use ratio::behavioral_diff::{BehavioralDiff, Version, overlay_diff};
+use ratio::overlay::Overlay;
+
+fn review_overlay(base: Version<'_>, document: &str) -> Option<BehavioralDiff> {
+    let overlay = Overlay::load(base.program, document).ok()?;
+    overlay_diff(base, &overlay)
+}
+```
+
+## Additional stages
+
 Stage 7 adds the `text` and `re` built-ins and the offload pool
 (`ratio::interp::Pool`, `Evaluation::offload_to`). It also names the specification draft
 (`SPEC_DRAFT`), the stage reached (`STAGE`) and its own version (`VERSION`, which `ratio
@@ -123,10 +147,23 @@ Host API 6 (R-TC) carries the hard thinking cap: `ModelRequest::thinking_cap` an
 backend can enforce one); a backend that cannot gets a once-per-site `log.warn`. `HOST_API_VERSION`
 6; `TAPE_VERSION` stays 10 (a version 10 tape is unchanged by the cap). Spec draft 0.49.
 
+Host API 9 adds opt-in typed agent reports and ordered image attachments. A host advertises
+`offers_typed_agent_reports` for report operations and `supports_images` for each model
+that accepts images through the image-specific generation, stream, chat and exact count
+methods. The facade exports `ratio::Image` for hosts working with the typed attachments.
+
 Host API 8 (R-HL/S8) carries the `commitments` operations: `OpFamily::Commitments`, a frame's
 commitment keys (`Scope::commitments`, checked by `check_within`), and requests carrying the keys
 the interpreter derived; a host's store keeps chapter 06's rules (append-only, one owner per
 decision key, compare and set), with `ratio_eval::commitments::store::Store` as the reference.
+
+Host API 9 (R-HL/S9) adds dedicated host hooks for commitment refinement. `Host::operate_refinement`
+is default-deny and is the only route for the private refinement operations; they never fall
+through to generic `Host::operate`. The read-only `refinement_snapshot` and
+`verify_refinement_commit` hooks are also default-deny. A supporting host binds evidence to its
+own turn, frame and exact effect, revalidates the receipt and target keys, and journals an atomic
+compare-and-set result before reporting success. `TAPE_VERSION` stays 10. No experiment or model
+training is implied by this API.
 
 Host API 7 (R-HL/S1) carries Ratio tools, harnesses declared with `tool` that a model calls as
 tools: `ChatRequest::ratio_tools` (each a `RatioTool`: name `ratio__<package>__<tool>`,
@@ -144,6 +181,13 @@ checker enforces dominance, pinned arguments and no handler (`C0061`, `C0062`), 
 gates (`C0063`) and the `canary` field (`C0064`), and exposes each package's hashed guarantees
 (`Checked::guarantees`, compared with `ratio_check::weakenings`) and its verdict
 (`Checked::verdicts`). No host or tape change.
+
+The static effect class `model` (R-RT/EFFECT, spec draft 0.52) lets a `fn` or harness declare
+`effects: model`: the checker then allows its body, and everything it uses, only model calls,
+a few engine reads and pure computation (`C0066` for anything else, `session.stream`,
+`memory.remember`, `state` writes, `think.clarify` and `agents.spawn` among it), and exposes the
+class (`Checked::effect_class`) for gates that need a model-only thought. Additive: no IR, tape or
+host change.
 
 Slice S adds the section sugar, the `priority n` clause and the `examples` section, with the
 parse code `P0014` and the checker code `C0059` (both provisional), and the `include-inline`

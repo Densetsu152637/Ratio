@@ -108,6 +108,8 @@ impl Checker<'_> {
             ItemKind::Import(_)
             | ItemKind::Type(_)
             | ItemKind::Enum(_)
+            | ItemKind::Protocol(_)
+            | ItemKind::Slot(_)
             | ItemKind::Obligation(_) => {}
         }
     }
@@ -150,15 +152,7 @@ impl Checker<'_> {
             .entry(r)
             .or_default()
             .extend(log.calls.iter().copied());
-        let into = &mut b.log;
-        into.direct.extend(log.direct);
-        into.calls.extend(log.calls);
-        into.consts.extend(log.consts);
-        into.values.extend(log.values);
-        into.state_writes.extend(log.state_writes);
-        into.harnesses.extend(log.harnesses);
-        into.in_branch.extend(log.in_branch);
-        into.in_until.extend(log.in_until);
+        b.log.absorb(log);
     }
 
     pub(crate) fn fn_sig(&self, r: ItemRef) -> Option<Rc<FnSig>> {
@@ -257,9 +251,23 @@ impl Checker<'_> {
         let ty = match &decl.ty {
             Some(t) => {
                 let t = self.lower_type(r.origin, &[], t);
-                self.set_sig(r, ItemSig::Const(Lazy::Done(t)));
+                let exposed = if decl.tune.as_ref().is_some_and(|tune| tune.evolvable)
+                    && (t == TypeId::STR
+                        || matches!(self.types.get(t), Ty::List(item) if *item == TypeId::STR))
+                {
+                    self.types.untrusted(t)
+                } else {
+                    t
+                };
+                self.set_sig(r, ItemSig::Const(Lazy::Done(exposed)));
                 self.expect(&mut b, &decl.value, t);
-                t
+                if let Some(element) = crate::tune::range_element(decl, t, &self.types)
+                    && let Some(tune) = &decl.tune
+                {
+                    let expected = self.types.list(element);
+                    self.expect(&mut b, &tune.range, expected);
+                }
+                exposed
             }
             None => self.expr(&mut b, &decl.value, None),
         };
@@ -314,6 +322,11 @@ impl Checker<'_> {
     /// (`declared`) that writes `context: main`, the configuration of an entry's own frame, and
     /// never beside `system` there (`C0046`).
     pub(crate) fn config_rules(&mut self, b: &Body, config: &ast::RecordLit, declared: bool) {
+        if !declared {
+            self.table(b.module)
+                .inline_configs
+                .insert(Key::from(config.span), config.clone());
+        }
         self.dialect_config(b, config);
         for f in &config.fields {
             if let ast::FieldInit::Spread(x) = f {

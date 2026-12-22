@@ -10,6 +10,7 @@ use crate::diag::Code;
 use crate::tables::{ArgSource, CallInfo, ItemRef, Key, Origin, Res};
 use crate::types::{Bound, ParamId, Ty, TypeId};
 
+use super::refinement::RefineKind;
 use super::{carries_data, first_literal, plain_questions};
 
 /// A call of a declared function, as `call_sig` takes it: where it is written, what it calls
@@ -52,6 +53,16 @@ impl Checker<'_> {
     /// A call of a declared function: its type arguments, the placing and checking of its
     /// arguments, the rules of its attributes, and its result.
     pub(super) fn call_sig(&mut self, b: &mut Body, site: &CallSite<'_>) -> TypeId {
+        self.call_sig_with_refinement(b, site, None)
+    }
+
+    /// Check an ordinary or internally specialized call using the same signature policies.
+    pub(super) fn call_sig_with_refinement(
+        &mut self,
+        b: &mut Body,
+        site: &CallSite<'_>,
+        selected: Option<&[(String, RefineKind)]>,
+    ) -> TypeId {
         let CallSite {
             span, r, sig, args, ..
         } = *site;
@@ -72,9 +83,12 @@ impl Checker<'_> {
             .iter()
             .map(|p| self.types.substitute(p.ty, &pairs))
             .collect();
-        let ret = match (sig.kind, r) {
-            (FnKind::Prompt, Some(r)) => self.prompt_type(r, span),
-            _ => self.types.substitute(sig.ret, &pairs),
+        let ret = match self.call_return_type(site, &pairs, selected) {
+            Ok(result) => result,
+            Err((code, message)) => {
+                self.report(b.origin(), code, span, message);
+                return TypeId::ERROR;
+            }
         };
         // Which argument fills which parameter.
         let (slots, unplaced) = self.place_args(b, site, name, params.len());
@@ -103,25 +117,7 @@ impl Checker<'_> {
         self.std_rules(b, site, &callee, &targs, &slots);
         self.answer_rules(b, site, &callee, &slots, &mut result);
         self.argument_rules(b, site, name, &slots);
-        let given: Vec<(&str, bool)> = sig
-            .params
-            .iter()
-            .zip(&slots)
-            .map(|(p, s)| {
-                (
-                    p.name.as_str(),
-                    matches!(s, Some(ArgSource::Arg(_) | ArgSource::Receiver)),
-                )
-            })
-            .collect();
-        self.dialect_call(
-            b.origin(),
-            r,
-            callee.std_name.as_ref().map(|(m, n)| (*m, n.as_str())),
-            &given,
-            result,
-            span,
-        );
+        self.call_dialect_rules(b, site, &callee, &slots, result);
         if traits.loads {
             self.loads_rule(b, site, name, &slots, &targs);
         }
@@ -151,6 +147,57 @@ impl Checker<'_> {
             self.log_use(b, r, sig, span, "calling");
         }
         result
+    }
+
+    fn call_return_type(
+        &mut self,
+        site: &CallSite<'_>,
+        pairs: &[(ParamId, TypeId)],
+        selected: Option<&[(String, RefineKind)]>,
+    ) -> Result<TypeId, (Code, String)> {
+        if let Some(selected) = selected {
+            let Some(&(_, base)) = pairs.first() else {
+                return Err((
+                    Code::NoSignature,
+                    "refined structured generation requires a schema type parameter".to_owned(),
+                ));
+            };
+            return self.refined_result(base, selected);
+        }
+        Ok(match (site.sig.kind, site.r) {
+            (FnKind::Prompt, Some(r)) => self.prompt_type(r, site.span),
+            _ => self.types.substitute(site.sig.ret, pairs),
+        })
+    }
+
+    fn call_dialect_rules(
+        &mut self,
+        b: &Body,
+        site: &CallSite<'_>,
+        callee: &Callee,
+        slots: &[Option<ArgSource>],
+        result: TypeId,
+    ) {
+        let given: Vec<(&str, bool)> = site
+            .sig
+            .params
+            .iter()
+            .zip(slots)
+            .map(|(p, s)| {
+                (
+                    p.name.as_str(),
+                    matches!(s, Some(ArgSource::Arg(_) | ArgSource::Receiver)),
+                )
+            })
+            .collect();
+        self.dialect_call(
+            b.origin(),
+            site.r,
+            callee.std_name.as_ref().map(|(m, n)| (*m, n.as_str())),
+            &given,
+            result,
+            site.span,
+        );
     }
 
     /// A write of package state: a `@state` built-in that is not `@local` (only `state.get`
@@ -415,7 +462,7 @@ impl Checker<'_> {
                 self.table_of(b.module).res.get(&Key::from(value.span)),
                 Some(Res::Item(_))
             );
-            if !is_closure(value) && !named {
+            if !is_closure(value) && !named && !self.is_loop_guard_call(b, value) {
                 self.report(
                     b.origin(),
                     Code::EffectfulCallback,
@@ -427,6 +474,19 @@ impl Checker<'_> {
         }
         b.branch -= u32::from(in_branch);
         got
+    }
+
+    /// Whether `value` is a call of `think.loop_guard`, a pure built-in whose function has no
+    /// effects to check (R-RT/LOOPV).
+    fn is_loop_guard_call(&self, b: &Body, value: &Expr) -> bool {
+        let ExprKind::Call { callee, .. } = &value.kind else {
+            return false;
+        };
+        let Some(Res::Item(r)) = self.table_of(b.module).res.get(&Key::from(callee.span)) else {
+            return false;
+        };
+        matches!(r.origin, Origin::Std(s) if self.std[s].name == "think")
+            && item_name(&self.item(*r).kind).is_some_and(|i| i.name == "loop_guard")
     }
 
     /// `C0010`: the parameters without a default that no argument fills.
@@ -512,6 +572,16 @@ impl Checker<'_> {
             let pname = self.types.param_def(*p).name.clone();
             if traits.schema.contains(&pname) {
                 self.require_schema(b, t, span, &format!("`{name}`'s type argument `{pname}`"));
+                if matches!(callee.std_name.as_ref(), Some(("agents", name)) if matches!(name.as_str(), "spawn_as" | "join_as" | "delegate_as" | "delegate_report"))
+                    && self.types.secret_inside(t)
+                {
+                    self.report(
+                        origin,
+                        Code::ToolDecl,
+                        span,
+                        "a subagent report type cannot hold a `Secret`".to_owned(),
+                    );
+                }
             }
         }
     }

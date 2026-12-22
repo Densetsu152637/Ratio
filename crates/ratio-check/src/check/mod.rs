@@ -29,6 +29,7 @@ use crate::types::{EnumId, ParamId, TypeId, Types};
 mod declare;
 mod lower;
 mod names;
+mod slots;
 
 /// A parsed built-in source and its names.
 pub(crate) struct StdModule {
@@ -111,6 +112,8 @@ pub(crate) fn item_name(kind: &ItemKind) -> Option<&Ident> {
         ItemKind::Enum(d) => Some(&d.name),
         ItemKind::Const(d) => Some(&d.name),
         ItemKind::Fn(d) => Some(&d.name),
+        ItemKind::Protocol(d) => Some(&d.name),
+        ItemKind::Slot(d) => Some(&d.name),
         ItemKind::Harness(d) => Some(&d.name),
         ItemKind::Prompt(d) => Some(&d.name),
         ItemKind::Import(_) | ItemKind::State(_) | ItemKind::Test(_) | ItemKind::Obligation(_) => {
@@ -216,6 +219,8 @@ pub(crate) struct Checker<'a> {
     /// reference in `configs`.
     pub(crate) logs: HashMap<ItemRef, EffectLog>,
     pub(crate) config_logs: HashMap<ItemRef, EffectLog>,
+    /// The static effect class of each `fn` and harness (chapter 03, "Effect classes").
+    pub(crate) effect_classes: HashMap<(ModuleId, usize), crate::EffectClass>,
     /// The user functions and prompts each item's `where` bindings call (slice F): refused
     /// when impure, as in a constant.
     pub(crate) where_calls: HashMap<ItemRef, Vec<(ItemRef, Span)>>,
@@ -240,6 +245,7 @@ pub(crate) struct Checker<'a> {
     pub(crate) derived_exprs: std::collections::HashSet<(usize, crate::tables::Key)>,
     /// Each package's guarantees (R-HL/R6).
     pub(crate) guarantees: Vec<crate::obligation::Guarantee>,
+    pub(crate) slot_tune_rules: Option<crate::obligation::SlotTuneRules>,
     /// Each package's obligation verdict (R-HL/R6).
     pub(crate) verdicts: Vec<crate::obligation::Verdict>,
 }
@@ -283,6 +289,7 @@ impl<'a> Checker<'a> {
             tool_offers: Vec::new(),
             logs: HashMap::new(),
             config_logs: HashMap::new(),
+            effect_classes: HashMap::new(),
             where_calls: HashMap::new(),
             prompt_types: HashMap::new(),
             state_types: HashMap::new(),
@@ -293,6 +300,7 @@ impl<'a> Checker<'a> {
             stated_budget: None,
             derived_exprs: std::collections::HashSet::new(),
             guarantees: Vec::new(),
+            slot_tune_rules: None,
             verdicts: Vec::new(),
         }
     }

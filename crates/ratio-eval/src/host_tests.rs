@@ -684,6 +684,7 @@ fn secret_model_request(model: ModelRef) -> ModelRequest {
                 parts: vec![crate::prompt::Part {
                     section: "data",
                     text: "the key is".to_owned(),
+                    image: None,
                     trusted: false,
                     labels: crate::labels::Labels::source(0),
                 }],
@@ -960,6 +961,7 @@ fn plain_request(model: ModelRef, schema: Option<&str>, require_schema: bool) ->
                 parts: vec![crate::prompt::Part {
                     section: "instruct",
                     text: "Answer.".to_owned(),
+                    image: None,
                     trusted: true,
                     labels: crate::labels::Labels::NONE,
                 }],

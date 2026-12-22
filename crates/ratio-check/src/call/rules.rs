@@ -355,6 +355,11 @@ impl Checker<'_> {
                 Code::QuoteUnchecked,
                 "a memoised value may be restored from a tape, which cannot check a `Quote`",
             ),
+            ("agents", "spawn_as" | "join_as" | "delegate_as" | "delegate_report") => (
+                "T",
+                Code::QuoteNoEvidence,
+                "a subagent report cannot supply the evidence needed to check a `Quote`",
+            ),
             ("model", "chat_as") => (
                 "T",
                 Code::QuoteNoEvidence,

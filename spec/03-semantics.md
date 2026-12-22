@@ -7,7 +7,7 @@
 | Unit | `()` | The value of statements and of blocks ending in one |
 | Scalars | `Bool`, `Int`, `Float`, `Duration`, `Money` | `Int` is 64-bit signed, overflow raises `Invalid`; `Duration` is whole microseconds (a literal is a whole number of its unit, converted to microseconds and range-checked there, chapter 02); `Money` is exact to 1e-6 USD |
 | Text | `Str`, `UserText`, `Brief`, `Untrusted<Str>` | Unicode scalar values; indexes and lengths count characters, not bytes. `UserText` and `Brief` are text with a known origin (below) |
-| Images | `Image` | `{ mime, width, height }` plus bytes, opaque to programs; from attachments and `tools.browser_screenshot`; always untrusted |
+| Images | `Image` | Opaque `{ mime, width, height }` plus bytes from accepted attachments and browser screenshots; always untrusted. Only PNG and JPEG image values are accepted, with at most 4 MiB of bytes, 4,096 pixels on either side, and 8,388,608 pixels total. Programs can pass images to typed prompt/model operations but cannot inspect or construct pixel bytes or encode them through generic JSON. |
 | Options | `T?` | `none` or a `T`; `T??` is `T?` |
 | Lists | `[T]` | Persistent vectors; indexing out of range raises `Invalid` (use `list.get` for `T?`) |
 | Tuples | `(A, B, …)` | Fixed arity, at most 8 |
@@ -670,8 +670,9 @@ captures variables **by value at the moment it is created**, and cannot assign t
 `var` (a checker error).
 
 **Functions.** `fn` declarations are pure functions over values unless they call effectful
-built-ins or harnesses; there is no effect annotation. Recursion is allowed and bounded by the
-call-depth, step and frame-depth limits (chapter 07).
+built-ins or harnesses; purity is computed over the call graph, never declared. The one effect
+annotation, `effects: model`, is additive and only restricts a body (see *Effect classes*).
+Recursion is allowed and bounded by the call-depth, step and frame-depth limits (chapter 07).
 
 **Options.** `x?.f` is `none` if `x` is `none`; `x ?? d` supplies a default. Reading an absent
 optional record field gives `none`.
@@ -683,6 +684,58 @@ option type `T?`, the pattern is matched against the unwrapped `T`, and the cond
 is matched against `e` directly and may be refutable (`if let Denied { by } = e.kind { … }`). A
 pattern of option type itself (`if let none = x`) is matched against `e` without unwrapping.
 Bindings are in scope in the first block only.
+
+## Effect classes
+
+A `fn` or a harness may declare a **static effect class** after its return type (chapter 02,
+`effects_clause`; R-RT/EFFECT). There is one class, `model`:
+
+```ratio
+fn restate(q: Untrusted<Str>) -> Untrusted<Str> effects: model {
+  think.step_back(q)
+}
+
+harness thought(q: Untrusted<Str>) -> Untrusted<Str>
+  effects: model
+  with { tools: [], permissions: { mode: plan }, context: fresh }
+{
+  think.revise(q, think.critique(q, "Correct and complete."))
+}
+```
+
+A body of the class `model`, and everything it uses, may make **only model effects**. The
+checker allows, among effectful built-ins, exactly these: the model calls of `model` and `think`
+whose only declared effect kind is a model call, except `think.clarify` (it asks the person),
+`think.formalise` (its `via` may run an MCP tool) and `model.loop` (it runs tools); and the
+engine reads `retry`, `cancelled`, `budget_left` and `spent` of `control`. Pure computation is
+always allowed. Every other effectful built-in is refused (`C0066`), among them the effects a
+model-only frame's `tools: []` does not stop: `session.stream`, `memory.remember`, the writes of
+package state (`state.set`, `state.update`, `state.reset`), `think.clarify` and `agents.spawn`.
+The rule is an allow-list, so it fails closed: a built-in outside it, or one added later, is
+outside the class until the specification names it.
+
+What "uses" means follows purity's rule: effects are counted where a function value is made or
+named. A closure written in the body counts for the body (a `model.stream` callback included),
+and so does a function, prompt or harness the body calls or names, however deep, whether or not
+it declares a class. A value made elsewhere could reach the body only through a parameter, so a
+body of the class may not take a parameter whose type holds a function or a harness, and may not
+call a harness value (`C0066` for each). A class other than `model` is refused (`C0066`).
+For a transitive violation, the diagnostic names the callee and shows a bounded call trace.
+An abbreviated trace still represents an effect found through the full call graph.
+
+The class is **additive**. A program without the annotation is checked, lowered and run exactly
+as before, and the annotation changes nothing at run time: it adds no IR, tape or host field.
+The checker exposes each `fn`'s and harness's class (`model` only for a declared class whose
+check found nothing, every other one unrestricted), so a gate that needs a model-only thought
+(R-HL/S2's `tune`, through HL-PILOT/0) can test it; the class is checked statically and the
+frame (`tools: []`, plan mode, a fresh context) is still enforced by the engine (chapter 04,
+R10), independently of it.
+
+**No exemption, no new refusal (R-T5).** A thought's output is model-derived for the
+guarded-effect lint (`C0039`) and its trust-site form (`C0053`), as any model output is; every
+obligation a package declares over an effect kind applies to it unchanged (chapter 07,
+*Obligations and invariants*). The class restricts only what a body of the class does; nothing
+about where its result may flow.
 
 ## Control flow
 
