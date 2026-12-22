@@ -305,6 +305,18 @@ pub(crate) struct RangeData {
     _charge: Charge,
 }
 
+/// The text of a string, or of a JSON string.
+fn json_string(value: &Value) -> Option<&str> {
+    match &value.repr {
+        Repr::Str(s) => Some(s.as_str()),
+        Repr::Json(j) => match &j.node {
+            Json::Str(s) => Some(s.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// A JSON node; the labels of each node are on the [`Value`] that holds it.
 #[derive(Debug)]
 pub(crate) enum Json {
@@ -1152,6 +1164,22 @@ impl Value {
         let mut out = Vec::new();
         l.for_each(&mut |v| out.push(v.clone().with_labels(self.labels)));
         Some(out)
+    }
+
+    /// The members of a JSON object, in document order, each with its text when it is a
+    /// JSON string. `None` for any other value.
+    #[must_use]
+    pub fn json_members(&self) -> Option<Vec<(&str, Option<&str>)>> {
+        let Repr::Json(j) = &self.repr else {
+            return None;
+        };
+        let Json::Object(members) = &j.node else {
+            return None;
+        };
+        members
+            .iter()
+            .map(|(key, value)| Some((key.as_text()?, json_string(value))))
+            .collect()
     }
 
     /// The parts of a tuple, each with the tuple's own labels added.
