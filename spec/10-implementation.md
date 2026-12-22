@@ -237,7 +237,24 @@ arguments of engine built-ins (`context.new`'s `system`, `context.append_user`'s
 `context.fits`'s `extra`) as `Operation::rendered`, by parameter name, never among the
 arguments. The guard refuses (`Invalid`) any request that would still hand a host a `Prompt`
 value, in an argument or anywhere in the data of one. A request digest covers a rendered prompt
-by its canonical text.
+by its canonical text, including ordered image metadata when present.
+
+Host API version 9 adds ordered image attachments and opt-in typed agent reports. The tape
+format stays at version 10.
+
+### Image model operations (host API version 9)
+
+An image-capable host opts in for a resolved model through `supports_images(frame, model)`.
+The rendered user message includes typed image attachments in `Part.image`, in order among
+its text parts. The interpreter uses `generate_images`, `stream_images`, `chat_images`
+and `count_image_tokens` for image requests. Hosts default to `Unsupported`. They count
+all text and image input exactly, enforce the secrecy flag, and keep image payloads out of
+logs and tape data. A host that retains image parts in a conversation checks the selected
+model's capability and the conversation's secrecy again on later calls.
+
+The canonical rendered prompt carries each image's MIME type, dimensions and SHA-256
+digest in dispatch order. The canonical encoding of a text-only prompt stays the same.
+Chapter 05 describes limits, unsupported paths and the attachments required on replay.
 
 ### Streaming tape recording
 

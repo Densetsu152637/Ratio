@@ -77,6 +77,7 @@ pub fn render_plain(sections: &[Plain]) -> Result<Rendered, RenderError> {
         Part {
             section,
             text,
+            image: None,
             trusted,
             labels: Labels::NONE,
         }

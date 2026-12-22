@@ -12,7 +12,7 @@ use crate::builtins::{ReCache, Resume};
 use crate::commitments::refinement::{BEGIN, VerifiedBegin};
 use crate::error::{Class as ErrClass, Kind, RtError, raise};
 use crate::frame::stack::{FrameStack, Session};
-use crate::frame::{FrameCtx, FrameKind};
+use crate::frame::{FrameCtx, FrameKind, SeesItem};
 use crate::heap::Heap;
 use crate::labels::Labels;
 use crate::plist::Retired;
@@ -229,6 +229,19 @@ impl Machine {
             self.ctl.pop();
             let pending = self.pending.take();
             let builtin = pending.as_ref().map(|r| Arc::clone(&r.builtin));
+            let result = match pending.as_ref() {
+                Some(req)
+                    if &*req.builtin == "session.turn"
+                        && !self.frame().scope.sees.has(SeesItem::Attachments) =>
+                {
+                    result.and_then(|answer| {
+                        crate::args::hidden_turn_attachments(&self.heap, &answer)
+                            .map(|hidden| hidden.unwrap_or(answer))
+                            .map_err(|f| fault(&self.p, f, Labels::NONE, req.loc))
+                    })
+                }
+                _ => result,
+            };
             let result = match (pending, result) {
                 (Some(req), Ok(_)) if &*req.builtin == BEGIN => Err(raise(
                     &self.p,

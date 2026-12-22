@@ -11,11 +11,44 @@
 //! Model-written text never appears in an error's own words: the parameter names are the
 //! harness's, and each violation names a JSON pointer, whose segments are shortened and
 //! escaped (`json.decode`'s rules), and which a host still shows as untrusted.
+//!
+//! A host can already supply a `Turn` containing opaque image values. Argument admission
+//! controls when the entry receives those attachments.
+
+use std::sync::Arc;
 
 use crate::heap::Heap;
 use crate::labels::Labels;
-use crate::prepare::{Entry, Prepared};
+use crate::prepare::{Entry, PItemKind, Prepared};
 use crate::value::{Fault, Json, Repr, Value};
+
+/// Whether this prepared function is an actual `@turn` entry.
+pub(crate) fn is_turn_entry(p: &Prepared, func: u32) -> bool {
+    p.signatures.iter().any(|(&item, sig)| {
+        sig.entry.as_deref() == Some("turn")
+            && matches!(p.items.get(item as usize).map(|it| &it.kind),
+                Some(PItemKind::Func(candidate)) if *candidate == func)
+    })
+}
+
+/// A copy of the host's turn with an empty attachments list, if it needs changing.
+/// Preserve the original labels and other fields without inspecting attachment contents.
+pub(crate) fn hidden_turn_attachments(heap: &Heap, turn: &Value) -> Result<Option<Value>, Fault> {
+    let Repr::Record(record) = &turn.repr else {
+        return Ok(None);
+    };
+    let Some(index) = record.layout.index("attachments") else {
+        return Ok(None);
+    };
+    let old = &record.items[index];
+    if matches!(&old.repr, Repr::List(items) if items.is_empty()) && old.quick().is_empty() {
+        return Ok(None);
+    }
+    let mut items = record.items.to_vec();
+    items[index] = Value::list(Vec::new())?;
+    Value::new_record(heap, Arc::clone(&record.layout), items)
+        .map(|hidden| Some(hidden.with_labels(turn.labels())))
+}
 
 /// Why a model's arguments were refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
