@@ -39,6 +39,15 @@ fn nested_raise() -> FrameLimits {
     meta.limits()
   }))
 }
+fn hold(index: Int) -> Int {
+  workflow.log("run", "start {index}")
+  time.sleep(200ms)
+  workflow.log("run", "end {index}")
+  index
+}
+fn nine_ready() -> [Result<Int>] {
+  workflow.run({}, || workflow.pipeline([0, 1, 2, 3, 4, 5, 6, 7, 8], [hold], limit: 9))
+}
 fn start(count: Int) -> Int {
   for index in 1..=count {
     let _ = agents.spawn("task {index}")
@@ -273,6 +282,24 @@ fn run_limits_take_an_explicit_value_within_the_enclosing_run() {
         let limits = ratio::interp::to_json_text(&p, &run(&p, entry, &host));
         assert!(limits.contains(expected), "{entry}: {limits}");
     }
+}
+
+#[test]
+fn run_starts_the_ninth_ready_branch_only_after_one_ends() {
+    let p = prepared();
+    let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
+    let _ = run(&p, "nine_ready", &host);
+    let events = event_payloads(&p, &host);
+    assert_eq!(events.len(), 18, "{events:?}");
+    let (mut running, mut peak) = (0_i32, 0);
+    for event in &events {
+        running += if event.contains("start ") { 1 } else { -1 };
+        peak = peak.max(running);
+    }
+    assert_eq!(peak, 8, "{events:?}");
+    let ninth = events.iter().position(|e| e.contains("start 8"));
+    let first_end = events.iter().position(|e| e.contains("end "));
+    assert!(first_end < ninth, "{events:?}");
 }
 
 #[test]

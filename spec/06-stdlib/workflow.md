@@ -62,6 +62,14 @@ again, within the enclosing run's. `cost`, `steps`, `model_calls` and `tool_call
 default. The per-call `limit` of `parallel`, `pipeline` and the patterns below stays 4 and
 applies within the run's width.
 
+Ratio alone does not guarantee two things; both depend on the host:
+
+- **Unjoined spawns.** `agents.spawn` tasks that no branch is waiting for can run more than 8
+  at once. Ratio bounds only their number (`max_agents`); a limit on how many run together is
+  the host's.
+- **Subagent tokens.** The 2,000,000 tokens do not include what subagents spend unless the host
+  charges it against the frame's budget.
+
 At each limit:
 
 - **Width.** Further branches wait for a slot, without an error. Width counts running
