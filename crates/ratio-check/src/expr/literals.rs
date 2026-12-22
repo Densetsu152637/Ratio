@@ -230,8 +230,9 @@ impl Checker<'_> {
         span: Span,
     ) -> TypeId {
         let mut acc = Some(TypeId::NEVER);
+        // Either side of a join can lose its harness type, including an earlier input.
         for (t, _) in found {
-            acc = acc.and_then(|a| self.types.join(&mut self.memo, a, *t));
+            acc = acc.and_then(|a| self.join_at(b, span, a, *t));
         }
         if let Some(acc) = acc {
             return acc;

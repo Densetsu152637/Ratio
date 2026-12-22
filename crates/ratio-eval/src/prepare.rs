@@ -18,6 +18,7 @@ mod nodes;
 mod pattern;
 mod preparer;
 mod program;
+mod slots;
 
 pub use build::prepare;
 pub use error::PrepareError;
@@ -29,3 +30,4 @@ pub(crate) use nodes::{
     PatId,
 };
 pub use program::{Entry, LoadedPackage, LoadedProgram, Prepared};
+pub use slots::SlotSelectionError;

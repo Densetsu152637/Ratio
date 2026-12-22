@@ -199,6 +199,8 @@ impl Checker<'_> {
             ItemKind::Import(_)
             | ItemKind::Type(_)
             | ItemKind::Enum(_)
+            | ItemKind::Protocol(_)
+            | ItemKind::Slot(_)
             | ItemKind::Obligation(_) => {}
         }
     }

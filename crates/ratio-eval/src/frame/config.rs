@@ -34,6 +34,25 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The labels of every setting a model call is made with (`model`, `effort`, `thinking`,
+    /// `sampling`, `system`, `system_append`), by a full walk: the host builds the request from
+    /// them, so they reach the model as the request's own parts do. `title` names the frame to
+    /// the person, never to a model.
+    #[must_use]
+    pub fn model_labels(&self) -> crate::labels::Labels {
+        [
+            &self.model,
+            &self.effort,
+            &self.thinking,
+            &self.sampling,
+            &self.system,
+            &self.system_append,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(crate::labels::Labels::NONE, |l, v| l | v.scan())
+    }
+
     /// `self` (a frame's own) over `outer` (the caller's or the declaration's), field by field.
     #[must_use]
     pub fn over(self, outer: &Settings) -> Settings {

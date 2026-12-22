@@ -168,11 +168,9 @@ impl Scheduler {
         let key = request.key();
         let name = key.to_string();
         let outcome = tape.prefix_end_outcome(&name);
-        let missing_terminal = if tape.prefix_has_discarded_answer(&name) {
+        let missing_terminal = if tape.prefix_has_entry(&name) {
             tape.consume_prefix_discarded_answer(request)
                 .map_err(|message| self.diverged(id, &message, request.loc))?
-        } else if tape.prefix_has_entry(&name) {
-            return Ok(());
         } else {
             None
         };

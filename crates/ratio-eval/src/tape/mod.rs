@@ -9,6 +9,10 @@
 //! first: it rebuilds the ledgers from the recorded events in sequence order and verifies
 //! each admission, refusal and completion against them, the step totals against the limit,
 //! every blob against its digest, and every cancellation outcome against the entries.
+//! Successful private refinement receipts additionally require read-only evidence from the
+//! host journal, including discarded successes after cancellation. Locked model replies
+//! require a recorded constrained mechanism, normal completion and no tool calls. These
+//! effects never fall through to live calls during replay.
 //!
 //! **Format** ([`TAPE_VERSION`] 10; versions 8 and 9 still read). JSON Lines, uncompressed; compression (`.jsonl.zst`) is a
 //! property of the file, which the host applies when it writes or reads it. The first line is
@@ -81,6 +85,7 @@ mod prefix;
 mod prefix_cursor;
 pub mod reconciliation;
 mod recording_sink;
+mod refinement;
 mod resolver;
 mod resumable;
 mod resume;
@@ -105,6 +110,7 @@ use std::time::{Duration, Instant};
 
 use json::J;
 use prefix::{OpenCall, Verification};
+use recording_sink::SinkState;
 
 use crate::frame::{
     Amounts, BudgetKind, Caps, Card, FrameCtx, Ledgers, ModelCall, NodeId, Prices, Structured,
@@ -1850,17 +1856,17 @@ pub trait Tape: Send + Sync {
         false
     }
 
-    /// Consumes a verified drained result without delivering it to the program.
+    /// Consumes a verified answer at a recorded cancellation without delivering it.
     /// Returns its terminal event when the prefix stops just before that event.
     ///
     /// # Errors
-    /// Returns an error if the tape has no drained result or the request does not match.
+    /// Returns an error if the tape has no answer or the request does not match.
     fn consume_prefix_discarded_answer(
         &self,
         req: &EffectRequest,
     ) -> Result<Option<Event>, String> {
         Err(format!(
-            "the tape has no drained answer for `{}`",
+            "the tape has no answer for cancelled call `{}`",
             req.key()
         ))
     }
@@ -1900,6 +1906,11 @@ pub trait Tape: Send + Sync {
     }
     /// Appends a scheduling event to the turn sequence (record mode).
     fn record(&self, ev: Event);
+    /// Whether a private host call may launch after recording its write-ahead event.
+    /// Streaming recorders must return false once the sink loses any part of the turn.
+    fn private_launch_available(&self) -> bool {
+        true
+    }
     /// An output-only effect (in `full` mode, a digest-only entry; in replay, checked).
     fn output(&self, ev: &RatioEvent);
     /// An input-bearing effect was answered (record mode: its entry; a drained call's
@@ -1913,6 +1924,20 @@ pub trait Tape: Send + Sync {
         req: &EffectRequest,
         result: &Result<Value, HostError>,
     ) -> Result<(), String>;
+    /// Verifies historical refinement successes when cancellation skips the host future.
+    /// Private operations must match the host journal, and locked model replies must have
+    /// constrained completion metadata for the rebuilt request.
+    ///
+    /// # Errors
+    ///
+    /// On missing or mismatched evidence for a historical success.
+    fn verify_cancelled_refinement(&self, req: &EffectRequest) -> Result<(), String> {
+        Err(format!(
+            "the tape cannot verify cancelled refinement at `{}`",
+            req.key()
+        ))
+    }
+
     /// The recorded admission under `key` (replay): an effect's key, or `key~i`.
     fn admission_named(&self, key: &str) -> Option<Decision>;
     /// The frame (or cascade node) the recorded admission or refusal of `key` names (replay).
@@ -2120,6 +2145,7 @@ pub struct ReplayOptions {
     /// it, a labelled request of a headless tape cannot be matched).
     pub redaction_key: Option<[u8; 32]>,
     /// Fall through to a live call on a request digest mismatch or a missing entry.
+    /// Private refinement operations and locked replies always require a usable tape entry.
     pub lenient: bool,
     /// Resolve effects in an order permuted by this seed (each answer waits a pseudo-random
     /// number of polls), to show replay does not depend on resolution order.
@@ -2235,7 +2261,7 @@ pub use recording_sink::TapeSink;
 
 #[derive(Default)]
 struct Recording {
-    sink: Option<Arc<dyn TapeSink>>,
+    sink: SinkState,
     /// The size limit was reached: recording stopped, and the tape refuses replay.
     truncated: bool,
     max_bytes: usize,
@@ -2296,20 +2322,16 @@ impl TapeHost {
     /// Records the turn `inner` answers.
     #[must_use]
     pub fn record(inner: Arc<dyn Host>, opts: RecordOptions) -> TapeHost {
-        Self::recording(inner, opts, None)
+        Self::recording(inner, opts, SinkState::InMemory)
     }
 
     /// Records a turn in memory while streaming its lines to a durable sink.
     #[must_use]
     pub fn record_to(inner: Arc<dyn Host>, opts: RecordOptions, sink: Arc<dyn TapeSink>) -> Self {
-        Self::recording(inner, opts, Some(sink))
+        Self::recording(inner, opts, SinkState::Streaming(sink))
     }
 
-    fn recording(
-        inner: Arc<dyn Host>,
-        opts: RecordOptions,
-        sink: Option<Arc<dyn TapeSink>>,
-    ) -> Self {
+    fn recording(inner: Arc<dyn Host>, opts: RecordOptions, sink: SinkState) -> Self {
         Self {
             inner,
             complete_resume: false,
@@ -2751,6 +2773,9 @@ impl Host for TapeHost {
         req: ModelRequest,
     ) -> HostFuture<Result<ModelResponse, HostError>> {
         if let Some(loaded) = self.loaded() {
+            if refinement::locked_request(&req) {
+                return self.replay_locked_response(&cx, &req);
+            }
             let args = crate::host::bridge::model_digest_args(&req);
             let portable_extract =
                 &*req.builtin == "model.extract" && loaded.portable_delegation_site(&cx.key);
@@ -3006,6 +3031,9 @@ impl Host for TapeHost {
         cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        if refinement::private_operation(&op) {
+            return Box::pin(async { Err(refinement::private_operation_error()) });
+        }
         // The person's answers (`@user`: `session.ask`) are never taken from a tape: a crafted
         // tape could forge trusted user text. A replay asks live, under its own session's
         // rules (unattended, the host's recommendations).
@@ -3040,6 +3068,43 @@ impl Host for TapeHost {
             return not_recorded("a live user prompt in complete resume replay");
         }
         Arc::clone(self.resolved_host()).operate(frame, cx, op)
+    }
+
+    fn operate_refinement(
+        self: Arc<Self>,
+        frame: FrameCtx,
+        cx: EffectCtx,
+        op: Operation,
+    ) -> HostFuture<Result<Value, HostError>> {
+        if !refinement::private_operation(&op) {
+            return Box::pin(async { Err(refinement::private_operation_error()) });
+        }
+        if self.replaying() {
+            return self.replay_refinement(&frame, &cx, op);
+        }
+        Arc::clone(self.resolved_host()).operate_refinement(frame, cx, op)
+    }
+
+    fn refinement_snapshot(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<Arc<crate::commitments::refinement::Snapshot>, HostError> {
+        self.metadata_host()
+            .refinement_snapshot(frame, key, op, receipt)
+    }
+
+    fn verify_refinement_commit(
+        &self,
+        frame: &FrameCtx,
+        key: &EffectKey,
+        op: &Operation,
+        receipt: &Value,
+    ) -> Result<(), HostError> {
+        self.metadata_host()
+            .verify_refinement_commit(frame, key, op, receipt)
     }
 
     fn approve(
@@ -3375,6 +3440,11 @@ impl TapeHost {
 }
 
 impl Tape for TapeHost {
+    fn private_launch_available(&self) -> bool {
+        let recording = lock(&self.rec);
+        matches!(recording.sink, SinkState::InMemory) || recording.stream_intact()
+    }
+
     fn replaying(&self) -> bool {
         self.loaded().is_some()
     }
@@ -3662,9 +3732,9 @@ impl Tape for TapeHost {
         ]);
         let mut r = lock(&self.rec);
         let header = header.text();
-        if r.header.replace(header.clone()).is_some() {
+        if r.header.replace(header.clone()).is_some() && matches!(r.sink, SinkState::Streaming(_)) {
             // One tape host writes one turn to its sink.
-            r.sink = None;
+            r.sink = SinkState::Lost;
         }
         r.publish(&header);
     }
@@ -3786,6 +3856,10 @@ impl Tape for TapeHost {
         }
         let _ = self.push_line(J::Obj(m).text());
         Ok(())
+    }
+
+    fn verify_cancelled_refinement(&self, req: &EffectRequest) -> Result<(), String> {
+        self.check_cancelled_refinement(req)
     }
 
     fn admission_named(&self, key: &str) -> Option<Decision> {
