@@ -387,6 +387,7 @@ pub mod suite {
 /// Stage 21: authored harnesses (`meta.author`, `write_harness`, closure hashes) and a
 /// model's `run_harness` arguments decoded through the parameter schemas.
 pub mod authored;
+pub mod behavioral_diff;
 pub use ratio_eval::args::{ArgumentsError, decode_arguments, offerable};
 
 /// The draft of the specification (`spec/` in this repository) this release implements.
