@@ -88,7 +88,8 @@ pub use ratio_eval::{evaluate_in, frame};
 /// changes whenever the trait or a type crossing it changes (assert it at compile time:
 /// `const _: () = assert!(ratio::HOST_API_VERSION == 9);`; version 5 carries a model's tool
 /// calls and typed tool results, version 7 Ratio tools, version 8 the `commitments` operations,
-/// and version 9 dedicated host operations and evidence checks for commitment refinement).
+/// and version 9 opt-in typed agent reports and dedicated host operations and evidence checks
+/// for commitment refinement).
 pub use ratio_eval::host;
 pub use ratio_eval::host::{HOST_API_VERSION, Host};
 /// Stage 11a: the host contract suite, for a host in another crate (feature `host-tests`).

@@ -42,6 +42,7 @@ struct FixtureState {
     strict: bool,
     wall: i64,
     no_ratio_tools: bool,
+    no_typed_agent_reports: bool,
 }
 
 impl ScriptedHost {
@@ -82,6 +83,7 @@ impl ScriptedHost {
             strict: self.strict.load(Ordering::SeqCst),
             wall: self.wall.load(Ordering::SeqCst),
             no_ratio_tools: self.no_ratio_tools.load(Ordering::SeqCst),
+            no_typed_agent_reports: self.no_typed_agent_reports.load(Ordering::SeqCst),
         }))
     }
 
@@ -120,6 +122,8 @@ impl ScriptedHost {
         self.wall.store(snapshot.wall, Ordering::SeqCst);
         self.no_ratio_tools
             .store(snapshot.no_ratio_tools, Ordering::SeqCst);
+        self.no_typed_agent_reports
+            .store(snapshot.no_typed_agent_reports, Ordering::SeqCst);
     }
 }
 
@@ -161,6 +165,21 @@ mod tests {
         resumed.restore_checkpoint(&first);
         assert!(Arc::ptr_eq(&first.0.replies, &lock(&resumed.st).replies));
         assert_eq!(resumed.unconsumed_replies(), 1);
+    }
+
+    #[test]
+    fn restores_typed_agent_report_capability_in_both_directions() {
+        let original = ScriptedHost::new("turn", Scope::session());
+        let offered = original.checkpoint();
+        original.refuse_typed_agent_reports();
+        let refused = original.checkpoint();
+
+        let resumed = ScriptedHost::new("turn", Scope::session());
+        assert!(resumed.offers_typed_agent_reports());
+        resumed.restore_checkpoint(&refused);
+        assert!(!resumed.offers_typed_agent_reports());
+        resumed.restore_checkpoint(&offered);
+        assert!(resumed.offers_typed_agent_reports());
     }
 
     #[test]
