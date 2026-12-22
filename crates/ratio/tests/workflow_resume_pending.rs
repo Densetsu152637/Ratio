@@ -154,11 +154,13 @@ impl Host for JournalHost {
     }
 }
 
+type RecoveryLookup = (EffectKey, Arc<str>, Option<String>);
+
 struct RecoveryJournal {
     program: Arc<Prepared>,
     answer: Option<Attempt>,
     issued_at: u64,
-    lookups: Mutex<Vec<(EffectKey, Arc<str>, Option<String>)>>,
+    lookups: Mutex<Vec<RecoveryLookup>>,
 }
 
 impl Resolver for RecoveryJournal {
@@ -289,7 +291,7 @@ impl Evidence {
         match self {
             Self::Committed => {}
             Self::Missing => return None,
-            Self::WrongTask => attempt.task = "different-review".to_owned(),
+            Self::WrongTask => "different-review".clone_into(&mut attempt.task),
             Self::WrongIssue => attempt.issue += 1,
         }
         Some(attempt)
