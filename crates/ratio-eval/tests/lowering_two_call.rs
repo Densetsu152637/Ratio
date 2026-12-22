@@ -58,7 +58,10 @@ fn run(entry: &str, replies: &[&str]) -> (Result<String, String>, Vec<ModelReque
 /// Every part of the request that holds `mark` is one `data` block labelled `label`, the system
 /// text does not hold it, and there is at least one such part.
 fn assert_only_data(m: &ModelRequest, mark: &str, label: &str) {
-    assert!(!m.rendered.system_text().contains(mark), "in the system text");
+    assert!(
+        !m.rendered.system_text().contains(mark),
+        "in the system text"
+    );
     let holding: Vec<&str> = m
         .rendered
         .messages
@@ -71,7 +74,9 @@ fn assert_only_data(m: &ModelRequest, mark: &str, label: &str) {
     let open = format!("<data label=\"{label}\">");
     for text in holding {
         assert!(
-            text.contains(&open) && text.ends_with("</data>") && text.matches("</data>").count() == 1,
+            text.contains(&open)
+                && text.ends_with("</data>")
+                && text.matches("</data>").count() == 1,
             "{text}"
         );
     }
@@ -126,9 +131,13 @@ fn a_quote_is_checked_against_the_prompt_and_not_the_draft() {
     let found = r#"{"step_1": "read", "answer": {"note": "n", "quote": "the sky is blue"}}"#;
     let (shown, calls) = run("quoted", &["the sky is blue", found]);
     assert!(shown.is_ok(), "{shown:?}");
-    assert_eq!(calls.len(), 2, "`lower` omitted is `two_call` for a `Quote`");
+    assert_eq!(
+        calls.len(),
+        2,
+        "`lower` omitted is `two_call` for a `Quote`"
+    );
 
     let drafted = r#"{"step_1": "read", "answer": {"note": "n", "quote": "only in the draft"}}"#;
     let (shown, _) = run("quoted", &["only in the draft", drafted]);
-    assert_eq!(shown.as_deref(), Err("SchemaMismatch"));
+    assert_eq!(shown, Err("SchemaMismatch".to_owned()));
 }

@@ -158,7 +158,9 @@ pub(super) fn lowering(c: &Ctx, quoted: bool) -> Result<Option<u64>, RtError> {
     let tokens = arg(c, "tokens").filter(|t| !t.is_none());
     match (two_call, tokens) {
         (false, None) => Ok(None),
-        (false, Some(_)) => Err(refused("`tokens` bounds the draft of `lower: two_call` only")),
+        (false, Some(_)) => Err(refused(
+            "`tokens` bounds the draft of `lower: two_call` only",
+        )),
         (true, None) => Ok(Some(DRAFT_TOKENS)),
         (true, Some(t)) => t
             .as_int()
