@@ -19,8 +19,8 @@ module has its own page.
 | `data` | [data.md](data.md) | Text, regex, JSON, lists, maps, math, random, time, hashing, diff, templates, vectors, paths, URLs, codecs, `Result` and option combinators, formal objects (18 submodules) | 240 |
 | `control` | [control.md](control.md) | Retry, timeouts, races, fan-out, rate limits, caches, assertions, errors, budgets, logging, tracing | 30 |
 | `eval` | [eval.md](eval.md) | Tests, metrics, fixtures, the record and replay seam | 14 |
-| `meta` | [meta.md](meta.md) | Introspection of tools, models, harnesses, frames and permissions; loading harnesses by name | 21 |
-| **Total** | | | **528** |
+| `meta` | [meta.md](meta.md) | Introspection, loading harnesses by name and evaluating authorized candidates | 22 |
+| **Total** | | | **529** |
 
 The [`std:workflow` package](workflow.md) composes these built-ins for settled branches,
 per-item pipelines, bounded rounds and progress events. Import it by package name.
@@ -49,7 +49,7 @@ Each built-in has one row:
 | `commitments.write` | A commitments write: only on keys the frame's `commitments` capability holds (attenuated like tools, chapter 04); otherwise `Denied { by: attenuation }` |
 | `memory.write` | A memory write: only in frames of the root agent's turn, under the scope's `memory.write.<scope>` policy (`ask` by default); refused in plan mode |
 | `delegate` | Creates or controls engine subagents; always together with the `tool:` name of the corresponding Imperium tool, and subject to Imperium's delegation limits (today: root only, depth 1) |
-| `meta` | Reads the registry or the frame's own description; loading a harness by name is subject to the trust rules of chapter 03 |
+| `meta` | Reads the registry or frame description, loads harnesses under chapter 03's trust rules, or evaluates a host-authorized candidate |
 | `sees:<item>` | An ambient read of session state, allowed only when the frame's `sees` includes the item (chapter 04); otherwise `Denied { by: sees }` |
 | `entry` | Only in an entry's own frame (or a `fork` frame of it) |
 

@@ -516,6 +516,7 @@ fn store(text: Untrusted<Str>, name: Str? = none) -> Artefact {}
 @local fn harnesses(query: Str? = none) -> [HarnessInfo] {}
 @local fn has_harness(name: Untrusted<Str>) -> Bool {}
 @setting_key fn setting(key: Str) -> Str? {}
+@secrecy_sink fn evaluate(candidate: Int) -> Untrusted<Str> {}
 @pure fn signature<H>(h: H) -> Signature {}
 @local fn package() -> PackageInfo {}
 @local fn trust_sites() -> [Site] {}

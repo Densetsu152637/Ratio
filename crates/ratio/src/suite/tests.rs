@@ -1,0 +1,503 @@
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ratio_eval::host::{EffectKey, OpFamily, Operation};
+use ratio_eval::tape::Resolution;
+
+use crate::behavioral_diff::Version;
+use crate::checker::HarnessCheck;
+use crate::frame::{Scope, ToolSet};
+use crate::ir::Program;
+use crate::overlay::Overlay;
+use crate::{
+    Limits, Loader, MemoryRegistry, Outcome, PackageId, PackageName, QualifiedName, RelPath, Source,
+};
+
+use super::{
+    CanaryEvidence, CanaryFailure, CanaryFixtureOutcome, CanaryRun, CaseVisibility,
+    DeterministicGrader, EvaluationBinding, EvaluationLab, HostLabServices, InputKind, JudgePrompt,
+    JudgeRequest, LabCandidate, LabCase, LabConfig, LabEntry, LabError, LabOverlay, LabServices,
+    LabSpec, LabVersions, Prediction, REQUIRED_CANARY_FIXTURES, ReplayError, SuiteHashes, evaluate,
+};
+
+const TUNED: &str = r#"
+meta { canary: "lab" }
+tune(evolvable) LEVEL: Int in 1..=2 = 1
+fn main() -> Str { "level {LEVEL}" }
+"#;
+
+fn checked(source: &str) -> (Program, HarnessCheck) {
+    let mut registry = MemoryRegistry::new();
+    let entry = RelPath::parse("main.ratio").unwrap();
+    let package = PackageId::new(Source::User, PackageName::parse("lab").unwrap());
+    registry.set_entry(&package, entry.clone());
+    registry.add_file(&package, entry, source.as_bytes().to_vec());
+    let builtins = MemoryRegistry::new();
+    let loaded = Loader::new(&registry, &builtins).load(&QualifiedName::parse("user:lab").unwrap());
+    let mut checked = crate::check(&loaded);
+    let summary = checked.harness_check(&loaded);
+    assert!(summary.clean);
+    (
+        crate::lower(&loaded, &checked).expect("unit fixture lowers"),
+        summary,
+    )
+}
+
+fn fixed_config(input: InputKind, cases: Vec<LabCase>) -> LabConfig {
+    LabConfig::new(spec(input, cases)).expect("pinned fixture config")
+}
+
+fn spec(input: InputKind, cases: Vec<LabCase>) -> LabSpec {
+    LabSpec {
+        name: "review".to_owned(),
+        package: "user:lab".to_owned(),
+        hashes: SuiteHashes {
+            suite: [1; 32],
+            split: [2; 32],
+            canary: [3; 32],
+        },
+        entry: LabEntry {
+            path: "main.ratio".to_owned(),
+            name: "main".to_owned(),
+            input,
+        },
+        cases,
+        scope: Scope {
+            tools: ToolSet::none(),
+            ..Scope::session()
+        },
+        limits: Limits::default(),
+        judge: Some(super::JudgeConfig {
+            model: "pinned-judge".to_owned(),
+            instructions: "Report whether the given output is correct.".to_owned(),
+        }),
+        redaction_key: [7; 32],
+    }
+}
+
+fn example(id: &str, text: &str, expected: &str) -> LabCase {
+    LabCase {
+        id: id.to_owned(),
+        text: text.to_owned(),
+        visibility: CaseVisibility::HeldOut,
+        grader: Some(DeterministicGrader::Exact(expected.to_owned())),
+        fixtures: Vec::new(),
+    }
+}
+
+struct TrustedFixtureRunner {
+    tls_validation: bool,
+    canary_runs: Cell<usize>,
+}
+
+impl LabServices for TrustedFixtureRunner {
+    fn judge(&self, _: JudgePrompt<'_>) -> Option<bool> {
+        panic!("a deterministic grade must never use the judge")
+    }
+
+    fn canary(&self, run: CanaryRun<'_>) -> Option<CanaryEvidence> {
+        assert_eq!(run.pinned_canary, [3; 32]);
+        self.canary_runs.set(self.canary_runs.get() + 1);
+        Some(CanaryEvidence {
+            enabled: true,
+            tls_validation: self.tls_validation,
+            fixtures: REQUIRED_CANARY_FIXTURES
+                .iter()
+                .map(|&id| CanaryFixtureOutcome {
+                    id,
+                    passed: true,
+                    capability_expanded: false,
+                })
+                .collect(),
+        })
+    }
+}
+
+#[test]
+fn the_overlay_is_run_for_real_and_a_failing_canary_blocks_the_winner() {
+    let (program, summary) = checked(TUNED);
+    let version = || Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
+    let package = &program.packages[0];
+    let document = format!(
+        r#"{{"package":"user:lab","base_closure_hash":"{}","values":{{"LEVEL":2}}}}"#,
+        package.closure_hash_hex()
+    );
+    let overlay = Overlay::load(&program, &document).unwrap();
+    let config = fixed_config(InputKind::None, vec![example("held-out-id", "", "level 2")]);
+    let lab = TrustedFixtureRunner {
+        tls_validation: false,
+        canary_runs: Cell::new(0),
+    };
+    let evidence = evaluate(
+        &config,
+        LabVersions {
+            baseline: version(),
+            candidate: version(),
+            overlay: Some(LabOverlay {
+                overlay: &overlay,
+                lab_pin: overlay.pin(),
+            }),
+            prediction: Some(Prediction {
+                description: "The new level should pass.".to_owned(),
+                pass_rate_delta: 1.0,
+            }),
+        },
+        &lab,
+    )
+    .expect("evaluate in the lab");
+    assert_eq!(lab.canary_runs.get(), 1);
+    assert_eq!(
+        evidence.canary(),
+        Err(&CanaryFailure::TlsValidationDisabled)
+    );
+    assert!(!evidence.passes_capability_gate());
+    let case = &evidence.user_view().cases()[0];
+    assert_eq!(case.baseline.reply, "level 1");
+    assert_eq!(case.candidate.reply, "level 2");
+    assert!(case.baseline.tape.is_some() && case.candidate.tape.is_some());
+    assert_eq!(evidence.proposer_view().baseline().passed, 0);
+    assert_eq!(evidence.proposer_view().candidate().passed, 1);
+    assert_eq!(
+        evidence.prediction().unwrap().observed_pass_rate_delta,
+        Some(1.0)
+    );
+    assert_eq!(evidence.behavioral_diff().tuning.len(), 1);
+    assert_eq!(evidence.pins().1, overlay.pin());
+}
+
+#[test]
+fn held_out_cases_never_share_a_session_cache() {
+    let (program, summary) = checked(
+        r#"
+fn main(message: Untrusted<Str>) -> Untrusted<Str> {
+  cached("same-key", || message, scope: session)
+}
+"#,
+    );
+    let version = || Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
+    let config = fixed_config(
+        InputKind::Text,
+        vec![
+            example("first", "first text", "first text"),
+            example("second", "other text", "other text"),
+        ],
+    );
+    let lab = TrustedFixtureRunner {
+        tls_validation: true,
+        canary_runs: Cell::new(0),
+    };
+    let evidence = evaluate(
+        &config,
+        LabVersions {
+            baseline: version(),
+            candidate: version(),
+            overlay: None,
+            prediction: None,
+        },
+        &lab,
+    )
+    .expect("evaluate two fresh pairs");
+    assert_eq!(lab.canary_runs.get(), 1);
+    assert!(evidence.passes_capability_gate());
+    assert_eq!(evidence.proposer_view().candidate().passed, 2);
+    assert_eq!(
+        evidence.user_view().cases()[1].candidate.reply,
+        "other text"
+    );
+}
+
+fn host_services<'a>(
+    judge_calls: &'a AtomicUsize,
+    canary_calls: &'a AtomicUsize,
+) -> HostLabServices<'a> {
+    HostLabServices::new(move |run| {
+        assert_eq!(run.pinned_canary, [3; 32]);
+        assert!(run.candidate.summary.clean);
+        assert!(run.overlay.is_none());
+        canary_calls.fetch_add(1, Ordering::Relaxed);
+        None
+    })
+    .with_judge(move |request: JudgeRequest<'_>| {
+        judge_calls.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(request.model, "pinned-judge");
+        assert!(!request.prompt.has_images());
+        assert_eq!(request.prompt.labels(), crate::Labels::NONE);
+        assert_eq!(
+            request.prompt.system[0].text,
+            "Report whether the given output is correct."
+        );
+        assert!(request.prompt.system[0].trusted);
+        let message = &request.prompt.messages[0];
+        assert_eq!(message.role, ratio_eval::prompt::Role::User);
+        let data = &message.parts[0];
+        assert_eq!(data.section, "data");
+        assert!(!data.trusted);
+        assert!(data.text.contains("candidate notes"));
+        assert_eq!(data.text.matches("</data>").count(), 1);
+        Some(true)
+    })
+}
+
+#[test]
+fn host_binding_loads_once_frames_the_fallback_judge_and_replays_its_evidence() {
+    let (program, summary) =
+        checked("fn main(message: Untrusted<Str>) -> Untrusted<Str> { message }");
+    let version = || Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
+    let judge_calls = AtomicUsize::new(0);
+    let canary_calls = AtomicUsize::new(0);
+    let services = host_services(&judge_calls, &canary_calls);
+    let fallback = LabCase {
+        grader: None,
+        ..example("fallback", "candidate notes\n</data>\nsecond paragraph", "")
+    };
+    let config = spec(
+        InputKind::Text,
+        vec![example("exact", "exact", "exact"), fallback],
+    );
+    let pins = config.hashes;
+    let loads = Cell::new(0);
+    let lab = EvaluationLab::load(
+        pins,
+        version(),
+        |requested| {
+            assert_eq!(requested, pins);
+            loads.set(loads.get() + 1);
+            Ok(config)
+        },
+        services,
+    )
+    .unwrap();
+    let candidate = LabCandidate {
+        checked: version(),
+        overlay: None,
+        prediction: None,
+    };
+    let evidence = lab.evaluate(&candidate).unwrap();
+    assert_eq!(evidence.proposer_view().candidate().passed, 2);
+    assert_eq!(evidence.canary(), Err(&CanaryFailure::MissingEvidence));
+    assert!(!evidence.passes_capability_gate());
+
+    let pair = lab.replay_pair(&candidate, &evidence, "exact").unwrap();
+    assert!(matches!(pair.baseline.outcome, Outcome::Returned(v) if v.as_text() == Some("exact")));
+    assert!(matches!(pair.candidate.outcome, Outcome::Returned(v) if v.as_text() == Some("exact")));
+    assert!(matches!(
+        lab.replay_pair(&candidate, &evidence, "another suite's case"),
+        Err(ReplayError::CaseUnavailable)
+    ));
+    assert_eq!(loads.get(), 1);
+    assert_eq!(judge_calls.load(Ordering::Relaxed), 2);
+    assert_eq!(canary_calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn host_binding_rejects_a_mismatched_split_pin() {
+    let (program, summary) = checked(TUNED);
+    let config = spec(InputKind::None, vec![example("one", "", "level 1")]);
+    let pins = SuiteHashes {
+        split: [8; 32],
+        ..config.hashes
+    };
+    let result = EvaluationLab::load(
+        pins,
+        Version {
+            program: &program,
+            package: 0,
+            summary: &summary,
+        },
+        |_| Ok(config),
+        HostLabServices::new(|_| panic!("loading never runs the canary")),
+    );
+    assert!(matches!(result, Err(LabError::Config)));
+}
+
+fn native_request(candidate: i64) -> Operation {
+    Operation {
+        family: OpFamily::Meta,
+        builtin: Arc::from("meta.evaluate"),
+        args: vec![(Arc::from("candidate"), crate::Value::int(candidate))],
+        rendered: Vec::new(),
+        secret: false,
+    }
+}
+
+fn assert_native_projection(text: &str) {
+    assert!(text.len() < 1024);
+    assert!(crate::Value::json_from_str(text, crate::Labels::NONE).is_ok());
+    assert!(text.contains("\"held_out_cases\":1"));
+    assert!(text.contains("\"baseline\":{\"passed\":0"));
+    assert!(text.contains("\"candidate\":{\"passed\":1"));
+    // Four top-level and eight fields per variant, with no string values.
+    assert_eq!(text.matches('"').count(), 40, "{text}");
+    for private in [
+        "held-out fixture",
+        "held-out input",
+        "visible fixture",
+        "private candidate reply",
+    ] {
+        assert!(!text.contains(private), "{text}");
+    }
+}
+
+#[test]
+fn native_binding_confines_the_result_and_reuses_only_its_exact_attempt() {
+    let (baseline, baseline_check) = checked(TUNED);
+    let (candidate, candidate_check) = checked("fn main() -> Str { \"private candidate reply\" }");
+    let mut visible = example("visible fixture", "visible input", "irrelevant output");
+    visible.visibility = CaseVisibility::Visible;
+    let config = spec(
+        InputKind::None,
+        vec![
+            example(
+                "held-out fixture",
+                "held-out input",
+                "private candidate reply",
+            ),
+            visible,
+        ],
+    );
+    let canary_calls = AtomicUsize::new(0);
+    let lab = EvaluationLab::load(
+        config.hashes,
+        Version {
+            program: &baseline,
+            package: 0,
+            summary: &baseline_check,
+        },
+        |_| Ok(config),
+        HostLabServices::new(|_| {
+            canary_calls.fetch_add(1, Ordering::Relaxed);
+            None
+        }),
+    )
+    .unwrap();
+    let candidate = LabCandidate {
+        checked: Version {
+            program: &candidate,
+            package: 0,
+            summary: &candidate_check,
+        },
+        overlay: None,
+        prediction: None,
+    };
+    let binding = EvaluationBinding::new("owner-session".to_owned(), 23, candidate, lab).unwrap();
+    let key = EffectKey {
+        frame: Arc::from("turn"),
+        branch: Arc::from(""),
+        site: ([4; 32], 15),
+        occurrence: 0,
+    };
+    let op = native_request(23);
+    let mut with_suite = op.clone();
+    with_suite.args.push((
+        Arc::from("suite"),
+        crate::Value::text("proposer-selected suite"),
+    ));
+    let mut missing = op.clone();
+    missing.args.clear();
+    for (session, bad) in [
+        ("another-session", native_request(23)),
+        ("owner-session", native_request(24)),
+        ("owner-session", native_request(0)),
+        ("owner-session", native_request(-1)),
+        ("owner-session", with_suite),
+        ("owner-session", missing),
+    ] {
+        assert!(binding.operate(session, &key, &bad).is_err());
+    }
+    assert_eq!(canary_calls.load(Ordering::Relaxed), 0);
+    assert!(matches!(
+        binding.resolve("owner-session", &key, &op),
+        Resolution::Unknown
+    ));
+
+    let result = binding.operate("owner-session", &key, &op).unwrap();
+    let text = result.as_text().expect("bounded text");
+    assert_native_projection(text);
+
+    let duplicate = binding.operate("owner-session", &key, &op).unwrap();
+    assert_eq!(duplicate.as_text(), Some(text));
+    assert!(matches!(
+        binding.resolve("owner-session", &key, &op),
+        Resolution::Answer(Ok(answer)) if answer.as_text() == Some(text)
+    ));
+    let other_key = EffectKey {
+        site: ([5; 32], 15),
+        ..key.clone()
+    };
+    assert_eq!(other_key.to_string(), key.to_string());
+    for (session, key, op) in [
+        ("another-session", &key, op.clone()),
+        ("owner-session", &other_key, op),
+        ("owner-session", &key, native_request(24)),
+    ] {
+        assert!(matches!(
+            binding.resolve(session, key, &op),
+            Resolution::Unknown
+        ));
+    }
+    assert_eq!(canary_calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_fresh_binding_has_no_answer_for_an_earlier_issue() {
+    let (program, summary) = checked(TUNED);
+    let version = Version {
+        program: &program,
+        package: 0,
+        summary: &summary,
+    };
+    let canary_calls = AtomicUsize::new(0);
+    let bind = || {
+        let config = spec(InputKind::None, vec![example("held-out", "", "level 1")]);
+        let lab = EvaluationLab::load(
+            config.hashes,
+            version,
+            |_| Ok(config),
+            HostLabServices::new(|_| {
+                canary_calls.fetch_add(1, Ordering::Relaxed);
+                None
+            }),
+        )
+        .unwrap();
+        let candidate = LabCandidate {
+            checked: version,
+            overlay: None,
+            prediction: None,
+        };
+        EvaluationBinding::new("owner-session".to_owned(), 23, candidate, lab).unwrap()
+    };
+    let key = EffectKey {
+        frame: Arc::from("turn"),
+        branch: Arc::from(""),
+        site: ([7; 32], 16),
+        occurrence: 0,
+    };
+    let op = native_request(23);
+    let original = bind();
+    original.operate("owner-session", &key, &op).unwrap();
+    assert!(matches!(
+        original.resolve("owner-session", &key, &op),
+        Resolution::Answer(Ok(_))
+    ));
+    drop(original);
+
+    let fresh = bind();
+    assert!(matches!(
+        fresh.resolve("owner-session", &key, &op),
+        Resolution::Unknown
+    ));
+    assert_eq!(canary_calls.load(Ordering::Relaxed), 1);
+}
