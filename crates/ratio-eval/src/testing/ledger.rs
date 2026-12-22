@@ -229,6 +229,19 @@ impl History {
         Ok(())
     }
 
+    /// No start or answer was added to the copy-on-write history during this restart.
+    pub(super) fn unchanged(&self, after: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &after.0)
+    }
+
+    pub(super) fn unstarted_model_reissue(&self, reissues: &Reissues) -> Option<String> {
+        let observed = lock(&reissues.0);
+        let keys = observed.get(&Kind::Model)?;
+        let key = keys.first()?;
+        (observed.len() == 1 && keys.len() == 1 && self.attempt(key, Kind::Model).is_none())
+            .then(|| key.to_string())
+    }
+
     fn attempt(&self, key: &EffectKey, kind: Kind) -> Option<&Attempt> {
         self.0.get(&kind)?.get(key)
     }

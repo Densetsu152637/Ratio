@@ -711,6 +711,7 @@ fn denied_by(name: &str) -> Option<DeniedBy> {
 
 // ---- the runner ----
 
+mod budget_refusal;
 mod cuts;
 mod journal;
 mod runner;

@@ -132,13 +132,19 @@ powers-of-two line ordinals. The terminal end line is not a cut. It resumes ever
 with a fresh testing host restored from that cut's fixture state and typed effect history. The
 probe accepts a repeated start only when the scheduler reports a permitted reissue for the
 same typed effect and the continuation records the matching marker. It restores only scripted
-prompt answers completed by the cut and keeps pending prompts live. It checks that resumed
-fixture scripts, expectations, golden updates, and the terminal reply digest match the recording.
+prompt answers completed by the cut and keeps pending prompts live. It checks resumed fixture
+scripts, expectations, and golden updates. A replay-equivalent cut must reproduce the original
+terminal reply digest.
 
-The joined tape is replayed under a deterministic permutation with divergence checked before and
-after evaluation. For the first sampled prefix, the runner also samples the first new checkpoint
-in its continuation and resumes again. A complete recording or continuation is not itself treated
-as a restart. These are in-process synthetic checks of the Ratio library. They do not restart a
+A cut immediately after a synthetic model admission can instead end in a budget refusal. The
+runner requires the exact typed retry, full settlement of its interrupted reservation, a refusal
+of that same retry in the charged budget dimension, and no new host starts. It verifies the
+joined terminal budget digest by permuted Complete replay and a second restart after the refusal.
+
+All joined tapes are replayed under a deterministic permutation with divergence checked before
+and after evaluation. For the first sampled prefix, the runner also samples the first new
+checkpoint in its continuation and resumes again. A complete recording or continuation is not
+itself treated as a restart. These are in-process synthetic checks of the Ratio library. They do not restart a
 daemon or use real models or external tools. Their presence in source does not establish a passing
 test run.
 

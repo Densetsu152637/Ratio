@@ -8,6 +8,7 @@ use crate::tape::json;
 use crate::tape::{RecordMode, ReplayOptions, ResumeOptions, Tape, TapeHost, TapeSink};
 use crate::{Finished, Outcome, Prepared};
 
+use super::budget_refusal::{self, BudgetRefusal};
 use super::checkpoint::Checkpoint;
 use super::golden_updates::GoldenOutcomes;
 use super::journal::{Cut, Journal};
@@ -21,6 +22,17 @@ pub(super) struct Probes<'a> {
     pub(super) root: &'a str,
     pub(super) seed: [u8; 32],
     pub(super) updates: GoldenOutcomes,
+}
+
+struct Restart {
+    journal: Arc<Journal>,
+    budget: Option<BudgetRefusal>,
+}
+
+#[derive(Clone, Copy)]
+enum Terminal<'a> {
+    Original(&'a str),
+    Budget(&'a BudgetRefusal),
 }
 
 impl Probes<'_> {
@@ -47,7 +59,7 @@ impl Probes<'_> {
         for (index, cut) in cuts.into_iter().enumerate() {
             let ordinal = cut.prefix().lines().count();
             let joined = self
-                .resume(&cut, &digest, self.permute())
+                .resume(&cut, Terminal::Original(&digest), self.permute())
                 .map_err(|e| format!("restart at cut {ordinal}: {e}"))?;
             #[cfg(test)]
             {
@@ -55,7 +67,7 @@ impl Probes<'_> {
                 super::clock_tests::observe(self.case, &cut);
             }
 
-            if index == 0 {
+            if index == 0 || joined.budget.is_some() {
                 self.resume_again(&joined, &cut, &digest)
                     .map_err(|e| format!("second restart after cut {ordinal}: {e}"))?;
                 #[cfg(test)]
@@ -65,15 +77,22 @@ impl Probes<'_> {
         Ok(())
     }
 
-    fn resume_again(&self, joined: &Journal, cut: &Cut, digest: &str) -> Result<(), String> {
+    fn resume_again(&self, joined: &Restart, cut: &Cut, digest: &str) -> Result<(), String> {
+        let terminal = joined
+            .budget
+            .as_ref()
+            .map_or(Terminal::Original(digest), Terminal::Budget);
         let next = joined
+            .journal
             .cuts()
             .into_iter()
-            .next()
-            .filter(|next| next.prefix().len() > cut.prefix().len())
+            .find(|next| match terminal {
+                Terminal::Original(_) => next.prefix().len() > cut.prefix().len(),
+                Terminal::Budget(proof) => next.prefix().len() == proof.cut_end,
+            })
             .ok_or("its continuation has no new restart cut")?;
         let ordinal = next.prefix().lines().count();
-        self.resume(&next, digest, self.permute() ^ 2)
+        self.resume(&next, terminal, self.permute() ^ 2)
             .map_err(|e| format!("cut {ordinal}: {e}"))?;
         Ok(())
     }
@@ -107,7 +126,7 @@ impl Probes<'_> {
         Ok(())
     }
 
-    fn resume(&self, cut: &Cut, digest: &str, permute: u64) -> Result<Arc<Journal>, String> {
+    fn resume(&self, cut: &Cut, terminal: Terminal<'_>, permute: u64) -> Result<Restart, String> {
         let mut host = self.fresh_host();
         host.restore_checkpoint(&cut.checkpoint);
         host.restore_golden_updates(&self.updates)?;
@@ -146,17 +165,14 @@ impl Probes<'_> {
         if fresh.missing_prompt() {
             return Err("its prefix lacked a verified synthetic prompt answer".to_owned());
         }
-        if tape.divergence().is_some()
-            || !tape.live()
-            || !matches!(finished.outcome, Outcome::Returned(_))
-        {
+        if tape.divergence().is_some() || !tape.live() {
             return Err("its restart did not complete without divergence".to_owned());
         }
         if !fresh.golden_updates_verified() {
             return Err("its golden updates differed from the recording".to_owned());
         }
-        self.check_suffix(&fresh, &journal, cut, digest, &reissues)?;
-        Ok(journal)
+        let budget = self.check_suffix(&fresh, &journal, cut, terminal, &reissues, &finished)?;
+        Ok(Restart { journal, budget })
     }
 
     fn check_suffix(
@@ -164,17 +180,15 @@ impl Probes<'_> {
         fresh: &TestingHost,
         journal: &Journal,
         cut: &Cut,
-        digest: &str,
+        terminal: Terminal<'_>,
         reissues: &Reissues,
-    ) -> Result<(), String> {
+        finished: &Finished,
+    ) -> Result<Option<BudgetRefusal>, String> {
         journal
             .check()
             .map_err(|_| "its continuation journal is incomplete")?;
         let joined = journal.text();
         let markers = reissue_markers(&joined, cut.prefix())?;
-        if end_digest(&joined).as_deref() != Some(digest) {
-            return Err("its terminal reply digest differs from the recording".to_owned());
-        }
         let report = fresh.report();
         if !report.failures.is_empty()
             || !report.mismatches.is_empty()
@@ -186,13 +200,71 @@ impl Probes<'_> {
             );
         }
         let finished_state = fresh.checkpoint();
-        let replayed = self.replay(&joined, &finished_state.attempts)?;
-        if !matches!(replayed.outcome, Outcome::Returned(_)) {
+        let before = &cut.checkpoint.attempts;
+        let after = &finished_state.attempts;
+        before.verify_resume(after, reissues, &markers)?;
+        let digest = end_digest(&joined).ok_or("its continuation has no terminal reply digest")?;
+        let budget = match terminal {
+            Terminal::Original(original) if matches!(finished.outcome, Outcome::Returned(_)) => {
+                if digest != original {
+                    return Err("its terminal reply digest differs from the recording".to_owned());
+                }
+                None
+            }
+            Terminal::Original(_) => Some(
+                self.prove_budget_refusal(&joined, cut, after, reissues, finished, digest)
+                    .ok_or("its resumed error has no exact interrupted-reservation proof")?,
+            ),
+            Terminal::Budget(proof) => {
+                if digest != proof.digest
+                    || !proof.matches(self.program, finished)
+                    || !before.unchanged(after)
+                {
+                    return Err(
+                        "its second restart did not reproduce the proved budget refusal".to_owned(),
+                    );
+                }
+                None
+            }
+        };
+        let replayed = self.replay(&joined, after)?;
+        if let Some(proof) = budget.as_ref().or(match terminal {
+            Terminal::Budget(proof) => Some(proof),
+            Terminal::Original(_) => None,
+        }) {
+            if !proof.matches(self.program, &replayed) {
+                return Err(
+                    "its joined replay did not reproduce the proved budget refusal".to_owned(),
+                );
+            }
+        } else if !matches!(replayed.outcome, Outcome::Returned(_)) {
             return Err("its joined replay did not return successfully".to_owned());
         }
-        cut.checkpoint
-            .attempts
-            .verify_resume(&finished_state.attempts, reissues, &markers)
+        Ok(budget)
+    }
+
+    fn prove_budget_refusal(
+        &self,
+        joined: &str,
+        cut: &Cut,
+        after: &History,
+        reissues: &Reissues,
+        finished: &Finished,
+        digest: String,
+    ) -> Option<BudgetRefusal> {
+        let before = &cut.checkpoint.attempts;
+        if !before.unchanged(after) {
+            return None;
+        }
+        let which = budget_refusal::budget_dimension(self.program, finished)?;
+        let key = before.unstarted_model_reissue(reissues)?;
+        let prefix = cut.prefix();
+        let cut_end = budget_refusal::prove(prefix, joined.strip_prefix(prefix)?, &key, &which)?;
+        Some(BudgetRefusal {
+            which,
+            digest,
+            cut_end,
+        })
     }
 
     fn replay(&self, text: &str, prompts: &History) -> Result<Finished, &'static str> {

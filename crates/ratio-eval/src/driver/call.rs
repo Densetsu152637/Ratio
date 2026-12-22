@@ -69,10 +69,7 @@ impl Scheduler {
                 .filter(|tape| tape.resuming())
                 .map_or((false, false), |tape| {
                     let key = req.key().to_string();
-                    (
-                        tape.prefix_is_open(&key),
-                        tape.prefix_has_entry(&key),
-                    )
+                    (tape.prefix_is_open(&key), tape.prefix_has_entry(&key))
                 });
             if !open && !discarded_answer {
                 self.deliver_closed_replay_call(id, &req);
