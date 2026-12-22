@@ -158,6 +158,8 @@ pub struct ModuleTable {
     /// The type of each item, by its index: a function's or harness's type, a constant's, an
     /// alias's target, an enum's type with its parameters; `None` for imports, `state` and tests.
     pub items: Vec<Option<TypeId>>,
+    /// Default harness references for checked delegation slots, by item index.
+    pub slot_defaults: HashMap<usize, ItemRef>,
     /// What the stated analysis found for each expression that is or may be stated (chapter
     /// 03, *Stated values*), by its span; an expression not listed is not stated.
     pub stated: HashMap<Key, Stated>,

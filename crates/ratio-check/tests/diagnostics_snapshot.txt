@@ -493,6 +493,7 @@ syntax/parse-prompts.ratio main.ratio C0001 29:17 no value named `pairs` is in s
 syntax/parse-prompts.ratio main.ratio C0001 40:3 `data` is a module, not a value; use one of its members
 syntax/parse-prompts.ratio main.ratio C0019 40:3 `data` is not a local `var`
 syntax/parse-prompts.ratio main.ratio C0001 41:3 no value named `note` is in scope
+syntax/parse-protocol-slot.ratio main.ratio C0064 9:6 a package with a delegation slot must name a canary suite
 syntax/parse-statements.ratio main.ratio C0001 7:18 no value named `point` is in scope
 syntax/parse-statements.ratio main.ratio C0001 8:25 no value named `items` is in scope
 syntax/parse-statements.ratio main.ratio C0001 16:3 no value named `point` is in scope
@@ -1209,6 +1210,8 @@ types/err-verified-spread.ratio main.ratio C0056 7:54 a `Verified` cannot be spr
 types/err-where-effect.ratio main.ratio C0016 8:11 calling a function value, which may make effects, in a `where` binding (it is evaluated before the body)
 types/err-where-effect.ratio main.ratio C0016 9:11 calling `log.info` makes effects, which a `where` binding may not do (it is evaluated before the body)
 types/err-where-effect.ratio main.ratio C0016 10:11 `noisy` makes effects, so a `where` binding may not use it (it is evaluated before the body)
+types/slot-incompatible.ratio main.ratio C0068 6:6 the default harness does not implement the protocol
+types/slot-needs-canary.ratio main.ratio C0064 5:6 a package with a delegation slot must name a canary suite
 types/warn-bind-not-at-top.ratio main.ratio C0051 7:12 `<-` binds only at the top of a `do` block; here this is a comparison of `<` and `-` (write `x < -y` if that is meant)
 types/warn-shadowed-binding.ratio main.ratio C0031 4:7 `n` shadows an earlier binding
 types/warn-shadows-module.ratio main.ratio C0032 4:7 `text` shadows the standard module `text`
