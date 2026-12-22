@@ -229,6 +229,8 @@ fn host_services<'a>(
     .with_judge(move |request: JudgeRequest<'_>| {
         judge_calls.fetch_add(1, Ordering::Relaxed);
         assert_eq!(request.model, "pinned-judge");
+        assert!(!request.prompt.has_images());
+        assert_eq!(request.prompt.labels(), crate::Labels::NONE);
         assert_eq!(
             request.prompt.system[0].text,
             "Report whether the given output is correct."
