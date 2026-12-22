@@ -231,6 +231,9 @@ impl Task for StreamTask {
                 Ok(TaskStep::Call(u, vec![self.delta.clone(), so_far]))
             }
             (St::Until, Resume::Value(stop)) => {
+                // The answer decides how much text comes back and why the stream stopped: its
+                // labels join the result's, whichever way it went.
+                self.labels |= stop.quick();
                 if stop.as_bool() == Some(true) {
                     return Ok(self.control(CallKind::StreamCancel, St::Cancelling));
                 }
@@ -254,5 +257,86 @@ impl Task for StreamTask {
 
     fn catches(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use ratio_names::{
+        Loader, MemoryRegistry, PackageId, PackageName, QualifiedName, RelPath, Source,
+    };
+
+    use crate::CancelToken;
+    use crate::prepare::Prepared;
+
+    fn prepared() -> Arc<Prepared> {
+        let package = PackageId::new(Source::User, PackageName::parse("app").unwrap());
+        let mut registry = MemoryRegistry::new();
+        let rel = RelPath::parse("main.ratio").unwrap();
+        registry.set_entry(&package, rel.clone());
+        registry.add_file(&package, rel, b"fn main() -> Int { 1 }\n".to_vec());
+        let builtin = MemoryRegistry::new();
+        let loaded =
+            Loader::new(&registry, &builtin).load(&QualifiedName::parse("user:app").unwrap());
+        let checked = ratio_check::check(&loaded);
+        assert!(checked.is_clean(), "{:?}", checked.diagnostics);
+        crate::prepare(&ratio_ir::lower(&loaded, &checked).unwrap()).unwrap()
+    }
+
+    /// An `until` answer's labels reach the result, whether it stops the stream or not.
+    #[test]
+    fn the_until_answer_labels_the_result() {
+        let p = prepared();
+        let secret = Labels::source(1);
+        for stop in [true, false] {
+            let mut task = StreamTask {
+                c: Ctx {
+                    p: Arc::clone(&p),
+                    builtin: Arc::from("model.stream"),
+                    args: Vec::new(),
+                    type_args: Vec::new(),
+                    site: 0,
+                    node: 0,
+                    loc: ratio_ir::Loc::default(),
+                    secrets: true,
+                },
+                on_text: Value::unit(),
+                until: Some(Value::unit()),
+                guard: None,
+                text_charge: Charge::none(),
+                rendered: None,
+                work: 0,
+                labels: Labels::NONE,
+                text: "1 ".to_owned(),
+                st: St::Until,
+                delta: Value::unit(),
+            };
+            let heap = Heap::unmetered();
+            let cancel = CancelToken::new();
+            let mut cx = Cx {
+                p: &p,
+                heap: &heap,
+                loc: ratio_ir::Loc::default(),
+                type_args: &[],
+                cancel: &cancel,
+                debit: 0,
+                regex: None,
+                steps_left: u64::MAX,
+                work: 0,
+            };
+            let answer = Value::bool(stop).with_labels(secret);
+            task.resume(&mut cx, Resume::Value(answer)).unwrap();
+            let end = if stop {
+                Value::unit()
+            } else {
+                Value::record(vec![("end", Value::text("stop"))]).unwrap()
+            };
+            let TaskStep::Done(r) = task.resume(&mut cx, Resume::Value(end)).unwrap() else {
+                panic!("the stream did not end");
+            };
+            assert!(r.scan().bits() & secret.bits() != 0, "until = {stop}");
+        }
     }
 }

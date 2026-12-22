@@ -108,6 +108,8 @@ obligations/err-dominance.ratio main.ratio C0062 26:11 `tools.write_file` is an 
 obligations/err-dominance.ratio main.ratio C0062 34:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 40:14 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-dominance.ratio main.ratio C0062 48:11 `tools.dispatch` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-harness-as-fn.ratio main.ratio C0062 21:27 `a harness value` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
+obligations/err-harness-as-fn.ratio main.ratio C0062 27:9 `a harness value` is an effect the obligation `before(write_file) requires refuse_injected(file, content)` covers, and no gate of `refuse_injected(file, content)` dominates it
 obligations/err-no-handler.ratio main.ratio C0062 19:12 the check `refuse_injected` of an obligation is inside a `try` body: a handler could swallow its failure, so it gates nothing
 obligations/err-no-handler.ratio main.ratio C0062 22:13 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
 obligations/err-no-handler.ratio main.ratio C0062 31:11 `tools.write_file` is an effect the obligation `before(write_file) requires refuse_injected(file, change)` covers, and no gate of `refuse_injected(file, change)` dominates it
@@ -1186,6 +1188,7 @@ types/err-type-arguments.ratio main.ratio C0015 15:3 a function value takes no t
 types/err-type-arity.ratio main.ratio C0003 5:9 `Map` takes 2 type arguments, not 1
 types/err-type-arity.ratio main.ratio C0003 9:9 `Result` takes 1 type argument(s), not 0
 types/err-type-arity.ratio main.ratio C0003 15:9 `Pair` takes 1 type argument(s), not 2
+types/err-type-too-deep-signature.ratio main.ratio C0022 131:1 this type is nested deeper than 128 levels
 types/err-type-too-deep.ratio main.ratio C0022 131:13 this type is nested deeper than 128 levels
 types/err-unknown-name.ratio main.ratio C0001 8:3 no value named `missing` is in scope
 types/err-unknown-name.ratio main.ratio C0001 12:11 `Str` is a type, not a value
