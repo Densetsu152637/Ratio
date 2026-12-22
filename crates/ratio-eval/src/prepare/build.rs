@@ -156,6 +156,8 @@ fn skeleton(program: &ir::Program, enums: Vec<PEnum>, rt: Runtime) -> Prepared {
         rt,
         by_name: HashMap::new(),
         by_package: HashMap::new(),
+        slot_tune_selection: None,
+        tunes: HashMap::new(),
         root: program.packages.first().map(|pk| pk.name.clone()),
         states: HashMap::new(),
         digests: std::sync::Mutex::new(HashMap::new()),
@@ -176,6 +178,7 @@ fn prepare_on(program: &ir::Program, max_depth: usize) -> Result<Prepared, Prepa
         too_deep: false,
     };
     p.number_items();
+    p.out.slot_tune_selection = super::slots::SlotTuneSelection::new(program, &p.item_index);
     p.prepare_items();
     p.record_signatures();
     let tools = p.tool_decls();
@@ -221,6 +224,17 @@ impl Preparer<'_> {
                     (m.package.clone(), m.path.clone(), item.name.clone()),
                     index,
                 );
+                if let ir::ItemKind::Const {
+                    tune: Some(tune),
+                    tune_type,
+                    ..
+                } = &item.kind
+                    && tune.evolvable
+                {
+                    self.out
+                        .tunes
+                        .insert((m.package.clone(), item.name.clone()), (index, *tune_type));
+                }
                 let _ = module;
                 self.out.items.push(PItem { kind });
             }
@@ -248,7 +262,7 @@ impl Preparer<'_> {
             ir::ItemKind::Prompt(f) => {
                 PItemKind::Func(self.func(f, FuncKind::Prompt, Arc::clone(&name)))
             }
-            ir::ItemKind::Const { value, slots } => PItemKind::Const {
+            ir::ItemKind::Const { value, slots, .. } => PItemKind::Const {
                 node: self.expr(value),
                 slots: *slots,
             },

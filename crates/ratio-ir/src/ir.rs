@@ -141,10 +141,17 @@ pub enum ItemKind {
         default: ItemId,
         protocol: String,
         contract: u32,
+        /// Load-wide tune rules, carried by the first lowered slot when applicable.
+        /// Derived metadata, outside the canonical form.
+        tune_rules: Option<std::sync::Arc<ratio_check::obligation::SlotTuneRules>>,
     },
     /// A constant: evaluated once, on first use.
     Const {
         value: Expr,
+        /// Checked tune contract, when declared by the author.
+        tune: Option<ratio_check::tune::Tune>,
+        /// Checked type for enum and list overlay values, by index into the IR type table.
+        tune_type: Option<u32>,
         /// The constant's frame size (a constant may bind locals in blocks).
         slots: u32,
     },

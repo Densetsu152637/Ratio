@@ -141,7 +141,16 @@ impl Lowerer<'_> {
             ast::ItemKind::Prompt(d) => (d.name.name.clone(), self.prompt_item(d)?),
             ast::ItemKind::Const(d) => {
                 let (value, slots) = self.value_item(&d.value)?;
-                (d.name.name.clone(), ItemKind::Const { value, slots })
+                let ty = self.table().items[index];
+                let tune = ty.and_then(|ty| ratio_check::tune::Tune::from_decl(d, &self.checked.types, ty));
+                let tune_type = if tune.as_ref().is_some_and(|tune| matches!(
+                    tune.range, ratio_check::tune::Range::Enum { .. } | ratio_check::tune::Range::List { .. }
+                )) {
+                    ty.map(|ty| self.type_index(ty)).transpose()?
+                } else {
+                    None
+                };
+                (d.name.name.clone(), ItemKind::Const { value, slots, tune, tune_type })
             }
             ast::ItemKind::State(d) => {
                 let (value, slots) = self.value_item(&d.value)?;
@@ -224,6 +233,7 @@ impl Lowerer<'_> {
             default,
             protocol: decl.protocol.name.clone(),
             contract: self.type_index(ty)?,
+            tune_rules: self.slot_tune_rules.take(),
         })
     }
 

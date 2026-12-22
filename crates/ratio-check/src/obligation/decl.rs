@@ -548,6 +548,19 @@ impl Checker<'_> {
                     out.entry((m, item)).or_default().push((other, r.index));
                 }
             }
+            // A slot names its resolved default in the slot table, not in the expression table.
+            for (&slot, default) in &self.table_of(m).slot_defaults {
+                if let Origin::Module(other) = default.origin
+                    && modules.contains(&other)
+                    && self.module(other).package == self.module(m).package
+                {
+                    let edge = (other, default.index);
+                    let targets = out.entry((m, slot)).or_default();
+                    if !targets.contains(&edge) {
+                        targets.push(edge);
+                    }
+                }
+            }
         }
         out
     }
