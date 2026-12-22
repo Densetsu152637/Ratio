@@ -44,6 +44,8 @@ use crate::value::Value;
 
 mod checkpoint;
 mod images;
+#[cfg(test)]
+mod operation_handler_tests;
 
 pub(crate) use checkpoint::ScriptCheckpoint;
 pub use images::{ImageCallPart, ImageModelCall};
@@ -290,6 +292,9 @@ struct Record {
     created: bool,
 }
 
+type OperationHandler =
+    dyn Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>> + Send + Sync;
+
 /// A frame's effective authority at a scripted host boundary.
 #[derive(Clone, Debug)]
 pub struct ScopeObservation {
@@ -319,6 +324,7 @@ struct State {
     /// Engine operations received whole (their rendered prompt arguments included).
     operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    operation_handler: Option<Arc<OperationHandler>>,
     /// The commitments store (R-HL/S8): what `commitments.*` is answered from when no answer
     /// is queued for it.
     commitments: crate::commitments::store::Store,
@@ -647,6 +653,22 @@ impl ScriptedHost {
             .entry(builtin.to_owned())
             .or_default()
             .push_back(answer);
+        self
+    }
+
+    /// Set a live fallback for operations without a queued or built-in scripted answer.
+    /// The handler runs outside the scripted host's state lock.
+    /// Replacing it also releases the previous handler outside the lock.
+    pub fn operation_handler(
+        &self,
+        handler: impl Fn(&FrameCtx, &Operation) -> Option<Result<Value, HostError>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> &Self {
+        let handler: Arc<OperationHandler> = Arc::new(handler);
+        let previous = lock(&self.st).operation_handler.replace(handler);
+        drop(previous);
         self
     }
 
@@ -1456,10 +1478,16 @@ impl ScriptedHost {
         match answer {
             Some(Ok(v)) => Ok(v),
             Some(Err(m)) => Err(HostError::Invalid { message: m }),
-            None => Err(HostError::unsupported(format!(
-                "no scripted answer for `{}`",
-                op.builtin
-            ))),
+            None => {
+                let handler = lock(&self.st).operation_handler.clone();
+                if let Some(answer) = handler.and_then(|handler| handler(frame, op)) {
+                    return answer;
+                }
+                Err(HostError::unsupported(format!(
+                    "no scripted answer for `{}`",
+                    op.builtin
+                )))
+            }
         }
     }
 
