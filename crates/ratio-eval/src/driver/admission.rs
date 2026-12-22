@@ -8,8 +8,8 @@ use ratio_ir::Loc;
 use super::Blocked::{self, Refusal, Wait};
 use super::resume_reissue::complete_interrupted_holds;
 use super::{
-    Scheduler, TaskId, embed_calls, is_compaction, model_floor, model_max_tokens, model_ref,
-    sub_key,
+    Scheduler, TaskId, embed_calls, is_compaction, is_safe_point, model_floor, model_max_tokens,
+    model_ref, sub_key,
 };
 use crate::error::{Class as ErrClass, RtError};
 use crate::frame::ledger::FloorBlocked;
@@ -39,8 +39,10 @@ impl Admit<'_> {
 }
 
 /// How many calls a replayed `call` was admitted for; `None` for one the tape never admits.
-fn replayed_calls(call: &Call) -> Option<u64> {
+fn replayed_calls(t: &dyn Tape, key: &str, call: &Call) -> Option<u64> {
     match call {
+        // A tape recorded before `context.safe_point` was admitted has no admission for it.
+        Call::Op(o) if is_safe_point(o) => t.admission_named(key).map(|_| 1),
         Call::Tool(_, n) => Some(*n),
         Call::Model(_) | Call::Stream(_) | Call::Chat(..) => Some(1),
         Call::Embed(texts, _) => Some(embed_calls(texts.len())),
@@ -119,7 +121,7 @@ impl Scheduler {
         {
             self.replay_open_cap(t, a, cap).map_err(Refusal)?;
         }
-        let Some(n) = replayed_calls(call) else {
+        let Some(n) = replayed_calls(t, &key, call) else {
             return Ok(if open {
                 AdmittedReservations::Interrupted(Vec::new())
             } else {
@@ -205,7 +207,7 @@ impl Scheduler {
             self.record(ended);
         }
         if outcome.as_deref() == Some("interrupted")
-            && let Some(count) = replayed_calls(&call)
+            && let Some(count) = replayed_calls(tape.as_ref(), &name, &call)
         {
             // Ended was durable before this cut, but some or all of its completions
             // may have been lost. Settle only those still owed in the switch buffer.
@@ -510,8 +512,9 @@ impl Scheduler {
         }
     }
 
-    /// The reservations of an embedding or a compaction: one model call each, for its share of
-    /// the input and one output token. Any other operation admits nothing.
+    /// The reservations of an embedding, a compaction or a safe point (which may compact): one
+    /// model call each, for its share of the input and one output token. Any other operation
+    /// admits nothing.
     fn admit_floor(
         &self,
         a: &Admit<'_>,

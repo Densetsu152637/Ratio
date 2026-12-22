@@ -208,6 +208,7 @@ mod tests {
             },
             cancel: CancelToken::new(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         };
         let request = ModelRequest {
             builtin: Arc::from("model.generate_refined"),

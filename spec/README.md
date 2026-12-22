@@ -166,7 +166,7 @@ shared type; `HOST_API_VERSION` stays 5 and the IR version 2, and no package has
   as before, it cannot be an input of a formal evaluation, `C0058`). `compact` is admitted for
   and charged one model call against the frame's budgets, the floor of its `model ×1..6`
   row; the compactor's further calls and its tokens are the host's and are not reported to the
-  evaluator. Neither counts as a `model` effect in a harness's effect summary any more; the
+  evaluator (since host API version 10 they are reported and charged, chapter 10). Neither counts as a `model` effect in a harness's effect summary any more; the
   guarded-effect lint is unchanged (`model` is not a guarded kind).
 - Compatibility: every closure hash changes, because it names the digest of the built-in table
   and the two declarations changed it, whether or not a package calls either built-in; every

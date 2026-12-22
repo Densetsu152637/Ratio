@@ -100,6 +100,7 @@ fn a_missing_protected_operation_marks_lenient_replay_diverged() {
             },
             cancel: CancelToken::new(),
             deadline: None,
+            compactor: crate::host::CompactorMeter::default(),
         };
         let op = Operation {
             family: OpFamily::Agents,

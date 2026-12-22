@@ -324,6 +324,8 @@ struct State {
     /// Engine operations received whole (their rendered prompt arguments included).
     operations: Vec<Operation>,
     ops: HashMap<String, VecDeque<Result<Value, String>>>,
+    /// What the compactor used while each next call of a built-in was answered.
+    compactions: HashMap<String, VecDeque<Vec<Usage>>>,
     operation_handler: Option<Arc<OperationHandler>>,
     /// The commitments store (R-HL/S8): what `commitments.*` is answered from when no answer
     /// is queued for it.
@@ -654,6 +656,29 @@ impl ScriptedHost {
             .or_default()
             .push_back(answer);
         self
+    }
+
+    /// Reports the compactor's model calls while the next call of `builtin` that has none queued
+    /// yet is answered, as a host that compacts does through
+    /// [`EffectCtx::compactor`](crate::host::EffectCtx::compactor). Answered operations,
+    /// generations and chats report them; streams do not.
+    pub fn compacts(&self, builtin: &str, calls: &[Usage]) -> &Self {
+        lock(&self.st)
+            .compactions
+            .entry(builtin.to_owned())
+            .or_default()
+            .push_back(calls.to_vec());
+        self
+    }
+
+    fn report_compaction(&self, builtin: &str, cx: &EffectCtx) {
+        let queued = lock(&self.st)
+            .compactions
+            .get_mut(builtin)
+            .and_then(VecDeque::pop_front);
+        for usage in queued.into_iter().flatten() {
+            cx.compactor.record(usage);
+        }
     }
 
     /// Set a live fallback for operations without a queued or built-in scripted answer.
@@ -1567,6 +1592,7 @@ impl ScriptedHost {
         {
             return Box::pin(async move { Err(error) });
         }
+        self.report_compaction(&req.builtin, &cx);
         // What the backend enforces of a schema (slice D): its card says. A request that requires
         // it on a model that enforces none is refused before it is sent, as the contract says.
         let structured = self
@@ -2013,9 +2039,10 @@ impl Host for ScriptedHost {
     fn operate(
         self: Arc<Self>,
         frame: FrameCtx,
-        _: EffectCtx,
+        cx: EffectCtx,
         op: Operation,
     ) -> HostFuture<Result<Value, HostError>> {
+        self.report_compaction(&op.builtin, &cx);
         Box::pin(std::future::ready(self.operation_answer(&frame, &op)))
     }
 

@@ -427,7 +427,9 @@ impl Scheduler {
             key: a.key,
             cancel: token.clone(),
             deadline: self.deadline(id),
+            compactor: crate::host::CompactorMeter::default(),
         };
+        let compactor = ecx.compactor.clone();
         let call = match a.call {
             Call::Stream(m) => {
                 return self.start_stream(id, req, m, a.reservations, ecx, a.input);
@@ -454,6 +456,7 @@ impl Scheduler {
             bound,
             cancelling: None,
             input_bearing: a.input_bearing,
+            compactor,
         });
         self.first_poll(id, flight, cx);
     }
@@ -685,8 +688,9 @@ impl Scheduler {
                 })
             }
             Call::Op(o) => {
-                // A compaction is charged the model call it was admitted for; the compactor's
-                // further calls (up to six) and its tokens are the host's, not reported to it.
+                // A compaction is charged at least the model call it was admitted for. What the
+                // compactor really used is reported through `EffectCtx::compactor` and
+                // counted when the call completes, as for any call that compacts.
                 let charge = Amounts {
                     model_calls: u64::from(is_compaction(&o)),
                     ..Amounts::default()
