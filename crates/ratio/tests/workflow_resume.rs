@@ -75,7 +75,7 @@ fn prepared() -> Arc<Prepared> {
 fn host(spawns: &[&str], reports: &[(&str, i64)]) -> Arc<ScriptedHost> {
     let host = Arc::new(ScriptedHost::new("turn", Scope::session()));
     for id in spawns {
-        host.op(SPAWN, Ok(Value::text(*id)));
+        host.op(SPAWN, Ok(Value::text(id)));
     }
     for (title, count) in reports {
         let json = format!(r#"{{"title":"{title}","count":{count}}}"#);
@@ -189,7 +189,7 @@ fn resume_reuses_finished_report_and_joins_the_recorded_running_task() {
         )
         .expect("the recording can resume after the second spawn answer"),
     );
-    assert!(resumed.open_calls().is_empty());
+    assert_eq!(resumed.open_calls().len(), 0);
     assert_reports(&program, &resumed_host, &resumed, &resumed_reports);
     assert!(resumed.live());
     assert!(resumed.divergence().is_none());

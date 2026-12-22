@@ -151,7 +151,7 @@ fn pipeline_resumes_after_a_committed_stage_without_redelivering_its_effects() {
         .expect("pipeline prefix can resume"),
     );
 
-    assert!(resumed.open_calls().is_empty());
+    assert_eq!(resumed.open_calls().len(), 0);
     assert_eq!(run(&program, &resumed_host, &resumed), expected);
     assert_eq!(paths(&resumed_host), ["stage-two-11"]);
     assert_logs(&program, &resumed_host, &["stage two: 11"]);
