@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::{J, Recording, Tape, TapeError, TapeHost, lock};
+use crate::host::EffectKey;
 
 /// Durable destination for a recording's lines.
 pub trait TapeSink: Send + Sync {
@@ -38,6 +39,19 @@ impl TapeHost {
         }
         let options = self.options();
         !options.headless && lock(&self.rec).stream_intact()
+    }
+
+    pub(super) fn evaluation_issue_recorded(&self, key: &EffectKey) -> bool {
+        let recording = lock(&self.rec);
+        // A failed append normally leaves an in-memory recorder. Dispatching here would
+        // let an older durable prefix mistake an already started evaluation for an unissued one.
+        matches!(recording.sink, SinkState::InMemory)
+            || (recording.stream_intact()
+                && matches!(
+                    recording.events.last(),
+                    Some(super::Event::Issue { key: issued, builtin })
+                        if builtin == "meta.evaluate" && issued == &key.to_string()
+                ))
     }
 }
 

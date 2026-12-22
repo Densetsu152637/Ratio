@@ -235,6 +235,12 @@ impl<'a> Resumable<'a> {
                 self.interrupt(i, key, held)?;
                 match how.as_str() {
                     "reissued" => {
+                        if self.issued.get(key) == Some(&"meta.evaluate") {
+                            return Err(err(
+                                i,
+                                format!("the issued evaluation `{key}` cannot be reissued"),
+                            ));
+                        }
                         // `interrupt` checked a resume precedes: `resumes` counts it.
                         self.reissued_at.insert(key, resumes);
                         if self.calls.issued(key) {

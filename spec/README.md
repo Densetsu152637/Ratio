@@ -4,7 +4,7 @@ Version: draft 0.54 (2026-12-21). Status: design; stages 1 to 10, 11a, 11b and 1
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
-and `ratio check`) are built in this repository. This draft lists 526 built-ins.
+and `ratio check`) are built in this repository. This draft lists 529 built-ins.
 
 **Changes in draft 0.54.** Host API version 9 adds ordered image attachments (chapter 05),
 opt-in typed agent reports (chapters 06 and 10), and private commitment-refinement host
@@ -1382,8 +1382,8 @@ Each decision is argued, with the alternatives rejected, in the chapter named.
 | [`tools`](06-stdlib/tools.md) | 50 | [`data`](06-stdlib/data.md) (17 submodules) | 239 |
 | [`agents`](06-stdlib/agents.md) | 20 | [`control`](06-stdlib/control.md) | 30 |
 | [`memory`](06-stdlib/memory.md) | 12 | [`eval`](06-stdlib/eval.md) | 14 |
-| [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 21 |
-| | | **Total** | **506** |
+| [`context`](06-stdlib/context.md) | 35 | [`meta`](06-stdlib/meta.md) | 22 |
+| | | **Total** | **507** |
 
 The counts are maintained by hand; chapter 10's conformance suite checks, from a `builtins.txt`
 generated from these tables, that every built-in has a test, that no implemented built-in is

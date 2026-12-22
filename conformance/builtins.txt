@@ -380,6 +380,7 @@ meta.limits	() -> FrameLimits	engine	-
 meta.site	() -> Site	pure	-
 meta.permissions	() -> PermissionView	engine	-
 meta.can	(tool: Str, arguments: Json = {}) -> Decision	engine	-
+meta.evaluate	(candidate: Int) -> Untrusted<Str>	meta	-
 meta.tools	() -> [ToolInfo]	engine	-
 meta.models	() -> [ModelCard]	engine	-
 meta.engine	() -> EngineInfo	engine	-
