@@ -4,7 +4,7 @@ Version: draft 0.54 (2026-12-21). Status: design; stages 1 to 10, 11a, 11b and 1
 implementation (the token reader, the parser, modules and names, the type checker, schemas and
 taint, the IR and core interpreter, the `text` and `re` built-ins with the offload pool, the
 `json`, `list` and `map` built-ins, the `math`, `hash`, `diff`, `template`, `vec`, `path`, `url` and `codec` built-ins, frames, the host, the tape and the scheduler, `control`, `rand`, `time` and `state`, and prompt rendering with `model` and `think`) and stage C (the checker's signatures for every built-in
-and `ratio check`) are built in this repository. This draft lists 529 built-ins.
+and `ratio check`) are built in this repository. This draft lists 534 built-ins.
 
 **Changes in draft 0.54.** Host API version 9 adds ordered image attachments (chapter 05),
 opt-in typed agent reports (chapters 06 and 10), and private commitment-refinement host
@@ -1323,6 +1323,7 @@ engine seams and resized stages.
 | [08 Integration with Imperium](08-imperium.md) | Sources, selection and pinning, the default harness and parity, Consul, hooks, the Agents panel and live harness view, code mode, headless evals, protocol, which repository owns what |
 | [09 Examples](09-examples.md) | Nine complete programs |
 | [10 Implementation plan](10-implementation.md) | The crates of this repository, the 28 stages split between Ratio and Imperium, the `Host` boundary and its versions, engine seams, the conformance suite, testing |
+| [11 Candidate proposal tools](11-candidate-tools.md) | Session-scoped harness proposals, their untrusted rationale, limits, and the evidence a session can read |
 
 ## The repository
 
